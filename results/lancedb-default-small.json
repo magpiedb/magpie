@@ -1,0 +1,145 @@
+{
+ "engine": "lancedb",
+ "variant": "default",
+ "profile": "small",
+ "version": "0.41.0",
+ "settings": "@lancedb/lancedb 0.41.0 (embedded, local disk). One table, explicit Arrow schema (Utf8 strings, Int64 startedAt/endedAt, Int32 tokens). Ingest: stream ndjson, table.add() per batch (<=64 MB or 50000 rows; Node 0.41 createTable/add cannot take a stream), then optimize({cleanupOlderThan: now, deleteUnverified: true}) to compact fragments and delete superseded versions (non-default: default keeps 7 days, which would double disk_bytes), then FTS index on input and on output {\"withPosition\":true,\"baseTokenizer\":\"simple\",\"lowercase\":true,\"stem\":false,\"removeStopWords\":false,\"asciiFolding\":false} (stem/removeStopWords/asciiFolding set explicitly off for exact words), scalar indexes {\"traceId\":\"btree\",\"userId\":\"bitmap\",\"spanType\":\"bitmap\",\"model\":\"bitmap\",\"startedAt\":\"btree\",\"error\":\"bitmap\"} (bitmap for <1000 distinct values, btree otherwise, per docs; error added because Q7 filters on it), then optimize() again. Word = FTS MultiMatchQuery(W, [input, output]); phrase = BooleanQuery SHOULD of PhraseQuery per column; FTS limit k = countRows() so every match is returned (FTS is top-k only, default 10). SQL contains_tokens() was NOT used: in 0.41 its plan is a full scan of input/output (no index use). disk_bytes = du of the table directory.",
+ "ingest_seconds": 17.378975666,
+ "ingest_spans_per_sec": 46607,
+ "disk_bytes": 820355072,
+ "raw_bytes": 1132541551,
+ "adds": 17,
+ "fragments": 1,
+ "indices": [
+  "error_idx:Bitmap",
+  "input_idx:FTS",
+  "model_idx:Bitmap",
+  "output_idx:FTS",
+  "spanType_idx:Bitmap",
+  "startedAt_idx:BTree",
+  "traceId_idx:BTree",
+  "userId_idx:Bitmap"
+ ],
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 25.29,
+   "warm_ms": [
+    0.7,
+    0.55,
+    0.5,
+    0.48,
+    0.48,
+    0.42,
+    0.44
+   ],
+   "median_warm_ms": 0.48,
+   "note": "FTS MultiMatch input|output, k=rows; count=102 want 102. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 28.85,
+   "warm_ms": [
+    19.52,
+    19.01,
+    19.11,
+    18.5,
+    18.4,
+    18.55,
+    18.28
+   ],
+   "median_warm_ms": 18.55,
+   "note": "FTS k=rows + engine orderBy, first 50 in client; rows=50. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 8.68,
+   "warm_ms": [
+    0.53,
+    0.46,
+    0.51,
+    0.45,
+    0.5,
+    0.45,
+    0.45
+   ],
+   "median_warm_ms": 0.46,
+   "note": "FTS PhraseQuery (positions), k=rows; count=381 want 381. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 0.87,
+   "warm_ms": [
+    0.43,
+    0.41,
+    0.39,
+    0.4,
+    0.36,
+    0.37,
+    0.38
+   ],
+   "median_warm_ms": 0.39,
+   "note": "median ms over 20 traces, all columns; payload_chars=148949. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 7.77,
+   "warm_ms": [
+    1.71,
+    1.69,
+    1.64,
+    1.66,
+    1.63,
+    1.59,
+    1.64
+   ],
+   "median_warm_ms": 1.64,
+   "note": "rows=50. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 33.94,
+   "warm_ms": [
+    28.38,
+    30.41,
+    29.98,
+    29.3,
+    28.75,
+    28.82,
+    27.71
+   ],
+   "median_warm_ms": 28.82,
+   "note": "client-side sum; groups=4. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 86.14,
+   "warm_ms": [
+    56.97,
+    55.34,
+    58.83,
+    57.76,
+    57.28,
+    56.31,
+    56.08
+   ],
+   "median_warm_ms": 56.97,
+   "note": "3 queries, client set ops; count=2515 want 2515. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 8.96,
+   "warm_ms": [
+    3.17,
+    3.13,
+    3.06,
+    3.04,
+    3.07,
+    3.03,
+    2.98
+   ],
+   "median_warm_ms": 3.06,
+   "note": "FTS + prefilter, k=rows; count=867 want 867. cold = 1st run in a new process, OS cache may be warm"
+  }
+ }
+}

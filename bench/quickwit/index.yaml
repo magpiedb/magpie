@@ -1,0 +1,31 @@
+version: 0.9
+index_id: spans
+doc_mapping:
+  mode: strict
+  index_field_presence: true # needed for `error:*` (error IS NOT NULL) in Q7
+  timestamp_field: startedAt
+  field_mappings:
+    - { name: traceId, type: text, tokenizer: raw, fast: true }
+    - { name: spanId, type: text, tokenizer: raw, fast: true }
+    - { name: parentSpanId, type: text, tokenizer: raw }
+    - { name: userId, type: text, tokenizer: raw, fast: true }
+    - { name: spanType, type: text, tokenizer: raw, fast: true }
+    - { name: model, type: text, tokenizer: raw, fast: true }
+    - { name: name, type: text, tokenizer: raw }
+    - { name: error, type: text, tokenizer: default }
+    - name: startedAt
+      type: datetime
+      input_formats: [unix_timestamp]
+      output_format: unix_timestamp_millis
+      fast: true
+      fast_precision: milliseconds
+    - name: endedAt
+      type: datetime
+      input_formats: [unix_timestamp]
+      output_format: unix_timestamp_millis
+    - { name: inputTokens, type: u64, fast: true }
+    - { name: outputTokens, type: u64, fast: true }
+    - { name: input, type: text, tokenizer: default, record: position }
+    - { name: output, type: text, tokenizer: default, record: position }
+search_settings:
+  default_search_fields: [input, output]

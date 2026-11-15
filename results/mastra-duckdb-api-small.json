@@ -1,0 +1,93 @@
+{
+ "engine": "mastra-duckdb",
+ "variant": "api",
+ "profile": "small",
+ "version": "mastra@3867c31d802: @mastra/duckdb 1.14.0, @mastra/core 1.78.0-alpha.2, @mastra/observability 1.20.1-alpha.1, @duckdb/node-api 1.5.2-r.2",
+ "settings": "All Mastra defaults: DuckDBStore memoryLimit 2GB, threads = cores; MastraStorageExporter maxBatchSize 1000, event-sourced strategy. No index (the store makes none). Ingest also writes what a live run writes: 3 span_events rows per span (start, start, end; input stored 2 times) and metric rows (1 duration per span, 2 token per model call). Ingest runs in 1 process with the JSON parse of the source file.",
+ "ingest_seconds": 239.71,
+ "ingest_spans_per_sec": 3379,
+ "disk_bytes": 4555026432,
+ "raw_bytes": 1132541551,
+ "queries": {
+  "Q1": {
+   "ok": false,
+   "cold_ms": null,
+   "warm_ms": [],
+   "note": "not supported by API: no public method searches span input/output text. The only text operator, \"matches\", is allowed on span name and feedback comment only (packages/core trace-query.ts TRACE_QUERY_FIELD_REGISTRY). Cannot count spans that contain a word."
+  },
+  "Q2": {
+   "ok": false,
+   "cold_ms": null,
+   "warm_ms": [],
+   "note": "not supported by API: no public method searches span input/output text. The only text operator, \"matches\", is allowed on span name and feedback comment only (packages/core trace-query.ts TRACE_QUERY_FIELD_REGISTRY). Cannot list spans that contain a word."
+  },
+  "Q3": {
+   "ok": false,
+   "cold_ms": null,
+   "warm_ms": [],
+   "note": "not supported by API: no public method searches span input/output text. The only text operator, \"matches\", is allowed on span name and feedback comment only (packages/core trace-query.ts TRACE_QUERY_FIELD_REGISTRY). Cannot count spans that contain a phrase."
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 13.82,
+   "warm_ms": [
+    13.09,
+    15.09,
+    16.91,
+    18.25,
+    18.39,
+    16.45,
+    15.68
+   ],
+   "note": "getTrace({traceId}) x20, median per trace. payload_chars=148949 (cold = new process, OS cache may be warm)"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 614.2,
+   "warm_ms": [
+    161.75,
+    147.5,
+    118.06,
+    153.95,
+    113.49,
+    144.63,
+    128.63
+   ],
+   "note": "queryTraces, where userId eq, newest 31 days. rows=50 (cold = new process, OS cache may be warm) Alt listTraces({filters:{userId}}): ok=true, first_ms=469.07, median_next7_ms=215.35 (ran after the other queries, so not cold)."
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 21.8,
+   "warm_ms": [
+    11.64,
+    10.17,
+    9.78,
+    10.5,
+    10.04,
+    13.44,
+    14.16
+   ],
+   "note": "API answers: token sum per model from token METRIC rows with metric time >= AGG_FROM (getMetricBreakdown). Metric time is the generation END, so this is \"endedAt >= AGG_FROM\", not the SPEC \"startedAt >= AGG_FROM\". Checked against our own ndjson scan. Equals SPEC truth too: true. No API groups spans by model. (cold = new process, OS cache may be warm)"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 5740.27,
+   "warm_ms": [
+    6323.59,
+    5191.81,
+    4601.49,
+    4966.21,
+    4279.78,
+    4746.79,
+    4907.74
+   ],
+   "note": "aggregateTraces(count) + queryTraces, two spans.some clauses, newest 31 days. count=2515 (cold = new process, OS cache may be warm)"
+  },
+  "Q8": {
+   "ok": false,
+   "cold_ms": null,
+   "warm_ms": [],
+   "note": "not supported by API: no public method searches span input/output text. The only text operator, \"matches\", is allowed on span name and feedback comment only (packages/core trace-query.ts TRACE_QUERY_FIELD_REGISTRY). querySpans can filter spanType and startedAt, but returns pages of spans (no count) and cannot filter on text."
+  }
+ }
+}

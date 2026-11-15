@@ -1,0 +1,125 @@
+{
+ "engine": "duckdb",
+ "variant": "fts",
+ "profile": "heavy",
+ "version": "v1.5.2",
+ "settings": "fts extension, stemmer=none, stopwords=none, conjunctive; phrase order re-checked with contains() on candidates",
+ "ingest_seconds": 231.761020375,
+ "ingest_spans_per_sec": 546,
+ "disk_bytes": 7186952192,
+ "raw_bytes": 4757883053,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 44.06,
+   "warm_ms": [
+    23.07,
+    17.42,
+    18.42,
+    17.46,
+    17.94,
+    18.02,
+    19.63
+   ],
+   "note": "count=39"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 168.87,
+   "warm_ms": [
+    98.84,
+    110.28,
+    114.87,
+    121.82,
+    129.79,
+    138.83,
+    148.34
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 1294.55,
+   "warm_ms": [
+    289.59,
+    313.79,
+    321.99,
+    338.11,
+    371.41,
+    323.24,
+    343.42
+   ],
+   "note": "count=119"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 5.59,
+   "warm_ms": [
+    5.26,
+    5.12,
+    5.11,
+    5.01,
+    5,
+    5,
+    4.75
+   ],
+   "note": "payload_chars=9270352"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 1.62,
+   "warm_ms": [
+    1.38,
+    1.35,
+    1.32,
+    1.33,
+    1.23,
+    1.25,
+    1.29
+   ],
+   "note": "rows=21"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 2.72,
+   "warm_ms": [
+    2.5,
+    2.51,
+    2.68,
+    2.44,
+    2.67,
+    2.44,
+    2.57
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 9.63,
+   "warm_ms": [
+    9.34,
+    9.28,
+    9.41,
+    9.08,
+    9.19,
+    9,
+    9.09
+   ],
+   "note": "count=374"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 89.7,
+   "warm_ms": [
+    108.92,
+    119.15,
+    125.45,
+    133.8,
+    140.52,
+    151.49,
+    149.9
+   ],
+   "note": "count=160"
+  }
+ }
+}

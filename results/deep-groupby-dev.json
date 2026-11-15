@@ -1,0 +1,941 @@
+{
+  "answers": {
+    "a": {
+      "user_1": 1767,
+      "user_100": 4820,
+      "user_101": 5805,
+      "user_104": 8629,
+      "user_106": 1232,
+      "user_107": 1037,
+      "user_108": 4018,
+      "user_110": 5798,
+      "user_111": 4304,
+      "user_118": 1532,
+      "user_128": 4788,
+      "user_135": 7613,
+      "user_144": 8056,
+      "user_147": 7298,
+      "user_151": 1080,
+      "user_160": 3549,
+      "user_164": 892,
+      "user_165": 7758,
+      "user_169": 2236,
+      "user_17": 987,
+      "user_171": 922,
+      "user_177": 1056,
+      "user_185": 4703,
+      "user_187": 5427,
+      "user_190": 3236,
+      "user_191": 7171,
+      "user_201": 2309,
+      "user_211": 4128,
+      "user_213": 4805,
+      "user_215": 1294,
+      "user_216": 4161,
+      "user_232": 2248,
+      "user_235": 1851,
+      "user_241": 1532,
+      "user_242": 3926,
+      "user_246": 1488,
+      "user_247": 17296,
+      "user_250": 6815,
+      "user_251": 2551,
+      "user_252": 5615,
+      "user_255": 9147,
+      "user_257": 6239,
+      "user_259": 6649,
+      "user_263": 1853,
+      "user_267": 1665,
+      "user_268": 3292,
+      "user_274": 2898,
+      "user_283": 1050,
+      "user_284": 3623,
+      "user_285": 5078,
+      "user_287": 5612,
+      "user_292": 1851,
+      "user_293": 3617,
+      "user_294": 4754,
+      "user_295": 3516,
+      "user_297": 686,
+      "user_302": 6361,
+      "user_307": 694,
+      "user_308": 6735,
+      "user_310": 5897,
+      "user_313": 3323,
+      "user_318": 6883,
+      "user_323": 1161,
+      "user_324": 5506,
+      "user_328": 6694,
+      "user_329": 5005,
+      "user_330": 403,
+      "user_331": 585,
+      "user_332": 1373,
+      "user_336": 3744,
+      "user_337": 1531,
+      "user_342": 5467,
+      "user_343": 1153,
+      "user_351": 4949,
+      "user_357": 3963,
+      "user_358": 1884,
+      "user_359": 1243,
+      "user_360": 1045,
+      "user_365": 5794,
+      "user_367": 1047,
+      "user_369": 5437,
+      "user_37": 1303,
+      "user_372": 2340,
+      "user_375": 854,
+      "user_379": 5044,
+      "user_391": 8740,
+      "user_395": 1248,
+      "user_396": 7933,
+      "user_398": 6251,
+      "user_402": 900,
+      "user_409": 3261,
+      "user_414": 1543,
+      "user_42": 3028,
+      "user_421": 2747,
+      "user_427": 3819,
+      "user_428": 4771,
+      "user_43": 7095,
+      "user_431": 3180,
+      "user_432": 2002,
+      "user_436": 3908,
+      "user_44": 6635,
+      "user_442": 1252,
+      "user_443": 5257,
+      "user_452": 2062,
+      "user_46": 1185,
+      "user_461": 7891,
+      "user_462": 7644,
+      "user_468": 4445,
+      "user_470": 4602,
+      "user_475": 2696,
+      "user_484": 1091,
+      "user_485": 1022,
+      "user_486": 2862,
+      "user_492": 6634,
+      "user_495": 1783,
+      "user_56": 5260,
+      "user_59": 4045,
+      "user_65": 2194,
+      "user_7": 5632,
+      "user_72": 3483,
+      "user_75": 8099,
+      "user_77": 3877,
+      "user_8": 3543,
+      "user_81": 6151,
+      "user_82": 12508,
+      "user_87": 1629,
+      "user_89": 945,
+      "user_9": 4752,
+      "user_91": 1741,
+      "user_93": 12139,
+      "user_95": 4872,
+      "user_97": 4167,
+      "user_98": 7469
+    },
+    "b": [
+      [
+        "a5445b494e2bcdb480500057779c66c2",
+        8761
+      ],
+      [
+        "97c9c647ab7fa4e735036fc8d2a4da28",
+        8740
+      ],
+      [
+        "19a54f27e6d8dfd839fae3225dc99784",
+        8535
+      ],
+      [
+        "025a78e26c1a171b1f73694a101cf1eb",
+        8099
+      ],
+      [
+        "710c5f60faae97de7cd11696d274cd17",
+        8065
+      ],
+      [
+        "46095eb768bb7e8d09afdd73de2fab0b",
+        8056
+      ],
+      [
+        "ea5fe94c9259fce246541b2cba8582db",
+        7891
+      ],
+      [
+        "6129edfc400b2eaa7df1750eab72844f",
+        7758
+      ],
+      [
+        "d6caa5406b15529b2896ff996c2bb8cc",
+        7704
+      ],
+      [
+        "a1071cdd9bb1333e5ea8f71badc40b9c",
+        7644
+      ],
+      [
+        "51167f6ffef2ec49c458ba21d35f395e",
+        7613
+      ],
+      [
+        "c023cec0a5cd3167d15481ebede4c669",
+        7469
+      ],
+      [
+        "bcbb74d39162bd7f135f50b468dfcc99",
+        7298
+      ],
+      [
+        "dbf8a1d26ac61cbe67dd98ea3248f9c0",
+        7171
+      ],
+      [
+        "043712978f7e9b720079c0f4779d3614",
+        7095
+      ],
+      [
+        "2772b5df1dc6226ae8c653cbdb868e53",
+        6935
+      ],
+      [
+        "a8df4f63dc4a007df5558b332949db60",
+        6883
+      ],
+      [
+        "824cedcb5eb4f3023df16d461177ca69",
+        6815
+      ],
+      [
+        "12f468e07373348b96a2d4d79078c5c6",
+        6735
+      ],
+      [
+        "c9d495f9bff247973b0a83470d312d01",
+        6694
+      ],
+      [
+        "1190bd63dd29a111a9c5e354a24ea4b1",
+        6634
+      ],
+      [
+        "7793475451db4cddb33b43b3748cb03c",
+        6361
+      ],
+      [
+        "4a55d0ad4243749b75bc7b3856a72a13",
+        6251
+      ],
+      [
+        "14592860db907f8a3eb8366a0e04b17b",
+        6217
+      ],
+      [
+        "895f1be5d768230a7d4542323f07329d",
+        6151
+      ],
+      [
+        "89b233c614a7fbec0e11866ac4e1e4e2",
+        5897
+      ],
+      [
+        "1a9a4c783de1a48fa521ab2ca8e6a600",
+        5805
+      ],
+      [
+        "d545e4a8a1a41e9ca074040717361b49",
+        5798
+      ],
+      [
+        "5ef8be8dec76eac11ace098dccc84b19",
+        5794
+      ],
+      [
+        "14adbb0abfd2279713a553dfbc94e281",
+        5632
+      ],
+      [
+        "41c58524ba837f630869046fafc54e13",
+        5615
+      ],
+      [
+        "cd06de05eb81738b9d4bf38951f79402",
+        5612
+      ],
+      [
+        "7b2d0eb034620b0c0cd54c3b49ee2c11",
+        5573
+      ],
+      [
+        "3c7a24caf9d2641d1f0fd159d49c9ab9",
+        5506
+      ],
+      [
+        "ebc313b8c2f45bdee89a2857d19889e2",
+        5467
+      ],
+      [
+        "3980b8a0cbfcaafb8d1b747c3b8bb666",
+        5437
+      ],
+      [
+        "af50b952754eee1be4c556de86b7a6f8",
+        5427
+      ],
+      [
+        "d222d0eeecae7f8caff2819daf9d0525",
+        5260
+      ],
+      [
+        "c31f1a1b60b605536af40b557b84a6d5",
+        5257
+      ],
+      [
+        "415fecbe811f402dc1c0c6e6204eb700",
+        5078
+      ],
+      [
+        "07c4cf04c174b93a42478db2d360361f",
+        5044
+      ],
+      [
+        "a17f8cc2016f4eb6749495eae79a8292",
+        5005
+      ],
+      [
+        "923897d4249d65731b51bfd31407b1eb",
+        4949
+      ],
+      [
+        "7df1d398b3620afc5932385820257473",
+        4939
+      ],
+      [
+        "6d4fc7580a880ac4de3343a0015888f5",
+        4872
+      ],
+      [
+        "24517c82a6846be06a31eb218ea55318",
+        4820
+      ],
+      [
+        "a9ec1a76d69443a3ca2eaaebe001e6a0",
+        4805
+      ],
+      [
+        "89f14a815fe2ad25f2bd18820887ab03",
+        4788
+      ],
+      [
+        "83c35c0ef0b2749126b484b2e678b560",
+        4771
+      ],
+      [
+        "993c345ad1dcbc3934924db3943e9d23",
+        4754
+      ]
+    ],
+    "b2_top50_ordered_by_sum": [
+      [
+        "a5445b494e2bcdb480500057779c66c2",
+        8761
+      ],
+      [
+        "97c9c647ab7fa4e735036fc8d2a4da28",
+        8740
+      ],
+      [
+        "19a54f27e6d8dfd839fae3225dc99784",
+        8535
+      ],
+      [
+        "025a78e26c1a171b1f73694a101cf1eb",
+        8099
+      ],
+      [
+        "710c5f60faae97de7cd11696d274cd17",
+        8065
+      ],
+      [
+        "46095eb768bb7e8d09afdd73de2fab0b",
+        8056
+      ],
+      [
+        "ea5fe94c9259fce246541b2cba8582db",
+        7891
+      ],
+      [
+        "6129edfc400b2eaa7df1750eab72844f",
+        7758
+      ],
+      [
+        "d6caa5406b15529b2896ff996c2bb8cc",
+        7704
+      ],
+      [
+        "a1071cdd9bb1333e5ea8f71badc40b9c",
+        7644
+      ],
+      [
+        "51167f6ffef2ec49c458ba21d35f395e",
+        7613
+      ],
+      [
+        "c023cec0a5cd3167d15481ebede4c669",
+        7469
+      ],
+      [
+        "bcbb74d39162bd7f135f50b468dfcc99",
+        7298
+      ],
+      [
+        "dbf8a1d26ac61cbe67dd98ea3248f9c0",
+        7171
+      ],
+      [
+        "043712978f7e9b720079c0f4779d3614",
+        7095
+      ],
+      [
+        "2772b5df1dc6226ae8c653cbdb868e53",
+        6935
+      ],
+      [
+        "a8df4f63dc4a007df5558b332949db60",
+        6883
+      ],
+      [
+        "824cedcb5eb4f3023df16d461177ca69",
+        6815
+      ],
+      [
+        "12f468e07373348b96a2d4d79078c5c6",
+        6735
+      ],
+      [
+        "c9d495f9bff247973b0a83470d312d01",
+        6694
+      ],
+      [
+        "1190bd63dd29a111a9c5e354a24ea4b1",
+        6634
+      ],
+      [
+        "7793475451db4cddb33b43b3748cb03c",
+        6361
+      ],
+      [
+        "4a55d0ad4243749b75bc7b3856a72a13",
+        6251
+      ],
+      [
+        "14592860db907f8a3eb8366a0e04b17b",
+        6217
+      ],
+      [
+        "895f1be5d768230a7d4542323f07329d",
+        6151
+      ],
+      [
+        "89b233c614a7fbec0e11866ac4e1e4e2",
+        5897
+      ],
+      [
+        "1a9a4c783de1a48fa521ab2ca8e6a600",
+        5805
+      ],
+      [
+        "d545e4a8a1a41e9ca074040717361b49",
+        5798
+      ],
+      [
+        "5ef8be8dec76eac11ace098dccc84b19",
+        5794
+      ],
+      [
+        "14adbb0abfd2279713a553dfbc94e281",
+        5632
+      ],
+      [
+        "41c58524ba837f630869046fafc54e13",
+        5615
+      ],
+      [
+        "cd06de05eb81738b9d4bf38951f79402",
+        5612
+      ],
+      [
+        "7b2d0eb034620b0c0cd54c3b49ee2c11",
+        5573
+      ],
+      [
+        "3c7a24caf9d2641d1f0fd159d49c9ab9",
+        5506
+      ],
+      [
+        "ebc313b8c2f45bdee89a2857d19889e2",
+        5467
+      ],
+      [
+        "3980b8a0cbfcaafb8d1b747c3b8bb666",
+        5437
+      ],
+      [
+        "af50b952754eee1be4c556de86b7a6f8",
+        5427
+      ],
+      [
+        "d222d0eeecae7f8caff2819daf9d0525",
+        5260
+      ],
+      [
+        "c31f1a1b60b605536af40b557b84a6d5",
+        5257
+      ],
+      [
+        "415fecbe811f402dc1c0c6e6204eb700",
+        5078
+      ],
+      [
+        "07c4cf04c174b93a42478db2d360361f",
+        5044
+      ],
+      [
+        "a17f8cc2016f4eb6749495eae79a8292",
+        5005
+      ],
+      [
+        "923897d4249d65731b51bfd31407b1eb",
+        4949
+      ],
+      [
+        "7df1d398b3620afc5932385820257473",
+        4939
+      ],
+      [
+        "6d4fc7580a880ac4de3343a0015888f5",
+        4872
+      ],
+      [
+        "24517c82a6846be06a31eb218ea55318",
+        4820
+      ],
+      [
+        "a9ec1a76d69443a3ca2eaaebe001e6a0",
+        4805
+      ],
+      [
+        "89f14a815fe2ad25f2bd18820887ab03",
+        4788
+      ],
+      [
+        "83c35c0ef0b2749126b484b2e678b560",
+        4771
+      ],
+      [
+        "993c345ad1dcbc3934924db3943e9d23",
+        4754
+      ]
+    ],
+    "c": {
+      "20728": 26,
+      "20729": 21,
+      "20730": 67,
+      "20731": 50,
+      "20732": 42,
+      "20733": 28,
+      "20734": 33,
+      "20735": 43,
+      "20736": 12,
+      "20737": 26,
+      "20738": 46,
+      "20739": 38,
+      "20740": 50,
+      "20741": 82,
+      "20742": 52,
+      "20743": 32,
+      "20744": 62,
+      "20745": 77,
+      "20746": 49,
+      "20747": 11,
+      "20748": 52,
+      "20749": 72,
+      "20750": 40,
+      "20751": 44,
+      "20752": 56,
+      "20753": 80,
+      "20754": 54,
+      "20755": 15,
+      "20756": 10,
+      "20757": 61
+    },
+    "c2_date_histogram": {
+      "20728": 26,
+      "20729": 21,
+      "20730": 67,
+      "20731": 50,
+      "20732": 42,
+      "20733": 28,
+      "20734": 33,
+      "20735": 43,
+      "20736": 12,
+      "20737": 26,
+      "20738": 46,
+      "20739": 38,
+      "20740": 50,
+      "20741": 82,
+      "20742": 52,
+      "20743": 32,
+      "20744": 62,
+      "20745": 77,
+      "20746": 49,
+      "20747": 11,
+      "20748": 52,
+      "20749": 72,
+      "20750": 40,
+      "20751": 44,
+      "20752": 56,
+      "20753": 80,
+      "20754": 54,
+      "20755": 15,
+      "20756": 10,
+      "20757": 61
+    },
+    "d": {
+      "user_1": 1767,
+      "user_100": 4552,
+      "user_101": 5420,
+      "user_104": 8357,
+      "user_106": 781,
+      "user_107": 754,
+      "user_108": 3751,
+      "user_110": 5623,
+      "user_111": 4304,
+      "user_118": 810,
+      "user_128": 4788,
+      "user_135": 7355,
+      "user_144": 8056,
+      "user_147": 7298,
+      "user_151": 1080,
+      "user_160": 2934,
+      "user_165": 7758,
+      "user_169": 1989,
+      "user_17": 674,
+      "user_171": 0,
+      "user_185": 3740,
+      "user_187": 4548,
+      "user_190": 3236,
+      "user_191": 7171,
+      "user_201": 1273,
+      "user_211": 3637,
+      "user_213": 4805,
+      "user_215": 1294,
+      "user_235": 1558,
+      "user_241": 1532,
+      "user_242": 2894,
+      "user_246": 1195,
+      "user_247": 15845,
+      "user_250": 6815,
+      "user_251": 2171,
+      "user_252": 5356,
+      "user_255": 9147,
+      "user_257": 3140,
+      "user_259": 6150,
+      "user_263": 1209,
+      "user_267": 1665,
+      "user_268": 802,
+      "user_274": 2570,
+      "user_283": 1050,
+      "user_284": 2584,
+      "user_285": 5078,
+      "user_287": 5276,
+      "user_292": 1851,
+      "user_293": 1095,
+      "user_294": 4591,
+      "user_295": 2213,
+      "user_297": 686,
+      "user_302": 6361,
+      "user_307": 694,
+      "user_308": 6735,
+      "user_310": 5536,
+      "user_313": 2330,
+      "user_318": 6883,
+      "user_324": 5506,
+      "user_328": 6426,
+      "user_329": 3740,
+      "user_330": 276,
+      "user_331": 0,
+      "user_332": 951,
+      "user_336": 3192,
+      "user_337": 1531,
+      "user_342": 5467,
+      "user_343": 1153,
+      "user_351": 4551,
+      "user_357": 3963,
+      "user_358": 1740,
+      "user_359": 889,
+      "user_360": 677,
+      "user_365": 5794,
+      "user_367": 782,
+      "user_369": 5162,
+      "user_37": 1303,
+      "user_372": 2158,
+      "user_375": 0,
+      "user_379": 5044,
+      "user_391": 8740,
+      "user_395": 1248,
+      "user_396": 7933,
+      "user_398": 6251,
+      "user_402": 900,
+      "user_409": 2966,
+      "user_414": 1248,
+      "user_42": 3028,
+      "user_421": 1337,
+      "user_427": 3368,
+      "user_428": 1722,
+      "user_43": 4825,
+      "user_431": 2194,
+      "user_432": 2002,
+      "user_436": 3483,
+      "user_44": 2982,
+      "user_442": 1252,
+      "user_443": 4796,
+      "user_452": 1541,
+      "user_46": 0,
+      "user_461": 7891,
+      "user_462": 7644,
+      "user_468": 4129,
+      "user_470": 4260,
+      "user_475": 2513,
+      "user_484": 892,
+      "user_485": 0,
+      "user_486": 2862,
+      "user_492": 5668,
+      "user_495": 0,
+      "user_56": 4227,
+      "user_59": 4045,
+      "user_65": 1926,
+      "user_7": 5419,
+      "user_72": 3483,
+      "user_75": 6909,
+      "user_77": 3877,
+      "user_8": 2500,
+      "user_81": 6151,
+      "user_82": 11233,
+      "user_87": 1474,
+      "user_89": 945,
+      "user_9": 4421,
+      "user_91": 1741,
+      "user_93": 12139,
+      "user_95": 4872,
+      "user_97": 3862,
+      "user_98": 7469
+    },
+    "d_filter_only": 671
+  },
+  "b2_equals_exact_answer": true,
+  "b_fails_with_default_limits": null,
+  "engine": "tantivy",
+  "experiment": "groupby",
+  "groups": {
+    "days": 30,
+    "traces": 150,
+    "users": 133,
+    "users_with_common_word": 128
+  },
+  "index": {
+    "commits": 1,
+    "disk_bytes": 3771581,
+    "extra_fields": true,
+    "ingest_seconds": 0.695164667,
+    "raw_bytes": 3147583,
+    "segments": 1,
+    "spans": 1331,
+    "term_dictionary": "fst",
+    "threads": 8,
+    "writer_heap_bytes": 1073741824
+  },
+  "indexing_threads": 8,
+  "profile": "dev",
+  "search_threads": 1,
+  "settings": "Index built like the first harness plus 2 extra fast fields (tokens, startedAtDate); 1 segments, no force merge. New process, 1 IndexReader, fresh Searcher per run, 1 search thread(s), mmap directory; cold_ms = first run, OS file cache not cleared. Index open 4.02 ms (not in query times). Aggregation limits: tantivy default = 500 MB memory + 65000 buckets. Answers are compared with DuckDB by groupby-duckdb.mjs, which adds the `duckdb` and `equal` blocks to this file.",
+  "spans": 1331,
+  "tantivy": {
+    "a": {
+      "cold_ms": 1.338584,
+      "note": "terms(userId, size 1000) + 2 sum sub-aggs, added in the client; default limits",
+      "warm_ms": [
+        0.505542,
+        0.466333,
+        0.46279200000000004,
+        0.44829199999999997,
+        0.43754200000000004,
+        0.444042,
+        0.437125
+      ]
+    },
+    "b": {
+      "cold_ms": 0.444625,
+      "note": "terms(traceId, size = segment_size = 151 = every trace) + 2 sum sub-aggs; client adds, sorts, keeps 50. With default limits (bucket limit 65000, memory 500 MB): works; timed runs use default limits",
+      "warm_ms": [
+        0.438083,
+        0.419583,
+        0.393959,
+        0.392,
+        0.39399999999999996,
+        0.386167,
+        0.397583
+      ]
+    },
+    "b2_top50_ordered_by_sum": {
+      "cold_ms": 0.412958,
+      "note": "extra fast field tokens = inputTokens + outputTokens; terms(traceId, size 50, order by sum(tokens) desc, segment_size default = 500), default limits. Each segment returns only its own top 500, so the answer is approximate. Equal to the exact answer (b) on this data: true",
+      "warm_ms": [
+        0.193791,
+        0.151417,
+        0.153875,
+        0.13908299999999998,
+        0.135875,
+        0.140834,
+        0.140417
+      ]
+    },
+    "c": {
+      "cold_ms": 0.08591599999999999,
+      "note": "histogram(startedAt i64, interval 86400000 ms); empty buckets dropped in the client; default limits",
+      "warm_ms": [
+        0.023833,
+        0.021458,
+        0.022792,
+        0.021208,
+        0.020667,
+        0.020458999999999998,
+        0.022916
+      ]
+    },
+    "c2_date_histogram": {
+      "cold_ms": 0.046208,
+      "note": "date_histogram needs a date field: extra fast field startedAtDate (seconds precision), fixed_interval 1d",
+      "warm_ms": [
+        0.030583000000000003,
+        0.026375,
+        0.025666,
+        0.028083,
+        0.025875,
+        0.025582999999999998,
+        0.025375
+      ]
+    },
+    "d": {
+      "cold_ms": 1.266209,
+      "note": "same as (a) with query: COMMON in input OR output",
+      "warm_ms": [
+        0.28195899999999996,
+        0.269208,
+        0.26245799999999997,
+        0.259625,
+        0.258958,
+        0.261042,
+        0.25870899999999997
+      ]
+    },
+    "d_filter_only": {
+      "cold_ms": 0.024,
+      "note": "count of spans with COMMON, no aggregation (the text filter by itself)",
+      "warm_ms": [
+        0.0067079999999999996,
+        0.006167000000000001,
+        0.006166,
+        0.006125,
+        0.006166,
+        0.006125,
+        0.006125
+      ]
+    }
+  },
+  "version": "tantivy v0.27.0, index_format v7",
+  "writer_heap_bytes": 1073741824,
+  "duckdb": {
+    "version": "v1.5.2",
+    "threads": 10,
+    "load_seconds": 0.008407625,
+    "settings": "in-memory DuckDB, one row per span, 7 columns read from the ndjson file (load time not in query times), 10 threads (default); results read into the client. cold_ms = first run after load. (d) uses a whole-word regexp on input and output; d_filter_only is that filter with count(*) only.",
+    "queries": {
+      "a": {
+        "cold_ms": 3.257209,
+        "warm_ms": [
+          0.715791,
+          0.574541,
+          0.577209,
+          0.581,
+          0.534916,
+          0.522,
+          0.467583
+        ],
+        "sql": "select userId, sum(inputTokens + outputTokens)::BIGINT from spans group by 1"
+      },
+      "b": {
+        "cold_ms": 1.4905,
+        "warm_ms": [
+          0.495625,
+          1.284916,
+          0.497791,
+          0.461916,
+          0.54275,
+          0.492042,
+          0.476417
+        ],
+        "sql": "select traceId, sum(inputTokens + outputTokens)::BIGINT s from spans group by 1 order by s desc, traceId asc limit 50"
+      },
+      "c": {
+        "cold_ms": 0.673,
+        "warm_ms": [
+          0.350625,
+          0.345459,
+          0.348625,
+          0.326583,
+          0.292542,
+          0.3135,
+          0.312333
+        ],
+        "sql": "select startedAt // 86400000, count(*) from spans group by 1"
+      },
+      "d": {
+        "cold_ms": 4.740625,
+        "warm_ms": [
+          4.073084,
+          4.688292,
+          4.003083,
+          4.121667,
+          4.093584,
+          4.045,
+          4.072
+        ],
+        "sql": "select userId, sum(inputTokens + outputTokens)::BIGINT from spans where (regexp_matches(input, '(^|[^a-z])zqcommonword([^a-z]|$)') or regexp_matches(output, '(^|[^a-z])zqcommonword([^a-z]|$)')) group by 1"
+      },
+      "d_filter_only": {
+        "cold_ms": 3.902709,
+        "warm_ms": [
+          3.635667,
+          3.568958,
+          3.547875,
+          3.692375,
+          3.598375,
+          3.4985,
+          3.604625
+        ],
+        "sql": "select count(*) from spans where (regexp_matches(input, '(^|[^a-z])zqcommonword([^a-z]|$)') or regexp_matches(output, '(^|[^a-z])zqcommonword([^a-z]|$)'))"
+      }
+    }
+  },
+  "equal": {
+    "a": true,
+    "b": true,
+    "c": true,
+    "d": true,
+    "d_filter_only": true
+  },
+  "ok": true
+}

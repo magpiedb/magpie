@@ -1,0 +1,142 @@
+# Plan
+
+What we build, in what order, and what we do not build. Each decision points to a finding in [FINDINGS.md](FINDINGS.md) (F1 to F13) or an open question (O1 to O7).
+
+## Goal
+
+**Magpie: an embedded store for AI-agent traces.** A library you add to your app, like SQLite. No server.
+
+It must do three things in one engine:
+
+1. Full-text search over prompts and responses in milliseconds, at any data size.
+2. Fetch a whole trace, and filter and sum over traces, in milliseconds.
+3. Keep its data as immutable files that can live on object storage.
+
+No open-source tool we tested does all three (F5, F6, F13).
+
+**Who it is for:** anyone who stores agent traces and does not want to run ClickHouse. It takes standard OpenTelemetry spans, so it is not tied to one framework.
+
+**Not the goal:** to match Braintrust's scale. They run many machines for many customers. Magpie is one process, sized for one team or one product. The file layout must not block growth later (see "Scale path").
+
+## Foundation decisions
+
+| # | Decision | Why | Finding |
+|---|---|---|---|
+| D1 | Build on the `tantivy` crate. Do not write an index. | Fastest on all 8 queries on big spans. One crate gives text index, columns and document store. | F2, F3 |
+| D2 | One engine. No DuckDB or ClickHouse beside it. | Tantivy sums are level with DuckDB for normal group counts and far faster when a text filter is in the query. | F4, F8 |
+| D3 | Store derived numbers at write time (total tokens, cost, has-error). | Tantivy cannot order by a sum of two fields. A precomputed column made the query 11x faster. | F8 |
+| D4 | One index writer thread per store. | Keeps the spans of a trace together: smaller disk, faster trace queries, and faster bulk load in our test. | F4 |
+| D5 | Commit on a timer (default 500 ms). No "merge the log into reads" path. | A commit takes 44 to 113 ms. New data is searchable in 150 to 600 ms. That is fresh enough. | F7 |
+| D6 | A write log, for durability only. | A commit every 500 ms means a crash can lose 500 ms of spans. The log closes that gap. It is replayed on start. | F7 |
+| D7 | Object storage is the durable home. Local disk is the cache that queries read. | A cold query needs 24 to 64 separate reads. That is fine on local disk and slow over a network. | F10 |
+| D8 | `sstable` term dictionary from day one. | With the default format a first query reads the whole dictionary (11 MB). With `sstable`: 0.07 MB. Changing later needs a re-index. | F10 |
+| D9 | Keep segment count low. Merging is a required background job. | 25 reads to open each segment. | F10 |
+| D10 | A byte limit on spans in flight at ingest. | 50 MB spans pushed memory to 1.2 GB, and the writer's own budget did not stop it. | F9 |
+| D11 | Rust core, bindings on top (`napi-rs` for Node first, `pyo3` for Python later). | Tantivy is Rust. Agent code is TypeScript and Python. | |
+| D12 | The benchmark in `bench/` is the project's test. Every change keeps the 8 checks correct. | It already caught two wrong-but-fast results in our own code. | F1 |
+
+## What we do not build
+
+| Not building | Why |
+|---|---|
+| Our own index format or text engine | Tantivy is done and measured. (F2) |
+| Our own query language | Prior art exists (TraceQL). Start with a typed API. (F13) |
+| A trace-level query layer for other databases | Already exists in Mastra and in TraceQL tools. (F13) |
+| A plugin for ClickHouse or DuckDB | They lose on text search by 10x to 1,000x, and phrase search stays slow with an index. (F2, F4) |
+| A wrapper around LanceDB or Quickwit | LanceDB has no count and no sums. Quickwit is a server with no joins. (F6) |
+| Many writers on many machines | Not needed for the goal. Kept possible by the file layout. |
+| A web UI | Other tools have one. Magpie is the storage under them. |
+| LLM features (topic clustering, pattern finding) | A product on top of a store. The store comes first. |
+| A separate blob store for big spans | Spans of 200 MB index and search correctly. (F9) |
+
+## Data shape
+
+Name the shape before the code.
+
+**Span** (one document in the index):
+
+| field | type | indexed as |
+|---|---|---|
+| `trace_id`, `span_id`, `parent_span_id` | string | exact match, column |
+| `started_at`, `ended_at` | time (ms) | column, range |
+| `name`, `kind` (`llm`, `tool`, `agent`, ...) | string | exact match, column |
+| `model`, `user_id`, `session_id` | string | exact match, column |
+| `input_tokens`, `output_tokens`, `total_tokens`, `cost` | number | column |
+| `has_error` | bool | column |
+| `error` | text | full text |
+| `input`, `output` | text | full text with positions, stored |
+| `attributes` | JSON | stored; chosen keys promoted to columns by config |
+
+**On disk:**
+
+```
+store/
+  manifest.json        which segments are live, and the last log number that is inside them
+  wal/000123.log       spans accepted but not yet committed to a segment
+  segments/<id>.*      immutable Tantivy segment files
+```
+
+Four rules that keep the scale path open:
+
+1. A segment file never changes after it is written.
+2. Every write batch gets a number that only goes up.
+3. The manifest is the only thing that says which files are live. Readers start from it.
+4. All file access goes through one interface (`object_store`), also on local disk.
+
+## Steps
+
+One step per sitting. Each ends with a check that fails if the step is broken. A step is not done until the 8 benchmark checks still pass.
+
+| step | build | done when | closes |
+|---|---|---|---|
+| 1 | Cargo workspace. `magpie-core` crate with the span schema above (D3, D8) and `Store::open`, `write(spans)`, `commit()`. Move the Tantivy benchmark onto this crate. | The 8 queries pass through `magpie-core`. Times are within 10% of `bench/tantivy`. | |
+| 2 | Query API: `search(text, filters, sort, limit)`, `count(...)`, `get_trace(id)`, `aggregate(group_by, sums, filters)`, `traces_where(any_span: [...])`. | Each of Q1 to Q8 is one API call, checked against truth. | |
+| 3 | Zstd for the document store. Measure. | Disk / raw on heavy data is reported for LZ4 and zstd, with query times for both. | O2 |
+| 4 | Write log (D6): append, fsync, replay on open, truncate after commit. | Kill the process at a random point during ingest, 100 times. After restart, every acknowledged span is there and none is there twice. | O7 |
+| 5 | Commit timer and background merge policy (D5, D9). Byte limit at ingest (D10). | The freshness test runs through `magpie-core` for 30 minutes: p99 write-to-searchable under 1 s, segment count stays bounded, memory stays bounded with 50 MB spans. | O3, O4 |
+| 6 | Span updates: `start` then `end`, late scores (O6). First design to test: buffer open spans in the write log and index a span once, when it ends or after a timeout; late scores as small separate documents joined at read time. | A trace written as start and end events gives the same query answers as the same trace written whole. | O6 |
+| 7 | Manifest and the `object_store` interface, local disk only (rules 1 to 4). | All tests pass with every file read and write going through the interface. | |
+| 8 | Object storage: upload sealed segments, open a store from a bucket, local disk cache with range reads. Test on MinIO, then on real S3. | Cold open and cold query times on S3 are measured and written into FINDINGS. A second process can open the same bucket read-only and get the same answers. | O1 |
+| 9 | Node binding with `napi-rs`: `open`, `write`, `search`, `getTrace`, `aggregate`. Prebuilt binaries for macOS and Linux. | `npm install` and a 10-line script that writes and searches spans. | |
+| 10 | OpenTelemetry in: accept OTLP spans, map GenAI attributes to the span fields. | A real agent run exported with a standard OTel SDK is searchable. First real prompt data goes into the benchmark. | O5 |
+| 11 | First adapter for a real framework (Mastra's storage interface is the first candidate, because it has a large test suite to run against). | The framework's own observability tests pass on Magpie, and its text search works on input and output. | |
+| 12 | Publish: README with the benchmark tables, the method, and the limits. | Someone else can run `bench/` and get numbers of the same shape. | |
+
+Steps 1 to 5 are the engine on one disk. Steps 6 to 8 are the parts that are hard to change later. Steps 9 to 12 make it usable by others.
+
+## Stop conditions
+
+Stop and rethink if one of these happens. Do not push on.
+
+| If | Then |
+|---|---|
+| Step 1: the `sstable` build is more than 2x slower than the default on the 8 queries | D8 is wrong. Re-test the trade against cold-read cost. |
+| Step 5: memory or segment count grows without bound in the 30-minute run | The commit-timer design (D5) is wrong. Look at Braintrust's log-merge design again. |
+| Step 6: no update design keeps Q4 and Q7 within 2x of today's times | Tantivy's no-update model does not fit traces. This is the largest unknown in the plan. |
+| Step 8: a cold query from S3 with the local cache takes more than 5 s | The object-storage goal is not met. Magpie is then "local with backup to S3", and SQLite with FTS5 plus a replication tool is nearly as good. Say so in the README. |
+
+## Scale path
+
+Not built now. Kept possible by the four file rules.
+
+| later | what changes | why it is possible |
+|---|---|---|
+| More readers | Start more processes that open the same bucket read-only. | Segments never change. The manifest says what is live. |
+| Writer and readers on different machines | Readers poll the manifest. | Same. |
+| More than one writer | The write number moves from the process to a shared service. Each writer makes its own segments. One compactor merges. | Rule 2. This is the hard one: months of work. |
+| Many tenants | One store per tenant, one prefix per store in the bucket. | A store is only a directory. |
+| Heavy analytics (group by 100,000+ keys) | Export segments' columns to Parquet for DuckDB. | Tantivy lost this one case by 20x (F8). It is not a trace query, so it can wait. |
+
+## Stack
+
+| part | choice |
+|---|---|
+| language | Rust |
+| index, columns, document store | `tantivy` 0.27 with the `quickwit` feature (sstable dictionary) |
+| files | `object_store` crate |
+| write log | our own append-only files |
+| Node binding | `napi-rs` |
+| Python binding (later) | `pyo3` |
+| span input | OTLP via `opentelemetry-proto` |
+| local object storage for tests | MinIO in Docker |
+| tests | `bench/` (8 known-answer queries, two data sizes) plus `cargo test` |

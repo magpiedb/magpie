@@ -1,0 +1,125 @@
+{
+ "engine": "postgres",
+ "variant": "gin",
+ "profile": "dev",
+ "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+ "settings": "Docker postgres:18.7 image, --memory 4g, --shm-size 1g, data bind-mounted from bench/postgres/.data (Docker Desktop virtiofs). Non-default: autovacuum_worker_slots=16, DateStyle=ISO, MDY, default_text_search_config=pg_catalog.english, dynamic_shared_memory_type=posix, effective_cache_size=3GB, lc_messages=en_US.utf8, lc_monetary=en_US.utf8, lc_numeric=en_US.utf8, lc_time=en_US.utf8, listen_addresses=*, log_timezone=Etc/UTC, maintenance_work_mem=1GB, max_connections=100, max_wal_size=8GB, min_wal_size=80MB, shared_buffers=1GB, TimeZone=Etc/UTC, work_mem=64MB (shared_buffers 1GB: ~1/4 of the container; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), GIN on to_tsvector('simple', input || ' ' || output), VACUUM ANALYZE, CHECKPOINT. Word = @@ to_tsquery('simple', w); phrase = @@ phraseto_tsquery('simple', p) (a <-> b <-> c). Limits: tsvector max 1 MB per row, positions capped at 16383, max 256 positions per lexeme. Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 0.7216997079999999,
+ "ingest_spans_per_sec": 1844,
+ "disk_bytes": 6799360,
+ "raw_bytes": 3147583,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 10.037,
+   "warm_ms": [
+    0.595,
+    0.427,
+    0.337,
+    0.386,
+    0.498,
+    0.399,
+    0.342
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 3.216,
+   "warm_ms": [
+    0.758,
+    0.564,
+    0.517,
+    0.52,
+    0.492,
+    0.607,
+    0.645
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 16.899,
+   "warm_ms": [
+    14.058,
+    14.177,
+    13.983,
+    13.994,
+    14.742,
+    13.966,
+    13.514
+   ],
+   "note": "count=29"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 0.415,
+   "warm_ms": [
+    0.366,
+    0.336,
+    0.308,
+    0.326,
+    0.305,
+    0.308,
+    0.297
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 0.579,
+   "warm_ms": [
+    0.249,
+    0.253,
+    0.221,
+    0.223,
+    0.248,
+    0.222,
+    0.221
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 0.972,
+   "warm_ms": [
+    0.322,
+    0.336,
+    0.303,
+    0.278,
+    0.286,
+    0.308,
+    0.274
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 2.163,
+   "warm_ms": [
+    1.657,
+    1.447,
+    1.476,
+    1.324,
+    1.427,
+    1.293,
+    1.307
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 0.527,
+   "warm_ms": [
+    0.363,
+    0.346,
+    0.329,
+    0.328,
+    0.324,
+    0.294,
+    0.339
+   ],
+   "note": "count=41"
+  }
+ }
+}

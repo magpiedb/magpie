@@ -1,0 +1,145 @@
+{
+ "engine": "lancedb",
+ "variant": "default",
+ "profile": "dev",
+ "version": "0.41.0",
+ "settings": "@lancedb/lancedb 0.41.0 (embedded, local disk). One table, explicit Arrow schema (Utf8 strings, Int64 startedAt/endedAt, Int32 tokens). Ingest: stream ndjson, table.add() per batch (<=64 MB or 50000 rows; Node 0.41 createTable/add cannot take a stream), then optimize({cleanupOlderThan: now, deleteUnverified: true}) to compact fragments and delete superseded versions (non-default: default keeps 7 days, which would double disk_bytes), then FTS index on input and on output {\"withPosition\":true,\"baseTokenizer\":\"simple\",\"lowercase\":true,\"stem\":false,\"removeStopWords\":false,\"asciiFolding\":false} (stem/removeStopWords/asciiFolding set explicitly off for exact words), scalar indexes {\"traceId\":\"btree\",\"userId\":\"bitmap\",\"spanType\":\"bitmap\",\"model\":\"bitmap\",\"startedAt\":\"btree\",\"error\":\"bitmap\"} (bitmap for <1000 distinct values, btree otherwise, per docs; error added because Q7 filters on it), then optimize() again. Word = FTS MultiMatchQuery(W, [input, output]); phrase = BooleanQuery SHOULD of PhraseQuery per column; FTS limit k = countRows() so every match is returned (FTS is top-k only, default 10). SQL contains_tokens() was NOT used: in 0.41 its plan is a full scan of input/output (no index use). disk_bytes = du of the table directory.",
+ "ingest_seconds": 0.807668625,
+ "ingest_spans_per_sec": 1648,
+ "disk_bytes": 5210112,
+ "raw_bytes": 3147583,
+ "adds": 1,
+ "fragments": 1,
+ "indices": [
+  "error_idx:Bitmap",
+  "input_idx:FTS",
+  "model_idx:Bitmap",
+  "output_idx:FTS",
+  "spanType_idx:Bitmap",
+  "startedAt_idx:BTree",
+  "traceId_idx:BTree",
+  "userId_idx:Bitmap"
+ ],
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 37.34,
+   "warm_ms": [
+    1.69,
+    1.34,
+    1.28,
+    1.28,
+    1.07,
+    1.06,
+    1
+   ],
+   "median_warm_ms": 1.28,
+   "note": "FTS MultiMatch input|output, k=rows; count=23 want 23. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 8.17,
+   "warm_ms": [
+    10.94,
+    3.92,
+    3.07,
+    2.82,
+    2.43,
+    2.23,
+    2.85
+   ],
+   "median_warm_ms": 2.85,
+   "note": "FTS k=rows + engine orderBy, first 50 in client; rows=50. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 7.43,
+   "warm_ms": [
+    1.16,
+    1.16,
+    1.22,
+    1.45,
+    1.04,
+    1,
+    1.3
+   ],
+   "median_warm_ms": 1.16,
+   "note": "FTS PhraseQuery (positions), k=rows; count=29 want 29. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 1.2,
+   "warm_ms": [
+    1.08,
+    0.98,
+    0.92,
+    0.91,
+    0.92,
+    0.9,
+    0.87
+   ],
+   "median_warm_ms": 0.92,
+   "note": "median ms over 19 traces, all columns; payload_chars=325045. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 3.8,
+   "warm_ms": [
+    0.88,
+    0.91,
+    0.81,
+    0.83,
+    0.8,
+    0.78,
+    0.78
+   ],
+   "median_warm_ms": 0.81,
+   "note": "rows=1. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 3.3,
+   "warm_ms": [
+    1.17,
+    1.1,
+    0.92,
+    0.84,
+    0.83,
+    0.77,
+    0.81
+   ],
+   "median_warm_ms": 0.84,
+   "note": "client-side sum; groups=4. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 8.84,
+   "warm_ms": [
+    2.33,
+    2.13,
+    2.19,
+    2.07,
+    2.19,
+    2.21,
+    2.07
+   ],
+   "median_warm_ms": 2.19,
+   "note": "3 queries, client set ops; count=1 want 1. cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 3.2,
+   "warm_ms": [
+    1.13,
+    1.03,
+    0.94,
+    0.93,
+    0.9,
+    0.88,
+    0.93
+   ],
+   "median_warm_ms": 0.93,
+   "note": "FTS + prefilter, k=rows; count=41 want 41. cold = 1st run in a new process, OS cache may be warm"
+  }
+ }
+}

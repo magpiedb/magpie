@@ -1,0 +1,7 @@
+node_modules
+data/
+.data/
+target*/
+index*/
+*.log
+.DS_Store

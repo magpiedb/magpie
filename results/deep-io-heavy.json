@@ -1,0 +1,1161 @@
+{
+  "engine": "tantivy",
+  "experiment": "io",
+  "index": {
+    "commits": 71,
+    "disk_bytes": 4828087981,
+    "extra_fields": false,
+    "ingest_seconds": 66.247629917,
+    "raw_bytes": 4757883053,
+    "segments": 8,
+    "spans": 126502,
+    "term_dictionary": "fst",
+    "threads": 8,
+    "writer_heap_bytes": 1073741824
+  },
+  "index_files_by_type": {
+    ".managed.json": {
+      "bytes": 1966,
+      "files": 1
+    },
+    "fast": {
+      "bytes": 2766184,
+      "files": 8
+    },
+    "fieldnorm": {
+      "bytes": 380463,
+      "files": 8
+    },
+    "idx": {
+      "bytes": 523182122,
+      "files": 8
+    },
+    "lock": {
+      "bytes": 0,
+      "files": 2
+    },
+    "meta.json": {
+      "bytes": 4287,
+      "files": 1
+    },
+    "pos": {
+      "bytes": 859610639,
+      "files": 8
+    },
+    "store": {
+      "bytes": 3427343698,
+      "files": 8
+    },
+    "term": {
+      "bytes": 14798622,
+      "files": 8
+    }
+  },
+  "indexing_threads": 8,
+  "open": {
+    "index_open": {
+      "by_file_type": {
+        ".managed.json": {
+          "bytes": 1966,
+          "files": 1,
+          "read_calls": 1,
+          "total_bytes_of_those_files": 1966,
+          "whole_file_bytes": 1966,
+          "whole_file_reads": 1
+        },
+        "meta.json": {
+          "bytes": 4287,
+          "files": 1,
+          "read_calls": 1,
+          "total_bytes_of_those_files": 4287,
+          "whole_file_bytes": 4287,
+          "whole_file_reads": 1
+        }
+      },
+      "bytes": 6253,
+      "coalesced_bytes": 6253,
+      "coalesced_reads": 2,
+      "distinct_bytes": 6253,
+      "distinct_files": 2,
+      "distinct_ranges": 2,
+      "largest_reads": [
+        {
+          "bytes": 4287,
+          "file_bytes": 4287,
+          "offset": 0,
+          "type": "meta.json"
+        },
+        {
+          "bytes": 1966,
+          "file_bytes": 1966,
+          "offset": 0,
+          "type": ".managed.json"
+        }
+      ],
+      "read_calls": 2,
+      "whole_file_reads": 2
+    },
+    "reader_open_all_segments": {
+      "by_file_type": {
+        "fast": {
+          "bytes": 1136,
+          "files": 8,
+          "read_calls": 40,
+          "total_bytes_of_those_files": 2766184,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        },
+        "fieldnorm": {
+          "bytes": 957,
+          "files": 8,
+          "read_calls": 32,
+          "total_bytes_of_those_files": 380463,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        },
+        "idx": {
+          "bytes": 1382,
+          "files": 8,
+          "read_calls": 32,
+          "total_bytes_of_those_files": 523182122,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        },
+        "meta.json": {
+          "bytes": 4287,
+          "files": 1,
+          "read_calls": 1,
+          "total_bytes_of_those_files": 4287,
+          "whole_file_bytes": 4287,
+          "whole_file_reads": 1
+        },
+        "pos": {
+          "bytes": 1294,
+          "files": 8,
+          "read_calls": 32,
+          "total_bytes_of_those_files": 859610639,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        },
+        "store": {
+          "bytes": 384663,
+          "files": 8,
+          "read_calls": 32,
+          "total_bytes_of_those_files": 3427343698,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        },
+        "term": {
+          "bytes": 1374,
+          "files": 8,
+          "read_calls": 32,
+          "total_bytes_of_those_files": 14798622,
+          "whole_file_bytes": 0,
+          "whole_file_reads": 0
+        }
+      },
+      "bytes": 395093,
+      "coalesced_bytes": 395093,
+      "coalesced_reads": 49,
+      "distinct_bytes": 395093,
+      "distinct_files": 49,
+      "distinct_ranges": 49,
+      "largest_reads": [
+        {
+          "bytes": 81782,
+          "file_bytes": 725588682,
+          "offset": 725506778,
+          "type": "store"
+        },
+        {
+          "bytes": 81684,
+          "file_bytes": 725375737,
+          "offset": 725293931,
+          "type": "store"
+        },
+        {
+          "bytes": 81313,
+          "file_bytes": 725370154,
+          "offset": 725288719,
+          "type": "store"
+        },
+        {
+          "bytes": 80963,
+          "file_bytes": 725423325,
+          "offset": 725342240,
+          "type": "store"
+        },
+        {
+          "bytes": 42945,
+          "file_bytes": 387164971,
+          "offset": 387121904,
+          "type": "store"
+        },
+        {
+          "bytes": 5404,
+          "file_bytes": 48286573,
+          "offset": 48281047,
+          "type": "store"
+        },
+        {
+          "bytes": 5251,
+          "file_bytes": 48373840,
+          "offset": 48368467,
+          "type": "store"
+        },
+        {
+          "bytes": 4346,
+          "file_bytes": 41760416,
+          "offset": 41755949,
+          "type": "store"
+        }
+      ],
+      "read_calls": 201,
+      "whole_file_reads": 1
+    }
+  },
+  "profile": "heavy",
+  "queries": {
+    "Q1": {
+      "first_run": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 244,
+            "files": 8,
+            "read_calls": 25,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 11021514,
+            "files": 8,
+            "read_calls": 96,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 11021758,
+        "coalesced_bytes": 11021758,
+        "coalesced_reads": 29,
+        "distinct_bytes": 11021758,
+        "distinct_files": 16,
+        "distinct_ranges": 29,
+        "largest_reads": [
+          {
+            "bytes": 370447,
+            "file_bytes": 2237497,
+            "offset": 1533155,
+            "type": "term"
+          },
+          {
+            "bytes": 370188,
+            "file_bytes": 2241477,
+            "offset": 1537157,
+            "type": "term"
+          },
+          {
+            "bytes": 369730,
+            "file_bytes": 2237976,
+            "offset": 1534024,
+            "type": "term"
+          },
+          {
+            "bytes": 369688,
+            "file_bytes": 2241431,
+            "offset": 1537676,
+            "type": "term"
+          },
+          {
+            "bytes": 368559,
+            "file_bytes": 1835145,
+            "offset": 1150457,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2241477,
+            "offset": 797371,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237976,
+            "offset": 794366,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237497,
+            "offset": 793465,
+            "type": "term"
+          }
+        ],
+        "read_calls": 121,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 116,
+            "files": 5,
+            "read_calls": 9,
+            "total_bytes_of_those_files": 493513156,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 116,
+        "coalesced_bytes": 116,
+        "coalesced_reads": 9,
+        "distinct_bytes": 116,
+        "distinct_files": 5,
+        "distinct_ranges": 9,
+        "largest_reads": [
+          {
+            "bytes": 36,
+            "file_bytes": 108284085,
+            "offset": 79434528,
+            "type": "idx"
+          },
+          {
+            "bytes": 19,
+            "file_bytes": 107750866,
+            "offset": 78887087,
+            "type": "idx"
+          },
+          {
+            "bytes": 17,
+            "file_bytes": 61723507,
+            "offset": 43608359,
+            "type": "idx"
+          },
+          {
+            "bytes": 12,
+            "file_bytes": 108284085,
+            "offset": 108283898,
+            "type": "idx"
+          },
+          {
+            "bytes": 12,
+            "file_bytes": 107920646,
+            "offset": 79210140,
+            "type": "idx"
+          },
+          {
+            "bytes": 7,
+            "file_bytes": 107920646,
+            "offset": 107920464,
+            "type": "idx"
+          },
+          {
+            "bytes": 6,
+            "file_bytes": 107834052,
+            "offset": 107833871,
+            "type": "idx"
+          },
+          {
+            "bytes": 4,
+            "file_bytes": 107750866,
+            "offset": 107750687,
+            "type": "idx"
+          }
+        ],
+        "read_calls": 9,
+        "whole_file_reads": 0
+      }
+    },
+    "Q2": {
+      "first_run": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 1730475,
+            "files": 8,
+            "read_calls": 32,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 6856,
+            "files": 8,
+            "read_calls": 32,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 11021514,
+            "files": 8,
+            "read_calls": 96,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 12758845,
+        "coalesced_bytes": 12863974,
+        "coalesced_reads": 44,
+        "distinct_bytes": 12757853,
+        "distinct_files": 24,
+        "distinct_ranges": 61,
+        "largest_reads": [
+          {
+            "bytes": 370447,
+            "file_bytes": 2237497,
+            "offset": 1533155,
+            "type": "term"
+          },
+          {
+            "bytes": 370188,
+            "file_bytes": 2241477,
+            "offset": 1537157,
+            "type": "term"
+          },
+          {
+            "bytes": 369730,
+            "file_bytes": 2237976,
+            "offset": 1534024,
+            "type": "term"
+          },
+          {
+            "bytes": 369688,
+            "file_bytes": 2241431,
+            "offset": 1537676,
+            "type": "term"
+          },
+          {
+            "bytes": 368559,
+            "file_bytes": 1835145,
+            "offset": 1150457,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2241477,
+            "offset": 797371,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237976,
+            "offset": 794366,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237497,
+            "offset": 793465,
+            "type": "term"
+          }
+        ],
+        "read_calls": 160,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 1730475,
+            "files": 8,
+            "read_calls": 32,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 6728,
+            "files": 8,
+            "read_calls": 16,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 1737203,
+        "coalesced_bytes": 1841789,
+        "coalesced_reads": 28,
+        "distinct_bytes": 1736211,
+        "distinct_files": 16,
+        "distinct_ranges": 40,
+        "largest_reads": [
+          {
+            "bytes": 258939,
+            "file_bytes": 584636,
+            "offset": 108514,
+            "type": "fast"
+          },
+          {
+            "bytes": 258830,
+            "file_bytes": 584105,
+            "offset": 108424,
+            "type": "fast"
+          },
+          {
+            "bytes": 258381,
+            "file_bytes": 582673,
+            "offset": 108048,
+            "type": "fast"
+          },
+          {
+            "bytes": 257568,
+            "file_bytes": 581952,
+            "offset": 107930,
+            "type": "fast"
+          },
+          {
+            "bytes": 138155,
+            "file_bytes": 318150,
+            "offset": 62861,
+            "type": "fast"
+          },
+          {
+            "bytes": 107473,
+            "file_bytes": 584636,
+            "offset": 374261,
+            "type": "fast"
+          },
+          {
+            "bytes": 107285,
+            "file_bytes": 584105,
+            "offset": 374050,
+            "type": "fast"
+          },
+          {
+            "bytes": 106925,
+            "file_bytes": 582673,
+            "offset": 373203,
+            "type": "fast"
+          }
+        ],
+        "read_calls": 48,
+        "whole_file_reads": 0
+      }
+    },
+    "Q3": {
+      "first_run": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 1910,
+            "files": 8,
+            "read_calls": 46,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "pos": {
+            "bytes": 1296,
+            "files": 5,
+            "read_calls": 30,
+            "total_bytes_of_those_files": 822130825,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 11021514,
+            "files": 8,
+            "read_calls": 96,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 11024720,
+        "coalesced_bytes": 11039808,
+        "coalesced_reads": 39,
+        "distinct_bytes": 11024720,
+        "distinct_files": 21,
+        "distinct_ranges": 63,
+        "largest_reads": [
+          {
+            "bytes": 370447,
+            "file_bytes": 2237497,
+            "offset": 1533155,
+            "type": "term"
+          },
+          {
+            "bytes": 370188,
+            "file_bytes": 2241477,
+            "offset": 1537157,
+            "type": "term"
+          },
+          {
+            "bytes": 369730,
+            "file_bytes": 2237976,
+            "offset": 1534024,
+            "type": "term"
+          },
+          {
+            "bytes": 369688,
+            "file_bytes": 2241431,
+            "offset": 1537676,
+            "type": "term"
+          },
+          {
+            "bytes": 368559,
+            "file_bytes": 1835145,
+            "offset": 1150457,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2241477,
+            "offset": 797371,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237976,
+            "offset": 794366,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237497,
+            "offset": 793465,
+            "type": "term"
+          }
+        ],
+        "read_calls": 172,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 1782,
+            "files": 5,
+            "read_calls": 30,
+            "total_bytes_of_those_files": 493513156,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "pos": {
+            "bytes": 1296,
+            "files": 5,
+            "read_calls": 30,
+            "total_bytes_of_those_files": 822130825,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 3078,
+        "coalesced_bytes": 18082,
+        "coalesced_reads": 20,
+        "distinct_bytes": 3078,
+        "distinct_files": 10,
+        "distinct_ranges": 40,
+        "largest_reads": [
+          {
+            "bytes": 163,
+            "file_bytes": 108284085,
+            "offset": 79433102,
+            "type": "idx"
+          },
+          {
+            "bytes": 163,
+            "file_bytes": 108284085,
+            "offset": 79433265,
+            "type": "idx"
+          },
+          {
+            "bytes": 163,
+            "file_bytes": 108284085,
+            "offset": 79434365,
+            "type": "idx"
+          },
+          {
+            "bytes": 121,
+            "file_bytes": 180899269,
+            "offset": 148492240,
+            "type": "pos"
+          },
+          {
+            "bytes": 121,
+            "file_bytes": 180899269,
+            "offset": 148492361,
+            "type": "pos"
+          },
+          {
+            "bytes": 121,
+            "file_bytes": 180899269,
+            "offset": 148493891,
+            "type": "pos"
+          },
+          {
+            "bytes": 102,
+            "file_bytes": 107750866,
+            "offset": 78885756,
+            "type": "idx"
+          },
+          {
+            "bytes": 102,
+            "file_bytes": 107750866,
+            "offset": 78885858,
+            "type": "idx"
+          }
+        ],
+        "read_calls": 60,
+        "whole_file_reads": 0
+      }
+    },
+    "Q4": {
+      "first_run": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 87,
+            "files": 8,
+            "read_calls": 9,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "store": {
+            "bytes": 576215,
+            "files": 1,
+            "read_calls": 12,
+            "total_bytes_of_those_files": 725423325,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 336063,
+            "files": 8,
+            "read_calls": 48,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 912365,
+        "coalesced_bytes": 924089,
+        "coalesced_reads": 24,
+        "distinct_bytes": 912365,
+        "distinct_files": 17,
+        "distinct_ranges": 25,
+        "largest_reads": [
+          {
+            "bytes": 98376,
+            "file_bytes": 725423325,
+            "offset": 351283117,
+            "type": "store"
+          },
+          {
+            "bytes": 79342,
+            "file_bytes": 725423325,
+            "offset": 357387599,
+            "type": "store"
+          },
+          {
+            "bytes": 74949,
+            "file_bytes": 725423325,
+            "offset": 338426743,
+            "type": "store"
+          },
+          {
+            "bytes": 66367,
+            "file_bytes": 2241431,
+            "offset": 0,
+            "type": "term"
+          },
+          {
+            "bytes": 66247,
+            "file_bytes": 2237976,
+            "offset": 0,
+            "type": "term"
+          },
+          {
+            "bytes": 66192,
+            "file_bytes": 2241477,
+            "offset": 0,
+            "type": "term"
+          },
+          {
+            "bytes": 65593,
+            "file_bytes": 2237497,
+            "offset": 0,
+            "type": "term"
+          },
+          {
+            "bytes": 65328,
+            "file_bytes": 725423325,
+            "offset": 357322271,
+            "type": "store"
+          }
+        ],
+        "read_calls": 69,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "idx": {
+            "bytes": 23,
+            "files": 1,
+            "read_calls": 1,
+            "total_bytes_of_those_files": 107920646,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 23,
+        "coalesced_bytes": 23,
+        "coalesced_reads": 1,
+        "distinct_bytes": 23,
+        "distinct_files": 1,
+        "distinct_ranges": 1,
+        "largest_reads": [
+          {
+            "bytes": 23,
+            "file_bytes": 107920646,
+            "offset": 11732,
+            "type": "idx"
+          }
+        ],
+        "read_calls": 1,
+        "whole_file_reads": 0
+      }
+    },
+    "Q6": {
+      "first_run": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 1024557,
+            "files": 8,
+            "read_calls": 64,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 27607,
+            "files": 8,
+            "read_calls": 16,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 1266,
+            "files": 8,
+            "read_calls": 48,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 1053430,
+        "coalesced_bytes": 1183343,
+        "coalesced_reads": 33,
+        "distinct_bytes": 1050454,
+        "distinct_files": 24,
+        "distinct_ranges": 48,
+        "largest_reads": [
+          {
+            "bytes": 107473,
+            "file_bytes": 584636,
+            "offset": 374261,
+            "type": "fast"
+          },
+          {
+            "bytes": 107285,
+            "file_bytes": 584105,
+            "offset": 374050,
+            "type": "fast"
+          },
+          {
+            "bytes": 106925,
+            "file_bytes": 582673,
+            "offset": 373203,
+            "type": "fast"
+          },
+          {
+            "bytes": 106745,
+            "file_bytes": 581952,
+            "offset": 372260,
+            "type": "fast"
+          },
+          {
+            "bytes": 57404,
+            "file_bytes": 318150,
+            "offset": 204694,
+            "type": "fast"
+          },
+          {
+            "bytes": 53738,
+            "file_bytes": 584636,
+            "offset": 1016,
+            "type": "fast"
+          },
+          {
+            "bytes": 53644,
+            "file_bytes": 584105,
+            "offset": 1085,
+            "type": "fast"
+          },
+          {
+            "bytes": 53464,
+            "file_bytes": 582673,
+            "offset": 1043,
+            "type": "fast"
+          }
+        ],
+        "read_calls": 128,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 1024557,
+            "files": 8,
+            "read_calls": 64,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 27543,
+            "files": 8,
+            "read_calls": 8,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 1052100,
+        "coalesced_bytes": 1174298,
+        "coalesced_reads": 25,
+        "distinct_bytes": 1049124,
+        "distinct_files": 16,
+        "distinct_ranges": 32,
+        "largest_reads": [
+          {
+            "bytes": 107473,
+            "file_bytes": 584636,
+            "offset": 374261,
+            "type": "fast"
+          },
+          {
+            "bytes": 107285,
+            "file_bytes": 584105,
+            "offset": 374050,
+            "type": "fast"
+          },
+          {
+            "bytes": 106925,
+            "file_bytes": 582673,
+            "offset": 373203,
+            "type": "fast"
+          },
+          {
+            "bytes": 106745,
+            "file_bytes": 581952,
+            "offset": 372260,
+            "type": "fast"
+          },
+          {
+            "bytes": 57404,
+            "file_bytes": 318150,
+            "offset": 204694,
+            "type": "fast"
+          },
+          {
+            "bytes": 53738,
+            "file_bytes": 584636,
+            "offset": 1016,
+            "type": "fast"
+          },
+          {
+            "bytes": 53644,
+            "file_bytes": 584105,
+            "offset": 1085,
+            "type": "fast"
+          },
+          {
+            "bytes": 53464,
+            "file_bytes": 582673,
+            "offset": 1043,
+            "type": "fast"
+          }
+        ],
+        "read_calls": 72,
+        "whole_file_reads": 0
+      }
+    },
+    "Q8": {
+      "first_run": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 507196,
+            "files": 8,
+            "read_calls": 16,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 34479,
+            "files": 8,
+            "read_calls": 48,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "term": {
+            "bytes": 11022780,
+            "files": 8,
+            "read_calls": 144,
+            "total_bytes_of_those_files": 14798622,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 11564455,
+        "coalesced_bytes": 11788813,
+        "coalesced_reads": 53,
+        "distinct_bytes": 11564455,
+        "distinct_files": 24,
+        "distinct_ranges": 77,
+        "largest_reads": [
+          {
+            "bytes": 370447,
+            "file_bytes": 2237497,
+            "offset": 1533155,
+            "type": "term"
+          },
+          {
+            "bytes": 370188,
+            "file_bytes": 2241477,
+            "offset": 1537157,
+            "type": "term"
+          },
+          {
+            "bytes": 369730,
+            "file_bytes": 2237976,
+            "offset": 1534024,
+            "type": "term"
+          },
+          {
+            "bytes": 369688,
+            "file_bytes": 2241431,
+            "offset": 1537676,
+            "type": "term"
+          },
+          {
+            "bytes": 368559,
+            "file_bytes": 1835145,
+            "offset": 1150457,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2241477,
+            "offset": 797371,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237976,
+            "offset": 794366,
+            "type": "term"
+          },
+          {
+            "bytes": 367962,
+            "file_bytes": 2237497,
+            "offset": 793465,
+            "type": "term"
+          }
+        ],
+        "read_calls": 208,
+        "whole_file_reads": 0
+      },
+      "ok": true,
+      "second_run_same_reader": {
+        "by_file_type": {
+          "fast": {
+            "bytes": 507196,
+            "files": 8,
+            "read_calls": 16,
+            "total_bytes_of_those_files": 2766184,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          },
+          "idx": {
+            "bytes": 34287,
+            "files": 8,
+            "read_calls": 24,
+            "total_bytes_of_those_files": 523182122,
+            "whole_file_bytes": 0,
+            "whole_file_reads": 0
+          }
+        },
+        "bytes": 541483,
+        "coalesced_bytes": 614700,
+        "coalesced_reads": 36,
+        "distinct_bytes": 541483,
+        "distinct_files": 16,
+        "distinct_ranges": 40,
+        "largest_reads": [
+          {
+            "bytes": 107473,
+            "file_bytes": 584636,
+            "offset": 374261,
+            "type": "fast"
+          },
+          {
+            "bytes": 107285,
+            "file_bytes": 584105,
+            "offset": 374050,
+            "type": "fast"
+          },
+          {
+            "bytes": 106925,
+            "file_bytes": 582673,
+            "offset": 373203,
+            "type": "fast"
+          },
+          {
+            "bytes": 106745,
+            "file_bytes": 581952,
+            "offset": 372260,
+            "type": "fast"
+          },
+          {
+            "bytes": 57404,
+            "file_bytes": 318150,
+            "offset": 204694,
+            "type": "fast"
+          },
+          {
+            "bytes": 7380,
+            "file_bytes": 41404,
+            "offset": 27173,
+            "type": "fast"
+          },
+          {
+            "bytes": 7140,
+            "file_bytes": 39828,
+            "offset": 26305,
+            "type": "fast"
+          },
+          {
+            "bytes": 5852,
+            "file_bytes": 33436,
+            "offset": 22597,
+            "type": "fast"
+          }
+        ],
+        "read_calls": 40,
+        "whole_file_reads": 0
+      }
+    }
+  },
+  "search_threads": 1,
+  "settings": "Directory = wrapper over MmapDirectory that logs every FileHandle::read_bytes(range) and atomic_read; zero-length reads dropped. With mmap the call is free, but the range is what tantivy asks any Directory for, so it is what an object-storage Directory must fetch. Tantivy asks for whole slices and then touches only some pages; bytes here are bytes ASKED FOR, an upper bound of bytes touched. Index built like the first harness (same schema, commit every 64 MiB, default merge policy, no force merge). Term dictionary: fst. For each query: new Index::open + new IndexReader (opens every segment), run 1, run 2 on the same reader. coalesced = ranges of one file merged when the hole is <= 65536 bytes (bytes include holes). Search is single-threaded; doc store cache 100 blocks (default).",
+  "term_dictionary": "fst",
+  "version": "tantivy v0.27.0, index_format v7",
+  "writer_heap_bytes": 1073741824
+}

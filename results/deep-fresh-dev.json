@@ -1,0 +1,299 @@
+{
+  "engine": "tantivy",
+  "experiment": "fresh",
+  "grid": [
+    {
+      "achieved_mb_per_sec": 0.22964609476728945,
+      "achieved_spans_per_sec": 99.27078919448995,
+      "backlog_spans_at_end": 4.0,
+      "commit_every_ms": 200,
+      "commit_ms": {
+        "max": 43.369708,
+        "n": 30,
+        "p50": 34.825583,
+        "p99": 43.369708
+      },
+      "commit_start_to_start_ms": {
+        "max": 202.18941600000002,
+        "n": 30,
+        "p50": 200.429417,
+        "p99": 202.18941600000002
+      },
+      "common_hits": 300,
+      "disk_bytes": 1559806,
+      "input_file_ended_early": false,
+      "max_lag_behind_schedule_ms": 39.779875,
+      "mean_span_bytes": 2313.33,
+      "query_ms_after_merges": {
+        "fetch_trace_ms": {
+          "max": 0.041999999999999996,
+          "n": 200,
+          "p50": 0.016,
+          "p99": 0.017374999999999998
+        },
+        "newest50_common_ms": {
+          "max": 0.349458,
+          "n": 200,
+          "p50": 0.327542,
+          "p99": 0.333208
+        },
+        "rare_count_ms": {
+          "max": 0.0047090000000000005,
+          "n": 200,
+          "p50": 0.0038330000000000005,
+          "p99": 0.004291
+        }
+      },
+      "query_ms_during_ingest": {
+        "fetch_trace_ms": {
+          "max": 0.19349999999999998,
+          "n": 3339,
+          "p50": 0.032125,
+          "p99": 0.107834
+        },
+        "newest50_common_ms": {
+          "max": 1.632417,
+          "n": 3532,
+          "p50": 0.330417,
+          "p99": 1.142333
+        },
+        "rare_count_ms": {
+          "max": 0.108625,
+          "n": 3532,
+          "p50": 0.008583,
+          "p99": 0.027167
+        }
+      },
+      "rare_hits": 10,
+      "segments_seen_by_reader": {
+        "after_merges": 2,
+        "at_each_reload": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          2
+        ],
+        "end_of_ingest": 2,
+        "max": 8,
+        "min": 1
+      },
+      "spans_written": 600,
+      "target_spans_per_sec": 100.0,
+      "time_to_searchable_ms": {
+        "max": 239.70025,
+        "n": 600,
+        "p50": 136.76925,
+        "p99": 209.85279200000002
+      },
+      "wait_merging_threads_ms": 0.093334,
+      "window_secs": 6.0,
+      "writer_held_rate": true
+    },
+    {
+      "achieved_mb_per_sec": 0.22952616843366141,
+      "achieved_spans_per_sec": 99.21894776519623,
+      "backlog_spans_at_end": 4.0,
+      "commit_every_ms": 1000,
+      "commit_ms": {
+        "max": 47.497625,
+        "n": 6,
+        "p50": 45.398250000000004,
+        "p99": 47.497625
+      },
+      "commit_start_to_start_ms": {
+        "max": 1001.3884159999999,
+        "n": 6,
+        "p50": 1000.133209,
+        "p99": 1001.3884159999999
+      },
+      "common_hits": 300,
+      "disk_bytes": 1745494,
+      "input_file_ended_early": false,
+      "max_lag_behind_schedule_ms": 47.533083,
+      "mean_span_bytes": 2313.33,
+      "query_ms_after_merges": {
+        "fetch_trace_ms": {
+          "max": 0.092,
+          "n": 200,
+          "p50": 0.021167,
+          "p99": 0.053667
+        },
+        "newest50_common_ms": {
+          "max": 0.469667,
+          "n": 200,
+          "p50": 0.182458,
+          "p99": 0.442375
+        },
+        "rare_count_ms": {
+          "max": 0.015291999999999998,
+          "n": 200,
+          "p50": 0.004667,
+          "p99": 0.012707999999999999
+        }
+      },
+      "query_ms_during_ingest": {
+        "fetch_trace_ms": {
+          "max": 0.200625,
+          "n": 3224,
+          "p50": 0.039916999999999994,
+          "p99": 0.09304100000000001
+        },
+        "newest50_common_ms": {
+          "max": 1.380916,
+          "n": 4055,
+          "p50": 0.139292,
+          "p99": 0.595542
+        },
+        "rare_count_ms": {
+          "max": 0.096209,
+          "n": 4055,
+          "p50": 0.007583,
+          "p99": 0.02125
+        }
+      },
+      "rare_hits": 10,
+      "segments_seen_by_reader": {
+        "after_merges": 6,
+        "at_each_reload": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "end_of_ingest": 6,
+        "max": 6,
+        "min": 1
+      },
+      "spans_written": 600,
+      "target_spans_per_sec": 100.0,
+      "time_to_searchable_ms": {
+        "max": 1043.598167,
+        "n": 600,
+        "p50": 546.3962919999999,
+        "p99": 1008.1903750000001
+      },
+      "wait_merging_threads_ms": 0.058083,
+      "window_secs": 6.0,
+      "writer_held_rate": true
+    },
+    {
+      "achieved_mb_per_sec": 0.2295438649906124,
+      "achieved_spans_per_sec": 99.22659758469929,
+      "backlog_spans_at_end": 4.0,
+      "commit_every_ms": 5000,
+      "commit_ms": {
+        "max": 73.48320799999999,
+        "n": 2,
+        "p50": 45.449917,
+        "p99": 73.48320799999999
+      },
+      "commit_start_to_start_ms": {
+        "max": 5002.39125,
+        "n": 2,
+        "p50": 998.9237909999999,
+        "p99": 5002.39125
+      },
+      "common_hits": 300,
+      "disk_bytes": 1583778,
+      "input_file_ended_early": false,
+      "max_lag_behind_schedule_ms": 75.875875,
+      "mean_span_bytes": 2313.33,
+      "query_ms_after_merges": {
+        "fetch_trace_ms": {
+          "max": 0.076917,
+          "n": 200,
+          "p50": 0.023292,
+          "p99": 0.074791
+        },
+        "newest50_common_ms": {
+          "max": 1.190458,
+          "n": 200,
+          "p50": 0.43366699999999997,
+          "p99": 0.744792
+        },
+        "rare_count_ms": {
+          "max": 0.013584,
+          "n": 200,
+          "p50": 0.003708,
+          "p99": 0.013125000000000001
+        }
+      },
+      "query_ms_during_ingest": {
+        "fetch_trace_ms": {
+          "max": 0.10708300000000001,
+          "n": 498,
+          "p50": 0.01675,
+          "p99": 0.050665999999999996
+        },
+        "newest50_common_ms": {
+          "max": 1.2636660000000002,
+          "n": 4538,
+          "p50": 0.004333,
+          "p99": 1.088291
+        },
+        "rare_count_ms": {
+          "max": 0.050167,
+          "n": 4538,
+          "p50": 0.004666,
+          "p99": 0.011375
+        }
+      },
+      "rare_hits": 10,
+      "segments_seen_by_reader": {
+        "after_merges": 2,
+        "at_each_reload": [
+          1,
+          2
+        ],
+        "end_of_ingest": 2,
+        "max": 2,
+        "min": 1
+      },
+      "spans_written": 600,
+      "target_spans_per_sec": 100.0,
+      "time_to_searchable_ms": {
+        "max": 5076.321166,
+        "n": 600,
+        "p50": 2076.1384160000002,
+        "p99": 5016.156791
+      },
+      "wait_merging_threads_ms": 0.06691699999999999,
+      "window_secs": 6.0,
+      "writer_held_rate": true
+    }
+  ],
+  "indexing_threads": 1,
+  "profile": "dev",
+  "search_threads": 1,
+  "settings": "1 writer thread replays spans.ndjson from the start at a wall-clock paced rate (JSON parse + add_document + commit all on that thread; 1 tantivy indexing thread(s), writer heap 1024 MB, default LogMergePolicy, merges run in tantivy's background threads). Commit: due every T ms after the start of the last commit, and not sooner than T/4 after its end. Reader: 1 thread, ReloadPolicy::Manual; the writer sends a signal after each commit() returns and the reader calls reload() before its next query. Manual was chosen because writer and reader are in one process: OnCommitWithDelay finds commits by polling meta.json every 500 ms (tantivy file_watcher.rs), which would add up to 500 ms. Reader loop: rare-word count, newest-50 with common word, fetch one committed trace with payload, then sleep 1 ms. time_to_searchable = from just before add_document(span) to after the reader reloaded and a term query on the oldest and newest spanId of that commit returned 1; one sample per span. Queries are single-threaded. A fresh index per T; the index is deleted at the end.",
+  "version": "tantivy v0.27.0, index_format v7",
+  "writer_heap_bytes": 1073741824
+}

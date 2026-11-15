@@ -1,0 +1,125 @@
+{
+ "engine": "duckdb",
+ "variant": "mastratext",
+ "profile": "dev",
+ "version": "v1.5.2",
+ "settings": "defaults, no index",
+ "ingest_seconds": 0.014132332999999999,
+ "ingest_spans_per_sec": 94181,
+ "disk_bytes": 3158016,
+ "raw_bytes": 3147583,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 31.59,
+   "warm_ms": [
+    28.78,
+    29.31,
+    29.22,
+    28.49,
+    29.23,
+    28.53,
+    28.71
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 25.95,
+   "warm_ms": [
+    26.37,
+    26.16,
+    26.24,
+    26.25,
+    26.1,
+    27.64,
+    26.09
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 29.14,
+   "warm_ms": [
+    30.65,
+    29.04,
+    28.76,
+    29.15,
+    28.71,
+    29.15,
+    28.87
+   ],
+   "note": "count=29"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 0.49,
+   "warm_ms": [
+    0.45,
+    0.43,
+    0.41,
+    0.42,
+    0.42,
+    0.43,
+    0.42
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 0.5,
+   "warm_ms": [
+    0.36,
+    0.31,
+    0.95,
+    0.49,
+    0.78,
+    0.34,
+    0.29
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 0.54,
+   "warm_ms": [
+    0.41,
+    0.4,
+    0.37,
+    0.35,
+    0.35,
+    0.34,
+    0.32
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 1.03,
+   "warm_ms": [
+    0.93,
+    0.84,
+    0.86,
+    1.2,
+    0.92,
+    1.14,
+    0.89
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 3.3,
+   "warm_ms": [
+    3.19,
+    3.05,
+    3.24,
+    3.19,
+    3.08,
+    2.98,
+    3.1
+   ],
+   "note": "count=41"
+  }
+ }
+}

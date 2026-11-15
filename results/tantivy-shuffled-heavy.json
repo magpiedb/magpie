@@ -1,0 +1,128 @@
+{
+  "disk_bytes": 4921861377,
+  "engine": "tantivy",
+  "ingest_seconds": 72.030025041,
+  "ingest_spans_per_sec": 1756.2398448146334,
+  "open_ms": 3.927125,
+  "profile": "heavy",
+  "queries": {
+    "Q1": {
+      "cold_ms": 4.402292,
+      "note": "count=39",
+      "ok": true,
+      "warm_ms": [
+        0.008291999999999999,
+        0.006792,
+        0.005083000000000001,
+        0.004791,
+        0.004792,
+        0.005708,
+        0.004791
+      ]
+    },
+    "Q2": {
+      "cold_ms": 5.868791,
+      "note": "top-50 collector, sort key (startedAt desc, spanId asc) from fast fields",
+      "ok": true,
+      "warm_ms": [
+        1.80525,
+        1.7631249999999998,
+        1.740875,
+        1.7565,
+        1.729792,
+        1.736,
+        1.729333
+      ]
+    },
+    "Q3": {
+      "cold_ms": 6.7535,
+      "note": "count=119; PhraseQuery slop 0 on input OR output",
+      "ok": true,
+      "warm_ms": [
+        0.03875,
+        0.031708,
+        0.032125,
+        0.032458,
+        0.03225,
+        0.031042,
+        0.032125
+      ]
+    },
+    "Q4": {
+      "cold_ms": 1.364333,
+      "note": "each value = median ms per trace over 20 traces; input+output bytes read over all traces = 9270352; run 1: first trace 5.195 ms, slowest trace 5.195 ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); with that cache set to 1 block per segment: median per trace 0.225 ms (median of runs 2-8)",
+      "ok": true,
+      "warm_ms": [
+        0.058332999999999996,
+        0.056416,
+        0.056083,
+        0.0555,
+        0.056,
+        0.05525,
+        0.056416
+      ]
+    },
+    "Q5": {
+      "cold_ms": 6.324459,
+      "note": "root spans only; traceId from fast field",
+      "ok": true,
+      "warm_ms": [
+        0.112084,
+        0.100958,
+        0.099208,
+        0.098125,
+        0.09975,
+        0.098875,
+        0.09804199999999999
+      ]
+    },
+    "Q6": {
+      "cold_ms": 1.4069589999999998,
+      "note": "aggregation API: terms(model) + 2 sum sub-aggs on fast fields (f64 sums)",
+      "ok": true,
+      "warm_ms": [
+        0.523334,
+        0.507292,
+        0.5127499999999999,
+        0.5092500000000001,
+        0.506333,
+        0.504375,
+        0.5062909999999999
+      ]
+    },
+    "Q7": {
+      "cold_ms": 9.359042,
+      "note": "count=374; 3 searches: 2 distinct-traceId scans (custom collector on fast field) + client intersect + TermSetQuery on roots",
+      "ok": true,
+      "warm_ms": [
+        7.608708,
+        7.694,
+        7.593,
+        7.5691250000000005,
+        7.566875,
+        7.482292,
+        7.552416999999999
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.181375,
+      "note": "count=160",
+      "ok": true,
+      "warm_ms": [
+        0.13533299999999998,
+        0.125917,
+        0.12125000000000001,
+        0.119917,
+        0.118583,
+        0.118791,
+        0.11733299999999999
+      ]
+    }
+  },
+  "raw_bytes": 4757883053,
+  "segments": 8,
+  "settings": "embedded Rust library, cargo --release (default profile). Ingest: 8 indexing threads (JSON parse on 1 thread), writer heap 1073741824 bytes total, 71 commits (one per 64 MiB of raw input + a final one), default LogMergePolicy, wait_merging_threads inside the timer; spans ingested in seeded random order (offset table scan not timed). Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer with positions. Queries: 1 IndexReader (ReloadPolicy::Manual, doc store cache 100 blocks = default), fresh Searcher per run, single-threaded search (default executor), mmap directory. cold_ms = first run in a new process, OS file cache not cleared. Index open (not in any query time): 3.93 ms.",
+  "spans": 126502,
+  "variant": "shuffled",
+  "version": "tantivy v0.27.0, index_format v7"
+}

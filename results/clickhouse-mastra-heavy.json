@@ -1,0 +1,146 @@
+{
+ "engine": "clickhouse",
+ "variant": "mastra",
+ "profile": "heavy",
+ "version": "26.10.3.7",
+ "settings": "docker clickhouse/clickhouse-server:26.10.3.7, --memory 6g (Docker Desktop has 8.3 GB; ClickHouse caps itself at 90% of the cgroup), --ulimit nofile=262144 (ClickHouse docs recommend it). Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time). Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks). Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra's MV. disk_bytes counts both tables. Mapping as Mastra spanRecordToRow: dedupeKey=traceId:spanId, input/output/error JSON-encoded, model+usage in attributes JSON. mastra: no text index. Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). Query cache off (default). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.",
+ "ingest_seconds": 57.442717459,
+ "ingest_spans_per_sec": 2202,
+ "disk_bytes": 2775397019,
+ "raw_bytes": 4757883053,
+ "parts": [
+  {
+   "table": "mastra_trace_roots",
+   "b": 59758283,
+   "r": 9000,
+   "n": 30
+  },
+  {
+   "table": "mastra_span_events",
+   "b": 2715638736,
+   "r": 126502,
+   "n": 30
+  }
+ ],
+ "skip_indexes": [
+  {
+   "table": "mastra_trace_roots",
+   "name": "idx_traceId",
+   "b": 12159
+  }
+ ],
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 22588.97,
+   "warm_ms": [
+    733.39,
+    687.52,
+    700.03,
+    727.86,
+    727.89,
+    724.9,
+    723.22
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. Mastra trace-query text-predicate SQL (normalize + position of padded word) on input OR output"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 10368.58,
+   "warm_ms": [
+    6777.04,
+    3539.55,
+    3568.44,
+    3603.12,
+    3446.88,
+    3363.19,
+    3071.2
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. Mastra trace-query text-predicate SQL (normalize + position of padded word) on input OR output"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 24744.84,
+   "warm_ms": [
+    1232.53,
+    1265.97,
+    1252.99,
+    1255.16,
+    1239.62,
+    1245.55,
+    1248.07
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. Mastra trace-query text-predicate SQL (normalize + position of padded word) on input OR output"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 23.68,
+   "warm_ms": [
+    12.85,
+    12.09,
+    11.88,
+    12.34,
+    13.23,
+    12.45,
+    12.44
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. value per run = median over 20 traces; input/output JSON.parse'd in client"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 60.48,
+   "warm_ms": [
+    5.75,
+    5.5,
+    5.38,
+    6.07,
+    5.64,
+    5.46,
+    5.62
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 29.67,
+   "warm_ms": [
+    7.57,
+    7.64,
+    13.28,
+    8.01,
+    7.38,
+    7.29,
+    7.29
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 44.11,
+   "warm_ms": [
+    28.71,
+    28.6,
+    39.82,
+    28.86,
+    30.1,
+    29.95,
+    31.08
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 817.98,
+   "warm_ms": [
+    1017.87,
+    1036.08,
+    842.24,
+    854.07,
+    803.21,
+    792.96,
+    794.4
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. Mastra trace-query text-predicate SQL (normalize + position of padded word) on input OR output"
+  }
+ }
+}

@@ -1,0 +1,156 @@
+{
+ "engine": "clickhouse",
+ "variant": "textindex",
+ "profile": "heavy",
+ "version": "26.10.3.7",
+ "settings": "docker clickhouse/clickhouse-server:26.10.3.7, --memory 6g (Docker Desktop has 8.3 GB; ClickHouse caps itself at 90% of the cgroup), --ulimit nofile=262144 (ClickHouse docs recommend it). Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time). Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks). Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra's MV. disk_bytes counts both tables. Mapping as Mastra spanRecordToRow: dedupeKey=traceId:spanId, input/output/error JSON-encoded, model+usage in attributes JSON. textindex: INDEX text(tokenizer = splitByNonAlpha) on input and on output, default granularity; all text-index query settings default. Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). Query cache off (default). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.",
+ "ingest_seconds": 140.1748235,
+ "ingest_spans_per_sec": 902,
+ "disk_bytes": 1840686218,
+ "raw_bytes": 4757883053,
+ "parts": [
+  {
+   "table": "mastra_trace_roots",
+   "b": 59758283,
+   "r": 9000,
+   "n": 30
+  },
+  {
+   "table": "mastra_span_events",
+   "b": 1780927935,
+   "r": 126502,
+   "n": 30
+  }
+ ],
+ "skip_indexes": [
+  {
+   "table": "mastra_span_events",
+   "name": "idx_input",
+   "b": 656783092
+  },
+  {
+   "table": "mastra_span_events",
+   "name": "idx_output",
+   "b": 243052572
+  },
+  {
+   "table": "mastra_trace_roots",
+   "name": "idx_traceId",
+   "b": 12159
+  }
+ ],
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 104.91,
+   "warm_ms": [
+    5.16,
+    6.06,
+    5.13,
+    5.16,
+    4.39,
+    4.69,
+    4.84
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input|output) via text index"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 92.54,
+   "warm_ms": [
+    37.62,
+    29.73,
+    30.08,
+    26.33,
+    31.86,
+    36.76,
+    32.64
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input|output) via text index"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 296.58,
+   "warm_ms": [
+    258.43,
+    246.33,
+    214.43,
+    82.85,
+    81.94,
+    85.87,
+    81.65
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasPhrase(input|output) via text index"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 18.62,
+   "warm_ms": [
+    12.36,
+    11.95,
+    11.75,
+    12.6,
+    11.92,
+    12.02,
+    11.41
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. value per run = median over 20 traces; input/output JSON.parse'd in client"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 30.77,
+   "warm_ms": [
+    5.85,
+    5.8,
+    5.55,
+    5.76,
+    5.26,
+    5.42,
+    5.62
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 31.97,
+   "warm_ms": [
+    8.47,
+    8.23,
+    14.4,
+    8.68,
+    8.74,
+    8.98,
+    9.32
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 47.58,
+   "warm_ms": [
+    31.45,
+    31.1,
+    45.27,
+    34.48,
+    30.65,
+    28.28,
+    29.45
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 6.22,
+   "warm_ms": [
+    5.45,
+    5.84,
+    5.53,
+    5.31,
+    5.47,
+    5.65,
+    5.21
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input|output) via text index"
+  }
+ }
+}

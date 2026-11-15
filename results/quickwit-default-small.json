@@ -1,0 +1,135 @@
+{
+ "engine": "quickwit",
+ "variant": "default",
+ "profile": "small",
+ "version": "0.9.3",
+ "settings": "Quickwit 0.9.3 docker image, default node config (file metastore + local file storage). Index config bench/quickwit/index.yaml: mode strict; input/output default tokenizer with record:position (phrase queries); ids/userId/spanType/model raw tokenizer, fast where filtered/aggregated; startedAt datetime timestamp_field, fast, ms precision; inputTokens/outputTokens u64 fast; index_field_presence:true (non-default, for error:* = IS NOT NULL in Q7). Default indexing_settings and merge policy. Ingest via `quickwit tool local-ingest` (single process bulk file load, no 10MiB ingest-API request limit); ingest_seconds = that process wall time incl. docker start (ends after splits published). server_ready_seconds = new server start until all spans searchable, not in ingest_seconds. disk_bytes = du of qwdata/indexes/spans (splits + metastore.json).",
+ "ingest_seconds": 27.321,
+ "ingest_spans_per_sec": 29647,
+ "disk_bytes": 477106176,
+ "raw_bytes": 1132541551,
+ "splits": 1,
+ "server_ready_seconds": 1.256,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 20.73,
+   "warm_ms": [
+    2.61,
+    1.97,
+    1.81,
+    1.78,
+    1.67,
+    1.43,
+    1.61
+   ],
+   "median_warm_ms": 1.78,
+   "note": "cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 17.03,
+   "warm_ms": [
+    9.53,
+    12.62,
+    11.4,
+    10.16,
+    9.67,
+    9.28,
+    8.9
+   ],
+   "median_warm_ms": 9.67,
+   "note": "sort startedAt desc in engine; id tie-break in client (Quickwit cannot sort on text fields). cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 2.47,
+   "warm_ms": [
+    1.08,
+    0.92,
+    0.98,
+    0.87,
+    0.96,
+    0.97,
+    0.83
+   ],
+   "median_warm_ms": 0.96,
+   "note": "cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 2.67,
+   "warm_ms": [
+    2.3,
+    2.28,
+    2.39,
+    2.19,
+    2.26,
+    2.45,
+    2.33
+   ],
+   "median_warm_ms": 2.3,
+   "note": "per run: median ms over 20 traces, each fetched with full input+output. cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 12.09,
+   "warm_ms": [
+    11.93,
+    12.3,
+    10.55,
+    10.99,
+    11.14,
+    10.46,
+    10.46
+   ],
+   "median_warm_ms": 10.99,
+   "note": "sort startedAt desc in engine; id tie-break in client (Quickwit cannot sort on text fields). cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 6.57,
+   "warm_ms": [
+    1.17,
+    1,
+    0.93,
+    1.08,
+    1.1,
+    0.88,
+    0.82
+   ],
+   "median_warm_ms": 1,
+   "note": "cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 111.31,
+   "warm_ms": [
+    52.85,
+    54.83,
+    54.43,
+    53.05,
+    51.71,
+    53.69,
+    51.15
+   ],
+   "median_warm_ms": 53.05,
+   "note": "3 round trips: terms agg (failed tool_call traceIds) -> terms agg (model filter + traceId IN set) -> newest 50 roots. cold = 1st run after server restart, OS cache may be warm"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 3.29,
+   "warm_ms": [
+    1.06,
+    0.86,
+    0.8,
+    0.89,
+    1.07,
+    1.03,
+    1.01
+   ],
+   "median_warm_ms": 1.01,
+   "note": "cold = 1st run after server restart, OS cache may be warm"
+  }
+ }
+}

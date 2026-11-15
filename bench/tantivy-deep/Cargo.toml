@@ -1,0 +1,18 @@
+[package]
+name = "tantivy-deep"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tantivy = "=0.27.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2" # getrusage (peak RSS) for the bigspan experiment
+
+[features]
+# tantivy's "quickwit" feature = SSTable term dictionary instead of the default FST one (different index format).
+# Used only by `run.sh io-sstable` to see if the term dictionary can be read in ranges.
+sstable = ["tantivy/quickwit"]
+
+[profile.release]
+debug = false

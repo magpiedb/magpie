@@ -1,0 +1,125 @@
+{
+ "engine": "sqlite",
+ "variant": "fts5",
+ "profile": "small",
+ "version": "SQLite 3.53.4 (node:sqlite, Node 24.21.0)",
+ "settings": "node:sqlite (bundled SQLite). Load pragmas: journal_mode = WAL, synchronous = NORMAL, cache_size = -262144, temp_store = MEMORY (WAL + NORMAL is durable at checkpoint; 256 MB page cache for index builds; temp b-trees in RAM). Rows inserted in transactions of 5000 with one prepared statement; secondary indexes and FTS built after the load (FTS rebuild + optimize), then wal_checkpoint(TRUNCATE). FTS5 external content (content='spans', content_rowid='id'), tokenize='unicode61' (no stemming; remove_diacritics default). Indexes: spans(traceId), spans(userId, startedAt), spans(spanType, startedAt). Query process: default pragmas, read-only open; cold_ms = first run in a new process, OS file cache may be warm. Word = FTS5 MATCH on the quoted token; phrase = FTS5 phrase \"a b c\" (must be adjacent, in order, inside one column).",
+ "ingest_seconds": 23.916218709,
+ "ingest_spans_per_sec": 33867,
+ "disk_bytes": 1676963840,
+ "raw_bytes": 1132541551,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 0.359,
+   "warm_ms": [
+    0.011,
+    0.006,
+    0.006,
+    0.006,
+    0.007,
+    0.005,
+    0.006
+   ],
+   "note": "count=102"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 24.478,
+   "warm_ms": [
+    12.83,
+    12.722,
+    12.777,
+    13.266,
+    13.095,
+    13.039,
+    13.038
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 0.106,
+   "warm_ms": [
+    0.048,
+    0.046,
+    0.045,
+    0.045,
+    0.046,
+    0.046,
+    0.045
+   ],
+   "note": "count=381"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 2.471,
+   "warm_ms": [
+    0.011,
+    0.011,
+    0.01,
+    0.01,
+    0.01,
+    0.009,
+    0.01
+   ],
+   "note": "payload_chars=148949"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 42.414,
+   "warm_ms": [
+    32.547,
+    32.456,
+    31.646,
+    31.488,
+    31.342,
+    31.117,
+    31.158
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 103.468,
+   "warm_ms": [
+    73.038,
+    73.909,
+    73.237,
+    72.557,
+    72.113,
+    72.619,
+    73.517
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 1209.159,
+   "warm_ms": [
+    1098.33,
+    1093.835,
+    1096.657,
+    1091.824,
+    1096.639,
+    1111.473,
+    1102.923
+   ],
+   "note": "count=2515"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 5.087,
+   "warm_ms": [
+    5.349,
+    4.907,
+    4.85,
+    4.947,
+    4.86,
+    4.885,
+    4.838
+   ],
+   "note": "count=867"
+  }
+ }
+}
