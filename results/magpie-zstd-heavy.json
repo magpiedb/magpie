@@ -1,129 +1,129 @@
 {
-  "disk_bytes": 3401096441,
+  "disk_bytes": 3436159549,
   "engine": "magpie",
-  "ingest_seconds": 81.344210833,
-  "ingest_spans_per_sec": 1555.1444743831755,
+  "ingest_seconds": 43.313746209,
+  "ingest_spans_per_sec": 2920.597063795757,
   "live": null,
-  "open_ms": 0.597291,
-  "peak_rss_bytes": 3948150784,
+  "open_ms": 1.6605,
+  "peak_rss_bytes": 1176010752,
   "profile": "heavy",
   "queries": {
     "Q1": {
-      "cold_ms": 1.346291,
+      "cold_ms": 2.929917,
       "note": "count=39",
       "ok": true,
       "warm_ms": [
-        0.009625,
-        0.006,
-        0.002417,
-        0.002042,
-        0.003,
-        0.0028339999999999997,
-        0.001917
+        0.007542,
+        0.0052499999999999995,
+        0.005167,
+        0.00475,
+        0.004125,
+        0.004,
+        0.007584
       ]
     },
     "Q2": {
-      "cold_ms": 5.772584,
+      "cold_ms": 4.821,
       "note": "search(Newest, 50); ids from columns",
       "ok": true,
       "warm_ms": [
-        0.560083,
-        0.509333,
-        0.5388339999999999,
-        0.572667,
-        0.525291,
-        0.509333,
-        0.504209
+        0.607875,
+        0.541458,
+        0.5435420000000001,
+        0.593667,
+        0.57,
+        0.532833,
+        0.578416
       ]
     },
     "Q3": {
-      "cold_ms": 0.707125,
+      "cold_ms": 1.549667,
       "note": "count=119; Text::phrase on input OR output",
       "ok": true,
       "warm_ms": [
-        0.016292,
-        0.015083,
-        0.01425,
-        0.014917,
-        0.011875,
-        0.011417,
-        0.011167
+        0.029207999999999998,
+        0.033584,
+        0.024749999999999998,
+        0.024208,
+        0.025290999999999998,
+        0.024125,
+        0.023958
       ]
     },
     "Q4": {
-      "cold_ms": 0.883333,
-      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 9270352; run 1: first trace 1.704 ms, slowest 2.012 ms; warm runs hit the doc store block cache (tantivy default)",
+      "cold_ms": 0.8026249999999999,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 9270352; run 1: first trace 1.772 ms, slowest 1.772 ms; warm runs hit the doc store block cache (tantivy default)",
       "ok": true,
       "warm_ms": [
-        0.447167,
-        0.451334,
-        0.4285,
-        0.44958299999999995,
-        0.432166,
-        0.437375,
-        0.433625
+        0.063416,
+        0.06208299999999999,
+        0.06375,
+        0.063083,
+        0.062167,
+        0.061042000000000006,
+        0.064625
       ]
     },
     "Q5": {
-      "cold_ms": 1.715792,
+      "cold_ms": 2.703708,
       "note": "find_traces(filter.user_id)",
       "ok": true,
       "warm_ms": [
-        0.397083,
-        0.39075,
-        0.401416,
-        0.40825,
-        0.41112499999999996,
-        0.396541,
-        0.375917
+        0.238875,
+        0.230792,
+        0.22474999999999998,
+        0.230334,
+        0.22062500000000002,
+        0.21920800000000001,
+        0.218583
       ]
     },
     "Q6": {
-      "cold_ms": 2.005584,
+      "cold_ms": 0.6285000000000001,
       "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
       "ok": true,
       "warm_ms": [
-        0.7589170000000001,
-        0.78125,
-        0.786084,
-        0.804375,
-        0.7076250000000001,
-        0.741667,
-        0.717292
+        0.151041,
+        0.147125,
+        0.143041,
+        0.144833,
+        0.141834,
+        0.14183300000000001,
+        0.14195899999999997
       ]
     },
     "Q7": {
-      "cold_ms": 0.960875,
+      "cold_ms": 0.7862499999999999,
       "note": "count=374; find_traces with 2 any_span filters",
       "ok": true,
       "warm_ms": [
-        0.715583,
-        0.728417,
-        0.705459,
-        0.726792,
-        0.7785420000000001,
-        0.7135,
-        0.7230420000000001
+        0.51625,
+        0.5,
+        0.493292,
+        0.48862500000000003,
+        0.48624999999999996,
+        0.49533400000000005,
+        0.5367500000000001
       ]
     },
     "Q8": {
-      "cold_ms": 0.29083400000000004,
+      "cold_ms": 1.234916,
       "note": "count=160",
       "ok": true,
       "warm_ms": [
-        0.10425,
-        0.082125,
-        0.066667,
-        0.06075,
-        0.058499999999999996,
-        0.05725,
-        0.056666999999999995
+        0.13674999999999998,
+        0.11524999999999999,
+        0.10433300000000001,
+        0.099084,
+        0.100625,
+        0.097292,
+        0.097042
       ]
     }
   },
   "raw_bytes": 4757883053,
-  "segments": 1,
-  "settings": "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 64 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 0.60 ms. Peak RSS of the ingest process: 3948150784 bytes.",
+  "segments": 8,
+  "settings": "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 64 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.66 ms. Peak RSS of the ingest process: 1176010752 bytes.",
   "spans": 126502,
   "variant": "zstd",
   "version": "0.1.0"

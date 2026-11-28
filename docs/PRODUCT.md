@@ -2,10 +2,10 @@
 
 This is the top document. It says what the product is, who uses it, what parts it has, and in what order we build them.
 
-- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F16). Every claim here points to it.
-- [PLAN.md](PLAN.md): the engine decisions (D1 to D14) and the stop conditions. This file uses them. It does not repeat them.
+- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F20). Every claim here points to it.
+- [PLAN.md](PLAN.md): the engine decisions (D1 to D21) and the stop conditions. This file uses them. It does not repeat them.
 
-Status: **2026-11-28. M1 and M1.5 are built and measured (FINDINGS F15, F16).** Section 12 lists the decisions that are still open.
+Status: **2026-11-29. M1, M1.5, M2 and M2.5 are built and measured (FINDINGS F15 to F19). First parts of M3 (Node), M4 (server) and M5 (S3 prototype) are built (section 15, end).** Section 12 lists the decisions that are still open.
 
 ---
 
@@ -123,22 +123,24 @@ Derived fields are computed at write time: total tokens, cost, has-error, span c
 
 Node first. Every method maps to one of the 8 benchmark queries, so the benchmark tests the API.
 
+The real calls (built, `bindings/node/README.md` and `index.d.ts`; S3 options are not built yet):
+
 ```ts
-const store = await Magpie.open({ path: './traces', remote: 's3://bucket/prefix' /* optional */ })
+const store = await Store.open('./traces', { durability: 'disk' })
 
-await store.write(spans)                       // whole spans, or start/end events
-await store.score({ traceId, name: 'helpful', value: 1 })
+await store.upsert(spans)                       // a span written at start and again at end replaces itself
+await store.writeScores([{ traceId, name: 'helpful', value: 1, at: Date.now() }])
 
-await store.search({ text: '"refund policy"', where: { kind: 'tool' }, sort: 'newest', limit: 50 })  // Q1-Q3, Q8
-await store.count({ text: 'refund', where: { kind: 'tool', from } })                                  // Q1, Q3, Q8
-await store.getTrace(traceId)                                                                          // Q4
-await store.findTraces({ where: { userId }, anySpan: [{ kind: 'tool', hasError: true },
-                                                       { model: 'gpt-x' }], sort: 'newest', limit: 50 }) // Q5, Q7
-await store.aggregate({ groupBy: ['model'], sum: ['totalTokens', 'cost'], where: { from } })           // Q6
+await store.search({ filter: { text: { phrase: 'refund policy' }, kind: 'tool_call' }, sort: 'newest', limit: 50 }) // Q2
+await store.count({ text: { words: 'refund' }, kind: 'tool_call', from })                                          // Q1, Q3, Q8
+await store.getTrace(traceId)                                                                                      // Q4
+await store.findTraces({ filter: { userId }, anySpan: [{ kind: 'tool_call', hasError: true },
+                                                       { model: 'gpt-x' }], sort: 'newest', limit: 50 })           // Q5, Q7
+await store.aggregate({ filter: { from }, groupBy: { field: 'model' }, metrics: ['totalTokens', 'costNanos'] })    // Q6
 await store.close()
 ```
 
-`magpie-server` serves the same operations as JSON over HTTP: `POST /v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `GET /v1/traces/:id`.
+`magpie-server` (built, `crates/server/README.md`) serves the same operations as JSON over HTTP, with the same field names: `POST /v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `/v1/scores`, `GET /v1/traces/:id`, `/v1/traces/:id/scores`.
 
 ## 9. Repos
 
@@ -261,11 +263,26 @@ Each milestone ends with something a user can run, and a check that fails if it 
 
 Write log with three durability levels, a writer thread with a commit timer, and a memory bound. 130 `kill -9` runs lost no acknowledged write. The tests found 6 bugs on the way, one of them in Tantivy; all are fixed or worked around. Open from M2: one shared disk flush for callers that arrive together (ANU-20), and the 30-minute run (ANU-9).
 
+### M2.5 status (2026-11-29): done, measured in F18 and F19
+
+| item | status |
+|---|---|
+| Summaries in their own index (ANU-10) | Done. Bulk load back to M1 speed or better: heavy 43.3 s (110 MB/s, M1: 105), small 57,000 spans/s (M1: 59,900). |
+| Joins on trace numbers (ANU-11) | Done. Q9 on 100 M spans: see F18 scale table. |
+| Saved sums (ANU-12) | Done. Q6 on small data 4.6 to 0.28 ms; on 100 M spans: F18 scale table. |
+| One drive flush per commit point | Done. Live commits about 165 to 100 ms on macOS. |
+| Real prompt data (ANU-13) | Done (F19): two public data sets, all 8 checks pass, no large difference from synthetic text. |
+
+**M3, M4, M5: first parts built (2026-11-29).**
+- Node package (ANU-15): built and tested, not published. Publishing needs the name and license (ANU-14, then ANU-23).
+- Server (ANU-17): OTLP in over HTTP and gRPC, JSON queries out, GenAI mapping v1. Tested with the OpenTelemetry JS SDK and a fake agent run (no real model).
+- S3 (ANU-18): research and a prototype (`docs/S3.md`, `crates/s3`, F20). Not in the core yet (ANU-25).
+
 **Next, in this order:**
 1. ~~M2: write log, write queue, byte limit.~~ Done.
-2. **Summaries in their own small index**, so merges of span segments copy text blocks and do not rewrite them (bulk writes lost 17 to 41 % in M1.5).
-3. **Join on column positions** for "traces that contain a word" (695 ms on 100 million spans).
-4. **Rollups** per trace and per hour for sums over millions of spans.
-5. M3: Node package and Mastra adapter.
+2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
+3. Decisions for Anurag: license and name (ANU-14), the Tantivy bug report (ANU-21).
+4. M3: Mastra adapter (ANU-16), publish the Node package (ANU-23), one JSON shape (ANU-26).
+5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
 
 

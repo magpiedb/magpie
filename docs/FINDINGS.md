@@ -23,6 +23,7 @@ We asked: **is there an open-source project worth building here, and on what fou
 4. Object storage works only with a local cache. One cold query needs 15 to 64 separate reads.
 5. The honest competitor is not ClickHouse. It is **SQLite with FTS5**: equal on text search, already installed everywhere. It loses on sums and cross-span filters by 25x or more, and it cannot live on object storage as immutable files.
 6. Round 3 (F14) added 5 engines we had missed. **None of them changes the plan.** ParadeDB (Postgres + a Tantivy index) is the strongest server: correct on all 8 queries, 0.5 to 14 ms on big spans. Elasticsearch and Doris are correct and fast enough, but they are servers that need gigabytes of memory. GreptimeDB and OpenObserve keep data on object storage, but their text search reads the text again after the index, so it is 60 ms to 1.2 s. No engine of the 15 is a library with immutable files on object storage.
+7. Magpie itself (F15 to F20), on one laptop with every answer checked: 3.9 M spans of 25 KB (98 GB) load at 173 MB/s and a phrase search takes 0.09 ms; on 100 M spans, "newest 50 traces that contain a word" takes 22 ms and "tokens per model, 7 days" 0.16 ms. With the write log on, no acknowledged write was lost in 120 `kill -9` runs of the final code. Memory stays flat over 30 minutes. Real prompt data behaves like the synthetic data (F19). On S3, only a prototype on local MinIO exists (F20).
 
 ---
 
@@ -532,3 +533,182 @@ The bound is about 2 to 3 times the limit plus the writer heap (256 MB). Spans o
 | O5 | Production span sizes and real prompt text | All text here is synthetic |
 | O6 | Updates: a span arrives as "start" then "end", scores arrive later | Tantivy has no in-place update. Delete and re-add, or a second small store |
 | O7 | Recovery after a crash in the middle of a commit or a merge | Not tested |
+
+## F18. M2.5: summaries in their own index, joins on trace numbers, saved sums, one drive flush per commit point
+
+**Status: PROVEN** (`crates/core`, `results/magpie-*.json`, `results/scale-100m-1k-m25.json`, `results/scale-bt-25k-m25.json`, `results/stress-crash-m25-*.json`; rerun: `bench/magpie/run.sh <profile> <variant> [live]`, `bench/scale`, `magpie-stress crash`). Date: 2026-11-29. Timed runs on a quiet machine, one at a time. "Before" = commit `4aacb74` (end of M2) on the same machine and data.
+
+**What was built** (schema version 3: stores of version 2 are refused, rebuild them).
+
+1. **Summaries, scores and saved sums in a second index** (`<store>/traces/`, ANU-10). Replacing a summary left a deleted document in a span segment, and a Tantivy merge must decompress and compress again all the text of a segment that has one; with no deleted document it copies the compressed blocks. First test (heavy data, bulk load, one writer thread; 4 helper agents had just started on the machine, load average 1.8, so a hint only): 79.0 s as it was, 60.9 s with summaries but without deleting old ones (wrong answers, to measure), 55.9 s with no summaries at all. So the deletes were the cost.
+   - The two indexes commit one after the other: `traces/` first, then the spans. The `traces/` commit holds a commit record: the traces, scores and saved-sum rows it changed, and the old versions of the scores it replaced or deleted. If the process stops between the two commits, `open` takes that commit back in `traces/` and commits `traces/` alone, so both hold the same commit; then the write log (if on) applies the lost commit again.
+2. **Trace numbers** (ANU-11). The writer gives every trace a number (`trace_num`) and puts it on every span and on the summary. "Traces that have a span with word W" now reads the number of each matching span from a column into a bit set and filters summaries by it. Before, it read each span's trace id as a string and looked each id up again (695 ms on 100 M spans, F16).
+3. **Saved sums** (ANU-12): one row per (hour, kind, model) in `traces/`, with the span count and exact 128-bit sums of input tokens, output tokens, cost and duration. Each commit adds the spans it writes and takes away the spans it replaces or deletes. `aggregate` reads the rows for the whole hours of the time range and the spans only for the rest (at most two pieces shorter than an hour), when the filter is on kind, model and time only and the grouping is none, kind, model or whole hours. Anything else (a text filter, a user, ...) still visits every matching span.
+4. **One drive flush per commit point** (`crates/core/src/dir.rs`). Tantivy's folder type makes each new file durable on its own: on macOS a full drive flush (`F_FULLFSYNC`) per segment file and per change of its file list, about 20 per commit. After item 1 a commit wrote two indexes, and live commits doubled: about 300 ms, against 165 ms before. Measured with a timing patch (not kept): our own work in a commit was 2 to 3 ms; the rest was the two Tantivy commits, about 130 ms to prepare each and 30 to 50 ms to write each `meta.json`. The new folder type writes each file with a plain `fsync` and flushes the drive where the commit needs it: before `meta.json` (Tantivy calls `sync_directory` there), on `meta.json`, and after its rename. A segment file is still on stable storage before `meta.json` names it. On Linux a plain `fsync` already flushes the drive, so nothing changes there.
+5. **Text and attributes.** A word right after a JSON escape (`\nRefund` in JSON text) is also indexed without the escape letter, at the same position: before, it was only `nrefund` and could not be found (found by the server agent, ANU-17). Attribute keys with dots are paths (`expand_dots`), so OpenTelemetry's flat `gen_ai.request.model` matches the filter path `gen_ai.request.model`. The tokenizer reads ASCII by byte (same words, faster).
+
+**Correct.**
+- Model test: the times now include hour lines (`3_600_000`, `-7_200_000`) and the buckets whole hours, so both ways of `aggregate` (rows + spans, and spans only) are compared with the reference; keys with dots and JSON escapes are in the generated data too. 12 cases pass.
+- `crash_between_the_two_commits` (smoke test): a child process aborts exactly between the two commits, in all three durability modes. After open: summaries match the spans, a text join finds the right traces (so a summary and its spans agree on the trace number), saved sums count every span, and with the log on nothing written is lost. A broken repair makes it fail (checked).
+- `saved_sums_follow_updates`: a replaced span that changes model and tokens, a deleted trace, a sum above 64 bits. It fails if the writer forgets to take away a replaced span (checked).
+- `magpie-stress crash` on the final code (`results/stress-crash-m25-*.json`): see the table below.
+
+**Bugs found tonight. All fixed, each with a test that fails without the fix.**
+
+| # | bug | found by |
+|---|---|---|
+| 1 | After a crash between the two commits, a deleted trace can have spans but no summary; it got a new trace number, so its summary and its spans disagreed and a join lost it. | `crash_between_the_two_commits` |
+| 2 | In `Durability::None` a crash between the two commits left a mixed state: the spans of the last commit were gone, its scores and deletes stayed. Fixed by the undo part of the commit record. | `magpie-stress crash --durability none` |
+| 3 | After a crash during a commit, the files that commit had written stay on disk until the next commit, and Tantivy names a delete file `<segment>.<opstamp>.del`: when the same opstamp came again, the next commit failed with "file already exists" and the writer stopped. Fixed: a writer deletes segment files that the last commit does not name when it opens (`remove_unfinished`). Not specific to Magpie: any Tantivy writer that reopens after a crash can hit it. | `magpie-stress crash --durability none`, after 13 kills |
+| 4 | (test bug) The smoke tests' "crash copy" of an open store failed when Tantivy deleted a temporary file during the copy. | full test run, once |
+
+**Bulk load, one writer thread** (warm medians in the query rows, ms):
+
+| | heavy, zstd: before | after | small, zstd: before | after |
+|---|---|---|---|---|
+| load | 81.3 s, 58.5 MB/s | **43.3 s, 109.8 MB/s** | 17.7 s, 45,800 spans/s | **14.2 s, 57,000 spans/s** |
+| disk / raw | 0.71 | 0.72 | 0.55 | 0.55 |
+| segments at the end | 1 | 8 | not recorded | 3 |
+| Q1 word | 0.003 | 0.005 | 0.005 | 0.006 |
+| Q2 newest 50 | 0.53 | 0.57 | 0.69 | 0.60 |
+| Q3 phrase | 0.014 | 0.025 | 0.041 | 0.045 |
+| Q4 one trace | 0.44 | **0.063** | 0.015 | 0.010 |
+| Q5 user's traces | 0.40 | 0.23 | 1.02 | 0.56 |
+| Q6 sum per model | 0.76 | 0.14 | 4.62 | **0.28** |
+| Q7 cross-span | 0.72 | 0.50 | 0.98 | 0.62 |
+| Q8 word + kind + time | 0.061 | 0.101 | 0.47 | 0.41 |
+
+- **ANU-10's target is met**: M1 wrote 105 MB/s on heavy data and 59,900 spans/s on small data (F15). Now 109.8 MB/s and 57,000 spans/s (95%). In steps, heavy: 81.3 s, then 50.3 s with the second index, then 43.3 s with the new folder type and the faster tokenizer. Small: 17.7, 16.5, 14.2 s.
+- Q1, Q3 and Q8 on heavy data are a few microseconds slower: the store now ends with 8 segments, where before every merge rewrote it into one. Q4 is 7x faster for the same reason in reverse (the 20 test traces are no longer all in one big segment's block cache, F16).
+
+**Live writes** (`run.sh <profile> zstd live`: 200 traces open, every span written at start and at end, late scores, a commit every 2,000 writes):
+
+| | heavy: before | after | small: before | after |
+|---|---|---|---|---|
+| total | 120.1 s | **98.7 s** | 137.9 s | **85.2 s** |
+| commit, average of first / last quarter | | 624 / 706 ms | 165 ms | **97 / 101 ms** |
+| commit, max | | 1,051 ms | | 170 ms |
+
+Between item 1 and item 4 the small live run took 264.4 s (commits of about 315 ms): the second index costs a second Tantivy commit, and on macOS each Tantivy commit costs mostly drive flushes. Item 4 took it to 85.2 s.
+
+**Kill tests on the final code** (`magpie-stress crash`, 30 kills per run):
+
+| durability | kills | acknowledged writes | lost | kills that landed between the two commits | result |
+|---|---|---|---|---|---|
+| `Disk` | 60 | 6,209 | **0** | 7 | pass |
+| `Os` | 60 | 27,161 | **0** | 9 | pass |
+| `None` | 60 | 6,336 | 1,714 | 6 | pass: always exactly a committed state; without a log, writes after the last commit are lost by design |
+
+"Between the two commits" = when the files were opened read-only after the kill, the summaries counted more spans than the span index held (the `traces/` commit was done, the span commit was not). All of them were repaired by `open`. Seeds 31, `results/stress-crash-m25-{disk,os,none}.json`. Earlier the same night, on code before the last fixes, about 370 more kills ran (seeds 7, 11, 12, 13, 21, 22; result files not kept). Two of those runs found bugs 2 and 3 above; every run after the fixes passed.
+
+`magpie-stress concurrent` (60 s: 1 writer with `Disk` committing every 200 ms, reader threads and read-only processes, as in F15; `results/stress-concurrent-m25.json`): pass, 300 commits (p50 39 ms, max 47 ms), counts never went down, 0 errors.
+
+**30-minute runs (ANU-9, open question O3).** `Disk` durability, commit timer 500 ms, samples every 10 s.
+
+| | soak (`results/stress-soak-m25-1800s.json`) | updates (`results/stress-updates-m25-1800s.json`) |
+|---|---|---|
+| load | 810 spans/s (400 small + 5 large per tick, a 10 MB span every 120 ticks) | 500 agents, every span written at start and end, late scores: 2,664,075 upserts (1,480/s) |
+| memory held, last 10 min | 76 to 121 MB (max over the run 277 MB) | 221 to 302 MB (max 344 MB) |
+| segments, last 10 min | 5 to 21 (the same range all run) | 5 to 21 |
+| commit p99 per 10 s, last third | 53 to 123 ms | not reported by this mode |
+| query p99, last third | 11 to 13 ms (the store grows to 1.46 M spans) | 3.2 ms over the run |
+| final check | pass | pass (exact check of 1,333,952 stored spans after reopen) |
+
+**Memory and segment count are bounded** over 30 minutes: flat in the last 10 minutes in both runs. M1's 10-minute run had grown from 55 to 394 MB (F15). (The updates result file has a fixed note "other processes ran on the same machine"; the harness always writes it. One helper agent was reading code during these runs, with no builds or tests.)
+
+**Scale** (`bench/scale`, 8 writer threads, every answer checked against the generator's own count):
+
+Before = F16 (`results/scale-bt-25k-ingest.json`, `-queries.json`, `results/scale-100m-1k.json`; code before M2). After = `results/scale-bt-25k-m25.json`, `results/scale-100m-1k-m25.json` (code of this section, before the thread rule below). Warm medians, ms. Disk in GiB.
+
+| | A: 3,925,153 spans x 25 KB, before | after | B: 100 M spans x 1 KB, before | after |
+|---|---|---|---|---|
+| load | 590 s, 158 MB/s | **541 s, 173 MB/s** | 974 s, 102,650 spans/s | 1,300 s, 76,941 spans/s |
+| store on disk | 75.2, 47 segments | 74.4, 36 segments | 84.5, 49 segments | 82.5, 53 segments |
+| Q1 rare word | 0.007 | 0.007 | 0.048 | 0.037 |
+| Q2 newest 50 with a common word | 0.95 | 0.95 | 8.4 | 7.0 |
+| Q3 phrase | 0.11 | 0.09 | 0.43 | 0.41 |
+| Q4 one trace | 0.024 | 0.025 | 0.042 | 0.018 |
+| Q5 newest 50 traces of a user | 0.95 | 0.84 | 1.6 | 1.4 |
+| Q6 tokens per model, 7 days | 3.1 | **0.18** | 80 | **0.16** |
+| Q7 cross-span | 1.1 | 1.1 | 3.0 | 3.7 |
+| Q8 word + kind + time | 0.75 | 0.98 | 15.8 | 15.2 |
+| Q9 newest 50 traces with a word | 29 | **1.7** | 695 | **22** |
+| Q10 newest 50 traces | 2.0 | 1.8 | 15.9 | 25.0 |
+| 8 threads, mixed queries | 6,296/s | 7,465/s | 461/s | 648/s |
+
+- **ANU-11 and ANU-12 targets are met** on 100 M spans: Q9 22 ms (target under 50), Q6 0.16 ms (target under 5), both exact.
+- Q6's window starts at midnight, so it is all whole hours. **Q11** (new in `bench/scale`) is the same sum on a window that starts 20 min after an hour and ends 39 min before one: the saved sums then need the spans of the two edges. On 10 M spans: 1.9 ms (Q6: 0.15 ms). Not yet run on 100 M.
+- **Q7 and Q10 got slower on B, and the cause was found**: the summaries now live in a small index with few, large segments (5 for 865,000 traces), and a query used many threads only when an index had 8 segments or more. With "2 segments and 50,000 documents" (commit `c736652`), on a 10 M store, the same store and a new process for both: Q10 8.2 to 3.3 ms, Q9 6.6 to 3.6, Q7 1.8 to 1.3; the others the same. The A and B columns above are from before this change.
+- **Load of 100 M small spans is slower than F16.** A 10 M load with the same flags: the code at the end of M2 (`4aacb74`) took 188.8 s (52,964 spans/s), this code 120.9 s (82,681 spans/s). So this section made the load 1.56x faster than the end of M2. F16's code (before M2) was not run at 10 M, so the part of the loss that M2 caused is not measured; at 100 M this code is 25% below F16. A profile of the 10 M load: the writer thread spends about 61% of its time in commits, waiting for Tantivy's 8 indexing threads to finish their segments, and most of the rest waiting for room in their queue. The indexing threads are the limit, and they share 10 cores with the in-process data generator and the merges. ANU-28.
+
+**Limits.**
+- One machine (Apple M5, 10 cores, 24 GB, macOS). The drive-flush change is reasoned from Apple's `fsync`/`F_FULLFSYNC` documentation and tested with `kill -9`, not with power loss. A power-loss test needs other hardware: OPEN.
+- After a power loss in the middle of a commit, Tantivy's list of managed files may miss that commit's files; `remove_unfinished` deletes them by name at the next open, so they do not block the next commit.
+- A read-only process can see `traces/` one commit ahead of the spans for a moment (it reloads each index on its own): a summary or a saved sum can count spans it does not see yet. The writer process always sees both at one commit. ANU-27.
+- Saved sums answer only filters on kind, model and time. Sums with a text filter or per user still visit every span (Q8 is one: 0.4 ms on small data, 16 ms on 100 M spans in F16).
+- Synthetic text, except in F19.
+
+## F19. Real prompt data
+
+**Status: PROVEN** (`bench/real/`, `results/magpie-zstd-real-swe-smith.json`, `results/magpie-zstd-real-wildchat.json`; rerun: `bench/real/README.md`). Date: 2026-11-29. Closes open question O5 for these two data sets.
+
+Until now all benchmark text was random words (F1). `bench/real/convert.mjs` turns two public data sets into the same span format, with the same planted needles, so all 8 checks are exact. Sources, licenses and the mapping are in `bench/real/README.md`:
+- **real-swe-smith**: SWE-agent coding runs with tool calls (SWE-smith-trajectories, MIT). 6,026 traces, 341,370 spans, 1.20 GB. Real model text and tool output, 3 models. 64% of spans hold JSON or code. 2 system prompts in all traces.
+- **real-wildchat**: real people chatting with GPT-3.5 and GPT-4 (WildChat-1M, ODC-BY). 119,714 traces, 454,445 spans, 0.90 GB. 39% of spans mostly in a non-Latin script; half the conversations are not in English. No tool calls, so Q7 and Q8 are 0 (they check only that an engine returns 0).
+
+Made-up parts, so not real: users, trace ids, token counts (characters / 4), and all SWE-smith times.
+
+**Magpie on real data** (zstd, one writer thread, same code and machine as F18; warm medians, ms):
+
+| | synthetic small (F18) | real-swe-smith | real-wildchat |
+|---|---|---|---|
+| raw bytes per span (the ndjson line) | 1,398 | 3,501 | 1,979 |
+| load | 14.2 s, 57,000 spans/s, 80 MB/s | 9.8 s, 34,800 spans/s, **122 MB/s** | 12.8 s, 35,500 spans/s, 70 MB/s |
+| disk / raw | 0.55 | **0.44** | 0.73 |
+| Q1 word | 0.006 | 0.006 | 0.005 |
+| Q2 newest 50 | 0.60 | 0.66 | 0.50 |
+| Q3 phrase | 0.045 | 0.021 | 0.019 |
+| Q4 one trace | 0.010 | 0.055 | 0.005 |
+| Q5 user's traces | 0.56 | 0.17 | 0.55 |
+| Q6 sum per model | 0.28 | 0.089 | 0.31 |
+| Q7 cross-span | 0.62 | 0.49 | 0.016 (0 traces) |
+| Q8 word + kind + time | 0.41 | 0.14 | 0.005 (0 spans) |
+
+All 8 answers are correct on both.
+
+- **No large difference from the synthetic data**, so no new ticket. Query times are of the same size. Loading is about as fast per byte; per span it is slower because real spans are bigger.
+- **Real coding-agent text compresses better** (0.44 of raw on disk): JSON, code and repeated tool output.
+- **Chat text in many languages costs more disk** (0.73): more distinct words, and one word per Chinese or Japanese character.
+- A first load of real-wildchat on a busy machine took 388 s (ANU-22). On a quiet machine it takes 12.8 s, and the code from before F18 takes 13.8 s: it was the busy machine.
+- One fix was needed in the converter, not in Magpie: 111 WildChat spans hold U+2028, which Node's `readline` treats as a line end. The converter writes it as an escape.
+
+**Limits.** Two data sets, one machine. Each model span holds only the messages that are new since the last reply, not the whole conversation, so spans are smaller than in tracers that log the full history each time.
+
+## F20. S3: design and a prototype on local MinIO (research, not yet real S3)
+
+**Status: PARTIAL** (`docs/S3.md`, `crates/s3`; rerun: `docs/S3.md` section 4). Date: 2026-11-29. Real S3 is OPEN (ANU-24); the core does not use S3 yet (ANU-25).
+
+**Design** (`docs/S3.md` has the reasons and the prior art: Quickwit splits and hotcache, SlateDB, S3 conditional writes):
+- Segment files are written once and never change, so they upload as they are. A numbered manifest per commit holds both indexes' `meta.json`, the write-log number and a writer epoch. A new manifest is created with `If-None-Match: *`: only one writer can make the next one, a second writer gets 412 and stops.
+- The write log stays on local disk; S3 is at most one upload interval behind. Old files are deleted only when no manifest of the last 30 minutes names them, so a slow reader does not lose them.
+- Readers fetch 256 KB blocks by range into a local disk cache. At open they fetch the last block of every file in parallel (the footers): without that, the open reads them one after another.
+
+**Prototype** (`crates/s3`): `push` uploads a closed store (both indexes; the span index's `meta.json` last), `pull` downloads whole files and opens the store read-only, `lazy` is a range-reading Tantivy folder with the block cache, `proxy` adds a delay to every request, `cas` checks the conditional PUT. Every reader compares its answers with the same store on local disk and exits 1 on a difference.
+
+**Numbers on a quiet machine** (`results/s3-proto-minio-m25.json`, 2026-11-29). The store: 1,000,000 spans of 1 KB, 16 span segments and 8 `traces/` segments, 827 MB in 153 files. MinIO RELEASE.2025-10-15T17-29-55Z on 127.0.0.1. Every answer equal to the local store's in every run.
+
+| added delay per request | whole files: download + open + first queries | ranges, parallel tail prefetch: open | first run of 5 queries | slowest query | open + 5 queries |
+|---|---|---|---|---|---|
+| 0 ms | 317 ms | 39 ms | 51 ms | word count, 22 ms | 90 ms |
+| 20 ms | 472 ms | 191 ms | 590 ms | word count, 270 ms | 781 ms |
+| 50 ms | 922 ms | 411 ms | 1,280 ms | word count, 583 ms | 1,691 ms |
+| 100 ms | 1,625 ms | 781 ms | 2,372 ms | word count, 1,080 ms | **3,154 ms** |
+| 100 ms, no prefetch | | 10,796 ms | 2,384 ms | word count, 1,090 ms | 13,180 ms |
+
+- The range path's cold open fetches 13.5 MB in 157 requests; the 5 queries fetch 41 MB in 133 requests. A second run in the same process makes 0 requests (each query 0.04 to 3.3 ms). After the 5 queries the local cache holds 55 MB, 7% of the store.
+- Two readers at the same time on the same bucket (20 ms): both got the same answers as the local store.
+- MinIO refused a second create with `If-None-Match: *` and an update with an old etag: the writer fence works there.
+- **Stop condition (PLAN step 8: a cold query over 5 s):** not met in the prototype. With 100 ms added to every request, open and 5 cold queries took 3.2 s, and the slowest single cold query 1.1 s. Without the parallel prefetch at open, the open alone took 10.8 s, so the prefetch (or a hotcache) is required. The decision for real S3 waits for ANU-24.
+- Whole-file download is fast here only because localhost moves about 2.5 GB/s; from S3 it depends on bandwidth.
+
+**Limits.** Localhost MinIO is not S3: no network bandwidth limit, no jitter, and MinIO's files were in the OS file cache. The added delay stands in for S3's latency per request. One store of 1 M spans. A store with many more segments is not measured (cold cost grows with segments). The `lazy` path uses raw Tantivy queries, because the core opens only a path (ANU-25).

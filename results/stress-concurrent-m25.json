@@ -1,0 +1,91 @@
+{
+  "commit_ms": {
+    "max_ms": 46.645,
+    "n": 300,
+    "p50_ms": 39.374,
+    "p99_ms": 45.935
+  },
+  "commits": 300,
+  "commits_late_over_20ms": 0,
+  "count_went_down": 0,
+  "durability": "disk",
+  "errors": 0,
+  "failures": [],
+  "final_spans": 30005,
+  "in_process_write_to_searchable_of_first_span_in_window": {
+    "max_ms": 215.033,
+    "n": 300,
+    "p50_ms": 200.034,
+    "p99_ms": 209.146
+  },
+  "name": "concurrent",
+  "pass": true,
+  "peak_footprint_mb_parent": 53.3,
+  "peak_rss_mb_parent": 85.8,
+  "query_latency": {
+    "aggregate": {
+      "max_ms": 0.969,
+      "n": 6807,
+      "p50_ms": 0.177,
+      "p99_ms": 0.601
+    },
+    "all": {
+      "max_ms": 3.487,
+      "n": 34030,
+      "p50_ms": 0.176,
+      "p99_ms": 1.644
+    },
+    "count_words": {
+      "max_ms": 0.2,
+      "n": 6807,
+      "p50_ms": 0.013,
+      "p99_ms": 0.035
+    },
+    "find_traces": {
+      "max_ms": 1.819,
+      "n": 6807,
+      "p50_ms": 0.561,
+      "p99_ms": 1.487
+    },
+    "get_trace": {
+      "max_ms": 0.625,
+      "n": 6805,
+      "p50_ms": 0.104,
+      "p99_ms": 0.229
+    },
+    "search": {
+      "max_ms": 3.487,
+      "n": 6804,
+      "p50_ms": 0.528,
+      "p99_ms": 1.84
+    }
+  },
+  "readonly_commit_to_visible": {
+    "max_ms": 503.727,
+    "n": 600,
+    "p50_ms": 252.501,
+    "p99_ms": 496.923
+  },
+  "readonly_processes": [
+    {
+      "errors": 0,
+      "final": 30005,
+      "first_error": "",
+      "nonmono": 0
+    },
+    {
+      "errors": 0,
+      "final": 30005,
+      "first_error": "",
+      "nonmono": 0
+    }
+  ],
+  "readonly_write_to_visible_of_first_span_in_window": {
+    "max_ms": 707.403,
+    "n": 600,
+    "p50_ms": 452.321,
+    "p99_ms": 700.252
+  },
+  "secs": 60,
+  "segments_end": 7
+}

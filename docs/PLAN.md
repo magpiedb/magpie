@@ -41,6 +41,11 @@ No open-source tool we tested does all three. We tested 15 (F5, F6, F13, F14).
 | D14 | A span can be replaced (`upsert` = delete + add). `write` stays append-only and does not look for an old version. | Spans are written at start and at end. Append-only spans (most OTel traffic) must not pay for the lookup. | F16 |
 | D15 | One writer thread applies writes and commits on the timer. Callers append to the write log and a bounded queue, and return. Three durability levels: None, Os, Disk (default). | No caller waits for a commit. No acknowledged write was lost in 130 `kill -9` runs. Memory is bounded by the queue limit. | F17 |
 | D16 | A new index writer first uses up one operation number. | Works around a Tantivy 0.27 bug that can bring back a deleted document (first operation shares its number with the last commit). | F17 |
+| D17 | A store is two indexes: spans, and `traces/` with the summaries, scores and saved sums. `traces/` commits first; its commit record lets `open` take back a commit that stopped between the two. (Changes D13: the summary is no longer in the same index as the spans, but still in the same store commit.) | A replaced summary left a deleted document in a span segment, and a merge of such a segment compresses all its text again. Heavy bulk load: 81.3 to 50.3 s from this alone. | F18 |
+| D18 | Every trace has a number given by the writer, on its spans and its summary. Joins in `find_traces` compare numbers through a bit set. | Joins on id strings: 695 ms on 100 M spans (F16). | F18 |
+| D19 | Saved sums: one row per (hour, kind, model), kept by the writer, exact in 128 bits. `aggregate` reads rows for whole hours and spans for the rest. | Sums over millions of spans were a scan. Only kind, model and time: other filters (text, user) stay a scan. | F18 |
+| D20 | Our own folder type for both indexes (`dir.rs`): files go to disk with a plain `fsync`; the drive is flushed only where a commit needs it (before and after `meta.json`). | On macOS Tantivy's folder does about 20 full drive flushes per commit. Live commits: about 300 to 100 ms. | F18 |
+| D21 | A word after a JSON escape is indexed as written and without the escape letter; attribute keys with dots are paths. | Agents send JSON text and flat OpenTelemetry keys (`gen_ai.request.model`). | F18 |
 
 ## What we do not build
 

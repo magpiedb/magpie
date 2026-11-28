@@ -68,9 +68,18 @@ fn fresh_dir(p: &Path) -> Res<()> {
 
 // ---------- push: upload a closed store ----------
 
-/// The live files of the store, then meta.json. meta.json is the manifest: a reader that sees it finds every file
-/// it names (S3 reads are strongly consistent). The store must be closed: a writer merges and deletes files.
+/// A store is two indexes: the spans in the store folder and the summaries, scores and saved sums in `traces/`.
+/// Push `traces/` first and the span index last, so the span index's meta.json is the manifest of the whole store.
 fn push(rt: &Runtime, dir: &Path, prefix: &str) -> Res<Value> {
+    let t = push_index(rt, &dir.join("traces"), &format!("{prefix}/traces"))?;
+    let s = push_index(rt, dir, prefix)?;
+    let n = |v: &Value, k: &str| v[k].as_f64().unwrap_or(0.0);
+    Ok(json!({"cmd": "push", "files": n(&t, "files") + n(&s, "files"), "bytes": n(&t, "bytes") + n(&s, "bytes"), "ms": n(&t, "ms") + n(&s, "ms"), "same": true}))
+}
+
+/// The live files of one index, then its meta.json. meta.json is the manifest: a reader that sees it finds every
+/// file it names (S3 reads are strongly consistent). The store must be closed: a writer merges and deletes files.
+fn push_index(rt: &Runtime, dir: &Path, prefix: &str) -> Res<Value> {
     let s3 = bucket()?;
     let index = Index::open_in_dir(dir)?; // reads meta.json; takes no lock
     use tantivy::index::SegmentComponent as C;
@@ -106,8 +115,22 @@ async fn upload(s3: Arc<dyn ObjectStore>, from: PathBuf, to: Key) -> Res<u64> {
 /// last, so a cache dir with a meta.json is complete. Then open it with `Store::open` (read-only) and query.
 fn pull(rt: &Runtime, prefix: &str, cache: &Path, local: &Path) -> Res<Value> {
     fresh_dir(cache)?;
-    let s3 = bucket()?;
     let t0 = Instant::now();
+    // Both indexes, each with its meta.json last; `traces/` first, like `push`.
+    let mut bytes = pull_index(rt, &format!("{prefix}/traces"), &cache.join("traces"))?;
+    bytes += pull_index(rt, prefix, cache)?;
+    let download_ms = ms(t0);
+    let files = std::fs::read_dir(cache)?.count() + std::fs::read_dir(cache.join("traces"))?.count();
+    let t = Instant::now();
+    let store = Store::open(cache, Options { read_only: true, ..Default::default() })?;
+    let open_ms = ms(t);
+    pull_report(store, local, download_ms, open_ms, files, bytes)
+}
+
+/// Downloads the live files of one index into `cache` (created), then its meta.json. Returns the bytes.
+fn pull_index(rt: &Runtime, prefix: &str, cache: &Path) -> Res<u64> {
+    std::fs::create_dir_all(cache)?;
+    let s3 = bucket()?;
     let (meta, files) = rt.block_on(async {
         let meta = s3.get(&key(prefix, "meta.json")).await?.bytes().await?.to_vec();
         let m: Value = serde_json::from_slice(&meta)?;
@@ -127,16 +150,16 @@ fn pull(rt: &Runtime, prefix: &str, cache: &Path, local: &Path) -> Res<Value> {
             .try_collect::<Vec<()>>(),
     )?;
     std::fs::write(cache.join("meta.json"), &meta)?;
-    let download_ms = ms(t0);
-    let t = Instant::now();
-    let store = Store::open(cache, Options { read_only: true, ..Default::default() })?;
-    let open_ms = ms(t);
+    Ok(bytes)
+}
+
+fn pull_report(store: Store, local: &Path, download_ms: f64, open_ms: f64, files: usize, bytes: u64) -> Res<Value> {
     let (got, times) = store_answers(&store)?;
     let first_query_ms: f64 = times.as_object().unwrap().values().filter_map(Value::as_f64).sum();
     drop(store);
     let (want, _) = store_answers(&Store::open(local, Options { read_only: true, ..Default::default() })?)?;
     Ok(json!({
-        "cmd": "pull", "files": files.len() + 1, "bytes": bytes,
+        "cmd": "pull", "files": files, "bytes": bytes,
         "download_ms": download_ms, "open_ms": open_ms, "query_ms_first_run": times,
         "to_first_answers_ms": download_ms + open_ms + first_query_ms,
         "same": got == want, "answers": got,

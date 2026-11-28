@@ -8,7 +8,7 @@ A trace store for AI agents. One engine does three jobs:
 
 It runs inside your app like SQLite. Its data is a folder of files that never change after they are written.
 
-> **Status: in development. Not released.** The Rust core works and is measured. There is no package to install yet, no server, and no S3 storage. See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
+> **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a prototype (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
 ## Why
 
@@ -16,17 +16,22 @@ Agent traces are big text (prompts of 1 KB to several MB) in a tree of steps. Th
 
 ## Numbers so far
 
-One laptop (Apple M5, 10 cores, 24 GB). Synthetic text. Every answer checked against a known count. Details and limits: FINDINGS F16.
+One laptop (Apple M5, 10 cores, 24 GB). Every answer checked against a known count. Details and limits: FINDINGS F18 (synthetic text) and F19 (real text).
 
 | | 3.9 million spans of 25 KB (98 GB) | 100 million spans of 1 KB (93 GB) |
 |---|---|---|
-| Load | 590 s, 158 MB/s | 974 s, 102,650 spans/s |
-| Count spans with a phrase | 0.11 ms | 0.43 ms |
-| Fetch one trace | 0.02 ms | 0.04 ms |
-| Newest 50 traces of a user | 0.95 ms | 1.6 ms |
-| Cross-span query, newest 50 | 1.1 ms | 3.0 ms |
+| Load (8 writer threads) | 541 s, 173 MB/s | 1,300 s, 76,900 spans/s |
+| Count spans with a phrase | 0.09 ms | 0.41 ms |
+| Fetch one trace | 0.03 ms | 0.02 ms |
+| Newest 50 traces of a user | 0.84 ms | 1.4 ms |
+| Cross-span query, newest 50 | 1.1 ms | 3.7 ms |
+| Newest 50 traces that contain a word | 1.7 ms | 22 ms |
+| Tokens per model, last 7 days | 0.18 ms | 0.16 ms |
+| Mixed queries, 8 threads | 7,465 per second | 648 per second |
 
-Known weak spots are listed in the same section. They are not hidden: sums over millions of spans, and "traces that contain a word".
+One writer thread, real prompt data (F19): 341,370 coding-agent spans load in 9.8 s (122 MB/s); 454,445 chat spans in 12.8 s.
+
+Known weak spots are listed in F18. They are not hidden: the load of 100 million small spans is 25% slower than an earlier version (ANU-28), and sums with a text filter still visit every matching span.
 
 ## Use (Rust, from this repo)
 
@@ -54,7 +59,10 @@ let failed = store.find_traces(&TraceQuery {
 | path | what |
 |---|---|
 | `crates/core/` | the engine |
-| `bench/` | the benchmark: 8 queries with known answers, one harness per engine, and the scale test |
+| `crates/server/` | `magpie-server`: OTLP in (HTTP, gRPC), JSON query API out |
+| `crates/s3/` | S3 prototype: cold open and query from object storage (research) |
+| `bindings/node/` | the Node.js package (napi-rs) |
+| `bench/` | the benchmark: 8 queries with known answers, one harness per engine, the scale test, and real prompt data (`bench/real`) |
 | `stress/` | crash, concurrency, update and long-run tests |
 | `results/` | raw result files; [results/TABLES.md](results/TABLES.md) is the summary |
 | `docs/` | [PRODUCT.md](docs/PRODUCT.md) plan and status · [PLAN.md](docs/PLAN.md) engine decisions · [FINDINGS.md](docs/FINDINGS.md) every measurement |
@@ -65,7 +73,7 @@ let failed = store.find_traces(&TraceQuery {
 Needs Rust (stable) and Node 24. The other-engine harnesses also need pnpm and Docker.
 
 ```sh
-cargo test --release -p magpie-core -- --test-threads=4   # unit, smoke and model tests (about 3 min)
+cargo test --release -p magpie-core -- --test-threads=4   # unit, smoke and model tests (about 1.5 min)
 node bench/gen.mjs dev                   # make the small test data (3 MB)
 bench/magpie/run.sh dev zstd             # the 8 checked queries through the engine
 bench/magpie/run.sh dev zstd live        # same, written like live agents write: every span twice, late scores

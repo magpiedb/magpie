@@ -30,6 +30,8 @@ Mistakes already made here (do not repeat):
 - The first write-log version passed its own smoke test and still had 3 data-loss bugs. They were found only by tests that crash the store at random points and compare with a reference. New storage code is not done until the model test and `magpie-stress crash` cover it.
 - Real text has U+2028/U+2029. They are legal inside JSON strings, but Node's `readline` splits lines on them, so a harness reads half a span. `bench/real/convert.mjs` writes them as `\u2028` escapes.
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
+- A ticket comment said what a profile showed before the profile file was read. The file did not exist (the run ended before the profiler started). Read the output first, then write about it.
+- A helper reported a load 30x slower on real data; on a quiet machine it was not slower at all. Times from a busy machine are not even good for comparisons between two runs.
 
 ## Rule 2: timed runs need a quiet machine
 
@@ -57,11 +59,11 @@ results/            raw result files. Never edit by hand.
 docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 ```
 
-## Commands that work (checked 2026-11-28)
+## Commands that work (checked 2026-11-29)
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 3 min)
+cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 1.5 min)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
@@ -84,8 +86,12 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 ## Core facts that are easy to get wrong
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
-- The index holds 3 kinds of documents (span, trace summary, score), told apart by `doc_type`. Only `doc_type` and `trace_id` are shared fields.
-- The writer keeps one summary per trace in the same commit as the spans. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" after every commit.
+- A store is TWO Tantivy indexes with one schema: spans in the store folder, and `traces/` with the trace summaries, the scores, the saved-sum rows and one commit record. Told apart by `doc_type` (span 0, summary 1, score 2, commit record 3, saved-sum row 4).
+- Each store commit commits `traces/` first, then the spans. The commit record says what the traces commit changed; if the process stops between the two, `open` takes that commit back in `traces/` (`Writer::repair`). Test: `crash_between_the_two_commits` (a child process aborts in that window).
+- The writer keeps one summary per trace and one saved-sum row per (hour, kind, model), both rebuilt at each commit from the spans it touched. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" and exact sums after every commit.
+- Every trace has a number (`trace_num`, on spans and summaries), given by the writer. Joins in `find_traces` compare numbers through a bit set, not id strings. A span and its trace's summary must always carry the same number.
+- Both indexes are opened through `IndexDir` (`crates/core/src/dir.rs`), never `Index::open_in_dir` or `MmapDirectory` directly. It flushes the drive once per commit point instead of once per file (macOS `F_FULLFSYNC`); that made commits 3 to 4x faster.
+- A writer deletes leftover segment files of an unfinished commit when it opens (`remove_unfinished`). Without it, a later commit can fail with "file already exists" after a crash.
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
@@ -93,8 +99,8 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.
 - With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting.
-- Attribute keys are not split at dots: OTel's flat `gen_ai.tool.name` is one key, so a `Filter::attributes` path must escape the dots (`gen_ai\.tool\.name`). Nested JSON objects use plain dots.
-- Do not put JSON text in span `input`/`output` when it can contain line breaks: JSON writes them as `\n`, and the tokenizer reads `\nRefund` as the word `nrefund`. magpie-server writes readable text instead (`crates/server/src/genai.rs` `to_text`).
+- Attribute keys are split at dots (`expand_dots`): OTel's flat `gen_ai.tool.name` and a nested `{"gen_ai": {"tool": {"name": ..}}}` both match the path `gen_ai.tool.name`.
+- JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work
