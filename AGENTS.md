@@ -43,6 +43,7 @@ Mistakes already made here (do not repeat):
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
 bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
 crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
+crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
@@ -73,6 +74,8 @@ node bench/node/run.mjs dev                         # the 8 checks through the N
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server -> HTTP API
 ```
+
+S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong.
 
