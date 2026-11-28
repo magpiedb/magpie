@@ -1,7 +1,7 @@
 # magpie-scale
 
 Scale test for the Magpie store. Spans are generated in process (no big file on disk), and the true answers of
-the 8 SPEC queries (plus Q9, Q10) are computed while generating, so a run at 100 GB can still be checked.
+the 8 SPEC queries (plus Q9, Q10, Q11) are computed while generating, so a run at 100 GB can still be checked.
 
 Public reference points:
 - Braintrust full-text benchmark: 3,925,153 spans of 25 KB (~98 GB), phrase search in 240 ms.

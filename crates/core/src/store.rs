@@ -654,8 +654,12 @@ fn remove_unfinished(index: &Index, dir: &Path) -> Result<()> {
         let name = e.file_name().to_string_lossy().to_string();
         let stem = name.split('.').next().unwrap_or("");
         let segment_file = stem.len() == 32 && stem.bytes().all(|b| b.is_ascii_hexdigit());
-        if segment_file && e.file_type()?.is_file() && !living.contains(Path::new(&name)) {
-            fs::remove_file(e.path())?;
+        if segment_file && e.file_type().is_ok_and(|t| t.is_file()) && !living.contains(Path::new(&name)) {
+            // Gone already: a store dropped without `close` may still be ending a merge, which deletes its files.
+            match fs::remove_file(e.path()) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                r => r?,
+            }
         }
     }
     Ok(())

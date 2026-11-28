@@ -702,9 +702,10 @@ type Hit = (i64, String, DocAddress);
 
 impl Store {
     /// Runs a query. `parallel`: spread the segments over the search threads. Worth it for queries that visit many
-    /// documents, and only when there are many segments: handing work to threads costs more than a small query.
+    /// documents, when the index has more than one segment and enough documents: handing work to threads costs
+    /// about as much as a query over a few thousand documents. (The traces index has few, large segments.)
     fn run<C: Collector>(&self, s: &Searcher, q: &dyn Query, c: &C, parallel: bool) -> Result<C::Fruit> {
-        if parallel && s.segment_readers().len() >= 8 {
+        if parallel && s.segment_readers().len() >= 2 && s.num_docs() >= 50_000 {
             Ok(s.search_with_executor(q, c, &self.executor, EnableScoring::disabled_from_searcher(s))?)
         } else {
             Ok(s.search(q, c)?)

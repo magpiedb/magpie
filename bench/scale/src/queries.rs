@@ -1,4 +1,4 @@
-//! Q1..Q10 against a store, each checked against the truth, and the concurrent mix.
+//! Q1..Q11 against a store, each checked against the truth, and the concurrent mix.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::gen::*;
 
-pub const NAMES: [&str; 10] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"];
+pub const NAMES: [&str; 11] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11"];
 
 fn words(w: &str) -> Filter {
     Filter { text: Some(Text::words(w)), ..Default::default() }
@@ -37,7 +37,7 @@ fn trace_check(what: &str, r: TraceList, count: u64, top: &Top50) -> Result<Stri
     Ok(note)
 }
 
-/// Runs query `q` (0 = Q1 ... 9 = Q10) once and checks the answer. `tick` picks the trace for Q4.
+/// Runs query `q` (0 = Q1 ... 10 = Q11) once and checks the answer. `tick` picks the trace for Q4.
 pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, String> {
     let e = |e: Error| e.to_string();
     match q {
@@ -56,19 +56,7 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
             num("bytes", got, *bytes)
         }
         4 => trace_check("Q5 traces", traces(st, vec![], Some(Q5_USER))?, t.q5_traces, &t.q5_newest50),
-        5 => {
-            let f = Filter { kind: Some("model_generation".into()), from: Some(AGG_FROM), ..Default::default() };
-            let rows = st.aggregate(&f, GroupBy::Field(StrField::Model), &[Metric::TotalTokens]).map_err(e)?;
-            let got: Vec<(String, (u64, u64))> = rows
-                .into_iter()
-                .map(|r| (if let GroupKey::Str(s) = r.key { s } else { format!("{:?}", r.key) }, (r.count, r.sums[0])))
-                .collect();
-            let want: Vec<(String, (u64, u64))> = t.q6_by_model.iter().map(|(k, v)| (k.clone(), *v)).collect();
-            if got != want {
-                return Err(format!("Q6: got {got:?}, want {want:?}"));
-            }
-            Ok(format!("{} models, {} tokens", got.len(), got.iter().map(|x| x.1 .1).sum::<u64>()))
-        }
+        5 => by_model(st, "Q6", Some(AGG_FROM), None, &t.q6_by_model),
         6 => {
             let any = vec![
                 Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() },
@@ -81,8 +69,22 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
             num("count", st.count(&f).map_err(e)?, t.q8_spans)
         }
         8 => trace_check("Q9 traces", traces(st, vec![words(COMMON)], None)?, t.q9_traces, &t.q9_newest50),
-        _ => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
+        9 => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
+        _ => by_model(st, "Q11", Some(Q11_FROM), Some(Q11_TO), &t.q11_by_model),
     }
+}
+
+/// Count and total tokens per model of model_generation spans in [from, to): Q6 and Q11.
+fn by_model(st: &Store, q: &str, from: Option<i64>, to: Option<i64>, want: &std::collections::BTreeMap<String, (u64, u64)>) -> Result<String, String> {
+    let f = Filter { kind: Some("model_generation".into()), from, to, ..Default::default() };
+    let rows = st.aggregate(&f, GroupBy::Field(StrField::Model), &[Metric::TotalTokens]).map_err(|e| e.to_string())?;
+    let got: Vec<(String, (u64, u64))> =
+        rows.into_iter().map(|r| (if let GroupKey::Str(s) = r.key { s } else { format!("{:?}", r.key) }, (r.count, r.sums[0]))).collect();
+    let want: Vec<(String, (u64, u64))> = want.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    if got != want {
+        return Err(format!("{q}: got {got:?}, want {want:?}"));
+    }
+    Ok(format!("{} models, {} tokens", got.len(), got.iter().map(|x| x.1 .1).sum::<u64>()))
 }
 
 fn pct(v: &mut [f64], p: f64) -> f64 {

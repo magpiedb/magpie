@@ -1,5 +1,5 @@
 //! Deterministic fake agent traces, generated in process, with the true answers of the 8 SPEC queries
-//! (plus Q9, Q10) computed while generating. Nothing is kept except small top-N lists.
+//! (plus Q9, Q10, Q11) computed while generating. Nothing is kept except small top-N lists.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -9,6 +9,10 @@ use serde::Serialize;
 pub const END_MS: i64 = 1_793_491_200_000; // 2026-11-01T00:00:00Z, same as bench/gen.mjs
 pub const WINDOW_MS: i64 = 30 * 86_400_000;
 pub const AGG_FROM: i64 = END_MS - 7 * 86_400_000;
+/// Q11: Q6 on a window that starts and ends off the hour (20 min 34.567 s after one, 39 min 5.678 s before one),
+/// so saved sums need the spans for the two edges (magpie-core rollup.rs).
+pub const Q11_FROM: i64 = AGG_FROM + 1_234_567;
+pub const Q11_TO: i64 = END_MS - 86_400_000 - 2_345_678;
 pub const RARE: &str = "zqrareword";
 pub const COMMON: &str = "zqcommonword";
 pub const PHRASE: &str = "zqalpha zqbeta zqgamma";
@@ -135,6 +139,8 @@ pub struct Truth {
     pub q5_newest50: Top50,
     /// model -> (spans, total tokens), model_generation spans with started_at >= AGG_FROM.
     pub q6_by_model: BTreeMap<String, (u64, u64)>,
+    /// Same, for Q11_FROM <= started_at < Q11_TO.
+    pub q11_by_model: BTreeMap<String, (u64, u64)>,
     pub q7_traces: u64,
     pub q7_newest50: Top50,
     pub q8_spans: u64,
@@ -426,6 +432,15 @@ impl Gen {
                     t.q6_by_model.insert(m.to_string(), (0, 0));
                 }
                 let e = t.q6_by_model.get_mut(m).unwrap();
+                e.0 += 1;
+                e.1 += s.input_tokens + s.output_tokens;
+            }
+            if s.kind == "model_generation" && s.started_at >= Q11_FROM && s.started_at < Q11_TO {
+                let m = s.model.as_deref().unwrap();
+                if !t.q11_by_model.contains_key(m) {
+                    t.q11_by_model.insert(m.to_string(), (0, 0));
+                }
+                let e = t.q11_by_model.get_mut(m).unwrap();
                 e.0 += 1;
                 e.1 += s.input_tokens + s.output_tokens;
             }

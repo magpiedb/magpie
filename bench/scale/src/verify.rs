@@ -45,6 +45,11 @@ pub fn brute(spans: &[Span]) -> Truth {
             e.0 += 1;
             e.1 += s.input_tokens + s.output_tokens;
         }
+        if s.kind == "model_generation" && s.started_at >= Q11_FROM && s.started_at < Q11_TO {
+            let e = t.q11_by_model.entry(s.model.clone().unwrap()).or_insert((0, 0));
+            e.0 += 1;
+            e.1 += s.input_tokens + s.output_tokens;
+        }
     }
     t.q2_newest50 = top(q2);
     t.traces = by_trace.len() as u64;
