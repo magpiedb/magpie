@@ -15,6 +15,7 @@
 //! # Ok::<(), magpie_core::Error>(())
 //! ```
 
+mod dir;
 mod query;
 mod rollup;
 mod score;

@@ -11,3 +11,4 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror = "2"
 crc32fast = "1"
+libc = "0.2"

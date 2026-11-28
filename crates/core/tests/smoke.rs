@@ -423,3 +423,30 @@ fn json_text_and_dotted_attribute_keys() -> Result<()> {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+/// Files of a commit that did not finish (left by a crash) are deleted when a writer opens: a later commit may need
+/// the same file name.
+#[test]
+fn files_of_an_unfinished_commit_are_removed() -> Result<()> {
+    let dir = dir("unfinished");
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    st.write(vec![span("t", "a", None, "agent_run", 1, "kept")])?;
+    st.close()?;
+    let left = ["0123456789abcdef0123456789abcdef.42.del", "0123456789abcdef0123456789abcdef.store", "traces/fedcba9876543210fedcba9876543210.7.del"];
+    for f in left {
+        std::fs::write(dir.join(f), b"left by a crash")?;
+    }
+    std::fs::write(dir.join("notes.txt"), b"not a segment file")?;
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    for f in left {
+        assert!(!dir.join(f).exists(), "{f} should be gone");
+    }
+    assert!(dir.join("notes.txt").exists());
+    assert_eq!(st.count(&words("kept"))?, 1);
+    st.write(vec![span("t", "b", None, "agent_run", 2, "more")])?;
+    st.commit()?;
+    assert_eq!(st.span_count(), 2);
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}

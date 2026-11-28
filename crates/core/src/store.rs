@@ -23,6 +23,7 @@ use tantivy::merge_policy::LogMergePolicy;
 use tantivy::schema::Value;
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
+use crate::dir::IndexDir;
 use crate::rollup::{self, Delta, RowKey, Totals};
 use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, summarize, trace_doc, trace_nums, SpanFact};
@@ -639,10 +640,31 @@ fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<
     Ok(w)
 }
 
+/// Deletes the files of a commit that did not finish (a crash): segment files that the last commit does not name.
+/// Tantivy deletes them only after the next commit, and that commit can need the same name and fail: a delete file
+/// is `<segment>.<opstamp>.del`, and after a crash the same opstamps come again (found by `magpie-stress crash`).
+/// Call it with the index writer open, so no other writer runs.
+fn remove_unfinished(index: &Index, dir: &Path) -> Result<()> {
+    use tantivy::Directory as _;
+    // Readers hold this lock while they open the segments of a meta.json; Tantivy's own clean-up takes it too.
+    let _lock = index.directory().acquire_lock(&tantivy::directory::META_LOCK).map_err(tantivy::TantivyError::from)?;
+    let living = index.load_metas()?.list_segment_files();
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().to_string();
+        let stem = name.split('.').next().unwrap_or("");
+        let segment_file = stem.len() == 32 && stem.bytes().all(|b| b.is_ascii_hexdigit());
+        if segment_file && e.file_type()?.is_file() && !living.contains(Path::new(&name)) {
+            fs::remove_file(e.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Opens one of the two indexes of a store. Returns it and the write-log number of its last commit (None: no commit
 /// of ours yet).
 fn open_index(dir: &Path) -> Result<(Index, Option<u64>)> {
-    let index = Index::open_in_dir(dir)?;
+    let index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?)?;
     let meta = index.load_metas()?;
     let seq = match &meta.payload {
         Some(p) => {
@@ -666,6 +688,7 @@ fn open_index(dir: &Path) -> Result<(Index, Option<u64>)> {
     Ok((index, seq))
 }
 
+/// Called only when the folder has no index yet (no meta.json).
 fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool) -> Result<Index> {
     fs::create_dir_all(dir)?;
     let settings = IndexSettings {
@@ -676,7 +699,7 @@ fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool) -> Result<Index
         sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
         ..IndexSettings::default()
     };
-    Ok(Index::builder().schema(schema()).settings(settings).create_in_dir(dir)?)
+    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?)?)
 }
 
 /// A trace store in one directory. One writer per directory (enforced by a lock file); any number of readers.
@@ -756,11 +779,14 @@ impl Store {
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
+            let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
+            remove_unfinished(&tindex, &tpath)?;
+            remove_unfinished(&index, &path)?;
             let mut policy = LogMergePolicy::default();
             policy.set_del_docs_ratio_before_merge(0.3); // summaries are replaced often
             traces.set_merge_policy(Box::new(policy));
             let mut w = Writer {
-                index: new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?,
+                index: spans,
                 traces,
                 fields,
                 reader: reader.clone(),

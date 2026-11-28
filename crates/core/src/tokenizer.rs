@@ -11,8 +11,6 @@
 //!   position: as written (`nrefund`) and without the escape (`refund`). Two backslashes are a written backslash,
 //!   not an escape.
 
-use std::str::CharIndices;
-
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, TokenStream, Tokenizer};
 
 pub(crate) const NAME: &str = "magpie";
@@ -33,6 +31,17 @@ fn is_cjk(c: char) -> bool {
         | 0x20000..=0x2FA1F) // CJK extensions B and later
 }
 
+/// The character at byte `i` and its length in bytes. ASCII is read without decoding: most text is ASCII.
+#[inline]
+fn char_at(text: &str, i: usize) -> (char, usize) {
+    let b = text.as_bytes()[i];
+    if b < 0x80 {
+        return (b as char, 1);
+    }
+    let c = text[i..].chars().next().expect("i is at a character boundary");
+    (c, c.len_utf8())
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct WordTokenizer {
     token: Token,
@@ -40,7 +49,8 @@ pub(crate) struct WordTokenizer {
 
 pub(crate) struct WordTokenStream<'a> {
     text: &'a str,
-    chars: std::iter::Peekable<CharIndices<'a>>,
+    /// Byte offset of the next character to read.
+    at: usize,
     token: &'a mut Token,
     /// Backslashes right before the next character. Odd: the character is escaped.
     slashes: usize,
@@ -64,7 +74,7 @@ impl Tokenizer for WordTokenizer {
     type TokenStream<'a> = WordTokenStream<'a>;
     fn token_stream<'a>(&'a mut self, text: &'a str) -> WordTokenStream<'a> {
         self.token.reset();
-        WordTokenStream { text, chars: text.char_indices().peekable(), token: &mut self.token, slashes: 0, variant: None }
+        WordTokenStream { text, at: 0, token: &mut self.token, slashes: 0, variant: None }
     }
 }
 
@@ -78,23 +88,36 @@ impl TokenStream for WordTokenStream<'_> {
             return true;
         }
         self.token.position = self.token.position.wrapping_add(1);
-        while let Some((from, c)) = self.chars.next() {
+        let (text, end) = (self.text, self.text.len());
+        while self.at < end {
+            let from = self.at;
+            let (c, len) = char_at(text, from);
+            self.at += len;
             if !c.is_alphanumeric() {
                 self.slashes = if c == '\\' { self.slashes + 1 } else { 0 };
                 continue;
             }
             let escaped = std::mem::take(&mut self.slashes) % 2 == 1;
-            let mut to = from + c.len_utf8();
             if !is_cjk(c) {
                 // extend over the following letters and digits, stop before a CJK character
-                while let Some(&(i, n)) = self.chars.peek() {
+                let bytes = text.as_bytes();
+                while self.at < end {
+                    let b = bytes[self.at];
+                    if b < 0x80 {
+                        if !b.is_ascii_alphanumeric() {
+                            break;
+                        }
+                        self.at += 1;
+                        continue;
+                    }
+                    let (n, len) = char_at(text, self.at);
                     if !n.is_alphanumeric() || is_cjk(n) {
                         break;
                     }
-                    to = i + n.len_utf8();
-                    self.chars.next();
+                    self.at += len;
                 }
             }
+            let to = self.at;
             self.token.offset_from = from;
             self.token.offset_to = to;
             self.token.text.push_str(&self.text[from..to]);
