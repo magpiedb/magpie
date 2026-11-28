@@ -1,0 +1,287 @@
+{
+  "concurrency": {
+    "failures": 0,
+    "first_failure": null,
+    "per_query": {
+      "Q1": {
+        "max_ms": 1.041,
+        "n": 17991,
+        "p50_ms": 0.016,
+        "p99_ms": 0.04
+      },
+      "Q2": {
+        "max_ms": 6.361,
+        "n": 17992,
+        "p50_ms": 2.49,
+        "p99_ms": 4.352
+      },
+      "Q3": {
+        "max_ms": 1.921,
+        "n": 17992,
+        "p50_ms": 0.281,
+        "p99_ms": 0.462
+      },
+      "Q4": {
+        "max_ms": 1.27,
+        "n": 17993,
+        "p50_ms": 0.07,
+        "p99_ms": 0.273
+      },
+      "Q5": {
+        "max_ms": 5.887,
+        "n": 17994,
+        "p50_ms": 2.151,
+        "p99_ms": 4.011
+      },
+      "Q7": {
+        "max_ms": 6.686,
+        "n": 17992,
+        "p50_ms": 2.414,
+        "p99_ms": 4.326
+      },
+      "Q8": {
+        "max_ms": 5.138,
+        "n": 17990,
+        "p50_ms": 1.021,
+        "p99_ms": 1.826
+      }
+    },
+    "qps": 6296.345,
+    "seconds": 20.003,
+    "threads": 8,
+    "total_queries": 125944
+  },
+  "counts": {
+    "ok": true,
+    "store_spans": 3925153,
+    "store_traces": 339955
+  },
+  "flags": {
+    "cluster": false,
+    "commit_mb": 256,
+    "conc_secs": 20,
+    "conc_threads": 8,
+    "disk_factor": 1.5,
+    "heap_mb": 1024,
+    "interleave": 0,
+    "keep": true,
+    "max_rss_gb": 6.0,
+    "min_free_disk_gb": 25.0,
+    "name": "bt-25k",
+    "out": "results/scale-bt-25k-queries.json",
+    "query_only": true,
+    "seed": 1,
+    "span_bytes": 25000,
+    "spans": 3925153,
+    "spans_per_trace": 12,
+    "store": "bench/scale/work/bt-25k",
+    "threads": 8,
+    "users": 1000000,
+    "verify": false
+  },
+  "generator": {
+    "mb_per_s": 1364.9638550809746,
+    "spans_per_s": 58304.86325674506
+  },
+  "machine": {
+    "arch": "aarch64",
+    "cores": 10,
+    "os": "macos",
+    "ram_gb": 24.0
+  },
+  "name": "bt-25k",
+  "ok": true,
+  "peak_rss_mb": 139,
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.45,
+      "note": "count=13",
+      "ok": true,
+      "warm_median_ms": 0.007,
+      "warm_ms": [
+        0.023,
+        0.009,
+        0.008,
+        0.007,
+        0.007,
+        0.007,
+        0.007
+      ]
+    },
+    "Q10": {
+      "cold_ms": 1.964,
+      "note": "Q10 traces=339955",
+      "ok": true,
+      "warm_median_ms": 1.985,
+      "warm_ms": [
+        2.012,
+        1.921,
+        1.933,
+        2.004,
+        1.944,
+        2.041,
+        1.985
+      ]
+    },
+    "Q2": {
+      "cold_ms": 5.192,
+      "note": "50 newest of 95356 spans",
+      "ok": true,
+      "warm_median_ms": 0.952,
+      "warm_ms": [
+        1.018,
+        0.977,
+        0.952,
+        0.97,
+        0.929,
+        0.909,
+        0.926
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.332,
+      "note": "count=129",
+      "ok": true,
+      "warm_median_ms": 0.111,
+      "warm_ms": [
+        0.11,
+        0.109,
+        0.112,
+        0.111,
+        0.112,
+        0.118,
+        0.11
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.119,
+      "note": "bytes=8298",
+      "ok": true,
+      "warm_median_ms": 0.024,
+      "warm_ms": [
+        0.025,
+        0.028,
+        0.024,
+        0.024,
+        0.023,
+        0.025,
+        0.023
+      ]
+    },
+    "Q5": {
+      "cold_ms": 1.195,
+      "note": "Q5 traces=3483",
+      "ok": true,
+      "warm_median_ms": 0.948,
+      "warm_ms": [
+        0.978,
+        0.974,
+        0.948,
+        0.945,
+        0.928,
+        0.951,
+        0.916
+      ]
+    },
+    "Q6": {
+      "cold_ms": 3.995,
+      "note": "6 models, 5170907767 tokens",
+      "ok": true,
+      "warm_median_ms": 3.08,
+      "warm_ms": [
+        3.137,
+        2.999,
+        3.029,
+        3.059,
+        3.142,
+        3.307,
+        3.08
+      ]
+    },
+    "Q7": {
+      "cold_ms": 1.19,
+      "note": "Q7 traces=5146",
+      "ok": true,
+      "warm_median_ms": 1.123,
+      "warm_ms": [
+        1.143,
+        1.194,
+        1.078,
+        1.123,
+        1.131,
+        1.091,
+        1.106
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.93,
+      "note": "count=1939",
+      "ok": true,
+      "warm_median_ms": 0.752,
+      "warm_ms": [
+        0.801,
+        0.762,
+        0.752,
+        0.725,
+        0.727,
+        0.713,
+        0.841
+      ]
+    },
+    "Q9": {
+      "cold_ms": 29.272,
+      "note": "Q9 traces=16531",
+      "ok": true,
+      "warm_median_ms": 29.058,
+      "warm_ms": [
+        29.212,
+        29.205,
+        28.979,
+        29.041,
+        28.986,
+        29.058,
+        29.124
+      ]
+    }
+  },
+  "total_seconds": 54.236822042,
+  "truth": {
+    "decoy_spans": 197,
+    "q1_rare_spans": 13,
+    "q2_common_spans": 95356,
+    "q3_phrase_spans": 129,
+    "q5_traces": 3483,
+    "q6_by_model": {
+      "claude-opus-5-5": [
+        73142,
+        850207293
+      ],
+      "claude-sonnet-5-5": [
+        72756,
+        864279317
+      ],
+      "gemini-4-pro": [
+        72968,
+        865996550
+      ],
+      "gpt-6-luna": [
+        73454,
+        853358852
+      ],
+      "gpt-6-mini": [
+        73938,
+        874324778
+      ],
+      "llama-5-70b": [
+        73944,
+        862740977
+      ]
+    },
+    "q7_traces": 5146,
+    "q8_spans": 1939,
+    "q9_traces": 16531,
+    "raw_bytes": 97976715838,
+    "spans": 3925153,
+    "traces": 339955
+  }
+}

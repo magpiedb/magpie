@@ -1,0 +1,170 @@
+{
+  "disk_bytes": 2396450,
+  "engine": "magpie",
+  "ingest_seconds": 0.712286208,
+  "ingest_spans_per_sec": 1868.6308748519248,
+  "live": {
+    "checks": [
+      {
+        "name": "span_count",
+        "note": "1331 spans in store, truth 1331",
+        "ok": true
+      },
+      {
+        "name": "trace_count",
+        "note": "150 traces in store, truth 150",
+        "ok": true
+      },
+      {
+        "name": "get_scores",
+        "note": "10 scored traces: exactly one score with the final value; ",
+        "ok": true
+      },
+      {
+        "name": "any_score",
+        "note": "find_traces(any_score quality >= 0.5) count=7 want 7",
+        "ok": true
+      }
+    ],
+    "commit_every": 2000,
+    "commit_ms": {
+      "all": [
+        145.860333,
+        183.790875,
+        92.71325,
+        82.332583
+      ],
+      "first_quarter_avg": 145.860333,
+      "last_quarter_avg": 82.332583,
+      "max": 183.790875
+    },
+    "commits": 4,
+    "traces": 150,
+    "upserts": 2662,
+    "upserts_per_sec": 3737.2617497038495,
+    "window": 200
+  },
+  "open_ms": 0.49287500000000006,
+  "peak_rss_bytes": 62980096,
+  "profile": "dev",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.090416,
+      "note": "count=23",
+      "ok": true,
+      "warm_ms": [
+        0.020208999999999998,
+        0.021124999999999998,
+        0.015834,
+        0.02275,
+        0.018165999999999998,
+        0.022542,
+        0.015875
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.523042,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "warm_ms": [
+        0.4425,
+        0.459125,
+        0.43533299999999997,
+        0.43733299999999997,
+        0.499084,
+        0.4355,
+        0.432042
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.052834000000000006,
+      "note": "count=29; Text::phrase on input OR output",
+      "ok": true,
+      "warm_ms": [
+        0.03925,
+        0.038666,
+        0.042792,
+        0.057333,
+        0.037583000000000005,
+        0.03625,
+        0.036167
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.06425,
+      "note": "each value = median ms per trace over 19 traces via get_trace (all fields decoded); input+output bytes read over all traces = 325045; run 1: first trace 0.064 ms, slowest 0.096 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "warm_ms": [
+        0.020625,
+        0.019375,
+        0.02225,
+        0.022083,
+        0.019208999999999997,
+        0.019375,
+        0.020542
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.037208,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "warm_ms": [
+        0.0255,
+        0.023709,
+        0.023166000000000003,
+        0.022875,
+        0.023,
+        0.023041,
+        0.022792
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.079291,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "warm_ms": [
+        0.022416000000000002,
+        0.02075,
+        0.020333,
+        0.019708,
+        0.020707999999999997,
+        0.020832999999999997,
+        0.021167
+      ]
+    },
+    "Q7": {
+      "cold_ms": 0.027542,
+      "note": "count=1; find_traces with 2 any_span filters",
+      "ok": true,
+      "warm_ms": [
+        0.024292,
+        0.023875,
+        0.023875,
+        0.023458,
+        0.023791999999999997,
+        0.02375,
+        0.023625
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.030792,
+      "note": "count=41",
+      "ok": true,
+      "warm_ms": [
+        0.025417000000000002,
+        0.02275,
+        0.021917,
+        0.021542000000000002,
+        0.021041999999999998,
+        0.0205,
+        0.021041999999999998
+      ]
+    }
+  },
+  "raw_bytes": 3147583,
+  "segments": 2,
+  "settings": "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: LIVE: 200 traces open at once, round-robin; every span Store::upsert-ed twice (start version, then end version 2 spans later in its trace); commit every 2000 upserts; then one score per 10th trace, commit, overwrite half, commit, 4 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=true (variant zstd-cluster), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 0.49 ms. Peak RSS of the ingest process: 62980096 bytes.",
+  "spans": 1331,
+  "variant": "live-zstd-cluster",
+  "version": "0.1.0"
+}

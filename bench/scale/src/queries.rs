@@ -1,0 +1,175 @@
+//! Q1..Q10 against a store, each checked against the truth, and the concurrent mix.
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+use magpie_core::*;
+use serde_json::{json, Value};
+
+use crate::gen::*;
+
+pub const NAMES: [&str; 10] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10"];
+
+fn words(w: &str) -> Filter {
+    Filter { text: Some(Text::words(w)), ..Default::default() }
+}
+
+fn same(what: &str, got: &[String], want: &[String]) -> Result<(), String> {
+    if got == want {
+        return Ok(());
+    }
+    let i = got.iter().zip(want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
+    Err(format!("{what}: got {} ids, want {}; first difference at {i}: got {:?}, want {:?}", got.len(), want.len(), got.get(i), want.get(i)))
+}
+
+fn num(what: &str, got: u64, want: u64) -> Result<String, String> {
+    if got == want { Ok(format!("{what}={got}")) } else { Err(format!("{what}: got {got}, want {want}")) }
+}
+
+fn traces(st: &Store, any_span: Vec<Filter>, user: Option<&str>) -> Result<TraceList, String> {
+    let filter = TraceFilter { user_id: user.map(Into::into), ..Default::default() };
+    st.find_traces(&TraceQuery { filter, any_span, limit: 50, ..Default::default() }).map_err(|e| e.to_string())
+}
+
+fn trace_check(what: &str, r: TraceList, count: u64, top: &Top50) -> Result<String, String> {
+    let note = num(what, r.count, count)?;
+    same(what, &r.traces.iter().map(|t| t.trace_id.clone()).collect::<Vec<_>>(), &top.ids())?;
+    Ok(note)
+}
+
+/// Runs query `q` (0 = Q1 ... 9 = Q10) once and checks the answer. `tick` picks the trace for Q4.
+pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, String> {
+    let e = |e: Error| e.to_string();
+    match q {
+        0 => num("count", st.count(&words(RARE)).map_err(e)?, t.q1_rare_spans),
+        1 => {
+            let hits = st.search(&words(COMMON), Sort::Newest, 50).map_err(e)?;
+            same("Q2", &hits.iter().map(|h| h.span_id.clone()).collect::<Vec<_>>(), &t.q2_newest50.ids())?;
+            Ok(format!("{} newest of {} spans", hits.len(), t.q2_common_spans))
+        }
+        2 => num("count", st.count(&Filter { text: Some(Text::phrase(PHRASE)), ..Default::default() }).map_err(e)?, t.q3_phrase_spans),
+        3 => {
+            let (_, id, spans, bytes) = &t.q4_traces[tick % t.q4_traces.len()];
+            let sp = st.get_trace(id).map_err(e)?;
+            let got: u64 = sp.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum();
+            num("spans", sp.len() as u64, *spans)?;
+            num("bytes", got, *bytes)
+        }
+        4 => trace_check("Q5 traces", traces(st, vec![], Some(Q5_USER))?, t.q5_traces, &t.q5_newest50),
+        5 => {
+            let f = Filter { kind: Some("model_generation".into()), from: Some(AGG_FROM), ..Default::default() };
+            let rows = st.aggregate(&f, GroupBy::Field(StrField::Model), &[Metric::TotalTokens]).map_err(e)?;
+            let got: Vec<(String, (u64, u64))> = rows
+                .into_iter()
+                .map(|r| (if let GroupKey::Str(s) = r.key { s } else { format!("{:?}", r.key) }, (r.count, r.sums[0])))
+                .collect();
+            let want: Vec<(String, (u64, u64))> = t.q6_by_model.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            if got != want {
+                return Err(format!("Q6: got {got:?}, want {want:?}"));
+            }
+            Ok(format!("{} models, {} tokens", got.len(), got.iter().map(|x| x.1 .1).sum::<u64>()))
+        }
+        6 => {
+            let any = vec![
+                Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() },
+                Filter { kind: Some("model_generation".into()), model: Some(Q7_MODEL.into()), ..Default::default() },
+            ];
+            trace_check("Q7 traces", traces(st, any, None)?, t.q7_traces, &t.q7_newest50)
+        }
+        7 => {
+            let f = Filter { text: Some(Text::words(COMMON)), kind: Some("tool_call".into()), from: Some(AGG_FROM), ..Default::default() };
+            num("count", st.count(&f).map_err(e)?, t.q8_spans)
+        }
+        8 => trace_check("Q9 traces", traces(st, vec![words(COMMON)], None)?, t.q9_traces, &t.q9_newest50),
+        _ => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
+    }
+}
+
+fn pct(v: &mut [f64], p: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() as f64 * p) as usize).min(v.len() - 1)]
+}
+
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+/// Each query 8 times. Run 1 = cold_ms (new process or not, the OS cache may be warm), runs 2..8 = warm.
+/// Q4 = 20 traces per run; the time of a run is the median time of one get_trace.
+pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
+    let (mut out, mut all_ok) = (serde_json::Map::new(), true);
+    for (q, name) in NAMES.iter().enumerate() {
+        let (mut times, mut fail, mut note) = (vec![], None::<String>, String::new());
+        for _ in 0..8 {
+            let reps = if q == 3 { t.q4_traces.len().max(1) } else { 1 };
+            let mut one = vec![];
+            for i in 0..reps {
+                let t0 = Instant::now();
+                let r = exec(st, t, q, i);
+                one.push(t0.elapsed().as_secs_f64() * 1000.0);
+                match r {
+                    Ok(n) => note = n,
+                    Err(m) => fail = fail.or(Some(m)),
+                }
+            }
+            times.push(pct(&mut one, 0.5));
+        }
+        let ok = fail.is_none();
+        all_ok &= ok;
+        let mut warm: Vec<f64> = times[1..].to_vec();
+        let med = pct(&mut warm.clone(), 0.5);
+        let note = fail.map_or(note, |m| format!("FAIL: {m}"));
+        eprintln!("{:>4} {} cold {:>9.2} ms  warm median {:>9.2} ms  {}", name, if ok { "ok  " } else { "FAIL" }, times[0], med, note);
+        warm.iter_mut().for_each(|x| *x = r3(*x));
+        out.insert(name.to_string(), json!({"ok": ok, "cold_ms": r3(times[0]), "warm_ms": warm, "warm_median_ms": r3(med), "note": note}));
+    }
+    (Value::Object(out), all_ok)
+}
+
+/// `threads` threads run Q1 Q2 Q3 Q4 Q5 Q7 Q8 round robin for `secs` seconds. Answers are checked too.
+pub fn concurrent(st: &Store, t: &Truth, threads: usize, secs: u64) -> (Value, bool) {
+    const MIX: [usize; 7] = [0, 1, 2, 3, 4, 6, 7];
+    let stop = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let per: Vec<Vec<(usize, f64, Option<String>)>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads)
+            .map(|th| {
+                let stop = &stop;
+                sc.spawn(move || {
+                    let mut log = vec![];
+                    let mut i = th;
+                    while !stop.load(Relaxed) {
+                        let q = MIX[i % MIX.len()];
+                        let s = Instant::now();
+                        let r = exec(st, t, q, i * 7 + th);
+                        log.push((q, s.elapsed().as_secs_f64() * 1000.0, r.err()));
+                        i += 1;
+                    }
+                    log
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(secs));
+        stop.store(true, Relaxed);
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let wall = t0.elapsed().as_secs_f64();
+    let all: Vec<_> = per.into_iter().flatten().collect();
+    let fails: Vec<&String> = all.iter().filter_map(|x| x.2.as_ref()).collect();
+    let mut by = serde_json::Map::new();
+    for q in MIX {
+        let mut v: Vec<f64> = all.iter().filter(|x| x.0 == q).map(|x| x.1).collect();
+        by.insert(NAMES[q].into(), json!({"n": v.len(), "p50_ms": r3(pct(&mut v, 0.5)), "p99_ms": r3(pct(&mut v, 0.99)), "max_ms": r3(pct(&mut v, 1.0))}));
+    }
+    let qps = all.len() as f64 / wall;
+    eprintln!("concurrency: {threads} threads, {:.1}s, {:.1} queries/s, {} failures", wall, qps, fails.len());
+    for (k, v) in &by {
+        eprintln!("  {k:>3} n={} p50 {} ms p99 {} ms max {} ms", v["n"], v["p50_ms"], v["p99_ms"], v["max_ms"]);
+    }
+    let v = json!({"threads": threads, "seconds": r3(wall), "total_queries": all.len(), "qps": r3(qps), "failures": fails.len(),
+        "first_failure": fails.first(), "per_query": by});
+    (v, fails.is_empty())
+}
