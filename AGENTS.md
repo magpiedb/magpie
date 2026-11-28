@@ -42,6 +42,7 @@ Mistakes already made here (do not repeat):
 ```
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
 bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
+bindings/mastra/    @magpie/mastra: Mastra observability store (spans, traces) on @magpie/node. README.md: mapping, Mastra test counts, gaps
 crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
 crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
@@ -71,6 +72,7 @@ cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see benc
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
+(cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server -> HTTP API
 ```
