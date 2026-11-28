@@ -1,0 +1,9 @@
+{
+  "name": "magpie-bench-real",
+  "private": true,
+  "type": "module",
+  "description": "Convert public LLM trace data sets to the bench/SPEC.md format",
+  "dependencies": {
+    "hyparquet": "1.33.2"
+  }
+}
