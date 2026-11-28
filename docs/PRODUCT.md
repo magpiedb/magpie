@@ -84,7 +84,7 @@ One engine. Three ways to use it. Same file format everywhere.
 |---|---|---|
 | `magpie-core` | Rust crate. The engine: schema, write log, segments, merges, queries, S3. | everyone |
 | `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
-| `@mastra/magpie` | Mastra storage adapter. | B |
+| `@magpie/mastra` | Mastra storage adapter (`bindings/mastra`, built 2026-11-29). It becomes `@mastra/magpie` if Mastra takes it. | B |
 | `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
 | `magpie` (Python) | Python package. | later |
 | `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
@@ -162,7 +162,7 @@ Why one repo:
 - The server is a thin layer on the core. A second repo would split one change into two pull requests.
 
 **Outside this repo:**
-- `@mastra/magpie` lives in the Mastra repo, like its other storage adapters (`stores/*`). It is a pull request to Mastra, not a repo of ours.
+- `@mastra/magpie` lives in the Mastra repo, like its other storage adapters (`stores/*`). It is a pull request to Mastra, not a repo of ours. Until Mastra takes it, it is `bindings/mastra` here (`@magpie/mastra`).
 - Split the server into its own repo only if it grows its own release cycle. Not before.
 
 ## 10. Milestones
@@ -275,6 +275,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 
 **M3, M4, M5: first parts built (2026-11-29).**
 - Node package (ANU-15): built and tested, not published. Publishing needs the name and license (ANU-14, then ANU-23).
+- Mastra adapter (ANU-16): span and trace methods of Mastra's `ObservabilityStorage`; Mastra's own main observability test suite passes 72 of 72, word search works through `querySpans`. Logs, metrics, scores and feedback are not built (`bindings/mastra/README.md`).
 - Server (ANU-17): OTLP in over HTTP and gRPC, JSON queries out, GenAI mapping v1. Tested with the OpenTelemetry JS SDK and a fake agent run (no real model).
 - S3 (ANU-18): research and a prototype (`docs/S3.md`, `crates/s3`, F20). Not in the core yet (ANU-25).
 
@@ -282,7 +283,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
 3. Decisions for Anurag: license and name (ANU-14), the Tantivy bug report (ANU-21).
-4. M3: Mastra adapter (ANU-16), publish the Node package (ANU-23), one JSON shape (ANU-26).
+4. M3: the rest of the Mastra adapter and the core changes it needs (ANU-29, ANU-30), publish the Node package (ANU-23), one JSON shape (ANU-26).
 5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
 
 
