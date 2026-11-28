@@ -27,6 +27,7 @@ Mistakes already made here (do not repeat):
 - A doc line said a scale run was "not re-queried after the fixes" when it had been. Check the order of events in the logs before you write about them.
 - A test script reused an old container with less memory than the script said.
 - `for a in "x y"; do cmd $a; done` in zsh passes ONE argument. Use `${=a}` or an array.
+- The first write-log version passed its own smoke test and still had 3 data-loss bugs. They were found only by tests that crash the store at random points and compare with a reference. New storage code is not done until the model test and `magpie-stress crash` cover it.
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
 
 ## Rule 2: timed runs need a quiet machine
@@ -54,10 +55,11 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpie-core                 # unit + smoke + model test (about 80 s)
+cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 3 min)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
-cargo run --release -p magpie-stress -- <crash|concurrent|updates|bigspan|soak|ingest-max|profile>
+cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|soak|ingest-max|profile>
+#   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 node bench/report.mjs > results/TABLES.md
 ```
@@ -72,6 +74,10 @@ node bench/report.mjs > results/TABLES.md
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
+- Writes go: caller -> write log (`wal.rs`) -> queue -> one writer thread -> index. `commit()` waits for that thread. There is no `rollback`.
+- Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
+- The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.
+- With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work

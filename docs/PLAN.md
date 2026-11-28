@@ -39,6 +39,8 @@ No open-source tool we tested does all three. We tested 15 (F5, F6, F13, F14).
 | D12 | The benchmark in `bench/` is the project's test. Every change keeps the 8 checks correct. | It already caught two wrong-but-fast results in our own code. | F1 |
 | D13 | The writer keeps one summary document per trace, in the same commit as the spans, and remembers the spans of open traces in memory. | Trace queries read one document per trace: the cross-span query went from 24 ms to 1 ms. With the memory of open traces, a commit under 15,000 span updates/s takes 177 ms. | F16 |
 | D14 | A span can be replaced (`upsert` = delete + add). `write` stays append-only and does not look for an old version. | Spans are written at start and at end. Append-only spans (most OTel traffic) must not pay for the lookup. | F16 |
+| D15 | One writer thread applies writes and commits on the timer. Callers append to the write log and a bounded queue, and return. Three durability levels: None, Os, Disk (default). | No caller waits for a commit. No acknowledged write was lost in 130 `kill -9` runs. Memory is bounded by the queue limit. | F17 |
+| D16 | A new index writer first uses up one operation number. | Works around a Tantivy 0.27 bug that can bring back a deleted document (first operation shares its number with the last commit). | F17 |
 
 ## What we do not build
 

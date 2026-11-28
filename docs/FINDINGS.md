@@ -449,6 +449,77 @@ All 10 answers correct in both runs. Run A's query times are from a second pass 
 - Bulk write speed with one thread (above).
 - macOS: each commit forces a full disk flush (`F_FULLFSYNC`), about 60 ms even for one span, and it slows every other writer on the machine. Timed runs must not share the machine with anything that commits.
 
+## F17. M2: write log, writer thread, memory bound
+
+**Status: PROVEN** (`crates/core/src/wal.rs`, `store.rs`, `results/stress-crash-*.json`, `stress-latency.json`, `stress-memory-os.json`, `stress-updates-m2-*.json`). Date: 2026-11-28. Timed runs on a quiet machine.
+
+**What was built.**
+- **Write log.** A write is in the log when `write` returns. Three levels (`Durability`): `None` (no log), `Os` (in the log, in the operating system's memory: survives a crash of the process), `Disk` (flushed to disk before `write` returns: survives a crash of the machine). Each commit stores the number of the last log record it holds, so on open the records after it are applied again, exactly once.
+- **Writer thread.** It applies writes in order and commits on a timer (default 500 ms). Callers no longer hold a lock while the index commits.
+- **Memory bound.** `write` waits when `max_queued_bytes` (default 256 MB) are accepted and not indexed, and the store commits when that many bytes are indexed and not committed.
+- `rollback` is removed: with a commit timer it has no meaning.
+
+**No acknowledged write is lost.** `magpie-stress crash`: a child process writes (start and end versions, scores, deletes) and prints a line after each write call returns. The parent kills it with `kill -9` at a random time, reopens the store, and compares it with every acknowledged write.
+
+| durability | kills | acknowledged writes | lost | result |
+|---|---|---|---|---|
+| `Os` | 100 | 47,618 | **0** | pass |
+| `Disk` | 30 (+ 90 on 3 other seeds) | 2,939 | **0** | pass |
+| `None` (for the record) | 30 | 3,842 | 1,229 | as designed: only committed writes survive |
+
+The model test also "crashes" the store in process (a copy of its folder at a quiet point), with a cut or damaged last log record, and reopens the copy twice: every accepted write is there one time.
+
+**Bugs these tests found in the new code. All fixed, each with a test that fails without the fix.**
+
+| # | bug | found by |
+|---|---|---|
+| 1 | A damaged log record hid all later log files: writes made after such a recovery were lost at the next crash. | model test |
+| 2 | After a reopen, the first timer commit deleted the log file that new writes were going into: about 5,500 of 42,000 acknowledged writes lost in the repro. | model test |
+| 3 | A number changed by one bit on recovery (`1.1600000000000001` came back as `1.16`): the log is JSON, and the default JSON number parser is not exact. | crash test |
+| 4 | The commit timer never fired while the queue was not empty: under full load, new spans were not searchable for 17 to 19 s. | latency test |
+| 5 | `max_queued_bytes` did not bound memory: 2.6 to 3.0 GB with a 256 MB limit. Two causes: the count ignored per-span overhead, and Tantivy queues documents by count, so only a commit drains it. | memory test |
+| 6 | **A bug in Tantivy 0.27**: the first operation of a new index writer gets the same number as the last commit. If it is a delete and a merge runs, the merge skips it for segments that are "up to date as of that number": a replaced span comes back. Seen as "an old span version is alive after crash + reopen" (the first replayed write was a replace), and it is also the true cause of the "rollback brings back a deleted span" bug of F16. Fix on our side: a new writer first uses up one number (`new_index_writer`). Not yet reported upstream. | crash test, `Disk` mode |
+
+**What a write costs now.** `magpie-stress latency`, 20 s per case, commit timer 500 ms. Time of one `write` call, ms.
+
+| load | durability | p50 | p99 | p99.9 | max | rate | memory held |
+|---|---|---|---|---|---|---|---|
+| 2,000 small spans/s (batches of 20) | None | 0.07 | 0.10 | 0.18 | 0.46 | 2,001/s | 45 MB |
+| same | Os | 0.19 | 3.3 | 4.4 | 6.9 | 2,001/s | 45 MB |
+| same | Disk | 4.3 | 9.0 | 12 | 12 | 2,000/s | 49 MB |
+| 20 MB/s of 50 KB spans | Os | 1.1 | 3.6 | 29 | 29 | 400/s | 57 MB |
+| same | Disk | 5.5 | 11 | 37 | 37 | 400/s | 46 MB |
+| 1 caller, full speed, small spans | Os | 0.16 | 0.23 | 3.6 | 284 | 83,900/s | 463 MB |
+| same | Disk | 4.0 | 8.9 | 10 | 13 | 4,490/s | 77 MB |
+| 1 caller, full speed, 50 KB spans | Os | 0.39 | 4.5 | 1,174 | 1,416 | 4,010/s (200 MB/s) | 1,170 MB |
+| 8 callers, full speed, small spans | Os | 0.66 | 6.0 | 271 | 311 | 80,800/s | 465 MB |
+| same | Disk | 32 | 56 | 74 | 97 | 4,540/s | 79 MB |
+
+- At a normal rate no call waits for a commit: the slowest call in the 2,000 spans/s case was 7 ms with `Os`. Before M2 a caller could wait for a whole commit (1 to 2 s in the scale test).
+- At full speed the long calls (0.3 s small spans, 1.4 s 50 KB spans) are the memory bound at work: the queue is full, so the caller waits. That is intended.
+- New spans are searchable in about 0.3 s at normal rates (max 0.6 s), and in 1.1 s under full load with small spans (before fix 4: 17 to 19 s).
+- **`Disk` is one disk flush per write call**: about 4 ms here, so about 4,500 spans/s with batches of 20, and 8 callers do not go faster than 1. A shared flush for callers that arrive together ("group commit") is the fix. OPEN.
+
+**Memory is bounded now.** Full speed, `Os`, memory held by the process (not file cache):
+
+| spans | limit 64 MB | limit 256 MB | before the fix (256 MB) |
+|---|---|---|---|
+| 50 KB | 348 MB | 1,166 MB | 1.93 GB |
+| 1 KB | | 463 MB | 2.6 to 3.0 GB |
+| 50 MB (one span is 50 MB) | 1,262 MB | 1,452 MB | 2.0 GB |
+
+The bound is about 2 to 3 times the limit plus the writer heap (256 MB). Spans of 50 MB are above it: Tantivy holds several copies of one document while it indexes it.
+
+**Bulk load cost of the log.** `bench/magpie/run.sh small zstd`, one writer thread: 16.7 s with `None`, 16.7 s with `Os`, 19.0 s with `Disk` (+14 %, one flush per batch of 1,000 spans). Heavy data: 78.4 s `None`, 81.1 s `Os`. The 8 answers are correct in every mode.
+
+**Updates with the log on** (`Os`, 5,000 traces in flight, numbers from a shared machine, so read them as "not worse"): 6,000 and 15,000 span writes/s held, upsert call p99 3.2 and 3.5 ms, write-to-searchable p50 432 and 505 ms.
+
+**Limits.**
+- `Os` does not protect against power loss or a kernel crash; `Disk` does, at the cost above. The default is `Disk`.
+- A copy of the store folder made with `cp` while the store runs is not a safe backup: files are copied one by one while commits change them. A crash is safe because it is one point in time.
+- The crash tests kill the process. They do not cut power, so the `Disk` claim rests on `fsync` doing what it says (on macOS we call `F_FULLFSYNC` through Rust's `sync_data`).
+- The model test takes 170 s now (seeds with a 1-byte queue limit commit after every write).
+
 ## Open questions
 
 | # | question | why it matters |

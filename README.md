@@ -65,7 +65,7 @@ let failed = store.find_traces(&TraceQuery {
 Needs Rust (stable) and Node 24. The other-engine harnesses also need pnpm and Docker.
 
 ```sh
-cargo test --release -p magpie-core      # unit, smoke and model tests
+cargo test --release -p magpie-core -- --test-threads=4   # unit, smoke and model tests (about 3 min)
 node bench/gen.mjs dev                   # make the small test data (3 MB)
 bench/magpie/run.sh dev zstd             # the 8 checked queries through the engine
 bench/magpie/run.sh dev zstd live        # same, written like live agents write: every span twice, late scores

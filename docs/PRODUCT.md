@@ -257,8 +257,12 @@ Each milestone ends with something a user can run, and a check that fails if it 
 
 **Is it still a thin layer?** Less so. What is ours now: the trace summaries and their planner, the update model with the memory of open traces, the "newest N" collector, the tokenizer, the merge sizing. What is still Tantivy's: the index itself, on purpose.
 
+### M2 status (2026-11-28): done, measured in F17
+
+Write log with three durability levels, a writer thread with a commit timer, and a memory bound. 130 `kill -9` runs lost no acknowledged write. The tests found 6 bugs on the way, one of them in Tantivy; all are fixed or worked around. Open from M2: one shared disk flush for callers that arrive together (ANU-20), and the 30-minute run (ANU-9).
+
 **Next, in this order:**
-1. **M2: write log, a write queue so writers do not wait for a commit, byte limit at ingest.** The scale test showed 1 to 2 s commit stalls at full speed.
+1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. **Summaries in their own small index**, so merges of span segments copy text blocks and do not rewrite them (bulk writes lost 17 to 41 % in M1.5).
 3. **Join on column positions** for "traces that contain a word" (695 ms on 100 million spans).
 4. **Rollups** per trace and per hour for sums over millions of spans.
