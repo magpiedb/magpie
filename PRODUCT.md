@@ -1,0 +1,267 @@
+# Magpie: product plan
+
+This is the top document. It says what the product is, who uses it, what parts it has, and in what order we build them.
+
+- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F14). Every claim here points to it.
+- [PLAN.md](PLAN.md): the engine decisions (D1 to D12) and the stop conditions. This file uses them. It does not repeat them.
+
+Status: **2026-11-28. M1 and M1.5 are built and measured (FINDINGS F15, F16).** Section 12 lists the decisions that are still open.
+
+---
+
+## 1. One sentence
+
+Magpie is a trace store for AI agents. It runs inside your app like SQLite, or as one small server. It keeps its data as files that can live on S3.
+
+## 2. The problem
+
+An agent trace is a tree of spans: one agent run, many model calls and tool calls. Each span holds a big text: prompt in, reply out. A trace store must do three jobs at once:
+
+1. Find text in prompts and replies. Example: "which runs said 'refund'?"
+2. Work on whole traces. Example: "traces where a tool failed AND model X ran in a different span".
+3. Add up numbers. Example: tokens and cost per model, per user, per day.
+
+What people use today, and what goes wrong (all measured in FINDINGS):
+
+| what people use | what goes wrong |
+|---|---|
+| ClickHouse (Langfuse, Opik, Helicone, Laminar, Weave) | Text search is 5 to 170 ms with an index and up to 22 s without one. Phrase search stays slow. You must run a server. (F2, F4) |
+| SQLite + FTS5 | Text search is fast. Sums and cross-span queries are 25x to 90x slower. The file changes in place, so it cannot live on S3. (F5) |
+| Quickwit (by the Tantivy team, now part of Datadog) | A search cluster for logs. No joins, so trace queries need several calls and a merge in your code. (F6) |
+| ParadeDB, Elasticsearch, Doris | Fast enough, but they are servers with gigabytes of memory. No files on S3. (F14) |
+| GreptimeDB, OpenObserve | Data on S3, but text search is 100x or more slower. The index only narrows the files, then the engine reads the text again. (F14) |
+| Framework stores (Mastra's DuckDB store) | No text search on input and output. (F6) |
+| Braintrust, LangSmith, Logfire | Each built its own engine. All are closed. (F11, F13) |
+
+The gap: **no open tool is fast at all three jobs, needs no cluster, and keeps its data on S3.**
+
+## 3. Who uses it
+
+| user | what they want | how Magpie fits |
+|---|---|---|
+| **A. Agent developer** | See and search their own runs while they build. No setup. | `npm install`, then open a folder. |
+| **B. Framework or platform team** (Mastra first) | A storage backend for their observability that can search text. | An adapter that passes their own storage tests. |
+| **C. Team in production** | Many app instances send traces. One place to search. Cheap storage. | `magpie-server` takes OpenTelemetry (OTLP), writes to S3, answers queries. |
+
+**First user: B, through Mastra.** Reasons:
+- Mastra's store has no text search on input and output (F6). That is a real, visible gap.
+- Mastra has a large storage test suite. It tells us when the adapter is correct.
+- When B works, A comes with it: Mastra users get Magpie as their local store.
+
+C comes after A and B work. C needs the server and S3, which are the highest risks.
+
+## 4. What makes Magpie different
+
+We do not compete on the index. Quickwit and Magpie both use Tantivy. We compete on the shape of the product.
+
+| | Quickwit | SQLite + FTS5 | ParadeDB | Magpie |
+|---|---|---|---|---|
+| how you run it | cluster | inside your app | Postgres server | inside your app, or one server |
+| built for | logs | anything | anything in Postgres | agent traces |
+| trace queries ("any span has X and another has Y") | no, client-side merge | slow (196 ms to 1.1 s) | yes (11 to 212 ms) | built in |
+| sums over spans | yes | slow | yes | yes, with a text filter in the same query |
+| span updates (start, then end, then a late score) | no | yes | yes | yes (milestone M2) |
+| files on S3 | yes | no | no | yes (milestone M5) |
+
+Our bet: most teams that build agents do not want to run a search cluster. They want a trace store that works in one process and can move to S3 later.
+
+## 5. The product, in parts
+
+One engine. Three ways to use it. Same file format everywhere.
+
+```
+                       +----------------------------+
+ your app (Node)  ---> | @magpie/node (napi-rs)     |---+
+ your app (Python)---> | magpie (pyo3, later)       |   |
+ Mastra           ---> | @mastra/magpie adapter     |   |      +-------------------+
+                       +----------------------------+   +----> |   magpie-core     |      local disk (cache)
+                                                        |      |   (Rust, Tantivy) | <--> S3 / MinIO / GCS
+ OTel SDK / Collector --> magpie-server (OTLP in,       |      +-------------------+      (durable home)
+                          HTTP query API out) ----------+
+```
+
+| part | what it is | who needs it |
+|---|---|---|
+| `magpie-core` | Rust crate. The engine: schema, write log, segments, merges, queries, S3. | everyone |
+| `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
+| `@mastra/magpie` | Mastra storage adapter. | B |
+| `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
+| `magpie` (Python) | Python package. | later |
+| `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
+
+**Why a server exists at all.** The engine allows one writer per store (D4). In production, many app instances write. They need one process that takes all spans and writes them. That is `magpie-server`. Readers can be many processes that open the same S3 bucket read-only.
+
+**What we do not build:** a web UI, our own query language, our own index, LLM features, a hosted service. (PLAN.md has the full list.) Magpie is the storage under UIs like Mastra Studio.
+
+## 6. Ways to run it
+
+| mode | writer | readers | storage | for |
+|---|---|---|---|---|
+| 1. Local | the app | the app | local folder | A, B |
+| 2. Local + S3 | the app | the app, plus any process that opens the bucket | local folder is the cache, S3 is the home | B, small C |
+| 3. Server | `magpie-server` | the server, plus read-only processes | S3 is the home | C |
+
+Modes 2 and 3 use the same files. You can start in mode 1 and move to 3 with no migration.
+
+## 7. Data model
+
+| concept | meaning |
+|---|---|
+| **Store** | One folder or one S3 prefix. One writer at a time. |
+| **Span** | One unit of work. Fields are in PLAN.md "Data shape": ids, times, kind, model, user, tokens, cost, error, input, output, attributes. |
+| **Trace** | All spans with the same `trace_id`. Stored next to each other on disk (F4). |
+| **Score** | A number or label on a span or trace, often added later (human feedback, an eval). |
+| **Segment** | An immutable file set (Tantivy). Never changes after it is written. |
+| **Manifest** | The one file that says which segments are live. Readers start here. |
+| **Write log** | Spans accepted but not yet in a segment. Replayed after a crash. |
+
+Derived fields are computed at write time: total tokens, cost, has-error, span count per trace (D3).
+
+**Input formats:** OTLP spans with OpenTelemetry GenAI attributes, and a plain JSON span. The GenAI conventions are still marked "Development" in OpenTelemetry. So the mapping lives in one module, and it has its own version.
+
+## 8. Public API (the contract)
+
+Node first. Every method maps to one of the 8 benchmark queries, so the benchmark tests the API.
+
+```ts
+const store = await Magpie.open({ path: './traces', remote: 's3://bucket/prefix' /* optional */ })
+
+await store.write(spans)                       // whole spans, or start/end events
+await store.score({ traceId, name: 'helpful', value: 1 })
+
+await store.search({ text: '"refund policy"', where: { kind: 'tool' }, sort: 'newest', limit: 50 })  // Q1-Q3, Q8
+await store.count({ text: 'refund', where: { kind: 'tool', from } })                                  // Q1, Q3, Q8
+await store.getTrace(traceId)                                                                          // Q4
+await store.findTraces({ where: { userId }, anySpan: [{ kind: 'tool', hasError: true },
+                                                       { model: 'gpt-x' }], sort: 'newest', limit: 50 }) // Q5, Q7
+await store.aggregate({ groupBy: ['model'], sum: ['totalTokens', 'cost'], where: { from } })           // Q6
+await store.close()
+```
+
+`magpie-server` serves the same operations as JSON over HTTP: `POST /v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `GET /v1/traces/:id`.
+
+## 9. Repos
+
+**One repo now: `magpie`.** It is a monorepo.
+
+```
+magpie/
+  crates/core/        magpie-core
+  crates/server/      magpie-server
+  crates/cli/         magpie CLI
+  bindings/node/      @magpie/node
+  bench/              the benchmark (already here), runs in CI
+  docs/
+```
+
+Why one repo:
+- The file format is shared by all parts. One repo means one version of it.
+- The benchmark must run on every change (D12). It is easier when the engine is in the same repo.
+- The server is a thin layer on the core. A second repo would split one change into two pull requests.
+
+**Outside this repo:**
+- `@mastra/magpie` lives in the Mastra repo, like its other storage adapters (`stores/*`). It is a pull request to Mastra, not a repo of ours.
+- Split the server into its own repo only if it grows its own release cycle. Not before.
+
+## 10. Milestones
+
+Each milestone ends with something a user can run, and a check that fails if it is broken. The step numbers are from PLAN.md.
+
+| milestone | goal | build (PLAN steps) | done when |
+|---|---|---|---|
+| **M0** research | Know the gap and the base | done | FINDINGS F1 to F14 |
+| **M1** engine on one disk | Write, search, sum, get traces through our own crate | 1, 2, 3, 7 (manifest and file interface on local disk only) | The 8 checks pass through `magpie-core`. Times are within 10% of `bench/tantivy`. Disk size is reported for LZ4 and zstd. |
+| **M1.5** trace-native core | Make the engine our own, not a thin layer (section 15) | T1 to T5 in section 15 | Live, interleaved start/end traffic with late scores gives the same 8 answers as a whole-trace load. Q4 and Q7 within 2x of today. |
+| **M2** safe and correct | No data lost, spans can update | 4, 5, 6 | Kill the process 100 times during ingest: no lost or double spans. Start/end events give the same answers as whole spans. A 30-minute run stays bounded in memory and segments. |
+| **M3** first user | Mastra developers can use it | 9, 11 | `npm install @magpie/node` works on macOS and Linux. Mastra's storage tests pass on the adapter. Text search on input and output works in Mastra. |
+| **M4** server | Many apps send traces to one place | 10, plus `magpie-server` | A real agent run, sent with a standard OTel SDK, is searchable through the HTTP API. First real prompt data goes into the benchmark. |
+| **M5** S3 | The main promise | 8 | Cold open and cold query times on MinIO and real S3 are in FINDINGS. A second process opens the same bucket read-only and gets the same answers. |
+| **M6** public | Others can use and check it | 12 | README with the method, the numbers and the limits. Someone else runs `bench/` and gets numbers of the same shape. |
+
+**Order changed from PLAN.md:** the first user (M3) now comes before the server (M4) and S3 (M5). The file rules that S3 needs (immutable segments, manifest, one file interface) are still built in M1. So the slow work moves later, and the hard-to-change decisions stay early.
+
+## 11. M1 breakdown and status (2026-11-28)
+
+| # | task | status |
+|---|---|---|
+| 1.1 | Cargo workspace, CI | Done. `.github/workflows/ci.yml` runs the tests and the 8 dev checks on Linux and macOS. Not run on GitHub yet (not pushed). |
+| 1.2 | Span schema, `sstable` dictionary, derived fields | Done. The schema must grow: section 15. |
+| 1.3 | `Store::open`, `write`, `commit`, one writer thread | Done. A second writer is refused. Read-only processes work. |
+| 1.4 | Manifest and file interface | Partly. Tantivy's `meta.json` is the list of live segments. The format version is still a separate file; it moves into the commit payload in M1.5. The `object_store` interface is dropped from M1: the review showed that local reads must stay on mmap (F2 speed depends on it); S3 goes behind a cache in M5. |
+| 1.5 | Queries: search, count, get_trace, find_traces, aggregate | Done. Each of Q1 to Q8 is one call. |
+| 1.6 | Benchmark on `magpie-core` | Done. 8 of 8 correct on dev, small and heavy. Within 10% of raw Tantivy except text queries, which pay for the `sstable` dictionary (F15). |
+| 1.7 | Zstd | Done. 17 to 29% less disk, same speed. Now the default. |
+| extra | Model test, crash, concurrency, big spans, soak, max write rate | Done (F15). 5 bugs found and fixed. |
+
+## 12. Decisions you must make
+
+| # | decision | options | my pick |
+|---|---|---|---|
+| P1 | License | (a) Apache-2.0: same as Tantivy, easy for companies to adopt. (b) AGPL: protects against a cloud copy, but many companies block it. | (a) Apache-2.0. The adapter must go into Mastra, and the first users are framework teams. |
+| P2 | First user | (a) Mastra adapter first (M3 before M4). (b) Generic OTLP server first (M4 before M3). | (a) Mastra first. It has a known gap, a test suite and real users. |
+| P3 | Name | Keep "Magpie", or pick a new one before M6. Check the npm and crates.io names before M3. | Decide before M3. It does not block M1. |
+
+## 13. Risks
+
+| risk | how we find out | when | if it happens |
+|---|---|---|---|
+| Span updates do not fit Tantivy (no update in place) | M2 update test | M2 | Stop condition in PLAN.md. Rethink before M3. |
+| Cold S3 queries are too slow | M5 times | M5 | Magpie becomes "local with backup to S3". Say so in the README. |
+| Quickwit or the Tantivy team ships an embedded trace mode | Watch their releases | always | Our gap gets small. M3 (a real user) protects us more than speed does. |
+| Mastra does not take the adapter | Talk to the maintainers before M3 | before M3 | Ship it as our own package. Use OTLP (M4) as the main door. |
+| Real prompts behave unlike our fake data | First real data | M4 | Run the benchmark again on real data. Update FINDINGS. |
+| The OTel GenAI conventions change | Their releases | always | The mapping is one module with its own version (section 7). |
+
+## 14. Success
+
+| milestone | sign that it works |
+|---|---|
+| M3 | Mastra users can search prompt text in their local traces. |
+| M4 | One team runs `magpie-server` with real traffic for a week. |
+| M5 | A cold query from S3 takes under 5 s. A warm query is as fast as local disk. |
+| M6 | People outside the project run the benchmark and get the same shape of results. |
+
+## 15. Foundation check after M1: what makes Magpie its own engine
+
+**The honest state.** M1 works: correct, crash-safe at commit level, as fast as raw Tantivy on most queries (F15). But an independent review said, and we agree, that it is a thin layer: a schema and a few collectors on Tantivy. A good team could copy it in a week. Building the Node package and the Mastra adapter on it now would put a thin product in front of users, and every schema change after that breaks their files.
+
+**Should we write our own index instead of Tantivy?** No. The index (word lists, columns, compressed text blocks) is the part that is already solved, and Tantivy was the fastest of 15 engines (F2, F14). Writing it again costs years and makes nothing new. Databases that matter do the same: CockroachDB on Pebble, many search products on Lucene. What is ours must be what no one has built: **the trace model on top of the index.**
+
+**What makes it ours (M1.5, before M2 and M3):**
+
+| # | build | why | what it fixes |
+|---|---|---|---|
+| T1 | **Span key and upsert.** `trace_id + span_id` is unique; a write replaces the old version in the same commit. | Retries, write-log replay and start/end events must not double a span. | Duplicates (review bug 4). Base for span updates (PLAN step 6). |
+| T2 | **Trace document.** One summary per trace, kept by the writer: start, end, root name, user, session, span count, token and cost sums, has-error, the set of models, kinds, tool names and tags. | Most trace questions ("traces of user X", "traces with an error and model Y", "most expensive traces") become one lookup, not a join over spans. | Traces with no root span become visible. Q5 and Q7 stop growing with the number of spans. |
+| T3 | **Score documents.** A score (name, value, source, time) on a span or a trace, added any time. | Evals and human feedback arrive later than the trace. | Late scores (O6). |
+| T4 | **Trace-clustered layout under live traffic.** Spans of a trace stay together even when many agent runs write at the same time. | Today traces stay together only because the benchmark writes one trace at a time (review). | Q4 and Q7 speed with real traffic. |
+| T5 | **A complete agent schema.** Span status, events, tags, service and environment, indexed JSON attributes; a text tokenizer that keeps long tokens (hashes, ids) and handles Chinese and Japanese; the format version inside the commit payload. | Mastra and OTel filter on these. Each one added later is a file format break. | Review bugs 2, 5, 7. |
+
+**New benchmark scenario (the test of the claim):** many agent runs written at the same time, each span sent as "start" and then "end", scores added later. The 8 checks must give the same answers as the whole-trace load, and Q4/Q7 must stay within 2x of today. If T1 to T4 cannot do that, PLAN.md's step-6 stop condition applies: Tantivy's no-update model does not fit traces, and we rethink.
+
+**The hard design question inside T2:** a trace summary changes while the trace runs. The plan: the writer keeps open traces in memory (protected by the write log, M2), and writes the summary when the trace has been quiet for a while; a late span or score replaces the summary (T1). Section 13's update risk is tested here, early.
+
+**Order after this:** M1.5 (T1 to T5 + the new scenario), then M2 (write log, commit timer, byte limit at ingest), then M3 (Node + Mastra).
+
+### M1.5 status (2026-11-28): done, measured in F16
+
+| # | status |
+|---|---|
+| T1 span key and upsert | Done. `upsert`, `delete_trace`. `write` stays the fast append path. |
+| T2 trace document | Done. Cross-span query 24 ms to 1 ms. Traces with no root are found. |
+| T3 scores | Done. Late scores, replace by key, filter traces by score. |
+| T4 clustered layout | Built as an option (`cluster_by_trace`), **off by default**: it made no clear difference in the update test and costs write speed. Trace queries read summaries, so they do not need it. |
+| T5 schema and tokenizer | Done: status, tags, service, environment, events, attribute filters, Chinese and Japanese, long words, format version in the commit. |
+| new scenario | Passed: live interleaved start/end writes with late scores give the same 8 answers. Q4 and Q7 are within 2x of the whole-trace load. |
+| scale | 98 GB (3.9 million spans of 25 KB) and 100 million spans of 1 KB, on one laptop: all answers correct, milliseconds. |
+
+**Is it still a thin layer?** Less so. What is ours now: the trace summaries and their planner, the update model with the memory of open traces, the "newest N" collector, the tokenizer, the merge sizing. What is still Tantivy's: the index itself, on purpose.
+
+**Next, in this order:**
+1. **M2: write log, a write queue so writers do not wait for a commit, byte limit at ingest.** The scale test showed 1 to 2 s commit stalls at full speed.
+2. **Summaries in their own small index**, so merges of span segments copy text blocks and do not rewrite them (bulk writes lost 17 to 41 % in M1.5).
+3. **Join on column positions** for "traces that contain a word" (695 ms on 100 million spans).
+4. **Rollups** per trace and per hour for sums over millions of spans.
+5. M3: Node package and Mastra adapter.
+
+

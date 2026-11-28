@@ -1,10 +1,12 @@
 # Plan
 
+The engine plan. For the product (users, parts, repos, milestones and their order), see [PRODUCT.md](PRODUCT.md). PRODUCT.md section 10 sets the order of the steps below.
+
 What we build, in what order, and what we do not build. Each decision points to a finding in [FINDINGS.md](FINDINGS.md) (F1 to F13) or an open question (O1 to O7).
 
 ## Goal
 
-**Magpie: an embedded store for AI-agent traces.** A library you add to your app, like SQLite. No server.
+**Magpie: an embedded store for AI-agent traces.** A library you add to your app, like SQLite. An optional server (`magpie-server`, PRODUCT.md section 5) uses the same engine for many writers.
 
 It must do three things in one engine:
 
@@ -12,7 +14,7 @@ It must do three things in one engine:
 2. Fetch a whole trace, and filter and sum over traces, in milliseconds.
 3. Keep its data as immutable files that can live on object storage.
 
-No open-source tool we tested does all three (F5, F6, F13).
+No open-source tool we tested does all three. We tested 15 (F5, F6, F13, F14).
 
 **Who it is for:** anyone who stores agent traces and does not want to run ClickHouse. It takes standard OpenTelemetry spans, so it is not tied to one framework.
 
@@ -26,14 +28,17 @@ No open-source tool we tested does all three (F5, F6, F13).
 | D2 | One engine. No DuckDB or ClickHouse beside it. | Tantivy sums are level with DuckDB for normal group counts and far faster when a text filter is in the query. | F4, F8 |
 | D3 | Store derived numbers at write time (total tokens, cost, has-error). | Tantivy cannot order by a sum of two fields. A precomputed column made the query 11x faster. | F8 |
 | D4 | One index writer thread per store. | Keeps the spans of a trace together: smaller disk, faster trace queries, and faster bulk load in our test. | F4 |
+| D4b | The number of writer threads is an option (default 1). | One thread keeps a trace's spans together in bulk loads. 8 threads wrote 158 MB/s in the scale test. Trace queries read summaries (D13), so they no longer depend on span order. | F16 |
 | D5 | Commit on a timer (default 500 ms). No "merge the log into reads" path. | A commit takes 44 to 113 ms. New data is searchable in 150 to 600 ms. That is fresh enough. | F7 |
 | D6 | A write log, for durability only. | A commit every 500 ms means a crash can lose 500 ms of spans. The log closes that gap. It is replayed on start. | F7 |
 | D7 | Object storage is the durable home. Local disk is the cache that queries read. | A cold query needs 24 to 64 separate reads. That is fine on local disk and slow over a network. | F10 |
-| D8 | `sstable` term dictionary from day one. | With the default format a first query reads the whole dictionary (11 MB). With `sstable`: 0.07 MB. Changing later needs a re-index. | F10 |
+| D8 | ~~`sstable` term dictionary from day one.~~ **Reversed (F16): the default FST dictionary.** | `sstable` made warm text queries 10 to 20x slower and id lookups (span replace) 2x slower. Its gain was range reads from object storage, and D7 says queries read a local cache. | F10, F15, F16 |
 | D9 | Keep segment count low. Merging is a required background job. | 25 reads to open each segment. | F10 |
 | D10 | A byte limit on spans in flight at ingest. | 50 MB spans pushed memory to 1.2 GB, and the writer's own budget did not stop it. | F9 |
 | D11 | Rust core, bindings on top (`napi-rs` for Node first, `pyo3` for Python later). | Tantivy is Rust. Agent code is TypeScript and Python. | |
 | D12 | The benchmark in `bench/` is the project's test. Every change keeps the 8 checks correct. | It already caught two wrong-but-fast results in our own code. | F1 |
+| D13 | The writer keeps one summary document per trace, in the same commit as the spans, and remembers the spans of open traces in memory. | Trace queries read one document per trace: the cross-span query went from 24 ms to 1 ms. With the memory of open traces, a commit under 15,000 span updates/s takes 177 ms. | F16 |
+| D14 | A span can be replaced (`upsert` = delete + add). `write` stays append-only and does not look for an old version. | Spans are written at start and at end. Append-only spans (most OTel traffic) must not pay for the lookup. | F16 |
 
 ## What we do not build
 
@@ -44,6 +49,7 @@ No open-source tool we tested does all three (F5, F6, F13).
 | A trace-level query layer for other databases | Already exists in Mastra and in TraceQL tools. (F13) |
 | A plugin for ClickHouse or DuckDB | They lose on text search by 10x to 1,000x, and phrase search stays slow with an index. (F2, F4) |
 | A wrapper around LanceDB or Quickwit | LanceDB has no count and no sums. Quickwit is a server with no joins. (F6) |
+| A layer on ParadeDB, Elasticsearch, Doris, GreptimeDB or OpenObserve | All are servers. The two with object storage (GreptimeDB, OpenObserve) are 100x or more slower on text search. ParadeDB is fast, but its data is Postgres pages, not immutable files. (F14) |
 | Many writers on many machines | Not needed for the goal. Kept possible by the file layout. |
 | A web UI | Other tools have one. Magpie is the storage under them. |
 | LLM features (topic clustering, pattern finding) | A product on top of a store. The store comes first. |
@@ -110,7 +116,7 @@ Stop and rethink if one of these happens. Do not push on.
 
 | If | Then |
 |---|---|
-| Step 1: the `sstable` build is more than 2x slower than the default on the 8 queries | D8 is wrong. Re-test the trade against cold-read cost. |
+| Step 1: the `sstable` build is more than 2x slower than the default on the 8 queries | D8 is wrong. Re-test the trade against cold-read cost. **Happened: D8 reversed (F16).** |
 | Step 5: memory or segment count grows without bound in the 30-minute run | The commit-timer design (D5) is wrong. Look at Braintrust's log-merge design again. |
 | Step 6: no update design keeps Q4 and Q7 within 2x of today's times | Tantivy's no-update model does not fit traces. This is the largest unknown in the plan. |
 | Step 8: a cold query from S3 with the local cache takes more than 5 s | The object-storage goal is not met. Magpie is then "local with backup to S3", and SQLite with FTS5 plus a replication tool is nearly as good. Say so in the README. |
@@ -132,7 +138,7 @@ Not built now. Kept possible by the four file rules.
 | part | choice |
 |---|---|
 | language | Rust |
-| index, columns, document store | `tantivy` 0.27 with the `quickwit` feature (sstable dictionary) |
+| index, columns, document store | `tantivy` 0.27, FST dictionary, zstd document store |
 | files | `object_store` crate |
 | write log | our own append-only files |
 | Node binding | `napi-rs` |
