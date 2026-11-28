@@ -498,7 +498,8 @@ The model test also "crashes" the store in process (a copy of its folder at a qu
 - At a normal rate no call waits for a commit: the slowest call in the 2,000 spans/s case was 7 ms with `Os`. Before M2 a caller could wait for a whole commit (1 to 2 s in the scale test).
 - At full speed the long calls (0.3 s small spans, 1.4 s 50 KB spans) are the memory bound at work: the queue is full, so the caller waits. That is intended.
 - New spans are searchable in about 0.3 s at normal rates (max 0.6 s), and in 1.1 s under full load with small spans (before fix 4: 17 to 19 s).
-- **`Disk` is one disk flush per write call**: about 4 ms here, so about 4,500 spans/s with batches of 20, and 8 callers do not go faster than 1. A shared flush for callers that arrive together ("group commit") is the fix. OPEN.
+- **`Disk` costs one disk flush, about 4 ms here.** One caller with batches of 20 reaches about 4,500 spans/s, however fast it tries. Bigger batches are the way to go faster with one caller.
+- **Callers that arrive together share one flush** (added after the table above; `results/stress-latency.json` is the run with it, `stress-latency-before-group-flush.json` the run before). 8 callers at full speed, `Disk`: 4,540 to **17,685 spans/s (3.9x)**, call p50 32 to 7.9 ms, p99 56 to 18 ms. The other rows did not change. 100 more `kill -9` runs in `Disk` mode with it: 0 of 9,136 acknowledged writes lost. One new limit: in that case new spans take 3.4 s (p50) to become searchable, because the log's flushes and the commit's flushes wait for the same disk.
 
 **Memory is bounded now.** Full speed, `Os`, memory held by the process (not file cache):
 

@@ -561,15 +561,23 @@ impl Store {
         }
         let sent = (|| {
             let mut wal = f.wal.lock().unwrap();
+            let wait = record.is_some() && wal.sync();
             let seq = wal.append(record)?;
             let tx = f.tx.lock().unwrap();
-            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Op { seq, bytes, op }).map_err(|_| refuse("the store's writer has stopped".into()))
+            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Op { seq, bytes, op }).map_err(|_| refuse("the store's writer has stopped".into()))?;
+            Ok((wait.then(|| wal.flusher.clone()), seq))
         })();
-        if sent.is_err() {
-            *f.shared.queued.lock().unwrap() -= bytes;
-            f.shared.space.notify_all();
+        match sent {
+            // Durability::Disk: wait until the record is on disk, with no lock held. One flush serves every
+            // caller that is waiting. The writer thread may already be indexing the record; that is fine.
+            Ok((Some(flusher), seq)) => flusher.wait_synced(seq, &f.wal),
+            Ok((None, _)) => Ok(()),
+            Err(e) => {
+                *f.shared.queued.lock().unwrap() -= bytes;
+                f.shared.space.notify_all();
+                Err(e)
+            }
         }
-        sent
     }
 
     fn ask<T>(&self, make: impl FnOnce(mpsc::SyncSender<Result<T>>) -> Msg) -> Result<T> {

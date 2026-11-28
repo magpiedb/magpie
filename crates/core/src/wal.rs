@@ -10,6 +10,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,9 +32,65 @@ pub(crate) enum OpRef<'a> {
     DeleteTrace(&'a str),
 }
 
+/// One disk flush for all callers that arrive together.
+///
+/// A caller appends its record under the log's lock (fast), then comes here. The first one flushes the file,
+/// without the log's lock, so others keep appending. Callers that arrive during a flush wait; the next flush
+/// covers all of them at once. With one flush per call, 8 callers were no faster than 1 (FINDINGS F17).
+#[derive(Default)]
+pub(crate) struct Flusher {
+    state: Mutex<FlushState>,
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct FlushState {
+    /// Every record up to this number is on disk.
+    synced_seq: u64,
+    flushing: bool,
+}
+
+impl Flusher {
+    fn mark(&self, seq: u64) {
+        let mut st = self.state.lock().unwrap();
+        st.synced_seq = st.synced_seq.max(seq);
+    }
+
+    /// Returns when record `seq` is on disk.
+    pub fn wait_synced(&self, seq: u64, wal: &Mutex<Wal>) -> Result<()> {
+        let mut st = self.state.lock().unwrap();
+        loop {
+            if st.synced_seq >= seq {
+                return Ok(());
+            }
+            if st.flushing {
+                st = self.done.wait(st).unwrap();
+                continue;
+            }
+            st.flushing = true;
+            drop(st);
+            // What is written so far, and the file it is in. A record in an older file is already on disk:
+            // a file is flushed before the log moves on to the next one (`committed`).
+            let (file, written) = {
+                let w = wal.lock().unwrap();
+                (w.file.clone(), w.next_seq - 1)
+            };
+            let res = file.sync_data();
+            st = self.state.lock().unwrap();
+            st.flushing = false;
+            if res.is_ok() {
+                st.synced_seq = st.synced_seq.max(written);
+            }
+            self.done.notify_all();
+            res?;
+        }
+    }
+}
+
 pub(crate) struct Wal {
     dir: PathBuf,
-    file: File,
+    file: Arc<File>,
+    pub(crate) flusher: Arc<Flusher>,
     /// (path, last record number in it) of files that are full but not yet covered by a commit.
     sealed: Vec<(PathBuf, u64)>,
     current: PathBuf,
@@ -97,7 +154,9 @@ impl Wal {
         // or a commit would delete the file that new records are going into.
         let next_seq = last_seq + 1;
         let current = file_for(&dir, next_seq);
-        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&current)?;
+        let file = Arc::new(OpenOptions::new().create(true).write(true).truncate(true).open(&current)?);
+        let flusher = Arc::new(Flusher::default());
+        flusher.mark(last_seq); // everything read back from the files is on disk
         let mut sealed = Vec::new();
         for p in files.into_iter().filter(|p| *p != current) {
             if replay.is_empty() {
@@ -106,7 +165,7 @@ impl Wal {
                 sealed.push((p, last_seq)); // kept until the replayed records are in a commit
             }
         }
-        Ok((Wal { dir, file, sealed, current, current_has_records: false, next_seq, sync }, replay))
+        Ok((Wal { dir, file, flusher, sealed, current, current_has_records: false, next_seq, sync }, replay))
     }
 
     /// The bytes of a record, without its number. Done outside the log's lock: it is the slow part.
@@ -119,29 +178,36 @@ impl Wal {
         Ok(buf)
     }
 
-    /// Gives the next record number. With a record (`encode`), appends it; with `sync`, it is on disk on return.
+    /// Gives the next record number. With a record (`encode`), appends it to the file. It is NOT on disk yet:
+    /// with `Durability::Disk` the caller then waits in `Flusher::wait_synced`, outside this lock.
     /// Without a record (durability off) only the number is used, so numbers stay in order.
     pub fn append(&mut self, record: Option<Vec<u8>>) -> Result<u64> {
         let seq = self.next_seq;
         if let Some(mut buf) = record {
             buf[8..16].copy_from_slice(&seq.to_le_bytes());
-            self.file.write_all(&buf)?;
+            (&*self.file).write_all(&buf)?;
             self.current_has_records = true;
-            // ponytail: one flush per write call, under the log's lock. Group flush if many writers call at once.
-            if self.sync {
-                self.file.sync_data()?;
-            }
         }
         self.next_seq += 1;
         Ok(seq)
+    }
+
+    /// Does a caller have to wait for a disk flush after `append`?
+    pub fn sync(&self) -> bool {
+        self.sync
     }
 
     /// Called when a commit that holds every record up to `committed_seq` is on disk: starts a new file and
     /// deletes the files that the commit covers.
     pub fn committed(&mut self, committed_seq: u64) -> Result<()> {
         if self.current_has_records {
+            // Flush the file before leaving it: `Flusher` only flushes the current file.
+            if self.sync {
+                self.file.sync_data()?;
+                self.flusher.mark(self.next_seq - 1);
+            }
             let next = file_for(&self.dir, self.next_seq);
-            self.file = OpenOptions::new().create(true).write(true).truncate(true).open(&next)?;
+            self.file = Arc::new(OpenOptions::new().create(true).write(true).truncate(true).open(&next)?);
             let old = std::mem::replace(&mut self.current, next);
             self.sealed.push((old, self.next_seq - 1));
             self.current_has_records = false;
