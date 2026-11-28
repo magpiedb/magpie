@@ -175,6 +175,10 @@ const TRACES_DIR: &str = "traces";
 /// Memory of the traces index writer. Summaries and scores are small documents.
 const TRACES_HEAP_BYTES: usize = 64 << 20;
 
+/// Both indexes at one commit. The writer puts a new pair here after it reloaded both, so a query that reads both
+/// (a join, a sum with rows and spans) never mixes two commits. None in a read-only store (ANU-27).
+type Snapshot = Arc<Mutex<Option<(Searcher, Searcher)>>>;
+
 /// Saved-sum rows the writer remembers between commits.
 const ROW_CACHE: usize = 100_000;
 
@@ -232,6 +236,7 @@ struct Writer {
     fields: Fields,
     reader: IndexReader,
     treader: IndexReader,
+    snap: Snapshot,
     wal: Arc<Mutex<Wal>>,
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
@@ -490,6 +495,7 @@ impl Writer {
             self.reader.reload()?;
         }
         self.treader.reload()?;
+        *self.snap.lock().unwrap() = Some((self.reader.searcher(), self.treader.searcher()));
         self.committed_seq = seq;
         self.dirty = false;
         self.uncommitted_bytes = 0;
@@ -718,6 +724,7 @@ pub struct Store {
     front: Option<Front>,
     pub(crate) reader: IndexReader,
     pub(crate) treader: IndexReader,
+    snap: Snapshot,
     /// Threads for queries that visit many documents in many segments.
     pub(crate) executor: Executor,
     path: PathBuf,
@@ -775,6 +782,7 @@ impl Store {
         let policy = if opts.read_only { ReloadPolicy::OnCommitWithDelay } else { ReloadPolicy::Manual };
         let reader: IndexReader = index.reader_builder().reload_policy(policy).try_into()?;
         let treader: IndexReader = tindex.reader_builder().reload_policy(policy).try_into()?;
+        let snap: Snapshot = Arc::new(Mutex::new(None));
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let executor = Executor::multi_thread(threads, "magpie-search-")?;
         let front = if opts.read_only {
@@ -795,6 +803,7 @@ impl Store {
                 fields,
                 reader: reader.clone(),
                 treader: treader.clone(),
+                snap: snap.clone(),
                 wal: wal.clone(),
                 pending: HashMap::new(),
                 cache: FactCache::default(),
@@ -832,6 +841,7 @@ impl Store {
             if fresh || replayed {
                 w.commit()?;
             }
+            *snap.lock().unwrap() = Some((reader.searcher(), treader.searcher()));
             let (tx, rx) = mpsc::channel();
             let shared = Arc::new(Shared::default());
             let for_thread = shared.clone();
@@ -845,7 +855,7 @@ impl Store {
                 max_queued_bytes: opts.max_queued_bytes,
             })
         };
-        Ok(Store { index, tindex, fields, front, reader, treader, executor, path })
+        Ok(Store { index, tindex, fields, front, reader, treader, snap, executor, path })
     }
 
     /// Puts one write in the log and in the queue to the writer thread.
@@ -981,9 +991,11 @@ impl Store {
 
     /// Picks up commits made by the writer process (read-only stores also do this on their own).
     pub fn refresh(&self) -> Result<()> {
-        self.treader.reload()?;
-        self.reader.reload()?;
-        Ok(())
+        if self.front.is_none() {
+            self.treader.reload()?;
+            self.reader.reload()?;
+        }
+        Ok(()) // a writer store sees each commit when its writer made it
     }
 
     pub fn span_count(&self) -> u64 {
@@ -996,7 +1008,7 @@ impl Store {
     }
 
     pub fn segment_count(&self) -> usize {
-        self.reader.searcher().segment_readers().len()
+        self.searcher().segment_readers().len()
     }
 
     /// Bytes of all files of the store.
@@ -1018,14 +1030,22 @@ impl Store {
         Ok(n)
     }
 
-    /// The span index.
-    pub(crate) fn searcher(&self) -> Searcher {
-        self.reader.searcher()
+    /// (span index, traces index) at the same commit.
+    pub(crate) fn both(&self) -> (Searcher, Searcher) {
+        match &*self.snap.lock().unwrap() {
+            Some(pair) => pair.clone(),
+            None => (self.reader.searcher(), self.treader.searcher()), // read-only: see ANU-27
+        }
     }
 
-    /// The traces index: summaries and scores.
+    /// The span index.
+    pub(crate) fn searcher(&self) -> Searcher {
+        self.both().0
+    }
+
+    /// The traces index: summaries, scores and saved sums.
     pub(crate) fn tsearcher(&self) -> Searcher {
-        self.treader.searcher()
+        self.both().1
     }
 }
 

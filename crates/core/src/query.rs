@@ -284,10 +284,8 @@ impl Store {
     /// trace number of each matching span from a column and keeps a bit per trace; no id string is read.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         let fs = &self.fields;
-        // Summaries and scores are in the traces index, spans in the span index. Take the traces index first:
-        // it commits first, so every trace a span here belongs to has its summary there.
-        let s = self.tsearcher();
-        let spans = self.searcher();
+        // Summaries and scores are in the traces index, spans in the span index; both at one commit.
+        let (spans, s) = self.both();
         let tf = &tq.filter;
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         let fact_term = |v: String| term(fs.tr_facts, &v);
@@ -391,13 +389,11 @@ impl Store {
                 return Err(Error::InvalidQuery("bucket_ms must be > 0".into()));
             }
         }
-        let s = self.searcher();
+        let (s, ts) = self.both(); // one commit for the rows and the spans of the edges
         let sum = GroupSum { group_by, metrics: metrics.to_vec() };
         let groups = match rollup_plan(filter, group_by) {
             None => self.run(&s, &*self.build(filter)?, &sum, true)?,
             Some(plan) => {
-                // Traces index first: it commits first, so it never holds less than the spans (store.rs).
-                let ts = self.tsearcher();
                 let rows = RollupSum { group_by, metrics: metrics.to_vec() };
                 let mut g = self.run(&ts, &*self.rollup_query(filter, plan.hours), &rows, true)?;
                 for (from, to) in plan.edges {
