@@ -28,6 +28,7 @@ Mistakes already made here (do not repeat):
 - A test script reused an old container with less memory than the script said.
 - `for a in "x y"; do cmd $a; done` in zsh passes ONE argument. Use `${=a}` or an array.
 - The first write-log version passed its own smoke test and still had 3 data-loss bugs. They were found only by tests that crash the store at random points and compare with a reference. New storage code is not done until the model test and `magpie-stress crash` cover it.
+- Real text has U+2028/U+2029. They are legal inside JSON strings, but Node's `readline` splits lines on them, so a harness reads half a span. `bench/real/convert.mjs` writes them as `\u2028` escapes.
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
 
 ## Rule 2: timed runs need a quiet machine
@@ -42,6 +43,7 @@ Mistakes already made here (do not repeat):
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
+bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
 bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
 bench/scale/        scale test: data generated in process, answers checked
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
@@ -57,6 +59,7 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 3 min)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|soak|ingest-max|profile>
 #   crash takes --durability none|os|disk and --n <kills>
