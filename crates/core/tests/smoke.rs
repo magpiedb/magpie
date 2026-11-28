@@ -217,7 +217,8 @@ fn write_log_replays_once() -> Result<()> {
     st.delete_trace("gone")?;
     // a "crash": copy the files as they are now (nothing above is committed), without the lock file
     std::fs::create_dir_all(copy.join("wal"))?;
-    for sub in ["", "wal"] {
+    std::fs::create_dir_all(copy.join("traces"))?;
+    for sub in ["", "wal", "traces"] {
         for e in std::fs::read_dir(dir.join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
@@ -263,7 +264,8 @@ fn write_log_keeps_floats_exact() -> Result<()> {
     s.attributes = Some(serde_json::json!({"temperature": 0.30000000000000004}));
     st.write(vec![s.clone()])?;
     std::fs::create_dir_all(copy.join("wal"))?;
-    for sub in ["", "wal"] {
+    std::fs::create_dir_all(copy.join("traces"))?;
+    for sub in ["", "wal", "traces"] {
         for e in std::fs::read_dir(dir.join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
@@ -279,6 +281,77 @@ fn write_log_keeps_floats_exact() -> Result<()> {
     st.close()?;
     for d in [dir, copy] {
         std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The child half of `crash_between_the_two_commits`. Does nothing unless that test started it.
+#[test]
+fn crash_between_the_two_commits_child() -> Result<()> {
+    let Ok(dir) = std::env::var("MAGPIE_CHILD_DIR") else { return Ok(()) };
+    let durability = match std::env::var("MAGPIE_CHILD_DURABILITY").as_deref() {
+        Ok("none") => Durability::None,
+        Ok("os") => Durability::Os,
+        _ => Durability::Disk,
+    };
+    let st = Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?;
+    st.write(vec![span("a", "r", None, "agent_run", 1, "first"), span("a", "x", Some("r"), "tool_call", 2, "second")])?;
+    st.write(vec![span("gone", "r", None, "agent_run", 3, "doomed")])?;
+    st.write_scores(vec![Score::new("a", "quality", 0.5, 4)])?;
+    st.commit()?;
+    // The commit that stops half way: one more span, a replaced span, a new trace, a new score value, a delete.
+    st.write(vec![span("a", "y", Some("r"), "model_generation", 5, "third")])?;
+    st.upsert(vec![span("a", "x", Some("r"), "tool_call", 2, "second replaced")])?;
+    st.write(vec![span("new", "r", None, "agent_run", 6, "fresh")])?;
+    st.write_scores(vec![Score::new("a", "quality", 0.9, 7)])?;
+    st.delete_trace("gone")?;
+    testing::ABORT_BETWEEN_COMMITS.store(true, std::sync::atomic::Ordering::Relaxed);
+    st.commit()?;
+    unreachable!("the commit did not stop the process");
+}
+
+/// A crash after the traces index committed and before the span index did. The summaries must match the spans
+/// after open, and with the write log on, nothing written is lost.
+#[test]
+fn crash_between_the_two_commits() -> Result<()> {
+    for durability in ["none", "os", "disk"] {
+        let d = dir(&format!("between-{durability}"));
+        let out = std::process::Command::new(std::env::current_exe()?)
+            .args(["crash_between_the_two_commits_child", "--exact", "--test-threads=1", "--nocapture"])
+            .env("MAGPIE_CHILD_DIR", &d)
+            .env("MAGPIE_CHILD_DURABILITY", durability)
+            .output()?;
+        assert!(!out.status.success(), "{durability}: the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+        let st = Store::open(&d, Options { commit_interval: None, ..Default::default() })?;
+        let traces = st.find_traces(&TraceQuery { limit: 10, ..Default::default() })?;
+        for t in &traces.traces {
+            let spans = st.get_trace(&t.trace_id)?;
+            assert_eq!(t.span_count, spans.len() as u64, "{durability}: summary of {}", t.trace_id);
+            assert_eq!(t.started_at, spans.iter().map(|s| s.started_at).min().unwrap(), "{durability}: summary of {}", t.trace_id);
+        }
+        let ids: Vec<&str> = traces.traces.iter().map(|t| t.trace_id.as_str()).collect();
+        if durability == "none" {
+            // No log: the half-done commit is lost, and the summaries are back to the commit before it.
+            assert_eq!(ids, ["gone", "a"], "{durability}");
+            assert_eq!((st.get_trace("a")?.len(), st.count(&words("replaced"))?, st.span_count()), (2, 0, 3));
+        } else {
+            // The log applies the lost commit again.
+            assert_eq!(ids, ["new", "a"], "{durability}");
+            assert_eq!((st.get_trace("a")?.len(), st.count(&words("replaced"))?, st.span_count()), (3, 1, 4));
+            assert_eq!(st.get_scores("a")?.iter().map(|s| s.value).collect::<Vec<_>>(), [0.9]);
+            assert!(st.get_scores("gone")?.is_empty());
+        }
+        assert_eq!(st.trace_count(), ids.len() as u64, "{durability}");
+        // A text join reads trace numbers: a summary and its spans must agree on the number after the repair.
+        let with = |w: &str| -> Result<Vec<String>> {
+            let q = TraceQuery { any_span: vec![words(w)], limit: 10, ..Default::default() };
+            Ok(st.find_traces(&q)?.traces.into_iter().map(|t| t.trace_id).collect())
+        };
+        assert_eq!(with("first")?, ["a"], "{durability}");
+        assert_eq!(with("doomed")?.len(), usize::from(durability == "none"), "{durability}");
+        assert_eq!(with("fresh")?.len(), usize::from(durability != "none"), "{durability}");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
     }
     Ok(())
 }

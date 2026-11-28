@@ -3,14 +3,18 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ops::Bound;
+use std::sync::Arc;
 
 use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector};
 use tantivy::columnar::{Column, NumericalValue, StrColumn};
-use tantivy::query::{BooleanQuery, EnableScoring, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery};
+use tantivy::query::{
+    AllQuery, BitSetDocSet, BooleanQuery, ConstScorer, EnableScoring, Explanation, PhraseQuery, Query, RangeQuery, Scorer, TermQuery, TermSetQuery,
+    Weight,
+};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term};
+use tantivy::{BitSet, DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term};
 
-use crate::span::{f, DOC_SCORE, DOC_SPAN, DOC_TRACE};
+use crate::span::{f, DOC_SCORE, DOC_TRACE};
 use crate::trace::fact;
 use crate::{Error, Result, Score, Span, Store};
 
@@ -246,8 +250,8 @@ impl Store {
     /// Every span of one trace with all fields, ordered by started_at, then span_id.
     pub fn get_trace(&self, trace_id: &str) -> Result<Vec<Span>> {
         let s = self.searcher();
-        let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), self.of_type(DOC_SPAN)]);
-        let mut addrs: Vec<DocAddress> = s.search(&q, &DocSetCollector)?.into_iter().collect();
+        let q = term(self.fields.trace_id, trace_id);
+        let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
         let mut spans = addrs
             .into_iter()
@@ -259,7 +263,7 @@ impl Store {
 
     /// Every score of one trace (on the trace and on its spans), ordered by time, then name.
     pub fn get_scores(&self, trace_id: &str) -> Result<Vec<Score>> {
-        let s = self.searcher();
+        let s = self.tsearcher();
         let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), self.of_type(DOC_SCORE)]);
         let mut scores = s
             .search(&q, &DocSetCollector)?
@@ -275,10 +279,14 @@ impl Store {
     /// A span condition that the summary can answer costs one term lookup: a condition on `kind`, `model`, `name`,
     /// `tag`, `service` or `environment` alone, `has_error: Some(true)` alone, or `kind` with one of `model`,
     /// `name`, `has_error: Some(true)`. Any other span condition (text, time, attributes, ...) and every score
-    /// condition is a join: the matching spans or scores are found first, then their traces.
+    /// condition is a join: the matching spans or scores are found first, then their traces. A span join reads the
+    /// trace number of each matching span from a column and keeps a bit per trace; no id string is read.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         let fs = &self.fields;
-        let s = self.searcher();
+        // Summaries and scores are in the traces index, spans in the span index. Take the traces index first:
+        // it commits first, so every trace a span here belongs to has its summary there.
+        let s = self.tsearcher();
+        let spans = self.searcher();
         let tf = &tq.filter;
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         let fact_term = |v: String| term(fs.tr_facts, &v);
@@ -297,15 +305,16 @@ impl Store {
         must.extend(time_range(fs.tr_started_at, tf.from, tf.to));
 
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
-        let mut joins: Vec<Box<dyn Query>> = Vec::new();
+        let mut span_joins: Vec<Box<dyn Query>> = Vec::new();
         for cond in &tq.any_span {
             match summary_fact(cond) {
                 Planned::Always => {}
                 Planned::HasError => must.push(has_error(true)),
                 Planned::Fact(v) => must.push(fact_term(v)),
-                Planned::Join => joins.push(self.build(cond)?),
+                Planned::Join => span_joins.push(self.build(cond)?),
             }
         }
+        let mut score_joins: Vec<Box<dyn Query>> = Vec::new();
         for sc in &tq.any_score {
             let mut c = vec![term(fs.sc_name, &sc.name)];
             c.extend(sc.label.as_deref().map(|v| term(fs.sc_label, v)));
@@ -315,11 +324,26 @@ impl Store {
                 let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
                 c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
             }
-            joins.push(Box::new(BooleanQuery::intersection(c)));
+            score_joins.push(Box::new(BooleanQuery::intersection(c)));
         }
-        // Joins: the set of traces that have a matching span or score. Intersect the sets, smallest first.
+        // Span joins: the numbers of the traces that have a matching span. One bit set per condition, intersected.
+        let mut nums: Option<NumSet> = None;
+        for q in span_joins {
+            let set = self.run(&spans, &*q, &DistinctNum, true)?;
+            nums = Some(match nums {
+                None => set,
+                Some(prev) => prev.and(&set),
+            });
+            if nums.as_ref().is_some_and(|n| n.len == 0) {
+                return Ok(TraceList { count: 0, traces: vec![] });
+            }
+        }
+        if let Some(nums) = nums {
+            must.push(Box::new(InNumSet(Arc::new(nums))));
+        }
+        // Score joins: the ids of the traces that have a matching score (scores are few). Intersect, smallest first.
         let mut ids: Option<HashSet<String>> = None;
-        for q in joins {
+        for q in score_joins {
             let set = self.run(&s, &*q, &DistinctStr(f::TRACE_ID), true)?;
             ids = Some(match ids {
                 None => set,
@@ -451,12 +475,9 @@ impl Store {
             must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.is_root, true), IndexRecordOption::Basic)));
         }
         must.extend(time_range(fs.started_at, fl.from, fl.to));
-        // `trace_id` is the one field that trace summaries and scores share with spans. Every other condition is
-        // on a span-only field. So only a filter with no other condition needs the "is a span" clause.
-        if must.len() == usize::from(fl.trace_id.is_some()) {
-            must.push(self.of_type(DOC_SPAN));
-        }
+        // The span index holds spans only.
         Ok(match must.len() {
+            0 => Box::new(AllQuery),
             1 => must.pop().unwrap(),
             _ => Box::new(BooleanQuery::intersection(must)),
         })
@@ -771,6 +792,100 @@ fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
         .expect("read term dictionary");
     assert!(found, "term ordinal missing from its own dictionary");
     out
+}
+
+/// A set of trace numbers: one bit per number. Numbers are dense: the writer counts up from 1.
+// ponytail: one bit per number ever given, so 125 MB at a billion traces. A sparse set if stores get that big.
+#[derive(Debug, Default)]
+struct NumSet {
+    words: Vec<u64>,
+    len: u64,
+}
+
+impl NumSet {
+    fn contains(&self, n: u64) -> bool {
+        self.words.get((n >> 6) as usize).is_some_and(|w| w >> (n & 63) & 1 == 1)
+    }
+
+    fn and(mut self, other: &NumSet) -> NumSet {
+        self.words.truncate(other.words.len());
+        for (a, b) in self.words.iter_mut().zip(&other.words) {
+            *a &= b;
+        }
+        self.len = self.words.iter().map(|w| w.count_ones() as u64).sum();
+        self
+    }
+}
+
+/// The trace numbers of all matching spans.
+struct DistinctNum;
+struct DistinctNumSeg(Column<u64>, Vec<u64>);
+
+impl Collector for DistinctNum {
+    type Fruit = NumSet;
+    type Child = DistinctNumSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<DistinctNumSeg> {
+        Ok(DistinctNumSeg(seg.fast_fields().u64(f::TRACE_NUM)?, Vec::new()))
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Vec<u64>>) -> tantivy::Result<NumSet> {
+        let max = fruits.iter().flatten().max().copied().unwrap_or(0);
+        let mut set = NumSet { words: vec![0; (max >> 6) as usize + 1], len: 0 };
+        for n in fruits.into_iter().flatten() {
+            let (w, bit) = ((n >> 6) as usize, 1u64 << (n & 63));
+            set.len += u64::from(set.words[w] & bit == 0);
+            set.words[w] |= bit;
+        }
+        Ok(set)
+    }
+}
+
+impl SegmentCollector for DistinctNumSeg {
+    type Fruit = Vec<u64>;
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        if let Some(n) = self.0.first(doc) {
+            // The spans of a trace are mostly next to each other: skip repeats before they reach the set.
+            if self.1.last() != Some(&n) {
+                self.1.push(n);
+            }
+        }
+    }
+    fn harvest(self) -> Vec<u64> {
+        self.1
+    }
+}
+
+/// Summaries whose trace number is in the set.
+#[derive(Clone, Debug)]
+struct InNumSet(Arc<NumSet>);
+
+impl Query for InNumSet {
+    fn weight(&self, _: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl Weight for InNumSet {
+    fn scorer(&self, seg: &SegmentReader, boost: Relevance) -> tantivy::Result<Box<dyn Scorer>> {
+        let col = seg.fast_fields().u64(f::TRACE_NUM)?;
+        let mut docs = BitSet::with_max_value(seg.max_doc());
+        for doc in 0..seg.max_doc() {
+            if col.first(doc).is_some_and(|n| self.0.contains(n)) {
+                docs.insert(doc);
+            }
+        }
+        Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        let col = seg.fast_fields().u64(f::TRACE_NUM)?;
+        match col.first(doc).is_some_and(|n| self.0.contains(n)) {
+            true => Ok(Explanation::new("trace number in set", 1.0)),
+            false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+        }
+    }
 }
 
 /// Count + exact u64 sums per group.

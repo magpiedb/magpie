@@ -177,11 +177,15 @@ fn json_to_owned(v: serde_json::Value) -> OwnedValue {
 pub(crate) const DOC_SPAN: u64 = 0;
 pub(crate) const DOC_TRACE: u64 = 1;
 pub(crate) const DOC_SCORE: u64 = 2;
+/// The commit record of the traces index: which traces its last commit touched (store.rs, crash between commits).
+pub(crate) const DOC_COMMIT: u64 = 3;
 
 /// Field names. Kept in one place: queries, collectors and the schema must agree.
 pub(crate) mod f {
     pub const DOC_TYPE: &str = "doc_type";
     pub const TRACE_ID: &str = "trace_id";
+    /// A number per trace, given by the writer, on spans and summaries: joins compare numbers, not ids (query.rs).
+    pub const TRACE_NUM: &str = "trace_num";
     // span
     pub const SPAN_ID: &str = "span_id";
     pub const PARENT_SPAN_ID: &str = "parent_span_id";
@@ -234,6 +238,8 @@ pub(crate) mod f {
     pub const SC_SOURCE: &str = "sc_source";
     pub const SC_COMMENT: &str = "sc_comment";
     pub const SC_AT: &str = "sc_at";
+    // commit record
+    pub const CM_TOUCHED: &str = "cm_touched";
 }
 
 /// Resolved fields, so hot paths do not look names up.
@@ -241,6 +247,7 @@ pub(crate) mod f {
 pub(crate) struct Fields {
     pub doc_type: Field,
     pub trace_id: Field,
+    pub trace_num: Field,
     pub span_id: Field,
     pub parent_span_id: Field,
     pub is_root: Field,
@@ -290,6 +297,7 @@ pub(crate) struct Fields {
     pub sc_source: Field,
     pub sc_comment: Field,
     pub sc_at: Field,
+    pub cm_touched: Field,
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -315,6 +323,7 @@ pub(crate) fn schema() -> Schema {
     let mut b = Schema::builder();
     b.add_u64_field(f::DOC_TYPE, INDEXED | FAST);
     b.add_text_field(f::TRACE_ID, exact.clone());
+    b.add_u64_field(f::TRACE_NUM, FAST);
 
     b.add_text_field(f::SPAN_ID, exact.clone());
     b.add_text_field(f::PARENT_SPAN_ID, term_only.clone().set_stored());
@@ -358,12 +367,13 @@ pub(crate) fn schema() -> Schema {
     b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
     b.add_text_field(f::SC_LABEL, exact.clone());
     b.add_text_field(f::SC_SOURCE, exact);
-    b.add_text_field(f::SC_COMMENT, stored);
+    b.add_text_field(f::SC_COMMENT, stored.clone());
     b.add_i64_field(f::SC_AT, FAST | STORED);
+    b.add_text_field(f::CM_TOUCHED, stored);
     b.build()
 }
 
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -373,6 +383,7 @@ impl Fields {
         Ok(Fields {
             doc_type: g(f::DOC_TYPE)?,
             trace_id: g(f::TRACE_ID)?,
+            trace_num: g(f::TRACE_NUM)?,
             span_id: g(f::SPAN_ID)?,
             parent_span_id: g(f::PARENT_SPAN_ID)?,
             is_root: g(f::IS_ROOT)?,
@@ -422,6 +433,7 @@ impl Fields {
             sc_source: g(f::SC_SOURCE)?,
             sc_comment: g(f::SC_COMMENT)?,
             sc_at: g(f::SC_AT)?,
+            cm_touched: g(f::CM_TOUCHED)?,
         })
     }
 

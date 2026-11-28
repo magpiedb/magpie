@@ -1,4 +1,10 @@
 //! Opening a store, writing spans and scores, committing.
+//!
+//! A store is two Tantivy indexes. The spans are in the store folder. The trace summaries and the scores are in
+//! `traces/`, a small second index. Summaries and scores are replaced often; in their own index, replacing one
+//! never leaves a deleted document in a span segment. That matters: a merge copies the compressed text of a
+//! segment with no deleted documents as it is, but must decompress and compress again all the text of a segment
+//! that has one (FINDINGS F18).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -9,15 +15,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tantivy::collector::Count;
+use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, Query, TermQuery};
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::merge_policy::LogMergePolicy;
+use tantivy::schema::Value;
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
-use crate::span::{schema, Fields, DOC_SPAN, DOC_TRACE, SCHEMA_VERSION};
-use crate::trace::{committed_facts, summarize, trace_doc, SpanFact};
+use crate::span::{schema, Fields, DOC_COMMIT, DOC_TRACE, SCHEMA_VERSION};
+use crate::trace::{committed_facts, next_trace_num, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
 
@@ -108,28 +115,40 @@ struct PendingTrace {
     replaced: HashSet<String>,
     /// The trace was deleted since the last commit: nothing in the index counts.
     reset: bool,
+    /// The summary in the traces index may not match the spans (`repair`): delete it even if no span is left.
+    stale: bool,
+    /// The trace's number (`Writer::number`). 0: not given yet.
+    num: u64,
+    /// The trace had no summary in the index when it got its number, so no span there either.
+    new: bool,
 }
 
 /// The facts of the spans in the index, for recently written traces. Always equal to what the last commit holds.
 #[derive(Default)]
 struct FactCache {
-    traces: HashMap<String, (Vec<SpanFact>, u64)>, // facts, last use
+    traces: HashMap<String, Cached>,
     spans: usize,
     clock: u64,
 }
 
+struct Cached {
+    facts: Vec<SpanFact>,
+    num: u64,
+    used: u64,
+}
+
 impl FactCache {
-    fn put(&mut self, trace_id: String, facts: Vec<SpanFact>) {
+    fn put(&mut self, trace_id: String, facts: Vec<SpanFact>, num: u64) {
         self.clock += 1;
         self.spans += facts.len();
-        if let Some((old, _)) = self.traces.insert(trace_id, (facts, self.clock)) {
-            self.spans -= old.len();
+        if let Some(old) = self.traces.insert(trace_id, Cached { facts, num, used: self.clock }) {
+            self.spans -= old.facts.len();
         }
     }
     fn take(&mut self, trace_id: &str) -> Option<Vec<SpanFact>> {
-        let (facts, _) = self.traces.remove(trace_id)?;
-        self.spans -= facts.len();
-        Some(facts)
+        let c = self.traces.remove(trace_id)?;
+        self.spans -= c.facts.len();
+        Some(c.facts)
     }
     /// Forget the traces not used for the longest time, down to 3/4 of the limit.
     // ponytail: sorts all entries on each sweep; a sweep frees 1/4 of the cache, so it is rare. LRU list if it shows.
@@ -137,7 +156,7 @@ impl FactCache {
         if self.spans <= limit {
             return;
         }
-        let mut by_age: Vec<(u64, String)> = self.traces.iter().map(|(id, (_, used))| (*used, id.clone())).collect();
+        let mut by_age: Vec<(u64, String)> = self.traces.iter().map(|(id, c)| (c.used, id.clone())).collect();
         by_age.sort_unstable();
         for (_, id) in by_age {
             if self.spans <= limit / 4 * 3 {
@@ -146,6 +165,18 @@ impl FactCache {
             self.take(&id);
         }
     }
+}
+
+/// The folder of the second index, inside the store folder.
+const TRACES_DIR: &str = "traces";
+
+/// Memory of the traces index writer. Summaries and scores are small documents.
+const TRACES_HEAP_BYTES: usize = 64 << 20;
+
+/// For tests only: abort the process between the two commits of a store commit.
+#[doc(hidden)]
+pub mod testing {
+    pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
 /// A write, ready for the index: validated, documents built.
@@ -173,11 +204,15 @@ struct Shared {
     failed: Mutex<Option<String>>,
 }
 
-/// The writer thread's state. It owns the index writer: no lock is held while it indexes or commits.
+/// The writer thread's state. It owns the index writers: no lock is held while it indexes or commits.
 struct Writer {
+    /// Spans.
     index: IndexWriter,
+    /// Trace summaries, scores and the commit record.
+    traces: IndexWriter,
     fields: Fields,
     reader: IndexReader,
+    treader: IndexReader,
     wal: Arc<Mutex<Wal>>,
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
@@ -192,6 +227,8 @@ struct Writer {
     dirty: bool,
     /// Bytes of spans handed to the index since the last commit.
     uncommitted_bytes: usize,
+    /// The number the next new trace gets.
+    next_num: u64,
     opts: Options,
 }
 
@@ -212,14 +249,55 @@ impl Writer {
         }
     }
 
+    /// Gives each of these traces its number, if it has none yet in this commit: the number in the cache or in the
+    /// traces index, or else the next free one. A trace with no summary in the index has no span there (`new`).
+    fn number<'a>(&mut self, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+        let mut unknown: Vec<&str> = Vec::new();
+        for id in ids {
+            let p = match self.pending.get_mut(id) {
+                Some(p) => p,
+                None => self.pending.entry(id.to_string()).or_default(),
+            };
+            if p.num == 0 {
+                match self.cache.traces.get(id) {
+                    Some(c) => p.num = c.num,
+                    None => unknown.push(id),
+                }
+            }
+        }
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        unknown.sort_unstable();
+        unknown.dedup();
+        let found = trace_nums(&self.treader.searcher(), self.fields.tr_id, &unknown)?;
+        // After a crash between the two commits (`repair`), a trace can have spans and no summary: the delete of
+        // the trace reached the traces index, not the span index. Its number is then on its spans.
+        let orphans: Vec<&str> = unknown.iter().copied().filter(|id| !found.contains_key(*id) && self.pending[*id].stale).collect();
+        let on_spans = if orphans.is_empty() { HashMap::new() } else { trace_nums(&self.reader.searcher(), self.fields.trace_id, &orphans)? };
+        for id in unknown {
+            let p = self.pending.get_mut(id).expect("entry made above");
+            match found.get(id).or_else(|| on_spans.get(id)) {
+                Some(n) => p.num = *n,
+                None => {
+                    (p.num, p.new) = (self.next_num, !p.stale);
+                    self.next_num += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, op: Prepared) -> Result<()> {
         self.dirty = true;
         match op {
             Prepared::Spans { replace, items } => {
-                for (trace_id, fact, text, doc) in items {
+                self.number(items.iter().map(|(id, ..)| id.as_str()))?;
+                for (trace_id, fact, text, mut doc) in items {
                     self.text_bytes += text;
                     self.spans += 1;
-                    let p = self.pending.entry(trace_id.clone()).or_default();
+                    let p = self.pending.get_mut(&trace_id).expect("numbered above");
+                    doc.add_u64(self.fields.trace_num, p.num);
                     if replace {
                         let before = p.facts.len();
                         p.facts.retain(|x| x.span_id != fact.span_id);
@@ -228,7 +306,7 @@ impl Writer {
                         // in every segment at commit time, and most upserts are the first write of a span.
                         // ponytail: linear scan of the trace's spans per upsert; a set per trace if traces get huge.
                         let in_index = !p.reset
-                            && self.cache.traces.get(&trace_id).is_none_or(|(facts, _)| facts.iter().any(|x| x.span_id == fact.span_id));
+                            && self.cache.traces.get(&trace_id).is_none_or(|c| c.facts.iter().any(|x| x.span_id == fact.span_id));
                         if before != p.facts.len() || in_index {
                             p.replaced.insert(fact.span_id.clone());
                             let key: Vec<Box<dyn Query>> = vec![
@@ -244,16 +322,38 @@ impl Writer {
             }
             Prepared::Scores(docs) => {
                 for (key, doc) in docs {
-                    self.index.delete_term(key);
-                    self.index.add_document(doc)?;
+                    self.traces.delete_term(key);
+                    self.traces.add_document(doc)?;
                 }
             }
             Prepared::DeleteTrace(trace_id) => {
+                // spans in one index; summary and scores in the other
                 self.index.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
+                self.traces.delete_term(Term::from_field_text(self.fields.trace_id, &trace_id));
                 self.pending.insert(trace_id, PendingTrace { reset: true, ..Default::default() });
             }
         }
         Ok(())
+    }
+
+    /// The last commit stopped between its two commits: the traces index has it, the span index does not. Mark
+    /// the traces it touched for a rebuild from the spans, so the next commit puts their summaries back in line.
+    /// Returns true if there was something to repair.
+    fn repair(&mut self) -> Result<bool> {
+        let s = self.treader.searcher();
+        let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT), IndexRecordOption::Basic);
+        let mut any = false;
+        for addr in s.search(&q, &DocSetCollector)? {
+            let doc: TantivyDocument = s.doc(addr)?;
+            for v in doc.get_all(self.fields.cm_touched) {
+                if let Some(id) = v.as_str() {
+                    self.pending.entry(id.to_string()).or_default().stale = true;
+                    any = true;
+                }
+            }
+        }
+        self.dirty |= any;
+        Ok(any)
     }
 
     fn commit(&mut self) -> Result<u64> {
@@ -266,40 +366,62 @@ impl Writer {
 
     fn commit_inner(&mut self) -> Result<u64> {
         self.update_merge_policy();
+        let touched: Vec<String> = self.pending.keys().cloned().collect();
+        self.number(touched.iter().map(String::as_str))?; // traces marked by `repair` have no number yet
         // Rebuild the summary of every trace touched since the last commit: the spans in the index, minus the
-        // replaced ones, plus the new ones. The summary goes into the same commit as the spans.
+        // replaced ones, plus the new ones.
         let pending = std::mem::take(&mut self.pending);
         // Facts of the spans in the index come from the cache, or else from the index itself.
-        let mut ids: Vec<&str> =
-            pending.iter().filter(|(id, p)| !p.reset && !self.cache.traces.contains_key(*id)).map(|(id, _)| id.as_str()).collect();
+        let mut ids: Vec<&str> = pending
+            .iter()
+            .filter(|(id, p)| !p.reset && !p.new && !self.cache.traces.contains_key(*id))
+            .map(|(id, _)| id.as_str())
+            .collect();
         ids.sort_unstable();
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
-        let mut now: Vec<(String, Vec<SpanFact>)> = Vec::with_capacity(pending.len());
+        let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
         for (trace_id, p) in pending {
             let cached = self.cache.take(&trace_id);
             let old = if p.reset { vec![] } else { cached.or_else(|| stored.remove(&trace_id)).unwrap_or_default() };
-            if !old.is_empty() {
-                self.index.delete_term(Term::from_field_text(self.fields.tr_id, &trace_id)); // the summary of the last commit
+            if !old.is_empty() || p.stale {
+                self.traces.delete_term(Term::from_field_text(self.fields.tr_id, &trace_id)); // the summary of the last commit
             }
             let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !p.replaced.contains(&x.span_id)).collect();
             all.extend(p.facts);
             if !all.is_empty() {
-                self.index.add_document(trace_doc(&self.fields, &trace_id, &summarize(&all)))?;
-                now.push((trace_id, all));
+                self.traces.add_document(trace_doc(&self.fields, &trace_id, p.num, &summarize(&all)))?;
+                now.push((trace_id, all, p.num));
             }
         }
+        // The two indexes commit one after the other: traces first, then spans. A crash between them leaves the
+        // traces index one commit ahead. Its commit record names the traces that commit touched, so that `open`
+        // can rebuild them from the spans (`repair`). Then the write log (if on) applies the lost commit again.
+        self.traces.delete_term(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT));
+        let mut record = TantivyDocument::default();
+        record.add_u64(self.fields.doc_type, DOC_COMMIT);
+        for id in &touched {
+            record.add_text(self.fields.cm_touched, id);
+        }
+        self.traces.add_document(record)?;
         let seq = self.applied_seq;
-        let info = CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq };
+        let payload = serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq }).unwrap();
+        let mut prepared = self.traces.prepare_commit()?;
+        prepared.set_payload(&payload);
+        prepared.commit()?;
+        if testing::ABORT_BETWEEN_COMMITS.load(std::sync::atomic::Ordering::Relaxed) {
+            std::process::abort();
+        }
         let mut prepared = self.index.prepare_commit()?;
-        prepared.set_payload(&serde_json::to_string(&info).unwrap());
+        prepared.set_payload(&payload);
         self.last_opstamp = prepared.commit()?;
         self.reader.reload()?;
+        self.treader.reload()?;
         self.committed_seq = seq;
         self.dirty = false;
         self.uncommitted_bytes = 0;
         self.wal.lock().unwrap().committed(seq)?; // the log up to here is no longer needed
-        for (trace_id, facts) in now {
-            self.cache.put(trace_id, facts);
+        for (trace_id, facts, num) in now {
+            self.cache.put(trace_id, facts, num);
         }
         self.cache.shrink(self.opts.trace_cache_spans);
         Ok(self.last_opstamp)
@@ -375,6 +497,9 @@ impl Writer {
                     if let Err(e) = self.index.wait_merging_threads() {
                         res = res.and(Err(e.into()));
                     }
+                    if let Err(e) = self.traces.wait_merging_threads() {
+                        res = res.and(Err(e.into()));
+                    }
                     let _ = ack.send(res);
                     return;
                 }
@@ -387,9 +512,9 @@ impl Writer {
     }
 }
 
-fn new_index_writer(index: &Index, opts: &Options) -> Result<IndexWriter> {
+fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<IndexWriter> {
     // With one thread (D4), spans stay in arrival order, so the spans of a trace written together sit together.
-    let w: IndexWriter = index.writer_with_num_threads(opts.indexing_threads.max(1), opts.writer_heap_bytes)?;
+    let w: IndexWriter = index.writer_with_num_threads(threads.max(1), heap_bytes)?;
     // Use up one operation number. Tantivy 0.27 gives the first operation of a new writer the SAME number as
     // the last commit (`Stamper::new(committed)` + `fetch_add`). A merge then treats segments whose deletes are
     // "up to date as of that number" as done (`advance_deletes` returns early), so if that first operation is a
@@ -401,13 +526,58 @@ fn new_index_writer(index: &Index, opts: &Options) -> Result<IndexWriter> {
     Ok(w)
 }
 
+/// Opens one of the two indexes of a store. Returns it and the write-log number of its last commit (None: no commit
+/// of ours yet).
+fn open_index(dir: &Path) -> Result<(Index, Option<u64>)> {
+    let index = Index::open_in_dir(dir)?;
+    let meta = index.load_metas()?;
+    let seq = match &meta.payload {
+        Some(p) => {
+            let info: CommitInfo = serde_json::from_str(p).map_err(|_| refuse(format!("{}: not a magpie store", dir.display())))?;
+            if info.format != "magpie" || info.schema_version != SCHEMA_VERSION {
+                return Err(refuse(format!(
+                    "{}: format {} schema {}, this build reads magpie schema {SCHEMA_VERSION}",
+                    dir.display(),
+                    info.format,
+                    info.schema_version
+                )));
+            }
+            Some(info.wal_seq)
+        }
+        None if meta.segments.is_empty() => None,
+        None => return Err(refuse(format!("{}: a Tantivy index, but not a magpie store", dir.display()))),
+    };
+    if serde_json::to_value(index.schema()).ok() != serde_json::to_value(schema()).ok() {
+        return Err(refuse(format!("{}: the schema on disk is not the schema of this build", dir.display())));
+    }
+    Ok((index, seq))
+}
+
+fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool) -> Result<Index> {
+    fs::create_dir_all(dir)?;
+    let settings = IndexSettings {
+        docstore_compression: match opts.compression {
+            Compression::Lz4 => Compressor::Lz4,
+            Compression::Zstd(level) => Compressor::Zstd(ZstdCompressor { compression_level: Some(level) }),
+        },
+        sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
+        ..IndexSettings::default()
+    };
+    Ok(Index::builder().schema(schema()).settings(settings).create_in_dir(dir)?)
+}
+
 /// A trace store in one directory. One writer per directory (enforced by a lock file); any number of readers.
 pub struct Store {
+    /// Spans.
     pub(crate) index: Index,
+    /// Trace summaries and scores.
+    #[allow(dead_code)]
+    tindex: Index,
     pub(crate) fields: Fields,
     /// None for a read-only store.
     front: Option<Front>,
     pub(crate) reader: IndexReader,
+    pub(crate) treader: IndexReader,
     /// Threads for queries that visit many documents in many segments.
     pub(crate) executor: Executor,
     path: PathBuf,
@@ -431,83 +601,76 @@ fn refuse(msg: String) -> Error {
 impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
-        // `fresh`: no commit of ours yet (a new store, or a crash between creating it and the first commit).
-        let mut committed_seq = 0;
-        let (index, fresh) = if path.join("meta.json").exists() {
-            let index = Index::open_in_dir(&path)?;
-            let meta = index.load_metas()?;
-            match &meta.payload {
-                Some(p) => {
-                    let info: CommitInfo =
-                        serde_json::from_str(p).map_err(|_| refuse(format!("{}: not a magpie store", path.display())))?;
-                    committed_seq = info.wal_seq;
-                    if info.format != "magpie" || info.schema_version != SCHEMA_VERSION {
-                        return Err(refuse(format!(
-                            "{}: format {} schema {}, this build reads magpie schema {SCHEMA_VERSION}",
-                            path.display(),
-                            info.format,
-                            info.schema_version
-                        )));
-                    }
-                }
-                None if meta.segments.is_empty() => {}
-                None => return Err(refuse(format!("{}: a Tantivy index, but not a magpie store", path.display()))),
-            }
-            if serde_json::to_value(index.schema()).ok() != serde_json::to_value(schema()).ok() {
-                return Err(refuse(format!("{}: the schema on disk is not the schema of this build", path.display())));
-            }
-            (index, meta.payload.is_none())
+        let tpath = path.join(TRACES_DIR);
+        // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
+        // between creating it and the first commit).
+        let (index, span_seq) = if path.join("meta.json").exists() {
+            open_index(&path)?
         } else {
             if opts.read_only {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
             }
-            fs::create_dir_all(&path)?;
-            let settings = IndexSettings {
-                docstore_compression: match opts.compression {
-                    Compression::Lz4 => Compressor::Lz4,
-                    Compression::Zstd(level) => Compressor::Zstd(ZstdCompressor { compression_level: Some(level) }),
-                },
-                sort_by_field: opts
-                    .cluster_by_trace
-                    .then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
-                ..IndexSettings::default()
-            };
-            (Index::builder().schema(schema()).settings(settings).create_in_dir(&path)?, true)
+            (create_index(&path, &opts, opts.cluster_by_trace)?, None)
         };
-        index.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
-        let fields = Fields::new(&index.schema())?;
-        let policy = if opts.read_only { ReloadPolicy::OnCommitWithDelay } else { ReloadPolicy::Manual };
-        if opts.read_only && fresh {
+        let (tindex, trace_seq) = if tpath.join("meta.json").exists() {
+            open_index(&tpath)?
+        } else if span_seq.is_none() && !opts.read_only {
+            (create_index(&tpath, &opts, false)?, None)
+        } else {
+            return Err(refuse(format!("{}: the traces index is missing", path.display())));
+        };
+        if opts.read_only && span_seq.is_none() {
             return Err(refuse(format!("{}: the store has no commit yet", path.display())));
         }
+        let fresh = span_seq.is_none();
+        let (span_seq, trace_seq) = (span_seq.unwrap_or(0), trace_seq.unwrap_or(0));
+        // The traces index commits first, so it is never behind.
+        if trace_seq < span_seq {
+            return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", path.display())));
+        }
+        for i in [&index, &tindex] {
+            i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
+        }
+        let fields = Fields::new(&index.schema())?;
+        let policy = if opts.read_only { ReloadPolicy::OnCommitWithDelay } else { ReloadPolicy::Manual };
         let reader: IndexReader = index.reader_builder().reload_policy(policy).try_into()?;
+        let treader: IndexReader = tindex.reader_builder().reload_policy(policy).try_into()?;
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let executor = Executor::multi_thread(threads, "magpie-search-")?;
         let front = if opts.read_only {
             None
         } else {
-            let (wal, replay) = Wal::open(&path, committed_seq, opts.durability == Durability::Disk)?;
+            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
+            let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
+            let mut policy = LogMergePolicy::default();
+            policy.set_del_docs_ratio_before_merge(0.3); // summaries are replaced often
+            traces.set_merge_policy(Box::new(policy));
             let mut w = Writer {
-                index: new_index_writer(&index, &opts)?,
+                index: new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?,
+                traces,
                 fields,
                 reader: reader.clone(),
+                treader: treader.clone(),
                 wal: wal.clone(),
                 pending: HashMap::new(),
                 cache: FactCache::default(),
                 text_bytes: 0,
                 spans: 0,
                 merge_limit_docs: 0,
-                applied_seq: committed_seq,
-                committed_seq,
+                applied_seq: span_seq,
+                committed_seq: span_seq,
                 last_opstamp: 0,
                 dirty: false,
                 uncommitted_bytes: 0,
+                next_num: next_trace_num(&treader.searcher())?,
                 opts: opts.clone(),
             };
             w.update_merge_policy();
-            // Before the thread starts: put the format version on disk (new store), and apply again what the
-            // log holds beyond the last commit (after a crash).
+            // Before the thread starts: a crash between the two commits of the last commit is repaired, the
+            // format version goes on disk (new store), and what the log holds beyond the last commit is applied
+            // again (after a crash).
+            let repaired = trace_seq > span_seq && w.repair()?;
             let replayed = !replay.is_empty();
             for (seq, op) in replay {
                 let op = match op {
@@ -518,7 +681,7 @@ impl Store {
                 w.apply(op)?;
                 w.applied_seq = seq;
             }
-            if fresh || replayed {
+            if fresh || replayed || repaired {
                 w.commit()?;
             }
             let (tx, rx) = mpsc::channel();
@@ -534,7 +697,7 @@ impl Store {
                 max_queued_bytes: opts.max_queued_bytes,
             })
         };
-        Ok(Store { index, fields, front, reader, executor, path })
+        Ok(Store { index, tindex, fields, front, reader, treader, executor, path })
     }
 
     /// Puts one write in the log and in the queue to the writer thread.
@@ -670,35 +833,34 @@ impl Store {
 
     /// Picks up commits made by the writer process (read-only stores also do this on their own).
     pub fn refresh(&self) -> Result<()> {
+        self.treader.reload()?;
         self.reader.reload()?;
         Ok(())
     }
 
-    fn count_type(&self, doc_type: u64) -> u64 {
-        let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic);
-        self.searcher().search(&q, &Count).unwrap_or(0) as u64
-    }
-
     pub fn span_count(&self) -> u64 {
-        self.count_type(DOC_SPAN)
+        self.searcher().num_docs() // the span index holds spans only
     }
 
     pub fn trace_count(&self) -> u64 {
-        self.count_type(DOC_TRACE)
+        let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_TRACE), IndexRecordOption::Basic);
+        self.tsearcher().search(&q, &Count).unwrap_or(0) as u64
     }
 
     pub fn segment_count(&self) -> usize {
         self.reader.searcher().segment_readers().len()
     }
 
-    /// Bytes of all files in the store directory.
+    /// Bytes of all files of the store.
     pub fn disk_bytes(&self) -> Result<u64> {
         let mut n = 0;
-        for e in fs::read_dir(&self.path)? {
-            // A merge may delete a file between the listing and the size call: skip it.
-            if let Ok(m) = e?.metadata() {
-                if m.is_file() {
-                    n += m.len();
+        for dir in [self.path.clone(), self.path.join(TRACES_DIR)] {
+            for e in fs::read_dir(dir)? {
+                // A merge may delete a file between the listing and the size call: skip it.
+                if let Ok(m) = e?.metadata() {
+                    if m.is_file() {
+                        n += m.len();
+                    }
                 }
             }
         }
@@ -708,8 +870,14 @@ impl Store {
         Ok(n)
     }
 
+    /// The span index.
     pub(crate) fn searcher(&self) -> Searcher {
         self.reader.searcher()
+    }
+
+    /// The traces index: summaries and scores.
+    pub(crate) fn tsearcher(&self) -> Searcher {
+        self.treader.searcher()
     }
 }
 

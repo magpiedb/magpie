@@ -29,6 +29,8 @@ pub use query::{
 pub use score::Score;
 pub use span::{Span, Status};
 pub use store::{Compression, Durability, Options, Store};
+#[doc(hidden)]
+pub use store::testing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

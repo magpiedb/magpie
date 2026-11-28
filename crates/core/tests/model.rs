@@ -1237,8 +1237,11 @@ fn crash_copy(src: &Path, dst: &Path) {
     loop {
         let _ = std::fs::remove_dir_all(dst);
         std::fs::create_dir_all(dst.join("wal")).unwrap();
-        let before = std::fs::read(src.join("meta.json")).unwrap();
-        for sub in ["", "wal"] {
+        std::fs::create_dir_all(dst.join("traces")).unwrap();
+        // both indexes' lists of live segments
+        let metas = || [src.join("meta.json"), src.join("traces/meta.json")].map(|p| std::fs::read(p).unwrap());
+        let before = metas();
+        for sub in ["", "wal", "traces"] {
             let Ok(entries) = std::fs::read_dir(src.join(sub)) else { continue };
             for e in entries.flatten() {
                 let p = e.path();
@@ -1251,8 +1254,10 @@ fn crash_copy(src: &Path, dst: &Path) {
                 }
             }
         }
-        if std::fs::read(src.join("meta.json")).unwrap() == before {
-            std::fs::write(dst.join("meta.json"), before).unwrap();
+        if metas() == before {
+            let [spans, traces] = before;
+            std::fs::write(dst.join("traces/meta.json"), traces).unwrap();
+            std::fs::write(dst.join("meta.json"), spans).unwrap();
             return;
         }
     }
@@ -1366,7 +1371,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
 }
 
 fn copy_dir(src: &Path, dst: &Path) {
-    for sub in ["", "wal"] {
+    for sub in ["", "wal", "traces"] {
         std::fs::create_dir_all(dst.join(sub)).unwrap();
         for e in std::fs::read_dir(src.join(sub)).unwrap().flatten() {
             if e.path().is_file() {

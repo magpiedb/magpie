@@ -9,10 +9,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use tantivy::columnar::{Column, StrColumn};
-use tantivy::schema::IndexRecordOption;
+use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::span::{f, Fields, DOC_SPAN, DOC_TRACE};
+use crate::span::{f, Fields, DOC_TRACE};
 use crate::{Result, Span};
 
 /// What the summary needs from one span. Small: no input, output or attributes.
@@ -160,10 +160,11 @@ pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
     }
 }
 
-pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, s: &Summary) -> TantivyDocument {
+pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> TantivyDocument {
     let mut d = TantivyDocument::default();
     d.add_u64(fs.doc_type, DOC_TRACE);
     d.add_text(fs.trace_id, trace_id);
+    d.add_u64(fs.trace_num, num);
     d.add_text(fs.tr_id, trace_id);
     d.add_i64(fs.tr_started_at, s.started_at);
     if let Some(e) = s.ended_at {
@@ -191,7 +192,6 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, s: &Summary) -> TantivyDocu
 
 /// The span columns of one segment that facts are read from.
 struct FactColumns {
-    doc_type: Column<u64>,
     span_id: Option<StrColumn>,
     is_root: Column<bool>,
     kind: Option<StrColumn>,
@@ -214,7 +214,6 @@ impl FactColumns {
     fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
         let ff = seg.fast_fields();
         Ok(FactColumns {
-            doc_type: ff.u64(f::DOC_TYPE)?,
             span_id: ff.str(f::SPAN_ID)?,
             is_root: ff.bool(f::IS_ROOT)?,
             kind: ff.str(f::KIND)?,
@@ -268,6 +267,7 @@ impl FactColumns {
 }
 
 /// The facts of the spans in the index, for the given traces. Traces with no span in the index are absent.
+/// `s` searches the span index (it holds spans only).
 ///
 /// `sorted_ids` must be sorted: the term dictionary is then read front to back.
 // ponytail: one dictionary lookup per trace per segment. For bulk loads of new traces, a Bloom filter of known
@@ -287,8 +287,36 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
                         Some(c) => c,
                         None => cols.insert(FactColumns::open(seg)?),
                     };
-                    if c.doc_type.first(doc) == Some(DOC_SPAN) {
-                        out.entry((*id).to_string()).or_default().push(c.fact(doc)?);
+                    out.entry((*id).to_string()).or_default().push(c.fact(doc)?);
+                }
+                doc = postings.advance();
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The numbers of the given traces, from the documents that have `id_field` = the trace id: summaries (`tr_id`
+/// in the traces index) or spans (`trace_id` in the span index). Traces with no such document are absent.
+/// `sorted_ids` must be sorted.
+// ponytail: one dictionary lookup per trace per segment, like `committed_facts` (which it saves for new traces).
+pub(crate) fn trace_nums(s: &Searcher, id_field: Field, sorted_ids: &[&str]) -> Result<HashMap<String, u64>> {
+    let mut out = HashMap::new();
+    for seg in s.segment_readers() {
+        let inv = seg.inverted_index(id_field)?;
+        let mut col: Option<Column<u64>> = None;
+        for id in sorted_ids {
+            let Some(info) = inv.terms().get(id.as_bytes())? else { continue };
+            let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+            let mut doc = postings.doc();
+            while doc != TERMINATED {
+                if !seg.is_deleted(doc) {
+                    let c = match &col {
+                        Some(c) => c,
+                        None => col.insert(seg.fast_fields().u64(f::TRACE_NUM)?),
+                    };
+                    if let Some(n) = c.first(doc) {
+                        out.insert((*id).to_string(), n);
                     }
                 }
                 doc = postings.advance();
@@ -296,6 +324,15 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
         }
     }
     Ok(out)
+}
+
+/// The next free trace number: above every number in the traces index.
+pub(crate) fn next_trace_num(s: &Searcher) -> Result<u64> {
+    let mut next = 1;
+    for seg in s.segment_readers() {
+        next = next.max(seg.fast_fields().u64(f::TRACE_NUM)?.max_value() + 1); // an empty column says 0
+    }
+    Ok(next)
 }
 
 #[cfg(test)]
