@@ -1,0 +1,864 @@
+//! Queries: search, count, get_trace, find_traces, aggregate. Each maps to benchmark queries (PRODUCT.md section 8).
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::ops::Bound;
+
+use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector};
+use tantivy::columnar::{Column, NumericalValue, StrColumn};
+use tantivy::query::{BooleanQuery, EnableScoring, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term};
+
+use crate::span::{f, DOC_SCORE, DOC_SPAN, DOC_TRACE};
+use crate::trace::fact;
+use crate::{Error, Result, Score, Span, Store};
+
+/// Relevance score of a hit. Never used: results are sorted by time.
+type Relevance = tantivy::Score;
+
+/// Text to find in span `input` or `output`. Text is split into words the same way it was indexed (lowercase).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Text {
+    /// Every word must occur in the span (each in input or in output).
+    Words(String),
+    /// The words must occur next to each other, in this order, in input or in output.
+    Phrase(String),
+}
+
+impl Text {
+    pub fn words(s: impl Into<String>) -> Text {
+        Text::Words(s.into())
+    }
+    pub fn phrase(s: impl Into<String>) -> Text {
+        Text::Phrase(s.into())
+    }
+}
+
+/// Conditions on one span. All set conditions must hold. The default matches every span.
+#[derive(Clone, Debug, Default)]
+pub struct Filter {
+    pub text: Option<Text>,
+    pub trace_id: Option<String>,
+    pub kind: Option<String>,
+    pub model: Option<String>,
+    pub user_id: Option<String>,
+    pub session_id: Option<String>,
+    pub name: Option<String>,
+    pub service: Option<String>,
+    pub environment: Option<String>,
+    /// The span has this tag.
+    pub tag: Option<String>,
+    /// Failed spans (`status` is `Error` or `error` is set), or spans that did not fail.
+    pub has_error: Option<bool>,
+    /// started_at >= from (ms).
+    pub from: Option<i64>,
+    /// started_at < to (ms).
+    pub to: Option<i64>,
+    /// Only spans with no parent.
+    pub root_only: bool,
+    /// Exact match on attribute values: (path, value). `("user.plan", "pro")` matches `{"user": {"plan": "pro"}}`.
+    /// The value must be a string, a number or a boolean.
+    pub attributes: Vec<(String, serde_json::Value)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sort {
+    /// started_at descending. Ties: span id ascending (spans), trace id ascending (traces).
+    #[default]
+    Newest,
+    /// started_at ascending, same ties.
+    Oldest,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpanRef {
+    pub trace_id: String,
+    pub span_id: String,
+    pub started_at: i64,
+}
+
+/// Conditions on a whole trace. All set conditions must hold. The default matches every trace.
+#[derive(Clone, Debug, Default)]
+pub struct TraceFilter {
+    pub trace_id: Option<String>,
+    /// The user of the trace: the root span's user, or else the user of its earliest span that has one.
+    pub user_id: Option<String>,
+    pub session_id: Option<String>,
+    /// The name of the root span.
+    pub name: Option<String>,
+    /// Traces with a failed span, or traces with none.
+    pub has_error: Option<bool>,
+    /// The trace started at or after this time (ms). A trace starts when its earliest span starts.
+    pub from: Option<i64>,
+    /// The trace started before this time (ms).
+    pub to: Option<i64>,
+    /// A span of the trace has this tag / service / environment.
+    pub tag: Option<String>,
+    pub service: Option<String>,
+    pub environment: Option<String>,
+}
+
+/// A condition on the scores of a trace (on the trace itself or on one of its spans).
+#[derive(Clone, Debug, Default)]
+pub struct ScoreFilter {
+    pub name: String,
+    /// value >= min
+    pub min: Option<f64>,
+    /// value <= max
+    pub max: Option<f64>,
+    pub label: Option<String>,
+    pub source: Option<String>,
+}
+
+/// Traces that match `filter` and that have, for each entry of `any_span`, at least one matching span, and for
+/// each entry of `any_score`, at least one matching score. Different entries may match different spans: that is
+/// the cross-span query (Q7).
+#[derive(Clone, Debug, Default)]
+pub struct TraceQuery {
+    pub filter: TraceFilter,
+    pub any_span: Vec<Filter>,
+    pub any_score: Vec<ScoreFilter>,
+    /// By trace start; ties by trace id ascending.
+    pub sort: Sort,
+    pub limit: usize,
+}
+
+/// A trace and its summary.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceRef {
+    pub trace_id: String,
+    /// The span with no parent. If the trace has none, its earliest span.
+    pub root_span_id: String,
+    /// Start of the earliest span.
+    pub started_at: i64,
+    /// End of the latest span. None while no span has ended.
+    pub ended_at: Option<i64>,
+    pub name: Option<String>,
+    pub user_id: Option<String>,
+    pub session_id: Option<String>,
+    pub span_count: u64,
+    pub error_count: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_nanos: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceList {
+    /// All matching traces, not only the returned ones.
+    pub count: u64,
+    pub traces: Vec<TraceRef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StrField {
+    TraceId,
+    Kind,
+    Model,
+    UserId,
+    SessionId,
+    Name,
+}
+
+impl StrField {
+    fn name(self) -> &'static str {
+        match self {
+            StrField::TraceId => f::TRACE_ID,
+            StrField::Kind => f::KIND,
+            StrField::Model => f::MODEL,
+            StrField::UserId => f::USER_ID,
+            StrField::SessionId => f::SESSION_ID,
+            StrField::Name => f::NAME,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GroupBy {
+    /// One group for all matching spans.
+    All,
+    Field(StrField),
+    /// Buckets of started_at, `bucket_ms` wide, aligned to the Unix epoch.
+    Time { bucket_ms: i64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metric {
+    InputTokens,
+    OutputTokens,
+    TotalTokens,
+    /// Sum of cost in nano-dollars (exact integer sum).
+    CostNanos,
+    /// Sum of durations; spans that have not ended count 0.
+    DurationMs,
+}
+
+impl Metric {
+    fn name(self) -> &'static str {
+        match self {
+            Metric::InputTokens => f::INPUT_TOKENS,
+            Metric::OutputTokens => f::OUTPUT_TOKENS,
+            Metric::TotalTokens => f::TOTAL_TOKENS,
+            Metric::CostNanos => f::COST_NANOS,
+            Metric::DurationMs => f::DURATION_MS,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum GroupKey {
+    All,
+    /// The span has no value for the grouped field.
+    Missing,
+    Str(String),
+    /// Bucket start, ms.
+    Time(i64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupRow {
+    pub key: GroupKey,
+    /// Number of spans in the group.
+    pub count: u64,
+    /// One sum per requested metric, in the requested order.
+    pub sums: Vec<u64>,
+}
+
+impl Store {
+    /// Matching spans, sorted. Ids come from columns; no stored text is read.
+    pub fn search(&self, filter: &Filter, sort: Sort, limit: usize) -> Result<Vec<SpanRef>> {
+        let s = self.searcher();
+        let q = self.build(filter)?;
+        let hits = self.top_by_time(&s, &*q, f::STARTED_AT, f::SPAN_ID, sort, limit)?;
+        hits.into_iter()
+            .map(|(started_at, span_id, addr)| {
+                Ok(SpanRef { trace_id: str_at(&s, addr, f::TRACE_ID)?.unwrap_or_default(), span_id, started_at })
+            })
+            .collect()
+    }
+
+    pub fn count(&self, filter: &Filter) -> Result<u64> {
+        let s = self.searcher();
+        Ok(s.search(&*self.build(filter)?, &Count)? as u64)
+    }
+
+    /// Every span of one trace with all fields, ordered by started_at, then span_id.
+    pub fn get_trace(&self, trace_id: &str) -> Result<Vec<Span>> {
+        let s = self.searcher();
+        let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), self.of_type(DOC_SPAN)]);
+        let mut addrs: Vec<DocAddress> = s.search(&q, &DocSetCollector)?.into_iter().collect();
+        addrs.sort(); // doc store order: neighbours share a compressed block
+        let mut spans = addrs
+            .into_iter()
+            .map(|a| Ok(self.fields.from_doc(&s.doc::<TantivyDocument>(a)?)))
+            .collect::<Result<Vec<_>>>()?;
+        spans.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
+        Ok(spans)
+    }
+
+    /// Every score of one trace (on the trace and on its spans), ordered by time, then name.
+    pub fn get_scores(&self, trace_id: &str) -> Result<Vec<Score>> {
+        let s = self.searcher();
+        let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), self.of_type(DOC_SCORE)]);
+        let mut scores = s
+            .search(&q, &DocSetCollector)?
+            .into_iter()
+            .map(|a| Ok(self.fields.score_from_doc(&s.doc::<TantivyDocument>(a)?)))
+            .collect::<Result<Vec<_>>>()?;
+        scores.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source).cmp(&(b.at, &b.name, &b.span_id, &b.source)));
+        Ok(scores)
+    }
+
+    /// Traces, with their summaries. Reads one summary document per trace.
+    ///
+    /// A span condition that the summary can answer costs one term lookup: a condition on `kind`, `model`, `name`,
+    /// `tag`, `service` or `environment` alone, `has_error: Some(true)` alone, or `kind` with one of `model`,
+    /// `name`, `has_error: Some(true)`. Any other span condition (text, time, attributes, ...) and every score
+    /// condition is a join: the matching spans or scores are found first, then their traces.
+    pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
+        let fs = &self.fields;
+        let s = self.searcher();
+        let tf = &tq.filter;
+        let mut must: Vec<Box<dyn Query>> = Vec::new();
+        let fact_term = |v: String| term(fs.tr_facts, &v);
+        for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
+            if let Some(v) = v {
+                must.push(term(field, v));
+            }
+        }
+        must.extend(tf.tag.as_deref().map(|t| fact_term(fact::tag(t))));
+        must.extend(tf.service.as_deref().map(|t| fact_term(fact::service(t))));
+        must.extend(tf.environment.as_deref().map(|t| fact_term(fact::environment(t))));
+        let has_error = |e: bool| -> Box<dyn Query> {
+            Box::new(TermQuery::new(Term::from_field_bool(fs.tr_has_error, e), IndexRecordOption::Basic))
+        };
+        must.extend(tf.has_error.map(has_error));
+        must.extend(time_range(fs.tr_started_at, tf.from, tf.to));
+
+        // Build every query before running any: an invalid filter is an error even when another matches nothing.
+        let mut joins: Vec<Box<dyn Query>> = Vec::new();
+        for cond in &tq.any_span {
+            match summary_fact(cond) {
+                Planned::Always => {}
+                Planned::HasError => must.push(has_error(true)),
+                Planned::Fact(v) => must.push(fact_term(v)),
+                Planned::Join => joins.push(self.build(cond)?),
+            }
+        }
+        for sc in &tq.any_score {
+            let mut c = vec![term(fs.sc_name, &sc.name)];
+            c.extend(sc.label.as_deref().map(|v| term(fs.sc_label, v)));
+            c.extend(sc.source.as_deref().map(|v| term(fs.sc_source, v)));
+            if sc.min.is_some() || sc.max.is_some() {
+                // + 0.0 turns -0.0 into 0.0, as the writer does
+                let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
+                c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
+            }
+            joins.push(Box::new(BooleanQuery::intersection(c)));
+        }
+        // Joins: the set of traces that have a matching span or score. Intersect the sets, smallest first.
+        let mut ids: Option<HashSet<String>> = None;
+        for q in joins {
+            let set = self.run(&s, &*q, &DistinctStr(f::TRACE_ID), true)?;
+            ids = Some(match ids {
+                None => set,
+                Some(prev) => {
+                    let (small, big) = if prev.len() <= set.len() { (prev, set) } else { (set, prev) };
+                    small.into_iter().filter(|t| big.contains(t)).collect()
+                }
+            });
+            if ids.as_ref().is_some_and(HashSet::is_empty) {
+                return Ok(TraceList { count: 0, traces: vec![] });
+            }
+        }
+        if let Some(ids) = ids {
+            must.push(Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(fs.tr_id, &t)))));
+        }
+        let q: Box<dyn Query> = match must.len() {
+            0 => self.of_type(DOC_TRACE),
+            1 => must.pop().unwrap(),
+            _ => Box::new(BooleanQuery::intersection(must)),
+        };
+        let (count, top) = self.count_and_top(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, tq.sort, tq.limit)?;
+        let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
+        let traces = top
+            .into_iter()
+            .map(|(started_at, trace_id, addr)| {
+                let c = match cols.entry(addr.segment_ord) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(s.segment_reader(addr.segment_ord))?),
+                };
+                c.trace_ref(trace_id, started_at, addr.doc_id)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(TraceList { count, traces })
+    }
+
+    /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
+    pub fn aggregate(&self, filter: &Filter, group_by: GroupBy, metrics: &[Metric]) -> Result<Vec<GroupRow>> {
+        if let GroupBy::Time { bucket_ms } = group_by {
+            if bucket_ms <= 0 {
+                return Err(Error::InvalidQuery("bucket_ms must be > 0".into()));
+            }
+        }
+        let s = self.searcher();
+        let mut rows: Vec<GroupRow> = self
+            .run(&s, &*self.build(filter)?, &GroupSum { group_by, metrics: metrics.to_vec() }, true)?
+            .into_iter()
+            .map(|(key, (count, sums))| {
+                let sums = sums.into_iter().map(u64::try_from).collect::<Result<Vec<u64>, _>>().map_err(|_| {
+                    Error::InvalidQuery(format!("a sum in group {key:?} does not fit in 64 bits"))
+                })?;
+                Ok(GroupRow { key, count, sums })
+            })
+            .collect::<Result<_>>()?;
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(rows)
+    }
+
+    /// Filter -> index query.
+    fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
+        let fs = &self.fields;
+        let mut must: Vec<Box<dyn Query>> = Vec::new();
+        if let Some(text) = &fl.text {
+            let (raw, phrase) = match text {
+                Text::Words(t) => (t, false),
+                Text::Phrase(t) => (t, true),
+            };
+            let words = self.tokenize(raw)?; // (position, word): dropped long words leave a gap in positions
+            if words.is_empty() {
+                return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
+            }
+            let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
+                Box::new(BooleanQuery::union(vec![make(fs.input), make(fs.output)]))
+            };
+            if phrase && words.len() > 1 {
+                let first = words[0].0;
+                must.push(in_either(&|fld| {
+                    Box::new(PhraseQuery::new_with_offset(
+                        words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect(),
+                    ))
+                }));
+            } else {
+                for (_, w) in &words {
+                    must.push(in_either(&|fld| term(fld, w)));
+                }
+            }
+        }
+        for (field, v) in [
+            (fs.trace_id, &fl.trace_id),
+            (fs.kind, &fl.kind),
+            (fs.model, &fl.model),
+            (fs.user_id, &fl.user_id),
+            (fs.session_id, &fl.session_id),
+            (fs.name, &fl.name),
+            (fs.service, &fl.service),
+            (fs.environment, &fl.environment),
+            (fs.tags, &fl.tag),
+        ] {
+            if let Some(v) = v {
+                must.push(term(field, v));
+            }
+        }
+        for (path, v) in &fl.attributes {
+            let mut t = Term::from_field_json_path(fs.attributes, path, false);
+            match v {
+                serde_json::Value::String(x) => t.append_type_and_str(x),
+                serde_json::Value::Bool(x) => t.append_type_and_fast_value(*x),
+                // The index stores every number in one canonical type (1.0 as the integer 1). Do the same here.
+                serde_json::Value::Number(n) => {
+                    let v = match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                        (Some(x), _, _) => NumericalValue::I64(x),
+                        (_, Some(x), _) => NumericalValue::U64(x),
+                        (_, _, Some(x)) => NumericalValue::F64(x),
+                        _ => return Err(Error::InvalidQuery(format!("attribute {path:?}: unsupported number {n}"))),
+                    };
+                    match v.normalize() {
+                        NumericalValue::I64(x) => t.append_type_and_fast_value(x),
+                        NumericalValue::U64(x) => t.append_type_and_fast_value(x),
+                        NumericalValue::F64(x) => t.append_type_and_fast_value(x),
+                    }
+                }
+                other => return Err(Error::InvalidQuery(format!("attribute {path:?}: value must be a string, number or boolean, got {other}"))),
+            }
+            must.push(Box::new(TermQuery::new(t, IndexRecordOption::Basic)));
+        }
+        if let Some(e) = fl.has_error {
+            must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.has_error, e), IndexRecordOption::Basic)));
+        }
+        if fl.root_only {
+            must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.is_root, true), IndexRecordOption::Basic)));
+        }
+        must.extend(time_range(fs.started_at, fl.from, fl.to));
+        // `trace_id` is the one field that trace summaries and scores share with spans. Every other condition is
+        // on a span-only field. So only a filter with no other condition needs the "is a span" clause.
+        if must.len() == usize::from(fl.trace_id.is_some()) {
+            must.push(self.of_type(DOC_SPAN));
+        }
+        Ok(match must.len() {
+            1 => must.pop().unwrap(),
+            _ => Box::new(BooleanQuery::intersection(must)),
+        })
+    }
+
+    fn of_type(&self, doc_type: u64) -> Box<dyn Query> {
+        Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
+    }
+
+    fn tokenize(&self, text: &str) -> Result<Vec<(usize, String)>> {
+        let mut a = self.index.tokenizer_for_field(self.fields.input)?;
+        let mut out = Vec::new();
+        let mut ts = a.token_stream(text);
+        while ts.advance() {
+            let t = ts.token();
+            out.push((t.position, t.text.clone()));
+        }
+        Ok(out)
+    }
+}
+
+fn term(field: Field, v: &str) -> Box<dyn Query> {
+    Box::new(TermQuery::new(Term::from_field_text(field, v), IndexRecordOption::Basic))
+}
+
+/// from <= value < to
+fn time_range(field: Field, from: Option<i64>, to: Option<i64>) -> Option<Box<dyn Query>> {
+    if from.is_none() && to.is_none() {
+        return None;
+    }
+    let b = |v: Option<i64>, incl: bool| match v {
+        None => Bound::Unbounded,
+        Some(v) if incl => Bound::Included(Term::from_field_i64(field, v)),
+        Some(v) => Bound::Excluded(Term::from_field_i64(field, v)),
+    };
+    Some(Box::new(RangeQuery::new(b(from, true), b(to, false))))
+}
+
+/// How a span condition of a trace query is answered.
+enum Planned {
+    /// Every trace has such a span.
+    Always,
+    /// The trace summary's has-error flag.
+    HasError,
+    /// One fact term on the trace summary.
+    Fact(String),
+    /// Find the spans, then their traces.
+    Join,
+}
+
+/// A summary holds one fact per span and per supported combination of fields (trace.rs). A condition is answered
+/// from the summary only when it is exactly one of those combinations: a fact per field would be wrong, because
+/// `kind = tool AND model = x` must hold on ONE span.
+fn summary_fact(fl: &Filter) -> Planned {
+    let on_span_only = fl.text.is_some()
+        || fl.trace_id.is_some()
+        || fl.user_id.is_some()
+        || fl.session_id.is_some()
+        || fl.from.is_some()
+        || fl.to.is_some()
+        || fl.root_only
+        || !fl.attributes.is_empty();
+    if on_span_only {
+        return Planned::Join;
+    }
+    fn s(v: &Option<String>) -> Option<&str> {
+        v.as_deref()
+    }
+    match (s(&fl.kind), s(&fl.model), s(&fl.name), fl.has_error, s(&fl.tag), s(&fl.service), s(&fl.environment)) {
+        (None, None, None, None, None, None, None) => Planned::Always,
+        (Some(k), None, None, None, None, None, None) => Planned::Fact(fact::kind(k)),
+        (None, Some(m), None, None, None, None, None) => Planned::Fact(fact::model(m)),
+        (None, None, Some(n), None, None, None, None) => Planned::Fact(fact::name(n)),
+        (None, None, None, Some(true), None, None, None) => Planned::HasError,
+        (None, None, None, None, Some(t), None, None) => Planned::Fact(fact::tag(t)),
+        (None, None, None, None, None, Some(v), None) => Planned::Fact(fact::service(v)),
+        (None, None, None, None, None, None, Some(v)) => Planned::Fact(fact::environment(v)),
+        (Some(k), Some(m), None, None, None, None, None) => Planned::Fact(fact::kind_model(k, m)),
+        (Some(k), None, Some(n), None, None, None, None) => Planned::Fact(fact::kind_name(k, n)),
+        (Some(k), None, None, Some(true), None, None, None) => Planned::Fact(fact::error_kind(k)),
+        _ => Planned::Join,
+    }
+}
+
+/// The summary columns of one segment.
+struct TraceColumns {
+    root_span_id: Option<StrColumn>,
+    name: Option<StrColumn>,
+    user: Option<StrColumn>,
+    session: Option<StrColumn>,
+    ended_at: Column<i64>,
+    span_count: Column<u64>,
+    error_count: Column<u64>,
+    input_tokens: Column<u64>,
+    output_tokens: Column<u64>,
+    cost_nanos: Column<u64>,
+}
+
+impl TraceColumns {
+    fn open(seg: &SegmentReader) -> Result<TraceColumns> {
+        let ff = seg.fast_fields();
+        Ok(TraceColumns {
+            root_span_id: ff.str(f::TR_ROOT_SPAN_ID)?,
+            name: ff.str(f::TR_NAME)?,
+            user: ff.str(f::TR_USER)?,
+            session: ff.str(f::TR_SESSION)?,
+            ended_at: ff.i64(f::TR_ENDED_AT)?,
+            span_count: ff.u64(f::TR_SPAN_COUNT)?,
+            error_count: ff.u64(f::TR_ERROR_COUNT)?,
+            input_tokens: ff.u64(f::TR_INPUT_TOKENS)?,
+            output_tokens: ff.u64(f::TR_OUTPUT_TOKENS)?,
+            cost_nanos: ff.u64(f::TR_COST_NANOS)?,
+        })
+    }
+
+    fn trace_ref(&self, trace_id: String, started_at: i64, doc: DocId) -> Result<TraceRef> {
+        let text = |col: &Option<StrColumn>| -> Result<Option<String>> {
+            let Some(col) = col else { return Ok(None) };
+            let Some(ord) = col.term_ords(doc).next() else { return Ok(None) };
+            let mut out = String::new();
+            col.ord_to_str(ord, &mut out)?;
+            Ok(Some(out))
+        };
+        Ok(TraceRef {
+            trace_id,
+            root_span_id: text(&self.root_span_id)?.unwrap_or_default(),
+            started_at,
+            ended_at: self.ended_at.first(doc),
+            name: text(&self.name)?,
+            user_id: text(&self.user)?,
+            session_id: text(&self.session)?,
+            span_count: self.span_count.first(doc).unwrap_or(0),
+            error_count: self.error_count.first(doc).unwrap_or(0),
+            input_tokens: self.input_tokens.first(doc).unwrap_or(0),
+            output_tokens: self.output_tokens.first(doc).unwrap_or(0),
+            cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
+        })
+    }
+}
+
+type Hit = (i64, String, DocAddress);
+
+impl Store {
+    /// Runs a query. `parallel`: spread the segments over the search threads. Worth it for queries that visit many
+    /// documents, and only when there are many segments: handing work to threads costs more than a small query.
+    fn run<C: Collector>(&self, s: &Searcher, q: &dyn Query, c: &C, parallel: bool) -> Result<C::Fruit> {
+        if parallel && s.segment_readers().len() >= 8 {
+            Ok(s.search_with_executor(q, c, &self.executor, EnableScoring::disabled_from_searcher(s))?)
+        } else {
+            Ok(s.search(q, c)?)
+        }
+    }
+
+    /// Top `limit` docs by (time, id asc). Returns (time, id, address).
+    fn top_by_time(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<Vec<Hit>> {
+        let limit = limit.min(s.num_docs() as usize);
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let c = TopByTime { time_field, id_field, newest: sort == Sort::Newest, limit };
+        c.finish(s, self.run(s, q, &c, true)?)
+    }
+
+    /// Count of all matches and the top `limit`, in one pass over the matches.
+    fn count_and_top(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<(u64, Vec<Hit>)> {
+        let limit = limit.min(s.num_docs() as usize);
+        if limit == 0 {
+            return Ok((self.run(s, q, &Count, true)? as u64, vec![]));
+        }
+        let c = TopByTime { time_field, id_field, newest: sort == Sort::Newest, limit };
+        let (n, top) = self.run(s, q, &(Count, TopByTime { ..c }), true)?;
+        Ok((n as u64, c.finish(s, top)?))
+    }
+}
+
+/// The best `limit` documents by time, ties by id ascending.
+///
+/// Inside a segment, ids are compared by their ordinal in the id column (ordinals are in id order), so no id
+/// string is read while collecting. Strings are read at the end, only for the documents that are returned and
+/// for ties at the cut. Reading an id string costs a dictionary lookup; doing it per segment made a query cost
+/// 0.2 ms for every segment in the store.
+#[derive(Clone, Copy)]
+struct TopByTime {
+    time_field: &'static str,
+    id_field: &'static str,
+    newest: bool,
+    limit: usize,
+}
+
+/// (rank key, !id ordinal, doc): bigger is better. The rank key is the time, or !time for oldest-first.
+type Cand = (i64, u64, DocAddress);
+
+struct TopByTimeSeg {
+    seg: SegmentOrdinal,
+    time: Column<i64>,
+    ids: Column<u64>,
+    newest: bool,
+    limit: usize,
+    heap: BinaryHeap<Reverse<(i64, u64, DocId)>>,
+}
+
+impl Collector for TopByTime {
+    type Fruit = Vec<Cand>;
+    type Child = TopByTimeSeg;
+    fn for_segment(&self, seg_ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<TopByTimeSeg> {
+        let ff = seg.fast_fields();
+        let ids = ff.str(self.id_field)?.unwrap_or_else(|| panic!("{} has no fast column", self.id_field)).ords().clone();
+        Ok(TopByTimeSeg { seg: seg_ord, time: ff.i64(self.time_field)?, ids, newest: self.newest, limit: self.limit, heap: BinaryHeap::new() })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Vec<Cand>>) -> tantivy::Result<Vec<Cand>> {
+        Ok(fruits.into_iter().flatten().collect())
+    }
+}
+
+impl SegmentCollector for TopByTimeSeg {
+    type Fruit = Vec<Cand>;
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        let t = self.time.first(doc).unwrap_or(0);
+        let key = (if self.newest { t } else { !t }, !self.ids.first(doc).unwrap_or(0), doc);
+        if self.heap.len() < self.limit {
+            self.heap.push(Reverse(key));
+        } else if key > self.heap.peek().unwrap().0 {
+            self.heap.pop();
+            self.heap.push(Reverse(key));
+        }
+    }
+    fn harvest(self) -> Vec<Cand> {
+        self.heap.into_iter().map(|Reverse((k, o, doc))| (k, o, DocAddress::new(self.seg, doc))).collect()
+    }
+}
+
+impl TopByTime {
+    /// Candidates of all segments -> the final hits, in order.
+    fn finish(&self, s: &Searcher, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
+        // Everything strictly better than the time at the cut is in. Ties at the cut are decided by id.
+        cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        if cands.len() > self.limit {
+            let cut = cands[self.limit - 1].0;
+            cands.retain(|c| c.0 >= cut);
+        }
+        let mut cols: HashMap<SegmentOrdinal, StrColumn> = HashMap::new();
+        let mut hits = cands
+            .into_iter()
+            .map(|(k, inv_ord, addr)| {
+                let col = match cols.entry(addr.segment_ord) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(
+                        s.segment_reader(addr.segment_ord).fast_fields().str(self.id_field)?.expect("id column was open while collecting"),
+                    ),
+                };
+                let mut id = String::new();
+                col.ord_to_str(!inv_ord, &mut id)?;
+                Ok((if self.newest { k } else { !k }, id, addr))
+            })
+            .collect::<Result<Vec<Hit>>>()?;
+        let newest = self.newest;
+        hits.sort_unstable_by(|a, b| (if newest { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) }).then_with(|| a.1.cmp(&b.1)));
+        hits.truncate(self.limit);
+        Ok(hits)
+    }
+}
+
+/// First value of a string column for one doc.
+fn str_at(s: &Searcher, a: DocAddress, field: &str) -> Result<Option<String>> {
+    let Some(col) = s.segment_reader(a.segment_ord).fast_fields().str(field)? else { return Ok(None) };
+    let Some(ord) = col.term_ords(a.doc_id).next() else { return Ok(None) };
+    let mut out = String::new();
+    col.ord_to_str(ord, &mut out)?;
+    Ok(Some(out))
+}
+
+/// Distinct values of a string column over all matching docs (the cross-span "join" of find_traces).
+struct DistinctStr(&'static str);
+struct DistinctStrSeg(StrColumn, Vec<u64>);
+
+impl Collector for DistinctStr {
+    type Fruit = HashSet<String>;
+    type Child = DistinctStrSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<DistinctStrSeg> {
+        let col = seg.fast_fields().str(self.0)?.unwrap_or_else(|| panic!("{} has no fast column", self.0));
+        Ok(DistinctStrSeg(col, Vec::new()))
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Vec<String>>) -> tantivy::Result<HashSet<String>> {
+        Ok(fruits.into_iter().flatten().collect())
+    }
+}
+
+impl SegmentCollector for DistinctStrSeg {
+    type Fruit = Vec<String>;
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        self.1.extend(self.0.term_ords(doc));
+    }
+    fn harvest(mut self) -> Vec<String> {
+        // Ordinals are per segment: turn them into strings before segments are merged.
+        self.1.sort_unstable();
+        self.1.dedup();
+        ords_to_strings(&self.0, &self.1)
+    }
+}
+
+fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
+    let mut out = Vec::with_capacity(sorted_ords.len());
+    let found = col
+        .dictionary()
+        .sorted_ords_to_term_cb(sorted_ords, |b| out.push(String::from_utf8_lossy(b).into_owned()))
+        .expect("read term dictionary");
+    assert!(found, "term ordinal missing from its own dictionary");
+    out
+}
+
+/// Count + exact u64 sums per group.
+struct GroupSum {
+    group_by: GroupBy,
+    metrics: Vec<Metric>,
+}
+
+enum SegKey {
+    All,
+    Str(StrColumn),
+    Time(Column<i64>, i64),
+}
+
+struct GroupSumSeg {
+    key: SegKey,
+    cols: Vec<Column<u64>>,
+    // key -> (count, sums). None = the doc has no value. Str: term ordinal. Time: bucket index as u64 bits.
+    acc: HashMap<Option<u64>, (u64, Vec<u128>)>,
+}
+
+type Groups = HashMap<GroupKey, (u64, Vec<u128>)>;
+
+impl Collector for GroupSum {
+    type Fruit = Groups;
+    type Child = GroupSumSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<GroupSumSeg> {
+        let ff = seg.fast_fields();
+        let key = match self.group_by {
+            GroupBy::All => SegKey::All,
+            GroupBy::Field(sf) => SegKey::Str(ff.str(sf.name())?.unwrap_or_else(|| panic!("{} has no fast column", sf.name()))),
+            GroupBy::Time { bucket_ms } => SegKey::Time(ff.i64(f::STARTED_AT)?, bucket_ms),
+        };
+        let cols = self.metrics.iter().map(|m| ff.u64(m.name())).collect::<tantivy::Result<Vec<_>>>()?;
+        Ok(GroupSumSeg { key, cols, acc: HashMap::new() })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Groups>) -> tantivy::Result<Groups> {
+        let mut out = Groups::new();
+        for fr in fruits {
+            for (k, (n, sums)) in fr {
+                let e = out.entry(k).or_insert_with(|| (0, vec![0; sums.len()]));
+                e.0 += n;
+                e.1.iter_mut().zip(sums).for_each(|(a, b)| *a += b);
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl SegmentCollector for GroupSumSeg {
+    type Fruit = Groups;
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        let k = match &self.key {
+            SegKey::All => Some(0),
+            SegKey::Str(c) => c.term_ords(doc).next(),
+            SegKey::Time(c, b) => c.first(doc).map(|t| t.div_euclid(*b) as u64), // bucket index, as bits
+        };
+        let n = self.cols.len();
+        let e = self.acc.entry(k).or_insert_with(|| (0, vec![0; n]));
+        e.0 += 1;
+        for (sum, col) in e.1.iter_mut().zip(&self.cols) {
+            *sum += col.first(doc).unwrap_or(0) as u128;
+        }
+    }
+    fn harvest(self) -> Groups {
+        let mut out = Groups::with_capacity(self.acc.len());
+        match &self.key {
+            SegKey::All => out.extend(self.acc.into_iter().map(|(_, v)| (GroupKey::All, v))),
+            SegKey::Time(_, b) => out.extend(self.acc.into_iter().map(|(k, v)| {
+                // bucket start = index * width; in i128 because it can be below i64::MIN. Clamp: the first bucket.
+                let start = |k: u64| (k as i64 as i128 * *b as i128).max(i64::MIN as i128) as i64;
+                (k.map_or(GroupKey::Missing, |k| GroupKey::Time(start(k))), v)
+            })),
+            SegKey::Str(col) => {
+                let mut acc = self.acc;
+                if let Some(v) = acc.remove(&None) {
+                    out.insert(GroupKey::Missing, v);
+                }
+                let mut acc: Vec<(u64, (u64, Vec<u128>))> = acc.into_iter().map(|(k, v)| (k.unwrap(), v)).collect();
+                acc.sort_unstable_by_key(|(k, _)| *k);
+                let ords: Vec<u64> = acc.iter().map(|(k, _)| *k).collect();
+                let names = ords_to_strings(col, &ords);
+                out.extend(names.into_iter().zip(acc).map(|(name, (_, v))| (GroupKey::Str(name), v)));
+            }
+        }
+        out
+    }
+}

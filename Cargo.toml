@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "bench/magpie", "bench/scale", "stress"]
+# The old one-off harnesses keep their own lock files and pinned versions.
+exclude = ["bench/tantivy", "bench/tantivy-deep"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+tantivy = { version = "=0.27.0", features = ["zstd-compression"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] } # exact f64 round trip: the write log stores numbers as JSON
+
+[profile.release]
+debug = false

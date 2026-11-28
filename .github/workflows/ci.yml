@@ -1,0 +1,17 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cargo test --release -p magpie-core
+      # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build.
+      - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
