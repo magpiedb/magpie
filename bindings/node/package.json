@@ -1,0 +1,22 @@
+{
+  "name": "@magpie/node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Node.js package of magpie-core: an embedded trace store for AI agents.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "binding.js", "*.node"],
+  "napi": {
+    "binaryName": "magpie",
+    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+  },
+  "engines": { "node": ">= 18" },
+  "scripts": {
+    "build": "napi build --platform --release --js binding.js --dts binding.d.ts",
+    "build:debug": "napi build --platform --js binding.js --dts binding.d.ts",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1"
+  }
+}

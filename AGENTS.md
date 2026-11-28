@@ -41,10 +41,12 @@ Mistakes already made here (do not repeat):
 
 ```
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
+bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
 bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
+bench/node/run.mjs  the 8 queries through @magpie/node (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
@@ -65,6 +67,8 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 #   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 node bench/report.mjs > results/TABLES.md
+(cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
+node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
 ```
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong.

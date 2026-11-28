@@ -1,0 +1,23 @@
+[package]
+name = "magpie-node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Node.js binding of magpie-core (napi-rs)."
+
+[lib]
+crate-type = ["cdylib"]
+# Tested from JavaScript (npm test): a test binary would need the Node symbols.
+test = false
+doctest = false
+
+[dependencies]
+magpie-core = { path = "../../crates/core" }
+napi = { version = "3.16", default-features = false, features = ["napi4", "tokio_rt"] }
+napi-derive = "3.7"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[build-dependencies]
+napi-build = "2.7"
