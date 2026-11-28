@@ -1,43 +1,74 @@
 # Magpie
 
-A store for AI-agent traces. It runs inside your app like SQLite, or as one small server. Full-text search over prompts, whole-trace queries and sums in one engine, with data files that can live on object storage.
+A trace store for AI agents. One engine does three jobs:
 
-**State: M1 and M1.5 done (trace-native core on one disk, FINDINGS F15 and F16). Scale test: 98 GB and 100 million spans on one laptop, every answer checked. Next: M2 (write log).** This repo holds the measurements and the plan.
+1. **Find text** in prompts and replies, in milliseconds, at any data size.
+2. **Query whole traces**: "runs where a tool failed AND model X answered in a different step".
+3. **Add up numbers**: tokens and cost per model, user or day.
 
-- [PRODUCT.md](PRODUCT.md): the product plan. Who uses it, its parts, repos, milestones, open decisions. Start here.
-- [FINDINGS.md](FINDINGS.md): what we measured, on 15 engines and 2 data sizes, with the limits of each result.
-- [PLAN.md](PLAN.md): what we build on those findings, in what order, and what we do not build.
-- [bench/SPEC.md](bench/SPEC.md): the benchmark contract. 8 queries, each checked against a known correct answer.
-- [results/](results/): raw result files. [results/TABLES.md](results/TABLES.md) is the summary.
+It runs inside your app like SQLite. Its data is a folder of files that never change after they are written.
 
-## Build and test the core
+> **Status: in development. Not released.** The Rust core works and is measured. There is no package to install yet, no server, and no S3 storage. See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
-```sh
-cargo test --release -p magpie-core     # unit, model (204 random cases) and smoke tests
-bench/magpie/run.sh small zstd          # the 8 checks through magpie-core
-cargo run --release -p magpie-stress -- crash   # also: concurrent, updates, bigspan, soak, ingest-max
-bench/magpie/run.sh small zstd live     # live traffic: every span written twice, late scores
-cargo run --release -p magpie-scale -- run --spans 3925153 --span-bytes 25000   # 98 GB, needs 175 GB free (bench/scale/README.md)
+## Why
+
+Agent traces are big text (prompts of 1 KB to several MB) in a tree of steps. The tools people use today are good at one or two of the three jobs. We measured 15 of them on the same data with checked answers: [docs/FINDINGS.md](docs/FINDINGS.md).
+
+## Numbers so far
+
+One laptop (Apple M5, 10 cores, 24 GB). Synthetic text. Every answer checked against a known count. Details and limits: FINDINGS F16.
+
+| | 3.9 million spans of 25 KB (98 GB) | 100 million spans of 1 KB (93 GB) |
+|---|---|---|
+| Load | 590 s, 158 MB/s | 974 s, 102,650 spans/s |
+| Count spans with a phrase | 0.11 ms | 0.43 ms |
+| Fetch one trace | 0.02 ms | 0.04 ms |
+| Newest 50 traces of a user | 0.95 ms | 1.6 ms |
+| Cross-span query, newest 50 | 1.1 ms | 3.0 ms |
+
+Known weak spots are listed in the same section. They are not hidden: sums over millions of spans, and "traces that contain a word".
+
+## Use (Rust, from this repo)
+
+```rust
+use magpie_core::{Filter, Options, Span, Store, Text, TraceQuery};
+
+let store = Store::open("traces", Options::default())?;
+
+let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
+span.input = "look up the refund policy".into();
+store.upsert(vec![span])?;          // write again when the span ends: it replaces this version
+store.commit()?;                     // or wait: the store commits on a timer
+
+let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
+let failed = store.find_traces(&TraceQuery {
+    any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
+    limit: 50,
+    ..Default::default()
+})?;
+# Ok::<(), magpie_core::Error>(())
 ```
 
-On a Mac whose default SDK is newer than its linker, set `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`.
+## Repo
 
-## Run the benchmark
+| path | what |
+|---|---|
+| `crates/core/` | the engine |
+| `bench/` | the benchmark: 8 queries with known answers, one harness per engine, and the scale test |
+| `stress/` | crash, concurrency, update and long-run tests |
+| `results/` | raw result files; [results/TABLES.md](results/TABLES.md) is the summary |
+| `docs/` | [PRODUCT.md](docs/PRODUCT.md) plan and status · [PLAN.md](docs/PLAN.md) engine decisions · [FINDINGS.md](docs/FINDINGS.md) every measurement |
+| `AGENTS.md` | rules for contributors and AI agents |
 
-Needs Node 24, pnpm, Rust, Docker.
+## Build and test
+
+Needs Rust (stable) and Node 24. The other-engine harnesses also need pnpm and Docker.
 
 ```sh
-pnpm install
-node bench/gen.mjs small      # 1.1 GB
-node bench/gen.mjs heavy      # 4.8 GB
-bench/run-all.sh small        # DuckDB, Tantivy, Quickwit, ClickHouse, one at a time
-bench/run-round2.sh           # SQLite, LanceDB, Postgres
-bench/run-round3.sh           # ParadeDB, GreptimeDB, Elasticsearch, Doris, OpenObserve
-node bench/report.mjs
+cargo test --release -p magpie-core      # unit, smoke and model tests
+node bench/gen.mjs dev                   # make the small test data (3 MB)
+bench/magpie/run.sh dev zstd             # the 8 checked queries through the engine
+bench/magpie/run.sh dev zstd live        # same, written like live agents write: every span twice, late scores
 ```
 
-Design tests on Tantivy: `bench/tantivy-deep/run.sh <fresh|io|io-sstable|groupby|bigspan> <small|heavy>`.
-
-The Mastra baseline needs a built checkout of the mastra repo: `MASTRA_REPO=/path/to/mastra bench/mastra-duckdb/run.sh small`.
-
-Do not run two timed runs at the same time. Our first numbers were wrong by 2x to 5x because of that.
+Bigger runs (`small` 1.1 GB, `heavy` 4.8 GB, the scale test, the other engines) are described in [bench/SPEC.md](bench/SPEC.md) and [bench/scale/README.md](bench/scale/README.md). Do not run two timed runs at the same time: the numbers will be wrong.

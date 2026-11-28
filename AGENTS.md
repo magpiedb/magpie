@@ -1,0 +1,90 @@
+# AGENTS.md
+
+Rules and verified facts for any AI agent (or person) that works in this repo. Read it before you change anything. Keep it short and true: when you learn something that would have saved you time or a mistake, add it here in the same change.
+
+## What this is
+
+Magpie is a trace store for AI agents: full-text search over prompts, whole-trace queries, and sums, in one engine. Rust core on Tantivy. It is a product in progress, not a scratch repo.
+
+- Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
+- Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
+- Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
+
+## Rule 1: no claim without proof
+
+This repo exists to show numbers to other people. A wrong number is worse than no number.
+
+- A number goes into a doc only with its source: a file in `results/`, a test, or a command a reader can run.
+- A time counts only if the answer was checked as correct. A wrong answer is a FAIL, not a time.
+- If you did not measure it, write "not measured" or "OPEN". Do not estimate and present it as a result.
+- Before you state a fact about the code or the repo, look: read the file, run the command. Do not answer from memory of an earlier state. Files change between sessions.
+- State limits next to results: one machine, synthetic text, what was not tested.
+- Numbers from other vendors are reference points with a link, never "we beat X" unless we ran X ourselves on the same data.
+
+Mistakes already made here (do not repeat):
+- A commit message said "10 engines" when 8 were tested. Count from `results/`, not from memory.
+- Three engines returned saved answers on repeat runs (result caches on by default), which looked 20x faster than real. Turn result caches off and say so.
+- A doc line said a scale run was "not re-queried after the fixes" when it had been. Check the order of events in the logs before you write about them.
+- A test script reused an old container with less memory than the script said.
+- `for a in "x y"; do cmd $a; done` in zsh passes ONE argument. Use `${=a}` or an array.
+- `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
+
+## Rule 2: timed runs need a quiet machine
+
+- Run timed benchmarks one at a time, with nothing else running: no builds, no tests, no other agents.
+- On macOS every commit and every `Durability::Disk` write does a full disk flush (`F_FULLFSYNC`). It slows every other writer on the machine. A test suite that runs in parallel makes write numbers wrong by 4x or more.
+- Subagents may build and run small tests in parallel. They must not run timed benchmarks. The main session runs those after the agents finish.
+
+## Layout
+
+```
+crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
+bench/SPEC.md       the benchmark contract: 8 queries with known answers
+bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
+bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
+bench/scale/        scale test: data generated in process, answers checked
+bench/<engine>/     one harness per other engine (needs Docker for the servers)
+bench/report.mjs    results/*.json -> results/TABLES.md
+stress/             crash, concurrency, updates, big spans, soak
+results/            raw result files. Never edit by hand.
+docs/               PRODUCT.md, PLAN.md, FINDINGS.md
+```
+
+## Commands that work (checked 2026-11-28)
+
+```sh
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
+cargo test --release -p magpie-core                 # unit + smoke + model test (about 80 s)
+node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
+cargo run --release -p magpie-stress -- <crash|concurrent|updates|bigspan|soak|ingest-max|profile>
+cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
+node bench/report.mjs > results/TABLES.md
+```
+
+`bench/magpie/run.sh` exits with 1 when an answer is wrong.
+
+## Core facts that are easy to get wrong
+
+- One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
+- The index holds 3 kinds of documents (span, trace summary, score), told apart by `doc_type`. Only `doc_type` and `trace_id` are shared fields.
+- The writer keeps one summary per trace in the same commit as the spans. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" after every commit.
+- `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
+- Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
+- A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
+- Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
+
+## How to work
+
+1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
+2. Make the change. Add or extend a test that fails without it.
+3. Run `cargo test --release -p magpie-core` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).
+4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.
+5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
+6. Update the Linear ticket.
+
+## Keep the machine safe
+
+- Check free disk before a big run. The scale harness refuses to start without room and stops itself; keep those guards.
+- Delete test stores when done (`bench/*/index`, `bench/scale/work`, `stress/work`, `bench/*/.data`).
+- Docker Desktop holds about 8 GB of RAM. It is only needed for the other-engine harnesses. Quit it when not in use.

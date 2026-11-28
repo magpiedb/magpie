@@ -2,8 +2,8 @@
 
 This is the top document. It says what the product is, who uses it, what parts it has, and in what order we build them.
 
-- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F14). Every claim here points to it.
-- [PLAN.md](PLAN.md): the engine decisions (D1 to D12) and the stop conditions. This file uses them. It does not repeat them.
+- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F16). Every claim here points to it.
+- [PLAN.md](PLAN.md): the engine decisions (D1 to D14) and the stop conditions. This file uses them. It does not repeat them.
 
 Status: **2026-11-28. M1 and M1.5 are built and measured (FINDINGS F15, F16).** Section 12 lists the decisions that are still open.
 
