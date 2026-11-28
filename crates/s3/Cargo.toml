@@ -1,0 +1,15 @@
+[package]
+name = "magpie-s3"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Prototype: a Magpie store on S3 with a local disk cache. Measures cold open and cold query (docs/S3.md)."
+
+[dependencies]
+magpie-core = { path = "../core" }
+tantivy.workspace = true
+serde_json.workspace = true
+object_store = { version = "0.14", features = ["aws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "fs", "sync"] }
+futures = "0.3"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "bench/magpie", "bench/scale", "stress"]
+members = ["crates/core", "crates/s3", "bench/magpie", "bench/scale", "stress"]
 # The old one-off harnesses keep their own lock files and pinned versions.
 exclude = ["bench/tantivy", "bench/tantivy-deep"]
 

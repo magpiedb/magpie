@@ -40,6 +40,7 @@ Mistakes already made here (do not repeat):
 
 ```
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
+crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
@@ -63,6 +64,8 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 node bench/report.mjs > results/TABLES.md
 ```
+
+S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong.
 
