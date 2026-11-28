@@ -14,7 +14,8 @@ use tantivy::query::{
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{BitSet, DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term};
 
-use crate::span::{f, DOC_SCORE, DOC_TRACE};
+use crate::rollup::HOUR_MS;
+use crate::span::{f, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::trace::fact;
 use crate::{Error, Result, Score, Span, Store};
 
@@ -380,6 +381,10 @@ impl Store {
     }
 
     /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
+    ///
+    /// A filter on `kind`, `model` and time only, grouped by nothing, kind, model or whole hours, reads the saved
+    /// sums (rollup.rs): one row per hour, kind and model, and the spans only for the parts of the time range that
+    /// are not whole hours. Anything else visits every matching span.
     pub fn aggregate(&self, filter: &Filter, group_by: GroupBy, metrics: &[Metric]) -> Result<Vec<GroupRow>> {
         if let GroupBy::Time { bucket_ms } = group_by {
             if bucket_ms <= 0 {
@@ -387,8 +392,22 @@ impl Store {
             }
         }
         let s = self.searcher();
-        let mut rows: Vec<GroupRow> = self
-            .run(&s, &*self.build(filter)?, &GroupSum { group_by, metrics: metrics.to_vec() }, true)?
+        let sum = GroupSum { group_by, metrics: metrics.to_vec() };
+        let groups = match rollup_plan(filter, group_by) {
+            None => self.run(&s, &*self.build(filter)?, &sum, true)?,
+            Some(plan) => {
+                // Traces index first: it commits first, so it never holds less than the spans (store.rs).
+                let ts = self.tsearcher();
+                let rows = RollupSum { group_by, metrics: metrics.to_vec() };
+                let mut g = self.run(&ts, &*self.rollup_query(filter, plan.hours), &rows, true)?;
+                for (from, to) in plan.edges {
+                    let edge = Filter { from: Some(from), to: Some(to), ..filter.clone() };
+                    merge_groups(&mut g, self.run(&s, &*self.build(&edge)?, &sum, true)?);
+                }
+                g
+            }
+        };
+        let mut rows: Vec<GroupRow> = groups
             .into_iter()
             .map(|(key, (count, sums))| {
                 let sums = sums.into_iter().map(u64::try_from).collect::<Result<Vec<u64>, _>>().map_err(|_| {
@@ -446,7 +465,7 @@ impl Store {
             }
         }
         for (path, v) in &fl.attributes {
-            let mut t = Term::from_field_json_path(fs.attributes, path, false);
+            let mut t = Term::from_field_json_path(fs.attributes, path, true);
             match v {
                 serde_json::Value::String(x) => t.append_type_and_str(x),
                 serde_json::Value::Bool(x) => t.append_type_and_fast_value(*x),
@@ -483,6 +502,19 @@ impl Store {
         })
     }
 
+    /// The saved-sum rows of whole hours `[lo, hi)` that match the kind and model of `fl`.
+    fn rollup_query(&self, fl: &Filter, (lo, hi): (i64, i64)) -> Box<dyn Query> {
+        let fs = &self.fields;
+        let mut must: Vec<Box<dyn Query>> = vec![self.of_type(DOC_ROLLUP)];
+        must.extend(fl.kind.as_deref().map(|k| term(fs.kind, k)));
+        must.extend(fl.model.as_deref().map(|m| term(fs.model, m)));
+        must.push(Box::new(RangeQuery::new(
+            Bound::Included(Term::from_field_i64(fs.ru_hour, lo)),
+            Bound::Excluded(Term::from_field_i64(fs.ru_hour, hi)),
+        )));
+        Box::new(BooleanQuery::intersection(must))
+    }
+
     fn of_type(&self, doc_type: u64) -> Box<dyn Query> {
         Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
     }
@@ -514,6 +546,54 @@ fn time_range(field: Field, from: Option<i64>, to: Option<i64>) -> Option<Box<dy
         Some(v) => Bound::Excluded(Term::from_field_i64(field, v)),
     };
     Some(Box::new(RangeQuery::new(b(from, true), b(to, false))))
+}
+
+/// An aggregate that saved sums can answer: whole hours `[lo, hi)` (hour numbers) from the rows, and the rest of
+/// the time range (ms, at most two pieces shorter than an hour) from the spans.
+struct RollupPlan {
+    hours: (i64, i64),
+    edges: Vec<(i64, i64)>,
+}
+
+fn rollup_plan(fl: &Filter, g: GroupBy) -> Option<RollupPlan> {
+    let other = fl.text.is_some()
+        || fl.trace_id.is_some()
+        || fl.user_id.is_some()
+        || fl.session_id.is_some()
+        || fl.name.is_some()
+        || fl.service.is_some()
+        || fl.environment.is_some()
+        || fl.tag.is_some()
+        || fl.has_error.is_some()
+        || fl.root_only
+        || !fl.attributes.is_empty();
+    let grouping = match g {
+        GroupBy::All | GroupBy::Field(StrField::Kind) | GroupBy::Field(StrField::Model) => true,
+        GroupBy::Time { bucket_ms } => bucket_ms > 0 && bucket_ms % HOUR_MS == 0, // every hour inside one bucket
+        GroupBy::Field(_) => false,
+    };
+    if other || !grouping {
+        return None;
+    }
+    // In i128: the first and the last hour of the i64 range start outside it.
+    let h = HOUR_MS as i128;
+    let lo = fl.from.map_or(i64::MIN.div_euclid(HOUR_MS) as i128, |f| (f as i128 + h - 1).div_euclid(h));
+    let hi = fl.to.map_or(i64::MAX.div_euclid(HOUR_MS) as i128 + 1, |t| (t as i128).div_euclid(h));
+    if lo >= hi {
+        return None; // not one whole hour: the spans are few
+    }
+    let mut edges = Vec::new();
+    if let Some(f) = fl.from {
+        if (f as i128) < lo * h {
+            edges.push((f, i64::try_from(lo * h).ok()?));
+        }
+    }
+    if let Some(t) = fl.to {
+        if hi * h < t as i128 {
+            edges.push((i64::try_from(hi * h).ok()?, t));
+        }
+    }
+    Some(RollupPlan { hours: (lo as i64, hi as i64), edges })
 }
 
 /// How a span condition of a trace query is answered.
@@ -897,7 +977,67 @@ struct GroupSum {
 enum SegKey {
     All,
     Str(StrColumn),
+    /// The segment has no value for the grouped field.
+    Absent,
+    /// started_at (ms) and the bucket width.
     Time(Column<i64>, i64),
+    /// The hour number of a saved-sum row and the bucket width (a whole number of hours).
+    Hours(Column<i64>, i64),
+}
+
+impl SegKey {
+    fn open(ff: &tantivy::fastfield::FastFieldReaders, g: GroupBy, rows: bool) -> tantivy::Result<SegKey> {
+        Ok(match g {
+            GroupBy::All => SegKey::All,
+            GroupBy::Field(sf) => ff.str(sf.name())?.map_or(SegKey::Absent, SegKey::Str),
+            GroupBy::Time { bucket_ms } if rows => SegKey::Hours(ff.i64(f::RU_HOUR)?, bucket_ms),
+            GroupBy::Time { bucket_ms } => SegKey::Time(ff.i64(f::STARTED_AT)?, bucket_ms),
+        })
+    }
+
+    /// The group of a document: a term ordinal, a bucket index as bits, or None for "no value".
+    fn of(&self, doc: DocId) -> Option<u64> {
+        match self {
+            SegKey::All => Some(0),
+            SegKey::Str(c) => c.term_ords(doc).next(),
+            SegKey::Absent => None,
+            SegKey::Time(c, b) => c.first(doc).map(|t| t.div_euclid(*b) as u64),
+            SegKey::Hours(c, b) => c.first(doc).map(|h| (h as i128 * HOUR_MS as i128).div_euclid(*b as i128) as i64 as u64),
+        }
+    }
+
+    fn harvest(&self, acc: HashMap<Option<u64>, (u64, Vec<u128>)>) -> Groups {
+        let mut out = Groups::with_capacity(acc.len());
+        match self {
+            SegKey::All => out.extend(acc.into_iter().map(|(_, v)| (GroupKey::All, v))),
+            SegKey::Absent => out.extend(acc.into_iter().map(|(_, v)| (GroupKey::Missing, v))),
+            SegKey::Time(_, b) | SegKey::Hours(_, b) => out.extend(acc.into_iter().map(|(k, v)| {
+                // bucket start = index * width; in i128 because it can be below i64::MIN. Clamp: the first bucket.
+                let start = |k: u64| (k as i64 as i128 * *b as i128).max(i64::MIN as i128) as i64;
+                (k.map_or(GroupKey::Missing, |k| GroupKey::Time(start(k))), v)
+            })),
+            SegKey::Str(col) => {
+                let mut acc = acc;
+                if let Some(v) = acc.remove(&None) {
+                    out.insert(GroupKey::Missing, v);
+                }
+                let mut acc: Vec<(u64, (u64, Vec<u128>))> = acc.into_iter().map(|(k, v)| (k.unwrap(), v)).collect();
+                acc.sort_unstable_by_key(|(k, _)| *k);
+                let ords: Vec<u64> = acc.iter().map(|(k, _)| *k).collect();
+                let names = ords_to_strings(col, &ords);
+                out.extend(names.into_iter().zip(acc).map(|(name, (_, v))| (GroupKey::Str(name), v)));
+            }
+        }
+        out
+    }
+}
+
+fn merge_groups(out: &mut Groups, more: Groups) {
+    for (k, (n, sums)) in more {
+        let e = out.entry(k).or_insert_with(|| (0, vec![0; sums.len()]));
+        e.0 += n;
+        e.1.iter_mut().zip(sums).for_each(|(a, b)| *a += b);
+    }
 }
 
 struct GroupSumSeg {
@@ -914,11 +1054,7 @@ impl Collector for GroupSum {
     type Child = GroupSumSeg;
     fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<GroupSumSeg> {
         let ff = seg.fast_fields();
-        let key = match self.group_by {
-            GroupBy::All => SegKey::All,
-            GroupBy::Field(sf) => SegKey::Str(ff.str(sf.name())?.unwrap_or_else(|| panic!("{} has no fast column", sf.name()))),
-            GroupBy::Time { bucket_ms } => SegKey::Time(ff.i64(f::STARTED_AT)?, bucket_ms),
-        };
+        let key = SegKey::open(ff, self.group_by, false)?;
         let cols = self.metrics.iter().map(|m| ff.u64(m.name())).collect::<tantivy::Result<Vec<_>>>()?;
         Ok(GroupSumSeg { key, cols, acc: HashMap::new() })
     }
@@ -927,25 +1063,83 @@ impl Collector for GroupSum {
     }
     fn merge_fruits(&self, fruits: Vec<Groups>) -> tantivy::Result<Groups> {
         let mut out = Groups::new();
-        for fr in fruits {
-            for (k, (n, sums)) in fr {
-                let e = out.entry(k).or_insert_with(|| (0, vec![0; sums.len()]));
-                e.0 += n;
-                e.1.iter_mut().zip(sums).for_each(|(a, b)| *a += b);
-            }
-        }
+        fruits.into_iter().for_each(|fr| merge_groups(&mut out, fr));
         Ok(out)
+    }
+}
+
+/// Count and sums per group over saved-sum rows (rollup.rs): the same answer as `GroupSum` over their spans.
+struct RollupSum {
+    group_by: GroupBy,
+    metrics: Vec<Metric>,
+}
+
+struct RollupSumSeg {
+    key: SegKey,
+    count: Column<u64>,
+    /// (low, high) 64 bits of: input tokens, output tokens, cost, duration.
+    sums: Vec<(Column<u64>, Column<u64>)>,
+    metrics: Vec<Metric>,
+    acc: HashMap<Option<u64>, (u64, Vec<u128>)>,
+}
+
+impl Collector for RollupSum {
+    type Fruit = Groups;
+    type Child = RollupSumSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<RollupSumSeg> {
+        let ff = seg.fast_fields();
+        let pairs = [(f::RU_IN_LO, f::RU_IN_HI), (f::RU_OUT_LO, f::RU_OUT_HI), (f::RU_COST_LO, f::RU_COST_HI), (f::RU_DUR_LO, f::RU_DUR_HI)];
+        let sums = pairs.iter().map(|(lo, hi)| Ok((ff.u64(lo)?, ff.u64(hi)?))).collect::<tantivy::Result<_>>()?;
+        Ok(RollupSumSeg {
+            key: SegKey::open(ff, self.group_by, true)?,
+            count: ff.u64(f::RU_COUNT)?,
+            sums,
+            metrics: self.metrics.clone(),
+            acc: HashMap::new(),
+        })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<Groups>) -> tantivy::Result<Groups> {
+        let mut out = Groups::new();
+        fruits.into_iter().for_each(|fr| merge_groups(&mut out, fr));
+        Ok(out)
+    }
+}
+
+impl SegmentCollector for RollupSumSeg {
+    type Fruit = Groups;
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        let sum = |i: usize| -> u128 {
+            let (lo, hi) = &self.sums[i];
+            (hi.first(doc).unwrap_or(0) as u128) << 64 | lo.first(doc).unwrap_or(0) as u128
+        };
+        let vals: Vec<u128> = self
+            .metrics
+            .iter()
+            .map(|m| match m {
+                Metric::InputTokens => sum(0),
+                Metric::OutputTokens => sum(1),
+                Metric::TotalTokens => sum(0) + sum(1),
+                Metric::CostNanos => sum(2),
+                Metric::DurationMs => sum(3),
+            })
+            .collect();
+        let count = self.count.first(doc).unwrap_or(0);
+        let e = self.acc.entry(self.key.of(doc)).or_insert_with(|| (0, vec![0; vals.len()]));
+        e.0 += count;
+        e.1.iter_mut().zip(vals).for_each(|(a, b)| *a += b);
+    }
+    fn harvest(self) -> Groups {
+        self.key.harvest(self.acc)
     }
 }
 
 impl SegmentCollector for GroupSumSeg {
     type Fruit = Groups;
     fn collect(&mut self, doc: DocId, _: Relevance) {
-        let k = match &self.key {
-            SegKey::All => Some(0),
-            SegKey::Str(c) => c.term_ords(doc).next(),
-            SegKey::Time(c, b) => c.first(doc).map(|t| t.div_euclid(*b) as u64), // bucket index, as bits
-        };
+        let k = self.key.of(doc);
         let n = self.cols.len();
         let e = self.acc.entry(k).or_insert_with(|| (0, vec![0; n]));
         e.0 += 1;
@@ -954,26 +1148,6 @@ impl SegmentCollector for GroupSumSeg {
         }
     }
     fn harvest(self) -> Groups {
-        let mut out = Groups::with_capacity(self.acc.len());
-        match &self.key {
-            SegKey::All => out.extend(self.acc.into_iter().map(|(_, v)| (GroupKey::All, v))),
-            SegKey::Time(_, b) => out.extend(self.acc.into_iter().map(|(k, v)| {
-                // bucket start = index * width; in i128 because it can be below i64::MIN. Clamp: the first bucket.
-                let start = |k: u64| (k as i64 as i128 * *b as i128).max(i64::MIN as i128) as i64;
-                (k.map_or(GroupKey::Missing, |k| GroupKey::Time(start(k))), v)
-            })),
-            SegKey::Str(col) => {
-                let mut acc = self.acc;
-                if let Some(v) = acc.remove(&None) {
-                    out.insert(GroupKey::Missing, v);
-                }
-                let mut acc: Vec<(u64, (u64, Vec<u128>))> = acc.into_iter().map(|(k, v)| (k.unwrap(), v)).collect();
-                acc.sort_unstable_by_key(|(k, _)| *k);
-                let ords: Vec<u64> = acc.iter().map(|(k, _)| *k).collect();
-                let names = ords_to_strings(col, &ords);
-                out.extend(names.into_iter().zip(acc).map(|(name, (_, v))| (GroupKey::Str(name), v)));
-            }
-        }
-        out
+        self.key.harvest(self.acc)
     }
 }

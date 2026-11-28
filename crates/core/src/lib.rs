@@ -16,6 +16,7 @@
 //! ```
 
 mod query;
+mod rollup;
 mod score;
 mod span;
 mod store;

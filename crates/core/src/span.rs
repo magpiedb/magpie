@@ -131,7 +131,9 @@ impl Span {
         self.cost.map(|c| (c * 1e9).round() as u64)
     }
 
-    fn validate(&self) -> Result<()> {
+    /// The checks `write` makes on a span: ids and kind set, end not before start, sums that fit, a valid cost,
+    /// attributes an object, events an array. A batch with one bad span is refused whole; call this to find it first.
+    pub fn validate(&self) -> Result<()> {
         let bad = |m: &str| Err(Error::InvalidSpan(format!("{m} (trace {:?}, span {:?})", self.trace_id, self.span_id)));
         if self.trace_id.is_empty() || self.span_id.is_empty() || self.kind.is_empty() {
             return bad("trace_id, span_id and kind must not be empty");
@@ -177,8 +179,10 @@ fn json_to_owned(v: serde_json::Value) -> OwnedValue {
 pub(crate) const DOC_SPAN: u64 = 0;
 pub(crate) const DOC_TRACE: u64 = 1;
 pub(crate) const DOC_SCORE: u64 = 2;
-/// The commit record of the traces index: which traces its last commit touched (store.rs, crash between commits).
+/// The commit record of the traces index: what its last commit changed (store.rs, crash between the two commits).
 pub(crate) const DOC_COMMIT: u64 = 3;
+/// A row of saved sums (rollup.rs).
+pub(crate) const DOC_ROLLUP: u64 = 4;
 
 /// Field names. Kept in one place: queries, collectors and the schema must agree.
 pub(crate) mod f {
@@ -239,7 +243,19 @@ pub(crate) mod f {
     pub const SC_COMMENT: &str = "sc_comment";
     pub const SC_AT: &str = "sc_at";
     // commit record
-    pub const CM_TOUCHED: &str = "cm_touched";
+    pub const CM_UNDO: &str = "cm_undo";
+    // saved sums (rollup.rs); a row also has `kind` and `model`
+    pub const RU_KEY: &str = "ru_key";
+    pub const RU_HOUR: &str = "ru_hour";
+    pub const RU_COUNT: &str = "ru_count";
+    pub const RU_IN_LO: &str = "ru_in_lo";
+    pub const RU_IN_HI: &str = "ru_in_hi";
+    pub const RU_OUT_LO: &str = "ru_out_lo";
+    pub const RU_OUT_HI: &str = "ru_out_hi";
+    pub const RU_COST_LO: &str = "ru_cost_lo";
+    pub const RU_COST_HI: &str = "ru_cost_hi";
+    pub const RU_DUR_LO: &str = "ru_dur_lo";
+    pub const RU_DUR_HI: &str = "ru_dur_hi";
 }
 
 /// Resolved fields, so hot paths do not look names up.
@@ -297,7 +313,12 @@ pub(crate) struct Fields {
     pub sc_source: Field,
     pub sc_comment: Field,
     pub sc_at: Field,
-    pub cm_touched: Field,
+    pub cm_undo: Field,
+    pub ru_key: Field,
+    pub ru_hour: Field,
+    pub ru_count: Field,
+    /// (low, high) 64 bits of the sums of input tokens, output tokens, cost and duration.
+    pub ru_sums: [(Field, Field); 4],
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -343,7 +364,9 @@ pub(crate) fn schema() -> Schema {
     b.add_text_field(f::ERROR, text.clone());
     b.add_text_field(f::INPUT, text.clone());
     b.add_text_field(f::OUTPUT, text);
-    b.add_json_field(f::ATTRIBUTES, JsonObjectOptions::default().set_stored().set_indexing_options(raw));
+    // Dots in keys are path separators: OpenTelemetry's flat `{"gen_ai.request.model": ..}` and the nested
+    // `{"gen_ai": {"request": {"model": ..}}}` are both found with the path `gen_ai.request.model`.
+    b.add_json_field(f::ATTRIBUTES, JsonObjectOptions::default().set_stored().set_indexing_options(raw).set_expand_dots_enabled());
     b.add_text_field(f::EVENTS, stored.clone());
 
     b.add_text_field(f::TR_ID, term_only.clone());
@@ -361,7 +384,7 @@ pub(crate) fn schema() -> Schema {
     b.add_bool_field(f::TR_HAS_ERROR, INDEXED);
     b.add_text_field(f::TR_FACTS, term_only.clone());
 
-    b.add_text_field(f::SC_KEY, term_only);
+    b.add_text_field(f::SC_KEY, term_only.clone());
     b.add_text_field(f::SC_SPAN_ID, exact.clone());
     b.add_text_field(f::SC_NAME, exact.clone());
     b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
@@ -369,7 +392,12 @@ pub(crate) fn schema() -> Schema {
     b.add_text_field(f::SC_SOURCE, exact);
     b.add_text_field(f::SC_COMMENT, stored.clone());
     b.add_i64_field(f::SC_AT, FAST | STORED);
-    b.add_text_field(f::CM_TOUCHED, stored);
+    b.add_text_field(f::CM_UNDO, stored);
+    b.add_text_field(f::RU_KEY, term_only.clone());
+    b.add_i64_field(f::RU_HOUR, INDEXED | FAST);
+    for name in [f::RU_COUNT, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
+        b.add_u64_field(name, FAST);
+    }
     b.build()
 }
 
@@ -433,7 +461,16 @@ impl Fields {
             sc_source: g(f::SC_SOURCE)?,
             sc_comment: g(f::SC_COMMENT)?,
             sc_at: g(f::SC_AT)?,
-            cm_touched: g(f::CM_TOUCHED)?,
+            cm_undo: g(f::CM_UNDO)?,
+            ru_key: g(f::RU_KEY)?,
+            ru_hour: g(f::RU_HOUR)?,
+            ru_count: g(f::RU_COUNT)?,
+            ru_sums: [
+                (g(f::RU_IN_LO)?, g(f::RU_IN_HI)?),
+                (g(f::RU_OUT_LO)?, g(f::RU_OUT_HI)?),
+                (g(f::RU_COST_LO)?, g(f::RU_COST_HI)?),
+                (g(f::RU_DUR_LO)?, g(f::RU_DUR_HI)?),
+            ],
         })
     }
 

@@ -222,7 +222,13 @@ fn write_log_replays_once() -> Result<()> {
         for e in std::fs::read_dir(dir.join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
-                std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap()))?;
+                // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
+                match std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap())) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    r => {
+                        r?;
+                    }
+                }
             }
         }
     }
@@ -269,7 +275,13 @@ fn write_log_keeps_floats_exact() -> Result<()> {
         for e in std::fs::read_dir(dir.join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
-                std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap()))?;
+                // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
+                match std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap())) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    r => {
+                        r?;
+                    }
+                }
             }
         }
     }
@@ -350,8 +362,64 @@ fn crash_between_the_two_commits() -> Result<()> {
         assert_eq!(with("first")?, ["a"], "{durability}");
         assert_eq!(with("doomed")?.len(), usize::from(durability == "none"), "{durability}");
         assert_eq!(with("fresh")?.len(), usize::from(durability != "none"), "{durability}");
+        // Saved sums (no filter: whole hours, read from rows) must count the same spans as the store holds.
+        let rows = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Kind), &[Metric::TotalTokens])?;
+        assert_eq!(rows.iter().map(|r| r.count).sum::<u64>(), st.span_count(), "{durability}: {rows:?}");
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
+    Ok(())
+}
+
+/// Saved sums follow replaced and deleted spans, and agree with a scan of the spans.
+#[test]
+fn saved_sums_follow_updates() -> Result<()> {
+    let dir = dir("rollup");
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    const H: i64 = 3_600_000;
+    let gen = |t: &str, s: &str, at: i64, model: &str, tokens: u64| {
+        let mut x = span(t, s, None, "model_generation", at, "w");
+        x.model = Some(model.into());
+        x.input_tokens = tokens;
+        x.output_tokens = 1;
+        x.ended_at = Some(at + 10);
+        x
+    };
+    st.write(vec![gen("a", "1", 0, "m1", 5), gen("a", "2", H + 1, "m1", 7), gen("b", "1", 2 * H, "m2", 11)])?;
+    st.commit()?;
+    st.upsert(vec![gen("a", "2", H + 1, "m2", 100)])?; // same span, new model and tokens
+    st.commit()?;
+    st.delete_trace("b")?;
+    st.write(vec![gen("c", "1", 3 * H - 1, "m1", u64::MAX - 1)])?; // a huge sum stays exact
+    st.commit()?;
+    let ms = [Metric::InputTokens, Metric::TotalTokens, Metric::DurationMs];
+    let by_model = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &ms);
+    assert!(by_model.is_err(), "m1 input tokens do not fit in 64 bits: {by_model:?}");
+    let f = Filter { kind: Some("model_generation".into()), from: Some(-5), to: Some(3 * H - 1), ..Default::default() };
+    let rows = st.aggregate(&f, GroupBy::Time { bucket_ms: H }, &ms)?;
+    let got: Vec<(GroupKey, u64, Vec<u64>)> = rows.into_iter().map(|r| (r.key, r.count, r.sums)).collect();
+    assert_eq!(got, vec![(GroupKey::Time(0), 1, vec![5, 6, 10]), (GroupKey::Time(H), 1, vec![100, 101, 10])]);
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// JSON in prompts: words after `\n` are found. Flat OpenTelemetry keys with dots match a dotted path.
+#[test]
+fn json_text_and_dotted_attribute_keys() -> Result<()> {
+    let dir = dir("json");
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    let mut a = span("t", "a", None, "agent_run", 1, r#"[{"role":"user","content":"hi\nRefund policy please"}]"#);
+    a.attributes = Some(serde_json::json!({"gen_ai.request.model": "gpt-x", "user": {"plan": "pro"}}));
+    st.write(vec![a])?;
+    st.commit()?;
+    assert_eq!(st.count(&words("refund"))?, 1);
+    assert_eq!(st.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?, 1);
+    let attr = |k: &str, v: &str| Filter { attributes: vec![(k.into(), serde_json::json!(v))], ..Default::default() };
+    assert_eq!(st.count(&attr("gen_ai.request.model", "gpt-x"))?, 1);
+    assert_eq!(st.count(&attr("user.plan", "pro"))?, 1);
+    assert_eq!(st.count(&attr("gen_ai.request", "gpt-x"))?, 0);
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

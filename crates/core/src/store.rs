@@ -16,14 +16,15 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
-use tantivy::query::{BooleanQuery, Query, TermQuery};
+use tantivy::query::{BooleanQuery, Query, TermQuery, TermSetQuery};
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::merge_policy::LogMergePolicy;
 use tantivy::schema::Value;
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
-use crate::span::{schema, Fields, DOC_COMMIT, DOC_TRACE, SCHEMA_VERSION};
+use crate::rollup::{self, Delta, RowKey, Totals};
+use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
@@ -173,6 +174,23 @@ const TRACES_DIR: &str = "traces";
 /// Memory of the traces index writer. Summaries and scores are small documents.
 const TRACES_HEAP_BYTES: usize = 64 << 20;
 
+/// Saved-sum rows the writer remembers between commits.
+const ROW_CACHE: usize = 100_000;
+
+/// What a commit changed in the traces index that the spans cannot tell again. Kept in the commit record, so that
+/// `Writer::repair` can take the commit back after a crash between the two commits.
+#[derive(Serialize, Deserialize, Default)]
+struct Undo {
+    /// Traces whose summaries the commit rebuilt.
+    traces: Vec<String>,
+    /// Saved-sum rows it changed (`RowKey::term`).
+    rows: Vec<String>,
+    /// Keys of the scores it wrote.
+    score_keys: Vec<String>,
+    /// The scores it replaced or deleted, as they were before.
+    old_scores: Vec<Score>,
+}
+
 /// For tests only: abort the process between the two commits of a store commit.
 #[doc(hidden)]
 pub mod testing {
@@ -229,6 +247,12 @@ struct Writer {
     uncommitted_bytes: usize,
     /// The number the next new trace gets.
     next_num: u64,
+    /// Saved-sum rows of recent commits, as the last commit holds them.
+    rows: HashMap<RowKey, Totals>,
+    /// Rows computed again from the spans by `repair`, to write at the next commit.
+    repaired_rows: HashMap<RowKey, Totals>,
+    /// Keys of the scores written since the last commit.
+    score_keys: Vec<String>,
     opts: Options,
 }
 
@@ -322,6 +346,7 @@ impl Writer {
             }
             Prepared::Scores(docs) => {
                 for (key, doc) in docs {
+                    self.score_keys.push(key.value().as_str().unwrap_or_default().to_string());
                     self.traces.delete_term(key);
                     self.traces.add_document(doc)?;
                 }
@@ -336,72 +361,118 @@ impl Writer {
         Ok(())
     }
 
-    /// The last commit stopped between its two commits: the traces index has it, the span index does not. Mark
-    /// the traces it touched for a rebuild from the spans, so the next commit puts their summaries back in line.
-    /// Returns true if there was something to repair.
-    fn repair(&mut self) -> Result<bool> {
+    /// The last commit stopped between its two commits: the traces index has it, the span index does not. Take it
+    /// back in the traces index with its commit record: the scores it wrote go, the scores it replaced or deleted
+    /// come back, and the summaries and saved sums it changed are computed again from the spans. Then commit the
+    /// traces index alone, so both indexes hold the same commit. The write log (if on) applies it again after.
+    fn repair(&mut self) -> Result<()> {
         let s = self.treader.searcher();
         let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT), IndexRecordOption::Basic);
-        let mut any = false;
         for addr in s.search(&q, &DocSetCollector)? {
             let doc: TantivyDocument = s.doc(addr)?;
-            for v in doc.get_all(self.fields.cm_touched) {
-                if let Some(id) = v.as_str() {
-                    self.pending.entry(id.to_string()).or_default().stale = true;
-                    any = true;
-                }
+            let Some(text) = doc.get_first(self.fields.cm_undo).and_then(|v| v.as_str()) else { continue };
+            let undo: Undo = serde_json::from_str(text).map_err(|e| refuse(format!("the last commit record cannot be read: {e}")))?;
+            for k in &undo.score_keys {
+                self.traces.delete_term(Term::from_field_text(self.fields.sc_key, k));
+            }
+            for sc in undo.old_scores {
+                self.traces.add_document(self.fields.score_to_doc(sc)?.1)?;
+            }
+            let spans = self.reader.searcher();
+            for r in &undo.rows {
+                let k = RowKey::parse(r).ok_or_else(|| refuse(format!("the last commit record names a bad row {r:?}")))?;
+                let t = rollup::from_spans(&spans, &self.fields, &k)?;
+                self.repaired_rows.insert(k, t);
+            }
+            for id in undo.traces {
+                self.pending.entry(id).or_default().stale = true;
             }
         }
-        self.dirty |= any;
-        Ok(any)
+        self.dirty = true;
+        self.commit_inner(true)?;
+        Ok(())
     }
 
     fn commit(&mut self) -> Result<u64> {
-        let res = self.commit_inner();
+        let res = self.commit_inner(false);
         if res.is_err() {
-            self.cache = FactCache::default(); // it may no longer match the index: read from the index again
+            // They may no longer match the index: read from the index again.
+            self.cache = FactCache::default();
+            self.rows.clear();
         }
         res
     }
 
-    fn commit_inner(&mut self) -> Result<u64> {
+    /// The scores as the last commit holds them, for these score keys and for every score of these traces.
+    fn scores_now(&self, keys: &[String], traces: &[&str]) -> Result<Vec<Score>> {
+        let fs = &self.fields;
+        let mut q: Vec<Box<dyn Query>> = Vec::new();
+        if !keys.is_empty() {
+            q.push(Box::new(TermSetQuery::new(keys.iter().map(|k| Term::from_field_text(fs.sc_key, k)))));
+        }
+        if !traces.is_empty() {
+            q.push(Box::new(BooleanQuery::intersection(vec![
+                Box::new(TermSetQuery::new(traces.iter().map(|t| Term::from_field_text(fs.trace_id, t)))) as Box<dyn Query>,
+                Box::new(TermQuery::new(Term::from_field_u64(fs.doc_type, DOC_SCORE), IndexRecordOption::Basic)),
+            ])));
+        }
+        if q.is_empty() {
+            return Ok(vec![]);
+        }
+        let s = self.treader.searcher();
+        s.search(&BooleanQuery::union(q), &DocSetCollector)?.into_iter().map(|a| Ok(fs.score_from_doc(&s.doc(a)?))).collect()
+    }
+
+    /// `traces_only`: commit the traces index alone (`repair`).
+    fn commit_inner(&mut self, traces_only: bool) -> Result<u64> {
         self.update_merge_policy();
         let touched: Vec<String> = self.pending.keys().cloned().collect();
         self.number(touched.iter().map(String::as_str))?; // traces marked by `repair` have no number yet
         // Rebuild the summary of every trace touched since the last commit: the spans in the index, minus the
-        // replaced ones, plus the new ones.
+        // replaced ones, plus the new ones. And move the saved sums by the same spans.
         let pending = std::mem::take(&mut self.pending);
+        let deleted: Vec<&str> = pending.iter().filter(|(_, p)| p.reset).map(|(id, _)| id.as_str()).collect();
         // Facts of the spans in the index come from the cache, or else from the index itself.
-        let mut ids: Vec<&str> = pending
-            .iter()
-            .filter(|(id, p)| !p.reset && !p.new && !self.cache.traces.contains_key(*id))
-            .map(|(id, _)| id.as_str())
-            .collect();
+        let mut ids: Vec<&str> =
+            pending.iter().filter(|(id, p)| !p.new && !self.cache.traces.contains_key(*id)).map(|(id, _)| id.as_str()).collect();
         ids.sort_unstable();
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
         let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
-        for (trace_id, p) in pending {
-            let cached = self.cache.take(&trace_id);
-            let old = if p.reset { vec![] } else { cached.or_else(|| stored.remove(&trace_id)).unwrap_or_default() };
+        let mut deltas: HashMap<RowKey, Delta> = HashMap::new();
+        for (trace_id, p) in &pending {
+            let committed = self.cache.take(trace_id).or_else(|| stored.remove(trace_id)).unwrap_or_default();
+            for x in committed.iter().filter(|x| p.reset || p.replaced.contains(&x.span_id)) {
+                deltas.entry(RowKey::of(x)).or_default().add(x, -1);
+            }
+            for x in &p.facts {
+                deltas.entry(RowKey::of(x)).or_default().add(x, 1);
+            }
+            let old = if p.reset { vec![] } else { committed };
             if !old.is_empty() || p.stale {
-                self.traces.delete_term(Term::from_field_text(self.fields.tr_id, &trace_id)); // the summary of the last commit
+                self.traces.delete_term(Term::from_field_text(self.fields.tr_id, trace_id)); // the summary of the last commit
             }
             let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !p.replaced.contains(&x.span_id)).collect();
-            all.extend(p.facts);
+            all.extend(p.facts.iter().cloned());
             if !all.is_empty() {
-                self.traces.add_document(trace_doc(&self.fields, &trace_id, p.num, &summarize(&all)))?;
-                now.push((trace_id, all, p.num));
+                self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &summarize(&all)))?;
+                now.push((trace_id.clone(), all, p.num));
             }
         }
+        let rows = self.write_rows(deltas)?;
         // The two indexes commit one after the other: traces first, then spans. A crash between them leaves the
-        // traces index one commit ahead. Its commit record names the traces that commit touched, so that `open`
-        // can rebuild them from the spans (`repair`). Then the write log (if on) applies the lost commit again.
+        // traces index one commit ahead. Its commit record says what that commit changed, so that `open` can take
+        // it back (`repair`).
+        let undo = if traces_only {
+            Undo::default() // after it, the traces index holds the same commit as the spans
+        } else {
+            let score_keys = std::mem::take(&mut self.score_keys);
+            let old_scores = self.scores_now(&score_keys, &deleted)?;
+            Undo { traces: touched, rows: rows.iter().map(|(k, _)| k.term()).collect(), score_keys, old_scores }
+        };
         self.traces.delete_term(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT));
         let mut record = TantivyDocument::default();
         record.add_u64(self.fields.doc_type, DOC_COMMIT);
-        for id in &touched {
-            record.add_text(self.fields.cm_touched, id);
-        }
+        record.add_text(self.fields.cm_undo, serde_json::to_string(&undo).map_err(std::io::Error::other)?);
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq }).unwrap();
@@ -411,10 +482,12 @@ impl Writer {
         if testing::ABORT_BETWEEN_COMMITS.load(std::sync::atomic::Ordering::Relaxed) {
             std::process::abort();
         }
-        let mut prepared = self.index.prepare_commit()?;
-        prepared.set_payload(&payload);
-        self.last_opstamp = prepared.commit()?;
-        self.reader.reload()?;
+        if !traces_only {
+            let mut prepared = self.index.prepare_commit()?;
+            prepared.set_payload(&payload);
+            self.last_opstamp = prepared.commit()?;
+            self.reader.reload()?;
+        }
         self.treader.reload()?;
         self.committed_seq = seq;
         self.dirty = false;
@@ -424,7 +497,47 @@ impl Writer {
             self.cache.put(trace_id, facts, num);
         }
         self.cache.shrink(self.opts.trace_cache_spans);
+        if self.rows.len() + rows.len() > ROW_CACHE {
+            self.rows.clear(); // ponytail: forget all; an LRU if lookups of saved rows show up in commit time
+        }
+        for (k, t) in rows {
+            match t.count {
+                0 => self.rows.remove(&k),
+                _ => self.rows.insert(k, t),
+            };
+        }
         Ok(self.last_opstamp)
+    }
+
+    /// Puts the changed saved-sum rows into the traces index. Returns the rows with their new values.
+    fn write_rows(&mut self, deltas: HashMap<RowKey, Delta>) -> Result<Vec<(RowKey, Totals)>> {
+        let mut keys: Vec<RowKey> = deltas.keys().chain(self.repaired_rows.keys()).cloned().collect();
+        keys.sort_unstable();
+        keys.dedup();
+        // Values in the last commit: from `repair`, the cache, or else the index.
+        let unknown: Vec<String> =
+            keys.iter().filter(|k| !self.repaired_rows.contains_key(*k) && !self.rows.contains_key(*k)).map(RowKey::term).collect();
+        let mut sorted: Vec<&str> = unknown.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
+        let found = if sorted.is_empty() { HashMap::new() } else { rollup::rows(&self.treader.searcher(), &self.fields, &sorted)? };
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys {
+            let term = k.term();
+            let (base, exists) = match (self.repaired_rows.remove(&k), self.rows.get(&k), found.get(&term)) {
+                (Some(t), _, _) => (t, true), // the row in the index may be anything: replace it
+                (None, Some(t), _) | (None, None, Some(t)) => (*t, true),
+                (None, None, None) => (Totals::default(), false),
+            };
+            let t = base.apply(&deltas.get(&k).copied().unwrap_or_default(), &k)?;
+            if exists {
+                self.traces.delete_term(Term::from_field_text(self.fields.ru_key, &term));
+            }
+            if t.count > 0 {
+                self.traces.add_document(rollup::row_doc(&self.fields, &k, &t))?;
+            }
+            out.push((k, t));
+        }
+        Ok(out)
     }
 
     /// The writer thread: applies writes in order, commits on the timer and on request.
@@ -664,13 +777,18 @@ impl Store {
                 dirty: false,
                 uncommitted_bytes: 0,
                 next_num: next_trace_num(&treader.searcher())?,
+                rows: HashMap::new(),
+                repaired_rows: HashMap::new(),
+                score_keys: Vec::new(),
                 opts: opts.clone(),
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the
             // format version goes on disk (new store), and what the log holds beyond the last commit is applied
             // again (after a crash).
-            let repaired = trace_seq > span_seq && w.repair()?;
+            if trace_seq > span_seq {
+                w.repair()?;
+            }
             let replayed = !replay.is_empty();
             for (seq, op) in replay {
                 let op = match op {
@@ -681,7 +799,7 @@ impl Store {
                 w.apply(op)?;
                 w.applied_seq = seq;
             }
-            if fresh || replayed || repaired {
+            if fresh || replayed {
                 w.commit()?;
             }
             let (tx, rx) = mpsc::channel();

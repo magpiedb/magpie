@@ -99,13 +99,16 @@ fn long_words() -> Vec<String> {
         format!("{}東{}", "a".repeat(255), "b".repeat(256)),
     ]
 }
-const SEPS: &[&str] = &[" ", "  ", ", ", ". ", "\n", "\t", "--", "/", "🙂", "_", "!?", "、", "。", "・"];
+// Also JSON escapes as written in JSON text (a backslash and a letter), and a written backslash.
+const SEPS: &[&str] = &[" ", "  ", ", ", ". ", "\n", "\t", "--", "/", "🙂", "_", "!?", "、", "。", "・", "\\n", "\\t", "\\\\", "\\u00e9", "\\b"];
 const PHRASE: &[&str] = &["refund", "policy", "denied"];
 const NEEDLE: &str = "zqxneedle";
-const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本", "$x", "a-b", "a/b", "UPPER", "🙂", "n"];
+// "user.plan" is a flat key with a dot: the path "user.plan" finds it, like {"user": {"plan": ..}}.
+const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本", "$x", "a-b", "a/b", "UPPER", "🙂", "n", "user.plan"];
 const SCORE_NAMES: &[&str] = &["helpful", "toxicity", "Helpful", "ü-score"];
 const SCORE_VALUES: &[f64] = &[0.0, 0.5, 1.0, -2.5, 0.25, 1e300, -1e-300, 3.0];
-const BASE_TIMES: &[i64] = &[-86_400_001, -1000, 0, 5, 999, 1_700_000_000_000];
+// On and near hour lines too: sums over whole hours read saved rows, the rest reads spans (rollup.rs).
+const BASE_TIMES: &[i64] = &[-86_400_001, -7_200_000, -1000, 0, 5, 999, 3_599_999, 3_600_000, 1_700_000_000_000];
 const EXTREME_TIMES: &[i64] = &[i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX];
 
 /// What the generator may produce.
@@ -129,24 +132,53 @@ fn lower(w: &str) -> String {
 
 /// (position, word). Dropped long words keep their position.
 fn tokens(text: &str) -> Vec<(usize, String)> {
-    let mut words: Vec<String> = Vec::new();
+    // (word, the word without its JSON escape letters if it follows an odd number of backslashes)
+    let mut words: Vec<(String, Option<String>)> = Vec::new();
     let mut cur = String::new();
+    let (mut slashes, mut escaped) = (0usize, false);
+    let strip = |w: &str| -> Option<String> {
+        let b = w.as_bytes();
+        let n = match b.first() {
+            Some(b'b' | b'f' | b'n' | b'r' | b't') => 1,
+            Some(b'u') if b.len() >= 5 && b[1..5].iter().all(u8::is_ascii_hexdigit) => 5,
+            _ => 0,
+        };
+        (n > 0 && n < b.len()).then(|| w[n..].to_string())
+    };
+    let mut done = |cur: &mut String, escaped: bool, words: &mut Vec<(String, Option<String>)>| {
+        if !cur.is_empty() {
+            let w = std::mem::take(cur);
+            let v = if escaped { strip(&w) } else { None };
+            words.push((w, v));
+        }
+    };
     for c in text.chars() {
         if c.is_alphanumeric() && !is_cjk(c) {
+            if cur.is_empty() {
+                escaped = slashes % 2 == 1;
+            }
+            slashes = 0;
             cur.push(c);
             continue;
         }
-        if !cur.is_empty() {
-            words.push(std::mem::take(&mut cur));
-        }
+        done(&mut cur, escaped, &mut words);
         if c.is_alphanumeric() {
-            words.push(c.to_string());
+            words.push((c.to_string(), None));
+            slashes = 0;
+        } else {
+            slashes = if c == '\\' { slashes + 1 } else { 0 };
         }
     }
-    if !cur.is_empty() {
-        words.push(cur);
+    done(&mut cur, escaped, &mut words);
+    let mut out = Vec::new();
+    for (p, (w, v)) in words.into_iter().enumerate() {
+        for x in std::iter::once(w).chain(v) {
+            if x.len() < 256 {
+                out.push((p, lower(&x)));
+            }
+        }
     }
-    words.into_iter().enumerate().filter(|(_, w)| w.len() < 256).map(|(p, w)| (p, lower(&w))).collect()
+    out
 }
 
 fn text_of(t: &Text) -> (&str, bool) {
@@ -198,10 +230,11 @@ fn same_leaf(have: &Value, want: &Value) -> bool {
 fn leaf_at(v: &Value, segs: &[&str], want: &Value) -> bool {
     match v {
         Value::Array(xs) => xs.iter().any(|x| leaf_at(x, segs, want)),
-        Value::Object(m) => match segs.split_first() {
-            Some((k, rest)) => m.get(*k).is_some_and(|x| leaf_at(x, rest, want)),
-            None => false,
-        },
+        // A key with dots is a path of its own: {"user.plan": x} is {"user": {"plan": x}}.
+        Value::Object(m) => m.iter().any(|(k, x)| {
+            let parts: Vec<&str> = k.split('.').collect();
+            segs.len() > parts.len() - 1 && segs[..parts.len()] == parts[..] && leaf_at(x, &segs[parts.len()..], want)
+        }),
         leaf => segs.is_empty() && same_leaf(leaf, want),
     }
 }
@@ -1038,7 +1071,7 @@ impl Gen {
                 _ => {
                     let g = match self.r.below(10) {
                         0 => GroupBy::All,
-                        1 => GroupBy::Time { bucket_ms: *self.r.pick(&[1, 7, 100, 1000, 86_400_000, 0, -5, i64::MAX]) },
+                        1 => GroupBy::Time { bucket_ms: *self.r.pick(&[1, 7, 100, 1000, 3_600_000, 7_200_000, 86_400_000, 0, -5, i64::MAX]) },
                         2 => GroupBy::Time { bucket_ms: *self.r.pick(&[3, 1000]) },
                         _ => GroupBy::Field(*self.r.pick(&[
                             StrField::TraceId,

@@ -6,6 +6,10 @@
 //!   query finds any exact run of characters.
 //! - Words up to 255 bytes are kept (default: 39). Hashes, ids and long identifiers stay searchable.
 //!   Longer runs (base64 blobs) are dropped, but they keep their position, so phrases around them still work.
+//! - Text that holds JSON has escapes like `\nRefund`: the `n` belongs to the escape, not to the word. A word
+//!   right after a backslash that starts an escape (`\b \f \n \r \t \uXXXX`) is indexed twice at the same
+//!   position: as written (`nrefund`) and without the escape (`refund`). Two backslashes are a written backslash,
+//!   not an escape.
 
 use std::str::CharIndices;
 
@@ -38,24 +42,48 @@ pub(crate) struct WordTokenStream<'a> {
     text: &'a str,
     chars: std::iter::Peekable<CharIndices<'a>>,
     token: &'a mut Token,
+    /// Backslashes right before the next character. Odd: the character is escaped.
+    slashes: usize,
+    /// The next token, at the same position: the last word without its escape letters.
+    variant: Option<(usize, usize)>,
+}
+
+/// How many bytes of a word that follows a backslash belong to a JSON escape: `n` in `\nRefund`, `u00e9` in
+/// `\u00e9t`. 0 if none, or if nothing would be left of the word.
+fn escape_len(word: &str) -> usize {
+    let b = word.as_bytes();
+    let n = match b.first() {
+        Some(b'b' | b'f' | b'n' | b'r' | b't') => 1,
+        Some(b'u') if b.len() >= 5 && b[1..5].iter().all(u8::is_ascii_hexdigit) => 5,
+        _ => 0,
+    };
+    if n < b.len() { n } else { 0 }
 }
 
 impl Tokenizer for WordTokenizer {
     type TokenStream<'a> = WordTokenStream<'a>;
     fn token_stream<'a>(&'a mut self, text: &'a str) -> WordTokenStream<'a> {
         self.token.reset();
-        WordTokenStream { text, chars: text.char_indices().peekable(), token: &mut self.token }
+        WordTokenStream { text, chars: text.char_indices().peekable(), token: &mut self.token, slashes: 0, variant: None }
     }
 }
 
 impl TokenStream for WordTokenStream<'_> {
     fn advance(&mut self) -> bool {
         self.token.text.clear();
+        if let Some((from, to)) = self.variant.take() {
+            // same position as the word before
+            (self.token.offset_from, self.token.offset_to) = (from, to);
+            self.token.text.push_str(&self.text[from..to]);
+            return true;
+        }
         self.token.position = self.token.position.wrapping_add(1);
         while let Some((from, c)) = self.chars.next() {
             if !c.is_alphanumeric() {
+                self.slashes = if c == '\\' { self.slashes + 1 } else { 0 };
                 continue;
             }
+            let escaped = std::mem::take(&mut self.slashes) % 2 == 1;
             let mut to = from + c.len_utf8();
             if !is_cjk(c) {
                 // extend over the following letters and digits, stop before a CJK character
@@ -70,6 +98,10 @@ impl TokenStream for WordTokenStream<'_> {
             self.token.offset_from = from;
             self.token.offset_to = to;
             self.token.text.push_str(&self.text[from..to]);
+            let skip = if escaped { escape_len(&self.text[from..to]) } else { 0 };
+            if skip > 0 {
+                self.variant = Some((from + skip, to));
+            }
             return true;
         }
         false
@@ -108,5 +140,15 @@ mod tests {
         // 255 bytes kept, 256 dropped, and the dropped word keeps its position
         assert_eq!(w(&"b".repeat(255)).len(), 1);
         assert_eq!(words(&format!("x {} y", "b".repeat(256))), [(0, "x".to_string()), (2, "y".to_string())]);
+    }
+
+    #[test]
+    fn json_escapes_before_a_word() {
+        let p = |v: &[(usize, &str)]| v.iter().map(|(i, w)| (*i, w.to_string())).collect::<Vec<_>>();
+        // `\nRefund` in JSON text: the word as written and without the escape, at one position
+        assert_eq!(words(r#"{"a":"x\nRefund policy"}"#), p(&[(0, "a"), (1, "x"), (2, "nrefund"), (2, "refund"), (3, "policy")]));
+        assert_eq!(words(r"\tab \u00e9t\u00e9"), p(&[(0, "tab"), (0, "ab"), (1, "u00e9t"), (1, "t"), (2, "u00e9")]));
+        // two backslashes are a written backslash: no escape; a lone escape letter stays
+        assert_eq!(words(r"C:\\new \n"), p(&[(0, "c"), (1, "new"), (2, "n")]));
     }
 }
