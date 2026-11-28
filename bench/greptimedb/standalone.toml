@@ -1,0 +1,5 @@
+# Only non-default setting. Default scan_memory_limit is 25% of the container (1 GiB of 4 GB):
+# every text query on heavy data (spans up to 256 KB) failed with "Exceeded memory limit".
+[[region_engine]]
+[region_engine.mito]
+scan_memory_limit = "75%"

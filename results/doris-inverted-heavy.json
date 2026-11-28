@@ -1,0 +1,125 @@
+{
+ "engine": "doris",
+ "variant": "inverted",
+ "profile": "heavy",
+ "version": "doris-4.1.5-release-917b20be838",
+ "settings": "Docker apache/doris:all-in-one-4.1.5 (all-in-one: 1 FE + 1 BE in one container), --memory 4g, FE_HEAP=1024m (1/4 of container) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), data bind-mounted from bench/doris/.data (Docker Desktop virtiofs). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). Inverted indexes: input and output with parser=english (lowercase, no stemming) and support_phrase=true; spanType, model, userId, error unparsed. Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output (a phrase across the input/output boundary would not match; the data has none). Load: Stream Load (format=json, read_json_by_line=true), ~32 MB chunks PUT (128 MB failed on heavy with MEM_LIMIT_EXCEEDED); a chunk that fails with MEM_LIMIT_EXCEEDED is retried after 5 s, up to 20 times (5 retries in this run, wait time is inside ingest_seconds) to the BE HTTP port directly, one label each; indexes are built at load. Ingest time includes a full compaction of every tablet (POST /api/compaction/run, wait until VersionCount <= 2). disk_bytes = du of the BE storage dir (FE metadata not counted). Session: enable_sql_cache=false (default true in 4.1 returns saved results for a repeated query; other engines have no result cache on). Kept on (defaults): page cache, inverted index searcher and query cache, condition cache (like the Elasticsearch filter cache). SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 684.6371951670001,
+ "ingest_spans_per_sec": 185,
+ "disk_bytes": 7439892480,
+ "raw_bytes": 4757883053,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 161.938,
+   "warm_ms": [
+    22.525,
+    20.305,
+    18.754,
+    17.309,
+    16.565,
+    18.52,
+    15.318
+   ],
+   "note": "count=39"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 31.908,
+   "warm_ms": [
+    15.151,
+    14.867,
+    12.265,
+    12.411,
+    13.162,
+    13.026,
+    13.174
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 22.703,
+   "warm_ms": [
+    14.284,
+    13.83,
+    12.16,
+    13.03,
+    12.938,
+    11.814,
+    10.023
+   ],
+   "note": "count=119"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 13.444,
+   "warm_ms": [
+    9.535,
+    8.359,
+    8.119,
+    6.504,
+    6.199,
+    6.748,
+    6.937
+   ],
+   "note": "payload_chars=9270352"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 16.82,
+   "warm_ms": [
+    9.541,
+    8.984,
+    8.626,
+    9.289,
+    7.982,
+    8.522,
+    8.094
+   ],
+   "note": "rows=21"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 39.83,
+   "warm_ms": [
+    12.684,
+    14.604,
+    11.55,
+    9.797,
+    10.87,
+    10.963,
+    9.799
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 127.212,
+   "warm_ms": [
+    60.362,
+    64.177,
+    57.063,
+    68.397,
+    55.694,
+    48.136,
+    56.385
+   ],
+   "note": "count=374"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 26.029,
+   "warm_ms": [
+    10.303,
+    10.473,
+    10.168,
+    11.453,
+    8.706,
+    9.47,
+    8.502
+   ],
+   "note": "count=160"
+  }
+ }
+}

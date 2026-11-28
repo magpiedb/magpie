@@ -1,0 +1,125 @@
+{
+ "engine": "openobserve",
+ "variant": "fts",
+ "profile": "small",
+ "version": "v1.2.0",
+ "settings": "Docker public.ecr.aws/zinclabs/openobserve:v1.2.0, --memory 4g, single node, local disk mode (no object storage), data bind-mounted from bench/openobserve/.data. Non-default env: ZO_INGEST_ALLOWED_UPTO=100000 and ZO_INGEST_ALLOWED_IN_FUTURE=100000 (hours; default accepts only the last 5 h / next 24 h, spans are Oct-Nov 2026); ZO_MAX_FILE_RETENTION_TIME=10 (s; default 600 keeps rows in WAL up to 10 min before parquet + index are written, 10 shortens the flush wait). ZO_RESULT_CACHE_ENABLED=false (no saved answers: every run is computed; other engines have no result cache on). Defaults kept: ZO_ENABLE_INVERTED_INDEX=true, ZO_PAYLOAD_LIMIT=200MB, inverted index token length 2..64. Stream \"spans\" (logs): full_text_search_keys=[input,output] (tantivy inverted index, .ttv files), index_fields=[traceid,userid,spantype,model,spanid]. _timestamp = startedAt*1000 (us); startedAt kept as a field. Field names are lowercased by the server; null fields (error, model, parentSpanId) are dropped, so error IS NOT NULL works. Ingest: POST /api/default/_json in ~8 MB batches, one writer; ingest_seconds ends when all rows are queryable, WAL is empty (parquet + .ttv written) and the file count was stable 30 s (that 30 s is subtracted). Files: 1375 parquet, 1375 .ttv index. disk_bytes = du of stream/ + wal/ + db/ (excludes 60 MB GeoIP db and result cache). Word = match_all('w') (FTS over input+output via inverted index); substring = whole word holds for this data because needles never sit inside another word. Phrase: no native phrase operator in match_all, so Q3 = match_all(phrase) AND (str_match(input, phrase) OR str_match(output, phrase)), exact substring; DECOY order does not match. Quirk: ORDER BY startedat is wrong unless startedat is also in the SELECT list (sorted by spanid instead), so Q2/Q5/Q7 select it too. Q7: SQL IN-subqueries on traceid. Queries via POST /api/default/_search with start_time/end_time covering all data; run after a container restart; cold_ms: OS file cache may be warm; OpenObserve result cache may serve repeat runs (warm).",
+ "ingest_seconds": 36.839702042,
+ "ingest_spans_per_sec": 21987,
+ "disk_bytes": 504635392,
+ "raw_bytes": 1132541551,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 390.694,
+   "warm_ms": [
+    60.464,
+    61.302,
+    79.638,
+    59.658,
+    58.671,
+    59.274,
+    59.99
+   ],
+   "note": "count=102"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 763.263,
+   "warm_ms": [
+    607.789,
+    619.006,
+    620.046,
+    617.395,
+    616.85,
+    614.249,
+    619.48
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 487.987,
+   "warm_ms": [
+    452.585,
+    454.149,
+    451.093,
+    455.229,
+    457.024,
+    459.023,
+    460.675
+   ],
+   "note": "count=381"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 271.612,
+   "warm_ms": [
+    270.066,
+    266.884,
+    264.949,
+    264.671,
+    264.828,
+    264.35,
+    264.635
+   ],
+   "note": "payload_chars=148949"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 423.392,
+   "warm_ms": [
+    406.34,
+    407.079,
+    406.255,
+    408.124,
+    408.909,
+    408.163,
+    406.116
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 326.674,
+   "warm_ms": [
+    147.811,
+    150.642,
+    165.279,
+    150.189,
+    150.517,
+    152.204,
+    150.832
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 3621.961,
+   "warm_ms": [
+    3427.144,
+    3417.089,
+    3409.998,
+    3422.505,
+    3439.687,
+    3414.882,
+    3414.322
+   ],
+   "note": "count=2515"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 649.264,
+   "warm_ms": [
+    487.87,
+    495.936,
+    505.142,
+    488.178,
+    489.173,
+    491.594,
+    489.626
+   ],
+   "note": "count=867"
+  }
+ }
+}

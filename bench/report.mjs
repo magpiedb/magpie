@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const dir = path.resolve(import.meta.dirname, '../results');
 const only = process.argv[2];
-const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('deep-')).map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('deep-') && !f.startsWith('stress-') && !f.startsWith('scale-')).map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
 const med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
 const fmt = n => (n >= 100 ? Math.round(n).toLocaleString('en-US') : n >= 10 ? n.toFixed(1) : n.toFixed(2));
 const QS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];

@@ -1,0 +1,125 @@
+{
+ "engine": "paradedb",
+ "variant": "bm25",
+ "profile": "heavy",
+ "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit + pg_search 0.27.1",
+ "settings": "Docker paradedb/paradedb:0.27.1-pg18 image (pg_search 0.27.1), --memory 4g, --shm-size 1g, data bind-mounted from bench/paradedb/.data (Docker Desktop virtiofs). Non-default: autovacuum_worker_slots=16, cron.database_name=postgres, DateStyle=ISO, MDY, default_text_search_config=pg_catalog.english, dynamic_shared_memory_type=posix, effective_cache_size=3GB, lc_messages=en_US.utf8, lc_monetary=en_US.utf8, lc_numeric=en_US.utf8, lc_time=en_US.utf8, listen_addresses=*, log_timezone=Etc/UTC, maintenance_work_mem=1GB, max_connections=100, max_parallel_maintenance_workers=5, max_parallel_workers=50, max_parallel_workers_per_gather=5, max_wal_size=8GB, max_worker_processes=58, min_wal_size=80MB, pg_stat_statements.track=top, shared_buffers=1GB, shared_preload_libraries=pg_search,pg_cron,pg_stat_statements, TimeZone=Etc/UTC, work_mem=64MB (same Postgres settings as bench/postgres: shared_buffers 1GB, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). Load: COPY FROM STDIN via pg-copy-streams, then the same B-trees as bench/postgres, then ONE bm25 index (spanId::pdb.literal, input, output, spanType::pdb.literal, startedAt; default tokenizer on input/output; key_field is a no-op in 0.27), VACUUM ANALYZE, CHECKPOINT. Word = input @@@ pdb.term(w) OR output @@@ pdb.term(w); phrase = pdb.phrase(ARRAY[words]) on input OR output. Q8 runs as a ParadeDB Aggregate Scan (count inside the index: word + spanType term + startedAt range). Q1/Q3 are plain count(*) over the bm25 scan. Q2 uses a columnar scan on the index then a Postgres sort (Top-K not used for the 2-column ORDER BY with the spanId tie-break). disk_bytes = pg_total_relation_size (table + TOAST + B-trees + bm25 index). Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 194.09233808300002,
+ "ingest_spans_per_sec": 652,
+ "disk_bytes": 4851032064,
+ "raw_bytes": 4757883053,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 15.909,
+   "warm_ms": [
+    0.889,
+    0.766,
+    0.75,
+    0.891,
+    0.79,
+    0.776,
+    0.723
+   ],
+   "note": "count=39"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 29.208,
+   "warm_ms": [
+    14.934,
+    13.607,
+    13.582,
+    13.433,
+    13.598,
+    13.494,
+    13.75
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 3.739,
+   "warm_ms": [
+    1.271,
+    1.181,
+    1.179,
+    1.306,
+    1.212,
+    1.166,
+    1.178
+   ],
+   "note": "count=119"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 2.075,
+   "warm_ms": [
+    1.024,
+    0.943,
+    0.926,
+    0.938,
+    0.968,
+    0.898,
+    0.825
+   ],
+   "note": "payload_chars=9270352"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 5.335,
+   "warm_ms": [
+    0.642,
+    0.613,
+    0.48,
+    0.521,
+    0.5,
+    0.426,
+    0.4
+   ],
+   "note": "rows=21"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 18.115,
+   "warm_ms": [
+    2.652,
+    2.196,
+    2.074,
+    2.095,
+    2.066,
+    2.051,
+    2.064
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 35.505,
+   "warm_ms": [
+    11.702,
+    11.313,
+    11.259,
+    11.059,
+    11.939,
+    11.398,
+    11.343
+   ],
+   "note": "count=374"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 5.173,
+   "warm_ms": [
+    1.166,
+    0.971,
+    0.977,
+    0.979,
+    0.963,
+    1.053,
+    0.925
+   ],
+   "note": "count=160"
+  }
+ }
+}

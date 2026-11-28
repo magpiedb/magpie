@@ -1,0 +1,125 @@
+{
+ "engine": "doris",
+ "variant": "inverted",
+ "profile": "dev",
+ "version": "doris-4.1.5-release-917b20be838",
+ "settings": "Docker apache/doris:all-in-one-4.1.5 (all-in-one: 1 FE + 1 BE in one container), --memory 4g, FE_HEAP=1024m (1/4 of container) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), data bind-mounted from bench/doris/.data (Docker Desktop virtiofs). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). Inverted indexes: input and output with parser=english (lowercase, no stemming) and support_phrase=true; spanType, model, userId, error unparsed. Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output (a phrase across the input/output boundary would not match; the data has none). Load: Stream Load (format=json, read_json_by_line=true), ~32 MB chunks PUT (128 MB failed on heavy with MEM_LIMIT_EXCEEDED); a chunk that fails with MEM_LIMIT_EXCEEDED is retried after 5 s, up to 20 times (0 retries in this run, wait time is inside ingest_seconds) to the BE HTTP port directly, one label each; indexes are built at load. Ingest time includes a full compaction of every tablet (POST /api/compaction/run, wait until VersionCount <= 2). disk_bytes = du of the BE storage dir (FE metadata not counted). Session: enable_sql_cache=false (default true in 4.1 returns saved results for a repeated query; other engines have no result cache on). Kept on (defaults): page cache, inverted index searcher and query cache, condition cache (like the Elasticsearch filter cache). SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 0.305847875,
+ "ingest_spans_per_sec": 4352,
+ "disk_bytes": 85487616,
+ "raw_bytes": 3147583,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 257.606,
+   "warm_ms": [
+    17.448,
+    16.559,
+    16.407,
+    16.662,
+    13.324,
+    11.826,
+    11.258
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 18.432,
+   "warm_ms": [
+    11.001,
+    9.119,
+    9.696,
+    9.898,
+    11.221,
+    9.115,
+    8.738
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 9.756,
+   "warm_ms": [
+    8.452,
+    8.584,
+    9.489,
+    9.789,
+    10.364,
+    10.928,
+    9.831
+   ],
+   "note": "count=29"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 6.151,
+   "warm_ms": [
+    5.054,
+    4.601,
+    4.527,
+    4.312,
+    5.133,
+    5.45,
+    5.266
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 8.674,
+   "warm_ms": [
+    6.982,
+    8.002,
+    7.344,
+    6.622,
+    6.917,
+    6.789,
+    6.825
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 24.834,
+   "warm_ms": [
+    10.393,
+    9.903,
+    10.012,
+    8.849,
+    8.277,
+    7.629,
+    7.81
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 72.247,
+   "warm_ms": [
+    32.47,
+    34.655,
+    28.929,
+    29.185,
+    26.93,
+    25.654,
+    26.43
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 10.504,
+   "warm_ms": [
+    8.851,
+    8.542,
+    7.326,
+    6.736,
+    6.931,
+    6.757,
+    7.499
+   ],
+   "note": "count=41"
+  }
+ }
+}

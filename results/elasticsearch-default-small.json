@@ -1,0 +1,125 @@
+{
+ "engine": "elasticsearch",
+ "variant": "default",
+ "profile": "small",
+ "version": "9.5.7",
+ "settings": "Docker docker.elastic.co/elasticsearch/elasticsearch:9.5.7, single node, --memory 4g, data bind-mounted from bench/elasticsearch/.data. Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = 2048m (half the container, rest for Lucene OS file cache); cluster.routing.allocation.disk.threshold_enabled=false (Docker disk may be near full watermarks, would block shard allocation). Index: 1 shard, 0 replicas (single node), refresh_interval=-1 during load then restored to 1s, request cache off (index.requests.cache.enable=false: no saved answers for size=0 counts and aggs, like the other engines), index sort startedAt desc (Q2/Q5/Q7 sort by startedAt desc: early termination on the sorted segment; costs some ingest time). Mapping dynamic:strict; ids/spanType/model/userId/name/error = keyword (error: exists query = IS NOT NULL), times/tokens = long, input/output = text (standard analyzer, default positions for phrases). _source stored (default): Q4 reads full input+output from it; doubles the text on disk but is the only way to return the text. Default codec (LZ4). Load: _bulk in ~16 MB requests, streamed, sequential, auto ids, then _refresh, _forcemerge max_num_segments=1, _flush; ingest_seconds includes all of that and index creation. disk_bytes = _stats primaries store size_in_bytes after merge (Lucene segments only, not translog). Q1/Q3/Q8 = _count; word = match on input OR output; phrase = match_phrase on input OR output. Q2/Q5 = _search sort startedAt desc + id asc, track_total_hits true. Q6 = terms agg on model + sum(inputTokens) + sum(outputTokens). Q7 = 2 steps: composite agg over traceId (pages of 10000) with filter sub-aggs + bucket_selector keeps traces with both span kinds (count is exact), then roots of those traces sorted newest first via terms query chunks (client merges). Q7 time includes both steps. Queries run after container restart (new server process); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 90.443408709,
+ "ingest_spans_per_sec": 8956,
+ "disk_bytes": 897168894,
+ "raw_bytes": 1132541551,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 65.052,
+   "warm_ms": [
+    5.037,
+    3.546,
+    6.469,
+    3.724,
+    3.043,
+    2.932,
+    2.785
+   ],
+   "note": "count=102"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 48.109,
+   "warm_ms": [
+    12.196,
+    7.274,
+    11.726,
+    7.745,
+    4.893,
+    4.728,
+    5.038
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 8.211,
+   "warm_ms": [
+    3.327,
+    2.857,
+    3.171,
+    2.303,
+    2.133,
+    2.128,
+    2.572
+   ],
+   "note": "count=381"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 2.877,
+   "warm_ms": [
+    2.107,
+    1.945,
+    1.954,
+    1.932,
+    1.865,
+    2.119,
+    1.603
+   ],
+   "note": "payload_chars=148949"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 16.178,
+   "warm_ms": [
+    3.577,
+    3.311,
+    3.488,
+    2.871,
+    2.761,
+    3.197,
+    3.054
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 40.109,
+   "warm_ms": [
+    8.097,
+    5.666,
+    6.472,
+    5.097,
+    4.914,
+    4.819,
+    4.582
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 219.324,
+   "warm_ms": [
+    91.254,
+    71.227,
+    70.92,
+    69.955,
+    66.83,
+    64.444,
+    69.638
+   ],
+   "note": "count=2515"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 2.421,
+   "warm_ms": [
+    2.074,
+    1.925,
+    1.782,
+    1.487,
+    1.505,
+    1.65,
+    1.984
+   ],
+   "note": "count=867"
+  }
+ }
+}

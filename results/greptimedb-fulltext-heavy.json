@@ -1,0 +1,125 @@
+{
+ "engine": "greptimedb",
+ "variant": "fulltext",
+ "profile": "heavy",
+ "version": "PostgreSQL 16.3 GreptimeDB 1.3.1",
+ "settings": "Docker greptime/greptimedb:v1.3.1, standalone, --memory 4g, data bind-mounted from bench/greptimedb/.data (Docker Desktop virtiofs), local fs storage (no object store); all other server settings default. storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml): the default 25% (1 GiB in a 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". Table: append_mode='true' (no de-dup; a time index + primary key would otherwise merge rows with equal key); startedAt is the TIME INDEX timestamp(3); PRIMARY KEY (traceId) sorts rows by trace for Q4/Q7 (not spanId: every row is unique so it would only add index size); inverted index on userId, spanType, model; FULLTEXT INDEX (analyzer English, case_sensitive false, backend tantivy) on input and output. Word = matches_term(col, w) on input OR output; phrase = matches(col, '\"a b c\"'). Load: server-side COPY FROM json, then ADMIN flush_table + ADMIN compact_table (inside the timer). disk_bytes = sum of file sizes under .data (includes WAL and logs). Queries run after a container restart; cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 105.888774875,
+ "ingest_spans_per_sec": 1195,
+ "disk_bytes": 7143377326,
+ "raw_bytes": 4757883053,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 1075.399,
+   "warm_ms": [
+    925.098,
+    942.965,
+    931.508,
+    887.598,
+    830.462,
+    918.506,
+    894.444
+   ],
+   "note": "count=39"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 865.691,
+   "warm_ms": [
+    859.428,
+    813.242,
+    850.924,
+    821.479,
+    836.618,
+    826.621,
+    841.269
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 851.377,
+   "warm_ms": [
+    904.192,
+    884.476,
+    860.488,
+    940.706,
+    966.869,
+    998.195,
+    929.824
+   ],
+   "note": "count=119"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 5.806,
+   "warm_ms": [
+    4.931,
+    4.862,
+    4.878,
+    4.664,
+    4.678,
+    4.444,
+    4.491
+   ],
+   "note": "payload_chars=9270352"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 25.611,
+   "warm_ms": [
+    2.805,
+    2.236,
+    2.151,
+    2.163,
+    2.162,
+    2.137,
+    2.335
+   ],
+   "note": "rows=21"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 5.132,
+   "warm_ms": [
+    2.55,
+    2.464,
+    2.591,
+    2.174,
+    2.277,
+    2.278,
+    2.511
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 25.528,
+   "warm_ms": [
+    18.804,
+    19.489,
+    18.282,
+    18.685,
+    18.422,
+    17.995,
+    18.205
+   ],
+   "note": "count=374"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 235.232,
+   "warm_ms": [
+    260.035,
+    244.138,
+    216.653,
+    201.237,
+    223.231,
+    233.285,
+    228.054
+   ],
+   "note": "count=160"
+  }
+ }
+}
