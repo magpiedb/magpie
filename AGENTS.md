@@ -38,6 +38,7 @@ Mistakes already made here (do not repeat):
 - Run timed benchmarks one at a time, with nothing else running: no builds, no tests, no other agents.
 - On macOS every commit and every `Durability::Disk` write does a full disk flush (`F_FULLFSYNC`). It slows every other writer on the machine. A test suite that runs in parallel makes write numbers wrong by 4x or more.
 - Subagents may build and run small tests in parallel. They must not run timed benchmarks. The main session runs those after the agents finish.
+- Check the power first: `pmset -g batt` must say `AC Power`. On 2026-11-29 a whole night of timed runs ran on battery and the CPU was about 35% slower (FINDINGS F18 note).
 
 ## Layout
 
