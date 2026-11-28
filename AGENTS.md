@@ -42,6 +42,7 @@ Mistakes already made here (do not repeat):
 ```
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
 bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
+crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
@@ -69,6 +70,8 @@ cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see benc
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
+cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
+cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server -> HTTP API
 ```
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong.
@@ -87,6 +90,8 @@ node bench/node/run.mjs dev                         # the 8 checks through the N
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.
 - With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting.
+- Attribute keys are not split at dots: OTel's flat `gen_ai.tool.name` is one key, so a `Filter::attributes` path must escape the dots (`gen_ai\.tool\.name`). Nested JSON objects use plain dots.
+- Do not put JSON text in span `input`/`output` when it can contain line breaks: JSON writes them as `\n`, and the tokenizer reads `\nRefund` as the word `nrefund`. magpie-server writes readable text instead (`crates/server/src/genai.rs` `to_text`).
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work

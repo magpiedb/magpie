@@ -1,0 +1,21 @@
+[package]
+name = "magpie-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them to one Magpie store, serves a JSON query API."
+publish = false
+
+[dependencies]
+magpie-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "with-serde"] }
+prost = "0.14"
+tonic = { version = "0.14", default-features = false, features = ["server", "router", "gzip"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
+flate2 = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

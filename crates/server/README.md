@@ -1,0 +1,136 @@
+# magpie-server
+
+One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store. It also serves a JSON query API.
+
+Why: a store has one writer. When many app instances send traces, this server is that one writer.
+
+## Run it
+
+```sh
+cargo build --release -p magpie-server
+target/release/magpie-server --dir ./traces
+```
+
+| flag | default | meaning |
+|---|---|---|
+| `--dir` | (required) | The store directory. Made if it does not exist. |
+| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`) and the query API. |
+| `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
+| `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
+| `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
+
+New spans are searchable at the next commit, about 0.5 s after they arrive (`Options::commit_interval` in magpie-core).
+SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit).
+
+The default addresses accept local connections only. There is no TLS and no authentication: to accept traces from other machines, use `--http-addr 0.0.0.0:4318` on a private network only.
+
+## Send traces to it
+
+Any OpenTelemetry SDK, with the standard environment variables:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+```
+
+An OpenTelemetry Collector, as one more exporter:
+
+```yaml
+exporters:
+  otlphttp/magpie:
+    endpoint: http://magpie-host:4318     # the exporter adds /v1/traces
+  otlp/magpie:                            # or gRPC
+    endpoint: magpie-host:4317
+    tls: { insecure: true }
+service:
+  pipelines:
+    traces:
+      exporters: [otlphttp/magpie]
+```
+
+What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC (`e2e/`), and Rust clients (`tests/server.rs`). A Collector binary was not tested; it speaks the same protocol.
+
+OTLP behavior:
+- Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
+- The response has the content type of the request. A span that cannot be stored (bad ids, no start time, end before start) is refused alone: the response is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
+- A body that cannot be decoded: `400` with a `google.rpc.Status` body. Do not retry. Unknown content type or encoding: `415`.
+- The store cannot write (for example, the disk is full): `503`, gRPC `UNAVAILABLE`. OTLP clients retry these.
+- Spans are written with `upsert`: a batch that arrives twice (a retry) is stored once.
+
+## Query API
+
+All bodies are JSON. Field names are the magpie-core Rust names in camelCase. Unknown fields are refused, so a typo is a `400`, not a filter that matches everything. Every error is `{"error": "message"}` with `400` (bad request), `404` or `500`. An empty body is `{}`.
+
+| request | body | response |
+|---|---|---|
+| `POST /v1/search` | `{filter, sort, limit}` | `{"spans": [{traceId, spanId, startedAt}]}` |
+| `POST /v1/count` | `{filter}` | `{"count": n}` |
+| `POST /v1/traces/find` | `{filter: traceFilter, anySpan: [filter], anyScore: [scoreFilter], sort, limit}` | `{"count": n, "traces": [trace]}` (`count`: all matches, not only the returned ones) |
+| `POST /v1/aggregate` | `{filter, groupBy, metrics}` | `{"rows": [{key, count, sums}]}` |
+| `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
+| `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
+| `POST /v1/scores` | `{"scores": [score]}` | `{"written": n}` |
+| `GET /healthz` | | `ok` |
+
+- `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`.
+  - `text`: `{"words": "refund policy"}` (every word, in input or output) or `{"phrase": "refund policy"}` (next to each other).
+  - `attributes`: exact match, `{"path": value}` or `[["path", value]]`. OpenTelemetry keys contain dots and are stored as one key, so escape the dots: `{"gen_ai\\.tool\\.name": "lookup_order"}` (that is `gen_ai\.tool\.name` after JSON decoding). Resource attributes are under `resource`: `"resource.host\\.name"`.
+- `traceFilter`: `traceId`, `userId`, `sessionId`, `name` (of the root span), `hasError`, `from`, `to`, `tag`, `service`, `environment`.
+- `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
+- `sort`: `"newest"` (default) or `"oldest"`. `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
+- `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics`: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`. `sums` are in the order of `metrics`. `key`: `"all"`, `"missing"`, `{"str": "gpt-4o"}` or `{"time": 1764000000000}`.
+- `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
+- `span` and `score`: the magpie-core `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
+
+Example:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpan": [{"text": {"words": "refund"}}], "limit": 10}'
+```
+
+## Mapping: OpenTelemetry span -> Magpie span
+
+`src/genai.rs`, `MAPPING_VERSION = 1`. It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 1` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
+
+| Magpie field | taken from |
+|---|---|
+| `traceId`, `spanId`, `parentSpanId` | the OTLP ids, as lowercase hex. An all-zero parent is no parent. |
+| `startedAt`, `endedAt` | the OTLP times, ns -> ms (rounded down). End time 0: still running (`endedAt` null). |
+| `name` | the span name |
+| `kind` | `gen_ai.operation.name`: `chat`, `generate_content`, `text_completion`, `realtime_inference` -> `model_generation`; `execute_tool` -> `tool_call`; `invoke_agent` -> `agent_run`; other operations as they are (`embeddings`, `retrieval`, `invoke_workflow`, ...). Without it: the first word of the span name if it is one of those operations; else OpenInference `openinference.span.kind` (`LLM`, `TOOL`, `AGENT`, `EMBEDDING`, else lowercase); else Vercel `ai.operationId` (`*.doGenerate`, `*.doStream` -> `model_generation`, `*.doEmbed` -> `embeddings`, `ai.toolCall` -> `tool_call`, else the id); else the OTel span kind (`internal`, `server`, `client`, `producer`, `consumer`). |
+| `model` | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`, `ai.response.model`, `ai.model.id` |
+| `inputTokens` | only for `model_generation` and `embeddings` spans: `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens`, `llm.token_count.prompt`, `ai.usage.inputTokens`, `ai.usage.promptTokens`, `ai.usage.tokens` |
+| `outputTokens` | same rule: `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens`, `llm.token_count.completion`, `ai.usage.outputTokens`, `ai.usage.completionTokens` |
+| `input` | `gen_ai.system_instructions` + `gen_ai.input.messages`; else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message` |
+| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice` |
+| `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId`; else the same on the resource |
+| `sessionId` | span `session.id`, `gen_ai.conversation.id`, `ai.telemetry.metadata.sessionId`; else the same on the resource |
+| `service` | resource `service.name` |
+| `environment` | resource `deployment.environment.name`, `deployment.environment` |
+| `status`, `error` | status `ERROR` -> `error`, with the status message, else the first exception event (`exception.type: exception.message`), else `error.type`. Status unset with an exception event: `error` is set (the span counts as failed). Status `OK`: no error. |
+| `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
+| `events` | every span event: `{"name", "time" (ms), "attributes"}` |
+
+`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: in JSON, a line break inside a string is the two characters `\n`, and the index would read `\nRefund` as the word `nrefund`. With real line breaks every word can be found (test: `chat_span_with_current_conventions`).
+
+Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes.
+
+## Limits
+
+- No TLS, no authentication, no rate limit. Use it on a private network.
+- One store, one directory. A second writer on the same directory is refused.
+- Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
+- `cost` and `tags` are not set: OpenTelemetry has no standard names for them.
+- The GenAI conventions are still in development. When they change, the mapping changes, and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
+- Numbers in JSON responses are plain JSON numbers. `costNanos` sums above 2^53 lose precision in JavaScript.
+- At most 16 export requests are decoded and written at the same time; others wait. This bounds memory, not speed.
+- Speed was not measured. Do not read numbers from the tests.
+
+## Tests
+
+```sh
+cargo test --release -p magpie-server                  # mapping unit tests, then OTLP HTTP/gRPC + query API (tests/server.rs)
+cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test
+```
+
+`e2e/run.mjs` starts the server on free ports, sends one fake agent run (an agent span, two model calls with prompts, a failing tool call) through each of the OpenTelemetry JS exporters (protobuf, JSON, gRPC), finds each run through the HTTP API by a word from its prompt, checks the spans and the trace summary, then stops the server with SIGTERM and checks that it closed the store. No real model is called: the spans and their GenAI attributes are made up in the script.

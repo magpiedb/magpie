@@ -13,6 +13,10 @@ jobs:
         with:
           node-version: 24
       - run: cargo test --release -p magpie-core -- --test-threads=4
+      # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
+      - run: cargo test --release -p magpie-server
+      # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API.
+      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npm test
       # bench/gen.mjs takes its words from the system word list, which a plain Linux runner does not have.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y wamerican
