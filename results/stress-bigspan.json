@@ -1,0 +1,58 @@
+{
+  "available_ram_mb": 11664,
+  "durability": "os",
+  "name": "bigspan",
+  "pass": true,
+  "peak_footprint_mb_parent": 1.4,
+  "peak_rss_mb_parent": 2.6,
+  "sizes": [
+    {
+      "disk_mb": 1.8,
+      "failures": [],
+      "get_trace_all_ms": 2.270667,
+      "index_and_commit_s": 0.112340583,
+      "pass": true,
+      "peak_footprint_mb": 42.6,
+      "peak_rss_mb_after_commit": 38.8,
+      "peak_rss_mb_end": 46.5,
+      "size_mb": 1,
+      "spans": 10
+    },
+    {
+      "disk_mb": 16.7,
+      "failures": [],
+      "get_trace_all_ms": 17.342,
+      "index_and_commit_s": 0.579198,
+      "pass": true,
+      "peak_footprint_mb": 235.5,
+      "peak_rss_mb_after_commit": 188.7,
+      "peak_rss_mb_end": 239.3,
+      "size_mb": 10,
+      "spans": 10
+    },
+    {
+      "disk_mb": 82.6,
+      "failures": [],
+      "get_trace_all_ms": 93.358417,
+      "index_and_commit_s": 2.7534520000000002,
+      "pass": true,
+      "peak_footprint_mb": 1073.0,
+      "peak_rss_mb_after_commit": 774.9,
+      "peak_rss_mb_end": 1076.5,
+      "size_mb": 50,
+      "spans": 10
+    },
+    {
+      "disk_mb": 32.8,
+      "failures": [],
+      "get_trace_all_ms": 49.850625,
+      "index_and_commit_s": 1.301491167,
+      "pass": true,
+      "peak_footprint_mb": 951.8,
+      "peak_rss_mb_after_commit": 754.0,
+      "peak_rss_mb_end": 955.2,
+      "size_mb": 200,
+      "spans": 1
+    }
+  ]
+}

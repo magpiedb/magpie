@@ -1,0 +1,134 @@
+{
+  "achieved_upserts_per_s": 14996.0,
+  "agents": 5000,
+  "close_ms": 27,
+  "cluster_by_trace": false,
+  "commit_every_ms": 500,
+  "commit_ms": {
+    "max_ms": 216.006,
+    "n": 79,
+    "p50_ms": 176.554,
+    "p99_ms": 216.006
+  },
+  "commit_p50_ms_first_third_of_run": 0.0,
+  "commit_p50_ms_last_third_of_run": 0.0,
+  "commit_time_grows": false,
+  "commits": 79,
+  "disk_mb_after_reopen": 49.9,
+  "disk_mb_end": 49.9,
+  "failures": [],
+  "final_commit_ms": 157,
+  "max_disk_mb": 40.3,
+  "max_rss_mb_sampled": 268.8,
+  "max_segments": 8,
+  "max_writer_lag_ms(events_due_but_not_yet_written)": 967,
+  "name": "r15k",
+  "natural_demand_upserts_per_s_estimate": 14688.0,
+  "note": "other processes ran on the same machine: timings are noisy",
+  "pass": true,
+  "peak_rss_mb_parent": 314.7,
+  "probes": 474,
+  "query_latency": {
+    "all": {
+      "max_ms": 2.765,
+      "n": 24579,
+      "p50_ms": 0.174,
+      "p99_ms": 1.621
+    },
+    "count_by_trace": {
+      "max_ms": 0.098,
+      "n": 4916,
+      "p50_ms": 0.013,
+      "p99_ms": 0.061
+    },
+    "find_traces_by_id": {
+      "max_ms": 0.368,
+      "n": 4916,
+      "p50_ms": 0.063,
+      "p99_ms": 0.207
+    },
+    "find_traces_has_error_top20": {
+      "max_ms": 2.655,
+      "n": 4916,
+      "p50_ms": 0.406,
+      "p99_ms": 1.911
+    },
+    "find_traces_recent_top20": {
+      "max_ms": 2.765,
+      "n": 4915,
+      "p50_ms": 0.48,
+      "p99_ms": 2.08
+    },
+    "get_trace": {
+      "max_ms": 2.542,
+      "n": 4916,
+      "p50_ms": 0.18,
+      "p99_ms": 1.215
+    }
+  },
+  "rate_target": 15000,
+  "reader_errors": 0,
+  "reopen_ms": 1,
+  "score_writes": 1345,
+  "secs": 40.008445417,
+  "segments_after_reopen": 9,
+  "segments_end": 9,
+  "spans_stored": 319263,
+  "traces_finished": 10379,
+  "traces_written": 15317,
+  "upserts": 599976,
+  "verify_s": 1.879606208,
+  "windows_10s": [
+    {
+      "commit_max_ms": 171.97,
+      "commit_p50_ms": 140.009,
+      "commit_p99_ms": 171.97,
+      "commits": 19,
+      "disk_mb": 12.8,
+      "lag_ms": 967,
+      "rss_mb": 161.3,
+      "segments": 4,
+      "t_s": 10,
+      "traces_started": 6278,
+      "upserts_per_s": 14999.0,
+      "write_to_searchable_p50_ms": 382.875,
+      "write_to_searchable_p99_ms": 530.862
+    },
+    {
+      "commit_max_ms": 201.586,
+      "commit_p50_ms": 177.15,
+      "commit_p99_ms": 201.586,
+      "commits": 20,
+      "disk_mb": 26.6,
+      "lag_ms": 967,
+      "rss_mb": 217.9,
+      "segments": 6,
+      "t_s": 20,
+      "traces_started": 8936,
+      "upserts_per_s": 15001.0,
+      "write_to_searchable_p50_ms": 421.929,
+      "write_to_searchable_p99_ms": 532.405
+    },
+    {
+      "commit_max_ms": 204.366,
+      "commit_p50_ms": 189.099,
+      "commit_p99_ms": 204.366,
+      "commits": 20,
+      "disk_mb": 40.3,
+      "lag_ms": 967,
+      "rss_mb": 268.8,
+      "segments": 8,
+      "t_s": 30,
+      "traces_started": 12521,
+      "upserts_per_s": 15000.0,
+      "write_to_searchable_p50_ms": 431.18,
+      "write_to_searchable_p99_ms": 530.102
+    }
+  ],
+  "write_to_searchable_ms": {
+    "max_ms": 585.299,
+    "n": 596653,
+    "p50_ms": 419.489,
+    "p99_ms": 530.102
+  }
+}

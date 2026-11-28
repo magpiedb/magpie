@@ -1,0 +1,615 @@
+{
+  "cases": [
+    {
+      "baseline_footprint_mb": 6.9,
+      "callers": 1,
+      "case": "50MB_spans",
+      "disk_mb_end": 544.7,
+      "failures": [],
+      "final_commit_ms": 0.008957999999999999,
+      "fixed_rate_max_schedule_lateness_ms": 0.0,
+      "input_mb_per_s": 163.9,
+      "max_queued_mb": 64,
+      "memory_and_disk_curve_s_footprintMB_diskMB_every_1s": [
+        [
+          0.0,
+          7.1,
+          0.0
+        ],
+        [
+          1.0,
+          429.1,
+          266.5
+        ],
+        [
+          2.1,
+          633.2,
+          249.5
+        ],
+        [
+          3.1,
+          633.8,
+          282.6
+        ],
+        [
+          4.1,
+          651.5,
+          299.1
+        ],
+        [
+          5.2,
+          660.1,
+          332.1
+        ],
+        [
+          6.2,
+          740.8,
+          356.8
+        ],
+        [
+          7.2,
+          802.6,
+          381.6
+        ],
+        [
+          8.2,
+          863.5,
+          414.7
+        ],
+        [
+          9.3,
+          948.3,
+          431.1
+        ],
+        [
+          10.3,
+          917.6,
+          464.1
+        ],
+        [
+          11.3,
+          901.0,
+          497.1
+        ],
+        [
+          12.4,
+          990.0,
+          513.6
+        ],
+        [
+          13.4,
+          986.6,
+          546.7
+        ],
+        [
+          14.4,
+          1054.6,
+          529.7
+        ],
+        [
+          15.5,
+          1030.6,
+          596.2
+        ],
+        [
+          16.5,
+          1191.4,
+          629.1
+        ],
+        [
+          17.5,
+          1162.4,
+          1102.7
+        ],
+        [
+          18.6,
+          1120.4,
+          678.8
+        ],
+        [
+          19.6,
+          1171.7,
+          1206.1
+        ],
+        [
+          20.6,
+          1160.1,
+          1116.8
+        ]
+      ],
+      "pass": true,
+      "peak_footprint_mb": 1261.7,
+      "peak_footprint_mb_sampled_100ms": 1191.4,
+      "peak_rss_mb_ps_style": 1800.7,
+      "secs": 20.133629792,
+      "segments": 4,
+      "span_bytes": 52428800,
+      "spans": 66,
+      "spans_per_call": 1,
+      "spans_per_s": 3.0,
+      "target_spans_per_s": 0,
+      "write_call_ms": {
+        "max_ms": 627.355,
+        "min_ms": 21.528,
+        "n": 66,
+        "p50_ms": 37.96,
+        "p999_ms": 627.355,
+        "p99_ms": 627.355
+      },
+      "write_calls_over_100ms": 32,
+      "write_calls_over_1s": 0,
+      "write_calls_over_250ms": 32,
+      "write_calls_over_500ms": 32,
+      "write_to_searchable_ms": {
+        "max_ms": 1251.525,
+        "min_ms": 618.81,
+        "n": 7,
+        "p50_ms": 1221.172,
+        "p999_ms": 1251.525,
+        "p99_ms": 1251.525
+      },
+      "writer_heap_mb": 256
+    },
+    {
+      "baseline_footprint_mb": 6.9,
+      "callers": 1,
+      "case": "50MB_spans",
+      "disk_mb_end": 643.8,
+      "failures": [],
+      "final_commit_ms": 0.028875,
+      "fixed_rate_max_schedule_lateness_ms": 0.0,
+      "input_mb_per_s": 190.5,
+      "max_queued_mb": 256,
+      "memory_and_disk_curve_s_footprintMB_diskMB_every_1s": [
+        [
+          0.0,
+          7.1,
+          0.0
+        ],
+        [
+          1.0,
+          876.7,
+          550.1
+        ],
+        [
+          2.1,
+          920.8,
+          899.5
+        ],
+        [
+          3.1,
+          922.1,
+          927.9
+        ],
+        [
+          4.1,
+          1176.4,
+          699.1
+        ],
+        [
+          5.1,
+          1178.4,
+          748.5
+        ],
+        [
+          6.2,
+          879.5,
+          748.6
+        ],
+        [
+          7.2,
+          632.0,
+          995.9
+        ],
+        [
+          8.2,
+          935.3,
+          830.8
+        ],
+        [
+          9.3,
+          812.5,
+          847.7
+        ],
+        [
+          10.3,
+          935.2,
+          697.1
+        ],
+        [
+          11.3,
+          900.5,
+          897.2
+        ],
+        [
+          12.4,
+          756.8,
+          1292.7
+        ],
+        [
+          13.4,
+          995.3,
+          988.0
+        ],
+        [
+          14.4,
+          884.4,
+          996.2
+        ],
+        [
+          15.5,
+          949.0,
+          914.3
+        ],
+        [
+          16.5,
+          966.6,
+          1491.3
+        ],
+        [
+          17.5,
+          814.1,
+          1095.3
+        ],
+        [
+          18.5,
+          1008.1,
+          1136.5
+        ],
+        [
+          19.6,
+          902.9,
+          1144.8
+        ],
+        [
+          20.6,
+          1062.0,
+          1006.0
+        ],
+        [
+          21.6,
+          1281.6,
+          1537.4
+        ]
+      ],
+      "pass": true,
+      "peak_footprint_mb": 1451.5,
+      "peak_footprint_mb_sampled_100ms": 1281.6,
+      "peak_rss_mb_ps_style": 1946.8,
+      "secs": 20.4699545,
+      "segments": 3,
+      "span_bytes": 52428800,
+      "spans": 78,
+      "spans_per_call": 1,
+      "spans_per_s": 4.0,
+      "target_spans_per_s": 0,
+      "write_call_ms": {
+        "max_ms": 1617.44,
+        "min_ms": 20.377,
+        "n": 78,
+        "p50_ms": 28.494,
+        "p999_ms": 1617.44,
+        "p99_ms": 1617.44
+      },
+      "write_calls_over_100ms": 12,
+      "write_calls_over_1s": 12,
+      "write_calls_over_250ms": 12,
+      "write_calls_over_500ms": 12,
+      "write_to_searchable_ms": {
+        "max_ms": 3390.253,
+        "min_ms": 1705.247,
+        "n": 8,
+        "p50_ms": 3281.105,
+        "p999_ms": 3390.253,
+        "p99_ms": 3390.253
+      },
+      "writer_heap_mb": 256
+    },
+    {
+      "baseline_footprint_mb": 7.0,
+      "callers": 1,
+      "case": "50KB_spans",
+      "disk_mb_end": 1261.0,
+      "failures": [],
+      "final_commit_ms": 0.030416000000000002,
+      "fixed_rate_max_schedule_lateness_ms": 0.0,
+      "input_mb_per_s": 155.6,
+      "max_queued_mb": 64,
+      "memory_and_disk_curve_s_footprintMB_diskMB_every_1s": [
+        [
+          0.0,
+          7.1,
+          0.0
+        ],
+        [
+          1.0,
+          285.0,
+          182.3
+        ],
+        [
+          2.1,
+          305.3,
+          250.5
+        ],
+        [
+          3.1,
+          312.9,
+          338.6
+        ],
+        [
+          4.1,
+          318.0,
+          374.6
+        ],
+        [
+          5.2,
+          320.8,
+          442.7
+        ],
+        [
+          6.2,
+          325.3,
+          497.5
+        ],
+        [
+          7.2,
+          328.6,
+          563.2
+        ],
+        [
+          8.2,
+          330.1,
+          595.0
+        ],
+        [
+          9.3,
+          331.3,
+          687.7
+        ],
+        [
+          10.3,
+          332.8,
+          754.9
+        ],
+        [
+          11.3,
+          333.8,
+          824.5
+        ],
+        [
+          12.4,
+          335.4,
+          877.8
+        ],
+        [
+          13.4,
+          337.0,
+          935.7
+        ],
+        [
+          14.5,
+          338.1,
+          1008.4
+        ],
+        [
+          15.5,
+          339.7,
+          1071.2
+        ],
+        [
+          16.5,
+          341.1,
+          1082.9
+        ],
+        [
+          17.5,
+          342.3,
+          1200.1
+        ],
+        [
+          18.6,
+          343.2,
+          1260.7
+        ],
+        [
+          19.6,
+          346.6,
+          1321.3
+        ]
+      ],
+      "pass": true,
+      "peak_footprint_mb": 347.6,
+      "peak_footprint_mb_sampled_100ms": 346.6,
+      "peak_rss_mb_ps_style": 711.3,
+      "secs": 20.08770525,
+      "segments": 10,
+      "span_bytes": 50000,
+      "spans": 65520,
+      "spans_per_call": 20,
+      "spans_per_s": 3262.0,
+      "target_spans_per_s": 0,
+      "write_call_ms": {
+        "max_ms": 472.595,
+        "min_ms": 0.362,
+        "n": 3276,
+        "p50_ms": 0.417,
+        "p999_ms": 416.158,
+        "p99_ms": 328.356
+      },
+      "write_calls_over_100ms": 51,
+      "write_calls_over_1s": 0,
+      "write_calls_over_250ms": 51,
+      "write_calls_over_500ms": 0,
+      "write_to_searchable_ms": {
+        "max_ms": 923.333,
+        "min_ms": 336.47,
+        "n": 328,
+        "p50_ms": 724.407,
+        "p999_ms": 923.333,
+        "p99_ms": 903.416
+      },
+      "writer_heap_mb": 256
+    },
+    {
+      "baseline_footprint_mb": 6.9,
+      "callers": 1,
+      "case": "50KB_spans",
+      "disk_mb_end": 1628.1,
+      "failures": [],
+      "final_commit_ms": 0.01225,
+      "fixed_rate_max_schedule_lateness_ms": 0.0,
+      "input_mb_per_s": 193.6,
+      "max_queued_mb": 256,
+      "memory_and_disk_curve_s_footprintMB_diskMB_every_1s": [
+        [
+          0.0,
+          7.1,
+          0.0
+        ],
+        [
+          1.0,
+          866.6,
+          526.2
+        ],
+        [
+          2.0,
+          979.5,
+          847.8
+        ],
+        [
+          3.1,
+          1045.5,
+          692.3
+        ],
+        [
+          4.1,
+          1071.7,
+          774.8
+        ],
+        [
+          5.1,
+          1076.9,
+          844.7
+        ],
+        [
+          6.2,
+          1098.3,
+          908.1
+        ],
+        [
+          7.2,
+          1108.4,
+          990.9
+        ],
+        [
+          8.2,
+          1118.3,
+          1073.3
+        ],
+        [
+          9.3,
+          1122.7,
+          1155.7
+        ],
+        [
+          10.3,
+          1123.2,
+          1206.2
+        ],
+        [
+          11.3,
+          1136.1,
+          1997.5
+        ],
+        [
+          12.4,
+          1140.1,
+          1367.2
+        ],
+        [
+          13.4,
+          1143.8,
+          1449.6
+        ],
+        [
+          14.4,
+          1145.5,
+          1323.2
+        ],
+        [
+          15.5,
+          1146.7,
+          1584.3
+        ],
+        [
+          16.5,
+          1149.7,
+          1666.8
+        ],
+        [
+          17.5,
+          1152.3,
+          1749.9
+        ],
+        [
+          18.5,
+          1154.8,
+          1833.0
+        ],
+        [
+          19.6,
+          1156.5,
+          1691.1
+        ],
+        [
+          20.6,
+          1157.4,
+          1967.4
+        ],
+        [
+          21.7,
+          1166.0,
+          1801.2
+        ]
+      ],
+      "pass": true,
+      "peak_footprint_mb": 1166.0,
+      "peak_footprint_mb_sampled_100ms": 1166.0,
+      "peak_rss_mb_ps_style": 1936.9,
+      "secs": 20.859634624999998,
+      "segments": 3,
+      "span_bytes": 50000,
+      "spans": 84660,
+      "spans_per_call": 20,
+      "spans_per_s": 4059.0,
+      "target_spans_per_s": 0,
+      "write_call_ms": {
+        "max_ms": 1210.356,
+        "min_ms": 0.355,
+        "n": 4233,
+        "p50_ms": 0.396,
+        "p999_ms": 1170.14,
+        "p99_ms": 4.237
+      },
+      "write_calls_over_100ms": 16,
+      "write_calls_over_1s": 16,
+      "write_calls_over_250ms": 16,
+      "write_calls_over_500ms": 16,
+      "write_to_searchable_ms": {
+        "max_ms": 2804.341,
+        "min_ms": 1169.256,
+        "n": 424,
+        "p50_ms": 2521.808,
+        "p999_ms": 2804.341,
+        "p99_ms": 2772.62
+      },
+      "writer_heap_mb": 256
+    }
+  ],
+  "durability": "os",
+  "name": "memory-os",
+  "pass": true,
+  "peak_footprint_mb_parent": 1.6,
+  "peak_rss_mb_parent": 2.7,
+  "secs_per_case": 20
+}

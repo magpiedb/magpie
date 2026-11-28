@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "case": "small_1KB",
+      "result": {
+        "commit_ms": {
+          "max_ms": 2318.304,
+          "n": 7,
+          "p50_ms": 2293.71,
+          "p99_ms": 2318.304
+        },
+        "disk_mb": 983.1,
+        "elapsed_s": 22.247122833,
+        "failures": [],
+        "final_commit_ms": 2255,
+        "input_mb_per_s": 81.9,
+        "pass": true,
+        "peak_footprint_mb": 620.1,
+        "peak_rss_mb": 1221.1,
+        "segments": 8,
+        "spans": 1909500,
+        "spans_per_s": 85831.0
+      }
+    },
+    {
+      "case": "large_50KB",
+      "result": {
+        "commit_ms": {
+          "max_ms": 4036.23,
+          "n": 5,
+          "p50_ms": 3970.344,
+          "p99_ms": 4036.23
+        },
+        "disk_mb": 1661.2,
+        "elapsed_s": 22.4209595,
+        "failures": [],
+        "final_commit_ms": 14,
+        "input_mb_per_s": 183.8,
+        "pass": true,
+        "peak_footprint_mb": 1499.8,
+        "peak_rss_mb": 3201.3,
+        "segments": 3,
+        "spans": 86400,
+        "spans_per_s": 3854.0
+      }
+    }
+  ],
+  "commit_every_ms": 500,
+  "durability": "os",
+  "name": "ingest-max",
+  "pass": true,
+  "peak_footprint_mb_parent": 1.5,
+  "peak_rss_mb_parent": 2.5
+}

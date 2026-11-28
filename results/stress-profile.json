@@ -1,0 +1,26 @@
+{
+  "cluster_by_trace": false,
+  "name": "profile",
+  "pass": true,
+  "peak_rss_mb_parent": 113.1,
+  "results_ms": {
+    "empty_commit_ms": 9.0,
+    "one_score_3000_ms": 77.0,
+    "one_score_750_ms": 85.0,
+    "one_score_75_ms": 65.0,
+    "preloaded_spans": 46821,
+    "segments": 6,
+    "upsert_3000_new_spans_ms": 117.0,
+    "upsert_3000_replacing_in_30_traces_ms": 117.0,
+    "upsert_3000_replacing_spread_over_traces_ms": 129.0,
+    "upsert_750_new_spans_ms": 57.0,
+    "upsert_750_replacing_in_30_traces_ms": 95.0,
+    "upsert_750_replacing_spread_over_traces_ms": 80.0,
+    "upsert_75_new_spans_ms": 98.0,
+    "upsert_75_replacing_in_30_traces_ms": 98.0,
+    "upsert_75_replacing_spread_over_traces_ms": 98.0,
+    "write_3000_new_spans_ms": 75.0,
+    "write_750_new_spans_ms": 57.0,
+    "write_75_new_spans_ms": 84.0
+  }
+}

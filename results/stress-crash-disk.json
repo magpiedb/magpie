@@ -1,0 +1,471 @@
+{
+  "acknowledged_writes_lost": 0,
+  "acknowledged_writes_total": 2939,
+  "cluster_by_trace": false,
+  "durability": "disk",
+  "failures": [],
+  "final_spans": 21114,
+  "final_traces": 4078,
+  "iterations": [
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 91,
+      "before_replay_spans_vs_summed_summaries": [
+        311,
+        311
+      ],
+      "i": 0,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 549,
+      "open_ms": 104.24341700000001,
+      "segments": 2,
+      "spans": 691,
+      "traces": 132
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 83,
+      "before_replay_spans_vs_summed_summaries": [
+        998,
+        998
+      ],
+      "i": 1,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 494,
+      "open_ms": 110.41175,
+      "segments": 3,
+      "spans": 1353,
+      "traces": 260
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 119,
+      "before_replay_spans_vs_summed_summaries": [
+        1925,
+        1925
+      ],
+      "i": 2,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 750,
+      "open_ms": 105.982875,
+      "segments": 4,
+      "spans": 2192,
+      "traces": 422
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 39,
+      "before_replay_spans_vs_summed_summaries": [
+        2192,
+        2192
+      ],
+      "i": 3,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 220,
+      "open_ms": 87.61099999999999,
+      "segments": 3,
+      "spans": 2498,
+      "traces": 481
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 25,
+      "before_replay_spans_vs_summed_summaries": [
+        2498,
+        2498
+      ],
+      "i": 4,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 148,
+      "open_ms": 83.603375,
+      "segments": 2,
+      "spans": 2646,
+      "traces": 510
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 145,
+      "before_replay_spans_vs_summed_summaries": [
+        3282,
+        3282
+      ],
+      "i": 5,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 945,
+      "open_ms": 101.023375,
+      "segments": 3,
+      "spans": 3722,
+      "traces": 718
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 82,
+      "before_replay_spans_vs_summed_summaries": [
+        3914,
+        3914
+      ],
+      "i": 6,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 487,
+      "open_ms": 110.35241699999999,
+      "segments": 3,
+      "spans": 4289,
+      "traces": 827
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 21,
+      "before_replay_spans_vs_summed_summaries": [
+        4289,
+        4289
+      ],
+      "i": 7,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 130,
+      "open_ms": 83.88362500000001,
+      "segments": 2,
+      "spans": 4393,
+      "traces": 847
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 52,
+      "before_replay_spans_vs_summed_summaries": [
+        4393,
+        4393
+      ],
+      "i": 8,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 307,
+      "open_ms": 96.257792,
+      "segments": 3,
+      "spans": 4777,
+      "traces": 921
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 162,
+      "before_replay_spans_vs_summed_summaries": [
+        5435,
+        5435
+      ],
+      "i": 9,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 982,
+      "open_ms": 115.431292,
+      "segments": 4,
+      "spans": 5977,
+      "traces": 1153
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 137,
+      "before_replay_spans_vs_summed_summaries": [
+        6642,
+        6642
+      ],
+      "i": 10,
+      "in_flight_write_landed": false,
+      "kill_after_ms": 861,
+      "open_ms": 108.09112499999999,
+      "segments": 5,
+      "spans": 6872,
+      "traces": 1326
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 119,
+      "before_replay_spans_vs_summed_summaries": [
+        7594,
+        7594
+      ],
+      "i": 11,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 763,
+      "open_ms": 107.970667,
+      "segments": 5,
+      "spans": 7815,
+      "traces": 1509
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 115,
+      "before_replay_spans_vs_summed_summaries": [
+        8398,
+        8398
+      ],
+      "i": 12,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 757,
+      "open_ms": 110.822042,
+      "segments": 5,
+      "spans": 8635,
+      "traces": 1667
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 119,
+      "before_replay_spans_vs_summed_summaries": [
+        9223,
+        9223
+      ],
+      "i": 13,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 790,
+      "open_ms": 112.774958,
+      "segments": 5,
+      "spans": 9484,
+      "traces": 1831
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 95,
+      "before_replay_spans_vs_summed_summaries": [
+        9702,
+        9702
+      ],
+      "i": 14,
+      "in_flight_write_landed": false,
+      "kill_after_ms": 583,
+      "open_ms": 112.44858400000001,
+      "segments": 4,
+      "spans": 10089,
+      "traces": 1948
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 32,
+      "before_replay_spans_vs_summed_summaries": [
+        10089,
+        10089
+      ],
+      "i": 15,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 183,
+      "open_ms": 90.01295900000001,
+      "segments": 3,
+      "spans": 10394,
+      "traces": 2007
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 121,
+      "before_replay_spans_vs_summed_summaries": [
+        10932,
+        10932
+      ],
+      "i": 16,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 800,
+      "open_ms": 108.00475,
+      "segments": 4,
+      "spans": 11242,
+      "traces": 2171
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 140,
+      "before_replay_spans_vs_summed_summaries": [
+        11825,
+        11825
+      ],
+      "i": 17,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 877,
+      "open_ms": 115.117708,
+      "segments": 5,
+      "spans": 12249,
+      "traces": 2365
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 74,
+      "before_replay_spans_vs_summed_summaries": [
+        12516,
+        12516
+      ],
+      "i": 18,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 471,
+      "open_ms": 110.014083,
+      "segments": 4,
+      "spans": 12851,
+      "traces": 2482
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 106,
+      "before_replay_spans_vs_summed_summaries": [
+        13034,
+        13034
+      ],
+      "i": 19,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 657,
+      "open_ms": 108.744584,
+      "segments": 4,
+      "spans": 13615,
+      "traces": 2630
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 158,
+      "before_replay_spans_vs_summed_summaries": [
+        14591,
+        14591
+      ],
+      "i": 20,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 997,
+      "open_ms": 110.292709,
+      "segments": 6,
+      "spans": 14642,
+      "traces": 2828
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 43,
+      "before_replay_spans_vs_summed_summaries": [
+        14642,
+        14642
+      ],
+      "i": 21,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 247,
+      "open_ms": 95.073917,
+      "segments": 3,
+      "spans": 14984,
+      "traces": 2894
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 140,
+      "before_replay_spans_vs_summed_summaries": [
+        15635,
+        15635
+      ],
+      "i": 22,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 898,
+      "open_ms": 104.262,
+      "segments": 5,
+      "spans": 16070,
+      "traces": 3104
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 145,
+      "before_replay_spans_vs_summed_summaries": [
+        16589,
+        16589
+      ],
+      "i": 23,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 918,
+      "open_ms": 95.013375,
+      "segments": 4,
+      "spans": 17033,
+      "traces": 3290
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 136,
+      "before_replay_spans_vs_summed_summaries": [
+        17568,
+        17568
+      ],
+      "i": 24,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 853,
+      "open_ms": 109.831625,
+      "segments": 5,
+      "spans": 17941,
+      "traces": 3465
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 29,
+      "before_replay_spans_vs_summed_summaries": [
+        17941,
+        17941
+      ],
+      "i": 25,
+      "in_flight_write_landed": false,
+      "kill_after_ms": 172,
+      "open_ms": 86.84262500000001,
+      "segments": 4,
+      "spans": 18193,
+      "traces": 3514
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 112,
+      "before_replay_spans_vs_summed_summaries": [
+        18783,
+        18783
+      ],
+      "i": 26,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 683,
+      "open_ms": 103.60900000000001,
+      "segments": 5,
+      "spans": 19010,
+      "traces": 3672
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 140,
+      "before_replay_spans_vs_summed_summaries": [
+        19539,
+        19539
+      ],
+      "i": 27,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 903,
+      "open_ms": 91.579333,
+      "segments": 4,
+      "spans": 19974,
+      "traces": 3858
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 137,
+      "before_replay_spans_vs_summed_summaries": [
+        20621,
+        20621
+      ],
+      "i": 28,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 853,
+      "open_ms": 109.80429099999999,
+      "segments": 5,
+      "spans": 20984,
+      "traces": 4053
+    },
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 22,
+      "before_replay_spans_vs_summed_summaries": [
+        20984,
+        20984
+      ],
+      "i": 29,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 133,
+      "open_ms": 89.064916,
+      "segments": 4,
+      "spans": 21114,
+      "traces": 4078
+    }
+  ],
+  "kills": 30,
+  "kills_that_lost_acknowledged_writes": 0,
+  "kills_where_the_in_flight_write_was_in_the_store": 27,
+  "max_reopen_ms": 115.431292,
+  "max_verify_ms": 296.50025,
+  "model_operations": 2966,
+  "name": "crash-disk",
+  "pass": true,
+  "peak_footprint_mb_parent": 67.0,
+  "peak_rss_mb_parent": 86.9
+}

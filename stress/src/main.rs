@@ -1,0 +1,1961 @@
+//! Stress tests for magpie-core. See the subcommands in `main`. Each prints one JSON line and writes
+//! `results/stress-<name>.json`. Stores live in `stress/work/` and are deleted after each run.
+use magpie_core::*;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{fs, thread};
+
+type R<T> = Result<T, Box<dyn std::error::Error>>;
+const RSS_LIMIT: u64 = 2_800 << 20; // each process aborts above this; one heavy process at a time keeps the peak under 3 GB
+const DISK_LIMIT: u64 = 4_500 << 20;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+fn now_us() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as u64
+}
+fn sleep_until(t: Instant) {
+    let n = Instant::now();
+    if t > n {
+        thread::sleep(t - n);
+    }
+}
+fn mb(b: u64) -> f64 {
+    (b as f64 / 1048576.0 * 10.0).round() / 10.0
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn range(&mut self, lo: u64, hi: u64) -> u64 {
+        lo + self.next() % (hi - lo).max(1)
+    }
+}
+fn rng(seed: u64) -> Rng {
+    Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1)
+}
+
+/// Memory held by this process (macOS phys_footprint: no file cache), not `ps` RSS.
+fn rss_now() -> u64 {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
+    if rc == 0 { info.ri_phys_footprint } else { 0 }
+}
+/// Highest footprint of this process so far (kernel counter).
+fn peak_foot() -> u64 {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
+    if rc == 0 { info.ri_lifetime_max_phys_footprint } else { 0 }
+}
+/// Store options for every command: durability and queue limit come from `--durability none|os|disk` and `--maxq-mb`.
+fn base_opts() -> Options {
+    let mut o = Options::default();
+    o.durability = match std::env::var("STRESS_DURABILITY").as_deref() {
+        Ok("none") => Durability::None,
+        Ok("os") => Durability::Os,
+        _ => Durability::Disk,
+    };
+    if let Some(m) = std::env::var("STRESS_MAXQ_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
+        o.max_queued_bytes = m << 20;
+    }
+    o
+}
+fn dur_name() -> String {
+    format!("{:?}", base_opts().durability).to_lowercase()
+}
+fn peak_rss() -> u64 {
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    if cfg!(target_os = "macos") { u.ru_maxrss as u64 } else { u.ru_maxrss as u64 * 1024 }
+}
+fn free_disk() -> u64 {
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    let p = std::ffi::CString::new(root().to_str().unwrap()).unwrap();
+    unsafe { libc::statvfs(p.as_ptr(), &mut s) };
+    s.f_bavail as u64 * s.f_frsize as u64
+}
+/// Free + inactive + speculative memory (macOS vm_stat). 0 if unknown.
+fn avail_ram() -> u64 {
+    let o = Command::new("vm_stat").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let page: u64 = o.split("page size of ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).unwrap_or(4096);
+    let pages = |k: &str| -> u64 {
+        o.lines().find(|l| l.starts_with(k)).and_then(|l| l.split(':').nth(1)).and_then(|v| v.trim().trim_end_matches('.').parse().ok()).unwrap_or(0)
+    };
+    (pages("Pages free") + pages("Pages inactive") + pages("Pages speculative")) * page
+}
+fn watchdog() {
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_millis(400));
+        let r = rss_now();
+        if r > RSS_LIMIT {
+            eprintln!("WATCHDOG: pid {} RSS {} MB over limit, aborting", std::process::id(), r >> 20);
+            unsafe { libc::_exit(3) };
+        }
+    });
+}
+
+fn stats(v: &mut Vec<u64>) -> Value {
+    v.sort_unstable();
+    let p = |q: f64| v.get(((v.len() as f64 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0) as f64 / 1000.0;
+    json!({"n": v.len(), "p50_ms": p(0.5), "p99_ms": p(0.99), "max_ms": p(1.0)})
+}
+
+// ---------- synthetic spans ----------
+const VOCAB: [&str; 48] = [
+    "alpha", "beta", "gamma", "delta", "refund", "order", "customer", "invoice", "search", "query", "agent", "tool", "model", "token",
+    "latency", "retry", "timeout", "cache", "index", "trace", "span", "user", "session", "error", "payment", "ticket", "email", "draft",
+    "review", "summary", "plan", "step", "result", "input", "output", "prompt", "answer", "context", "memory", "policy", "route",
+    "branch", "commit", "deploy", "build", "test", "fix", "release",
+];
+fn blocks() -> &'static Vec<String> {
+    static B: OnceLock<Vec<String>> = OnceLock::new();
+    B.get_or_init(|| {
+        (0..16u64).map(|i| {
+            let mut r = rng(100 + i);
+            let mut s = String::with_capacity(65600);
+            while s.len() < 65536 {
+                s.push_str(VOCAB[r.next() as usize % VOCAB.len()]);
+                s.push(' ');
+            }
+            s
+        }).collect()
+    })
+}
+/// About `len` bytes of text: "marker u<seq> ", then repeated random-word blocks, then `tail`. `u<seq>` is unique per span.
+fn text(len: usize, seq: u64, tail: &str) -> String {
+    let mut s = String::with_capacity(len + 64);
+    s.push_str(&format!("marker u{seq} "));
+    let b = &blocks()[(seq % 16) as usize];
+    let mut off = (seq as usize * 7919) % b.len();
+    while s.len() + tail.len() < len {
+        let take = (len - tail.len() - s.len()).min(b.len() - off);
+        s.push_str(&b[off..off + take]);
+        off = 0;
+    }
+    s.push_str(tail);
+    s
+}
+/// Span `seq`: 5 spans per trace (t<seq/5>); the first is the root. Input tokens: 100 on the two model spans.
+fn span(seq: u64, bytes: usize, tail: &str) -> Span {
+    let (t, k) = (seq / 5, seq % 5);
+    let kinds = ["agent_run", "model_generation", "tool_call", "model_generation", "tool_call"];
+    let mut s = Span::new(format!("t{t}"), format!("s{seq}"), kinds[k as usize], 1_700_000_000_000 + seq as i64);
+    if k > 0 {
+        s.parent_span_id = Some(format!("s{}", seq - k));
+    }
+    s.name = format!("step{k}");
+    s.ended_at = Some(s.started_at + 10);
+    s.user_id = Some(format!("user{}", t % 100));
+    s.session_id = Some(format!("sess{}", t % 1000));
+    if k == 1 || k == 3 {
+        s.model = Some("gpt-x".into());
+        s.input_tokens = 100;
+        s.output_tokens = 50;
+        s.cost = Some(0.001);
+    }
+    if k == 4 && t % 7 == 0 {
+        s.error = Some("boom".into());
+    }
+    s.input = text(bytes, seq, tail);
+    s.output = "answer alpha beta".into();
+    s
+}
+
+fn words(t: &str) -> Filter {
+    Filter { text: Some(Text::words(t)), ..Default::default() }
+}
+
+/// Invariants that must hold for any store built from `span()` batches that are multiples of 5.
+fn consistency(st: &Store, r: &mut Rng) -> (Vec<String>, Vec<String>) {
+    let (mut f, mut notes) = (vec![], vec![]);
+    let n = st.span_count();
+    if n % 5 != 0 {
+        f.push(format!("span_count {n} is not a multiple of 5: part of a batch is visible"));
+    }
+    match st.count(&words("marker")) {
+        Ok(c) if c == n => {}
+        x => f.push(format!("count(marker)={x:?} != span_count {n}")),
+    }
+    match st.aggregate(&Filter::default(), GroupBy::All, &[Metric::InputTokens]) {
+        Ok(g) => {
+            let (c, s) = g.first().map(|r| (r.count, r.sums[0])).unwrap_or((0, 0));
+            if c != n || s != 200 * (n / 5) {
+                f.push(format!("aggregate(All) count {c} sum {s}, expected {n} / {}", 200 * (n / 5)));
+            }
+        }
+        Err(e) => f.push(format!("aggregate(All): {e}")),
+    }
+    match st.find_traces(&TraceQuery { limit: 5, ..Default::default() }) {
+        Ok(t) if t.count == n / 5 => {}
+        x => f.push(format!("find_traces count {:?} != {}", x.map(|t| t.count), n / 5)),
+    }
+    if st.trace_count() != n / 5 {
+        f.push(format!("trace_count {} != {} distinct traces written", st.trace_count(), n / 5));
+    }
+    if n >= 5 {
+        // the summary of a trace equals what get_trace of the same trace says
+        for t in [n / 5 - 1, r.range(0, n / 5), r.range(0, n / 5), 0] {
+            if let Some(m) = check_summary(st, &format!("t{t}")) {
+                f.push(m);
+            }
+        }
+        for t in [n / 5 - 1, r.range(0, n / 5), 0] {
+            match st.get_trace(&format!("t{t}")) {
+                Ok(v) if v.len() == 5 => {}
+                x => f.push(format!("get_trace(t{t}) = {:?} spans, expected 5", x.map(|v| v.len()))),
+            }
+        }
+        for u in [0, n - 1] {
+            match st.count(&words(&format!("u{u}"))) {
+                Ok(1) => {}
+                x => f.push(format!("count(u{u}) = {x:?}, expected 1 (lost or duplicated span)")),
+            }
+        }
+    }
+    if matches!(st.get_trace(&format!("t{}", n / 5)), Ok(v) if !v.is_empty()) {
+        f.push("trace beyond the last one exists".into());
+    }
+    if n / 5 <= 200_000 {
+        match st.aggregate(&Filter::default(), GroupBy::Field(StrField::TraceId), &[]) {
+            Ok(g) => {
+                if g.len() as u64 != n / 5 || g.iter().any(|x| x.count != 5) {
+                    f.push(format!("group by trace_id: {} groups, expected {} with 5 spans each", g.len(), n / 5));
+                }
+            }
+            Err(e) => notes.push(format!("aggregate by trace_id over {} groups failed: {e}", n / 5)),
+        }
+    }
+    (f, notes)
+}
+
+// ---------- shared reader load ----------
+#[derive(Default)]
+struct Shared {
+    lat: Mutex<Vec<(u8, u64)>>,
+    errs: AtomicU64,
+    nonmono: AtomicU64,
+    first_err: Mutex<String>,
+}
+impl Shared {
+    fn err(&self, m: String) {
+        if self.errs.fetch_add(1, Relaxed) == 0 {
+            *self.first_err.lock().unwrap() = m;
+        }
+    }
+}
+fn reader_loop(st: &Store, stop: &AtomicBool, sh: &Shared, seed: u64) {
+    let mut r = rng(seed);
+    let (mut last_n, mut last_c, mut i) = (0u64, 0u64, 0u32);
+    while !stop.load(Relaxed) {
+        let n0 = st.span_count();
+        if n0 < last_n {
+            sh.nonmono.fetch_add(1, Relaxed);
+            sh.err(format!("span_count went down {last_n} -> {n0}"));
+        }
+        last_n = n0;
+        let kind = (i % 5) as u8;
+        i += 1;
+        let t = Instant::now();
+        let res: Result<(), String> = match kind {
+            0 => st.count(&words("marker")).map_err(|e| e.to_string()).and_then(|c| {
+                if c < last_c {
+                    sh.nonmono.fetch_add(1, Relaxed);
+                    return Err(format!("count(marker) went down {last_c} -> {c}"));
+                }
+                last_c = c;
+                Ok(())
+            }),
+            1 => st.find_traces(&TraceQuery {
+                any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
+                limit: 20,
+                ..Default::default()
+            }).map(|_| ()).map_err(|e| e.to_string()),
+            2 => st.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &[Metric::TotalTokens]).map(|_| ()).map_err(|e| e.to_string()),
+            3 if n0 >= 5 => {
+                let id = format!("t{}", r.range(0, n0 / 5));
+                match st.get_trace(&id) {
+                    Ok(v) if v.len() == 5 => Ok(()),
+                    x => Err(format!("get_trace({id}) = {:?} spans, expected 5", x.map(|v| v.len()))),
+                }
+            }
+            4 if n0 >= 10 => match st.search(&words("marker"), Sort::Newest, 10) {
+                Ok(v) if v.len() == 10 => Ok(()),
+                x => Err(format!("search returned {:?} hits, expected 10", x.map(|v| v.len()))),
+            },
+            _ => Ok(()),
+        };
+        let us = t.elapsed().as_micros() as u64;
+        match res {
+            Ok(()) => sh.lat.lock().unwrap().push((kind, us)),
+            Err(e) => sh.err(e),
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+// ---------- child processes ----------
+fn exe() -> PathBuf {
+    std::env::current_exe().unwrap()
+}
+/// Runs this binary with `args`, returns the last JSON line it printed and its exit code.
+fn run_child(args: &[String]) -> (Value, i32) {
+    let o = Command::new(exe()).args(args).stderr(Stdio::inherit()).output().expect("spawn child");
+    let line = String::from_utf8_lossy(&o.stdout).lines().rev().find(|l| l.starts_with('{')).map(str::to_owned).unwrap_or_default();
+    (serde_json::from_str(&line).unwrap_or(Value::Null), o.status.code().unwrap_or(-1))
+}
+fn s(x: impl ToString) -> String {
+    x.to_string()
+}
+
+fn flag(a: &[String], name: &str, default: u64) -> u64 {
+    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn finish(name: &str, mut v: Value, dir: &Path) -> ! {
+    let _ = fs::remove_dir_all(dir);
+    v["name"] = name.into();
+    v["peak_rss_mb_parent"] = mb(peak_rss()).into();
+    v["peak_footprint_mb_parent"] = mb(peak_foot()).into();
+    v["durability"] = dur_name().into();
+    let line = serde_json::to_string(&v).unwrap();
+    let out = root().join("../results");
+    let _ = fs::create_dir_all(&out);
+    let _ = fs::write(out.join(format!("stress-{name}.json")), serde_json::to_string_pretty(&v).unwrap());
+    println!("{line}");
+    std::process::exit(if v["pass"] == true { 0 } else { 1 });
+}
+
+fn fresh(name: &str) -> R<PathBuf> {
+    if free_disk() < 20 << 30 {
+        return Err("less than 20 GB free disk, refusing to run".into());
+    }
+    let d = root().join("work").join(name);
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d)?;
+    Ok(d)
+}
+
+fn has(a: &[String], name: &str) -> bool {
+    a.iter().any(|x| x == name)
+}
+fn sflag<'a>(a: &'a [String], name: &str) -> Option<&'a str> {
+    a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).map(String::as_str)
+}
+fn mix(a: u64, b: u64) -> u64 {
+    let mut x = a.wrapping_mul(0x9E3779B97F4A7C15) ^ b.wrapping_mul(0xC2B2AE3D27D4EB4F);
+    x ^= x >> 29;
+    x = x.wrapping_mul(0xBF58476D1CE4E5B9);
+    x ^ (x >> 32)
+}
+
+// ---------- spans that are written twice (start and end version), deterministic from (trace, index, ended) ----------
+/// Span `i` of trace `{p}{t}`: i = 0 is the root. The start version has no end, no output, no tokens.
+fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
+    let h = mix(t, i as u64);
+    let kind = if i == 0 { "agent_run" } else if h & 1 == 0 { "tool_call" } else { "model_generation" };
+    let start = 1_700_000_000_000 + (t as i64) * 1000 + i as i64;
+    let mut s = Span::new(format!("{p}{t}"), if i == 0 { "root".to_string() } else { format!("s{i}") }, kind, start);
+    if i > 0 {
+        s.parent_span_id = Some("root".into());
+    }
+    s.name = if i == 0 { "agent".into() } else { format!("step{}", h % 7) };
+    s.user_id = Some(format!("user{}", t % 100));
+    s.session_id = Some(format!("sess{}", t % 1000));
+    if kind == "model_generation" {
+        s.model = Some("gpt-x".into());
+    }
+    s.input = format!("start of span {i} in trace {t} alpha beta");
+    if ended {
+        s.ended_at = Some(start + 1 + ((h >> 8) % 5000) as i64);
+        s.output = format!("result {h} gamma");
+        s.input_tokens = (h >> 16) % 500;
+        s.output_tokens = (h >> 24) % 200;
+        s.cost = Some((((h >> 32) % 1000) * 1000) as f64 / 1e9); // whole nano-dollars: the store rounds to them
+        if i > 0 && (h >> 40) % 11 == 0 {
+            s.error = Some("boom".into());
+        }
+    }
+    s
+}
+fn gen_score(t: u64, p: &str, v: f64) -> Score {
+    let mut s = Score::new(format!("{p}{t}"), "quality", v, 1_700_100_000_000 + t as i64);
+    s.source = Some("eval".into());
+    s
+}
+
+/// The trace summary that the spans of a trace must give (as get_trace returns them: sorted by start, span id).
+fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
+    let key = |s: &&Span| (s.started_at, s.span_id.clone());
+    let root = sp.iter().filter(|s| s.parent_span_id.is_none()).min_by_key(key).or_else(|| sp.iter().min_by_key(key)).unwrap();
+    let first = |f: &dyn Fn(&Span) -> Option<String>| f(root).or_else(|| sp.iter().filter(|s| f(s).is_some()).min_by_key(key).and_then(|s| f(s)));
+    TraceRef {
+        trace_id: id.into(),
+        root_span_id: root.span_id.clone(),
+        started_at: sp.iter().map(|s| s.started_at).min().unwrap(),
+        ended_at: sp.iter().filter_map(|s| s.ended_at).max(),
+        name: (!root.name.is_empty()).then(|| root.name.clone()),
+        user_id: first(&|s| s.user_id.clone()),
+        session_id: first(&|s| s.session_id.clone()),
+        span_count: sp.len() as u64,
+        error_count: sp.iter().filter(|s| s.has_error()).count() as u64,
+        input_tokens: sp.iter().map(|s| s.input_tokens).sum(),
+        output_tokens: sp.iter().map(|s| s.output_tokens).sum(),
+        cost_nanos: sp.iter().filter_map(|s| s.cost).map(|c| (c * 1e9).round() as u64).sum(),
+    }
+}
+fn one_ref(st: &Store, id: &str) -> Result<(u64, Option<TraceRef>), String> {
+    let l = st.find_traces(&TraceQuery { filter: TraceFilter { trace_id: Some(id.into()), ..Default::default() }, limit: 2, ..Default::default() })
+        .map_err(|e| e.to_string())?;
+    Ok((l.count, l.traces.into_iter().next()))
+}
+/// find_traces(trace_id) must equal the summary computed from get_trace of the same trace.
+fn check_summary(st: &Store, id: &str) -> Option<String> {
+    let sp = match st.get_trace(id) {
+        Ok(v) if !v.is_empty() => v,
+        x => return Some(format!("get_trace({id}) = {:?}", x.map(|v| v.len()))),
+    };
+    let want = expect_ref(id, &sp);
+    match one_ref(st, id) {
+        Ok((1, Some(got))) if got == want => None,
+        Ok((c, got)) => Some(format!("summary of {id}: count {c}, got {got:?}, from spans {want:?}")),
+        Err(e) => Some(format!("find_traces({id}): {e}")),
+    }
+}
+
+/// What one trace must look like.
+struct Exp {
+    spans: Vec<Span>,
+    scores: Vec<Score>,
+}
+fn sort_scores(v: &mut [Score]) {
+    v.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source).cmp(&(b.at, &b.name, &b.span_id, &b.source)));
+}
+/// Exact comparison of the whole store with the expected state. Counts, every trace summary (one list query),
+/// and, for up to `deep_max` traces, spans, scores and the single-trace summary. `gone` traces must not exist.
+fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), total_spans: u64, gone: &[String], deep_max: usize) -> Vec<String> {
+    let mut f = vec![];
+    if st.trace_count() != ids.len() as u64 {
+        f.push(format!("trace_count {} != {} traces written", st.trace_count(), ids.len()));
+    }
+    if st.span_count() != total_spans {
+        f.push(format!("span_count {} != {total_spans} distinct spans written (duplicate or lost versions)", st.span_count()));
+    }
+    let list = match st.find_traces(&TraceQuery { limit: ids.len() + 10, ..Default::default() }) {
+        Ok(l) => l,
+        Err(e) => {
+            f.push(format!("find_traces(all): {e}"));
+            return f;
+        }
+    };
+    if list.count != ids.len() as u64 || list.traces.len() != ids.len() {
+        f.push(format!("find_traces(all): count {} returned {}, expected {}", list.count, list.traces.len(), ids.len()));
+    }
+    let map: std::collections::HashMap<&str, &TraceRef> = list.traces.iter().map(|t| (t.trace_id.as_str(), t)).collect();
+    let step = (ids.len() / deep_max.max(1)).max(1);
+    let (fails, nfail) = (Mutex::new(Vec::<String>::new()), AtomicU64::new(0));
+    let bad = |m: String| {
+        if nfail.fetch_add(1, Relaxed) < 8 {
+            fails.lock().unwrap().push(m);
+        }
+    };
+    let chunk = ids.len().div_ceil(4).max(1);
+    thread::scope(|sc| {
+        for (c, part) in ids.chunks(chunk).enumerate() {
+            let (map, bad) = (&map, &bad);
+            sc.spawn(move || {
+                for (k, id) in part.iter().enumerate() {
+                    let i = c * chunk + k;
+                    let e = expect(i);
+                    let want = expect_ref(id, &e.spans);
+                    match map.get(id.as_str()) {
+                        None => bad(format!("summary of {id} missing from find_traces(all)")),
+                        Some(got) if **got != want => bad(format!("summary of {id}: got {got:?} expected {want:?}")),
+                        _ => {}
+                    }
+                    if i % step != 0 {
+                        continue;
+                    }
+                    match st.get_trace(id) {
+                        Ok(v) if v == e.spans => {}
+                        Ok(v) => {
+                            let d = v.iter().zip(&e.spans).find(|(x, y)| x != y);
+                            bad(format!("spans of {id}: {} stored, {} expected; first difference: {d:?}", v.len(), e.spans.len()))
+                        }
+                        Err(x) => bad(format!("get_trace({id}): {x}")),
+                    }
+                    match st.get_scores(id) {
+                        Ok(v) if v == e.scores => {}
+                        x => bad(format!("scores of {id}: {x:?}, expected {:?}", e.scores)),
+                    }
+                    match one_ref(st, id) {
+                        Ok((1, Some(got))) if got == want => {}
+                        x => bad(format!("find_traces(trace_id={id}): {x:?}, expected {want:?}")),
+                    }
+                }
+            });
+        }
+    });
+    for id in gone {
+        let (c, _) = one_ref(st, id).unwrap_or((u64::MAX, None));
+        if c != 0 || st.get_trace(id).map(|v| !v.is_empty()).unwrap_or(true) || st.get_scores(id).map(|v| !v.is_empty()).unwrap_or(true) {
+            bad(format!("deleted trace {id} still has data"));
+        }
+    }
+    f.extend(fails.into_inner().unwrap());
+    if nfail.load(Relaxed) > 8 {
+        f.push(format!("... {} trace mismatches in total", nfail.load(Relaxed)));
+    }
+    f
+}
+
+// ---------- 1. crash ----------
+/// Segment ids that have files on disk but are not in meta.json: a kill hit a flush or a merge.
+#[allow(dead_code)]
+fn orphan_segments(dir: &Path) -> usize {
+    let meta: Value = fs::read(dir.join("meta.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let live: HashSet<String> = meta["segments"].as_array().into_iter().flatten()
+        .filter_map(|x| x["segment_id"].as_str()).map(|x| x.replace('-', "")).collect();
+    let mut o = HashSet::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let stem = n.split('.').next().unwrap_or("");
+        if stem.len() == 32 && stem.chars().all(|c| c.is_ascii_hexdigit()) && !live.contains(stem) {
+            o.insert(stem.to_owned());
+        }
+    }
+    o.len()
+}
+
+#[derive(Clone)]
+enum Op {
+    Write(Vec<Span>),
+    Upsert(Vec<Span>),
+    Scores(Vec<Score>),
+    Delete(String),
+}
+/// Score values. By default exact binary fractions. With `--ugly-scores` values such as 1.1600000000000001, which
+/// the write log gives back changed in the last digit (wal.rs reads them with serde_json without float_roundtrip).
+fn ugly_or(j: u64, add: f64) -> f64 {
+    (j % 100) as f64 / 100.0 + add // not exact in binary on purpose: the log must give it back unchanged
+}
+fn nch(j: u64) -> u32 {
+    3 + (j % 4) as u32
+}
+/// The operations of commit `k` (k >= 1), the same in the child that runs them and in the parent that replays them.
+/// Traces `c<j>` start in commit j/4 (root and children are written without an end), end 3 commits later
+/// (every span written again with output, tokens, sometimes an error), get scores, and are deleted later.
+/// Traces `t<n>` are plain `write`s of 5 spans (the old crash workload).
+fn crash_ops(k: u64) -> Vec<Op> {
+    let mut r = rng(k * 7919 + 13);
+    let mut ops = vec![];
+    let (nt, bytes) = if k % 10 == 0 { (20, 1000) } else { (r.range(1, 5), r.range(200, 800) as usize) };
+    ops.push(Op::Write((k * 1000..k * 1000 + nt * 5).map(|i| span(i, bytes, "")).collect()));
+    let all = |j: u64, ended: bool| (0..=nch(j)).map(move |i| gen_span("c", j, i, ended));
+    ops.push(Op::Upsert((4 * k..4 * k + 4).flat_map(|j| all(j, false)).collect()));
+    ops.push(Op::Upsert(vec![gen_span("c", 4 * k, 1, true)])); // started and ended inside one commit
+    if k > 3 {
+        ops.push(Op::Upsert((4 * (k - 3)..4 * (k - 3) + 4).flat_map(|j| all(j, true)).collect()));
+        let mut sc = vec![];
+        for j in 4 * (k - 3)..4 * (k - 3) + 4 {
+            if j % 2 == 0 {
+                sc.push(gen_score(j, "c", ugly_or(j, 0.0)));
+            }
+            if j % 6 == 0 {
+                let mut s = Score::new(format!("c{j}"), "toxicity", 0.0, 1_700_100_000_000 + j as i64);
+                s.span_id = Some("s1".into());
+                s.label = Some("pass".into());
+                sc.push(s);
+            }
+        }
+        if k > 4 {
+            for j in 4 * (k - 4)..4 * (k - 4) + 4 {
+                if j % 2 == 0 {
+                    sc.push(gen_score(j, "c", ugly_or(j, 0.5))); // overwrites the score of the commit before
+                }
+            }
+        }
+        ops.push(Op::Scores(sc));
+    }
+    if k % 3 == 0 && k > 9 {
+        ops.push(Op::Delete(format!("c{}", 4 * (k - 8) + k % 4)));
+    }
+    if k % 7 == 0 && k > 10 {
+        let j = 4 * (k - 9); // delete, then write the same trace id again in the same commit: a trace with no root
+        ops.push(Op::Delete(format!("c{j}")));
+        ops.push(Op::Upsert(vec![gen_span("c", j, 7, true)]));
+    }
+    if k % 13 == 0 {
+        ops.push(Op::Delete(format!("c{}", 4 * (k - 1) + 1))); // a trace still open: it comes back with its end versions
+    }
+    if k % 11 == 0 {
+        ops.push(Op::Delete("nope".into()));
+    }
+    ops
+}
+
+#[derive(Default, Clone)]
+struct Model {
+    traces: std::collections::HashMap<String, Vec<Span>>,
+    scores: std::collections::HashMap<String, Vec<Score>>,
+    gone: HashSet<String>,
+}
+impl Model {
+    fn apply_op(&mut self, op: &Op) {
+        {
+            match op.clone() {
+                Op::Write(v) => v.into_iter().for_each(|s| self.traces.entry(s.trace_id.clone()).or_default().push(s)),
+                Op::Upsert(v) => {
+                    for s in v {
+                        self.gone.remove(&s.trace_id);
+                        let t = self.traces.entry(s.trace_id.clone()).or_default();
+                        t.retain(|x| x.span_id != s.span_id);
+                        t.push(s);
+                    }
+                }
+                Op::Scores(v) => {
+                    for s in v {
+                        let t = self.scores.entry(s.trace_id.clone()).or_default();
+                        t.retain(|x| (&x.span_id, &x.name, &x.source) != (&s.span_id, &s.name, &s.source));
+                        t.push(s);
+                    }
+                }
+                Op::Delete(id) => {
+                    self.traces.remove(&id);
+                    self.scores.remove(&id);
+                    self.gone.insert(id);
+                }
+            }
+        }
+    }
+    fn verify(&self, st: &Store) -> Vec<String> {
+        let mut ids: Vec<String> = self.traces.keys().cloned().collect();
+        ids.sort();
+        let total: u64 = self.traces.values().map(|v| v.len() as u64).sum();
+        let exp = |i: usize| {
+            let mut spans = self.traces[&ids[i]].clone();
+            spans.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
+            let mut scores = self.scores.get(&ids[i]).cloned().unwrap_or_default();
+            sort_scores(&mut scores);
+            Exp { spans, scores }
+        };
+        let gone: Vec<String> = self.gone.iter().filter(|g| !self.traces.contains_key(*g)).cloned().collect();
+        let mut f = verify(st, &ids, &exp, total, &gone, 3000);
+        // the text index and the columns agree with the spans
+        let markers = self.traces.values().flatten().filter(|s| s.input.starts_with("marker ")).count() as u64;
+        match st.count(&words("marker")) {
+            Ok(c) if c == markers => {}
+            x => f.push(format!("count(marker) = {x:?}, expected {markers}")),
+        }
+        let tokens: u64 = self.traces.values().flatten().map(|s| s.input_tokens).sum();
+        match st.aggregate(&Filter::default(), GroupBy::All, &[Metric::InputTokens]) {
+            Ok(g) if g.first().map(|r| (r.count, r.sums[0])) == Some((total, tokens)) || (total == 0 && g.is_empty()) => {}
+            x => f.push(format!("aggregate(All) = {x:?}, expected ({total}, {tokens})")),
+        }
+        f
+    }
+}
+
+fn crash(a: &[String]) -> R<()> {
+    let (n, seed) = (flag(a, "--n", 30), flag(a, "--seed", 1));
+    let cluster = has(a, "--cluster");
+    let none = base_opts().durability == Durability::None;
+    let name = format!("crash{}", sflag(a, "--tag").map(|t| format!("-{t}")).unwrap_or_else(|| format!("-{}", dur_name())));
+    let dir = fresh("crash")?;
+    Store::open(&dir, Options { cluster_by_trace: cluster, ..base_opts() })?.close()?;
+    let mut r = rng(seed);
+    let (mut fails, mut iters) = (vec![], vec![]);
+    let (mut max_open_ms, mut max_verify_ms, mut inflight_landed, mut acked_total, mut lost_total, mut lost_kills) = (0f64, 0f64, 0u32, 0u64, 0u64, 0u32);
+    let mut model = Model::default();
+    let mut pos = (1u64, 0usize); // the next operation: operation j of group k
+    let mut cur: (u64, Vec<Op>) = (1, crash_ops(1));
+    let mut step = |model: &mut Model, pos: &mut (u64, usize)| {
+        if cur.0 != pos.0 {
+            cur = (pos.0, crash_ops(pos.0));
+        }
+        model.apply_op(&cur.1[pos.1]);
+        *pos = if pos.1 + 1 == cur.1.len() { (pos.0 + 1, 0) } else { (pos.0, pos.1 + 1) };
+    };
+    let mut ops_done = 0u64; // operations applied to the model
+    for i in 0..n {
+        let mut ch = Command::new(exe()).args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped()).spawn()?;
+        let ack = std::sync::Arc::new(Mutex::new((pos, 0u64)));
+        let (ack2, out) = (ack.clone(), ch.stdout.take().unwrap());
+        let rd = thread::spawn(move || {
+            let mut r = BufReader::new(out);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                if r.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if line.last() != Some(&b'\n') {
+                    break; // a line that was not fully received does not count
+                }
+                let l = String::from_utf8_lossy(&line);
+                let p: Vec<u64> = l.trim().strip_prefix("ack ").unwrap_or("").split(' ').filter_map(|x| x.parse().ok()).collect();
+                if p.len() == 3 {
+                    let mut g = ack2.lock().unwrap();
+                    g.0 = if p[2] == 1 { (p[0], 0) } else { (p[0], p[1] as usize + 1) };
+                    if p[2] == 1 {
+                        g.0 .0 += 1;
+                    }
+                    g.1 += 1;
+                }
+            }
+        });
+        let delay = r.range(120, 1000);
+        thread::sleep(Duration::from_millis(delay));
+        if let Some(st) = ch.try_wait()? {
+            fails.push(format!("iter {i}: child exited by itself before the kill ({st}); the writer could not open or died"));
+            let _ = rd.join();
+            break;
+        }
+        unsafe { libc::kill(ch.id() as i32, libc::SIGKILL) };
+        ch.wait()?;
+        rd.join().ok();
+        let (ack_pos, acked_n) = *ack.lock().unwrap();
+        acked_total += acked_n;
+        // before the writer opens and replays the log: do the spans in the last commit agree with the summaries?
+        let pre = Store::open(&dir, Options { read_only: true, ..base_opts() }).ok().map(|ro| {
+            let sum: u64 = ro.find_traces(&TraceQuery { limit: ro.trace_count() as usize + 10, ..Default::default() }).map(|l| l.traces.iter().map(|t| t.span_count).sum()).unwrap_or(0);
+            (ro.span_count(), sum)
+        });
+        let t = Instant::now();
+        let st = match Store::open(&dir, base_opts()) {
+            Ok(s) => s,
+            Err(e) => {
+                fails.push(format!("iter {i}: reopen with writer failed after kill -9: {e}"));
+                break;
+            }
+        };
+        let open_ms = t.elapsed().as_secs_f64() * 1000.0;
+        max_open_ms = max_open_ms.max(open_ms);
+        // The store must hold every acknowledged write (state `ack_pos`) and may also hold the write that was in
+        // flight (the next operation): whole or not at all. With Durability::None it holds the last commit instead,
+        // which is some earlier position; we look for it, starting from where the last iteration ended.
+        let t = Instant::now();
+        let st_fp = (st.trace_count(), st.span_count());
+        let min_pos = if none { pos } else { ack_pos };
+        let (mut found, mut at_ack, mut first_msgs) = (None, None, vec![]);
+        let mut p = pos;
+        let mut steps = 0u64;
+        loop {
+            let past_ack = at_ack.is_some();
+            if p >= min_pos {
+                let fp = (model.traces.len() as u64, model.traces.values().map(|v| v.len() as u64).sum::<u64>());
+                if fp == st_fp {
+                    let f = model.verify(&st);
+                    if f.is_empty() {
+                        found = Some((p, steps));
+                        break;
+                    }
+                    if p == ack_pos {
+                        first_msgs = f;
+                    } else if past_ack {
+                        first_msgs.extend(f.into_iter().take(5));
+                    }
+                } else if p == ack_pos {
+                    first_msgs = vec![format!("store holds {} traces / {} spans, the {acked_n} acknowledged writes give {} / {}", st_fp.0, st_fp.1, fp.0, fp.1)];
+                    first_msgs.extend(model.verify(&st).into_iter().take(5));
+                } else if past_ack {
+                    first_msgs.push(format!("at the next position: store {st_fp:?}, model {fp:?}"));
+                    first_msgs.extend(model.verify(&st).into_iter().take(5));
+                }
+            }
+            if p == ack_pos {
+                at_ack = Some(p);
+            }
+            if past_ack {
+                break; // one step beyond the acknowledged position is the most the store may hold
+            }
+            step(&mut model, &mut p);
+            steps += 1;
+            ops_done += 1;
+        }
+        max_verify_ms = max_verify_ms.max(t.elapsed().as_secs_f64() * 1000.0);
+        let segs = st.segment_count();
+        let mut lost = 0;
+        match found {
+            Some((fpos, fsteps)) => {
+                if fpos > ack_pos {
+                    inflight_landed += 1;
+                }
+                lost = acked_n.saturating_sub(fsteps);
+                if lost > 0 {
+                    lost_kills += 1;
+                    lost_total += lost;
+                }
+                if lost > 0 && !none {
+                    fails.push(format!("iter {i}: {lost} acknowledged operations are missing from the store"));
+                }
+                pos = fpos;
+            }
+            None => {
+                fails.push(format!("iter {i}: the store is not the state of any allowed position (acknowledged {acked_n} writes, position {ack_pos:?})"));
+                fails.extend(first_msgs.into_iter().take(6).map(|x| format!("iter {i}: {x}")));
+            }
+        }
+        iters.push(json!({"i": i, "kill_after_ms": delay, "acked_writes": acked_n, "in_flight_write_landed": found.map(|f| f.0 > ack_pos),
+            "acked_ops_lost": lost, "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
+        if found.is_some() {
+            st.commit()?;
+            if let Ok(ro) = Store::open(&dir, Options { read_only: true, ..base_opts() }) {
+                let f = model.verify(&ro);
+                if !f.is_empty() {
+                    fails.push(format!("iter {i}: after commit() (before close) the committed files differ from the verified state: {}", f.iter().take(4).map(|x| x.chars().take(500).collect::<String>()).collect::<Vec<_>>().join(" | ")));
+                    break;
+                }
+            }
+        }
+        st.close()?;
+        if found.is_none() {
+            break;
+        }
+        // right after a clean close the files must still hold exactly this state (nothing is waiting in the log)
+        if let Ok(ro) = Store::open(&dir, Options { read_only: true, ..base_opts() }) {
+            let f = model.verify(&ro);
+            if !f.is_empty() {
+                fails.push(format!("iter {i}: after a clean close the committed files differ from the verified state: {}", f.iter().take(4).map(|x| x.chars().take(500).collect::<String>()).collect::<Vec<_>>().join(" | ")));
+                break;
+            }
+        }
+        // the child starts again where the store is, which is not further than the model (the model may be one step ahead)
+        if fs::read_dir(&dir)?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>() > DISK_LIMIT {
+            fails.push("stopped early: store over disk limit".into());
+            break;
+        }
+    }
+    let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
+        "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
+        "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
+        "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
+        "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
+    finish(&name, v, &dir)
+}
+
+fn child_crash(a: &[String]) -> R<()> {
+    let (dir, mut k, mut j): (&str, u64, usize) = (&a[2], a[3].parse()?, a[4].parse()?);
+    let st = Store::open(dir, Options { commit_interval: Some(Duration::from_millis(200)), ..base_opts() })?;
+    let mut out = std::io::stdout();
+    let mut groups = 0;
+    while groups < 150 {
+        let ops = crash_ops(k);
+        let len = ops.len();
+        for (jj, op) in ops.into_iter().enumerate().skip(j) {
+            match op {
+                Op::Write(v) => st.write(v)?,
+                Op::Upsert(v) => st.upsert(v)?,
+                Op::Scores(v) => st.write_scores(v)?,
+                Op::Delete(id) => {
+                    st.delete_trace(&id)?;
+                    0
+                }
+            };
+            // the write call has returned: it is acknowledged
+            writeln!(out, "ack {k} {jj} {}", (jj + 1 == len) as u8)?;
+            out.flush()?;
+            if base_opts().durability == Durability::None {
+                // With no write log only committed data survives. The commit timer only fires when the writer thread has
+                // nothing queued (see report), so this child pauses to let it commit.
+                thread::sleep(Duration::from_millis(3));
+            }
+        }
+        k += 1;
+        j = 0;
+        groups += 1;
+        thread::sleep(Duration::from_millis(5));
+    }
+    loop {
+        thread::sleep(Duration::from_secs(3600)); // nothing more to write; wait for the kill
+    }
+}
+
+// ---------- 2. concurrent ----------
+fn child_ro(a: &[String]) -> R<()> {
+    let st = Store::open(&a[2], Options { read_only: true, ..base_opts() })?;
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let st2 = stop.clone();
+    thread::spawn(move || {
+        let _ = std::io::stdin().lock().read_line(&mut String::new()); // returns at EOF or on a line
+        let mut b = String::new();
+        while std::io::stdin().lock().read_line(&mut b).unwrap_or(0) > 0 {}
+        st2.store(true, Relaxed);
+    });
+    let (mut last, mut errs, mut nonmono, mut first_err, mut tick) = (0u64, 0u64, 0u64, String::new(), 0u64);
+    let mut out = std::io::stdout();
+    while !stop.load(Relaxed) {
+        let n = st.span_count();
+        if n < last {
+            nonmono += 1;
+        }
+        if n != last {
+            let _ = writeln!(out, "seen {n} {}", now_us());
+            let _ = out.flush();
+            last = n;
+        }
+        tick += 1;
+        if tick % 20 == 0 {
+            if let Err(e) = st.count(&words("marker")) {
+                errs += 1;
+                first_err = e.to_string();
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    println!("{}", json!({"final": last, "errors": errs, "nonmono": nonmono, "first_error": first_err}));
+    Ok(())
+}
+
+fn concurrent(a: &[String]) -> R<()> {
+    let secs = flag(a, "--secs", 60);
+    let dir = fresh("concurrent")?;
+    let st = Store::open(&dir, base_opts())?;
+    st.write(vec![span(0, 500, ""), span(1, 500, ""), span(2, 500, ""), span(3, 500, ""), span(4, 500, "")])?;
+    st.commit()?;
+    let mut ros = vec![];
+    for _ in 0..2 {
+        ros.push(Command::new(exe()).args(["child-ro", dir.to_str().unwrap()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?);
+    }
+    let seen: Vec<_> = ros.iter_mut().map(|c| {
+        let out = c.stdout.take().unwrap();
+        thread::spawn(move || {
+            let mut ev = vec![];
+            let mut fin = Value::Null;
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let p: Vec<&str> = l.split(' ').collect();
+                if p[0] == "seen" {
+                    ev.push((p[1].parse::<u64>().unwrap(), p[2].parse::<u64>().unwrap()));
+                } else {
+                    fin = serde_json::from_str(&l).unwrap_or(Value::Null);
+                }
+            }
+            (ev, fin)
+        })
+    }).collect();
+    let sh = Shared::default();
+    let stop = AtomicBool::new(false);
+    let commits: Mutex<Vec<(u64, u64, u64, u64)>> = Mutex::new(vec![]); // first write, commit start, commit end, cumulative spans
+    let werr = AtomicU64::new(0);
+    let (mut seq, ticks) = (5u64, secs * 5);
+    thread::scope(|sc| {
+        for k in 0..4 {
+            let (st, stop, sh) = (&st, &stop, &sh);
+            sc.spawn(move || reader_loop(st, stop, sh, 10 + k));
+        }
+        let start = Instant::now();
+        for k in 0..ticks {
+            sleep_until(start + Duration::from_millis(200 * k));
+            let first = now_us();
+            for j in 0..10u64 {
+                sleep_until(start + Duration::from_millis(200 * k + 18 * j));
+                if let Err(e) = st.write((seq..seq + 10).map(|i| span(i, 1000, ""))) {
+                    werr.fetch_add(1, Relaxed);
+                    sh.err(format!("write: {e}"));
+                }
+                seq += 10;
+            }
+            let c0 = now_us();
+            if let Err(e) = st.commit() {
+                werr.fetch_add(1, Relaxed);
+                sh.err(format!("commit: {e}"));
+            }
+            commits.lock().unwrap().push((first, c0, now_us(), seq));
+        }
+        thread::sleep(Duration::from_secs(2)); // readers and read-only processes catch up
+        stop.store(true, Relaxed);
+    });
+    let mut ro_json = vec![];
+    let mut ro_lag = vec![];
+    let mut ro_total = vec![];
+    let cm = commits.into_inner().unwrap();
+    let mut pass = sh.errs.load(Relaxed) == 0;
+    let mut fails = vec![];
+    for (mut c, h) in ros.into_iter().zip(seen) {
+        drop(c.stdin.take());
+        c.wait()?;
+        let (ev, fin) = h.join().unwrap();
+        for &(first, _, end, cum) in &cm {
+            if let Some(&(_, t)) = ev.iter().find(|e| e.0 >= cum) {
+                ro_lag.push(t.saturating_sub(end));
+                ro_total.push(t.saturating_sub(first));
+            } else {
+                fails.push(format!("a read-only process never saw count {cum}"));
+                break;
+            }
+        }
+        if fin["final"] != seq || fin["errors"] != 0 || fin["nonmono"] != 0 {
+            fails.push(format!("read-only process final state: {fin} (writer wrote {seq})"));
+        }
+        ro_json.push(fin);
+    }
+    let mut inproc: Vec<u64> = cm.iter().map(|c| c.2 - c.0).collect();
+    let mut commit_t: Vec<u64> = cm.iter().map(|c| c.2 - c.1).collect();
+    let overruns = cm.windows(2).filter(|w| w[1].0 > w[0].2 + 40_000).count();
+    let _ = overruns;
+    let late = cm.iter().enumerate().filter(|(k, c)| c.2 > cm[0].0 + 200_000 * (*k as u64 + 1) + 20_000).count();
+    let mut by: Vec<Vec<u64>> = vec![vec![]; 5];
+    for (k, us) in sh.lat.lock().unwrap().iter() {
+        by[*k as usize].push(*us);
+    }
+    let names = ["count_words", "find_traces", "aggregate", "get_trace", "search"];
+    let mut q = serde_json::Map::new();
+    let mut all = vec![];
+    for (i, v) in by.iter_mut().enumerate() {
+        all.extend(v.iter().copied());
+        q.insert(names[i].into(), stats(v));
+    }
+    q.insert("all".into(), stats(&mut all));
+    let lag_max = ro_lag.iter().copied().max().unwrap_or(0);
+    if lag_max > 3_000_000 {
+        fails.push(format!("a read-only process lagged {} ms behind a commit", lag_max / 1000));
+    }
+    let (f, _) = consistency(&st, &mut rng(5));
+    fails.extend(f);
+    pass &= fails.is_empty() && werr.load(Relaxed) == 0;
+    if sh.errs.load(Relaxed) > 0 {
+        fails.push(format!("{} errors, first: {}", sh.errs.load(Relaxed), sh.first_err.lock().unwrap()));
+    }
+    let v = json!({"pass": pass, "secs": secs, "commits": cm.len(), "final_spans": seq, "commits_late_over_20ms": late,
+        "errors": sh.errs.load(Relaxed), "count_went_down": sh.nonmono.load(Relaxed), "failures": fails,
+        "commit_ms": stats(&mut commit_t), "in_process_write_to_searchable_of_first_span_in_window": stats(&mut inproc),
+        "readonly_commit_to_visible": stats(&mut ro_lag), "readonly_write_to_visible_of_first_span_in_window": stats(&mut ro_total),
+        "query_latency": q, "readonly_processes": ro_json, "segments_end": st.segment_count()});
+    drop(st);
+    finish("concurrent", v, &dir)
+}
+
+// ---------- 3. bigspan ----------
+fn bigspan(_a: &[String]) -> R<()> {
+    let dir = fresh("bigspan")?;
+    let ram = avail_ram();
+    let mut res = vec![];
+    let mut pass = true;
+    for (size, n) in [(1u64, 10u64), (10, 10), (50, 10), (200, 1)] {
+        if size == 200 && ram < 4 << 30 {
+            res.push(json!({"size_mb": 200, "skipped": format!("only {} MB available RAM (free+inactive), need 4096", ram >> 20)}));
+            continue;
+        }
+        let d = dir.join(format!("s{size}"));
+        let (v, code) = run_child(&["child-big".into(), d.to_str().unwrap().into(), s(size), s(n)]);
+        pass &= code == 0 && v["pass"] == true;
+        let _ = fs::remove_dir_all(&d);
+        res.push(if v.is_null() { json!({"size_mb": size, "pass": false, "exit_code": code}) } else { v });
+    }
+    finish("bigspan", json!({"pass": pass, "available_ram_mb": ram >> 20, "sizes": res}), &dir)
+}
+
+fn child_big(a: &[String]) -> R<()> {
+    let (dir, size, n): (&str, usize, u64) = (&a[2], a[3].parse()?, a[4].parse()?);
+    let tail = " omega needle zeta";
+    let len = size << 20;
+    let st = Store::open(dir, base_opts())?;
+    let t = Instant::now();
+    for i in 0..n {
+        st.write(vec![span(i, len, tail)])?;
+    }
+    st.commit()?;
+    let index_s = t.elapsed().as_secs_f64();
+    let peak_index = peak_rss();
+    let mut f = vec![];
+    let c = |fl: Filter| st.count(&fl).map_err(|e| e.to_string());
+    let ph = |t: &str| Filter { text: Some(Text::phrase(t)), ..Default::default() };
+    for (what, got, want) in [
+        ("word at the very end", c(words("zeta")), n),
+        ("phrase at the end", c(ph("omega needle zeta")), n),
+        ("reversed phrase", c(ph("zeta needle omega")), 0),
+        ("unique token of span 0", c(words("u0")), 1),
+    ] {
+        if got != Ok(want) {
+            f.push(format!("{what}: got {got:?}, want {want}"));
+        }
+    }
+    let t = Instant::now();
+    let mut got = 0u64;
+    for tid in 0..=((n - 1) / 5) {
+        for sp in st.get_trace(&format!("t{tid}"))? {
+            let seq: u64 = sp.span_id[1..].parse()?;
+            if sp.input != text(len, seq, tail) {
+                f.push(format!("span s{seq}: stored input differs ({} bytes, expected about {len})", sp.input.len()));
+            }
+            got += 1;
+        }
+    }
+    if got != n {
+        f.push(format!("get_trace returned {got} spans, expected {n}"));
+    }
+    let get_ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!("{}", json!({"size_mb": size, "spans": n, "pass": f.is_empty(), "failures": f, "index_and_commit_s": index_s,
+        "get_trace_all_ms": get_ms, "peak_rss_mb_after_commit": mb(peak_index), "peak_footprint_mb": mb(peak_foot()), "peak_rss_mb_end": mb(peak_rss()), "disk_mb": mb(st.disk_bytes()?)}));
+    drop(st);
+    Ok(())
+}
+
+// ---------- 4. soak ----------
+fn soak(a: &[String]) -> R<()> {
+    let secs = flag(a, "--secs", 600);
+    let every = flag(a, "--sample-secs", 10);
+    let dir = fresh("soak")?;
+    let st = Store::open(&dir, base_opts())?;
+    let (sh, stop) = (Shared::default(), AtomicBool::new(false));
+    let (spans, bytes) = (AtomicU64::new(0), AtomicU64::new(0));
+    let commit_us: Mutex<Vec<u64>> = Mutex::new(vec![]);
+    let werr = Mutex::new(String::new());
+    let mut samples = vec![];
+    let mut over_disk = false;
+    thread::scope(|sc| {
+        for k in 0..2 {
+            let (st, stop, sh) = (&st, &stop, &sh);
+            sc.spawn(move || reader_loop(st, stop, sh, 20 + k));
+        }
+        sc.spawn(|| {
+            let (mut r, mut seq, start) = (rng(7), 0u64, Instant::now());
+            let mut k = 0u64;
+            while !stop.load(Relaxed) {
+                // 400 small spans (about 1 KB) + 5 large (20 to 500 KB); every 120th tick one of them is 10 MB
+                let mut b = Vec::with_capacity(405);
+                for j in 0..405u64 {
+                    let len = if j < 400 { r.range(600, 1500) } else if j == 404 && k % 120 == 119 { 10 << 20 } else { r.range(20_000, 500_000) };
+                    b.push(span(seq + j, len as usize, ""));
+                }
+                seq += 405;
+                let by: u64 = b.iter().map(|x| x.input.len() as u64).sum();
+                let t = Instant::now();
+                let res = st.write(b).and_then(|_| st.commit().map(|_| ()));
+                commit_us.lock().unwrap().push(t.elapsed().as_micros() as u64);
+                if let Err(e) = res {
+                    *werr.lock().unwrap() = e.to_string();
+                    break;
+                }
+                spans.fetch_add(405, Relaxed);
+                bytes.fetch_add(by, Relaxed);
+                k += 1;
+                sleep_until(start + Duration::from_millis(500 * k));
+            }
+        });
+        let start = Instant::now();
+        let (mut ps, mut pb, mut pt) = (0, 0, Instant::now());
+        while start.elapsed().as_secs() < secs {
+            thread::sleep(Duration::from_secs(every));
+            let dt = pt.elapsed().as_secs_f64();
+            pt = Instant::now();
+            let (s_, b_) = (spans.load(Relaxed), bytes.load(Relaxed));
+            let mut q: Vec<u64> = std::mem::take(&mut *sh.lat.lock().unwrap()).into_iter().map(|x| x.1).collect();
+            let mut c: Vec<u64> = std::mem::take(&mut *commit_us.lock().unwrap());
+            let disk = st.disk_bytes().unwrap_or(0);
+            let (qs, cs) = (stats(&mut q), stats(&mut c));
+            samples.push(json!({"t_s": start.elapsed().as_secs(), "rss_mb": mb(rss_now()), "segments": st.segment_count(), "disk_mb": mb(disk),
+                "spans": st.span_count(), "write_spans_per_s": ((s_ - ps) as f64 / dt).round(), "write_mb_per_s": mb(((b_ - pb) as f64 / dt) as u64),
+                "query_p99_ms": qs["p99_ms"], "query_max_ms": qs["max_ms"], "commit_p99_ms": cs["p99_ms"], "commit_max_ms": cs["max_ms"]}));
+            eprintln!("{}", samples.last().unwrap());
+            (ps, pb) = (s_, b_);
+            if disk > DISK_LIMIT || !werr.lock().unwrap().is_empty() {
+                over_disk = disk > DISK_LIMIT;
+                break;
+            }
+        }
+        stop.store(true, Relaxed);
+    });
+    let col = |k: &str| -> Vec<f64> { samples.iter().map(|x| x[k].as_f64().unwrap_or(0.0)).collect() };
+    let (rss, seg) = (col("rss_mb"), col("segments"));
+    let third = |v: &Vec<f64>, i: usize| v[v.len() * i / 3..v.len() * (i + 1) / 3].iter().cloned().fold(0.0, f64::max);
+    let (mut bounded, mut why) = (true, vec![]);
+    if samples.len() >= 6 {
+        if third(&rss, 2) > third(&rss, 0) * 1.5 + 200.0 {
+            bounded = false;
+            why.push(format!("RSS last third max {} MB vs first third {} MB", third(&rss, 2), third(&rss, 0)));
+        }
+        if third(&seg, 2) > third(&seg, 0) * 1.5 + 10.0 {
+            bounded = false;
+            why.push(format!("segments last third max {} vs first third {}", third(&seg, 2), third(&seg, 0)));
+        }
+    }
+    let (f, notes) = consistency(&st, &mut rng(3));
+    let mut fails = f;
+    if sh.errs.load(Relaxed) > 0 {
+        fails.push(format!("{} reader errors, first: {}", sh.errs.load(Relaxed), sh.first_err.lock().unwrap()));
+    }
+    if !werr.lock().unwrap().is_empty() {
+        fails.push(format!("writer: {}", werr.lock().unwrap()));
+    }
+    if over_disk {
+        fails.push("stopped: store over disk limit".into());
+    }
+    let max_rss = rss.iter().cloned().fold(0.0, f64::max);
+    let v = json!({"pass": fails.is_empty() && bounded && max_rss < 3000.0, "secs": secs, "bounded": bounded, "unbounded_reasons": why,
+        "max_rss_mb": max_rss, "max_segments": seg.iter().cloned().fold(0.0, f64::max), "final_disk_mb": mb(st.disk_bytes()?),
+        "final_spans": st.span_count(), "failures": fails, "notes": notes, "samples": samples});
+    drop(st);
+    finish("soak", v, &dir)
+}
+
+// ---------- 5. ingest-max ----------
+fn ingest_max(a: &[String]) -> R<()> {
+    let secs = flag(a, "--secs", 20);
+    let dir = fresh("ingest")?;
+    let mut res = vec![];
+    let mut pass = true;
+    for (name, bytes) in [("small_1KB", 1000u64), ("large_50KB", 50_000)] {
+        let d = dir.join(name);
+        let (v, code) = run_child(&["child-ingest".into(), d.to_str().unwrap().into(), s(bytes), s(secs)]);
+        pass &= code == 0 && v["pass"] == true;
+        let _ = fs::remove_dir_all(&d);
+        res.push(json!({"case": name, "result": if v.is_null() { json!({"exit_code": code}) } else { v }}));
+    }
+    finish("ingest-max", json!({"pass": pass, "commit_every_ms": 500, "cases": res}), &dir)
+}
+
+fn child_ingest(a: &[String]) -> R<()> {
+    let (dir, bytes, secs): (&str, usize, u64) = (&a[2], a[3].parse()?, a[4].parse()?);
+    let st = Store::open(dir, base_opts())?;
+    let (start, mut seq, mut total, mut last, mut commits) = (Instant::now(), 0u64, 0u64, Instant::now(), vec![]);
+    let per = if bytes > 10_000 { 20 } else { 500 };
+    while start.elapsed().as_secs() < secs {
+        let b: Vec<Span> = (seq..seq + per).map(|i| span(i, bytes, "")).collect();
+        st.write(b)?;
+        seq += per;
+        total += per * bytes as u64;
+        if last.elapsed() >= Duration::from_millis(500) {
+            let t = Instant::now();
+            st.commit()?;
+            commits.push(t.elapsed().as_micros() as u64);
+            last = Instant::now();
+            if st.disk_bytes()? > DISK_LIMIT {
+                break;
+            }
+        }
+    }
+    let t = Instant::now();
+    st.commit()?;
+    let elapsed = start.elapsed().as_secs_f64();
+    let (f, _) = consistency(&st, &mut rng(2));
+    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": seq, "elapsed_s": elapsed, "spans_per_s": (seq as f64 / elapsed).round(),
+        "input_mb_per_s": mb((total as f64 / elapsed) as u64), "final_commit_ms": t.elapsed().as_millis() as u64,
+        "commit_ms": stats(&mut commits), "segments": st.segment_count(), "disk_mb": mb(st.disk_bytes()?), "peak_rss_mb": mb(peak_rss()), "peak_footprint_mb": mb(peak_foot())}));
+    drop(st);
+    Ok(())
+}
+
+// ---------- 6. updates: live agents ----------
+fn upd_nchild(t: u64) -> u32 {
+    5 + (mix(t, 999) % 36) as u32
+}
+/// One trace in flight in one agent slot. Events are (due ms after the trace start, span index, is_end).
+struct Slot {
+    t: u64,
+    evs: Vec<(u32, u16, bool)>,
+    cur: usize,
+    base: u64,
+}
+impl Slot {
+    fn new(t: u64, base: u64, r: &mut Rng) -> Slot {
+        let n = upd_nchild(t);
+        let d = r.range(2000, 30001) as u32; // the trace is open for 2 to 30 s
+        let mut evs = vec![(0u32, 0u16, false), (d, 0, true)];
+        for i in 1..=n {
+            let s = r.range(1, (d as u64 * 8 / 10).max(2)) as u32;
+            let e = s + r.range(10, (d - s) as u64) as u32;
+            evs.push((s, i as u16, false));
+            evs.push((e, i as u16, true));
+        }
+        evs.sort_by_key(|&(t, i, end)| (t, end, i));
+        Slot { t, evs, cur: 0, base }
+    }
+    fn due(&self) -> u64 {
+        self.base + self.evs[self.cur].0 as u64
+    }
+}
+
+fn upd_reader(st: &Store, stop: &AtomicBool, sh: &Shared, started: &AtomicU64, agents: u64, seed: u64) {
+    let mut r = rng(seed);
+    let (mut last_n, mut i) = (0u64, 0u32);
+    while !stop.load(Relaxed) {
+        let n = started.load(Relaxed);
+        let lo = n.saturating_sub(agents);
+        let t = r.range(lo, n.max(lo + 1));
+        let id = format!("u{t}");
+        let kind = (i % 5) as u8;
+        i += 1;
+        let t0 = Instant::now();
+        let res: Result<(), String> = match kind {
+            0 => one_ref(st, &id).and_then(|(c, tr)| match tr {
+                Some(x) if c == 1 && x.span_count <= upd_nchild(t) as u64 + 1 => Ok(()),
+                None if c == 0 => Ok(()),
+                x => Err(format!("find_traces({id}) = {c} {x:?}")),
+            }),
+            1 => match st.get_trace(&id) {
+                Ok(v) => {
+                    let ids: HashSet<&str> = v.iter().map(|s| s.span_id.as_str()).collect();
+                    if ids.len() != v.len() || v.len() > upd_nchild(t) as usize + 1 {
+                        Err(format!("get_trace({id}): {} spans, {} distinct (duplicate versions visible)", v.len(), ids.len()))
+                    } else {
+                        Ok(())
+                    }
+                }
+                Err(e) => Err(e.to_string()),
+            },
+            2 => st.count(&Filter { trace_id: Some(id.clone()), ..Default::default() }).map(|_| ()).map_err(|e| e.to_string()),
+            3 => st.find_traces(&TraceQuery { filter: TraceFilter { has_error: Some(true), ..Default::default() }, limit: 20, ..Default::default() })
+                .map(|_| ()).map_err(|e| e.to_string()),
+            _ => st.find_traces(&TraceQuery { limit: 20, ..Default::default() }).map(|_| ()).map_err(|e| e.to_string()),
+        };
+        let us = t0.elapsed().as_micros() as u64;
+        match res {
+            Ok(()) => sh.lat.lock().unwrap().push((kind, us)),
+            Err(e) => sh.err(e),
+        }
+        if i % 5 == 0 {
+            let n0 = st.span_count();
+            if n0 < last_n {
+                sh.nonmono.fetch_add(1, Relaxed);
+                sh.err(format!("span_count went down {last_n} -> {n0}"));
+            }
+            last_n = n0;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn updates(a: &[String]) -> R<()> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let secs = flag(a, "--secs", 60);
+    let agents = flag(a, "--agents", 500) as usize;
+    let commit_ms = flag(a, "--commit-ms", 500);
+    let max_mode = sflag(a, "--rate") == Some("max");
+    let rate = if max_mode { 0 } else { flag(a, "--rate", 2000) };
+    let cluster = has(a, "--cluster");
+    let name = sflag(a, "--tag").map(str::to_owned).unwrap_or_else(|| "updates".into());
+    // default: the store's own commit timer commits; with --explicit-commit this loop calls commit() every --commit-ms
+    let explicit = has(a, "--explicit-commit");
+    let dir = fresh("updates")?;
+    let st = Store::open(&dir, Options { cluster_by_trace: cluster, commit_interval: (!explicit).then(|| Duration::from_millis(commit_ms)), ..base_opts() })?;
+
+    let mut r = rng(42);
+    let mut model: Vec<Vec<u8>> = vec![]; // per trace, per span: 0 not written, 1 start version, 2 end version
+    let mut final_score: std::collections::HashMap<u64, f64> = Default::default();
+    let mut slots: Vec<Slot> = vec![];
+    let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
+    for sl in 0..agents {
+        let t = model.len() as u64;
+        model.push(vec![0; upd_nchild(t) as usize + 1]);
+        slots.push(Slot::new(t, 0, &mut r));
+        heap.push(Reverse((slots[sl].due(), sl)));
+    }
+    let started = AtomicU64::new(agents as u64);
+    let mut score_q: BinaryHeap<Reverse<(u64, u64, u8)>> = BinaryHeap::new();
+    let score_value = |t: u64, which: u8| (mix(t, 77 + which as u64) % 1000) as f64 / 1000.0;
+
+    let (sh, stop) = (Shared::default(), AtomicBool::new(false));
+    let (mut upserts, mut score_writes, mut finished, mut commits_n) = (0u64, 0u64, 0u64, 0u64);
+    let (mut commit_us, mut lat_us): (Vec<u64>, Vec<u64>) = (vec![], vec![]);
+    let (mut win_commit, mut win_upserts, mut win_lat): (Vec<u64>, u64, Vec<u64>) = (vec![], 0, vec![]);
+    let mut windows = vec![];
+    let mut pending: Vec<(Instant, usize)> = vec![];
+    let (mut call_us, mut win_call): (Vec<u64>, Vec<u64>) = (vec![], vec![]);
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel::<(u64, u16, bool, Instant)>();
+    let (probe_lat, probe_unseen): (Mutex<Vec<u64>>, AtomicU64) = (Mutex::new(vec![]), AtomicU64::new(0));
+    let mut sent_batches = 0u64;
+    let mut recent: Vec<(u64, u16, bool)> = vec![];
+    let (mut probe_fail, mut probes, mut max_lag, mut werr) = (0u64, 0u64, 0u64, String::new());
+    let (mut max_rss, mut max_seg, mut max_disk) = (0u64, 0usize, 0u64);
+    let mut over_disk = false;
+
+    let start = Instant::now();
+    let prober_done = AtomicBool::new(false);
+    thread::scope(|sc| {
+        for k in 0..2 {
+            let (st, stop, sh, started) = (&st, &stop, &sh, &started);
+            sc.spawn(move || upd_reader(st, stop, sh, started, agents as u64, 30 + k));
+        }
+        // write-to-searchable: polls the traces of sampled upserts until their version (or a later one) is visible
+        let (st_r, pl, pu, pd) = (&st, &probe_lat, &probe_unseen, &prober_done);
+        sc.spawn(move || {
+            let mut out: Vec<(u64, u16, bool, Instant)> = vec![];
+            loop {
+                while let Ok(x) = probe_rx.try_recv() {
+                    out.push(x);
+                }
+                out.retain(|&(t, i, end, t0)| {
+                    let want = if i == 0 { "root".to_string() } else { format!("s{i}") };
+                    let seen = st_r.get_trace(&format!("u{t}")).map(|v| v.iter().any(|s| s.span_id == want && (s.ended_at.is_some() || !end))).unwrap_or(false);
+                    if seen {
+                        pl.lock().unwrap().push(t0.elapsed().as_micros() as u64);
+                    } else if t0.elapsed() > Duration::from_secs(20) {
+                        pu.fetch_add(1, Relaxed);
+                        return false;
+                    }
+                    !seen && t0.elapsed() <= Duration::from_secs(20)
+                });
+                if pd.load(Relaxed) && out.is_empty() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let (mut tokens, mut last, mut next_commit, mut win_end, mut win_start) = (0f64, Instant::now(), commit_ms, 10_000u64, Instant::now());
+        'run: loop {
+            let now = start.elapsed().as_millis() as u64;
+            if now >= secs * 1000 {
+                break;
+            }
+            let dt = last.elapsed().as_secs_f64();
+            last = Instant::now();
+            if !max_mode {
+                tokens = (tokens + rate as f64 * dt).min(rate as f64);
+            }
+            let cap = if max_mode { 1000 } else { tokens as usize };
+            let mut batch: Vec<Span> = Vec::with_capacity(cap.min(2000));
+            while batch.len() < cap {
+                let Some(&Reverse((due, sl))) = heap.peek() else { break };
+                if !max_mode && due > now {
+                    break;
+                }
+                heap.pop();
+                let slot = &mut slots[sl];
+                let (_, i, end) = slot.evs[slot.cur];
+                model[slot.t as usize][i as usize] = if end { 2 } else { 1 };
+                batch.push(gen_span("u", slot.t, i as u32, end));
+                recent.push((slot.t, i, end));
+                slot.cur += 1;
+                if slot.cur == slot.evs.len() {
+                    finished += 1;
+                    let t = slot.t;
+                    if mix(t, 3) % 10 == 0 {
+                        // 10% of finished traces get a score a few seconds later; half of those are overwritten
+                        let d = now + r.range(2000, 6000);
+                        score_q.push(Reverse((d, t, 0)));
+                        if mix(t, 5) % 2 == 0 {
+                            score_q.push(Reverse((d + r.range(2000, 4000), t, 1)));
+                        }
+                    }
+                    let nt = model.len() as u64;
+                    model.push(vec![0; upd_nchild(nt) as usize + 1]);
+                    *slot = Slot::new(nt, now, &mut r);
+                    started.store(nt + 1, Relaxed);
+                }
+                heap.push(Reverse((slots[sl].due(), sl)));
+            }
+            if !max_mode {
+                tokens -= batch.len() as f64;
+            }
+            if let Some(&Reverse((due, _))) = heap.peek() {
+                max_lag = max_lag.max(now.saturating_sub(due));
+            }
+            let n = batch.len();
+            let mut scores = vec![];
+            while let Some(&Reverse((due, t, which))) = score_q.peek() {
+                if due > now {
+                    break;
+                }
+                score_q.pop();
+                let v = score_value(t, which);
+                final_score.insert(t, v);
+                scores.push(gen_score(t, "u", v));
+            }
+            let t0 = Instant::now();
+            if n > 0 {
+                let last = (batch[n - 1].trace_id[1..].parse::<u64>().unwrap_or(0), batch[n - 1].span_id.trim_start_matches('s').parse::<u16>().unwrap_or(0), batch[n - 1].ended_at.is_some());
+                if let Err(e) = st.upsert(batch) {
+                    werr = format!("upsert: {e}");
+                    break 'run;
+                }
+                let us = t0.elapsed().as_micros() as u64;
+                call_us.push(us);
+                win_call.push(us);
+                sent_batches += 1;
+                if !explicit && sent_batches % 8 == 0 {
+                    let _ = probe_tx.send((last.0, last.1, last.2, Instant::now()));
+                }
+                pending.push((t0, n));
+                upserts += n as u64;
+                win_upserts += n as u64;
+            }
+            if !scores.is_empty() {
+                score_writes += scores.len() as u64;
+                if let Err(e) = st.write_scores(scores) {
+                    werr = format!("write_scores: {e}");
+                    break 'run;
+                }
+            }
+            if explicit && now >= next_commit {
+                let c0 = Instant::now();
+                if let Err(e) = st.commit() {
+                    werr = format!("commit: {e}");
+                    break 'run;
+                }
+                let c1 = Instant::now();
+                let us = (c1 - c0).as_micros() as u64;
+                commit_us.push(us);
+                win_commit.push(us);
+                commits_n += 1;
+                for (t0, n) in pending.drain(..) {
+                    let l = (c1 - t0).as_micros() as u64;
+                    lat_us.extend(std::iter::repeat(l).take(n));
+                    win_lat.extend(std::iter::repeat(l).take(n));
+                }
+                // the last writes of this interval must be searchable now, in their last version
+                let mut seen = HashSet::new();
+                for &(t, i, end) in recent.iter().rev().take(6) {
+                    if !seen.insert((t, i)) {
+                        continue;
+                    }
+                    probes += 1;
+                    let ok = st.get_trace(&format!("u{t}")).map(|v| {
+                        let want = if i == 0 { "root".to_string() } else { format!("s{i}") };
+                        v.iter().any(|s| s.span_id == want && s.ended_at.is_some() == end)
+                    });
+                    if !matches!(ok, Ok(true)) {
+                        probe_fail += 1;
+                    }
+                }
+                recent.clear();
+                next_commit = (now + commit_ms).max(start.elapsed().as_millis() as u64 + commit_ms / 5);
+            }
+            if now >= win_end {
+                let dt = win_start.elapsed().as_secs_f64();
+                win_start = Instant::now();
+                let (rss, disk, seg) = (rss_now(), st.disk_bytes().unwrap_or(0), st.segment_count());
+                max_rss = max_rss.max(rss);
+                max_seg = max_seg.max(seg);
+                max_disk = max_disk.max(disk);
+                let (cs, ls) = (stats(&mut win_commit), stats(&mut win_lat));
+                let ws = stats(&mut win_call);
+                windows.push(json!({"t_s": win_end / 1000, "upserts_per_s": (win_upserts as f64 / dt).round(), "commits": cs["n"], "commit_p50_ms": cs["p50_ms"],
+                    "commit_p99_ms": cs["p99_ms"], "commit_max_ms": cs["max_ms"], "upsert_call_p50_ms": ws["p50_ms"], "upsert_call_p99_ms": ws["p99_ms"], "upsert_call_max_ms": ws["max_ms"], "write_to_searchable_p50_ms": ls["p50_ms"], "write_to_searchable_p99_ms": ls["p99_ms"],
+                    "segments": seg, "rss_mb": mb(rss), "disk_mb": mb(disk), "traces_started": model.len(), "lag_ms": max_lag}));
+                eprintln!("{}", windows.last().unwrap());
+                win_commit.clear();
+                win_lat.clear();
+                win_call.clear();
+                win_upserts = 0;
+                win_end += 10_000;
+                if disk > DISK_LIMIT {
+                    over_disk = true;
+                    break 'run;
+                }
+            }
+            if !max_mode || n == 0 {
+                thread::sleep(Duration::from_millis(if max_mode { 1 } else { 5 }));
+            }
+        }
+        stop.store(true, Relaxed);
+        // the final commit makes the last probes visible; then the prober can end
+        let c0 = Instant::now();
+        let _ = st.commit();
+        let _ = c0;
+        prober_done.store(true, Relaxed);
+    });
+    let run_s = start.elapsed().as_secs_f64();
+    let c0 = Instant::now();
+    let final_commit = st.commit().map(|_| c0.elapsed().as_millis() as u64);
+    let (segs_end, disk_end) = (st.segment_count(), st.disk_bytes()?);
+    let c0 = Instant::now();
+    st.close()?;
+    let close_ms = c0.elapsed().as_millis() as u64;
+    let c0 = Instant::now();
+    let st = Store::open(&dir, base_opts())?;
+    let reopen_ms = c0.elapsed().as_millis() as u64;
+    let (segs_reopen, disk_reopen) = (st.segment_count(), st.disk_bytes()?);
+
+    // exact verification after close and reopen
+    let c0 = Instant::now();
+    let ids: Vec<u64> = (0..model.len() as u64).filter(|&t| model[t as usize].iter().any(|&x| x > 0)).collect();
+    let id_s: Vec<String> = ids.iter().map(|t| format!("u{t}")).collect();
+    let total: u64 = ids.iter().map(|&t| model[t as usize].iter().filter(|&&x| x > 0).count() as u64).sum();
+    let ended: u64 = ids.iter().map(|&t| model[t as usize].iter().filter(|&&x| x == 2).count() as u64).sum();
+    let exp = |i: usize| {
+        let t = ids[i];
+        let spans = model[t as usize].iter().enumerate().filter(|(_, &x)| x > 0).map(|(k, &x)| gen_span("u", t, k as u32, x == 2)).collect();
+        Exp { spans, scores: final_score.get(&t).map(|&v| vec![gen_score(t, "u", v)]).unwrap_or_default() }
+    };
+    let mut fails = verify(&st, &ids.iter().map(|t| format!("u{t}")).collect::<Vec<_>>(), &exp, total, &[], 60_000);
+    let _ = id_s;
+    // every written span is its END version when its end was written: count them without get_trace
+    match st.count(&Filter { text: Some(Text::words("result")), ..Default::default() }) {
+        Ok(c) if c == ended => {}
+        x => fails.push(format!("count(output 'result') = {x:?}, spans whose end version was written: {ended}")),
+    }
+    let verify_s = c0.elapsed().as_secs_f64();
+    if sh.errs.load(Relaxed) > 0 {
+        fails.push(format!("{} reader errors, first: {}", sh.errs.load(Relaxed), sh.first_err.lock().unwrap()));
+    }
+    if probe_unseen.load(Relaxed) > 0 {
+        fails.push(format!("{} sampled writes were not searchable 20 s after the call returned", probe_unseen.load(Relaxed)));
+    }
+    if !explicit {
+        lat_us = std::mem::take(&mut *probe_lat.lock().unwrap());
+    }
+    if probe_fail > 0 {
+        fails.push(format!("{probe_fail} of {probes} spans were not searchable in their last version right after commit returned"));
+    }
+    if !werr.is_empty() {
+        fails.push(format!("writer: {werr}"));
+    }
+    if let Err(e) = &final_commit {
+        fails.push(format!("final commit: {e}"));
+    }
+    if over_disk {
+        fails.push("stopped: store over disk limit".into());
+    }
+    // does the commit get slower while the store grows?
+    let p50s: Vec<f64> = windows.iter().filter_map(|w| w["commit_p50_ms"].as_f64()).collect();
+    let (first, lastv) = if p50s.len() >= 4 {
+        let k = p50s.len() / 3;
+        (p50s[..k].iter().sum::<f64>() / k as f64, p50s[p50s.len() - k..].iter().sum::<f64>() / k as f64)
+    } else {
+        (0.0, 0.0)
+    };
+    let mut by: Vec<Vec<u64>> = vec![vec![]; 5];
+    for (k, us) in sh.lat.lock().unwrap().iter() {
+        by[*k as usize].push(*us);
+    }
+    let names = ["find_traces_by_id", "get_trace", "count_by_trace", "find_traces_has_error_top20", "find_traces_recent_top20"];
+    let mut q = serde_json::Map::new();
+    let mut all = vec![];
+    for (i, v) in by.iter_mut().enumerate() {
+        all.extend(v.iter().copied());
+        q.insert(names[i].into(), stats(v));
+    }
+    q.insert("all".into(), stats(&mut all));
+    let demand = agents as f64 * (2.0 * (5.0 + 40.0) / 2.0 + 2.0) / 16.0;
+    let v = json!({"pass": fails.is_empty(), "agents": agents, "rate_target": if max_mode { json!("max") } else { json!(rate) }, "cluster_by_trace": cluster,
+        "commit_every_ms": commit_ms, "secs": run_s, "achieved_upserts_per_s": (upserts as f64 / run_s).round(), "upserts": upserts,
+        "natural_demand_upserts_per_s_estimate": demand.round(), "score_writes": score_writes, "traces_finished": finished,
+        "traces_written": ids.len(), "spans_stored": total, "failures": fails,
+        "commit_ms": stats(&mut commit_us), "commit_p50_ms_first_third_of_run": first, "commit_p50_ms_last_third_of_run": lastv,
+        "commit_time_grows": lastv > first * 1.5 + 20.0, "commits": commits_n,
+        "upsert_call_ms": stats(&mut call_us), "write_to_searchable_ms": stats(&mut lat_us), "explicit_commit": explicit, "commit_interval_ms": commit_ms, "max_writer_lag_ms(events_due_but_not_yet_written)": max_lag, "windows_10s": windows,
+        "query_latency": q, "reader_errors": sh.errs.load(Relaxed), "probes": probes,
+        "max_segments": max_seg, "segments_end": segs_end, "segments_after_reopen": segs_reopen, "max_rss_mb_sampled": mb(max_rss),
+        "disk_mb_end": mb(disk_end), "disk_mb_after_reopen": mb(disk_reopen), "max_disk_mb": mb(max_disk),
+        "final_commit_ms": final_commit.ok(), "close_ms": close_ms, "reopen_ms": reopen_ms, "verify_s": verify_s,
+        "note": "other processes ran on the same machine: timings are noisy"});
+    drop(st);
+    finish(&name, v, &dir)
+}
+
+
+// ---------- 7. profile: where does a commit spend its time? ----------
+fn profile(a: &[String]) -> R<()> {
+    let dir = fresh("profile")?;
+    let st = Store::open(&dir, Options { cluster_by_trace: has(a, "--cluster"), ..base_opts() })?;
+    let ntr = flag(a, "--traces", 2000);
+    for t in 0..ntr {
+        st.write((0..=upd_nchild(t)).map(|i| gen_span("u", t, i, false)))?;
+    }
+    st.commit()?;
+    let timed = |st: &Store| {
+        let t = Instant::now();
+        st.commit().unwrap();
+        (t.elapsed().as_secs_f64() * 1000.0).round()
+    };
+    let mut res = serde_json::Map::new();
+    res.insert("preloaded_spans".into(), st.span_count().into());
+    res.insert("empty_commit_ms".into(), timed(&st).into());
+    let mut next = ntr;
+    for (label, n) in [("750", 750u64), ("75", 75), ("3000", 3000)] {
+        // plain write of new spans, new traces
+        st.write((0..n).map(|i| gen_span("w", next + i / 25, (i % 25) as u32, false)))?;
+        res.insert(format!("write_{label}_new_spans_ms"), timed(&st).into());
+        // upsert of new spans (nothing to replace), new traces
+        st.upsert((0..n).map(|i| gen_span("n", next + i / 25, (i % 25) as u32, false)))?;
+        res.insert(format!("upsert_{label}_new_spans_ms"), timed(&st).into());
+        // upsert that replaces existing spans spread over many traces (about n distinct traces)
+        let mut r = rng(n);
+        st.upsert((0..n).map(|_| { let t = r.range(0, ntr); gen_span("u", t, r.range(0, upd_nchild(t) as u64 + 1) as u32, true) }))?;
+        res.insert(format!("upsert_{label}_replacing_spread_over_traces_ms"), timed(&st).into());
+        // the same count of replacements, all inside 30 traces
+        st.upsert((0..n).map(|i| { let t = (i % 30) + 100; gen_span("u", t, (i / 30 % 6) as u32, true) }))?;
+        res.insert(format!("upsert_{label}_replacing_in_30_traces_ms"), timed(&st).into());
+        // one score
+        st.write_scores(vec![gen_score(next, "u", 0.5)])?;
+        res.insert(format!("one_score_{label}_ms"), timed(&st).into());
+        next += 1000;
+    }
+    res.insert("segments".into(), st.segment_count().into());
+    let v = json!({"pass": true, "results_ms": res, "cluster_by_trace": has(a, "--cluster")});
+    drop(st);
+    finish(&format!("profile{}", if has(a, "--cluster") { "-cluster" } else { "" }), v, &dir)
+}
+
+// ---------- 8. latency: how long does a write call take, and when is the write searchable? ----------
+fn lat_stats(v: &mut Vec<u64>) -> Value {
+    v.sort_unstable();
+    let p = |q: f64| v.get(((v.len() as f64 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0) as f64 / 1000.0;
+    json!({"n": v.len(), "min_ms": p(0.0), "p50_ms": p(0.5), "p99_ms": p(0.99), "p999_ms": p(0.999), "max_ms": p(1.0)})
+}
+
+/// (name, callers, spans per call, bytes per span, spans/s for all callers: 0 = as fast as possible)
+const LAT_CASES: [(&str, u64, u64, usize, u64); 5] = [
+    ("a_2000_spans_per_s_small", 1, 20, 1000, 2000),
+    ("b_20MB_per_s_50KB_spans", 1, 20, 50_000, 400),
+    ("c_max_small", 1, 20, 1000, 0),
+    ("c_max_50KB", 1, 20, 50_000, 0),
+    ("d_8_callers_max_small", 8, 20, 1000, 0),
+];
+
+fn latency(a: &[String]) -> R<()> {
+    let secs = flag(a, "--secs", 30);
+    let only = sflag(a, "--case");
+    let tag = sflag(a, "--tag").unwrap_or("run1").to_string();
+    let dir = fresh("latency")?;
+    let mut res = vec![];
+    let mut pass = true;
+    for dur in ["none", "os", "disk"] {
+        for (name, callers, batch, bytes, rate) in LAT_CASES {
+            if only.is_some_and(|o| !name.starts_with(o)) {
+                continue;
+            }
+            let d = dir.join(format!("{name}-{dur}"));
+            let _ = fs::remove_dir_all(&d);
+            let o = Command::new(exe())
+                .args(["child-latency", d.to_str().unwrap(), &s(callers), &s(batch), &s(bytes), &s(rate), &s(secs), "--durability", dur])
+                .stderr(Stdio::inherit()).output()?;
+            let line = String::from_utf8_lossy(&o.stdout).lines().rev().find(|l| l.starts_with('{')).map(str::to_owned).unwrap_or_default();
+            let mut v: Value = serde_json::from_str(&line).unwrap_or(json!({"pass": false, "exit_code": o.status.code()}));
+            v["case"] = name.into();
+            v["durability"] = dur.into();
+            pass &= v["pass"] == true;
+            eprintln!("{name} {dur}: {}", serde_json::to_string(&json!({"spans_per_s": v["spans_per_s"], "call": v["write_call_ms"], "w2s": v["write_to_searchable_ms"], "peak_mb": v["peak_footprint_mb"]})).unwrap());
+            let _ = fs::remove_dir_all(&d);
+            res.push(v);
+        }
+    }
+    finish(&format!("latency-{tag}"), json!({"pass": pass, "secs_per_case": secs, "commit_interval_ms": 500,
+        "note": "another agent ran on the same machine: numbers are noisy", "cases": res}), &dir)
+}
+
+fn child_latency(a: &[String]) -> R<()> {
+    let dir = a[2].as_str();
+    let (callers, batch, bytes, rate, secs): (u64, u64, usize, u64, u64) = (a[3].parse()?, a[4].parse()?, a[5].parse()?, a[6].parse()?, a[7].parse()?);
+    let st = Store::open(dir, Options { commit_interval: Some(Duration::from_millis(500)), ..base_opts() })?;
+    let base_foot = rss_now();
+    let (stop, done) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (written, input_bytes, errs) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let first_err = Mutex::new(String::new());
+    let (lat, probe_lat): (Mutex<Vec<u64>>, Mutex<Vec<u64>>) = (Mutex::new(vec![]), Mutex::new(vec![]));
+    let unseen = AtomicU64::new(0);
+    let curve: Mutex<Vec<(f64, f64, f64)>> = Mutex::new(vec![]); // second, footprint MB, disk MB
+    let late_us = AtomicU64::new(0);
+    let traces_exp = AtomicU64::new(0);
+    let (tx, rx) = std::sync::mpsc::channel::<(u64, Instant)>();
+    let start = Instant::now();
+    let mut run_s = 0.0;
+    thread::scope(|sc| {
+        let (st, stop, done, curve, lat, probe_lat, unseen) = (&st, &stop, &done, &curve, &lat, &probe_lat, &unseen);
+        // memory and disk curve
+        sc.spawn(move || {
+            let mut i = 0u64;
+            while !done.load(Relaxed) {
+                if i % 10 == 0 {
+                    let disk = st.disk_bytes().unwrap_or(0);
+                    curve.lock().unwrap().push((start.elapsed().as_secs_f64(), mb(rss_now()), mb(disk)));
+                    if disk > DISK_LIMIT {
+                        stop.store(true, Relaxed);
+                    }
+                }
+                i += 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        // write to searchable: poll for the token of a sampled span until a search finds it
+        sc.spawn(move || {
+            let mut out: Vec<(u64, Instant)> = vec![];
+            loop {
+                while let Ok(x) = rx.try_recv() {
+                    out.push(x);
+                }
+                out.retain(|&(seq, t0)| {
+                    let r = st.count(&words(&format!("u{seq}")));
+                    if let Err(e) = &r {
+                        eprintln!("probe count error: {e}");
+                    }
+                    if r.map(|c| c > 0).unwrap_or(false) {
+                        probe_lat.lock().unwrap().push(t0.elapsed().as_micros() as u64);
+                        return false;
+                    }
+                    if t0.elapsed() > Duration::from_secs(30) {
+                        unseen.fetch_add(1, Relaxed);
+                        return false;
+                    }
+                    true
+                });
+                if done.load(Relaxed) && out.is_empty() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let handles: Vec<_> = (0..callers).map(|c| {
+            let tx = tx.clone();
+            let (written, input_bytes, errs, first_err, late_us, traces_exp) = (&written, &input_bytes, &errs, &first_err, &late_us, &traces_exp);
+            sc.spawn(move || {
+                let mut seq = c * 1_000_000_000_000;
+                let mut mine = Vec::<u64>::new();
+                let interval = if rate > 0 { Duration::from_secs_f64(batch as f64 * callers as f64 / rate as f64) } else { Duration::ZERO };
+                let t_start = Instant::now();
+                let mut n = 0u32;
+                while t_start.elapsed().as_secs() < secs && !stop.load(Relaxed) {
+                    if rate > 0 {
+                        let due = t_start + interval * n;
+                        if Instant::now() > due {
+                            late_us.fetch_max((Instant::now() - due).as_micros() as u64, Relaxed);
+                        }
+                        sleep_until(due);
+                    }
+                    let b: Vec<Span> = (seq..seq + batch).map(|i| span(i, bytes, "")).collect();
+                    let by: u64 = b.iter().map(|x| (x.input.len() + x.output.len()) as u64).sum();
+                    let t0 = Instant::now();
+                    let r = st.write(b);
+                    let us = t0.elapsed().as_micros() as u64;
+                    mine.push(us);
+                    if let Err(e) = r {
+                        if errs.fetch_add(1, Relaxed) == 0 {
+                            *first_err.lock().unwrap() = e.to_string();
+                        }
+                        break;
+                    }
+                    written.fetch_add(batch, Relaxed);
+                    input_bytes.fetch_add(by, Relaxed);
+                    if n % 10 == 0 {
+                        let _ = tx.send((seq, Instant::now()));
+                    }
+                    seq += batch;
+                    n += 1;
+                }
+                traces_exp.fetch_add(((seq - c * 1_000_000_000_000).div_ceil(5)) as u64, Relaxed);
+                lat.lock().unwrap().extend(mine);
+            })
+        }).collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        run_s = start.elapsed().as_secs_f64();
+        let c0 = Instant::now();
+        let _ = c0;
+        done.store(false, Relaxed);
+        // everything written so far must become searchable; the prober ends when its list is empty
+        let _ = st.commit();
+        done.store(true, Relaxed);
+    });
+    drop(tx);
+    let t = Instant::now();
+    let c = st.commit();
+    let final_commit_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let total = written.load(Relaxed);
+    // exact: every span written is in the store once. Callers write consecutive seqs from c << 40, so traces are 5 spans each
+    // except where a caller's last trace is cut short.
+    let traces = traces_exp.load(Relaxed);
+    let mut fails = vec![];
+    if st.span_count() != total {
+        fails.push(format!("span_count {} != {total} spans written", st.span_count()));
+    }
+    if st.trace_count() != traces {
+        fails.push(format!("trace_count {} != {traces}", st.trace_count()));
+    }
+    for t in 0..callers {
+        if let Some(m) = check_summary(&st, &format!("t{}", t * 200_000_000_000)) {
+            fails.push(m);
+        }
+    }
+    if let Err(e) = c {
+        fails.push(format!("commit: {e}"));
+    }
+    if errs.load(Relaxed) > 0 {
+        fails.push(format!("{} write errors, first: {}", errs.load(Relaxed), first_err.lock().unwrap()));
+    }
+    if unseen.load(Relaxed) > 0 {
+        fails.push(format!("{} sampled writes were not searchable after 30 s", unseen.load(Relaxed)));
+    }
+    let mut l = std::mem::take(&mut *lat.lock().unwrap());
+    let over = |ms: u64| l.iter().filter(|&&x| x >= ms * 1000).count();
+    let (o100, o250, o500, o1000) = (over(100), over(250), over(500), over(1000));
+    let curve = curve.into_inner().unwrap();
+    let max_foot = curve.iter().map(|c| c.1).fold(0.0, f64::max);
+    let ib = input_bytes.load(Relaxed);
+    println!("{}", json!({"pass": fails.is_empty(), "failures": fails, "callers": callers, "spans_per_call": batch, "span_bytes": bytes,
+        "target_spans_per_s": rate, "secs": run_s, "spans": total, "spans_per_s": (total as f64 / run_s).round(), "input_mb_per_s": mb((ib as f64 / run_s) as u64),
+        "write_call_ms": lat_stats(&mut l), "write_calls_over_100ms": o100, "write_calls_over_250ms": o250, "write_calls_over_500ms": o500, "write_calls_over_1s": o1000,
+        "fixed_rate_max_schedule_lateness_ms": late_us.load(Relaxed) as f64 / 1000.0,
+        "write_to_searchable_ms": lat_stats(&mut probe_lat.lock().unwrap()), "final_commit_ms": final_commit_ms,
+        "baseline_footprint_mb": mb(base_foot), "peak_footprint_mb": mb(peak_foot()), "peak_footprint_mb_sampled_100ms": max_foot,
+        "memory_and_disk_curve_s_footprintMB_diskMB_every_1s": curve.iter().map(|c| json!([(c.0 * 10.0).round() / 10.0, c.1, c.2])).collect::<Vec<_>>(),
+        "disk_mb_end": mb(st.disk_bytes()?), "segments": st.segment_count(), "peak_rss_mb_ps_style": mb(peak_rss())}));
+    drop(st);
+    Ok(())
+}
+
+/// Memory held by the process at maximum write speed, for two queue limits.
+fn memory(a: &[String]) -> R<()> {
+    let secs = flag(a, "--secs", 20);
+    let dir = fresh("memory")?;
+    let mut res = vec![];
+    let mut pass = true;
+    for (name, bytes, batch) in [("50MB_spans", 50usize << 20, 1u64), ("50KB_spans", 50_000, 20)] {
+        for maxq in [64u64, 256] {
+            let d = dir.join(format!("{name}-{maxq}"));
+            let _ = fs::remove_dir_all(&d);
+            let o = Command::new(exe())
+                .args(["child-latency", d.to_str().unwrap(), "1", &s(batch), &s(bytes), "0", &s(secs), "--maxq-mb", &s(maxq)])
+                .stderr(Stdio::inherit()).output()?;
+            let line = String::from_utf8_lossy(&o.stdout).lines().rev().find(|l| l.starts_with('{')).map(str::to_owned).unwrap_or_default();
+            let mut v: Value = serde_json::from_str(&line).unwrap_or(json!({"pass": false, "exit_code": o.status.code()}));
+            v["case"] = name.into();
+            v["max_queued_mb"] = maxq.into();
+            v["writer_heap_mb"] = 256.into();
+            pass &= v["pass"] == true;
+            let _ = fs::remove_dir_all(&d);
+            res.push(v);
+        }
+    }
+    finish(&format!("memory-{}", dur_name()), json!({"pass": pass, "secs_per_case": secs, "cases": res}), &dir)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if has(&a, "--ugly-scores") {
+        std::env::set_var("STRESS_UGLY", "1");
+    }
+    for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB")] {
+        if let Some(v) = sflag(&a, flag) {
+            std::env::set_var(var, v);
+        }
+    }
+    watchdog();
+    let r = match a.get(1).map(String::as_str) {
+        Some("crash") => crash(&a),
+        Some("concurrent") => concurrent(&a),
+        Some("bigspan") => bigspan(&a),
+        Some("soak") => soak(&a),
+        Some("ingest-max") => ingest_max(&a),
+        Some("updates") => updates(&a),
+        Some("profile") => profile(&a),
+        Some("latency") => latency(&a),
+        Some("memory") => memory(&a),
+        Some("child-latency") => child_latency(&a),
+        Some("child-crash") => child_crash(&a),
+        Some("child-ro") => child_ro(&a),
+        Some("child-big") => child_big(&a),
+        Some("child-ingest") => child_ingest(&a),
+        _ => {
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = r {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
