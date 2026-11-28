@@ -12,6 +12,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: cargo test --release -p magpie-core
+      - run: cargo test --release -p magpie-core -- --test-threads=4
+      # bench/gen.mjs takes its words from the system word list, which a plain Linux runner does not have.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y wamerican
       # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build.
       - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4

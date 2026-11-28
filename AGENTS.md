@@ -66,6 +66,8 @@ node bench/report.mjs > results/TABLES.md
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong.
 
+`bench/gen.mjs` takes its words from `/usr/share/dict/words`. The data is the same on every run on one machine, but not across systems with another word list (macOS and Linux differ). The answers in `truth.json` always match the data made with them. All files in `results/` are from the macOS word list. On Debian or Ubuntu: `apt-get install wamerican`.
+
 ## Core facts that are easy to get wrong
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
