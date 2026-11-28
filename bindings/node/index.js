@@ -1,0 +1,47 @@
+'use strict'
+// The Store class. Each call sends its argument to the native module as JSON text. The native module parses
+// it, runs the store call and makes the answer on a worker thread (src/lib.rs), so the JavaScript thread does not
+// wait. Every method is async: invalid input is a rejected Promise, never a thrown error or a crash.
+
+const native = require('./binding.js')
+
+const token = Symbol('magpie')
+
+class Store {
+  #native
+
+  /** Use `Store.open`. */
+  constructor(key, handle) {
+    if (key !== token) throw new TypeError('use Store.open(path, options) to get a Store')
+    this.#native = handle
+  }
+
+  static async open(path, options) {
+    if (typeof path !== 'string') throw new TypeError('Store.open: path must be a string')
+    return new Store(token, await native.open(path, JSON.stringify(options ?? null)))
+  }
+
+  async #call(op, arg) {
+    return JSON.parse(await this.#native.call(op, JSON.stringify(arg ?? null)))
+  }
+
+  write(spans) { return this.#call('write', spans) }
+  upsert(spans) { return this.#call('upsert', spans) }
+  writeScores(scores) { return this.#call('writeScores', scores) }
+  async deleteTrace(traceId) { await this.#call('deleteTrace', traceId) }
+  commit() { return this.#call('commit') }
+  search(query) { return this.#call('search', query) }
+  count(filter) { return this.#call('count', filter) }
+  getTrace(traceId) { return this.#call('getTrace', traceId) }
+  getScores(traceId) { return this.#call('getScores', traceId) }
+  findTraces(query) { return this.#call('findTraces', query) }
+  aggregate(query) { return this.#call('aggregate', query) }
+  spanCount() { return this.#call('spanCount') }
+  traceCount() { return this.#call('traceCount') }
+  segmentCount() { return this.#call('segmentCount') }
+  diskBytes() { return this.#call('diskBytes') }
+  async refresh() { await this.#call('refresh') }
+  async close() { await this.#native.close() }
+}
+
+module.exports = { Store }

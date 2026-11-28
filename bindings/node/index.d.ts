@@ -1,0 +1,257 @@
+// Types of @magpie/node. Names are the camelCase names of the magpie-core (Rust) fields.
+// Times are Unix milliseconds. Integers are exact up to 2^53; a sum above that is an error, not a rounded number.
+
+export type Status = 'unset' | 'ok' | 'error'
+
+/** One unit of work in an agent run: the agent run itself, a model call, a tool call. */
+export interface Span {
+  traceId: string
+  spanId: string
+  /** null = the root span of the trace. */
+  parentSpanId?: string | null
+  name?: string
+  /** `agent_run`, `model_generation`, `tool_call`, ... Exact match. */
+  kind: string
+  model?: string | null
+  userId?: string | null
+  sessionId?: string | null
+  service?: string | null
+  environment?: string | null
+  tags?: string[]
+  startedAt: number
+  /** null = still running. Write the span again with `upsert` when it ends. */
+  endedAt?: number | null
+  inputTokens?: number
+  outputTokens?: number
+  /** US dollars. Stored as whole nano-dollars, so values round to 9 decimals. */
+  cost?: number | null
+  status?: Status
+  /** Error message. A span counts as failed when `status` is `'error'` or `error` is set. */
+  error?: string | null
+  input?: string
+  output?: string
+  /** A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). */
+  attributes?: Record<string, unknown> | null
+  /** A JSON array of span events. Stored, not indexed. */
+  events?: unknown[] | null
+}
+
+/** A span as `getTrace` returns it: every field is present. */
+export type StoredSpan = Required<Span>
+
+/** A number or a label on a trace or a span. */
+export interface Score {
+  traceId: string
+  /** null = the score is on the whole trace. */
+  spanId?: string | null
+  name: string
+  value: number
+  label?: string | null
+  /** Who gave it. Scores with the same trace, span, name and source replace each other. */
+  source?: string | null
+  comment?: string | null
+  at: number
+}
+
+export type StoredScore = Required<Score>
+
+/** Words: every word must occur (in input or output). Phrase: the words next to each other, in order. */
+export type Text = { words: string } | { phrase: string }
+
+/** Conditions on one span. All set conditions must hold. `{}` matches every span. */
+export interface Filter {
+  text?: Text | null
+  traceId?: string | null
+  kind?: string | null
+  model?: string | null
+  userId?: string | null
+  sessionId?: string | null
+  name?: string | null
+  service?: string | null
+  environment?: string | null
+  /** The span has this tag. */
+  tag?: string | null
+  /** Failed spans, or spans that did not fail. */
+  hasError?: boolean | null
+  /** startedAt >= from */
+  from?: number | null
+  /** startedAt < to */
+  to?: number | null
+  /** Only spans with no parent. */
+  rootOnly?: boolean | null
+  /** Exact match on attribute values: [path, value] pairs. `['user.plan', 'pro']` matches `{ user: { plan: 'pro' } }`. */
+  attributes?: Array<[string, string | number | boolean]> | null
+}
+
+/** newest: startedAt descending. oldest: ascending. Ties: id ascending. */
+export type Sort = 'newest' | 'oldest'
+
+export interface SearchQuery {
+  filter?: Filter | null
+  sort?: Sort | null
+  limit: number
+}
+
+export interface SpanRef {
+  traceId: string
+  spanId: string
+  startedAt: number
+}
+
+/** Conditions on a whole trace. */
+export interface TraceFilter {
+  traceId?: string | null
+  /** The root span's user, or else the user of the earliest span that has one. */
+  userId?: string | null
+  sessionId?: string | null
+  /** The name of the root span. */
+  name?: string | null
+  /** Traces with a failed span, or traces with none. */
+  hasError?: boolean | null
+  /** The trace started at or after this time. A trace starts when its earliest span starts. */
+  from?: number | null
+  /** The trace started before this time. */
+  to?: number | null
+  /** A span of the trace has this tag / service / environment. */
+  tag?: string | null
+  service?: string | null
+  environment?: string | null
+}
+
+/** A condition on the scores of a trace (on the trace or on one of its spans). */
+export interface ScoreFilter {
+  name: string
+  /** value >= min */
+  min?: number | null
+  /** value <= max */
+  max?: number | null
+  label?: string | null
+  source?: string | null
+}
+
+/**
+ * Traces that match `filter`, that have at least one matching span for each `anySpan` entry, and at least one
+ * matching score for each `anyScore` entry. Different entries may match different spans.
+ */
+export interface TraceQuery {
+  filter?: TraceFilter | null
+  anySpan?: Filter[] | null
+  anyScore?: ScoreFilter[] | null
+  /** By trace start; ties by trace id ascending. */
+  sort?: Sort | null
+  /** 0 = only the count. */
+  limit: number
+}
+
+export interface TraceRef {
+  traceId: string
+  /** The span with no parent. If the trace has none, its earliest span. */
+  rootSpanId: string
+  /** Start of the earliest span. */
+  startedAt: number
+  /** End of the latest span. null while no span has ended. */
+  endedAt: number | null
+  name: string | null
+  userId: string | null
+  sessionId: string | null
+  spanCount: number
+  errorCount: number
+  inputTokens: number
+  outputTokens: number
+  costNanos: number
+}
+
+export interface TraceList {
+  /** All matching traces, not only the returned ones. */
+  count: number
+  traces: TraceRef[]
+}
+
+export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name'
+
+/** all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch. */
+export type GroupBy = 'all' | { field: StrField } | { time: { bucketMs: number } }
+
+/** costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0. */
+export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos' | 'durationMs'
+
+export interface AggregateQuery {
+  filter?: Filter | null
+  groupBy: GroupBy
+  metrics?: Metric[] | null
+}
+
+export interface GroupRow {
+  /** groupBy 'all': null. field: the value, or null for spans with no value. time: the bucket start. */
+  key: string | number | null
+  /** Number of spans in the group. */
+  count: number
+  /** One exact integer sum per requested metric, in the requested order. */
+  sums: number[]
+}
+
+/** What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine. */
+export type Durability = 'none' | 'os' | 'disk'
+
+/** Doc store compression. Chosen when the store is created. zstd level: 1 to 22. */
+export type Compression = 'lz4' | { zstd: number }
+
+/** Every field is optional; absent fields take the magpie-core default (shown). */
+export interface Options {
+  /** Default 'disk'. */
+  durability?: Durability
+  /** Milliseconds from the first uncommitted write to an automatic commit. Default 500. null: no timer. */
+  commitInterval?: number | null
+  /** `write` waits when this many bytes are accepted but not yet indexed. Default 256 MiB. */
+  maxQueuedBytes?: number
+  /** Memory the writer may use before it flushes a segment. Default 256 MiB. */
+  writerHeapBytes?: number
+  /** Threads that build the index. Default 1. */
+  indexingThreads?: number
+  /** Default { zstd: 3 }. */
+  compression?: Compression
+  /** Keep every segment sorted by trace. Chosen when the store is created. Default false. */
+  clusterByTrace?: boolean
+  /** A segment with more span text than this is not merged again. Default 1 GiB. */
+  finalSegmentBytes?: number
+  /** Spans of recent traces the writer remembers. Default 500000. */
+  traceCacheSpans?: number
+  /** Open without a writer. Many read-only processes can open one store. Default false. */
+  readOnly?: boolean
+}
+
+/** A trace store in one directory. One writer per directory; any number of read-only stores. */
+export declare class Store {
+  private constructor()
+  /** Opens or creates the store in `path`. */
+  static open(path: string, options?: Options): Promise<Store>
+  /** Adds spans (no check for an older version). Searchable after the next commit. Returns the count. */
+  write(spans: Span[]): Promise<number>
+  /** Adds spans, each replacing the stored span with the same traceId and spanId. */
+  upsert(spans: Span[]): Promise<number>
+  /** Adds scores. A score replaces the one with the same trace, span, name and source. */
+  writeScores(scores: Score[]): Promise<number>
+  /** Removes a trace: its spans, scores and summary. Takes effect at the next commit. */
+  deleteTrace(traceId: string): Promise<void>
+  /** Makes everything written so far durable and searchable. Returns the commit's operation stamp. */
+  commit(): Promise<number>
+  /** Matching spans, sorted by time. */
+  search(query: SearchQuery): Promise<SpanRef[]>
+  count(filter?: Filter): Promise<number>
+  /** Every span of one trace with all fields, by startedAt, then spanId. */
+  getTrace(traceId: string): Promise<StoredSpan[]>
+  /** Every score of one trace, by time, then name. */
+  getScores(traceId: string): Promise<StoredScore[]>
+  findTraces(query: TraceQuery): Promise<TraceList>
+  /** Count and exact integer sums per group, over matching spans. Rows sorted by key. */
+  aggregate(query: AggregateQuery): Promise<GroupRow[]>
+  spanCount(): Promise<number>
+  traceCount(): Promise<number>
+  segmentCount(): Promise<number>
+  /** Bytes of all files in the store directory. */
+  diskBytes(): Promise<number>
+  /** Picks up commits made by the writer process (read-only stores also do this on their own). */
+  refresh(): Promise<void>
+  /** Commits, waits for merges and releases the writer lock. Later calls are rejected. */
+  close(): Promise<void>
+}

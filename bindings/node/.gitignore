@@ -1,0 +1,4 @@
+# made by `npm run build`
+*.node
+binding.js
+binding.d.ts

@@ -1,0 +1,45 @@
+name: node-release
+# Prebuilt binaries of the Node package (bindings/node), uploaded as workflow artifacts. Manual runs only.
+# Nothing is published to npm: the package name and license are not decided yet (ANU-14).
+on: workflow_dispatch
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, test: true }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          # --use-napi-cross: a gcc toolchain with glibc 2.17, so the binary also loads on older Linux systems.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, cross: --use-napi-cross, test: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, cross: --use-napi-cross }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx napi build --platform --release --strip --target ${{ matrix.target }} --js binding.js --dts binding.d.ts ${{ matrix.cross }}
+      # Only where the runner can load the binary.
+      - if: matrix.test
+        run: npm test
+      # Each artifact is the whole package for one platform; put the .node files of several next to each other to
+      # make one package for all.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magpie-node-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            bindings/node/*.node
+            bindings/node/binding.js
+            bindings/node/index.js
+            bindings/node/index.d.ts
+            bindings/node/package.json
+            bindings/node/README.md
