@@ -293,8 +293,7 @@ const BODY: &[&str] = &["content", "parts", "text", "response", "result", "argum
 /// Readable text from a prompt, a response or tool arguments, for `Span.input` / `Span.output`. GenAI messages
 /// (`[{"role":"user","parts":[{"type":"text","content":"Hi"}]}]`, also as a JSON string) become `user: Hi`.
 ///
-/// Not JSON on purpose: in JSON a line break inside a string is the two characters `\n`, and the index would
-/// read `\nRefund` as the word `nrefund`, so the word after every line break could not be found.
+/// Not JSON on purpose: readable text with real line breaks. (The core finds words after JSON escapes too.)
 pub fn to_text(v: Value) -> String {
     let mut out = String::new();
     write_text(&v, &mut out);

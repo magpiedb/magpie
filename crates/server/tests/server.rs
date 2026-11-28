@@ -201,11 +201,16 @@ async fn otlp_protobuf_then_every_query() {
     let (_, r) = e.post("/v1/count", json!({"filter": {"kind": "tool_call", "hasError": true}})).await;
     assert_eq!(r, json!({"count": 1}));
     let (_, r) = e.post("/v1/count", json!({"filter": {"service": "support-bot", "environment": "test", "attributes": {"gen_ai\\.tool\\.name": "lookup_order"}}})).await;
-    assert_eq!(r, json!({"count": 1}), "flat OTel keys: dots escaped in the path");
+    assert_eq!(r, json!({"count": 1}), "flat OTel keys: escaped dots still work");
     let (_, r) = e.post("/v1/count", json!({"filter": {"attributes": [["gen_ai\\.provider\\.name", "openai"]]}})).await;
     assert_eq!(r, json!({"count": 2}));
     let (_, r) = e.post("/v1/count", json!({"filter": {"attributes": {"resource.host\\.name": "box-1"}}})).await;
     assert_eq!(r, json!({"count": 4}), "resource attributes are under resource");
+    // A dot in a key is a path step (core expand_dots): the plain path works too.
+    let (_, r) = e.post("/v1/count", json!({"filter": {"attributes": {"gen_ai.tool.name": "lookup_order"}}})).await;
+    assert_eq!(r, json!({"count": 1}), "flat OTel keys: plain dotted path");
+    let (_, r) = e.post("/v1/count", json!({"filter": {"attributes": {"resource.host.name": "box-1"}}})).await;
+    assert_eq!(r, json!({"count": 4}));
     let (_, r) = e.post("/v1/count", json!({})).await;
     assert_eq!(r, json!({"count": 4}));
 

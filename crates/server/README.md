@@ -74,7 +74,7 @@ All bodies are JSON. Field names are the magpie-core Rust names in camelCase. Un
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`.
   - `text`: `{"words": "refund policy"}` (every word, in input or output) or `{"phrase": "refund policy"}` (next to each other).
-  - `attributes`: exact match, `{"path": value}` or `[["path", value]]`. OpenTelemetry keys contain dots and are stored as one key, so escape the dots: `{"gen_ai\\.tool\\.name": "lookup_order"}` (that is `gen_ai\.tool\.name` after JSON decoding). Resource attributes are under `resource`: `"resource.host\\.name"`.
+  - `attributes`: exact match, `{"path": value}` or `[["path", value]]`. A dot in a key is a path step, so the flat OpenTelemetry key and a nested object match the same path: `{"gen_ai.tool.name": "lookup_order"}`. Resource attributes are under `resource`: `"resource.host.name"`.
 - `traceFilter`: `traceId`, `userId`, `sessionId`, `name` (of the root span), `hasError`, `from`, `to`, `tag`, `service`, `environment`.
 - `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
 - `sort`: `"newest"` (default) or `"oldest"`. `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
@@ -111,7 +111,7 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpa
 | `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
-`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: in JSON, a line break inside a string is the two characters `\n`, and the index would read `\nRefund` as the word `nrefund`. With real line breaks every word can be found (test: `chat_span_with_current_conventions`).
+`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: it is easier to read, and real line breaks keep every word a word. (The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.)
 
 Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes.
 

@@ -145,7 +145,7 @@ fn tokens(text: &str) -> Vec<(usize, String)> {
         };
         (n > 0 && n < b.len()).then(|| w[n..].to_string())
     };
-    let mut done = |cur: &mut String, escaped: bool, words: &mut Vec<(String, Option<String>)>| {
+    let done = |cur: &mut String, escaped: bool, words: &mut Vec<(String, Option<String>)>| {
         if !cur.is_empty() {
             let w = std::mem::take(cur);
             let v = if escaped { strip(&w) } else { None };
