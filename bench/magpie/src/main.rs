@@ -558,7 +558,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     let q14 = AggregateQuery {
         filter: Filter { kind: Some("model_generation".into()), from: Some(from), ..Default::default() },
         group_by: GroupBy::Field(StrField::Model),
-        percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, approx: false }).to_vec(),
+        percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, ..Default::default() }).to_vec(),
         ..Default::default()
     };
     q.insert("Q14".into(), bench(

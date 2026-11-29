@@ -81,8 +81,8 @@ fn smoke() -> Result<()> {
 
     let g = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &[Metric::TotalTokens, Metric::CostNanos])?;
     assert_eq!(g, vec![
-        GroupRow { key: GroupKey::Missing, count: 3, sums: vec![0, 0], percentiles: vec![] },
-        GroupRow { key: GroupKey::Str("gpt".into()), count: 1, sums: vec![15, 1200], percentiles: vec![] },
+        GroupRow { key: GroupKey::Missing, key2: None, count: 3, sums: vec![0, 0], percentiles: vec![] },
+        GroupRow { key: GroupKey::Str("gpt".into()), key2: None, count: 1, sums: vec![15, 1200], percentiles: vec![] },
     ]);
     let g = st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: 100 }, &[Metric::DurationMs])?;
     assert_eq!(g.iter().map(|r| (r.key.clone(), r.count, r.sums[0])).collect::<Vec<_>>(),
@@ -1290,5 +1290,190 @@ fn drops_race_with_writes() -> Result<()> {
     assert_eq!((sessions.count, sessions.sessions.iter().map(|s| s.trace_count).sum::<u64>()), (9, rooted), "{sessions:?}");
     st.close()?;
     std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A time series per value (two keys), groups by tag and by attribute, percentiles of cost and tokens (ANU-60).
+/// Every answer here was worked out by hand from the five spans.
+#[test]
+fn time_series_by_field_tag_and_attribute() -> Result<()> {
+    use serde_json::{json, Value};
+    const H: i64 = 3_600_000;
+    let dir = dir("series");
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    // id, kind, model, tags, attributes, start, duration, input tokens, output tokens, cost in nano-dollars
+    let mk = |id: &str, kind: &str, model: Option<&str>, tags: &[&str], attrs: Value, at: i64, dur: Option<i64>, tin: u64, tout: u64, nanos: Option<u64>| {
+        let mut x = Span::new("t", id, kind, at);
+        x.model = model.map(Into::into);
+        x.tags = tags.iter().map(|t| t.to_string()).collect();
+        x.attributes = (!attrs.is_null()).then_some(attrs);
+        x.ended_at = dur.map(|d| at + d);
+        (x.input_tokens, x.output_tokens, x.cost) = (tin, tout, nanos.map(|n| n as f64 / 1e9));
+        x
+    };
+    st.write(vec![
+        mk("a", "llm", Some("m1"), &["x", "y"], json!({"user": {"plan": "pro"}, "n": 1}), 10, Some(100), 10, 5, Some(1000)),
+        // the tag x twice; a flat key with a dot; the whole float 1.0
+        mk("b", "llm", Some("m2"), &["x", "x"], json!({"user.plan": "free", "n": 1.0, "flag": true}), H + 10, Some(300), 20, 0, Some(3000)),
+        mk("c", "tool", None, &[], Value::Null, H + 20, Some(20), 0, 0, None),
+        // a list of two values; the text "1" is not the number 1
+        mk("d", "llm", Some("m1"), &["y"], json!({"user": {"plan": ["pro", "team"]}, "n": "1"}), 2 * H + 5, Some(200), 30, 10, Some(2000)),
+        mk("e", "llm", Some("m1"), &["x"], json!({"user": {"plan": null}}), 2 * H + 6, None, 1, 1, Some(5000)),
+    ])?;
+    st.commit()?;
+    // The answer as JSON: also the shape of the rows (`key2` only with `thenBy`).
+    let ask = |q: Value| -> Result<Value> {
+        let q: AggregateQuery = serde_json::from_value(q).expect("an aggregate query");
+        Ok(serde_json::to_value(st.aggregate_query(&q)?).unwrap())
+    };
+    let hours = json!({"time": {"bucketMs": H}});
+
+    // Cost per model per hour: from the saved sums (no filter, whole hours, model).
+    let per_model = json!([
+        {"key": 0, "key2": "m1", "count": 1, "sums": [1000]},
+        {"key": H, "key2": null, "count": 1, "sums": [0]},
+        {"key": H, "key2": "m2", "count": 1, "sums": [3000]},
+        {"key": 2 * H, "key2": "m1", "count": 2, "sums": [7000]},
+    ]);
+    assert_eq!(ask(json!({"groupBy": hours, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}))?, per_model);
+    // ... and from the spans (a condition that the saved sums cannot answer): the same rows.
+    assert_eq!(ask(json!({"filter": {"hasError": false}, "groupBy": hours, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}))?, per_model);
+    // A time range that cuts the first and the last hour: hour 1 from the saved rows, the two ends from the spans.
+    // Span a (at 10) and span e (at 2 H + 6) are out.
+    let cut = json!({"from": 11, "to": 2 * H + 6});
+    let want = json!([
+        {"key": H, "key2": null, "count": 1, "sums": [0]},
+        {"key": H, "key2": "m2", "count": 1, "sums": [3000]},
+        {"key": 2 * H, "key2": "m1", "count": 1, "sums": [2000]},
+    ]);
+    assert_eq!(ask(json!({"filter": cut, "groupBy": hours, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}))?, want);
+    // Per kind too.
+    assert_eq!(
+        ask(json!({"groupBy": {"time": {"bucketMs": 2 * H}}, "thenBy": {"field": "kind"}, "metrics": ["errorCount", "totalTokens"]}))?,
+        json!([
+            {"key": 0, "key2": "llm", "count": 2, "sums": [0, 35]},
+            {"key": 0, "key2": "tool", "count": 1, "sums": [0, 0]},
+            {"key": 2 * H, "key2": "llm", "count": 2, "sums": [0, 42]},
+        ])
+    );
+
+    // sort and limit are about the series. Cost over all hours: m1 8000, m2 3000, no model 0.
+    let series = |sort: Value, limit: u64| ask(json!({"groupBy": hours, "thenBy": {"field": "model"}, "metrics": ["costNanos"], "sort": sort, "limit": limit}));
+    // The top 1 is m1, with all its hours: not the row with the highest cost of each hour (in hour 1 that is m2).
+    assert_eq!(series(json!({"by": {"sum": 0}}), 1)?, json!([{"key": 0, "key2": "m1", "count": 1, "sums": [1000]}, {"key": 2 * H, "key2": "m1", "count": 2, "sums": [7000]}]));
+    // All 3 series by cost: m1, m2, no model. Inside hour 1 the rows are in that order (by key, no model comes first).
+    assert_eq!(
+        series(json!({"by": {"sum": 0}}), 3)?,
+        json!([
+            {"key": 0, "key2": "m1", "count": 1, "sums": [1000]},
+            {"key": H, "key2": "m2", "count": 1, "sums": [3000]},
+            {"key": H, "key2": null, "count": 1, "sums": [0]},
+            {"key": 2 * H, "key2": "m1", "count": 2, "sums": [7000]},
+        ])
+    );
+    // Ascending, 2 series: no model (0), then m2 (3000).
+    assert_eq!(series(json!({"by": {"sum": 0}, "order": "asc"}), 2)?, json!([{"key": H, "key2": null, "count": 1, "sums": [0]}, {"key": H, "key2": "m2", "count": 1, "sums": [3000]}]));
+    // By count: m1 3, then a tie of 1 and 1: the smaller key first (no model before m2).
+    assert_eq!(
+        series(json!({"by": "count"}), 2)?,
+        json!([{"key": 0, "key2": "m1", "count": 1, "sums": [1000]}, {"key": H, "key2": null, "count": 1, "sums": [0]}, {"key": 2 * H, "key2": "m1", "count": 2, "sums": [7000]}])
+    );
+    // No sort: the first series by key. limit 0: no series.
+    assert_eq!(ask(json!({"groupBy": hours, "thenBy": {"field": "model"}, "limit": 1}))?, json!([{"key": H, "key2": null, "count": 1, "sums": []}]));
+    assert_eq!(ask(json!({"groupBy": hours, "thenBy": {"field": "model"}, "limit": 0}))?, json!([]));
+    // The series in the order of a percentile over all their spans: p100 of the cost is 5000 for m1, 3000 for m2,
+    // and the series with no model has no cost at all (last in both orders).
+    let p100 = json!([{"p": 100, "of": "costNanos"}]);
+    assert_eq!(
+        ask(json!({"groupBy": hours, "thenBy": {"field": "model"}, "percentiles": p100, "sort": {"by": {"percentile": 0}, "order": "asc"}, "limit": 2}))?,
+        json!([
+            {"key": 0, "key2": "m1", "count": 1, "sums": [], "percentiles": [1000]},
+            {"key": H, "key2": "m2", "count": 1, "sums": [], "percentiles": [3000]},
+            {"key": 2 * H, "key2": "m1", "count": 2, "sums": [], "percentiles": [5000]},
+        ])
+    );
+
+    // By tag: a span with two tags is in two groups (a: x and y), a tag given twice counts once (b), a span with
+    // no tag has no value (c). The counts add up to 6 for 5 spans.
+    assert_eq!(
+        ask(json!({"groupBy": {"field": "tag"}, "metrics": ["totalTokens"]}))?,
+        json!([{"key": null, "count": 1, "sums": [0]}, {"key": "x", "count": 3, "sums": [37]}, {"key": "y", "count": 2, "sums": [55]}])
+    );
+    assert_eq!(
+        ask(json!({"groupBy": hours, "thenBy": {"field": "tag"}}))?,
+        json!([
+            {"key": 0, "key2": "x", "count": 1, "sums": []},
+            {"key": 0, "key2": "y", "count": 1, "sums": []},
+            {"key": H, "key2": null, "count": 1, "sums": []},
+            {"key": H, "key2": "x", "count": 1, "sums": []},
+            {"key": 2 * H, "key2": "x", "count": 1, "sums": []},
+            {"key": 2 * H, "key2": "y", "count": 1, "sums": []},
+        ])
+    );
+
+    // By attribute. user.plan: a pro; b free (the flat key); c has no attributes; d pro and team; e null.
+    assert_eq!(
+        ask(json!({"groupBy": {"attribute": "user.plan"}, "metrics": ["costNanos"]}))?,
+        json!([
+            {"key": null, "count": 2, "sums": [5000]},
+            {"key": "free", "count": 1, "sums": [3000]},
+            {"key": "pro", "count": 2, "sums": [3000]},
+            {"key": "team", "count": 1, "sums": [2000]},
+        ])
+    );
+    // The key keeps its type: the text "1" (d), the number 1 (a, and b's 1.0), true. Text comes before numbers.
+    assert_eq!(ask(json!({"groupBy": {"attribute": "n"}}))?, json!([{"key": null, "count": 2, "sums": []}, {"key": "1", "count": 1, "sums": []}, {"key": 1, "count": 2, "sums": []}]));
+    assert_eq!(ask(json!({"groupBy": {"attribute": "flag"}}))?, json!([{"key": null, "count": 4, "sums": []}, {"key": true, "count": 1, "sums": []}]));
+    // A path that is an object, and a path that no span has: no value.
+    assert_eq!(ask(json!({"groupBy": {"attribute": "user"}}))?, json!([{"key": null, "count": 5, "sums": []}]));
+    assert_eq!(ask(json!({"groupBy": {"attribute": "nope.x"}, "filter": {"kind": "llm"}}))?, json!([{"key": null, "count": 4, "sums": []}]));
+    // With a filter, and as the second key.
+    assert_eq!(
+        ask(json!({"filter": {"model": "m1"}, "groupBy": hours, "thenBy": {"attribute": "user.plan"}}))?,
+        json!([
+            {"key": 0, "key2": "pro", "count": 1, "sums": []},
+            {"key": 2 * H, "key2": null, "count": 1, "sums": []},
+            {"key": 2 * H, "key2": "pro", "count": 1, "sums": []},
+            {"key": 2 * H, "key2": "team", "count": 1, "sums": []},
+        ])
+    );
+
+    // Percentiles of cost and tokens, next to sums and a duration percentile. llm: costs 1000 2000 3000 5000, total
+    // tokens 2 15 20 40, durations 100 200 300 (e has not ended). tool: no cost, tokens 0, duration 20.
+    assert_eq!(
+        ask(json!({"groupBy": {"field": "kind"}, "metrics": ["costNanos"],
+                   "percentiles": [{"p": 50, "of": "costNanos"}, {"p": 100, "of": "costNanos"}, {"p": 50, "of": "totalTokens"}, {"p": 50}, {"p": 50, "of": "durationMs"}, {"p": 75, "of": "inputTokens"}, {"p": 100, "of": "outputTokens"}]}))?,
+        json!([
+            {"key": "llm", "count": 4, "sums": [11000], "percentiles": [2000, 5000, 15, 200, 200, 20, 10]},
+            {"key": "tool", "count": 1, "sums": [0], "percentiles": [null, null, 0, 20, 20, 0, 0]},
+        ])
+    );
+    // approx: p0 and p100 are exact, the others at most 1% off (2000 is the value at rank 2 of 4).
+    let rows = st.aggregate_query(&serde_json::from_value(json!({"filter": {"kind": "llm"}, "percentiles": [{"p": 0, "of": "costNanos", "approx": true}, {"p": 50, "of": "costNanos", "approx": true}, {"p": 100, "of": "totalTokens", "approx": true}]})).unwrap())?;
+    let p = &rows[0].percentiles;
+    assert_eq!((p[0], p[2]), (Some(1000), Some(40)));
+    assert!(p[1].is_some_and(|v| v.abs_diff(2000) <= 20), "{p:?}");
+
+    // Refused, with the field named.
+    let bad = |q: Value, want: &str| {
+        let e = match serde_json::from_value::<AggregateQuery>(q) {
+            Ok(q) => st.aggregate_query(&q).expect_err("must be refused").to_string(),
+            Err(e) => e.to_string(),
+        };
+        assert!(e.contains(want), "{e}");
+    };
+    bad(json!({"groupBy": {"field": "model"}, "thenBy": {"field": "kind"}}), "thenBy needs a time bucket in groupBy");
+    bad(json!({"thenBy": {"field": "kind"}}), "thenBy needs a time bucket in groupBy");
+    bad(json!({"groupBy": hours, "thenBy": "all"}), "thenBy must be a field or an attribute");
+    bad(json!({"groupBy": hours, "thenBy": {"time": {"bucketMs": 1000}}}), "thenBy must be a field or an attribute");
+    bad(json!({"groupBy": {"time": {"bucketMs": 0}}, "thenBy": {"field": "kind"}}), "bucket_ms must be > 0");
+    bad(json!({"percentiles": [{"p": 50, "of": "errorCount"}]}), "percentile of errorCount");
+    bad(json!({"percentiles": [{"p": 50, "of": "cost"}]}), "unknown variant `cost`");
+    bad(json!({"groupBy": {"field": "tags"}}), "unknown variant `tags`");
+    bad(json!({"groupBy": {"attribute": 5}}), "invalid type: integer `5`");
+    bad(json!({"groupBy": hours, "thenBy": {"fields": "kind"}}), "unknown variant `fields`");
+    bad(json!({"groupBy": hours, "then": {"field": "kind"}}), "unknown field `then`");
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

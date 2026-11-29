@@ -114,7 +114,7 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
             let q = AggregateQuery {
                 filter: Filter { kind: Some("model_generation".into()), from: Some(AGG_FROM), ..Default::default() },
                 group_by: GroupBy::Field(StrField::Model),
-                percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, approx: false }).to_vec(),
+                percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, ..Default::default() }).to_vec(),
                 ..Default::default()
             };
             let got: std::collections::BTreeMap<String, (u64, i64, i64, i64)> = st.aggregate_query(&q).map_err(e)?.into_iter().filter_map(|r| match (r.key, r.percentiles.as_slice()) {

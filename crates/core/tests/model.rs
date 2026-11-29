@@ -28,6 +28,11 @@
 //!   lowercase).
 //! - attributes: path split on '.', arrays are transparent, numbers compare by value (1 == 1.0, as the index
 //!   normalizes them).
+//! - aggregates: every group is computed from the live spans. A span is in the group of each of its tags, and of
+//!   each value at an attribute path (once per value; none: the `Missing` group). Percentiles by the nearest-rank
+//!   rule over the values of the group (duration, cost, tokens; spans with no value do not count). With `then_by`
+//!   the series (one value over all buckets) are ranked by their own count, sum or percentile, cut at `limit`, and
+//!   the rows come by bucket and then by that rank.
 //!
 //! The generator keeps one invariant so the documented tie rules decide everything: all live versions of one
 //! (trace_id, span_id) are identical (a duplicate `write` is an exact copy, as a retry is).
@@ -323,6 +328,60 @@ fn leaves(v: &Value, path: &mut Vec<String>, out: &mut Vec<(String, Value)>) {
         leaf if !path.is_empty() => out.push((path.join("."), leaf.clone())),
         _ => {}
     }
+}
+
+/// The values at an attribute path, as group keys: the same walk as `leaf_at`. Whole numbers are integers.
+fn values_at(v: &Value, segs: &[&str], out: &mut Vec<GroupKey>) {
+    match v {
+        Value::Array(xs) => xs.iter().for_each(|x| values_at(x, segs, out)),
+        Value::Object(m) => {
+            for (k, x) in m {
+                let parts: Vec<&str> = k.split('.').collect();
+                if segs.len() > parts.len() - 1 && segs[..parts.len()] == parts[..] {
+                    values_at(x, &segs[parts.len()..], out);
+                }
+            }
+        }
+        Value::String(x) if segs.is_empty() => out.push(GroupKey::Str(x.clone())),
+        Value::Bool(x) if segs.is_empty() => out.push(GroupKey::Bool(*x)),
+        Value::Number(n) if segs.is_empty() => out.push(GroupKey::Num(match num(n) {
+            Num::Int(i) => i64::try_from(i).map_or(magpiedb::Num::UInt(i as u64), magpiedb::Num::Int),
+            Num::Float(x) => magpiedb::Num::Float(x),
+        })),
+        _ => {}
+    }
+}
+
+/// The groups of a span for one key: one, or one per tag or attribute value (each once). None of them: `Missing`.
+fn group_keys(g: &GroupBy, s: &Span) -> Vec<GroupKey> {
+    let field = |v: Option<&str>| v.map(|v| GroupKey::Str(v.to_string())).into_iter().collect();
+    let mut keys: Vec<GroupKey> = match g {
+        GroupBy::All => vec![GroupKey::All],
+        GroupBy::Time { bucket_ms } => {
+            let start = s.started_at.div_euclid(*bucket_ms) as i128 * *bucket_ms as i128;
+            vec![GroupKey::Time(start.max(i64::MIN as i128) as i64)]
+        }
+        GroupBy::Field(StrField::TraceId) => field(Some(&s.trace_id)),
+        GroupBy::Field(StrField::Kind) => field(Some(&s.kind)),
+        GroupBy::Field(StrField::Model) => field(s.model.as_deref()),
+        GroupBy::Field(StrField::UserId) => field(s.user_id.as_deref()),
+        GroupBy::Field(StrField::SessionId) => field(s.session_id.as_deref()),
+        GroupBy::Field(StrField::Name) => field((!s.name.is_empty()).then_some(&s.name)),
+        GroupBy::Field(StrField::Tag) => s.tags.iter().filter(|t| !t.is_empty()).map(|t| GroupKey::Str(t.clone())).collect(),
+        GroupBy::Attribute(path) => {
+            let mut out = Vec::new();
+            if let Some(a @ Value::Object(_)) = &s.attributes {
+                values_at(a, &path.split('.').collect::<Vec<_>>(), &mut out);
+            }
+            out
+        }
+    };
+    keys.sort();
+    keys.dedup();
+    if keys.is_empty() {
+        keys.push(GroupKey::Missing);
+    }
+    keys
 }
 
 // ---------------------------------------------------------------- reference: spans
@@ -703,61 +762,123 @@ impl State {
         SessionList { count: v.len() as u64, sessions: v, next_cursor: None }
     }
 
-    /// Rows by key, before `sort` and `limit`; approximate percentiles hold the exact value. None = the store must
-    /// return an error (invalid filter, bucket, percentile or sort, or a sum that does not fit u64).
-    fn aggregate(&self, q: &AggregateQuery) -> Option<Vec<GroupRow>> {
-        let (f, g, metrics) = (&q.filter, q.group_by, &q.metrics[..]);
-        if !valid(f) || matches!(g, GroupBy::Time { bucket_ms } if bucket_ms <= 0) {
-            return None;
-        }
-        let ps = q.percentiles.iter().map(|p| pct_fraction(p.p)).collect::<Option<Vec<_>>>()?;
-        match q.sort.map(|s| s.by) {
-            Some(GroupSortBy::Sum(i)) if i >= metrics.len() => return None,
-            Some(GroupSortBy::Percentile(i)) if i >= ps.len() => return None,
-            _ => {}
-        }
-        let mut acc: BTreeMap<GroupKey, (u64, Vec<u128>, Vec<u64>)> = BTreeMap::new();
-        for s in self.spans.iter().filter(|s| matches(f, s)) {
-            let field = |v: Option<&str>| v.map_or(GroupKey::Missing, |v| GroupKey::Str(v.to_string()));
-            let key = match g {
-                GroupBy::All => GroupKey::All,
-                GroupBy::Time { bucket_ms } => {
-                    let start = s.started_at.div_euclid(bucket_ms) as i128 * bucket_ms as i128;
-                    GroupKey::Time(start.max(i64::MIN as i128) as i64)
+    /// The groups of the matching spans under the keys that `keys` gives each span: count, sums and exact
+    /// percentiles. Assumes `agg_valid(q)`.
+    fn agg_groups<K: Ord>(&self, q: &AggregateQuery, keys: impl Fn(&Span) -> Vec<K>) -> BTreeMap<K, Sums> {
+        let ps: Vec<(u128, u128)> = q.percentiles.iter().map(|p| pct_fraction(p.p).unwrap()).collect();
+        // per group: count, sums, and for each percentile the values of its spans
+        let mut acc: BTreeMap<K, (u64, Vec<u128>, Vec<Vec<u64>>)> = BTreeMap::new();
+        for s in self.spans.iter().filter(|s| matches(&q.filter, s)) {
+            let duration = s.ended_at.map(|e| (e as i128 - s.started_at as i128) as u64);
+            for key in keys(s) {
+                let e = acc.entry(key).or_insert_with(|| (0, vec![0; q.metrics.len()], vec![vec![]; ps.len()]));
+                e.0 += 1;
+                for (sum, m) in e.1.iter_mut().zip(&q.metrics) {
+                    *sum += match m {
+                        Metric::InputTokens => s.input_tokens as u128,
+                        Metric::OutputTokens => s.output_tokens as u128,
+                        Metric::TotalTokens => s.input_tokens as u128 + s.output_tokens as u128,
+                        Metric::CostNanos => s.cost.map_or(0, nanos) as u128,
+                        Metric::DurationMs => duration.unwrap_or(0) as u128,
+                        Metric::ErrorCount => failed(s) as u128,
+                    };
                 }
-                GroupBy::Field(StrField::TraceId) => field(Some(&s.trace_id)),
-                GroupBy::Field(StrField::Kind) => field(Some(&s.kind)),
-                GroupBy::Field(StrField::Model) => field(s.model.as_deref()),
-                GroupBy::Field(StrField::UserId) => field(s.user_id.as_deref()),
-                GroupBy::Field(StrField::SessionId) => field(s.session_id.as_deref()),
-                GroupBy::Field(StrField::Name) => field((!s.name.is_empty()).then_some(&s.name)),
-            };
-            let e = acc.entry(key).or_insert_with(|| (0, vec![0; metrics.len()], vec![]));
-            e.0 += 1;
-            e.2.extend(s.ended_at.map(|e| (e as i128 - s.started_at as i128) as u64));
-            for (sum, m) in e.1.iter_mut().zip(metrics) {
-                *sum += match m {
-                    Metric::InputTokens => s.input_tokens as u128,
-                    Metric::OutputTokens => s.output_tokens as u128,
-                    Metric::TotalTokens => s.input_tokens as u128 + s.output_tokens as u128,
-                    Metric::CostNanos => s.cost.map_or(0, nanos) as u128,
-                    Metric::DurationMs => s.ended_at.map_or(0, |e| (e as i128 - s.started_at as i128) as u128),
-                    Metric::ErrorCount => failed(s) as u128,
-                };
+                for (vals, p) in e.2.iter_mut().zip(&q.percentiles) {
+                    // a span with no value does not count
+                    vals.extend(match p.of.unwrap_or(Metric::DurationMs) {
+                        Metric::DurationMs => duration,
+                        Metric::CostNanos => s.cost.map(nanos),
+                        Metric::InputTokens => Some(s.input_tokens),
+                        Metric::OutputTokens => Some(s.output_tokens),
+                        Metric::TotalTokens => Some(s.input_tokens + s.output_tokens),
+                        Metric::ErrorCount => unreachable!("not valid"),
+                    });
+                }
             }
         }
         acc.into_iter()
-            .map(|(key, (count, sums, mut durations))| {
-                let sums = sums.into_iter().map(u64::try_from).collect::<Result<Vec<u64>, _>>().ok()?;
-                durations.sort_unstable();
-                let n = durations.len() as u128;
-                // nearest rank: ceil(p / 100 * n), at least 1
-                let percentiles =
-                    ps.iter().map(|&(num, den)| (n > 0).then(|| durations[((num * n).div_ceil(den * 100).max(1) - 1) as usize])).collect();
-                Some(GroupRow { key, count, sums, percentiles })
+            .map(|(key, (count, sums, vals))| {
+                let percentiles = vals
+                    .into_iter()
+                    .zip(&ps)
+                    .map(|(mut v, &(num, den))| {
+                        v.sort_unstable();
+                        let n = v.len() as u128;
+                        // nearest rank: ceil(p / 100 * n), at least 1
+                        (n > 0).then(|| v[((num * n).div_ceil(den * 100).max(1) - 1) as usize])
+                    })
+                    .collect();
+                (key, Sums { count, sums, percentiles })
             })
             .collect()
     }
+
+    /// Every row by (key, key2), before `sort` and `limit`; approximate percentiles hold the exact value. None = the
+    /// store must return an error (invalid filter, bucket, second key, percentile or sort, or a sum that does not
+    /// fit u64).
+    fn aggregate(&self, q: &AggregateQuery) -> Option<Vec<GroupRow>> {
+        if !agg_valid(q) {
+            return None;
+        }
+        let pairs = |s: &Span| -> Vec<(GroupKey, Option<GroupKey>)> {
+            let first = group_keys(&q.group_by, s);
+            match &q.then_by {
+                None => first.into_iter().map(|k| (k, None)).collect(),
+                Some(then) => first.iter().flat_map(|k| group_keys(then, s).into_iter().map(move |k2| (k.clone(), Some(k2)))).collect(),
+            }
+        };
+        self.agg_groups(q, pairs)
+            .into_iter()
+            .map(|((key, key2), g)| {
+                let sums = g.sums.into_iter().map(u64::try_from).collect::<Result<Vec<u64>, _>>().ok()?;
+                Some(GroupRow { key, key2, count: g.count, sums, percentiles: g.percentiles })
+            })
+            .collect()
+    }
+
+    /// The series of a query with two keys (one value of `then_by` over all buckets), in the documented order of
+    /// `sort` (by their own count, sum or exact percentile; ties by key; no value last), cut at `limit`.
+    fn series(&self, q: &AggregateQuery) -> Vec<GroupKey> {
+        let then = q.then_by.as_ref().expect("two keys");
+        let all: Vec<(GroupKey, Sums)> = self.agg_groups(q, |s| group_keys(then, s)).into_iter().collect();
+        let value = |g: &Sums| match q.sort.map(|s| s.by) {
+            None => Some(0),
+            Some(GroupSortBy::Count) => Some(g.count as u128),
+            Some(GroupSortBy::Sum(i)) => Some(g.sums[i]),
+            Some(GroupSortBy::Percentile(i)) => g.percentiles[i].map(u128::from),
+        };
+        let (mut with, without): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, g)| value(g).is_some());
+        match q.sort.map(|s| s.order) {
+            None => {}
+            Some(Order::Asc) => with.sort_by_key(|(_, g)| value(g).unwrap()), // stable: ties stay by key
+            Some(Order::Desc) => with.sort_by_key(|(_, g)| std::cmp::Reverse(value(g).unwrap())),
+        }
+        with.into_iter().chain(without).map(|(k, _)| k).take(q.limit.unwrap_or(usize::MAX)).collect()
+    }
+}
+
+/// What the spans of a group add up to. Sums in 128 bits: the sum of a whole series may not fit a row.
+struct Sums {
+    count: u64,
+    sums: Vec<u128>,
+    percentiles: Vec<Option<u64>>,
+}
+
+/// The aggregate can be run (the store must refuse the others).
+fn agg_valid(q: &AggregateQuery) -> bool {
+    let bucket = |g: &GroupBy| !matches!(g, GroupBy::Time { bucket_ms } if *bucket_ms <= 0);
+    let keys = match (&q.group_by, &q.then_by) {
+        (g, None) => bucket(g),
+        // a second key: only a field or an attribute, under time buckets
+        (g @ GroupBy::Time { .. }, Some(GroupBy::Field(_) | GroupBy::Attribute(_))) => bucket(g),
+        _ => false,
+    };
+    let sort = match q.sort.map(|s| s.by) {
+        Some(GroupSortBy::Sum(i)) => i < q.metrics.len(),
+        Some(GroupSortBy::Percentile(i)) => i < q.percentiles.len(),
+        _ => true,
+    };
+    valid(&q.filter) && keys && sort && q.percentiles.iter().all(|p| pct_fraction(p.p).is_some() && p.of != Some(Metric::ErrorCount))
 }
 
 /// p as an exact fraction, from its shortest decimal form (99.9 -> 999/10). None: not from 0 to 100 with at most
@@ -1551,59 +1672,114 @@ impl Gen {
                     let tq = self.trace_query(s);
                     Q::FindPages(TraceQuery { limit: 1 + self.r.below(4) as usize, preview_chars: self.preview_chars(), ..tq })
                 }
-                _ => {
-                    let g = match self.r.below(10) {
-                        0 => GroupBy::All,
-                        1 => GroupBy::Time { bucket_ms: *self.r.pick(&[1, 7, 100, 1000, 3_600_000, 7_200_000, 86_400_000, 0, -5, i64::MAX]) },
-                        2 => GroupBy::Time { bucket_ms: *self.r.pick(&[3, 1000]) },
-                        _ => GroupBy::Field(*self.r.pick(&[
-                            StrField::TraceId,
-                            StrField::Kind,
-                            StrField::Model,
-                            StrField::UserId,
-                            StrField::SessionId,
-                            StrField::Name,
-                        ])),
-                    };
-                    let all = [Metric::InputTokens, Metric::OutputTokens, Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs, Metric::ErrorCount];
-                    let metrics: Vec<Metric> = (0..self.r.below(6)).map(|_| *self.r.pick(&all)).collect();
-                    // Invalid p too: below 0, above 100, 5 decimals.
-                    const PS: &[f64] = &[0.0, 0.1, 1.0, 12.5, 25.0, 33.3333, 50.0, 90.0, 95.0, 99.0, 99.9, 99.99, 100.0, -1.0, 100.5, 12.34567, 1e-5];
-                    let percentiles: Vec<Percentile> = match self.r.below(3) {
-                        0 => vec![],
-                        _ => (0..self.r.range(1, 3)).map(|_| Percentile { p: *self.r.pick(PS), approx: self.r.chance(50) }).collect(),
-                    };
-                    let sort = match self.r.below(5) {
-                        0 | 1 => None,
-                        k => Some(GroupSort {
-                            // sometimes one past the end: an error
-                            by: match k {
-                                2 => GroupSortBy::Count,
-                                3 => GroupSortBy::Sum(self.r.below(metrics.len() as u64 + 1) as usize),
-                                _ => GroupSortBy::Percentile(self.r.below(percentiles.len() as u64 + 1) as usize),
-                            },
-                            order: if self.r.chance(50) { Order::Desc } else { Order::Asc },
-                        }),
-                    };
-                    let limit = self.r.chance(50).then(|| *self.r.pick(&[0, 1, 2, 3, 1000]));
-                    let filter = self.span_filter(s);
-                    let mut q = AggregateQuery { filter, group_by: g, metrics, percentiles, sort, limit };
-                    // Often a query for the saved sums: a tree on kind and model, no percentiles, groups that the rows have.
-                    if self.r.chance(35) {
-                        q.filter = self.sums_tree(s);
-                        q.percentiles.clear();
-                        q.sort = q.sort.filter(|x| !matches!(x.by, GroupSortBy::Percentile(_)));
-                        q.group_by = match self.r.below(4) {
-                            0 => GroupBy::All,
-                            1 => GroupBy::Field(StrField::Kind),
-                            2 => GroupBy::Field(StrField::Model),
-                            _ => GroupBy::Time { bucket_ms: *self.r.pick(&[3_600_000, 7_200_000, 86_400_000]) },
-                        };
-                    }
-                    Q::Agg(q)
-                }
+                _ => Q::Agg(self.aggregate_query(s)),
             })
             .collect()
+    }
+
+    /// A key that is not time: a field (also the tags) or an attribute path.
+    fn group_key(&mut self, s: &State) -> GroupBy {
+        match self.r.below(10) {
+            0..=3 => GroupBy::Field(*self.r.pick(&[
+                StrField::TraceId,
+                StrField::Kind,
+                StrField::Model,
+                StrField::UserId,
+                StrField::SessionId,
+                StrField::Name,
+            ])),
+            4..=6 => GroupBy::Field(StrField::Tag),
+            // a path that some span has (mostly), with any value: the value is not used
+            _ => GroupBy::Attribute(self.attr_filter(s).0),
+        }
+    }
+
+    fn aggregate_query(&mut self, s: &State) -> AggregateQuery {
+        const BUCKETS: &[i64] = &[1, 7, 100, 1000, 3_600_000, 7_200_000, 86_400_000, i64::MAX];
+        let mut g = match self.r.below(10) {
+            0 => GroupBy::All,
+            1 => GroupBy::Time { bucket_ms: *self.r.pick(&[1, 7, 100, 1000, 3_600_000, 7_200_000, 86_400_000, 0, -5, i64::MAX]) },
+            2 => GroupBy::Time { bucket_ms: *self.r.pick(&[3, 1000]) },
+            _ => self.group_key(s),
+        };
+        // Two keys, about half of the queries: time buckets and a field, a tag or an attribute.
+        let mut then_by = None;
+        match self.r.below(20) {
+            0..=8 => {
+                g = GroupBy::Time { bucket_ms: *self.r.pick(BUCKETS) };
+                then_by = Some(self.group_key(s));
+            }
+            // not valid: no time bucket in front, a bad bucket, or a second key that is not a field
+            9 => then_by = Some(self.group_key(s)),
+            10 => {
+                g = GroupBy::Time { bucket_ms: *self.r.pick(&[1000, 0, -5]) };
+                then_by = Some(self.r.pick(&[GroupBy::All, GroupBy::Time { bucket_ms: 1000 }, GroupBy::Field(StrField::Kind)]).clone());
+            }
+            _ => {}
+        }
+        let all = [Metric::InputTokens, Metric::OutputTokens, Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs, Metric::ErrorCount];
+        let metrics: Vec<Metric> = (0..self.r.below(6)).map(|_| *self.r.pick(&all)).collect();
+        // Invalid p too: below 0, above 100, 5 decimals.
+        const PS: &[f64] = &[0.0, 0.1, 1.0, 12.5, 25.0, 33.3333, 50.0, 90.0, 95.0, 99.0, 99.9, 99.99, 100.0, -1.0, 100.5, 12.34567, 1e-5];
+        // Of the duration (said or not), the cost, the tokens; rarely of the error count: an error.
+        let of = |g: &mut Gen| match g.r.below(40) {
+            0..=9 => None,
+            10..=13 => Some(Metric::DurationMs),
+            14..=23 => Some(Metric::CostNanos),
+            24..=31 => Some(Metric::TotalTokens),
+            32..=35 => Some(Metric::InputTokens),
+            36..=38 => Some(Metric::OutputTokens),
+            _ => Some(Metric::ErrorCount),
+        };
+        let percentiles: Vec<Percentile> = match self.r.below(3) {
+            0 => vec![],
+            _ => (0..self.r.range(1, 3)).map(|_| Percentile { p: *self.r.pick(PS), approx: self.r.chance(50), of: of(self) }).collect(),
+        };
+        let sort = match self.r.below(5) {
+            0 | 1 => None,
+            k => Some(GroupSort {
+                // sometimes one past the end: an error
+                by: match k {
+                    2 => GroupSortBy::Count,
+                    3 => GroupSortBy::Sum(self.r.below(metrics.len() as u64 + 1) as usize),
+                    _ => GroupSortBy::Percentile(self.r.below(percentiles.len() as u64 + 1) as usize),
+                },
+                order: if self.r.chance(50) { Order::Desc } else { Order::Asc },
+            }),
+        };
+        let limit = self.r.chance(50).then(|| *self.r.pick(&[0, 1, 2, 3, 1000]));
+        // Often no filter or a wide one: a query with no rows shows no fault in the groups.
+        let filter = match self.r.below(10) {
+            0 | 1 => Filter::default(),
+            2 => Filter { not: Some(Box::new(self.span_filter(s))), ..Default::default() },
+            3 => Filter { or: Some(vec![self.span_filter(s), Filter { has_error: Some(self.r.chance(50)), ..Default::default() }]), ..Default::default() },
+            _ => self.span_filter(s),
+        };
+        let mut q = AggregateQuery { filter, group_by: g, then_by, metrics, percentiles, sort, limit };
+        // Two keys: often the series in the order of a percentile, cut.
+        if q.then_by.is_some() && !q.percentiles.is_empty() && self.r.chance(40) {
+            let by = GroupSortBy::Percentile(self.r.below(q.percentiles.len() as u64) as usize);
+            q.sort = Some(GroupSort { by, order: if self.r.chance(50) { Order::Desc } else { Order::Asc } });
+            q.limit = Some(*self.r.pick(&[1, 2, 3]));
+        }
+        // Often a query for the saved sums: a tree on kind and model, no percentiles, groups that the rows have
+        // (also buckets of whole hours with kind or model as the second key).
+        if self.r.chance(35) {
+            q.filter = self.sums_tree(s);
+            q.percentiles.clear();
+            q.sort = q.sort.filter(|x| !matches!(x.by, GroupSortBy::Percentile(_)));
+            let hours = GroupBy::Time { bucket_ms: *self.r.pick(&[3_600_000, 7_200_000, 86_400_000]) };
+            (q.group_by, q.then_by) = match self.r.below(7) {
+                0 => (GroupBy::All, None),
+                1 => (GroupBy::Field(StrField::Kind), None),
+                2 => (GroupBy::Field(StrField::Model), None),
+                3 => (hours, None),
+                4 | 5 => (hours, Some(GroupBy::Field(*self.r.pick(&[StrField::Kind, StrField::Model])))),
+                // the rows cannot answer this second key: the spans must
+                _ => (hours, Some(GroupBy::Field(StrField::Tag))),
+            };
+        }
+        q
     }
 }
 
@@ -1776,7 +1952,7 @@ fn check_all_sessions(st: &Store, m: &State) -> Result<(), String> {
 fn rows_match(got: &[GroupRow], want: &[GroupRow], ps: &[Percentile]) -> bool {
     got.len() == want.len()
         && got.iter().zip(want).all(|(g, w)| {
-            (&g.key, g.count, &g.sums) == (&w.key, w.count, &w.sums)
+            (&g.key, &g.key2, g.count, &g.sums) == (&w.key, &w.key2, w.count, &w.sums)
                 && g.percentiles.len() == ps.len()
                 && g.percentiles.iter().zip(&w.percentiles).zip(ps).all(|((g, w), p)| match (g, w) {
                     // the sketch knows the smallest and the largest value exactly
@@ -1786,28 +1962,128 @@ fn rows_match(got: &[GroupRow], want: &[GroupRow], ps: &[Percentile]) -> bool {
         })
 }
 
+/// The documented order of rows with two keys: the rows of the series in `series`, by bucket and then by the place
+/// of their series. `rows` come in by (key, key2).
+fn series_rows(rows: Vec<GroupRow>, series: &[GroupKey]) -> Vec<GroupRow> {
+    let place = |r: &GroupRow| series.iter().position(|k| Some(k) == r.key2.as_ref());
+    let mut rows: Vec<GroupRow> = rows.into_iter().filter(|r| place(r).is_some()).collect();
+    rows.sort_by(|a, b| a.key.cmp(&b.key).then(place(a).cmp(&place(b))));
+    rows
+}
+
 fn check_agg(st: &Store, m: &State, q: &AggregateQuery) -> Result<(), String> {
+    if let Some(rows) = agg_rows(st, m, q)? {
+        count_shape(q, rows);
+    }
+    Ok(())
+}
+
+/// Checks the answer of the store against the reference. The number of rows of the answer; None: the query is not
+/// valid, and the store refused it.
+fn agg_rows(st: &Store, m: &State, q: &AggregateQuery) -> Result<Option<usize>, String> {
     let got = st.aggregate_query(q);
     let Some(want) = m.aggregate(q) else {
-        return if got.is_err() { Ok(()) } else { diff("aggregate should fail", &got, &"Err") };
+        return if got.is_err() { Ok(None) } else { diff("aggregate should fail", &got, &"Err").map(|_| None) };
     };
     let got = got.map_err(|e| format!("aggregate failed: {e}"))?;
+    let n = Some(got.len());
     if q.percentiles.iter().all(|p| !p.approx) {
-        let want = sort_rows(want, q.sort, q.limit);
-        return if got == want { Ok(()) } else { diff("aggregate", &got, &want) };
+        let want = match &q.then_by {
+            None => sort_rows(want, q.sort, q.limit),
+            Some(_) => series_rows(want, &m.series(q)),
+        };
+        return if got == want { Ok(n) } else { diff("aggregate", &got, &want).map(|_| n) };
     }
     // The order can depend on the estimates. Every row (no limit, back in key order) must match the reference, and
     // the documented order of those estimates, cut at `limit`, must be what the store returned.
     let mut all = st.aggregate_query(&AggregateQuery { limit: None, ..q.clone() }).map_err(|e| format!("aggregate failed: {e}"))?;
-    all.sort_by(|a, b| a.key.cmp(&b.key));
+    all.sort_by(|a, b| (&a.key, &a.key2).cmp(&(&b.key, &b.key2)));
     if !rows_match(&all, &want, &q.percentiles) {
-        return diff("aggregate rows (approximate percentiles)", &all, &want);
+        return diff("aggregate rows (approximate percentiles)", &all, &want).map(|_| n);
     }
-    let want = sort_rows(all, q.sort, q.limit);
+    let want = match (&q.then_by, q.sort) {
+        (None, _) => sort_rows(all, q.sort, q.limit),
+        // The series are ranked by an estimate over all their buckets, which no row holds. The store gives it in
+        // the same query with that one key (checked here as a query of its own): a sketch does not depend on how
+        // its values were split into buckets.
+        (Some(then), Some(GroupSort { by: GroupSortBy::Percentile(i), order })) if q.percentiles[i].approx => {
+            let one = AggregateQuery {
+                group_by: then.clone(),
+                then_by: None,
+                metrics: vec![], // the sum of a whole series may not fit a row
+                percentiles: vec![q.percentiles[i]],
+                sort: Some(GroupSort { by: GroupSortBy::Percentile(0), order }),
+                ..q.clone()
+            };
+            agg_rows(st, m, &one).map_err(|e| format!("the series of the query: {one:?}\n{e}"))?;
+            let series: Vec<GroupKey> = st.aggregate_query(&one).map_err(|e| format!("aggregate failed: {e}"))?.into_iter().map(|r| r.key).collect();
+            series_rows(all, &series)
+        }
+        (Some(_), _) => series_rows(all, &m.series(q)),
+    };
     if got != want {
-        return diff("aggregate order or limit", &got, &want);
+        return diff("aggregate order or limit", &got, &want).map(|_| n);
     }
-    Ok(())
+    Ok(n)
+}
+
+/// How often the checked aggregates had each new shape (queries of the generator that are valid), and how often the
+/// answer had rows: `(name, queries, queries with rows)`.
+static SHAPES: [(&str, AtomicUsize, AtomicUsize); 10] = [
+    ("aggregates", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys, sort and limit", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys that the saved sums can answer", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("by tag", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("by attribute", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("by tag or attribute, in a filter tree", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("percentile of cost", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("percentile of tokens", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys, sort by a percentile of cost or tokens", AtomicUsize::new(0), AtomicUsize::new(0)),
+];
+
+/// `kind` and `model` only, a time range at most at the top: the rule of the saved sums (query.rs `sums_answer`).
+fn kind_model_only(f: &Filter, top: bool) -> bool {
+    let rest = Filter { kind: None, model: None, and: vec![], or: None, not: None, ..f.clone() };
+    let rest = if top { Filter { from: None, to: None, ..rest } } else { rest };
+    serde_json::to_value(&rest).unwrap() == serde_json::to_value(Filter::default()).unwrap()
+        && f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).all(|c| kind_model_only(c, false))
+}
+
+fn count_shape(q: &AggregateQuery, rows: usize) {
+    let key = q.then_by.as_ref().unwrap_or(&q.group_by);
+    let (tag, attr) = (*key == GroupBy::Field(StrField::Tag), matches!(key, GroupBy::Attribute(_)));
+    let two = q.then_by.is_some();
+    let of = |i: usize| match q.percentiles[i].of {
+        Some(Metric::CostNanos) => 1,
+        Some(Metric::TotalTokens | Metric::InputTokens | Metric::OutputTokens) => 2,
+        _ => 0,
+    };
+    let any_of = |what: usize| (0..q.percentiles.len()).any(|i| of(i) == what);
+    let tree = !q.filter.and.is_empty() || q.filter.or.is_some() || q.filter.not.is_some();
+    let saved = two
+        && q.percentiles.is_empty()
+        && matches!(key, GroupBy::Field(StrField::Kind | StrField::Model))
+        && matches!(q.group_by, GroupBy::Time { bucket_ms } if bucket_ms % 3_600_000 == 0)
+        && kind_model_only(&q.filter, true);
+    let is = [
+        true,
+        two,
+        two && q.sort.is_some() && q.limit.is_some(),
+        saved,
+        tag,
+        attr,
+        (tag || attr) && tree,
+        any_of(1),
+        any_of(2),
+        two && matches!(q.sort, Some(GroupSort { by: GroupSortBy::Percentile(i), .. }) if of(i) > 0),
+    ];
+    for ((_, n, with_rows), yes) in SHAPES.iter().zip(is) {
+        if yes {
+            n.fetch_add(1, Ordering::Relaxed);
+            with_rows.fetch_add(usize::from(rows > 0), Ordering::Relaxed);
+        }
+    }
 }
 
 /// Everything about the visible state: counts, every trace, every score list, every summary, then `qs`.
@@ -1844,9 +2120,7 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         filter: Filter::default(),
         group_by: GroupBy::Time { bucket_ms: 3_600_000 },
         metrics: vec![Metric::ErrorCount],
-        percentiles: vec![],
-        sort: None,
-        limit: None,
+        ..Default::default()
     };
     check_agg(st, m, &per_hour).map_err(|e| format!("spans and errors per hour (saved sums)\n{e}"))?;
     for q in qs {
@@ -2364,6 +2638,15 @@ fn model_small() {
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
     print_drops("model_small");
+    // A generator that can make a shape is not proof that it does: count them. (Other tests of this file that run at
+    // the same time add to the counts; `--test model model_small` alone gives the numbers of this test.)
+    let all = SHAPES[0].1.load(Ordering::Relaxed);
+    for (name, n, with_rows) in &SHAPES {
+        let (n, with_rows) = (n.load(Ordering::Relaxed), with_rows.load(Ordering::Relaxed));
+        eprintln!("checked aggregates, {name}: {n} ({with_rows} with rows)");
+        let every_seed = std::env::var_os("MODEL_SEED").is_none();
+        assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few aggregates of the shape {name:?}: {with_rows} with rows of {all}");
+    }
 }
 
 #[test]
