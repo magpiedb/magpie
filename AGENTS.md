@@ -98,7 +98,7 @@ cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
-(cd bindings/python && uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
+(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
 bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks through the Python package; exits 1 on a wrong answer
 (cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpiedb-*.whl and source package (checked 2026-11-29)
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
@@ -132,6 +132,11 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
 - `Store::aggregate_query(&AggregateQuery)` runs percentiles, sort and limit. The old 3-argument `aggregate` ignores them: every package must call `aggregate_query` (the Python package once did not; the shared examples caught it).
 - Percentile `p` is kept in ten-thousandths of a percent and ranks are integer math: never compute ranks in floats (99.9 x 1000 / 100 lands above 999). With many small groups (group by trace) the sketch uses more memory than exact.
+- `thenBy` in an aggregate works only with a time bucket in `groupBy` (D43). `sort` and `limit` then rank the series, not the rows. The rule is in `aggregate_query` and in `State::series` of `tests/model.rs`: change them together.
+- A group by attribute has no column. The collector only marks the matching spans; `GroupSumSeg::by_attribute` makes the groups at the end of a segment from the terms of the path. The tags column has many values per span: `SegKey::each` gives every value once.
+- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the `.pyi` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.
+- `cargo test --release -p magpiedb --test model model_small -- --nocapture` prints how often each aggregate shape was checked; the test fails when a shape is below 1%.
+- A new truth key in `bench/extra.mjs` must not call `rnd()`, or `extra.ndjson` changes. Check its sha256 before and after.
 - Lists page by cursor (D32): `search_query`, `find_traces` and `find_sessions` share `count_and_page` and `TopByTime` in `query.rs`. A cursor is the sort key of the last row, not a snapshot. `testdata/query-examples.json` holds cursor strings as text: a change of the cursor encoding (`Pos`) changes that file. Span ties sort by span id, then trace id.
 - The list collector (`TopByTimeSeg::collect`) must reject a document on its time before it reads an id column: almost every match loses on time alone. Reading the ids first cost 20% of the newest-spans list and the mix (F27).
 - Previews of a trace (trace lists and session rows) come from one function, `Store::trace_texts` (D33): the root span's text, or else another span's. Do not write a second rule; the benchmark's Q13 answers (`bench/SPEC.md`) depend on it.

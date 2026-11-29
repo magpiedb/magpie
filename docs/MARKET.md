@@ -76,7 +76,7 @@ The four research reports with every link are in `docs/market/`:
 | Cost per span, fixed when written | 10 have a price table; 3 say old spans keep the old cost | keep the cost as written; sum by model, user, day | yes: the caller gives the cost; sums are saved per hour, kind and model. No price table | ANU-43 |
 | Usage as a map: cache read and write, reasoning, audio | 3 yes, 4 partly; cache tokens alone: 7 | sums on any key of the map | no: input and output tokens only | ANU-43 |
 | Time to first token | 5 | a field per span; percentiles of it | no | ANU-43 |
-| Dashboards: a time series grouped by a field | 6 yes, 4 partly | count, sum or percentile per time bucket and per group, with any filter | partly: per time bucket or per field, not both in one query | ANU-60 |
+| Dashboards: a time series grouped by a field | 6 yes, 4 partly | count, sum or percentile per time bucket and per group, with any filter | yes (D43, F34): one query gives count, sums and percentiles (duration, cost, tokens) per time bucket and per value of a field, a tag or an attribute path, with any filter; `sort` and `limit` keep the top series. Per hour and per model or kind comes from the saved sums. Not built: time zones, empty buckets, two fields with no time. Speed not measured | ANU-60 |
 | Percentiles | 8 | p50 to p99 of duration, cost, tokens | partly: duration only (D29) | ANU-60 |
 | Alerts | 7 | the same sum every minute, cheap | partly: the query exists; sending alerts is not ours | |
 | Metrics API | 5 | one call: measures, groups, filters, top-N | yes (`aggregate`) | |
@@ -146,7 +146,7 @@ These are store features that most products have, or that the strongest complain
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). A run of Thai or Chinese typed with no space is found as that run (F32, ANU-62). Open: one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
 9. **Import in time order** (ANU-32). Without it nobody can try Magpie on the data they have, and unsorted data breaks cheap retention (F28).
 10. **Export**: all rows of a filter as JSON lines (ANU-59). 9 of 10 export.
-11. **A time series grouped by a field**, and percentiles of cost and tokens (ANU-60). The base of every dashboard.
+11. **A time series grouped by a field**, and percentiles of cost and tokens: built (D43, F34, ANU-60); speed not measured. The base of every dashboard.
 12. **Real Amazon S3** (ANU-24).
 
 ### Should have

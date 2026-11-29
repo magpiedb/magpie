@@ -1586,3 +1586,37 @@ Files: `results/retention-10m-half.json`, `-daily.json`, `-half-rewrite-dead.jso
 - A trace that was dropped whole loses its scores. A late span starts it again without them.
 - An older build must not open a store that stopped between the two commits of a drop.
 - A first drop of very many traces holds their ids in memory (only when the store has scores). Not measured.
+
+## F34. Numbers for charts: a time series per value, groups by tag and attribute, percentiles of cost and tokens
+
+**Status: BUILT, answers checked. Speed NOT MEASURED** (the machine was on battery). Date: 2026-11-30. Ticket ANU-60. Decision D43.
+
+**What a user gets.** One `aggregate` call gives the numbers of a chart: per time bucket and per value.
+- Cost per model per hour for 7 days: `{"filter": {"kind": "model_generation", "from": .., "to": ..}, "groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}`. A row is `{"key": <bucket start>, "key2": "gpt-4o", "count": 12, "sums": [340000]}`.
+- Groups by a tag (`{"field": "tag"}`: a span with two tags is in two groups) and by an attribute path (`{"attribute": "user.plan"}`: text, numbers and booleans; a span with no value is in the `null` group).
+- Percentiles of the cost and of the tokens of a span, next to the duration: `{"p": 95, "of": "costNanos"}`.
+- Top 10 users by cost, each with all its days: `sort` and `limit` with `thenBy` rank the series (one value over all buckets), not the single rows.
+
+Every older request is valid and gives the same rows (`key2` is in a row only with `thenBy`). The file format did not change.
+
+**How others shape it** (public docs, read 2026-11-30; the links are in the ticket). Langfuse, Braintrust SQL and Elasticsearch `composite` give flat rows with one column per key. Datadog, LangSmith and Elasticsearch `terms` cut the number of groups, not of rows: a row limit cannot give "the top 10 users, each with all days" in one call.
+
+**What reads what** (from the code; not timed).
+
+| Shape | Reads |
+|---|---|
+| No percentile; a filter on kind, model and time only; grouped by all, kind, model, whole-hour buckets, or whole-hour buckets with `thenBy` kind or model | the saved sums (one row per hour, kind and model), and the spans of the parts of the range that are not whole hours |
+| Any other field, a tag, a bucket that is not whole hours, any other filter field | every matching span, from columns |
+| Any percentile (also "p95 per model per hour") | every matching span |
+| A group by attribute | the span lists of every value of the path in each segment: a path with very many values is slow |
+
+**Tests.**
+- The model test's reference computes the new groups, the series order and the percentiles from the live spans. One run of `model_small` (32 seeds) checked 946 aggregates: 451 with two keys, 202 by tag, 124 by attribute, 100 with a percentile of cost, 130 of tokens. The test now fails when a shape is below 1% of the aggregates.
+- `testdata/query-examples.json`: 18 new cases with answers worked out by hand (148 in all); the server, the Node package and the Python package run them.
+- 14 planted bugs (a span with two tags counted once; the bucket of a negative time; an edge hour of the saved-sum plan counted twice; the percentile of cost taken from the duration; `limit` before `sort`; `limit` cuts rows, not series; ...): the model test failed for each.
+- Benchmark checks Q21a (per hour and model: spans and cost) and Q21b (the same with the p95 of the duration) in `bench/SPEC.md`. On `dev`: 40 rows, equal to a full scan.
+
+**Limits.**
+- No times: the new shapes, and the old aggregates after this change (the group key in the collector is now a pair), are not measured (ANU-63).
+- Percentiles always read every matching span. Day buckets are UTC days. Buckets with no span are not returned.
+- Not built: two fields with no time, more than two keys, time zones, a limit per bucket, sums or percentiles of an attribute value.
