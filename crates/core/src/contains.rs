@@ -75,11 +75,14 @@ mod tests {
 
     use tantivy::termdict::TermMerger;
 
-    use crate::{Filter, Options, Store, Text};
+    use crate::{Filter, Options, Sort, Store, Text};
 
     /// `CONTAINS_STORE=<store folder> CONTAINS_NEEDLES=und,tion cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture`
     ///
-    /// Not a test: counts and bytes of the word lists of a store, no times. Needles in lower case.
+    /// Not a test: counts and bytes of the word lists of a store. Needles in lower case.
+    /// `CONTAINS_TEXTS="fund pol|the refund"`: texts of several pieces, with `|` between them; each is run as
+    /// contains, prefix and phrase. `CONTAINS_TIMES=1`: each query also 7 times with a clock: the median time of
+    /// its count and of its list of the 50 newest, in ms. Times only on a quiet machine (AGENTS.md, rule 2).
     /// For each segment and text field: the different words (`words`), their bytes, and `walk_letters`: the
     /// letters that a walk of the whole list reads. A walk reads a start that words share only once, so this is
     /// the length of each word minus what it shares with the word before it (the list is sorted). It is the number
@@ -151,14 +154,32 @@ mod tests {
             "{{\"store\": {dir:?}, \"spans\": {}, \"segments\": {}, \"words_of_all_lists\": {all_words}, \"word_bytes\": {all_bytes}, \"walk_letters\": {all_letters}, \"word_list_file_bytes\": {dict_bytes}}}",
             st.span_count(), s.segment_readers().len()
         );
+        let times = std::env::var_os("CONTAINS_TIMES").is_some();
+        // the answer of a query (or its error), and with `CONTAINS_TIMES` the two median times
+        let run = |t: Text| {
+            let f = Filter { text: Some(t), ..Default::default() };
+            let answer = st.count(&f).map_or_else(|e| format!("{:?}", e.to_string()), |c| c.to_string());
+            if !times {
+                return answer;
+            }
+            let median = |q: &dyn Fn()| {
+                let mut ms: Vec<f64> = (0..7).map(|_| (std::time::Instant::now(), q()).0.elapsed().as_secs_f64() * 1e3).collect();
+                ms.sort_by(f64::total_cmp);
+                ms[3]
+            };
+            let (count_ms, list_ms) = (median(&|| drop(st.count(&f))), median(&|| drop(st.search(&f, Sort::Newest, 50))));
+            format!("{{\"spans\": {answer}, \"count_ms\": {count_ms:.3}, \"newest_50_ms\": {list_ms:.3}}}")
+        };
         for n in &needles {
             let h = hits[n.as_str()];
-            let count = |t: Text| st.count(&Filter { text: Some(t), ..Default::default() }).map_or_else(|e| format!("{:?}", e.to_string()), |c| c.to_string());
             let part = |k: usize| format!("{{\"words\": {}, \"span_list_entries\": {}, \"span_list_bytes\": {}, \"most_words_in_one_list\": {}}}", h[k].0, h[k].1, h[k].2, h[k].3);
             println!(
                 "{{\"needle\": {n:?}, \"inside\": {}, \"ends\": {}, \"starts\": {}, \"spans_contains\": {}, \"spans_prefix\": {}, \"spans_words\": {}}}",
-                part(0), part(1), part(2), count(Text::contains(n)), count(Text::prefix(n)), count(Text::words(n))
+                part(0), part(1), part(2), run(Text::contains(n)), run(Text::prefix(n)), run(Text::words(n))
             );
+        }
+        for t in std::env::var("CONTAINS_TEXTS").unwrap_or_default().split('|').filter(|t| !t.is_empty()) {
+            println!("{{\"text\": {t:?}, \"spans_contains\": {}, \"spans_prefix\": {}, \"spans_phrase\": {}}}", run(Text::contains(t)), run(Text::prefix(t)), run(Text::phrase(t)));
         }
     }
 }

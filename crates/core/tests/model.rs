@@ -141,9 +141,12 @@ const NEEDLE: &str = "zqxneedle";
 const INSIDE_KINDS: &[&str] = &[
     "start of a word", "end of a word", "middle of a word", "whole word", "across two words", "across a sign", "Han piece", "Thai or Khmer piece",
     "Korean piece", "upper case", "one character", "nowhere", "long word", "prefix mode",
+    // near misses: the phrase of the texts with one piece cut so that the rule of its place does not hold
+    "near miss: the first piece is not the end of a word", "near miss: the last piece is not the start of a word",
+    "near miss: a piece between is not a whole word",
 ];
-/// How many of each kind the generator made in this process (all tests together).
-static INSIDE_MADE: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
+/// How many of each kind the model runs (`run_case`) made in this process.
+static INSIDE_MADE: [AtomicUsize; 17] = [const { AtomicUsize::new(0) }; 17];
 // "user.plan" is a flat key with a dot: the path "user.plan" finds it, like {"user": {"plan": ..}}.
 const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本", "$x", "a-b", "a/b", "UPPER", "🙂", "n", "user.plan"];
 const SCORE_NAMES: &[&str] = &["helpful", "toxicity", "Helpful", "ü-score"];
@@ -992,6 +995,8 @@ struct Gen {
     n: u64,
     /// A trace that only ever gets scores.
     orphan: String,
+    /// How many contains and prefix queries of each kind this generator made.
+    inside: [usize; 17],
 }
 
 impl Gen {
@@ -1006,7 +1011,7 @@ impl Gen {
             })
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into() }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), inside: [0; 17] }
     }
 
     fn val(&mut self, vocab: &[&str]) -> String {
@@ -1341,7 +1346,7 @@ impl Gen {
     /// that `text` writes, so most of them are in some text.
     fn inside_text(&mut self) -> (usize, Text) {
         let kind = self.r.below(INSIDE_KINDS.len() as u64) as usize;
-        INSIDE_MADE[kind].fetch_add(1, Ordering::Relaxed);
+        self.inside[kind] += 1;
         let longs = long_words();
         // characters `from..to` of a word
         let cut = |w: &str, from: usize, to: usize| w.chars().skip(from).take(to - from).collect::<String>();
@@ -1362,18 +1367,21 @@ impl Gen {
                 cut(w, from, self.r.range(from as i64 + 1, len(w) as i64 - 1) as usize)
             }
             3 => word.to_string(),
-            // the end of one word of the phrase, the start of a later one, the word between as a whole
-            4 | 5 => {
-                let (i, j) = *self.r.pick(&[(0, 1), (1, 2), (0, 2)]);
-                let sep = if kind == 4 { " " } else { *self.r.pick(&["-", "/", ", ", "🙂", "\\n", "\\t", "_", "、", "\n", " - "]) };
+            // the end of one word of the phrase, the start of a later one, the word between as a whole.
+            // 14, 15, 16: the same with one piece cut wrong (1: the first, 2: the last, 3: the one between)
+            4 | 5 | 14..=16 => {
+                let miss = kind.saturating_sub(13);
+                let (i, j) = if miss == 3 || self.r.chance(40) { (0, 2) } else { *self.r.pick(&[(0, 1), (1, 2)]) };
+                let sep = if kind == 4 || miss > 0 && self.r.chance(50) { " " } else { *self.r.pick(&["-", "/", ", ", "🙂", "\\n", "\\t", "_", "、", "\n", " - "]) };
                 let (a, b) = (PHRASE[i], PHRASE[j]);
-                // 1 of 3 is a near miss: the first piece is not the end of its word (1), the last piece is not the
-                // start of its word (2), or the word between is not whole (3)
-                let miss = if self.r.chance(35) { 1 + self.r.below(3) } else { 0 };
                 let from = self.r.below(len(a) as u64) as usize;
                 let to = self.r.range(1, len(b) as i64) as usize;
                 let mut parts = vec![if miss == 1 { cut(a, from.min(len(a) - 2), len(a) - 1) } else { cut(a, from, len(a)) }];
-                parts.extend((i + 1..j).map(|k| if miss == 3 { cut(PHRASE[k], 0, len(PHRASE[k]) - 1) } else { PHRASE[k].to_string() }));
+                for w in &PHRASE[i + 1..j] {
+                    // near miss 3: not its end, not its start, or neither
+                    let (lo, hi) = if miss == 3 { *self.r.pick(&[(0, 1), (1, 0), (1, 1)]) } else { (0, 0) };
+                    parts.push(cut(w, lo, len(w) - hi));
+                }
                 parts.push(if miss == 2 { cut(b, 1, to.max(2)) } else { cut(b, 0, to) });
                 if kind == 5 && self.r.chance(25) {
                     // a word of `WORDS` with a sign inside it
@@ -2724,6 +2732,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
     }
     st.close().unwrap();
+    for (total, n) in INSIDE_MADE.iter().zip(g.inside) {
+        total.fetch_add(n, Ordering::Relaxed);
+    }
 }
 
 fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
@@ -2974,6 +2985,7 @@ fn model_small() {
         assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few aggregates of the shape {name:?}: {with_rows} with rows of {all}");
     }
     print_deletes("model_small");
+    eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
 #[test]
@@ -2981,7 +2993,7 @@ fn model_long() {
     par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4 }, 12, 20, 40));
     print_drops("model_long");
     print_deletes("model_long");
-    eprintln!("contains and prefix queries made in this process so far: {}", inside_made());
+    eprintln!("model_long done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
 /// Retention: one operation in five is a `drop_before`.
@@ -3007,7 +3019,7 @@ fn inside_text_kinds() {
     let n = INSIDE_KINDS.len();
     let (mut made, mut runs, mut hits) = (vec![0usize; n], vec![0usize; n], vec![0usize; n]);
     let mut texts: Vec<Vec<(usize, String)>> = vec![];
-    for i in 0..7000 {
+    for i in 0..8500 {
         if i % 50 == 0 {
             // as many texts as a small store of a model run has (input and output of 8 spans)
             texts = (0..16).map(|_| tokens(&g.text())).collect();
@@ -3026,6 +3038,9 @@ fn inside_text_kinds() {
         assert!(made[i] >= 400, "{name}: made only {} times", made[i]);
         if *name == "nowhere" {
             assert_eq!(hits[i], 0, "{name}: found a text");
+        } else if name.starts_with("near miss") {
+            // the cut piece is in the texts only by chance (another word that ends or starts like it)
+            assert!(runs[i] == made[i] && hits[i] * 10 <= made[i], "{name}: {} of {} find a text", hits[i], made[i]);
         } else {
             // both answers must be common: a kind that always hits, or never, cannot show a wrong rule
             assert!(hits[i] * 10 >= made[i] && (runs[i] - hits[i]) * 20 >= made[i], "{name}: {} of {} find a text", hits[i], made[i]);

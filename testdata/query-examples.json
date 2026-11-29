@@ -85,6 +85,8 @@
     {"name": "count: contains: a sign is the same as a space, and the case is free", "call": "count", "arg": {"text": {"contains": "FUND-pol"}}, "answer": 2},
     {"name": "count: contains: a piece between two others is a whole word. `und policy appl` is in `refund policy applies` (r1)", "call": "count", "arg": {"text": {"contains": "und policy appl"}}, "answer": 1},
     {"name": "count: contains: `polic` is not a whole word", "call": "count", "arg": {"text": {"contains": "und polic appl"}}, "answer": 0},
+    {"name": "count: contains: the first piece must be the end of a word. `efun` is inside `refund`, not at its end", "call": "count", "arg": {"text": {"contains": "efun policy"}}, "answer": 0},
+    {"name": "count: contains: the last piece must be the start of a word. `olic` is inside `policy`, not at its start", "call": "count", "arg": {"text": {"contains": "refund olic"}}, "answer": 0},
     {"name": "count: contains: in the input or in the output, never from one over to the other. `olicy refund` is in m2; m1 has `policy` at the end of its input and `refund` in its output", "call": "count", "arg": {"text": {"contains": "olicy refund"}}, "answer": 1},
     {"name": "count: contains: a piece of the word after the JSON escape in `\\nReply as JSON` (tl1)", "call": "count", "arg": {"text": {"contains": "eply as JS"}}, "answer": 1},
     {"name": "count: one Thai character from inside a run is not a word", "call": "count", "arg": {"text": {"words": "ภ"}}, "answer": 0},
