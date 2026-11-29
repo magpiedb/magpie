@@ -50,10 +50,9 @@ computed on the side: the generator's random stream is the same as before (old t
 2026-11-29 with `gen-only` at 300,000 x 1,000 and 20,000 x 5,000 B), and `--verify` checks them by brute force too.
 - Q13 sessions (no late errors here: errors are failed tool calls), Q14 duration percentiles, Q18 top 10 users by cost,
   Q19 per hour for `prod` model_generation spans (errors are always 0: model calls never fail in this data).
-- Magpie answers Q18 and Q19 (`client_side`: the top 10 and the join by hour are done in the harness); Q13 and Q14
-  are reported `not supported` (ANU-39, ANU-41). Q12, Q15, Q16, Q17 are not run: no substring rule, attributes or
-  scores in this data, and the cursor walk would be 1,000 pages over every trace (`pages` above does that walk on a
-  kept store, with its own checks).
+- Magpie answers all four with one engine call each: Q13 `find_sessions`, Q14, Q18 and Q19 `aggregate_query`. Q12, Q15,
+  Q16 are not run: no substring rule, attributes or scores in this data. Q17 is not in `run`: the cursor walk is
+  1,000 pages over every trace; `pages` above does that walk on a kept store, with its own checks.
 
 ## Safety
 

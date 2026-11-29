@@ -70,7 +70,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               PRODUCT.md, PLAN.md, FINDINGS.md
+docs/               PRODUCT.md, PLAN.md, FINDINGS.md; img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)
@@ -148,7 +148,7 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
-6. Update the Linear ticket.
+6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.
 
 ## Keep the machine safe
 

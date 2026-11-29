@@ -8,6 +8,10 @@ A trace store for AI agents. One engine does three jobs:
 
 It runs inside your app like SQLite. Its data is a folder of files that never change after they are written.
 
+![Magpie system design: four ways to use one engine, and where its files live](docs/img/overview.svg)
+
+Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](docs/img/engine.svg).
+
 > **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a prototype (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
 ## Why
