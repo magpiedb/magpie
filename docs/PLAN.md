@@ -46,6 +46,8 @@ No open-source tool we tested does all three. We tested 15 (F5, F6, F13, F14).
 | D19 | Saved sums: one row per (hour, kind, model), kept by the writer, exact in 128 bits. `aggregate` reads rows for whole hours and spans for the rest. | Sums over millions of spans were a scan. Only kind, model and time: other filters (text, user) stay a scan. | F18 |
 | D20 | Our own folder type for both indexes (`dir.rs`): files go to disk with a plain `fsync`; the drive is flushed only where a commit needs it (before and after `meta.json`). | On macOS Tantivy's folder does about 20 full drive flushes per commit. Live commits: about 300 to 100 ms. | F18 |
 | D21 | A word after a JSON escape is indexed as written and without the escape letter; attribute keys with dots are paths. | Agents send JSON text and flat OpenTelemetry keys (`gen_ai.request.model`). | F18 |
+| D22 | The commit the store makes on its own (`max_queued_bytes`) counts span text plus 512 bytes per span, not the 4 KB per span that the write queue counts. | The 4 KB also covers the document, which the index takes over when a span is applied. With 4 KB, 1 KB spans committed five times too often: tiny segments, merges fell behind, and `close` waited 200 s on 100 M spans. 10 M spans: 70,000 to 104,000 spans/s. | F21 |
+| D23 | Our own merge rule for both indexes (`merge.rs`): Tantivy's size levels, but each merge split into parts under a cap. Spans: twice `final_segment_bytes`. `traces/`: 1/8 of all summaries. | Tantivy's rule has no limit on the size of a merge result: one `traces/` segment held 86% of the summaries, and the trace list ran on about one thread (Q10 on 100 M spans 26 to 56 ms). | F21 |
 
 ## What we do not build
 

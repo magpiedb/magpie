@@ -539,6 +539,8 @@ The bound is about 2 to 3 times the limit plus the writer heap (256 MB). Spans o
 **Status: PROVEN** (`crates/core`, `results/magpie-*.json`, `results/scale-100m-1k-m25.json`, `results/scale-bt-25k-m25.json`, `results/stress-crash-m25-*.json`; rerun: `bench/magpie/run.sh <profile> <variant> [live]`, `bench/scale`, `magpie-stress crash`). Date: 2026-11-29. Timed runs on a quiet machine, one at a time. "Before" = commit `4aacb74` (end of M2) on the same machine and data.
 
 > **All timed runs of F18 to F20 ran on battery power.** The laptop was unplugged at 21:24 the evening before (`pmset -g log`) and was at 1% at the end. The CPU was slower: the scale generator, same code, ran 657 to 673 MB/s on one core, against 1,014 MB/s in the F16 run. Comparisons that ran back to back in this section (old and new code, the thread rule, the 10 M loads) are fair. Comparisons with older result files mix AC and battery: where the new code is faster, the gain is not made bigger by this; where it is slower (the 100 M load against F16), the battery may be the cause. `results/scale-100m-1k-m25b.json` ran at 1 to 5% battery: its times are not valid (its answers are). Re-measure on AC power.
+>
+> **Correction (F21):** on AC power the same runs were not faster, so the battery did not cause the slower 100 M load. The cause was in the code: the store's own commits came five times too often (F21, D22).
 
 **What was built** (schema version 3: stores of version 2 are refused, rebuild them).
 
@@ -714,3 +716,114 @@ All 8 answers are correct on both.
 - Whole-file download is fast here only because localhost moves about 2.5 GB/s; from S3 it depends on bandwidth.
 
 **Limits.** Localhost MinIO is not S3: no network bandwidth limit, no jitter, and MinIO's files were in the OS file cache. The added delay stands in for S3's latency per request. One store of 1 M spans. A store with many more segments is not measured (cold cost grows with segments). The `lazy` path uses raw Tantivy queries, because the core opens only a path (ANU-25).
+
+## F21. The timed runs again on AC power; the 100 M load: two fixes
+
+**Status: PROVEN** (`results/magpie-zstd-*.json`, `results/magpie-live-zstd-*.json`, `results/scale-*-ac.json`, `results/scale-*-f21*.json`, `results/deep-f21-commit-*.json`, `results/stress-*-f21-*.json`; rerun: `bench/magpie/run.sh <profile> zstd [live]`, `magpie-scale run` with the flags in each result file). Date: 2026-11-29. The first table: same engine code as F18 (main at `1b6b04f`). One run at a time, the power checked before each step (`pmset -g batt`: `AC Power`, Low Power Mode off). All 11 runs gave correct answers.
+
+The machine was not as quiet as in the night runs: the laptop was in use (the T3 Code window took about half a core, `ps`), and the battery was charging (10% to about 60%).
+
+The files `results/magpie-zstd-*.json` and `results/magpie-live-zstd-*.json` now hold these runs. The battery runs of F18 are at commit `1b6b04f` (`git show 1b6b04f:results/magpie-zstd-small.json`). The scale runs have new files (`-ac`); the battery ones stay as they were.
+
+| run | F18, battery | F21, AC | |
+|---|---|---|---|
+| scale generator alone, one core | 673 MB/s | 984 MB/s | faster on AC |
+| bulk load, small (0.81 M spans) | 14.2 s | 16.0 s | |
+| bulk load, heavy | 43.3 s | 47.2 s | |
+| bulk load, real-swe-smith | 9.8 s | 10.0 s | |
+| bulk load, real-wildchat | 12.8 s | 13.3 s | |
+| live, small | 19,014 upserts/s | 18,787 upserts/s | |
+| live, heavy | 2,562 upserts/s | 2,244 upserts/s | |
+| scale B load (100 M spans of 1 KB, 8 threads) | 1,300 s | 1,461 s (68,448 spans/s) | |
+| scale A load (3.9 M spans of 25 KB, 8 threads) | 541 s | 649 s (144 MB/s) | |
+| scale B Q9 / Q6 / 8-thread mix | 22.1 / 0.16 ms / 648 qps | 23.9 / 0.21 ms / 628 qps | |
+| scale A Q9 / Q6 / 8-thread mix | 1.73 / 0.18 ms / 7,465 qps | 1.72 / 0.24 ms / 7,063 qps | |
+| 10 M load, same flags as the F18 10 M runs | 82,681 spans/s | 70,926 spans/s | |
+
+Query times of the 8 checks (small, heavy, bulk and live) moved by a few hundredths of a millisecond, in both directions.
+
+**What this says.**
+1. **The F18 note was wrong where it said that the battery may be the cause of the slower 100 M load.** On battery the one-core generator was 32% slower, but no load and no query was slower on battery than on AC. Every load was 2 to 20% faster in the night runs. Why the AC runs are slower is not measured. Candidates: the laptop was in use, and the battery was charging (heat). So numbers from two different sessions on this laptop can differ by 10 to 20%, also on AC power. Only runs back to back in one session compare well.
+2. **The 100 M load gap is in the code** (ANU-28). When each run had written N spans:
+
+| run | 25 M | 50 M | 75 M | 100 M written | load done (after `close`) | `close` and the last commit |
+|---|---|---|---|---|---|---|
+| F16 (M1.5 code, AC) | 233 s | 476 s | 719 s | 962 s | 974 s | 12 s |
+| F18 (battery) | 263 s | 537 s | 821 s | 1,105 s | 1,300 s | 195 s |
+| F21 (AC) | 292 s | 606 s | 940 s | 1,243 s | 1,461 s | 218 s |
+
+   The span index had at most 95 segments during the F16 load. In F18 it grew to 2,226 segments and in F21 to 2,426, and `close` waits about 200 s for the merges that are left (68 segments at the end). The big-span load shows the same: `close` took 12 s in F16, 24 s in F18 and 85 s in F21.
+   - A profile of a 10 M load (`sample`, 3 s, at 40 s): the 4 merge threads of the span index were busy all the time, and there were about 23 busy threads on 10 cores (8 indexing threads, 8 doc store compressor threads, 4 merge threads, the writer thread, the generator). The merges get too little CPU and fall behind.
+   - The code of F16 is not in git on its own (commit `d466af5` has M1, M1.5 and M2 together), so it cannot be run again next to today's code.
+
+**A fix to the harness.** `magpie-scale` reported disk bytes of the store folder without its sub-folders, so `traces/` was not counted since F18. It now counts them.
+
+**The cause, and the fix** (D22). With `commit_interval: None` the store commits on its own when `max_queued_bytes` (256 MB) of spans are handed to the index and not committed. That count used the same size as the write queue: text plus 4 KB per span, for the document and the summary fact (measured on 1 KB spans, F17). But the document goes to the index when the span is applied; until the commit only the text and the summary fact stay. So a 1 KB span counted as 5 KB, and the store committed about every 50 MB of text (computed from the count, not counted), five times more often than the harness's commit every 256 MB. Each commit makes one segment per indexing thread. The F16 code (before M2) made no commits of its own.
+
+The commit count now is text plus 512 bytes per span (`FACT_BYTES` in `store.rs`). The write queue still counts 4 KB per span.
+
+10 M spans of 1 KB, 8 threads, the same flags as above, old and new code back to back, twice (`results/scale-10m-1k-f21-{old,new}-*.json`):
+
+| run | load (after `close`) | spans/s | all spans written at | most span segments during the load |
+|---|---|---|---|---|
+| old 1 | 143.2 s | 69,819 | 110.8 s | 313 |
+| new 1 | 96.5 s | 103,596 | not sampled | 50 |
+| old 2 | 137.8 s | 72,546 | 110.8 s | 269 |
+| new 2 | 96.0 s | **104,162** | 90.7 s | 58 |
+
+All answers were correct in all four runs. The old code's peak RSS (`ps` style, counts mapped files) was 7.4 GB, the new code's 3.2 to 3.9 GB.
+
+**A second problem, found by the first fix.** With the commit fix alone, three queries that read the `traces/` index got slower: on 100 M spans Q7 3.7 to 7.9 ms, Q9 24 to 42 ms, Q10 26 to 56 ms (`results/scale-100m-1k-f21.json`). A 10 M store of each code, kept and read (`meta.json`): the old `traces/` had segments of 282,559, 281,718, 272,569, 32,853 and 1,541 summaries; the new one had **751,877 of 871,258 summaries in one segment**. A query works on one segment per thread, so the list of all traces ran on about one thread.
+
+The cause is Tantivy's merge rule (`LogMergePolicy`): it merges all segments of one size level at once (8 or more), and the result has no size limit. Which sizes come out depends on chance. The old span index had the same problem the other way: two segments of 3.4 M spans and seven of 0.43 M.
+
+**The fix** (D23, `crates/core/src/merge.rs`): our own merge rule. It keeps Tantivy's size levels, but splits each merge into parts whose result stays under a cap; a segment over half the cap is not merged again, unless a third of it is deleted.
+- Spans: the cap is twice `final_segment_bytes` (as a document count from the average span size). Before, a segment could reach 8 times that size.
+- `traces/`: the cap is 1/8 of all summaries (at least 50,000), so the trace list and the joins can run on 8 threads.
+- Tests: `merge.rs` (no merge goes over the cap, Tantivy's rule does; a big segment stays out; a segment with many deletes is merged alone). Model and smoke tests pass.
+
+10 M spans, old code and both fixes back to back, twice (`results/scale-10m-1k-f21b-*.json`):
+
+| run | load | spans/s | Q7 | Q8 | Q9 | Q10 | Q11 | 8-thread mix |
+|---|---|---|---|---|---|---|---|---|
+| old 1 | 140.3 s | 71,278 | 1.27 | 1.77 | 3.59 | 3.28 | 1.95 | 4,674 qps |
+| both fixes 1 | 90.8 s | 110,164 | 1.21 | 2.34 | 2.63 | 2.43 | 3.56 | 3,963 qps |
+| old 2 | 133.8 s | 74,727 | 1.28 | 1.75 | 3.52 | 3.22 | 1.97 | 4,650 qps |
+| both fixes 2 | 87.4 s | **114,378** | 1.21 | 2.31 | 2.65 | 2.33 | 3.48 | 4,329 qps |
+
+(query times: warm median, ms.) All answers correct. Q9 and Q10 are now faster than the old code. **Q8 and Q11 are slower at 10 M** (both have a time filter on spans), and so is the 8-thread mix (7 to 15%). They were already slower with the commit fix alone (Q8 2.3, Q11 3.4), so the new span segment layout causes it, not the merge rule. On 100 M spans the same two queries moved 5% (Q8 15.3 to 16.0 ms, Q11 14.9 to 15.7 ms). A likely cause: spans come in time order, and a time filter can skip a segment only when its time window is outside the filter; how the windows end up spread over segments changed. Not measured: ANU-35.
+
+**Both fixes at full size** (`results/scale-100m-1k-f21b.json`, `results/scale-bt-25k-f21b.json`), against the AC runs of the old code at the top of this section and the commit fix alone (`-f21`). Same session, same flags. Query times: warm median, ms.
+
+| 100 M spans of 1 KB | old (AC) | commit fix | **both fixes** |
+|---|---|---|---|
+| load | 1,461 s, 68,448 spans/s | 1,081 s, 92,514 spans/s | **956 s, 104,564 spans/s** |
+| most span segments during the load | 2,426 | 189 | 204 |
+| span segments at the end | 52 | 68 | 82 |
+| Q2 newest 50 spans with a word | 7.21 | 7.68 | 6.74 |
+| Q3 phrase count | 0.40 | 0.50 | 0.54 |
+| Q5 newest 50 traces of a user | 1.46 | 1.81 | 1.38 |
+| Q6 tokens per model, 7 days | 0.21 | 0.21 | 0.17 |
+| Q7 cross-span query | 3.71 | 7.87 | **2.71** |
+| Q8 word + kind + 7 days | 15.27 | 15.98 | 15.47 |
+| Q9 traces with a word | 23.90 | 42.09 | **18.17** |
+| Q10 newest 50 of all traces | 26.21 | 55.92 | **16.88** |
+| Q11 tokens per model, 6 days and some hours | 14.88 | 15.66 | **8.96** |
+| 8-thread mix | 628 qps | 537 qps | 620 qps |
+
+| 3.9 M spans of 25 KB (98 GB) | old (AC) | commit fix | **both fixes** |
+|---|---|---|---|
+| load | 649 s, 144 MB/s | 601 s, 156 MB/s | **555 s, 169 MB/s** |
+| span segments at the end | 30 | 29 | 66 |
+| Q2 / Q3 | 0.94 / 0.09 | 0.92 / 0.08 | 1.04 / 0.14 |
+| Q7 / Q8 | 1.14 / 1.02 | 1.30 / 0.93 | 1.14 / 0.80 |
+| Q9 / Q10 / Q11 | 1.72 / 1.78 / 1.24 | 2.23 / 2.41 / 1.27 | 1.95 / 1.96 / 0.94 |
+| 8-thread mix | 7,063 qps | 6,271 qps | **6,246 qps** |
+
+All answers correct in every run (0 failures in the mixes). The 100 M load is now faster than F16's 974 s, the best before (ANU-28).
+
+**What got worse.** With big spans the 8-thread mix is 12% slower (7,063 to 6,246 qps), and Q2, Q3, Q9 and Q10 are 0.05 to 0.23 ms slower. The mix was already as slow with the commit fix alone (6,271 qps, 29 segments), so the new segment count (66, because a segment is now at most twice `final_segment_bytes`, before up to 8 times) is not the cause. Not explained yet (ANU-36). On small data the bulk loads did not change (`results/deep-f21-commit-*`: small 15.91 and 15.89 s, heavy 51.3 and 48.2 s, one run each, with the commit fix alone): that harness commits every 64 MB, and the commit counts were the same (17 and 64).
+
+**Checks on the final code.** Unit, smoke and model tests (`cargo test -p magpie-core`), `magpie-server` tests, the Node package (14 tests and the 8 checks), `bench/magpie` dev and dev live (all correct). `magpie-stress memory` (with the commit fix, before the merge rule) with 50 MB and 50 KB spans passed with peaks of 321 to 1,403 MB, the same or lower than F17's file (`results/stress-memory-f21-disk.json`, `results/stress-memory-os.json`). `magpie-stress crash` on the final code: `Disk` mode 30 kills, 3,253 acknowledged writes, 0 lost; `Os` mode 30 kills, 14,250 acknowledged writes, 0 lost (`results/stress-crash-f21-{disk,os}.json`).
+
+**Limits.** One laptop, synthetic text, one run of each full-size test. The 10 M comparisons ran twice each, back to back. The other engines in `results/TABLES.md` were measured on earlier days; this section shows that runs on two days can differ by 10 to 20% on this laptop.

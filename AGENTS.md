@@ -34,13 +34,14 @@ Mistakes already made here (do not repeat):
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
 - A ticket comment said what a profile showed before the profile file was read. The file did not exist (the run ended before the profiler started). Read the output first, then write about it.
 - A helper reported a load 30x slower on real data; on a quiet machine it was not slower at all. Times from a busy machine are not even good for comparisons between two runs.
+- A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 
 ## Rule 2: timed runs need a quiet machine
 
 - Run timed benchmarks one at a time, with nothing else running: no builds, no tests, no other agents.
 - On macOS every commit and every `Durability::Disk` write does a full disk flush (`F_FULLFSYNC`). It slows every other writer on the machine. A test suite that runs in parallel makes write numbers wrong by 4x or more.
 - Subagents may build and run small tests in parallel. They must not run timed benchmarks. The main session runs those after the agents finish.
-- Check the power first: `pmset -g batt` must say `AC Power`. On 2026-11-29 a whole night of timed runs ran on battery and the CPU was about 35% slower (FINDINGS F18 note).
+- Check the power first: `pmset -g batt` must say `AC Power`. On battery the one-core scale generator was 32% slower (F18, F21). The loads and queries were not slower on battery, but runs from two sessions on this laptop still differ by 10 to 20%: compare only runs made back to back in one session (F21).
 
 ## Layout
 
@@ -101,9 +102,10 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
 - Writes go: caller -> write log (`wal.rs`) -> queue -> one writer thread -> index. `commit()` waits for that thread. There is no `rollback`.
+- Both indexes merge with our own rule (`merge.rs`, `CappedMerges`), never Tantivy's `LogMergePolicy` alone: its merges have no size limit, and one `traces/` segment once held 86% of the summaries, so trace queries ran on one thread (F21, D23).
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.
-- With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting.
+- With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting. That count is span text plus 512 bytes per span (`FACT_BYTES`), not the 4 KB per span of the write queue: with 4 KB, bulk loads of 1 KB spans committed five times too often (F21, D22).
 - Attribute keys are split at dots (`expand_dots`): OTel's flat `gen_ai.tool.name` and a nested `{"gen_ai": {"tool": {"name": ..}}}` both match the path `gen_ai.tool.name`.
 - JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.

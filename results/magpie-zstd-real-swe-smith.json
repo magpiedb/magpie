@@ -1,129 +1,129 @@
 {
-  "disk_bytes": 523294912,
+  "disk_bytes": 523253077,
   "engine": "magpie",
-  "ingest_seconds": 9.815100666,
-  "ingest_spans_per_sec": 34780.081388520324,
+  "ingest_seconds": 10.049117583,
+  "ingest_spans_per_sec": 33970.14684926093,
   "live": null,
-  "open_ms": 1.340083,
-  "peak_rss_bytes": 625885184,
+  "open_ms": 1.268167,
+  "peak_rss_bytes": 619069440,
   "profile": "real-swe-smith",
   "queries": {
     "Q1": {
-      "cold_ms": 0.09175,
+      "cold_ms": 1.3085,
       "note": "count=21",
       "ok": true,
       "warm_ms": [
-        0.006291000000000001,
-        0.005708,
-        0.005458,
-        0.004625,
-        0.007291,
-        0.00575,
-        0.004958
+        0.006875,
+        0.004,
+        0.004417,
+        0.0035,
+        0.004125,
+        0.003416,
+        0.003458
       ]
     },
     "Q2": {
-      "cold_ms": 1.044292,
+      "cold_ms": 1.001917,
       "note": "search(Newest, 50); ids from columns",
       "ok": true,
       "warm_ms": [
-        0.750166,
-        0.6935,
-        0.658625,
-        0.659167,
-        0.6514580000000001,
-        0.662084,
-        0.653625
+        0.7545,
+        0.754875,
+        0.7395,
+        0.712167,
+        0.7505,
+        0.709792,
+        0.691291
       ]
     },
     "Q3": {
-      "cold_ms": 0.066,
+      "cold_ms": 0.381833,
       "note": "count=87; Text::phrase on input OR output",
       "ok": true,
       "warm_ms": [
-        0.026250000000000002,
-        0.023625,
-        0.02125,
-        0.021584,
-        0.020667,
+        0.025625,
+        0.022083,
+        0.021707999999999998,
+        0.020166999999999997,
+        0.022875,
         0.020125,
         0.020041999999999997
       ]
     },
     "Q4": {
-      "cold_ms": 0.168209,
-      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 3119455; run 1: first trace 0.188 ms, slowest 0.351 ms; warm runs hit the doc store block cache (tantivy default)",
+      "cold_ms": 0.208083,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 3119455; run 1: first trace 0.475 ms, slowest 0.565 ms; warm runs hit the doc store block cache (tantivy default)",
       "ok": true,
       "warm_ms": [
-        0.059500000000000004,
-        0.055166,
-        0.055041,
-        0.055541,
-        0.054292,
-        0.054584,
-        0.054
+        0.06949999999999999,
+        0.062042,
+        0.06166700000000001,
+        0.065375,
+        0.067291,
+        0.061541,
+        0.061084
       ]
     },
     "Q5": {
-      "cold_ms": 0.227708,
+      "cold_ms": 0.233375,
       "note": "find_traces(filter.user_id)",
       "ok": true,
       "warm_ms": [
-        0.171834,
-        0.16679100000000002,
-        0.16491699999999998,
-        0.16525,
-        0.164167,
-        0.163958,
-        0.16404200000000002
+        0.179791,
+        0.169458,
+        0.165541,
+        0.178333,
+        0.179167,
+        0.164208,
+        0.16325
       ]
     },
     "Q6": {
-      "cold_ms": 0.139958,
+      "cold_ms": 0.134375,
       "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
       "ok": true,
       "warm_ms": [
-        0.092,
-        0.090083,
-        0.08954200000000001,
-        0.088958,
-        0.088791,
-        0.089,
-        0.0885
+        0.093625,
+        0.100959,
+        0.090458,
+        0.089125,
+        0.089958,
+        0.091667,
+        0.08820800000000001
       ]
     },
     "Q7": {
-      "cold_ms": 0.5536249999999999,
+      "cold_ms": 0.536042,
       "note": "count=1119; find_traces with 2 any_span filters",
       "ok": true,
       "warm_ms": [
-        0.5077499999999999,
-        0.49308399999999997,
-        0.48833299999999996,
-        0.487166,
-        0.497583,
-        0.485625,
-        0.485125
+        0.524584,
+        0.49137499999999995,
+        0.487459,
+        0.496,
+        0.48962500000000003,
+        0.490292,
+        0.48633299999999996
       ]
     },
     "Q8": {
-      "cold_ms": 0.213458,
+      "cold_ms": 0.69425,
       "note": "count=373",
       "ok": true,
       "warm_ms": [
-        0.159333,
-        0.181291,
-        0.170875,
-        0.14024999999999999,
-        0.131791,
-        0.1325,
-        0.119917
+        0.165792,
+        0.13933399999999999,
+        0.129792,
+        0.126,
+        0.123292,
+        0.121167,
+        0.120375
       ]
     }
   },
   "raw_bytes": 1195328057,
   "segments": 4,
-  "settings": "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 18 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.34 ms. Peak RSS of the ingest process: 625885184 bytes.",
+  "settings": "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 18 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.27 ms. Peak RSS of the ingest process: 619069440 bytes.",
   "spans": 341370,
   "variant": "zstd",
   "version": "0.1.0"

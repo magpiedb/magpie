@@ -274,6 +274,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 | Saved sums (ANU-12) | Done. Q6 on small data 4.6 to 0.28 ms; on 100 M spans: F18 scale table. |
 | One drive flush per commit point | Done. Live commits about 165 to 100 ms on macOS. |
 | Real prompt data (ANU-13) | Done (F19): two public data sets, all 8 checks pass, no large difference from synthetic text. |
+| 100 M load back to 100,000 spans/s (ANU-28) | Done (F21): the store's own commits came five times too often (D22), and a new merge rule caps segment sizes (D23). 100 M spans: 1,461 to 956 s; Q9 24 to 18 ms, Q10 26 to 17 ms. Open: big-span query mix 12% slower (ANU-36). |
 
 **M3, M4, M5: first parts built (2026-11-29).**
 - Node package (ANU-15): built and tested, not published. Publishing needs the name and license (ANU-14, then ANU-23).

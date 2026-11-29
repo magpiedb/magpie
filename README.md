@@ -16,22 +16,22 @@ Agent traces are big text (prompts of 1 KB to several MB) in a tree of steps. Th
 
 ## Numbers so far
 
-One laptop (Apple M5, 10 cores, 24 GB). Every answer checked against a known count. Details and limits: FINDINGS F18 (synthetic text) and F19 (real text).
+One laptop (Apple M5, 10 cores, 24 GB). Every answer checked against a known count. Details and limits: FINDINGS F21 (synthetic text) and F19 (real text).
 
 | | 3.9 million spans of 25 KB (98 GB) | 100 million spans of 1 KB (93 GB) |
 |---|---|---|
-| Load (8 writer threads) | 541 s, 173 MB/s | 1,300 s, 76,900 spans/s |
-| Count spans with a phrase | 0.09 ms | 0.41 ms |
-| Fetch one trace | 0.03 ms | 0.02 ms |
-| Newest 50 traces of a user | 0.84 ms | 1.4 ms |
-| Cross-span query, newest 50 | 1.1 ms | 3.7 ms |
-| Newest 50 traces that contain a word | 1.7 ms | 22 ms |
-| Tokens per model, last 7 days | 0.18 ms | 0.16 ms |
-| Mixed queries, 8 threads | 7,465 per second | 648 per second |
+| Load (8 writer threads) | 555 s, 169 MB/s | 956 s, 104,600 spans/s |
+| Count spans with a phrase | 0.14 ms | 0.54 ms |
+| Fetch one trace | 0.02 ms | 0.02 ms |
+| Newest 50 traces of a user | 0.92 ms | 1.4 ms |
+| Cross-span query, newest 50 | 1.1 ms | 2.7 ms |
+| Newest 50 traces that contain a word | 2.0 ms | 18 ms |
+| Tokens per model, last 7 days | 0.19 ms | 0.17 ms |
+| Mixed queries, 8 threads | 6,246 per second | 620 per second |
 
 One writer thread, real prompt data (F19): 341,370 coding-agent spans load in 9.8 s (122 MB/s); 454,445 chat spans in 12.8 s.
 
-Known weak spots are listed in F18. They are not hidden: the load of 100 million small spans is 25% slower than an earlier version (ANU-28), and sums with a text filter still visit every matching span.
+Known weak spots are listed in F21. They are not hidden: with big spans the mixed queries are 12% slower than before the last load fix (ANU-36), and sums with a text filter still visit every matching span.
 
 ## Use (Rust, from this repo)
 
