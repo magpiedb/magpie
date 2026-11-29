@@ -605,14 +605,18 @@ impl Store {
     }
 
     /// Sets the previews of `traces` (`TraceQuery::preview_chars`). Picks the two spans of each trace from columns,
-    /// then reads only those from the doc store (one span when the root is also the span that ended last).
+    /// then reads only those from the doc store (one span when the root is also the span that ended last). Span id
+    /// strings are read only to break ties: reading one costs about as much as the rest of a span's columns.
     fn trace_previews(&self, s: &Searcher, traces: &mut [TraceRef], n: usize) -> Result<()> {
         let fs = &self.fields;
         let mut ids: Vec<&str> = traces.iter().map(|t| t.trace_id.as_str()).collect();
         ids.sort_unstable();
-        // The spans of these traces: (address, is root, start, end, span id).
-        let mut of: HashMap<String, Vec<(DocAddress, bool, i64, Option<i64>, String)>> = HashMap::new();
+        // The spans of these traces: (address, is root, start, end, span id ordinal in its segment).
+        type Row = (DocAddress, bool, i64, Option<i64>, Option<u64>);
+        let mut of: HashMap<String, Vec<Row>> = HashMap::new();
+        let mut span_ids: HashMap<SegmentOrdinal, StrColumn> = HashMap::new();
         for (ord, seg) in s.segment_readers().iter().enumerate() {
+            let ord = ord as SegmentOrdinal;
             let inv = seg.inverted_index(fs.trace_id)?;
             let mut cols = None; // opened only if this segment has one of the traces
             for id in &ids {
@@ -621,24 +625,37 @@ impl Store {
                 let mut doc = postings.doc();
                 while doc != TERMINATED {
                     if !seg.is_deleted(doc) {
-                        let (root, start, end, sid) = match &cols {
+                        let (root, start, end) = match &cols {
                             Some(c) => c,
                             None => {
                                 let ff = seg.fast_fields();
-                                cols.insert((ff.bool(f::IS_ROOT)?, ff.i64(f::STARTED_AT)?, ff.i64(f::ENDED_AT)?, ff.str(f::SPAN_ID)?.expect("span_id column")))
+                                span_ids.insert(ord, ff.str(f::SPAN_ID)?.expect("span_id column"));
+                                cols.insert((ff.bool(f::IS_ROOT)?, ff.i64(f::STARTED_AT)?, ff.i64(f::ENDED_AT)?))
                             }
                         };
-                        let mut span_id = String::new();
-                        if let Some(o) = sid.term_ords(doc).next() {
-                            sid.ord_to_str(o, &mut span_id)?;
-                        }
-                        let row = (DocAddress::new(ord as SegmentOrdinal, doc), root.first(doc).unwrap_or(false), start.first(doc).unwrap_or(0), end.first(doc), span_id);
+                        let sid = span_ids[&ord].term_ords(doc).next();
+                        let row = (DocAddress::new(ord, doc), root.first(doc).unwrap_or(false), start.first(doc).unwrap_or(0), end.first(doc), sid);
                         of.entry((*id).to_string()).or_default().push(row);
                     }
                     doc = postings.advance();
                 }
             }
         }
+        // Rows that tie on everything else, by span id (then by address: copies of one span).
+        let by_id = |rows: &[&Row]| -> Result<Vec<DocAddress>> {
+            let mut named = rows
+                .iter()
+                .map(|x| {
+                    let mut id = String::new();
+                    if let Some(o) = x.4 {
+                        span_ids[&x.0.segment_ord].ord_to_str(o, &mut id)?;
+                    }
+                    Ok((id, x.0))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            named.sort();
+            Ok(named.into_iter().map(|x| x.1).collect())
+        };
         for t in traces {
             let mut spans = of.remove(&t.trace_id).unwrap_or_default(); // never empty: summary and spans are of one commit
             let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
@@ -651,21 +668,28 @@ impl Store {
                 let t = text_of(d, field);
                 Ok((!t.is_empty()).then(|| preview(t, n)))
             };
-            // The root as in the summary (trace.rs `summarize`): the earliest span with no parent, else the earliest.
-            let root = spans.iter().filter(|x| x.1).min_by(|a, b| (a.2, &a.4).cmp(&(b.2, &b.4)))
-                .or_else(|| spans.iter().min_by(|a, b| (a.2, &a.4).cmp(&(b.2, &b.4))))
-                .map(|x| x.0);
-            t.input_preview = Some(match root {
-                Some(a) => text(a, fs.input)?.unwrap_or_default(),
-                None => String::new(),
+            // The root as in the summary (trace.rs `summarize`): the earliest span with no parent, else the earliest;
+            // ties: the smaller span id.
+            let roots: Vec<&Row> = spans.iter().filter(|x| x.1).collect();
+            let pool: Vec<&Row> = if roots.is_empty() { spans.iter().collect() } else { roots };
+            let first = pool.iter().map(|x| x.2).min();
+            let tied: Vec<&Row> = pool.into_iter().filter(|x| Some(x.2) == first).collect();
+            t.input_preview = Some(match tied.as_slice() {
+                [] => String::new(),
+                [one] => text(one.0, fs.input)?.unwrap_or_default(),
+                many => text(by_id(many)?[0], fs.input)?.unwrap_or_default(),
             });
+            // Spans that ended, latest end first, then earlier start, then smaller span id.
             spans.retain(|x| x.3.is_some());
-            spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)).then(a.4.cmp(&b.4)));
+            spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)));
             let mut out = None;
-            for x in &spans {
-                out = text(x.0, fs.output)?;
-                if out.is_some() {
-                    break;
+            'runs: for run in spans.chunk_by(|a, b| (a.3, a.2) == (b.3, b.2)) {
+                let order = if run.len() == 1 { vec![run[0].0] } else { by_id(&run.iter().collect::<Vec<_>>())? };
+                for a in order {
+                    out = text(a, fs.output)?;
+                    if out.is_some() {
+                        break 'runs;
+                    }
                 }
             }
             t.output_preview = Some(out.unwrap_or_default());
