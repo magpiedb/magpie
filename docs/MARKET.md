@@ -32,7 +32,7 @@ The four research reports with every link are in `docs/market/`:
 | Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | yes (F35): a trace of 30,000 and of 100,000 spans and a 30 MB span pass every check; `trace_spans` is a light list by cursor (6 MB of memory in pages of 1,000, against 306 MB for `get_trace` of 100,000 spans) and `get_span` gives one full span. The parent id is not a column yet. Times not measured |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
 | Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions. No sums of scores, no filter on totals |
-| Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | partly: "keep N days" is built (F33); deletes by user or filter are not (ANU-38) |
+| Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | yes: deletes by user, session, ids or filter with a count, final when the call returns; the bytes go with `purge_deleted` (F37); "keep N days" (F33). Times not measured |
 | Export and lock-in | 6 | 28 hours to pull 29 M rows by API | all rows of a filter as plain files | yes (F36): JSON lines by filter and time range, as a stream, in the library, Node, Python and HTTP; the file loads back. Times not measured |
 | Cost of hosted plans | 4 (weak) | | | not a proven theme |
 
@@ -109,10 +109,10 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
 | Retention the customer sets | 5 yes, 4 by plan only | delete data older than N days per tenant, on a timer; say how late it can be | yes (F33): `drop_before` and the retention option in Rust, Node and Python; `--retention` in the server, one value for all tenants. A span is gone at most 1 h 10 min after it got too old (about 2 h 10 min for a tenant with no requests). No value per tenant | ANU-37 |
-| Delete one trace, and many ids in one call | 7 (1,000 ids per call in two) | by trace id, with its spans and scores | partly: in the library; no server call, one id at a time | ANU-38 |
-| Delete all data of one user in one call | 0 (3 in two steps) | within a stated time, with a way to check it is gone | no | ANU-38 |
-| A stated delete time | 2: "within 15 minutes", "within 6 hours" | a number in the docs, and a test | no | ANU-38 |
-| Delete by filter; delete a whole project | few; most | by time range and attribute; a tenant is one folder | partly: delete a tenant = delete its folder | ANU-38 |
+| Delete one trace, and many ids in one call | 7 (1,000 ids per call in two) | by trace id, with its spans and scores | yes (F37): in the library and the server (`POST /v1/traces/delete` with `traceIds`), no limit on the number of ids | ANU-38 |
+| Delete all data of one user in one call | 0 (3 in two steps) | within a stated time, with a way to check it is gone | yes (F37): one call (`delete_user`, `{"userId"}`); the check: `count({userId})` is 0, and the purge report says no deleted data is left in the files | ANU-38 |
+| A stated delete time | 2: "within 15 minutes", "within 6 hours" | a number in the docs, and a test | yes (F37): gone from every answer when the call returns (tested); gone from the files when `purge_deleted` returns. The time of both calls: not measured | ANU-38 |
+| Delete by filter; delete a whole project | few; most | by time range and attribute; a tenant is one folder | yes (F37): by any trace filter (a tree); a tenant is still one folder | ANU-38 |
 | Mask private data before it leaves the app | 8 | a hook in the libraries | no | ANU-46 |
 | Mask at ingest | 4 | a place in the server write path that can change text before it is stored and indexed | no | ANU-46 |
 | "Do not store inputs" | 3 | counts, tokens and cost must work with empty text | yes | |
@@ -137,7 +137,7 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 These are store features that most products have, or that the strongest complaints name, and that Magpie lacks or has not proven.
 
 1. **Keep N days**: built (D40, F33, ANU-37). Old data goes as whole files. 9 of 10 have retention in some form.
-2. **Deletes**: many trace ids in one call, all data of a user or a session, by filter, with a count and a stated time (ANU-38). No product has "delete a user" as one call.
+2. **Deletes**: built (D46, D47, F37, ANU-38): many trace ids in one call, all data of a user or a session, by filter, with a count; the bytes go with a purge. Open: the cost of a purge, and the merge rule after a big delete (ANU-65). No product has "delete a user" as one call.
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
 4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.

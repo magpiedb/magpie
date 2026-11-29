@@ -167,6 +167,11 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - The retention timer sends the drop through the callers' queue. The writer thread must never hold a sender of its own: the thread ends when the queue closes.
 - The merge limit comes from the span sizes in the commit payload (D42), never from the spans written since the open. A store drops only while it is open: the server opens every tenant store once per hour for this.
 - A segment that crosses the retention cutoff keeps its dead documents (D41). The cutoff for that rule (`retire_before`) is in memory only.
+- A delete (`Store::delete_traces`, `store/delete.rs`, D46) is a commit of its own, and its commit record holds only `delete: true`. Never put other work in that commit: `finish_delete` removes every span whose trace has no summary.
+- Everything made from spans must be handled in `Writer::delete_inner`, and in the two references: `State::delete_traces` in `tests/model.rs` and `Op::DeleteTraces` in `stress/src/main.rs`. Validate a delete before it goes into the log: a record that fails on replay stops `open`.
+- `purge_deleted` (D47) uses `IndexWriter::merge` on one segment. Tantivy does not check that a segment is already in a merge: the second merge to end fails, which is not fatal. The purge handles it with a second round.
+- A delete of a small share of every segment can make finished segments "open" again, because the merge rule counts live documents: 8.2 M of 9.5 M spans were written again after a 5% delete (F37, ANU-65).
+- A test secret with a repeat inside it is not stored as it is by LZ4, so a raw search of the files does not find it. Use a word with no repeat.
 - Never drop an `IndexWriter` without `wait_merging_threads` if the folder can be opened again in this process: Tantivy frees the lock at once and still runs queued tasks (the end of a merge writes `meta.json` and deletes files). The writer thread waits on `close` and on drop (F24).
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.

@@ -1676,3 +1676,58 @@ Every line was checked (809,982 and 2,000,000 of them).
 - No times. A store larger than RAM is not measured: memory follows the size of the open segments, so a store with random time order (all segments open) needs 16 bytes per span.
 - The server has no time limit, no size limit and no cap on exports at one time; an export holds one server thread while a slow client reads.
 - No Parquet, no export to a bucket on a timer, no import call (the lines load with `write`). Spans with the same start time have no fixed order in the export.
+
+## F37. Deletes for privacy: all data of a user, a session, a filter or a list of traces
+
+**Status: BUILT, answers checked, counts measured** (`crates/core/tests/delete.rs`, the model test, `results/stress-crash-anu38-*.json`, `results/delete-10m-user0.json`, `results/delete-10m-user4000.json`). **Times: NOT MEASURED** (battery; the times inside those files are not results). Date: 2026-11-30. Ticket ANU-38. Decisions D46, D47. One machine, made-up data.
+
+**What a user gets.** A company must delete a person's data on request. No product of the 10 has "delete a user" as one call (`docs/MARKET.md`).
+- `delete_user(id)`, `delete_session(id)`, and `delete_traces` with a list of trace ids or with any trace filter (a tree, D38). An empty filter is refused, so that `{}` cannot delete a whole store by accident.
+- The answer says what was done: traces, spans and scores deleted. When the call returns, no query gives the data: lists, counts, sums, sessions, `get_trace`, text search (tested).
+- `purge_deleted()` takes the bytes off the disk: it writes again every file that still holds deleted data, and its report says that none is left.
+- In the library, Node, Python and the server (`POST /v1/traces/delete`, `POST /v1/purge`, both need the write right).
+
+**What goes.** Whole traces: every span, the summary and the scores. "Of a user" means every trace that has a span of that user; a trace with spans of two users goes whole (a trace cut in half would have wrong sums and a wrong root). A span that arrives later for a deleted trace starts the trace again.
+
+**How (D46, D47).** A delete is a commit of its own, like a drop (D40); the writes before it commit first. Its write-log record holds what to delete (the user, the session, the ids or the filter), so after a crash the delete happens again at the same place among the writes: a span of that user written after the delete stays. The commit record holds one flag: if the process stops between the two commits, `open` finishes the delete by removing every span whose trace has no summary left. Memory is one bit per trace, not an id per span. The file format did not change.
+
+**Crash test** (30 kills each, deletes of all four kinds, drops and purges in the mix):
+
+| | `disk` | `os` |
+|---|---|---|
+| Acknowledged writes | 633 | 642 |
+| Lost | 0 | 0 |
+| Delete calls | 45 | 46 |
+| Purges | 7 | 7 |
+| Kills with a delete in flight | 9 | 15 |
+| Of those, between the two commits | 2 | 3 |
+
+After every kill the store equals the reference: no trace is half deleted, and the sums per hour and the session rows match the spans.
+
+**The bytes.** A test writes a span with a word of 40 letters, deletes it and purges: the word is in the log before the commit, in the files after the delete, and in no file under the store folder after the purge (with LZ4; with zstd a raw search cannot see into the document store). The test cannot prove what the drive does with freed blocks.
+
+**10 M spans of 1 KB, 8,000 users, 865,471 traces, 12 span segments, 8,859,644,441 bytes.** One run each.
+
+| | A user with 5% of the spans | A user with 799 spans |
+|---|---|---|
+| Traces / spans deleted | 43,425 / 500,033 | 59 / 799 |
+| Span segments that held a span of the user | 12 of 12 | 11 of 12 |
+| Span documents that the merge rule wrote again by itself after the delete | 8,201,035 (4 merges) | 0 |
+| Dead span documents left before the purge | 68,539 | 799 |
+| Purge: documents written again (both indexes) | 2,343,103 in 20 segments | 11,068,902 in 27 segments |
+| Dead documents after the purge | 0 | 0 |
+| Bytes after the purge | 8,427,133,311 | 8,859,801,747 |
+| Most memory of the process, delete / purge | 151 MB / 367 MB | 23 MB / 178 MB |
+
+**Two things this table shows.**
+1. **A purge costs about the whole store, however little was deleted.** A user's spans are spread over almost every file, so to remove 799 spans the purge wrote 11.07 M documents again. Advice: delete all users of a request first, then purge once.
+2. **A fault in the merge rule (found here, ANU-65).** After the 5% delete the merge rule itself wrote 8.2 M of 9.5 M spans again. A finished file is one with more live documents than half the size limit; minus 5% the finished files counted as open again and were joined in pairs.
+
+**Tests.** 15 planted bugs (scores stay; saved sums stay; session rows not made again; on replay the delete runs after the later writes; `open` does not finish a half delete; the cache keeps a deleted trace; a trace with two users cut in half; the purge skips files; ...): each failed a test. One run of the model tests made 147 delete calls (125 traces removed) and 43 purges.
+
+**Limits.**
+- No times: the delete, the purge, queries with dead documents, ingest while a purge runs (ANU-63).
+- `POST /v1/purge` answers when it is done (minutes on a big store): no job status, no log of deletes.
+- Copies outside the store folder (S3, backups) are not purged.
+- An older build cannot open a store with a `Delete` record in its log, and cannot finish a half-done delete.
+- "Never accept this user again" is not built.
