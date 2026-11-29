@@ -69,7 +69,7 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 1.5 min)
+cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
@@ -97,6 +97,8 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Each store commit commits `traces/` first, then the spans. The commit record says what the traces commit changed; if the process stops between the two, `open` takes that commit back in `traces/` (`Writer::repair`). Test: `crash_between_the_two_commits` (a child process aborts in that window).
 - The writer keeps one summary per trace and one saved-sum row per (hour, kind, model), both rebuilt at each commit from the spans it touched. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" and exact sums after every commit.
 - Every trace has a number (`trace_num`, on spans and summaries), given by the writer. Joins in `find_traces` compare numbers through a bit set, not id strings. A span and its trace's summary must always carry the same number.
+- A read-only store never uses Tantivy's `OnCommitWithDelay` reload: it goes through `Follow`/`Pinned` (D26), which take both indexes at one `wal_seq`. After a writer stops between its two commits, read-only opens fail (after 10 s) until a writer opens the store and repairs it.
+- `Store::on_commit` runs inside Tantivy's commit: keep the hook short, never call the store from it, never panic. Copy or open the files in the hook: a merge can delete them soon after.
 - Both indexes are opened through `IndexDir` (`crates/core/src/dir.rs`), never `Index::open_in_dir` or `MmapDirectory` directly. It flushes the drive once per commit point instead of once per file (macOS `F_FULLFSYNC`); that made commits 3 to 4x faster.
 - A writer deletes leftover segment files of an unfinished commit when it opens (`remove_unfinished`). Without it, a later commit can fail with "file already exists" after a crash.
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.

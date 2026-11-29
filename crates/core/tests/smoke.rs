@@ -486,7 +486,7 @@ fn read_only_sees_both_indexes_at_one_commit() -> Result<()> {
     let on = on_folders(&d)?; // reloads on `refresh` only: every check sees one snapshot
     let watched = Store::open(&d, Options { read_only: true, ..Default::default() })?; // reloads on its own
     let done = std::sync::atomic::AtomicBool::new(false);
-    let commits = 300u64;
+    let commits = 120u64; // each commit is two drive flushes on macOS; 120 still gives the reader many reloads
     let token = |mut s: Span| {
         (s.input_tokens, s.output_tokens) = (1, 2);
         s
@@ -628,7 +628,8 @@ fn commit_points_open_as_their_commit() -> Result<()> {
     let d = dir("points");
     let up = dir("points-up");
     // small segments that merge often: points after merges too
-    let w = Store::open(&d, Options { commit_interval: None, final_segment_bytes: 1, ..Default::default() })?;
+    // durability off: this test is about commit points, and a log flush per write only makes it slow
+    let w = Store::open(&d, Options { commit_interval: None, final_segment_bytes: 1, durability: Durability::None, ..Default::default() })?;
     let got = upload_points(&w, &d, &up)?;
     assert_eq!(got.lock().unwrap().len(), 1, "on_commit gives the current point at once");
     let mut want = std::collections::HashMap::new(); // wal_seq -> (spans, traces, matches of "word")
