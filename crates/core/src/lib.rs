@@ -29,8 +29,8 @@ mod trace;
 mod wal;
 
 pub use query::{
-    AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList, SpanRef,
-    StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
+    AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
+    SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use score::Score;
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};

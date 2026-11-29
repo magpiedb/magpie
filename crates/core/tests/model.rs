@@ -15,6 +15,9 @@
 //!   the first `SESSION_PREVIEW_CHARS` characters of the first trace's root input and the last trace's root output.
 //! - span conditions of `find_traces` are evaluated span by span (no facts), so the fact fast path and the join
 //!   are both checked against the plain meaning.
+//! - filter trees (`and`, `or`, `not`) are evaluated as written, node by node: on one span for a span filter, on
+//!   one trace for a trace filter. `root` is evaluated on the root span of the summary; the ranges of totals on
+//!   the summary's numbers (a trace with no ended span has no duration and is in no duration range).
 //! - text: the tokenizer.rs rules (runs of alphanumeric chars and the marks that follow them; Han/Hiragana/Katakana
 //!   chars one word each; Thai, Khmer and Hangul runs as pairs of chars; ß = ss, ς = σ, İ = i; words of 256 bytes
 //!   or more, measured after these three and before lowercasing, dropped but keep their position; char-wise
@@ -322,6 +325,12 @@ fn leaves(v: &Value, path: &mut Vec<String>, out: &mut Vec<(String, Value)>) {
 fn valid(f: &Filter) -> bool {
     f.text.as_ref().is_none_or(|t| !tokens(text_of(t).0).is_empty())
         && f.attributes.iter().all(|(_, v)| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+        && f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).all(valid)
+}
+
+/// Every span filter in the trace filter can be run.
+fn valid_trace(tf: &TraceFilter) -> bool {
+    tf.root.iter().chain(&tf.any_span).all(valid) && tf.and.iter().chain(tf.or.iter().flatten()).chain(tf.not.as_deref()).all(valid_trace)
 }
 
 /// Assumes `valid(f)`.
@@ -355,6 +364,9 @@ fn matches(f: &Filter, s: &Span) -> bool {
         && f.to.is_none_or(|x| s.started_at < x)
         && (!f.root_only || s.parent_span_id.is_none())
         && f.attributes.iter().all(|(p, v)| attr_match(s.attributes.as_ref(), p, v))
+        && f.and.iter().all(|c| matches(c, s))
+        && f.or.as_ref().is_none_or(|any| any.iter().any(|c| matches(c, s)))
+        && f.not.as_ref().is_none_or(|n| !matches(n, s))
 }
 
 fn nanos(c: f64) -> u64 {
@@ -530,37 +542,67 @@ impl State {
         v
     }
 
+    /// The trace (its summary `t`, its live spans) meets the trace filter. Assumes `valid_trace(tf)`.
+    fn trace_matches(&self, tf: &TraceFilter, t: &TraceRef, spans: &[&Span]) -> bool {
+        let eq = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
+        let any = |p: &dyn Fn(&Span) -> bool| spans.iter().any(|s| p(s));
+        let within = |r: Option<NumRange>, v: Option<u64>| r.is_none_or(|r| v.is_some_and(|v| r.min.is_none_or(|m| v >= m) && r.max.is_none_or(|m| v <= m)));
+        let duration = t.ended_at.map(|e| (e as i128 - t.started_at as i128) as u64);
+        eq(&tf.trace_id, Some(&t.trace_id))
+            && eq(&tf.user_id, t.user_id.as_deref())
+            && eq(&tf.session_id, t.session_id.as_deref())
+            && eq(&tf.name, t.name.as_deref())
+            && tf.has_error.is_none_or(|e| (t.error_count > 0) == e)
+            && tf.from.is_none_or(|x| t.started_at >= x)
+            && tf.to.is_none_or(|x| t.started_at < x)
+            && tf.tag.as_ref().is_none_or(|g| any(&|s| s.tags.contains(g)))
+            && tf.service.as_ref().is_none_or(|v| any(&|s| s.service.as_ref() == Some(v)))
+            && tf.environment.as_ref().is_none_or(|v| any(&|s| s.environment.as_ref() == Some(v)))
+            && within(tf.span_count, Some(t.span_count))
+            && within(tf.error_count, Some(t.error_count))
+            && within(tf.input_tokens, Some(t.input_tokens))
+            && within(tf.output_tokens, Some(t.output_tokens))
+            && within(tf.total_tokens, Some(t.input_tokens.saturating_add(t.output_tokens)))
+            && within(tf.cost_nanos, Some(t.cost_nanos))
+            && within(tf.duration_ms, duration)
+            && self.root_matches(&tf.root, t, spans)
+            && tf.any_span.iter().all(|c| any(&|s| matches(c, s)))
+            && self.scores_match(&tf.any_score, &t.trace_id)
+            && tf.and.iter().all(|c| self.trace_matches(c, t, spans))
+            && tf.or.as_ref().is_none_or(|v| v.iter().any(|c| self.trace_matches(c, t, spans)))
+            && tf.not.as_ref().is_none_or(|n| !self.trace_matches(n, t, spans))
+    }
+
+    /// The root span of the summary meets the filter. (All live versions of one span are equal: the generator's rule.)
+    fn root_matches(&self, root: &Option<Filter>, t: &TraceRef, spans: &[&Span]) -> bool {
+        root.as_ref().is_none_or(|f| spans.iter().find(|s| s.span_id == t.root_span_id).is_some_and(|s| matches(f, s)))
+    }
+
+    /// For each condition, a score of the trace meets it.
+    fn scores_match(&self, conds: &[ScoreFilter], tid: &str) -> bool {
+        conds.iter().all(|c| {
+            self.scores.values().any(|s| {
+                s.trace_id == tid
+                    && s.name == c.name
+                    && c.min.is_none_or(|m| s.value >= m)
+                    && c.max.is_none_or(|m| s.value <= m)
+                    && c.label.as_ref().is_none_or(|l| s.label.as_ref() == Some(l))
+                    && c.source.as_ref().is_none_or(|l| s.source.as_ref() == Some(l))
+            })
+        })
+    }
+
     fn find_traces(&self, tq: &TraceQuery) -> Option<TraceList> {
-        if !tq.any_span.iter().all(valid) {
+        if !(tq.any_span.iter().chain(&tq.root).all(valid) && valid_trace(&tq.filter)) {
             return None;
         }
-        let tf = &tq.filter;
-        let eq = |want: &Option<String>, have: Option<&str>| want.as_deref().is_none_or(|w| have == Some(w));
         let mut out: Vec<TraceRef> = Vec::new();
         for (tid, spans) in self.by_trace() {
             let t = summarize(tid, &spans);
-            let any = |p: &dyn Fn(&Span) -> bool| spans.iter().any(|s| p(s));
-            let ok = eq(&tf.trace_id, Some(tid))
-                && eq(&tf.user_id, t.user_id.as_deref())
-                && eq(&tf.session_id, t.session_id.as_deref())
-                && eq(&tf.name, t.name.as_deref())
-                && tf.has_error.is_none_or(|e| (t.error_count > 0) == e)
-                && tf.from.is_none_or(|x| t.started_at >= x)
-                && tf.to.is_none_or(|x| t.started_at < x)
-                && tf.tag.as_ref().is_none_or(|g| any(&|s| s.tags.contains(g)))
-                && tf.service.as_ref().is_none_or(|v| any(&|s| s.service.as_ref() == Some(v)))
-                && tf.environment.as_ref().is_none_or(|v| any(&|s| s.environment.as_ref() == Some(v)))
-                && tq.any_span.iter().all(|c| any(&|s| matches(c, s)))
-                && tq.any_score.iter().all(|c| {
-                    self.scores.values().any(|s| {
-                        s.trace_id == tid
-                            && s.name == c.name
-                            && c.min.is_none_or(|m| s.value >= m)
-                            && c.max.is_none_or(|m| s.value <= m)
-                            && c.label.as_ref().is_none_or(|l| s.label.as_ref() == Some(l))
-                            && c.source.as_ref().is_none_or(|l| s.source.as_ref() == Some(l))
-                    })
-                });
+            let ok = self.trace_matches(&tq.filter, &t, &spans)
+                && self.root_matches(&tq.root, &t, &spans)
+                && tq.any_span.iter().all(|c| spans.iter().any(|s| matches(c, s)))
+                && self.scores_match(&tq.any_score, tid);
             if ok {
                 out.push(t);
             }
@@ -1215,53 +1257,216 @@ impl Gen {
         f
     }
 
-    fn trace_query(&mut self, s: &State) -> TraceQuery {
-        let o = |g: &mut Gen, pct, vocab: &[&str]| g.r.chance(pct).then(|| g.val(vocab));
+    /// A span filter that may be a tree: `and`, `or` (also empty) and `not` filters, up to `depth` levels below it.
+    /// `shape` as in `filter`, and 3 = `kind` and `model` only in every node (the saved sums can answer it).
+    fn filter_tree(&mut self, s: &State, shape: u64, depth: u32) -> Filter {
+        let mut f = match shape {
+            3 => Filter { kind: self.r.chance(40).then(|| self.val(KINDS)), model: self.r.chance(40).then(|| self.val(MODELS)), ..Default::default() },
+            _ => self.filter(s, shape),
+        };
+        if depth == 0 || self.r.chance(55) {
+            return f;
+        }
+        // Children of every shape: a branch of facts, a branch that needs a join, and (rarely) one that is not valid.
+        let child = |g: &mut Gen| {
+            let k = if shape == 3 { 3 } else { g.r.below(3) };
+            let mut c = g.filter_tree(s, k, depth - 1);
+            // A time range below the top: the saved sums cannot answer it (they split the hours of the top range only).
+            if shape == 3 && g.r.chance(20) {
+                match g.r.below(3) {
+                    0 => c.from = Some(g.query_time(s)),
+                    1 => c.to = Some(g.query_time(s)),
+                    _ => (c.from, c.to) = (Some(g.query_time(s)), Some(g.query_time(s))),
+                }
+            }
+            c
+        };
+        if self.r.chance(30) {
+            f.and = (0..1 + self.r.below(2)).map(|_| child(self)).collect();
+        }
+        if self.r.chance(50) {
+            f.or = Some((0..*self.r.pick(&[0, 1, 2, 2, 3])).map(|_| child(self)).collect());
+        }
+        if self.r.chance(40) {
+            f.not = Some(Box::new(child(self)));
+        }
+        f
+    }
+
+    fn num_range(&mut self, values: &[u64]) -> NumRange {
+        let v = |g: &mut Gen| match g.r.below(4) {
+            0 if !values.is_empty() => g.r.pick(values).saturating_add_signed(g.r.range(-1, 1)),
+            1 => *g.r.pick(&[0, 1, 2, 3, 100, 5000, 1 << 32, u64::MAX]),
+            _ if !values.is_empty() => *g.r.pick(values),
+            _ => 0,
+        };
+        match self.r.below(8) {
+            0 => NumRange::default(), // any value: only "the trace has one"
+            1 | 2 => NumRange { min: Some(v(self)), max: None },
+            3 | 4 => NumRange { min: None, max: Some(v(self)) },
+            5 => {
+                let x = v(self);
+                NumRange { min: Some(x), max: Some(x) }
+            }
+            _ => NumRange { min: Some(v(self)), max: Some(v(self)) }, // also min above max: no trace
+        }
+    }
+
+    /// The conditions of one node of a trace filter, without `and`, `or`, `not`. `few`: at most a few (a node of
+    /// a tree).
+    fn trace_leaf(&mut self, s: &State, few: bool) -> TraceFilter {
+        let pct = |p: u64| if few { p / 2 } else { p };
+        let o = |g: &mut Gen, p, vocab: &[&str]| g.r.chance(p).then(|| g.val(vocab));
         let mut tf = TraceFilter {
-            user_id: o(self, 15, USERS),
-            session_id: o(self, 10, SESSIONS),
-            name: o(self, 12, NAMES),
-            tag: o(self, 12, TAGS),
-            service: o(self, 10, SERVICES),
-            environment: o(self, 10, ENVS),
+            user_id: o(self, pct(15), USERS),
+            session_id: o(self, pct(10), SESSIONS),
+            name: o(self, pct(12), NAMES),
+            tag: o(self, pct(12), TAGS),
+            service: o(self, pct(10), SERVICES),
+            environment: o(self, pct(10), ENVS),
             ..Default::default()
         };
-        if self.r.chance(10) {
+        if self.r.chance(pct(10)) {
             tf.trace_id = Some(self.some_tid());
         }
-        if self.r.chance(15) {
+        if self.r.chance(pct(15)) {
             tf.has_error = Some(self.r.chance(50));
         }
-        if self.r.chance(15) {
+        if self.r.chance(pct(15)) {
             tf.from = Some(self.query_time(s));
         }
-        if self.r.chance(15) {
+        if self.r.chance(pct(15)) {
             tf.to = Some(self.query_time(s));
         }
-        let any_span = (0..self.r.below(4))
-            .map(|_| {
-                let shape = match self.r.below(100) {
-                    0..=44 => 1,
-                    45..=79 => 2,
-                    _ => 0,
-                };
-                self.filter(s, shape)
-            })
-            .collect();
-        let any_score = (0..if self.r.chance(30) { 1 + self.r.below(2) } else { 0 })
-            .map(|_| {
-                let mut bounds = SCORE_VALUES.to_vec();
-                bounds.extend([-0.0, -0.0, 0.0]);
-                ScoreFilter {
-                    name: self.r.pick(SCORE_NAMES).to_string(),
-                    min: self.r.chance(30).then(|| *self.r.pick(&bounds)),
-                    max: self.r.chance(30).then(|| *self.r.pick(&bounds)),
-                    label: self.r.chance(20).then(|| self.r.pick(&["pass", "fail", ""]).to_string()),
-                    source: self.r.chance(25).then(|| self.r.pick(&["human", "eval:v2"]).to_string()),
+        // Ranges of totals, with ends on and next to the totals of the live traces.
+        if self.r.chance(if few { 45 } else { 30 }) {
+            let traces: Vec<TraceRef> = s.by_trace().iter().map(|(tid, spans)| summarize(tid, spans)).collect();
+            let of = |f: &dyn Fn(&TraceRef) -> Option<u64>| traces.iter().filter_map(f).collect::<Vec<u64>>();
+            for _ in 0..1 + self.r.below(2) {
+                match self.r.below(8) {
+                    0 => tf.span_count = Some(self.num_range(&of(&|t| Some(t.span_count)))),
+                    1 => tf.error_count = Some(self.num_range(&of(&|t| Some(t.error_count)))),
+                    2 => tf.input_tokens = Some(self.num_range(&of(&|t| Some(t.input_tokens)))),
+                    3 => tf.output_tokens = Some(self.num_range(&of(&|t| Some(t.output_tokens)))),
+                    4 => tf.total_tokens = Some(self.num_range(&of(&|t| Some(t.input_tokens.saturating_add(t.output_tokens))))),
+                    5 => tf.cost_nanos = Some(self.num_range(&of(&|t| Some(t.cost_nanos)))),
+                    _ => tf.duration_ms = Some(self.num_range(&of(&|t| t.ended_at.map(|e| (e as i128 - t.started_at as i128) as u64)))),
                 }
-            })
-            .collect();
-        TraceQuery { filter: tf, any_span, any_score, sort: self.sort(), limit: self.limit(), ..Default::default() }
+            }
+        }
+        if self.r.chance(pct(20)) {
+            tf.root = Some(self.root_filter(s));
+        }
+        if self.r.chance(pct(30)) {
+            tf.any_span = (0..1 + self.r.below(2)).map(|_| self.span_cond(s)).collect();
+        }
+        if self.r.chance(pct(15)) {
+            tf.any_score = vec![self.score_filter()];
+        }
+        tf
+    }
+
+    /// A trace filter tree, up to `depth` levels below this node.
+    fn trace_filter(&mut self, s: &State, depth: u32) -> TraceFilter {
+        let mut tf = self.trace_leaf(s, depth < 3);
+        if depth == 0 || self.r.chance(50) {
+            return tf;
+        }
+        if self.r.chance(30) {
+            tf.and = (0..1 + self.r.below(2)).map(|_| self.trace_filter(s, depth - 1)).collect();
+        }
+        if self.r.chance(50) {
+            tf.or = Some((0..*self.r.pick(&[0, 1, 2, 2, 3])).map(|_| self.trace_filter(s, depth - 1)).collect());
+        }
+        if self.r.chance(45) {
+            tf.not = Some(Box::new(self.trace_filter(s, depth - 1)));
+        }
+        tf
+    }
+
+    /// A condition on the root span: often only a name (the summary has it), else any span filter or tree.
+    fn root_filter(&mut self, s: &State) -> Filter {
+        match self.r.below(10) {
+            0 => Filter::default(),
+            1 | 2 => Filter { name: Some(self.val(NAMES)), ..Default::default() },
+            3 => Filter { root_only: true, ..Default::default() },
+            _ => {
+                let k = self.r.below(3);
+                self.filter_tree(s, k, 2)
+            }
+        }
+    }
+
+    /// An `or` of conditions that the summary answers: alone (one answer per branch, also for an `or` in a
+    /// branch), or next to another such condition (then both must hold on ONE span: a join).
+    fn fact_or(&mut self, s: &State) -> Filter {
+        let mut f = if self.r.chance(50) { Filter::default() } else { self.filter(s, 1) };
+        f.or = Some((0..1 + self.r.below(3)).map(|_| if self.r.chance(25) { self.fact_or(s) } else { self.filter(s, 1) }).collect());
+        f
+    }
+
+    /// One `any_span` entry: one of the combinations the summary answers, one that needs a join, random fields, or
+    /// a tree of them.
+    fn span_cond(&mut self, s: &State) -> Filter {
+        if self.r.chance(12) {
+            return self.fact_or(s);
+        }
+        let shape = match self.r.below(100) {
+            0..=44 => 1,
+            45..=79 => 2,
+            _ => 0,
+        };
+        if self.r.chance(30) {
+            self.filter_tree(s, shape, 3)
+        } else {
+            self.filter(s, shape)
+        }
+    }
+
+    fn score_filter(&mut self) -> ScoreFilter {
+        let mut bounds = SCORE_VALUES.to_vec();
+        bounds.extend([-0.0, -0.0, 0.0]);
+        ScoreFilter {
+            name: self.r.pick(SCORE_NAMES).to_string(),
+            min: self.r.chance(30).then(|| *self.r.pick(&bounds)),
+            max: self.r.chance(30).then(|| *self.r.pick(&bounds)),
+            label: self.r.chance(20).then(|| self.r.pick(&["pass", "fail", ""]).to_string()),
+            source: self.r.chance(25).then(|| self.r.pick(&["human", "eval:v2"]).to_string()),
+        }
+    }
+
+    fn trace_query(&mut self, s: &State) -> TraceQuery {
+        let filter = self.trace_filter(s, 3);
+        let root = if self.r.chance(15) { Some(self.root_filter(s)) } else { None };
+        let any_span = (0..self.r.below(4)).map(|_| self.span_cond(s)).collect();
+        let any_score = (0..if self.r.chance(30) { 1 + self.r.below(2) } else { 0 }).map(|_| self.score_filter()).collect();
+        TraceQuery { filter, root, any_span, any_score, sort: self.sort(), limit: self.limit(), ..Default::default() }
+    }
+
+    /// A tree on `kind` and `model`, often with a time range at the top: the saved sums answer it (whole hours from
+    /// the rows, the rest from the spans), but not when a filter below the top has a time range (`filter_tree`).
+    fn sums_tree(&mut self, s: &State) -> Filter {
+        let mut f = self.filter_tree(s, 3, 3);
+        if self.r.chance(60) {
+            f.from = self.r.chance(70).then(|| self.query_time(s));
+            f.to = self.r.chance(70).then(|| self.query_time(s));
+        }
+        f
+    }
+
+    /// A span filter for search, count and sums: plain, a tree, or a tree that the saved sums can answer.
+    fn span_filter(&mut self, s: &State) -> Filter {
+        match self.r.below(10) {
+            0..=3 => {
+                let k = self.r.below(3);
+                self.filter(s, k)
+            }
+            4 | 5 => self.sums_tree(s),
+            _ => {
+                let k = self.r.below(3);
+                self.filter_tree(s, k, 3)
+            }
+        }
     }
 
     fn sort(&mut self) -> Sort {
@@ -1293,12 +1498,11 @@ impl Gen {
         (0..n)
             .map(|_| match self.r.below(13) {
                 12 => Q::Sessions(self.session_query(s)),
-                0 => Q::Count({ let k = self.r.below(3); self.filter(s, k) }),
-                1 | 2 => Q::Search({ let k = self.r.below(3); self.filter(s, k) }, self.sort(), self.limit()),
+                0 => Q::Count(self.span_filter(s)),
+                1 | 2 => Q::Search(self.span_filter(s), self.sort(), self.limit()),
                 3..=7 => Q::Find(self.trace_query(s)),
                 10 => {
-                    let k = self.r.below(3);
-                    let filter = self.filter(s, k);
+                    let filter = self.span_filter(s);
                     let (sort, limit, preview_chars) = (self.sort(), 1 + self.r.below(4) as usize, self.preview_chars());
                     Q::SearchPages(SearchQuery { filter, sort, limit, cursor: None, preview_chars })
                 }
@@ -1341,8 +1545,21 @@ impl Gen {
                         }),
                     };
                     let limit = self.r.chance(50).then(|| *self.r.pick(&[0, 1, 2, 3, 1000]));
-                    let filter = { let k = self.r.below(3); self.filter(s, k) };
-                    Q::Agg(AggregateQuery { filter, group_by: g, metrics, percentiles, sort, limit })
+                    let filter = self.span_filter(s);
+                    let mut q = AggregateQuery { filter, group_by: g, metrics, percentiles, sort, limit };
+                    // Often a query for the saved sums: a tree on kind and model, no percentiles, groups that the rows have.
+                    if self.r.chance(35) {
+                        q.filter = self.sums_tree(s);
+                        q.percentiles.clear();
+                        q.sort = q.sort.filter(|x| !matches!(x.by, GroupSortBy::Percentile(_)));
+                        q.group_by = match self.r.below(4) {
+                            0 => GroupBy::All,
+                            1 => GroupBy::Field(StrField::Kind),
+                            2 => GroupBy::Field(StrField::Model),
+                            _ => GroupBy::Time { bucket_ms: *self.r.pick(&[3_600_000, 7_200_000, 86_400_000]) },
+                        };
+                    }
+                    Q::Agg(q)
                 }
             })
             .collect()

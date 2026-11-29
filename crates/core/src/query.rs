@@ -9,8 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector};
 use tantivy::columnar::{Column, NumericalValue, StrColumn, TermOrdHit};
 use tantivy::query::{
-    AllQuery, BitSetDocSet, BooleanQuery, ConstScorer, EnableScoring, Explanation, PhraseQuery, Query, RangeQuery, Scorer, TermQuery, TermSetQuery,
-    Weight,
+    AllQuery, BitSetDocSet, BooleanQuery, ConstScorer, EmptyQuery, EnableScoring, Explanation, FastFieldRangeQuery, Occur, PhraseQuery, Query, RangeQuery, Scorer,
+    TermQuery, TermSetQuery, Weight,
 };
 use tantivy::schema::{Field, IndexRecordOption, Value as _};
 use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term, TERMINATED};
@@ -70,6 +70,10 @@ impl Text {
 }
 
 /// Conditions on one span. All set conditions must hold. The default matches every span.
+///
+/// `and`, `or` and `not` hold filters of the same shape, so a filter is a tree. They are conditions like the
+/// others: `{"kind": "tool_call", "or": [{"name": "a"}, {"name": "b"}], "not": {"hasError": true}}` is a tool call
+/// named a or b that did not fail.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Filter {
@@ -97,6 +101,14 @@ pub struct Filter {
     /// The value must be a string, a number or a boolean. JSON: `[["user.plan", "pro"]]` or `{"user.plan": "pro"}`.
     #[serde(deserialize_with = "attributes")]
     pub attributes: Vec<(String, serde_json::Value)>,
+    /// Every one of these filters holds. For two conditions on one field: `{"and": [{"tag": "a"}, {"tag": "b"}]}`.
+    #[serde(deserialize_with = "crate::null_default")]
+    pub and: Vec<Filter>,
+    /// At least one of these filters holds. An empty list matches no span. None: not set.
+    pub or: Option<Vec<Filter>>,
+    /// This filter does not hold. A span with no value for a field does not have that value: `{"not": {"model":
+    /// "x"}}` matches the spans of other models and the spans with no model.
+    pub not: Option<Box<Filter>>,
 }
 
 /// JSON: `"newest"` or `"oldest"`.
@@ -151,7 +163,20 @@ pub struct SpanList {
     pub next_cursor: Option<String>,
 }
 
+/// A range of one total of a trace: `min <= value <= max`; each end may be left out. A trace with no value for the
+/// total (a duration, while no span has ended) is in no range, not even `{}`. `min` above `max` matches no trace.
+/// JSON: `{"min": 1000}`, `{"min": 1, "max": 5}`, `{}` (any value).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct NumRange {
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+}
+
 /// Conditions on a whole trace. All set conditions must hold. The default matches every trace.
+///
+/// `and`, `or` and `not` hold filters of the same shape (a tree), as in `Filter`:
+/// `{"or": [{"hasError": true}, {"costNanos": {"min": 1000000000}}]}` is the traces that failed or cost a dollar.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceFilter {
@@ -171,6 +196,33 @@ pub struct TraceFilter {
     pub tag: Option<String>,
     pub service: Option<String>,
     pub environment: Option<String>,
+    /// Ranges of the totals of the trace: the fields of `TraceRef` with these names.
+    pub span_count: Option<NumRange>,
+    /// Failed spans.
+    pub error_count: Option<NumRange>,
+    pub input_tokens: Option<NumRange>,
+    pub output_tokens: Option<NumRange>,
+    /// Input plus output tokens.
+    pub total_tokens: Option<NumRange>,
+    /// Cost in nano-dollars: one dollar is `{"min": 1000000000}`.
+    pub cost_nanos: Option<NumRange>,
+    /// End of the latest span minus start of the earliest (ms). A trace with no ended span has no duration.
+    pub duration_ms: Option<NumRange>,
+    /// The root span of the trace (`TraceRef::root_span_id`) meets these conditions.
+    pub root: Option<Filter>,
+    /// For each entry, a span of the trace meets it. Different entries may be met by different spans.
+    #[serde(deserialize_with = "crate::null_default")]
+    pub any_span: Vec<Filter>,
+    /// For each entry, a score of the trace meets it.
+    #[serde(deserialize_with = "crate::null_default")]
+    pub any_score: Vec<ScoreFilter>,
+    /// Every one of these filters holds.
+    #[serde(deserialize_with = "crate::null_default")]
+    pub and: Vec<TraceFilter>,
+    /// At least one of these filters holds. An empty list matches no trace. None: not set.
+    pub or: Option<Vec<TraceFilter>>,
+    /// This filter does not hold: `{"not": {"anySpan": [{"kind": "tool_call"}]}}` is the traces with no tool call.
+    pub not: Option<Box<TraceFilter>>,
 }
 
 /// A condition on the scores of a trace (on the trace itself or on one of its spans).
@@ -186,14 +238,21 @@ pub struct ScoreFilter {
     pub source: Option<String>,
 }
 
-/// Traces that match `filter` and that have, for each entry of `any_span`, at least one matching span, and for
-/// each entry of `any_score`, at least one matching score. Different entries may match different spans: that is
-/// the cross-span query (Q7).
+/// Traces that match `filter`, whose root span matches `root`, and that have, for each entry of `any_span`, at
+/// least one matching span, and for each entry of `any_score`, at least one matching score. Different entries may
+/// match different spans: that is the cross-span query (Q7).
+///
+/// `root`, `any_span` and `any_score` mean the same as the fields of `TraceFilter` with these names; here they are
+/// for the query with no `or` and no `not`. All of them must hold.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceQuery {
     #[serde(deserialize_with = "crate::null_default")]
     pub filter: TraceFilter,
+    /// The root span of the trace meets these conditions. The root is the span that the summary names
+    /// (`TraceRef::root_span_id`): the earliest span with no parent, or the earliest span when all have one. So
+    /// `root: {name}` is `filter.name`. (`root_only` in `any_span` is another question: some span with no parent.)
+    pub root: Option<Filter>,
     #[serde(deserialize_with = "crate::null_default")]
     pub any_span: Vec<Filter>,
     #[serde(deserialize_with = "crate::null_default")]
@@ -492,94 +551,35 @@ impl Store {
 
     /// Traces, with their summaries. Reads one summary document per trace.
     ///
-    /// A span condition that the summary can answer costs one term lookup: a condition on `kind`, `model`, `name`,
-    /// `tag`, `service` or `environment` alone, `has_error: Some(true)` alone, or `kind` with one of `model`,
-    /// `name`, `has_error: Some(true)`. Any other span condition (text, time, attributes, ...) and every score
-    /// condition is a join: the matching spans or scores are found first, then their traces. A span join reads the
-    /// trace number of each matching span from a column and keeps a bit per trace; no id string is read.
+    /// What each condition costs (the conditions of `and`, `or` and `not` cost the same wherever they are):
+    /// - One term lookup on the summaries: `trace_id`, `user_id`, `session_id`, `name`, `has_error`, `tag`,
+    ///   `service`, `environment`, a time range, `root` with only a `name`, and a span condition (`any_span`) that
+    ///   the summary can answer: `kind`, `model`, `name`, `tag`, `service` or `environment` alone, `has_error:
+    ///   Some(true)` alone, `kind` with one of `model`, `name`, `has_error: Some(true)`, or an `or` of those with
+    ///   nothing next to it.
+    /// - One pass over a summary column: each range of a total, and `not` (it reads the summaries that it leaves
+    ///   out). A segment whose values all lie outside the range is skipped.
+    /// - A join: any other span condition (text, time, attributes, `and`, `not`, ...), every score condition, and
+    ///   every other `root`. The matching spans or scores are found first, then their traces. A span join reads the
+    ///   trace number of each matching span from a column and keeps a bit per trace; no id string is read. A `root`
+    ///   join also reads the trace number of every span with no parent (`root_join`).
+    ///
+    /// The list reads the newest segments only (`top_by_time`) with every shape; the count of a query that is not
+    /// one term visits every match.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
-        let fs = &self.fields;
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         let none = || TraceList { count: 0, traces: vec![], next_cursor: None };
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s) = self.both();
-        let tf = &tq.filter;
-        let mut must: Vec<Box<dyn Query>> = Vec::new();
-        let fact_term = |v: String| term(fs.tr_facts, &v);
-        for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
-            if let Some(v) = v {
-                must.push(term(field, v));
-            }
-        }
-        must.extend(tf.tag.as_deref().map(|t| fact_term(fact::tag(t))));
-        must.extend(tf.service.as_deref().map(|t| fact_term(fact::service(t))));
-        must.extend(tf.environment.as_deref().map(|t| fact_term(fact::environment(t))));
-        let has_error = |e: bool| -> Box<dyn Query> {
-            Box::new(TermQuery::new(Term::from_field_bool(fs.tr_has_error, e), IndexRecordOption::Basic))
-        };
-        must.extend(tf.has_error.map(has_error));
-        must.extend(time_range(fs.tr_started_at, tf.from, tf.to));
-
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
-        let mut span_joins: Vec<Box<dyn Query>> = Vec::new();
-        for cond in &tq.any_span {
-            match summary_fact(cond) {
-                Planned::Always => {}
-                Planned::HasError => must.push(has_error(true)),
-                Planned::Fact(v) => must.push(fact_term(v)),
-                Planned::Join => span_joins.push(self.build(cond)?),
-            }
+        let mut all = Vec::new();
+        self.plan_filter(&tq.filter, &mut all)?;
+        if let Some(root) = &tq.root {
+            self.plan_root(root, &mut all)?;
         }
-        let mut score_joins: Vec<Box<dyn Query>> = Vec::new();
-        for sc in &tq.any_score {
-            let mut c = vec![term(fs.sc_name, &sc.name)];
-            c.extend(sc.label.as_deref().map(|v| term(fs.sc_label, v)));
-            c.extend(sc.source.as_deref().map(|v| term(fs.sc_source, v)));
-            if sc.min.is_some() || sc.max.is_some() {
-                // + 0.0 turns -0.0 into 0.0, as the writer does
-                let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
-                c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
-            }
-            score_joins.push(Box::new(BooleanQuery::intersection(c)));
-        }
-        // Span joins: the numbers of the traces that have a matching span. One bit set per condition, intersected.
-        let mut nums: Option<NumSet> = None;
-        for q in span_joins {
-            let set = self.run(&spans, &*q, &DistinctNum, true)?;
-            nums = Some(match nums {
-                None => set,
-                Some(prev) => prev.and(&set),
-            });
-            if nums.as_ref().is_some_and(|n| n.len == 0) {
-                return Ok(none());
-            }
-        }
-        if let Some(nums) = nums {
-            must.push(Box::new(InNumSet(Arc::new(nums))));
-        }
-        // Score joins: the ids of the traces that have a matching score (scores are few). Intersect, smallest first.
-        let mut ids: Option<HashSet<String>> = None;
-        for q in score_joins {
-            let set = self.run(&s, &*q, &DistinctStr(f::TRACE_ID), true)?;
-            ids = Some(match ids {
-                None => set,
-                Some(prev) => {
-                    let (small, big) = if prev.len() <= set.len() { (prev, set) } else { (set, prev) };
-                    small.into_iter().filter(|t| big.contains(t)).collect()
-                }
-            });
-            if ids.as_ref().is_some_and(HashSet::is_empty) {
-                return Ok(none());
-            }
-        }
-        if let Some(ids) = ids {
-            must.push(Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(fs.tr_id, &t)))));
-        }
-        let q: Box<dyn Query> = match must.len() {
-            0 => self.of_type(DOC_TRACE),
-            1 => must.pop().unwrap(),
-            _ => Box::new(BooleanQuery::intersection(must)),
-        };
+        self.plan_spans(&tq.any_span, &mut all)?;
+        self.plan_scores(&tq.any_score, &mut all);
+        let Some(q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
         let (count, top, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
         let mut traces = top
@@ -600,6 +600,224 @@ impl Store {
             }
         }
         Ok(TraceList { count, traces, next_cursor })
+    }
+
+    /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
+    /// runs none.
+    fn plan_filter(&self, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
+        let fs = &self.fields;
+        let fact_term = |v: String| Plan::Q(term(fs.tr_facts, &v));
+        for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
+            if let Some(v) = v {
+                out.push(Plan::Q(term(field, v)));
+            }
+        }
+        out.extend(tf.tag.as_deref().map(|t| fact_term(fact::tag(t))));
+        out.extend(tf.service.as_deref().map(|t| fact_term(fact::service(t))));
+        out.extend(tf.environment.as_deref().map(|t| fact_term(fact::environment(t))));
+        out.extend(tf.has_error.map(|e| Plan::Q(self.trace_has_error(e))));
+        out.extend(time_range(fs.tr_started_at, tf.from, tf.to).map(Plan::Q));
+        for (field, range) in [
+            (fs.tr_span_count, tf.span_count),
+            (fs.tr_error_count, tf.error_count),
+            (fs.tr_input_tokens, tf.input_tokens),
+            (fs.tr_output_tokens, tf.output_tokens),
+            (fs.tr_total_tokens, tf.total_tokens),
+            (fs.tr_cost_nanos, tf.cost_nanos),
+            (fs.tr_duration_ms, tf.duration_ms),
+        ] {
+            out.extend(range.map(|r| Plan::Q(total_range(field, r))));
+        }
+        if let Some(root) = &tf.root {
+            self.plan_root(root, out)?;
+        }
+        self.plan_spans(&tf.any_span, out)?;
+        self.plan_scores(&tf.any_score, out);
+        for c in &tf.and {
+            self.plan_filter(c, out)?;
+        }
+        let node = |c: &TraceFilter| -> Result<Plan> {
+            let mut all = Vec::new();
+            self.plan_filter(c, &mut all)?;
+            Ok(Plan::All(all))
+        };
+        if let Some(any) = &tf.or {
+            out.push(Plan::Any(any.iter().map(node).collect::<Result<_>>()?));
+        }
+        if let Some(not) = &tf.not {
+            out.push(Plan::Not(Box::new(node(not)?)));
+        }
+        Ok(())
+    }
+
+    fn trace_has_error(&self, e: bool) -> Box<dyn Query> {
+        Box::new(TermQuery::new(Term::from_field_bool(self.fields.tr_has_error, e), IndexRecordOption::Basic))
+    }
+
+    /// "The trace has a span that meets `cond`", for each condition: from the summary when it can say, else a join.
+    fn plan_spans(&self, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
+        for cond in conds {
+            match summary_fact(cond) {
+                Some(p) => out.extend(self.fact_query(p).map(Plan::Q)),
+                None => out.push(Plan::Spans(self.build(cond)?)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The summaries of the traces that have such a span. None: every trace has one.
+    fn fact_query(&self, p: Planned) -> Option<Box<dyn Query>> {
+        match p {
+            Planned::Always => None,
+            Planned::HasError => Some(self.trace_has_error(true)),
+            Planned::Fact(v) => Some(term(self.fields.tr_facts, &v)),
+            Planned::AnyOf(ps) => {
+                let mut qs = Vec::with_capacity(ps.len());
+                for p in ps {
+                    qs.push(self.fact_query(p)?); // a branch that every trace meets: so is the `or`
+                }
+                Some(any_of(qs))
+            }
+        }
+    }
+
+    /// "The root span of the trace meets `root`". The summary has the root's name; anything else is a join.
+    fn plan_root(&self, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
+        let rest = Filter { name: None, ..root.clone() };
+        if matches!(summary_fact(&rest), Some(Planned::Always)) {
+            out.extend(root.name.as_deref().map(|n| Plan::Q(term(self.fields.tr_name, n))));
+        } else {
+            out.push(Plan::Root(self.build(root)?));
+        }
+        Ok(())
+    }
+
+    /// "The trace has a score that meets `cond`", for each condition: always a join (scores are few).
+    fn plan_scores(&self, conds: &[ScoreFilter], out: &mut Vec<Plan>) {
+        let fs = &self.fields;
+        for sc in conds {
+            let mut c = vec![term(fs.sc_name, &sc.name)];
+            c.extend(sc.label.as_deref().map(|v| term(fs.sc_label, v)));
+            c.extend(sc.source.as_deref().map(|v| term(fs.sc_source, v)));
+            if sc.min.is_some() || sc.max.is_some() {
+                // + 0.0 turns -0.0 into 0.0, as the writer does
+                let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
+                c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
+            }
+            out.push(Plan::Scores(Box::new(BooleanQuery::intersection(c))));
+        }
+    }
+
+    /// Runs the joins of a plan and gives the query on the traces index; it matches summaries only. None: no trace
+    /// matches (so the joins that were not run yet are not needed).
+    fn resolve(&self, spans: &Searcher, s: &Searcher, plan: Plan) -> Result<Option<Box<dyn Query>>> {
+        Ok(match plan {
+            Plan::Q(q) => Some(q),
+            Plan::Spans(q) => {
+                let set = self.run(spans, &*q, &DistinctNum, true)?;
+                (set.len > 0).then(|| Box::new(InNumSet(Arc::new(set))) as Box<dyn Query>)
+            }
+            Plan::Root(q) => self.root_join(spans, &*q)?,
+            Plan::Scores(q) => {
+                let ids = self.run(s, &*q, &DistinctStr(f::TRACE_ID), true)?;
+                (!ids.is_empty()).then(|| self.in_ids(ids))
+            }
+            Plan::Any(parts) => {
+                let mut qs = Vec::with_capacity(parts.len());
+                for p in parts {
+                    qs.extend(self.resolve(spans, s, p)?);
+                }
+                (!qs.is_empty()).then(|| any_of(qs))
+            }
+            Plan::Not(_) => self.resolve(spans, s, Plan::All(vec![plan]))?,
+            Plan::All(parts) => {
+                let (mut must, mut not, mut score_joins, mut rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                // Span joins: the numbers of the traces that have a matching span. One bit set per condition, intersected.
+                let mut nums: Option<NumSet> = None;
+                for p in parts {
+                    match p {
+                        Plan::Q(q) => must.push(q),
+                        Plan::Spans(q) => {
+                            let set = self.run(spans, &*q, &DistinctNum, true)?;
+                            let set = match nums {
+                                None => set,
+                                Some(prev) => prev.and(&set),
+                            };
+                            if set.len == 0 {
+                                return Ok(None);
+                            }
+                            nums = Some(set);
+                        }
+                        Plan::Scores(q) => score_joins.push(q),
+                        other => rest.push(other),
+                    }
+                }
+                if let Some(nums) = nums {
+                    must.push(Box::new(InNumSet(Arc::new(nums))));
+                }
+                // Score joins: the ids of the traces that have a matching score (scores are few). Intersect, smallest first.
+                let mut ids: Option<HashSet<String>> = None;
+                for q in score_joins {
+                    let set = self.run(s, &*q, &DistinctStr(f::TRACE_ID), true)?;
+                    let set: HashSet<String> = match ids {
+                        None => set,
+                        Some(prev) => {
+                            let (small, big) = if prev.len() <= set.len() { (prev, set) } else { (set, prev) };
+                            small.into_iter().filter(|t| big.contains(t)).collect()
+                        }
+                    };
+                    if set.is_empty() {
+                        return Ok(None);
+                    }
+                    ids = Some(set);
+                }
+                must.extend(ids.map(|ids| self.in_ids(ids)));
+                for p in rest {
+                    match p {
+                        // "not (no trace)" leaves every trace
+                        Plan::Not(p) => not.extend(self.resolve(spans, s, *p)?),
+                        p => match self.resolve(spans, s, p)? {
+                            Some(q) => must.push(q),
+                            None => return Ok(None),
+                        },
+                    }
+                }
+                // The traces index has other documents too: "not" takes from the summaries.
+                Some(all_of(must, not, self.of_type(DOC_TRACE)))
+            }
+        })
+    }
+
+    /// The summaries of these traces.
+    fn in_ids(&self, ids: HashSet<String>) -> Box<dyn Query> {
+        Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(self.fields.tr_id, &t))))
+    }
+
+    /// The summaries of the traces whose root span matches `q` (a query on the span index). None: no trace.
+    ///
+    /// The root is the one of the summary (trace.rs `summarize`): the earliest span with no parent; in a trace where
+    /// every span has a parent, the earliest span; ties: the smaller span id.
+    /// - A matching span with no parent, in a trace that has no other span with no parent, is the root. Nearly
+    ///   every trace is like that; it costs a bit per trace and no id string.
+    /// - For the other traces (several spans with no parent, or none) the matching spans with the earliest start
+    ///   are kept by span id, and the summary's root span id says whether one of them is the root: one id string per
+    ///   such trace and segment, on both sides.
+    ///
+    /// Two passes over span columns: the trace number of every span with no parent (about one per trace), then the
+    /// trace number and the no-parent flag of every matching span.
+    // ponytail: the first pass does not depend on the query: keep its two bit sets per commit if `root` queries show
+    // up in profiles. A "the root is the only span with no parent" fact on the summary would end it (writer change).
+    fn root_join(&self, spans: &Searcher, q: &dyn Query) -> Result<Option<Box<dyn Query>>> {
+        let no_parent = TermQuery::new(Term::from_field_bool(self.fields.is_root, true), IndexRecordOption::Basic);
+        let counts = self.run(spans, &no_parent, &RootCounts, true)?;
+        let (sure, by_id) = self.run(spans, q, &RootCands(Arc::new(counts)), true)?;
+        Ok(if !by_id.is_empty() {
+            Some(Box::new(RootIn(Arc::new((sure, by_id)))))
+        } else if sure.len > 0 {
+            Some(Box::new(InNumSet(Arc::new(sure))))
+        } else {
+            None
+        })
     }
 
     /// The previews of traces: trace id -> the first `n` characters of its (input, output). One rule for trace lists
@@ -735,7 +953,8 @@ impl Store {
     ///
     /// Without percentiles, a filter on `kind`, `model` and time only, grouped by nothing, kind, model or whole
     /// hours, reads the saved sums (rollup.rs): one row per hour, kind and model, and the spans only for the parts
-    /// of the time range that are not whole hours. Anything else visits every matching span.
+    /// of the time range that are not whole hours. The filter may be a tree (`and`, `or`, `not`) when the filters
+    /// in it have `kind` and `model` only. Anything else visits every matching span.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
         let (filter, group_by, metrics) = (&q.filter, q.group_by, &q.metrics);
         if let GroupBy::Time { bucket_ms } = group_by {
@@ -764,7 +983,7 @@ impl Store {
             None => self.run(&s, &*self.build(filter)?, &sum, true)?,
             Some(plan) => {
                 let rows = RollupSum { group_by, metrics: metrics.to_vec() };
-                let mut g = self.run(&ts, &*self.rollup_query(filter, plan.hours), &rows, true)?;
+                let mut g = self.run(&ts, &*self.rollup_query(filter, plan.hours)?, &rows, true)?;
                 for (from, to) in plan.edges {
                     let edge = Filter { from: Some(from), to: Some(to), ..filter.clone() };
                     merge_groups(&mut g, self.run(&s, &*self.build(&edge)?, &sum, true)?);
@@ -882,25 +1101,33 @@ impl Store {
             must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.is_root, true), IndexRecordOption::Basic)));
         }
         must.extend(time_range(fs.started_at, fl.from, fl.to));
-        // The span index holds spans only.
-        Ok(match must.len() {
-            0 => Box::new(AllQuery),
-            1 => must.pop().unwrap(),
-            _ => Box::new(BooleanQuery::intersection(must)),
-        })
+        for c in &fl.and {
+            must.push(self.build(c)?);
+        }
+        if let Some(any) = &fl.or {
+            must.push(any_of(any.iter().map(|c| self.build(c)).collect::<Result<_>>()?));
+        }
+        let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
+        // The span index holds spans only: "not" takes from all of its documents.
+        Ok(all_of(must, not.into_iter().collect(), Box::new(AllQuery)))
     }
 
-    /// The saved-sum rows of whole hours `[lo, hi)` that match the kind and model of `fl`.
-    fn rollup_query(&self, fl: &Filter, (lo, hi): (i64, i64)) -> Box<dyn Query> {
+    /// The saved-sum rows of whole hours `[lo, hi)` that match the kind and model conditions of `fl`
+    /// (`sums_answer`). A row has the `kind` and `model` fields of its spans, and every span of a row has that kind
+    /// and that model: the filter's own query (without its time range) picks the rows whose spans it matches.
+    fn rollup_query(&self, fl: &Filter, (lo, hi): (i64, i64)) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let mut must: Vec<Box<dyn Query>> = vec![self.of_type(DOC_ROLLUP)];
         must.extend(fl.kind.as_deref().map(|k| term(fs.kind, k)));
         must.extend(fl.model.as_deref().map(|m| term(fs.model, m)));
+        if !fl.and.is_empty() || fl.or.is_some() || fl.not.is_some() {
+            must.push(self.build(&Filter { and: fl.and.clone(), or: fl.or.clone(), not: fl.not.clone(), ..Default::default() })?);
+        }
         must.push(Box::new(RangeQuery::new(
             Bound::Included(Term::from_field_i64(fs.ru_hour, lo)),
             Bound::Excluded(Term::from_field_i64(fs.ru_hour, hi)),
         )));
-        Box::new(BooleanQuery::intersection(must))
+        Ok(Box::new(BooleanQuery::intersection(must)))
     }
 
     pub(crate) fn of_type(&self, doc_type: u64) -> Box<dyn Query> {
@@ -936,6 +1163,37 @@ pub(crate) fn time_range(field: Field, from: Option<i64>, to: Option<i64>) -> Op
     Some(Box::new(RangeQuery::new(b(from, true), b(to, false))))
 }
 
+/// The summaries whose total `field` is in the range. The field is a column with no terms: a pass over the column of
+/// each segment (Tantivy skips a segment whose smallest and largest value are both outside the range). A summary
+/// with no value is never matched: the lower end is always given, because Tantivy takes a range with no end at all
+/// as "every document".
+fn total_range(field: Field, r: NumRange) -> Box<dyn Query> {
+    let hi = r.max.map_or(Bound::Unbounded, |m| Bound::Included(Term::from_field_u64(field, m)));
+    Box::new(FastFieldRangeQuery::new(Bound::Included(Term::from_field_u64(field, r.min.unwrap_or(0))), hi))
+}
+
+/// The documents that match at least one of the queries. No query: no document.
+fn any_of(mut qs: Vec<Box<dyn Query>>) -> Box<dyn Query> {
+    match qs.len() {
+        0 => Box::new(EmptyQuery),
+        1 => qs.pop().unwrap(),
+        _ => Box::new(BooleanQuery::union(qs)),
+    }
+}
+
+/// The documents that match every query of `must` and no query of `not`. `all`: every document that may match; it
+/// stands in for an empty `must` (Tantivy gives nothing for a query of only "not").
+fn all_of(mut must: Vec<Box<dyn Query>>, not: Vec<Box<dyn Query>>, all: Box<dyn Query>) -> Box<dyn Query> {
+    if must.is_empty() {
+        must.push(all);
+    }
+    if must.len() == 1 && not.is_empty() {
+        return must.pop().unwrap();
+    }
+    let must = must.into_iter().map(|q| (Occur::Must, q));
+    Box::new(BooleanQuery::new(must.chain(not.into_iter().map(|q| (Occur::MustNot, q))).collect()))
+}
+
 /// An aggregate that saved sums can answer: whole hours `[lo, hi)` (hour numbers) from the rows, and the rest of
 /// the time range (ms, at most two pieces shorter than an hour) from the spans.
 struct RollupPlan {
@@ -943,7 +1201,9 @@ struct RollupPlan {
     edges: Vec<(i64, i64)>,
 }
 
-fn rollup_plan(fl: &Filter, g: GroupBy) -> Option<RollupPlan> {
+/// The saved sums can answer the filter: it has conditions on `kind` and `model` only, also in its `and`, `or` and
+/// `not`, and a time range at most at the top (the whole hours of that one range are read from the rows).
+fn sums_answer(fl: &Filter, top: bool) -> bool {
     let other = fl.text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()
@@ -954,7 +1214,13 @@ fn rollup_plan(fl: &Filter, g: GroupBy) -> Option<RollupPlan> {
         || fl.tag.is_some()
         || fl.has_error.is_some()
         || fl.root_only
-        || !fl.attributes.is_empty();
+        || !fl.attributes.is_empty()
+        || !top && (fl.from.is_some() || fl.to.is_some());
+    !other && fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()).all(|c| sums_answer(c, false))
+}
+
+fn rollup_plan(fl: &Filter, g: GroupBy) -> Option<RollupPlan> {
+    let other = !sums_answer(fl, true);
     let grouping = match g {
         GroupBy::All | GroupBy::Field(StrField::Kind) | GroupBy::Field(StrField::Model) => true,
         GroupBy::Time { bucket_ms } => bucket_ms > 0 && bucket_ms % HOUR_MS == 0, // every hour inside one bucket
@@ -984,7 +1250,22 @@ fn rollup_plan(fl: &Filter, g: GroupBy) -> Option<RollupPlan> {
     Some(RollupPlan { hours: (lo as i64, hi as i64), edges })
 }
 
-/// How a span condition of a trace query is answered.
+/// One node of a trace query: what must hold, before the joins are run.
+enum Plan {
+    /// A query on the summaries. No join.
+    Q(Box<dyn Query>),
+    /// The traces with a span that matches this query on the span index.
+    Spans(Box<dyn Query>),
+    /// The traces whose root span matches this query on the span index.
+    Root(Box<dyn Query>),
+    /// The traces with a score that matches this query on the traces index.
+    Scores(Box<dyn Query>),
+    All(Vec<Plan>),
+    Any(Vec<Plan>),
+    Not(Box<Plan>),
+}
+
+/// How the summary answers "the trace has a span that meets this condition".
 enum Planned {
     /// Every trace has such a span.
     Always,
@@ -992,14 +1273,17 @@ enum Planned {
     HasError,
     /// One fact term on the trace summary.
     Fact(String),
-    /// Find the spans, then their traces.
-    Join,
+    /// One of these holds.
+    AnyOf(Vec<Planned>),
 }
 
 /// A summary holds one fact per span and per supported combination of fields (trace.rs). A condition is answered
 /// from the summary only when it is exactly one of those combinations: a fact per field would be wrong, because
-/// `kind = tool AND model = x` must hold on ONE span.
-fn summary_fact(fl: &Filter) -> Planned {
+/// `kind = tool AND model = x` must hold on ONE span. None: find the spans, then their traces (a join).
+///
+/// `or` alone is one answer per branch: "a span meets a or b" is "a span meets a, or a span meets b". That is not
+/// so for `and` (both on one span) and for `not` ("a span that is not a tool call" is not "no tool call").
+fn summary_fact(fl: &Filter) -> Option<Planned> {
     let on_span_only = fl.text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()
@@ -1007,14 +1291,23 @@ fn summary_fact(fl: &Filter) -> Planned {
         || fl.from.is_some()
         || fl.to.is_some()
         || fl.root_only
-        || !fl.attributes.is_empty();
+        || !fl.attributes.is_empty()
+        || !fl.and.is_empty()
+        || fl.not.is_some();
     if on_span_only {
-        return Planned::Join;
+        return None;
     }
     fn s(v: &Option<String>) -> Option<&str> {
         v.as_deref()
     }
-    match (s(&fl.kind), s(&fl.model), s(&fl.name), fl.has_error, s(&fl.tag), s(&fl.service), s(&fl.environment)) {
+    let fields = (s(&fl.kind), s(&fl.model), s(&fl.name), fl.has_error, s(&fl.tag), s(&fl.service), s(&fl.environment));
+    if let Some(any) = &fl.or {
+        if fields != (None, None, None, None, None, None, None) {
+            return None; // the other condition and a branch must hold on one span
+        }
+        return any.iter().map(summary_fact).collect::<Option<Vec<_>>>().map(Planned::AnyOf);
+    }
+    Some(match fields {
         (None, None, None, None, None, None, None) => Planned::Always,
         (Some(k), None, None, None, None, None, None) => Planned::Fact(fact::kind(k)),
         (None, Some(m), None, None, None, None, None) => Planned::Fact(fact::model(m)),
@@ -1026,8 +1319,8 @@ fn summary_fact(fl: &Filter) -> Planned {
         (Some(k), Some(m), None, None, None, None, None) => Planned::Fact(fact::kind_model(k, m)),
         (Some(k), None, Some(n), None, None, None, None) => Planned::Fact(fact::kind_name(k, n)),
         (Some(k), None, None, Some(true), None, None, None) => Planned::Fact(fact::error_kind(k)),
-        _ => Planned::Join,
-    }
+        _ => return None,
+    })
 }
 
 /// The summary columns of one segment.
@@ -1524,7 +1817,7 @@ fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
 
 /// A set of trace numbers: one bit per number. Numbers are dense: the writer counts up from 1.
 // ponytail: one bit per number ever given, so 125 MB at a billion traces. A sparse set if stores get that big.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct NumSet {
     words: Vec<u64>,
     len: u64,
@@ -1533,6 +1826,29 @@ struct NumSet {
 impl NumSet {
     fn contains(&self, n: u64) -> bool {
         self.words.get((n >> 6) as usize).is_some_and(|w| w >> (n & 63) & 1 == 1)
+    }
+
+    /// Adds `n`. False: it was in the set.
+    fn insert(&mut self, n: u64) -> bool {
+        let (w, bit) = ((n >> 6) as usize, 1u64 << (n & 63));
+        if w >= self.words.len() {
+            self.words.resize(w + 1, 0);
+        }
+        let new = self.words[w] & bit == 0;
+        self.words[w] |= bit;
+        self.len += u64::from(new);
+        new
+    }
+
+    fn or(mut self, other: &NumSet) -> NumSet {
+        if self.words.len() < other.words.len() {
+            self.words.resize(other.words.len(), 0);
+        }
+        for (a, b) in self.words.iter_mut().zip(&other.words) {
+            *a |= b;
+        }
+        self.len = self.words.iter().map(|w| w.count_ones() as u64).sum();
+        self
     }
 
     fn and(mut self, other: &NumSet) -> NumSet {
@@ -1611,6 +1927,183 @@ impl Weight for InNumSet {
         let col = seg.fast_fields().u64(f::TRACE_NUM)?;
         match col.first(doc).is_some_and(|n| self.0.contains(n)) {
             true => Ok(Explanation::new("trace number in set", 1.0)),
+            false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+        }
+    }
+}
+
+/// Over the spans with no parent: the numbers of the traces that have such a span, and of those that have two or
+/// more (copies of one span count: `write` twice).
+struct RootCounts;
+struct RootCountsSeg(Column<u64>, NumSet, NumSet);
+
+impl Collector for RootCounts {
+    type Fruit = (NumSet, NumSet);
+    type Child = RootCountsSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<RootCountsSeg> {
+        Ok(RootCountsSeg(seg.fast_fields().u64(f::TRACE_NUM)?, NumSet::default(), NumSet::default()))
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<(NumSet, NumSet)>) -> tantivy::Result<(NumSet, NumSet)> {
+        let (mut one, mut two) = (NumSet::default(), NumSet::default());
+        for (a, b) in fruits {
+            two = two.or(&b).or(&a.clone().and(&one)); // one such span in this segment and one in another
+            one = one.or(&a);
+        }
+        Ok((one, two))
+    }
+}
+
+impl SegmentCollector for RootCountsSeg {
+    type Fruit = (NumSet, NumSet);
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        if let Some(n) = self.0.first(doc) {
+            if !self.1.insert(n) {
+                self.2.insert(n);
+            }
+        }
+    }
+    fn harvest(self) -> (NumSet, NumSet) {
+        (self.1, self.2)
+    }
+}
+
+/// Of the matching spans, those that can be the root of their trace (`Store::root_join`), given `RootCounts`:
+/// - `sure`, a set of trace numbers: the span has no parent and its trace has no other such span. It is the root.
+/// - by id, trace number -> span ids: the trace has several spans with no parent (the earliest is the root), or
+///   none (its earliest span is the root). Of the matching spans of such a trace that can be the root, those with
+///   the earliest start; the summary's root span id says whether one of them is the root.
+struct RootCands(Arc<(NumSet, NumSet)>);
+
+struct RootCandsSeg {
+    counts: Arc<(NumSet, NumSet)>,
+    num: Column<u64>,
+    no_parent: Column<bool>,
+    start: Column<i64>,
+    ids: StrColumn,
+    sure: Vec<u64>,
+    /// trace number -> (the earliest start, the span id ordinals of the spans with that start)
+    first: HashMap<u64, (i64, Vec<u64>)>,
+}
+
+impl Collector for RootCands {
+    type Fruit = (NumSet, HashMap<u64, Vec<String>>);
+    type Child = RootCandsSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<RootCandsSeg> {
+        let ff = seg.fast_fields();
+        Ok(RootCandsSeg {
+            counts: self.0.clone(),
+            num: ff.u64(f::TRACE_NUM)?,
+            no_parent: ff.bool(f::IS_ROOT)?,
+            start: ff.i64(f::STARTED_AT)?,
+            ids: ff.str(f::SPAN_ID)?.expect("span_id column"),
+            sure: Vec::new(),
+            first: HashMap::new(),
+        })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<(Vec<u64>, Vec<(u64, i64, Vec<String>)>)>) -> tantivy::Result<Self::Fruit> {
+        let mut sure = NumSet::default();
+        let mut first: HashMap<u64, (i64, Vec<String>)> = HashMap::new();
+        for (nums, cands) in fruits {
+            for n in nums {
+                sure.insert(n);
+            }
+            // The earliest over all segments.
+            for (n, t, ids) in cands {
+                match first.entry(n) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert((t, ids));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut e) => {
+                        let cur = e.get_mut();
+                        match t.cmp(&cur.0) {
+                            std::cmp::Ordering::Less => *cur = (t, ids),
+                            std::cmp::Ordering::Equal => cur.1.extend(ids),
+                            std::cmp::Ordering::Greater => {}
+                        }
+                    }
+                }
+            }
+        }
+        Ok((sure, first.into_iter().map(|(n, (_, ids))| (n, ids)).collect()))
+    }
+}
+
+impl SegmentCollector for RootCandsSeg {
+    type Fruit = (Vec<u64>, Vec<(u64, i64, Vec<String>)>);
+    fn collect(&mut self, doc: DocId, _: Relevance) {
+        let Some(n) = self.num.first(doc) else { return };
+        let no_parent = self.no_parent.first(doc).unwrap_or(false);
+        let (one, two) = &*self.counts;
+        if no_parent && !two.contains(n) {
+            if self.sure.last() != Some(&n) {
+                self.sure.push(n);
+            }
+        } else if no_parent || !one.contains(n) {
+            // One of several spans with no parent, or a span of a trace where every span has a parent.
+            let (Some(t), Some(ord)) = (self.start.first(doc), self.ids.term_ords(doc).next()) else { return };
+            let e = self.first.entry(n).or_insert((t, vec![]));
+            match t.cmp(&e.0) {
+                std::cmp::Ordering::Less => *e = (t, vec![ord]),
+                std::cmp::Ordering::Equal => e.1.push(ord),
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+    }
+    fn harvest(self) -> Self::Fruit {
+        // Ordinals are per segment: turn them into strings here, in one pass over the dictionary.
+        let mut ords: Vec<u64> = self.first.values().flat_map(|(_, o)| o.iter().copied()).collect();
+        ords.sort_unstable();
+        ords.dedup();
+        let names = ords_to_strings(&self.ids, &ords);
+        let name = |o: &u64| names[ords.binary_search(o).expect("collected above")].clone();
+        (self.sure, self.first.into_iter().map(|(n, (t, os))| (n, t, os.iter().map(name).collect())).collect())
+    }
+}
+
+/// Summaries whose root span was found by `RootCands`: the trace number is in the set, or the root span id is one of
+/// the ids kept for the trace number.
+#[derive(Clone, Debug)]
+struct RootIn(Arc<(NumSet, HashMap<u64, Vec<String>>)>);
+
+impl Query for RootIn {
+    fn weight(&self, _: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl Weight for RootIn {
+    fn scorer(&self, seg: &SegmentReader, boost: Relevance) -> tantivy::Result<Box<dyn Scorer>> {
+        let ff = seg.fast_fields();
+        let (nums, roots) = (ff.u64(f::TRACE_NUM)?, ff.str(f::TR_ROOT_SPAN_ID)?);
+        let (sure, by_id) = &*self.0;
+        let mut docs = BitSet::with_max_value(seg.max_doc());
+        let mut id = String::new();
+        for doc in 0..seg.max_doc() {
+            let Some(n) = nums.first(doc) else { continue };
+            let mut is_root = sure.contains(n);
+            if let (false, Some(ids), Some(roots)) = (is_root, by_id.get(&n), &roots) {
+                if let Some(ord) = roots.term_ords(doc).next() {
+                    id.clear();
+                    roots.ord_to_str(ord, &mut id)?;
+                    is_root = ids.contains(&id);
+                }
+            }
+            if is_root {
+                docs.insert(doc);
+            }
+        }
+        Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        match self.scorer(seg, 1.0)?.seek(doc) == doc {
+            true => Ok(Explanation::new("root span found", 1.0)),
             false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
         }
     }

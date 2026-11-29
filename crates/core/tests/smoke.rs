@@ -821,3 +821,129 @@ fn session_rows() -> Result<()> {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+/// Filter trees (`and`, `or`, `not`), `root`, and ranges of trace totals, written as JSON. Answers worked out by hand.
+///
+/// Traces: a = a root "chat", a gpt call, a failed tool call named "late"; b = a root "chat" and a claude call, no
+/// span ended; c = two spans with no parent (the tool call "early" is the root, the agent run "late" is not);
+/// d = no span without a parent (the gpt call is the root); e = one span that took 0 ms.
+#[test]
+fn filter_trees_root_and_total_ranges() -> Result<()> {
+    use serde_json::json;
+    let dir = dir("trees");
+    let st = Store::open(&dir, Options::default())?;
+    let mk = |t: &str, s: &str, parent: Option<&str>, kind: &str, name: &str, at: i64, end: Option<i64>| {
+        let mut x = span(t, s, parent, kind, at, "");
+        (x.name, x.ended_at) = (name.into(), end);
+        x
+    };
+    let mut ma = mk("a", "ma", Some("ra"), "model_generation", "", 110, Some(200));
+    (ma.model, ma.input_tokens, ma.output_tokens, ma.cost) = (Some("gpt".into()), 100, 50, Some(0.002));
+    let mut ta = mk("a", "ta", Some("ra"), "tool_call", "late", 120, Some(130));
+    ta.error = Some("boom".into());
+    let mut mb = mk("b", "mb", Some("rb"), "model_generation", "", 210, None);
+    (mb.model, mb.input_tokens, mb.output_tokens) = (Some("claude".into()), 10, 5);
+    let mut d1 = mk("d", "d1", Some("gone"), "model_generation", "orphan", 400, Some(450));
+    (d1.model, d1.input_tokens) = (Some("gpt".into()), 7);
+    st.write(vec![
+        mk("a", "ra", None, "agent_run", "chat", 100, Some(500)),
+        ma,
+        ta,
+        mk("b", "rb", None, "agent_run", "chat", 200, None),
+        mb,
+        mk("c", "c2", None, "agent_run", "late", 320, Some(330)),
+        mk("c", "c1", None, "tool_call", "early", 310, Some(315)),
+        d1,
+        mk("d", "d2", Some("gone"), "tool_call", "", 405, Some(410)),
+        mk("e", "re", None, "agent_run", "solo", 500, Some(500)),
+    ])?;
+    st.write_scores(vec![Score::new("a", "quality", 0.9, 1)])?;
+    st.commit()?;
+
+    let spans = |f: serde_json::Value| -> Result<u64> { st.count(&serde_json::from_value(f).expect("a filter")) };
+    // not: a span with no model does not have the model gpt
+    assert_eq!(spans(json!({"not": {"model": "gpt"}}))?, 8);
+    assert_eq!(spans(json!({"or": [{"kind": "tool_call"}, {"model": "claude"}]}))?, 4);
+    assert_eq!(spans(json!({"or": []}))?, 0);
+    assert_eq!(spans(json!({"and": [], "or": null, "not": null}))?, 10);
+    assert_eq!(spans(json!({"and": [{"or": [{"kind": "agent_run"}, {"kind": "tool_call"}]}, {"not": {"name": "chat"}}]}))?, 5);
+    assert_eq!(spans(json!({"kind": "model_generation", "not": {"or": [{"model": "gpt"}, {"hasError": true}]}}))?, 1);
+    assert_eq!(spans(json!({"not": {"not": {"kind": "tool_call"}}}))?, 3);
+    // a filter that cannot run is an error wherever it is in the tree
+    assert!(matches!(st.count(&serde_json::from_value(json!({"or": [{"kind": "x"}, {"not": {"text": {"words": "!!"}}}]})).unwrap()), Err(Error::InvalidQuery(_))));
+
+    let traces = |q: serde_json::Value| -> Result<Vec<String>> {
+        let l = st.find_traces(&TraceQuery { sort: Sort::Oldest, ..serde_json::from_value(q).expect("a trace query") })?;
+        assert_eq!(l.count, l.traces.len() as u64);
+        Ok(l.traces.into_iter().map(|t| t.trace_id).collect())
+    };
+    // or in a span condition: the summary answers each branch
+    assert_eq!(traces(json!({"anySpan": [{"or": [{"kind": "tool_call"}, {"model": "claude"}]}]}))?, ["a", "b", "c", "d"]);
+    // or next to another field: both on ONE span (a has an agent run, and another span named late)
+    assert_eq!(traces(json!({"anySpan": [{"kind": "agent_run", "or": [{"name": "late"}, {"name": "solo"}]}]}))?, ["c", "e"]);
+    // not in a span condition: "a tool call that is not named late", not "no span named late"
+    assert_eq!(traces(json!({"anySpan": [{"kind": "tool_call", "not": {"name": "late"}}]}))?, ["c", "d"]);
+    assert_eq!(traces(json!({"anySpan": [{"and": [{"kind": "tool_call"}, {"hasError": true}]}]}))?, ["a"]);
+    assert_eq!(traces(json!({"anySpan": [{"or": []}]}))?, [""; 0]);
+    // not on a trace: no span is a tool call
+    assert_eq!(traces(json!({"filter": {"not": {"anySpan": [{"kind": "tool_call"}]}}}))?, ["b", "e"]);
+    assert_eq!(traces(json!({"filter": {"not": {"anyScore": [{"name": "quality"}]}}}))?, ["b", "c", "d", "e"]);
+    assert_eq!(traces(json!({"filter": {"or": [{"hasError": true}, {"totalTokens": {"min": 15, "max": 15}}]}}))?, ["a", "b"]);
+    assert_eq!(traces(json!({"filter": {"or": []}}))?, [""; 0]);
+    assert_eq!(traces(json!({"filter": {"not": {"or": []}}}))?, ["a", "b", "c", "d", "e"]);
+    assert_eq!(
+        traces(json!({"filter": {"and": [{"or": [{"name": "chat"}, {"name": "solo"}]}, {"not": {"or": [{"hasError": true}, {"not": {"durationMs": {}}}]}}]}}))?,
+        ["e"]
+    );
+    // totals. b has no ended span: it has no duration, so it is in no duration range
+    assert_eq!(traces(json!({"filter": {"durationMs": {}}}))?, ["a", "c", "d", "e"]);
+    assert_eq!(traces(json!({"filter": {"not": {"durationMs": {}}}}))?, ["b"]);
+    assert_eq!(traces(json!({"filter": {"durationMs": {"max": 20}}}))?, ["c", "e"]);
+    assert_eq!(traces(json!({"filter": {"durationMs": {"min": 50}}}))?, ["a", "d"]);
+    assert_eq!(traces(json!({"filter": {"spanCount": {"min": 3}}}))?, ["a"]);
+    assert_eq!(traces(json!({"filter": {"spanCount": {"max": 1, "min": null}}}))?, ["e"]);
+    assert_eq!(traces(json!({"filter": {"errorCount": {"min": 1}}}))?, ["a"]);
+    assert_eq!(traces(json!({"filter": {"inputTokens": {"min": 8, "max": 100}}}))?, ["a", "b"]);
+    assert_eq!(traces(json!({"filter": {"outputTokens": {"min": 1, "max": 5}}}))?, ["b"]);
+    assert_eq!(traces(json!({"filter": {"costNanos": {"min": 2_000_000}}}))?, ["a"]);
+    assert_eq!(traces(json!({"filter": {"costNanos": {"max": 0}}}))?, ["b", "c", "d", "e"]);
+    assert_eq!(traces(json!({"filter": {"totalTokens": {"min": 5, "max": 1}}}))?, [""; 0]);
+    // root: the span that the summary names. c: the earlier of its two spans with no parent. d: its earliest span.
+    assert_eq!(traces(json!({"root": {"name": "chat"}}))?, ["a", "b"]);
+    assert_eq!(traces(json!({"root": {"name": "early"}}))?, ["c"]);
+    assert_eq!(traces(json!({"root": {"name": "late"}}))?, [""; 0]);
+    assert_eq!(traces(json!({"root": {"kind": "agent_run"}}))?, ["a", "b", "e"]);
+    assert_eq!(traces(json!({"root": {"kind": "tool_call"}}))?, ["c"]);
+    assert_eq!(traces(json!({"root": {"model": "gpt"}}))?, ["d"]);
+    assert_eq!(traces(json!({"root": {"name": "chat", "not": {"hasError": true}}, "filter": {"durationMs": {"min": 1}}}))?, ["a"]);
+    assert_eq!(traces(json!({"filter": {"or": [{"root": {"model": "gpt"}}, {"spanCount": {"max": 1}}]}}))?, ["d", "e"]);
+    assert_eq!(traces(json!({"filter": {"not": {"root": {"kind": "agent_run"}}}}))?, ["c", "d"]);
+    // rootOnly in a span condition is another question: some span with no parent
+    assert_eq!(traces(json!({"anySpan": [{"rootOnly": true, "kind": "agent_run"}]}))?, ["a", "b", "c", "e"]);
+
+    // sums with a tree on kind and model (from the saved rows): 3 tool calls and 2 gpt calls
+    let sums = |f: serde_json::Value, g: GroupBy| st.aggregate(&serde_json::from_value(f).expect("a filter"), g, &[Metric::InputTokens]);
+    let all = sums(json!({"or": [{"kind": "tool_call"}, {"model": "gpt"}]}), GroupBy::All)?;
+    assert_eq!((all[0].count, all[0].sums[0]), (5, 107));
+    let by_kind = sums(json!({"not": {"model": "gpt"}}), GroupBy::Field(StrField::Kind))?;
+    assert_eq!(by_kind.iter().map(|r| (r.count, r.sums[0])).collect::<Vec<_>>(), [(4, 0), (1, 10), (3, 0)]);
+    // a time range below the top of the tree: the rows have no time, so this one reads the spans (2 tool calls from 300, 2 gpt calls)
+    let late = sums(json!({"or": [{"kind": "tool_call", "from": 300}, {"model": "gpt"}]}), GroupBy::All)?;
+    assert_eq!((late[0].count, late[0].sums[0]), (4, 107));
+
+    // shapes that are refused
+    let bad = |q: serde_json::Value, want: &str| {
+        let e = serde_json::from_value::<TraceQuery>(q).expect_err("must be refused").to_string();
+        assert!(e.contains(want), "{e}");
+    };
+    bad(json!({"filter": {"or": [{"hasError": true}, {"bogus": 1}]}}), "unknown field `bogus`");
+    bad(json!({"filter": {"not": "hasError"}}), "invalid type: string \"hasError\", expected struct TraceFilter");
+    bad(json!({"filter": {"or": {"hasError": true}}}), "invalid type: map, expected a sequence");
+    bad(json!({"filter": {"costNanos": {"min": -1}}}), "invalid value: integer `-1`");
+    bad(json!({"filter": {"costNanos": 5}}), "invalid type: integer `5`");
+    bad(json!({"filter": {"durationMs": {"minimum": 1}}}), "unknown field `minimum`");
+    bad(json!({"root": {"spanCount": {"min": 1}}}), "unknown field `spanCount`");
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
