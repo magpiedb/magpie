@@ -127,7 +127,7 @@ fn chat(trace: u8, id: u8, prompt: &str) -> Span {
         kind: 3,
         start_time_unix_nano: T0 + id as u64 * 1_000_000,
         end_time_unix_nano: T0 + (id as u64 + 100) * 1_000_000,
-        attributes: vec![kv("gen_ai.operation.name", "chat"), kv("gen_ai.prompt", prompt)],
+        attributes: vec![kv("gen_ai.operation.name", "chat"), kv("gen_ai.prompt", prompt), kv("session.id", "s1")],
         ..Default::default()
     }
 }
@@ -185,8 +185,10 @@ async fn no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403() {
     let app = &e.app;
     let id = hexid(0x11, 16);
     let score = json!({"scores": [{"traceId": id, "name": "x", "value": 1.0}]});
-    let reads: [Route; 6] = [
-        ("POST", "/v1/search".to_string(), json!({})),
+    let reads: [Route; 8] = [
+        ("POST", "/v1/sessions/find".to_string(), json!({})),
+        ("GET", "/v1/sessions/s1".into(), Value::Null),
+        ("POST", "/v1/search".into(), json!({})),
         ("POST", "/v1/count".into(), json!({})),
         ("POST", "/v1/traces/find".into(), json!({})),
         ("POST", "/v1/aggregate".into(), json!({})),

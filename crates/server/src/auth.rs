@@ -38,6 +38,8 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/aggregate", Right::Read),
     ("GET", "/v1/traces/{id}", Right::Read),
     ("GET", "/v1/traces/{id}/scores", Right::Read),
+    ("POST", "/v1/sessions/find", Right::Read),
+    ("GET", "/v1/sessions/{id}", Right::Read),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]

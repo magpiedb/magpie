@@ -72,7 +72,8 @@ const addrs = await new Promise((resolve, reject) => {
     log += d;
     process.stderr.write(d);
     const m = log.match(/on https:\/\/([\d.]+:\d+), OTLP\/gRPC on ([\d.]+:\d+) \(TLS\)/);
-    if (m) resolve({ http: m[1], grpc: m[2] });
+    // Clients use the name, not the address: Node 25 refuses an IP address as the TLS server name (grpc-js sets it).
+    if (m) resolve({ http: m[1].replace('127.0.0.1', 'localhost'), grpc: m[2].replace('127.0.0.1', 'localhost') });
   });
   server.on('exit', () => reject(new Error(`server exited early:\n${log}`)));
   setTimeout(() => reject(new Error('server did not start in 30 s')), 30_000);
