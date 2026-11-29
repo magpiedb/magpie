@@ -25,7 +25,7 @@ use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
-use tantivy::index::{IndexMeta, SegmentComponent};
+use tantivy::index::{IndexMeta, SegmentComponent, SegmentId};
 use tantivy::{
     DocId, DocSet, Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, SegmentReader, TantivyDocument, Term,
     TERMINATED,
@@ -33,13 +33,16 @@ use tantivy::{
 
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges, Committed, TimesOf};
-use crate::query::time_range;
+use crate::query::{time_range, NumSet};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
+
+mod delete;
+pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
 /// Doc store compression. Chosen when the store is created; it cannot change later.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +185,11 @@ impl FactCache {
         self.traces.retain(|_, c| c.facts.iter().all(|x| x.started_at >= cutoff));
         self.spans = self.traces.values().map(|c| c.facts.len()).sum();
     }
+    /// Forget every trace with one of these numbers: a delete removed it.
+    fn forget_nums(&mut self, nums: &NumSet) {
+        self.traces.retain(|_, c| !nums.contains(c.num));
+        self.spans = self.traces.values().map(|c| c.facts.len()).sum();
+    }
     /// Forget the traces not used for the longest time, down to 3/4 of the limit.
     // ponytail: sorts all entries on each sweep; a sweep frees 1/4 of the cache, so it is rare. LRU list if it shows.
     fn shrink(&mut self, limit: usize) {
@@ -238,6 +246,10 @@ struct Undo {
     /// not take such a commit back: it finishes it (`Writer::finish_drop`).
     #[serde(default)]
     drop_before: Option<i64>,
+    /// The commit was a delete of whole traces (`Writer::delete_traces`), and nothing else. `repair` finishes it too
+    /// (`Writer::finish_delete`): the spans to delete are those whose trace has no summary left.
+    #[serde(default)]
+    delete: bool,
 }
 
 /// What `Store::drop_before` did.
@@ -297,6 +309,13 @@ struct Dropped {
     traces: Nums,
 }
 
+/// A commit that holds one drop or one delete, and nothing else.
+enum Alone<'a> {
+    Drop(&'a Dropped),
+    /// `Writer::delete_traces`: the numbers of the deleted traces, and what their spans take from the saved sums.
+    Delete(&'a NumSet, HashMap<RowKey, Delta>),
+}
+
 /// Calls `f` with every live document of `seg` that `w` matches.
 fn each_live(w: &dyn Weight, seg: &SegmentReader, mut f: impl FnMut(DocId) -> Result<()>) -> Result<()> {
     let mut docs = w.scorer(seg, 1.0)?;
@@ -328,6 +347,8 @@ pub mod testing {
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The same, but only in the commit of a drop (`Store::drop_before`), not in the commit of the writes before it.
     pub static ABORT_IN_DROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The same, in the commit of a delete (`Store::delete_traces`).
+    pub static ABORT_IN_DELETE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// How long a read-only store waits for both indexes to reach one commit, in ms (`Follow`).
     pub static READ_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10_000);
     /// How often a store with `Options::retention` looks for spans to drop, in ms.
@@ -348,6 +369,12 @@ enum Msg {
     Op { seq: u64, bytes: usize, op: Prepared },
     /// `Store::drop_before`, or the retention timer (no answer). `cutoff` is a whole hour.
     Drop { seq: u64, cutoff: i64, ack: Option<mpsc::SyncSender<Result<DropReport>>> },
+    /// `Store::delete_traces`: commit everything before this message, then the delete, then answer.
+    Delete { seq: u64, what: DeleteTraces, ack: mpsc::SyncSender<Result<DeleteReport>> },
+    /// One round of `Store::purge_deleted` (`Writer::purge_round`).
+    Purge { first: bool, clean: HashSet<SegmentId>, ack: mpsc::SyncSender<Result<Vec<delete::Rewrite>>> },
+    /// The end of `Store::purge_deleted` (`Writer::purge_end`).
+    Purged(mpsc::SyncSender<Result<Vec<SegmentId>>>),
     /// Commit everything before this message, then answer.
     Flush(mpsc::SyncSender<Result<u64>>),
     /// Commit, wait for merges, answer, stop.
@@ -411,6 +438,8 @@ struct Writer {
     repaired_sessions: BTreeSet<String>,
     /// Keys of the scores written since the last commit.
     score_keys: Vec<String>,
+    /// The store as queries see it, at the last commit: a delete finds its traces with it, on this thread.
+    view: Store,
     opts: Options,
 }
 
@@ -530,7 +559,8 @@ impl Writer {
     /// back in the traces index with its commit record: the scores it wrote go, the scores it replaced or deleted
     /// come back, and the summaries and saved sums it changed are computed again from the spans. Then commit the
     /// traces index alone, so both indexes hold the same commit. The write log (if on) applies it again after.
-    /// A drop is not taken back but finished (`finish_drop`); `trace_seq` is the number of the traces index's commit.
+    /// A drop or a delete of traces is not taken back but finished (`finish_drop`, `finish_delete`); `trace_seq` is
+    /// the number of the traces index's commit.
     fn repair(&mut self, trace_seq: u64) -> Result<()> {
         let s = self.treader.searcher();
         let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT), IndexRecordOption::Basic);
@@ -540,6 +570,9 @@ impl Writer {
             let undo: Undo = serde_json::from_str(text).map_err(|e| refuse(format!("the last commit record cannot be read: {e}")))?;
             if let Some(cutoff) = undo.drop_before {
                 return self.finish_drop(cutoff, trace_seq);
+            }
+            if undo.delete {
+                return self.finish_delete(trace_seq);
             }
             for k in &undo.score_keys {
                 self.traces.delete_term(Term::from_field_text(self.fields.sc_key, k));
@@ -697,7 +730,7 @@ impl Writer {
         for (num, id) in cut {
             self.pending.insert(id, PendingTrace { num, ..Default::default() });
         }
-        self.commit_inner(false, Some(&Dropped { cutoff, traces }))?;
+        self.commit_inner(false, Some(Alone::Drop(&Dropped { cutoff, traces })))?;
         Ok(report)
     }
 
@@ -707,6 +740,12 @@ impl Writer {
     fn finish_drop(&mut self, cutoff: i64, seq: u64) -> Result<()> {
         self.retire_before.fetch_max(cutoff, Relaxed);
         self.index.delete_query(time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end"))?;
+        self.finish_spans(seq)
+    }
+
+    /// The end of `finish_drop` and `finish_delete`: commits the span index alone, with the number of the traces
+    /// index's commit, so both indexes hold the same commit again.
+    fn finish_spans(&mut self, seq: u64) -> Result<()> {
         let mut prepared = self.index.prepare_commit()?;
         prepared.set_payload(&payload(seq, self.text_bytes, self.spans));
         self.last_opstamp = prepared.commit()?;
@@ -714,7 +753,7 @@ impl Writer {
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         (self.applied_seq, self.committed_seq) = (seq, seq);
         let mut wal = self.wal.lock().unwrap();
-        wal.used_up_to(seq); // the drop's record may not be in the log (no log, or lost with the machine)
+        wal.used_up_to(seq); // the record of the drop or delete may not be in the log (no log, or lost with the machine)
         wal.committed(seq)
     }
 
@@ -763,9 +802,15 @@ impl Writer {
         s.search(&BooleanQuery::union(q), &DocSetCollector)?.into_iter().map(|a| Ok(fs.score_from_doc(&s.doc(a)?))).collect()
     }
 
-    /// `traces_only`: commit the traces index alone (`repair`). `dropped`: the commit is a drop (`drop_old`): the
-    /// touched traces are the cut ones, and their spans before the cutoff no longer count.
-    fn commit_inner(&mut self, traces_only: bool, dropped: Option<&Dropped>) -> Result<u64> {
+    /// `traces_only`: commit the traces index alone (`repair`). `alone`: the commit is a drop (`drop_old`): the
+    /// touched traces are the cut ones, and their spans before the cutoff no longer count. Or it is a delete
+    /// (`delete_traces`): no trace is touched, the saved sums lose what the deleted spans gave them.
+    fn commit_inner(&mut self, traces_only: bool, alone: Option<Alone>) -> Result<u64> {
+        let (dropped, erased, taken) = match alone {
+            Some(Alone::Drop(d)) => (Some(d), None, HashMap::new()),
+            Some(Alone::Delete(nums, taken)) => (None, Some(nums), taken),
+            None => (None, None, HashMap::new()),
+        };
         self.update_merge_policy();
         let touched: Vec<String> = self.pending.keys().cloned().collect();
         self.number(touched.iter().map(String::as_str))?; // traces marked by `repair` have no number yet
@@ -779,7 +824,7 @@ impl Writer {
         ids.sort_unstable();
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
         let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
-        let mut deltas: HashMap<RowKey, Delta> = HashMap::new();
+        let mut deltas: HashMap<RowKey, Delta> = taken;
         // Sessions whose rows change: of every touched trace before (its summary in the last commit equals the one
         // of its committed facts) and after, and those `repair` names. New summaries by session.
         let mut sessions = std::mem::take(&mut self.repaired_sessions);
@@ -815,7 +860,7 @@ impl Writer {
             // The summaries of touched traces in the last commit are replaced, and those of dropped traces are
             // gone: leave them out by number.
             let nums: HashSet<u64> = pending.values().map(|p| p.num).collect();
-            let skip = |n: u64| nums.contains(&n) || dropped.is_some_and(|d| d.traces.contains(n));
+            let skip = |n: u64| nums.contains(&n) || dropped.is_some_and(|d| d.traces.contains(n)) || erased.is_some_and(|d| d.contains(n));
             for (id, row) in session::rebuild(&self.treader.searcher(), &self.fields, &sessions, &skip, parts)? {
                 self.traces.delete_term(Term::from_field_text(self.fields.ss_id, &id));
                 if let Some(doc) = row {
@@ -831,11 +876,13 @@ impl Writer {
             Undo::default() // after it, the traces index holds the same commit as the spans
         } else if let Some(d) = dropped {
             Undo { drop_before: Some(d.cutoff), ..Default::default() } // `repair` finishes it from the cutoff alone
+        } else if erased.is_some() {
+            Undo { delete: true, ..Default::default() } // `repair` finishes it from the summaries that are left
         } else {
             let score_keys = std::mem::take(&mut self.score_keys);
             let old_scores = self.scores_now(&score_keys, &deleted)?;
             let rows = rows.iter().map(|(k, _)| k.term()).collect();
-            Undo { traces: touched, rows, score_keys, old_scores, sessions: sessions.into_iter().collect(), drop_before: None }
+            Undo { traces: touched, rows, score_keys, old_scores, sessions: sessions.into_iter().collect(), drop_before: None, delete: false }
         };
         self.traces.delete_term(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT));
         let mut record = TantivyDocument::default();
@@ -847,7 +894,8 @@ impl Writer {
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
-        if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) {
+        let abort_alone = (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) || (erased.is_some() && testing::ABORT_IN_DELETE.load(Relaxed));
+        if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || abort_alone {
             std::process::abort();
         }
         if !traces_only {
@@ -981,6 +1029,31 @@ impl Writer {
                     if let Some(ack) = ack {
                         let _ = ack.send(res);
                     }
+                }
+                Some(Msg::Delete { seq, what, ack }) => {
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => self.delete_traces(&what, seq).inspect_err(|e| fail(&shared, e)),
+                    };
+                    deadline = None; // it committed what was waiting
+                    let _ = ack.send(res);
+                }
+                Some(Msg::Purge { first, clean, ack }) => {
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => self.purge_round(first, &clean).inspect_err(|e| fail(&shared, e)),
+                    };
+                    if first {
+                        deadline = None; // it committed what was waiting
+                    }
+                    let _ = ack.send(res);
+                }
+                Some(Msg::Purged(ack)) => {
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => self.purge_end().inspect_err(|e| fail(&shared, e)),
+                    };
+                    let _ = ack.send(res);
                 }
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
@@ -1477,6 +1550,7 @@ impl Store {
         let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
         let treader: IndexReader = tindex.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
+        let executor = search_executor()?;
         let front = {
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
@@ -1520,6 +1594,19 @@ impl Store {
                 repaired_rows: HashMap::new(),
                 repaired_sessions: BTreeSet::new(),
                 score_keys: Vec::new(),
+                // A read-only handle on the same snapshot and the same search threads. It has no writer: its drop does nothing.
+                view: Store {
+                    index: index.clone(),
+                    tindex: tindex.clone(),
+                    fields,
+                    front: None,
+                    commits: None,
+                    follow: None,
+                    _watches: vec![],
+                    snap: snap.clone(),
+                    executor: executor.clone(),
+                    path: None,
+                },
                 opts: opts.clone(),
             };
             w.update_merge_policy();
@@ -1532,7 +1619,7 @@ impl Store {
             let replayed = !replay.is_empty();
             for (seq, op) in replay {
                 if seq <= w.committed_seq {
-                    continue; // the record of a drop that `repair` finished
+                    continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
                     Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace)?.1,
@@ -1540,6 +1627,10 @@ impl Store {
                     Op::DeleteTrace(id) => Prepared::DeleteTrace(id),
                     Op::DropBefore(cutoff) => {
                         w.drop_old(cutoff, seq)?;
+                        continue;
+                    }
+                    Op::Delete(what) => {
+                        w.delete_traces(&what, seq)?;
                         continue;
                     }
                 };
@@ -1573,7 +1664,7 @@ impl Store {
             follow: None,
             _watches: vec![],
             snap,
-            executor: search_executor()?,
+            executor,
             path: Some(path),
         })
     }
@@ -1733,7 +1824,9 @@ impl Store {
         Ok(n)
     }
 
-    /// Removes a trace: its spans, its scores and its summary. Takes effect at the next commit.
+    /// Removes a trace: its spans, its scores and its summary. Takes effect at the next commit. To delete for
+    /// privacy (many traces, a user, a session, an answer that says what went, the bytes off the disk), use
+    /// `delete_traces` and `purge_deleted`.
     pub fn delete_trace(&self, trace_id: &str) -> Result<()> {
         self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, Prepared::DeleteTrace(trace_id.to_string()))
     }
@@ -1906,6 +1999,67 @@ mod tests {
         Span::new(trace, id, "tool_call", at)
     }
 
+    /// A crash: the files as they are now. Nothing commits in these tests (no timer), and the log is written when
+    /// `write` returns.
+    fn crash_copy(dir: &Path, copy: &Path) -> Result<()> {
+        for sub in ["", "wal", TRACES_DIR] {
+            fs::create_dir_all(copy.join(sub))?;
+            for e in fs::read_dir(dir.join(sub))? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().to_string();
+                // Not the lock files, and not a file the writer thread is just writing (it is in no commit).
+                if e.file_type().is_ok_and(|t| t.is_file()) && !name.contains("lock") && !name.ends_with(".tmp") {
+                    match fs::copy(e.path(), copy.join(sub).join(&name)) {
+                        Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
+                        r => drop(r?),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A delete of traces that is in the log but in no commit (the store stopped before it ran) is done when the
+    /// log is applied again, in its place among the writes: it finds its traces in the store as it was at its turn.
+    /// A trace written before it goes, with the spans that were only in the log; a span of the same user written
+    /// after it stays. For a delete by user and for one by filter.
+    #[test]
+    fn a_delete_in_the_log_is_applied_again_in_its_place() -> Result<()> {
+        let by_filter: DeleteTraces = serde_json::from_str(r#"{"filter": {"anySpan": [{"userId": "ann"}], "to": 100}}"#).unwrap();
+        for (tag, what) in [("user", DeleteTraces::UserId("ann".into())), ("filter", by_filter)] {
+            let dir = std::env::temp_dir().join(format!("magpie-store-test-delete-{tag}-{}", std::process::id()));
+            let copy = dir.with_extension("copy");
+            for d in [&dir, &copy] {
+                let _ = fs::remove_dir_all(d);
+            }
+            let of = |trace: &str, id: &str, at: i64, user: &str| Span { user_id: Some(user.into()), ..span(trace, id, at) };
+            let opts = Options { commit_interval: None, durability: Durability::Os, ..Default::default() };
+            let st = Store::open(&dir, opts.clone())?;
+            st.write(vec![of("committed", "a", 5, "ann"), of("other", "a", 6, "bob")])?;
+            st.write_scores(vec![Score::new("committed", "q", 1.0, 1), Score::new("other", "q", 1.0, 1)])?;
+            st.commit()?;
+            // In the log only: a new trace of ann, and a span of ann in bob's trace (the trace then goes whole).
+            st.write(vec![of("logged", "a", 7, "ann"), of("other", "b", 8, "ann")])?;
+            {
+                // The record of a delete, with no message to the writer thread: as if the store stopped before it ran.
+                let f = st.front.as_ref().unwrap();
+                f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::Delete(&what))?))?;
+            }
+            st.write(vec![of("late", "a", 9, "ann"), of("committed", "z", 10, "ann")])?; // of ann too, written after the delete
+            crash_copy(&dir, &copy)?;
+            drop(st);
+            let st = Store::open(&copy, opts)?;
+            let ids = |t: &str| -> Result<Vec<String>> { Ok(st.get_trace(t)?.into_iter().map(|s| s.span_id).collect()) };
+            assert_eq!((ids("committed")?, ids("logged")?, ids("other")?, ids("late")?), (vec!["z".to_string()], vec![], vec![], vec!["a".to_string()]), "{tag}");
+            assert_eq!((st.span_count(), st.trace_count(), st.get_scores("committed")?.len(), st.get_scores("other")?.len()), (2, 2, 0, 0), "{tag}");
+            st.close()?;
+            for d in [&dir, &copy] {
+                fs::remove_dir_all(d)?;
+            }
+        }
+        Ok(())
+    }
+
     /// A drop that is in the log but in no commit (the store stopped before it ran: a crash, or a close while the
     /// retention timer's drop was waiting) is done when the log is applied again, in its place among the writes:
     /// the spans written before it go, a span written after it stays. And `whole_hour`.
@@ -1934,21 +2088,7 @@ mod tests {
             f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::DropBefore(HOUR_MS))?))?;
         }
         st.write(vec![span("late", "a", 8)])?; // an old span, written after the drop
-        // A crash: the files as they are now. Nothing commits here (no timer), and the log is written when `write` returns.
-        for sub in ["", "wal", TRACES_DIR] {
-            fs::create_dir_all(copy.join(sub))?;
-            for e in fs::read_dir(dir.join(sub))? {
-                let e = e?;
-                let name = e.file_name().to_string_lossy().to_string();
-                // Not the lock files, and not a file the writer thread is just writing (it is in no commit).
-                if e.file_type().is_ok_and(|t| t.is_file()) && !name.contains("lock") && !name.ends_with(".tmp") {
-                    match fs::copy(e.path(), copy.join(sub).join(&name)) {
-                        Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
-                        r => drop(r?),
-                    }
-                }
-            }
-        }
+        crash_copy(&dir, &copy)?;
         drop(st);
         let st = Store::open(&copy, opts)?;
         let ids = |t: &str| -> Result<Vec<String>> { Ok(st.get_trace(t)?.into_iter().map(|s| s.span_id).collect()) };

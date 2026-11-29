@@ -705,7 +705,7 @@ impl Store {
 
     /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
     /// runs none.
-    fn plan_filter(&self, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_filter(&self, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
         let fs = &self.fields;
         let fact_term = |v: String| Plan::Q(term(fs.tr_facts, &v));
         for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
@@ -811,7 +811,7 @@ impl Store {
 
     /// Runs the joins of a plan and gives the query on the traces index; it matches summaries only. None: no trace
     /// matches (so the joins that were not run yet are not needed).
-    fn resolve(&self, spans: &Searcher, s: &Searcher, plan: Plan) -> Result<Option<Box<dyn Query>>> {
+    pub(crate) fn resolve(&self, spans: &Searcher, s: &Searcher, plan: Plan) -> Result<Option<Box<dyn Query>>> {
         Ok(match plan {
             Plan::Q(q) => Some(q),
             Plan::Spans(q) => {
@@ -1391,7 +1391,7 @@ fn rollup_plan(fl: &Filter, time: Option<i64>, by: &GroupBy) -> Option<RollupPla
 }
 
 /// One node of a trace query: what must hold, before the joins are run.
-enum Plan {
+pub(crate) enum Plan {
     /// A query on the summaries. No join.
     Q(Box<dyn Query>),
     /// The traces with a span that matches this query on the span index.
@@ -1589,7 +1589,7 @@ impl Store {
     /// Runs a query. `parallel`: spread the segments over the search threads. Worth it for queries that visit many
     /// documents, when the index has more than one segment and enough documents: handing work to threads costs
     /// about as much as a query over a few thousand documents. (The traces index has few, large segments.)
-    fn run<C: Collector>(&self, s: &Searcher, q: &dyn Query, c: &C, parallel: bool) -> Result<C::Fruit> {
+    pub(crate) fn run<C: Collector>(&self, s: &Searcher, q: &dyn Query, c: &C, parallel: bool) -> Result<C::Fruit> {
         if parallel && s.segment_readers().len() >= 2 && s.num_docs() >= 50_000 {
             Ok(s.search_with_executor(q, c, &self.executor, EnableScoring::disabled_from_searcher(s))?)
         } else {
@@ -1958,18 +1958,18 @@ fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
 /// A set of trace numbers: one bit per number. Numbers are dense: the writer counts up from 1.
 // ponytail: one bit per number ever given, so 125 MB at a billion traces. A sparse set if stores get that big.
 #[derive(Clone, Debug, Default)]
-struct NumSet {
-    words: Vec<u64>,
-    len: u64,
+pub(crate) struct NumSet {
+    pub(crate) words: Vec<u64>,
+    pub(crate) len: u64,
 }
 
 impl NumSet {
-    fn contains(&self, n: u64) -> bool {
+    pub(crate) fn contains(&self, n: u64) -> bool {
         self.words.get((n >> 6) as usize).is_some_and(|w| w >> (n & 63) & 1 == 1)
     }
 
     /// Adds `n`. False: it was in the set.
-    fn insert(&mut self, n: u64) -> bool {
+    pub(crate) fn insert(&mut self, n: u64) -> bool {
         let (w, bit) = ((n >> 6) as usize, 1u64 << (n & 63));
         if w >= self.words.len() {
             self.words.resize(w + 1, 0);
@@ -2002,8 +2002,8 @@ impl NumSet {
 }
 
 /// The trace numbers of all matching spans.
-struct DistinctNum;
-struct DistinctNumSeg(Column<u64>, Vec<u64>);
+pub(crate) struct DistinctNum;
+pub(crate) struct DistinctNumSeg(Column<u64>, Vec<u64>);
 
 impl Collector for DistinctNum {
     type Fruit = NumSet;

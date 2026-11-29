@@ -261,3 +261,86 @@ impl SegmentCollector for SpanTotalsSeg {
         self.total
     }
 }
+
+impl Delta {
+    /// Spans this change adds (below zero: takes away).
+    pub fn count(&self) -> i64 {
+        self.count
+    }
+
+    fn merge(&mut self, o: &Delta) {
+        self.count += o.count;
+        self.errors += o.errors;
+        for (a, b) in self.sums.iter_mut().zip(o.sums) {
+            *a += b;
+        }
+    }
+}
+
+/// What the matching spans take from the saved sums when they are deleted (`Store::delete_traces`): one change
+/// below zero per row, and the number of segments with a matching span. Memory: one entry per row (hour, kind,
+/// model) that loses a span, not per span.
+pub(crate) struct Taken;
+
+pub(crate) struct TakenSeg {
+    time: Column<i64>,
+    kind: Option<StrColumn>,
+    model: Option<StrColumn>,
+    has_error: Column<bool>,
+    cols: [Column<u64>; 4],
+    /// By hour and by the ordinals of kind and model in this segment.
+    rows: HashMap<(i64, Option<u64>, Option<u64>), Delta>,
+}
+
+impl Collector for Taken {
+    type Fruit = (HashMap<RowKey, Delta>, u64);
+    type Child = TakenSeg;
+    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<TakenSeg> {
+        let ff = seg.fast_fields();
+        Ok(TakenSeg {
+            time: ff.i64(f::STARTED_AT)?,
+            kind: ff.str(f::KIND)?,
+            model: ff.str(f::MODEL)?,
+            has_error: ff.bool(f::HAS_ERROR)?,
+            cols: [ff.u64(f::INPUT_TOKENS)?, ff.u64(f::OUTPUT_TOKENS)?, ff.u64(f::COST_NANOS)?, ff.u64(f::DURATION_MS)?],
+            rows: HashMap::new(),
+        })
+    }
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+    fn merge_fruits(&self, fruits: Vec<std::io::Result<Vec<(RowKey, Delta)>>>) -> tantivy::Result<Self::Fruit> {
+        let (mut out, mut segments): (HashMap<RowKey, Delta>, u64) = (HashMap::new(), 0);
+        for rows in fruits {
+            let rows = rows?;
+            segments += u64::from(!rows.is_empty());
+            for (k, d) in rows {
+                out.entry(k).or_default().merge(&d);
+            }
+        }
+        Ok((out, segments))
+    }
+}
+
+impl SegmentCollector for TakenSeg {
+    type Fruit = std::io::Result<Vec<(RowKey, Delta)>>;
+    fn collect(&mut self, doc: DocId, _: tantivy::Score) {
+        let ord = |c: &Option<StrColumn>| c.as_ref().and_then(|c| c.term_ords(doc).next());
+        let hour = self.time.first(doc).unwrap_or(0).div_euclid(HOUR_MS);
+        let d = self.rows.entry((hour, ord(&self.kind), ord(&self.model))).or_default();
+        d.count -= 1;
+        d.errors -= i64::from(self.has_error.first(doc).unwrap_or(false));
+        for (s, c) in d.sums.iter_mut().zip(&self.cols) {
+            *s -= c.first(doc).unwrap_or(0) as i128;
+        }
+    }
+    fn harvest(self) -> Self::Fruit {
+        let text = |c: &Option<StrColumn>, ord: Option<u64>| -> std::io::Result<Option<String>> {
+            let (Some(c), Some(ord)) = (c, ord) else { return Ok(None) };
+            let mut s = String::new();
+            c.ord_to_str(ord, &mut s)?;
+            Ok(Some(s))
+        };
+        self.rows.iter().map(|((hour, kind, model), d)| Ok((RowKey { hour: *hour, kind: text(&self.kind, *kind)?.unwrap_or_default(), model: text(&self.model, *model)? }, *d))).collect()
+    }
+}

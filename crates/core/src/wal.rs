@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, Score, Span};
+use crate::{DeleteTraces, Result, Score, Span};
 
 /// One accepted write.
 #[derive(Serialize, Deserialize)]
@@ -24,6 +24,8 @@ pub(crate) enum Op {
     DeleteTrace(String),
     /// `Store::drop_before`: every span that started before this time (ms, a whole hour) goes.
     DropBefore(i64),
+    /// `Store::delete_traces`: every trace that this matches when the record's turn comes goes whole.
+    Delete(DeleteTraces),
 }
 
 /// Borrowed form of `Op`, to write a record without cloning the spans. Must serialize exactly like `Op`.
@@ -33,6 +35,7 @@ pub(crate) enum OpRef<'a> {
     Scores(&'a [Score]),
     DeleteTrace(&'a str),
     DropBefore(i64),
+    Delete(&'a DeleteTraces),
 }
 
 /// One disk flush for all callers that arrive together.
@@ -283,6 +286,13 @@ mod tests {
         assert_eq!(back, vec![sc]);
         let buf = Wal::encode(&OpRef::DropBefore(-7_200_000)).unwrap();
         assert!(matches!(serde_json::from_slice(&buf[HEADER..]).unwrap(), Op::DropBefore(-7_200_000)));
+        // A delete by filter: the whole tree comes back (a filter writes `null` for what is not set, and reads it).
+        let tree: DeleteTraces = serde_json::from_str(r#"{"filter": {"or": [{"userId": "u"}, {"anySpan": [{"text": {"words": "x y"}, "attributes": {"a.b": 1.5}}]}], "not": {"costNanos": {"min": 7}}}}"#).unwrap();
+        for d in [tree, DeleteTraces::UserId("ü".into()), DeleteTraces::SessionId("s".into()), DeleteTraces::TraceIds(vec!["a".into(), "b".into()])] {
+            let buf = Wal::encode(&OpRef::Delete(&d)).unwrap();
+            let Op::Delete(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not a delete") };
+            assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&d).unwrap());
+        }
 
         let e = serde_json::from_str::<Span>(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "inputToken": 5}"#).unwrap_err();
         assert!(e.to_string().contains("unknown field `inputToken`"), "{e}");

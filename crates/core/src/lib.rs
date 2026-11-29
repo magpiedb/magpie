@@ -37,7 +37,7 @@ pub use query::{
 pub use score::Score;
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
-pub use store::{CommitPoint, Compression, Durability, DropReport, Options, SegmentInfo, Store};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Options, PurgeReport, SegmentInfo, Store};
 #[doc(hidden)]
 pub use store::testing;
 

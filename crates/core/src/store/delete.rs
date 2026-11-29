@@ -1,0 +1,453 @@
+//! Deletes for privacy: whole traces by user, by session, by filter or by id, and their bytes off the disk.
+//!
+//! `Store::delete_traces` removes every trace that matches, whole: all its spans, its summary and its scores. It is
+//! a commit of its own, like a drop (`Store::drop_before`): the writes before it commit first, so the delete commit
+//! holds the delete and nothing else.
+//!
+//! - Its place among the writes. The delete has a record in the write log and a place in the writer's queue. The
+//!   writer finds the matching traces when the delete's turn comes, in the store as it is after every write before
+//!   it. When the log is applied again after a crash, the same happens in the same order: a span written after the
+//!   delete stays, also a span of the same user.
+//! - A stop between the two commits (the traces index first, then the spans). The traces index has lost the
+//!   summaries, the span index still has the spans. `repair` finishes the delete: it removes every span whose trace
+//!   has no summary (`finish_delete`). So the commit record holds one flag and no list, however many traces went.
+//!   (To take the delete back, the record would need every deleted summary and score.)
+//! - Memory: one bit per trace number, one entry per saved-sum row that loses a span, the id of each session that
+//!   loses a trace, and 50,000 trace ids at a time if the store has scores. No id string per span.
+//!
+//! A deleted document is in no answer from the commit on, but its bytes stay in its segment file until a merge
+//! writes that segment again. `Store::purge_deleted` writes again, now, every segment that holds a deleted document.
+
+use tantivy::query::{BitSetDocSet, ConstScorer, Explanation, Scorer};
+use tantivy::{BitSet, FutureResult};
+
+use super::*;
+use crate::query::{term, DistinctNum, Plan};
+use crate::TraceFilter;
+
+/// Which traces `Store::delete_traces` removes. JSON: `{"userId": "u1"}`, `{"sessionId": "s1"}`,
+/// `{"traceIds": ["a", "b"]}`, `{"filter": {"service": "checkout", "to": 1700000000000}}`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum DeleteTraces {
+    /// Every trace that has a span with this `user_id`. (`TraceFilter::user_id` is less: the one user that the
+    /// summary names.) A trace with spans of two users goes whole, with the spans of the other user.
+    UserId(String),
+    /// Every trace that has a span with this `session_id`.
+    SessionId(String),
+    /// These traces. Scores of a listed trace go also when the trace has no span.
+    TraceIds(Vec<String>),
+    /// Every trace that `Store::find_traces` gives for this filter (a tree: `and`, `or`, `not`, ranges of totals,
+    /// `root`, `any_span`, `any_score`). A filter with no condition is refused: it matches every trace.
+    Filter(TraceFilter),
+}
+
+/// What `Store::delete_traces` did. When the call returns it, the delete is committed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteReport {
+    pub traces_deleted: u64,
+    pub spans_deleted: u64,
+    pub scores_deleted: u64,
+    /// Span segments that held a deleted span.
+    pub segments_touched: u64,
+    /// Segments of both indexes that hold deleted documents after this delete (of this one or of earlier ones).
+    /// The bytes of those documents are still in the segment files. 0: they are in no segment file.
+    /// `Store::purge_deleted` brings it to 0.
+    pub segments_with_deleted: u64,
+}
+
+/// What `Store::purge_deleted` did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeReport {
+    /// Segments written again without their deleted documents (a segment with no live document only goes).
+    pub segments_rewritten: u64,
+    /// Live documents written again: the cost.
+    pub docs_rewritten: u64,
+    /// Deleted documents that left the files.
+    pub docs_removed: u64,
+    /// Segments that hold deleted documents when the call returns. 0 unless other writes ran during the call: then
+    /// these are documents deleted after the call began.
+    pub segments_with_deleted: u64,
+    /// Bytes of all files of the store before and after.
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+}
+
+/// One segment that a purge writes again.
+pub(super) struct Rewrite {
+    id: SegmentId,
+    docs: u64,
+    dead: u64,
+    /// The segment that replaces it (None: it had no live document).
+    done: FutureResult<Option<tantivy::SegmentMeta>>,
+}
+
+/// Sessions per rebuild of session rows in a delete: bounds the rows held in memory.
+const SESSION_CHUNK: usize = 10_000;
+
+impl Store {
+    /// Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
+    /// scores. Returns what went.
+    ///
+    /// - Whole traces only. A trace that matches goes with every span, also spans of another user or session.
+    /// - It commits: first everything written so far, then the delete as a commit of its own. When the call
+    ///   returns, no query gives the deleted data: no list, count, sum, session row, `get_trace`, `get_scores` or
+    ///   text search, on this store and (within about 0.5 s) on read-only stores. Saved sums and session rows are
+    ///   exact after it. A crash at any point leaves each store before the delete or after it, never between.
+    /// - The traces are found when the delete's turn comes among the writes. A span written after the call stays,
+    ///   also when it has the same user or trace id: it starts the trace again. To keep a user out for good,
+    ///   refuse their spans before they reach the store.
+    /// - The bytes: a deleted span is hidden, but its text stays in its segment file until that segment is
+    ///   written again (`DeleteReport::segments_with_deleted`). `purge_deleted` does that now. The write log holds
+    ///   a span only until the commit after it, so no log file holds a deleted span when this call returns, unless
+    ///   another thread wrote to the same log file during the call (`purge_deleted` ends that too).
+    pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
+        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
+        // An invalid delete is refused here: once it is in the log, the store could not open again.
+        match what {
+            DeleteTraces::UserId(id) | DeleteTraces::SessionId(id) if id.is_empty() => {
+                return Err(Error::InvalidQuery("delete: the id is empty".into()));
+            }
+            DeleteTraces::TraceIds(ids) if ids.is_empty() => return Ok(DeleteReport::default()),
+            DeleteTraces::Filter(tf) => {
+                if serde_json::to_value(tf).ok() == serde_json::to_value(TraceFilter::default()).ok() {
+                    return Err(Error::InvalidQuery("delete: the filter has no condition, so it matches every trace".into()));
+                }
+                self.plan_filter(tf, &mut Vec::new())?; // builds every query, runs none
+            }
+            _ => {}
+        }
+        let record = self.record(&OpRef::Delete(what))?;
+        let (ack, answer) = mpsc::sync_channel(1);
+        {
+            // Under the log's lock, like a write: the delete is behind everything accepted before this call.
+            let mut wal = f.wal.lock().unwrap();
+            let tx = f.tx.lock().unwrap();
+            let tx = tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?;
+            let seq = wal.append(record)?;
+            tx.send(Msg::Delete { seq, what: what.clone(), ack }).map_err(|_| refuse("the store's writer has stopped".into()))?;
+        }
+        answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
+    }
+
+    /// Deletes all data of one user: `delete_traces` with `DeleteTraces::UserId`.
+    pub fn delete_user(&self, user_id: &str) -> Result<DeleteReport> {
+        self.delete_traces(&DeleteTraces::UserId(user_id.to_string()))
+    }
+
+    /// Deletes one session: `delete_traces` with `DeleteTraces::SessionId`.
+    pub fn delete_session(&self, session_id: &str) -> Result<DeleteReport> {
+        self.delete_traces(&DeleteTraces::SessionId(session_id.to_string()))
+    }
+
+    /// Takes the bytes of deleted documents off the disk: writes again every segment of both indexes that holds a
+    /// deleted document (deleted by `delete_traces`, `delete_trace`, `drop_before`, or replaced by `upsert`), and
+    /// waits until that is done. A segment with none is not touched. Call it after the deletes of a privacy
+    /// request; one call serves many deletes.
+    ///
+    /// It commits first, so every write-log file with a record from before this call is removed. When it returns
+    /// with `segments_with_deleted` 0, no file of the store holds a document that was deleted before the call: not
+    /// its text, not its ids, not its words in the dictionaries. Three limits: (1) the files are unlinked, not
+    /// overwritten: what the file system and the drive do with freed blocks is theirs; (2) a read-only store in
+    /// another process, and a query that is running, hold the old files open until they move on (about 0.5 s);
+    /// (3) copies outside the store folder (backups, files uploaded to S3) are not touched.
+    ///
+    /// The cost is the live documents of those segments (`docs_rewritten`): a user with traces all over the time
+    /// range has a deleted span in every segment, so the whole store is written again. Writes and queries go on
+    /// meanwhile.
+    pub fn purge_deleted(&self) -> Result<PurgeReport> {
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        let mut report = PurgeReport { bytes_before: self.disk_bytes()?, ..Default::default() };
+        // Round 1 starts one merge per segment with deleted documents, right after a commit. Such a merge can lose
+        // against a merge of the merge rule that holds the same segment: then that one made the new segment. If it
+        // began before the commit, it copied documents that the commit deleted, so its segment holds them, as
+        // deleted documents. Round 2 writes those again. A merge that begins after the commit copies no deleted
+        // document, so nothing is left to do after round 2, whoever wins there.
+        let mut clean: HashSet<SegmentId> = HashSet::new();
+        let mut tried: Vec<SegmentId> = Vec::new();
+        for round in 0..2 {
+            let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
+            tried = jobs.iter().map(|j| j.id).collect();
+            let mut lost = false;
+            for job in jobs {
+                match job.done.wait() {
+                    Ok(new) => {
+                        report.segments_rewritten += 1;
+                        report.docs_rewritten += job.docs;
+                        report.docs_removed += job.dead;
+                        clean.extend(new.map(|m| m.id())); // deleted documents in it later are new ones
+                    }
+                    Err(_) => lost = true,
+                }
+            }
+            if !lost {
+                tried.clear();
+                break;
+            }
+        }
+        let left = self.ask(Msg::Purged)?;
+        // A segment of the last round that is still there was not written again by anyone: a real failure.
+        if let Some(id) = tried.iter().find(|id| left.contains(id)) {
+            return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk", id.uuid_string())));
+        }
+        report.segments_with_deleted = left.len() as u64;
+        report.bytes_after = self.disk_bytes()?;
+        Ok(report)
+    }
+
+    /// The numbers of the traces that `what` names, at the commit this store shows.
+    fn matching(&self, what: &DeleteTraces) -> Result<NumSet> {
+        let (spans, ts) = self.both();
+        let fs = &self.fields;
+        match what {
+            // From the spans: the summary names only one user and one session of a trace.
+            DeleteTraces::UserId(id) => self.run(&spans, &*term(fs.user_id, id), &DistinctNum, true),
+            DeleteTraces::SessionId(id) => self.run(&spans, &*term(fs.session_id, id), &DistinctNum, true),
+            DeleteTraces::TraceIds(ids) => self.run(&ts, &TermSetQuery::new(ids.iter().map(|t| Term::from_field_text(fs.tr_id, t))), &DistinctNum, true),
+            DeleteTraces::Filter(tf) => {
+                let mut all = Vec::new();
+                self.plan_filter(tf, &mut all)?;
+                match self.resolve(&spans, &ts, Plan::All(all))? {
+                    Some(q) => self.run(&ts, &*q, &DistinctNum, true),
+                    None => Ok(NumSet::default()),
+                }
+            }
+        }
+    }
+}
+
+impl Writer {
+    /// `Store::delete_traces` on the writer thread. `seq` is the number of the delete's log record. What was
+    /// written before it is committed first, so the traces are found in the store as it is at the delete's turn,
+    /// and the delete commit holds nothing else (module doc).
+    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64) -> Result<DeleteReport> {
+        if self.dirty {
+            self.commit()?;
+        }
+        (self.applied_seq, self.dirty) = (seq, true); // with nothing to delete, the next commit holds the record
+        let res = self.delete_inner(what);
+        if res.is_err() {
+            self.forget();
+        }
+        res
+    }
+
+    fn delete_inner(&mut self, what: &DeleteTraces) -> Result<DeleteReport> {
+        let fs = self.fields;
+        let (spans, ts) = self.view.both();
+        let nums = Arc::new(self.view.matching(what)?);
+        let mut report = DeleteReport { traces_deleted: nums.len, ..Default::default() };
+        let has_scores = ts.search(&TermQuery::new(Term::from_field_u64(fs.doc_type, DOC_SCORE), IndexRecordOption::Basic), &Count)? > 0;
+        // Scores of listed traces go by the ids given: a trace with scores and no span has no summary to find.
+        let listed = match what {
+            DeleteTraces::TraceIds(ids) => Some(ids),
+            _ => None,
+        };
+        if let (true, Some(ids)) = (has_scores, listed) {
+            for chunk in ids.chunks(SCORE_DELETE_IDS) {
+                report.scores_deleted += self.delete_scores(&ts, chunk.iter().map(|t| Term::from_field_text(fs.trace_id, t)).collect())?;
+            }
+        }
+        if nums.len == 0 && report.scores_deleted == 0 {
+            report.segments_with_deleted = self.dead_segments()?.len() as u64;
+            return Ok(report);
+        }
+        let gone = ByNum::new(nums.clone(), true);
+        // What the spans take from the saved sums: one pass over the columns of the spans that go.
+        let (taken, touched) = if nums.len > 0 { self.view.run(&spans, &gone, &rollup::Taken, true)? } else { Default::default() };
+        report.spans_deleted = taken.values().map(|d| d.count().unsigned_abs()).sum();
+        report.segments_touched = touched;
+        if nums.len > 0 {
+            self.index.delete_query(Box::new(gone.clone()))?;
+            self.traces.delete_query(Box::new(gone.clone()))?; // only summaries have a trace number there
+            // One pass over the summaries that go: their sessions, and their ids if there are scores to find.
+            // ponytail: holds the id of every session that loses a trace (about 60 bytes each). Merge the sorted
+            // session columns of the segments chunk by chunk if a delete over millions of sessions needs less.
+            let mut sessions: BTreeSet<String> = BTreeSet::new();
+            let mut ids: Vec<Term> = Vec::new();
+            for seg in ts.segment_readers() {
+                let ff = seg.fast_fields();
+                let num = ff.u64(f::TRACE_NUM)?;
+                if num.max_value() < gone.lo || num.min_value() > gone.hi {
+                    continue;
+                }
+                let (id, session) = (ff.str(f::TRACE_ID)?.expect("the schema has a trace id column"), ff.str(f::TR_SESSION)?);
+                let mut ords: BTreeSet<u64> = BTreeSet::new();
+                for doc in 0..seg.max_doc() {
+                    if seg.is_deleted(doc) || !num.first(doc).is_some_and(|n| nums.contains(n)) {
+                        continue;
+                    }
+                    ords.extend(session.as_ref().and_then(|s| s.term_ords(doc).next()));
+                    if has_scores && listed.is_none() {
+                        ids.extend(column_text(&id, doc)?.map(|t| Term::from_field_text(fs.trace_id, &t)));
+                        if ids.len() >= SCORE_DELETE_IDS {
+                            report.scores_deleted += self.delete_scores(&ts, std::mem::take(&mut ids))?;
+                        }
+                    }
+                }
+                for ord in ords {
+                    let mut text = String::new();
+                    session.as_ref().expect("an ordinal came from it").ord_to_str(ord, &mut text)?;
+                    sessions.insert(text);
+                }
+            }
+            if !ids.is_empty() {
+                report.scores_deleted += self.delete_scores(&ts, ids)?;
+            }
+            // The session rows of those sessions, made again from the summaries that stay.
+            let skip = |n: u64| nums.contains(n);
+            let mut left = sessions.into_iter().peekable();
+            while left.peek().is_some() {
+                let chunk: BTreeSet<String> = left.by_ref().take(SESSION_CHUNK).collect();
+                for (id, row) in session::rebuild(&ts, &fs, &chunk, &skip, HashMap::new())? {
+                    self.traces.delete_term(Term::from_field_text(fs.ss_id, &id));
+                    if let Some(doc) = row {
+                        self.traces.add_document(doc)?;
+                    }
+                }
+            }
+            self.cache.forget_nums(&nums);
+        }
+        self.commit_inner(false, Some(Alone::Delete(&nums, taken)))?;
+        report.segments_with_deleted = self.dead_segments()?.len() as u64;
+        Ok(report)
+    }
+
+    /// Deletes the scores of these traces (terms of the trace id field). Returns how many there were.
+    fn delete_scores(&mut self, ts: &Searcher, traces: Vec<Term>) -> Result<u64> {
+        let scores = BooleanQuery::intersection(vec![
+            Box::new(TermSetQuery::new(traces)) as Box<dyn Query>,
+            Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_SCORE), IndexRecordOption::Basic)),
+        ]);
+        let n = ts.search(&scores, &Count)? as u64;
+        if n > 0 {
+            self.traces.delete_query(Box::new(scores))?;
+        }
+        Ok(n)
+    }
+
+    /// A delete stopped between its two commits: the traces index has it, the span index still has the spans of
+    /// the deleted traces. Finish it. The delete was a commit of its own and every span has a summary with its
+    /// trace number at every whole commit, so the spans to delete are exactly those whose number has no summary
+    /// now. One bit per trace, no list in the commit record.
+    pub(super) fn finish_delete(&mut self, seq: u64) -> Result<()> {
+        let mut live = NumSet::default();
+        for seg in self.treader.searcher().segment_readers() {
+            let num = seg.fast_fields().u64(f::TRACE_NUM)?;
+            for doc in 0..seg.max_doc() {
+                if let Some(n) = num.first(doc).filter(|_| !seg.is_deleted(doc)) {
+                    live.insert(n);
+                }
+            }
+        }
+        self.index.delete_query(Box::new(ByNum::new(Arc::new(live), false)))?;
+        self.finish_spans(seq)
+    }
+
+    /// The committed segments of both indexes that hold deleted documents.
+    fn dead_segments(&self) -> Result<Vec<SegmentId>> {
+        let mut out = Vec::new();
+        for w in [&self.index, &self.traces] {
+            out.extend(w.index().searchable_segment_metas()?.into_iter().filter(|m| m.num_deleted_docs() > 0).map(|m| m.id()));
+        }
+        Ok(out)
+    }
+
+    /// One round of `Store::purge_deleted`: starts a merge of its own for every committed segment that holds
+    /// deleted documents and is not in `clean`. A merge of one segment writes it again without them. The caller
+    /// waits for the merges; this thread goes on with the writes.
+    ///
+    /// The first round commits first, also with nothing to write. The log files of everything written so far go
+    /// with that commit. And the commit record of the commit before becomes a deleted document, which this purge
+    /// removes: the record of a commit with a `delete_trace` names the trace and holds its scores as they were.
+    // ponytail: the commit lets the merge rule start merges too, and a merge here can hold the same segment as one
+    // of those. One of the two is then thrown away (Tantivy keeps the first that ends). Hold the rule during the
+    // commit if a purge on a busy store shows much double work.
+    pub(super) fn purge_round(&mut self, first: bool, clean: &HashSet<SegmentId>) -> Result<Vec<Rewrite>> {
+        if first {
+            self.dirty = true;
+            self.commit()?;
+        }
+        let mut jobs = Vec::new();
+        for w in [&mut self.index, &mut self.traces] {
+            for meta in w.index().searchable_segment_metas()? {
+                if meta.num_deleted_docs() > 0 && !clean.contains(&meta.id()) {
+                    let (docs, dead) = (meta.num_docs() as u64, meta.num_deleted_docs() as u64);
+                    jobs.push(Rewrite { id: meta.id(), docs, dead, done: w.merge(&[meta.id()]) });
+                }
+            }
+        }
+        Ok(jobs)
+    }
+
+    /// The end of a purge: this store's readers move to the segments as they are now, so the files of the old
+    /// segments are held by no one here and their bytes are free. (Between commits the readers stay on the
+    /// segments of the last commit; a merge alone does not move them.) Returns the segments with deleted documents.
+    pub(super) fn purge_end(&mut self) -> Result<Vec<SegmentId>> {
+        self.reader.reload()?;
+        self.treader.reload()?;
+        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.dead_segments()
+    }
+}
+
+/// The documents with a trace number in the set (`inside`), or with a trace number that is not in it.
+#[derive(Clone)]
+struct ByNum {
+    set: Arc<NumSet>,
+    inside: bool,
+    /// The smallest and the largest number in the set (an empty set: `lo > hi`).
+    lo: u64,
+    hi: u64,
+}
+
+impl std::fmt::Debug for ByNum {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ByNum({} numbers, inside: {})", self.set.len, self.inside)
+    }
+}
+
+impl ByNum {
+    fn new(set: Arc<NumSet>, inside: bool) -> ByNum {
+        let lo = set.words.iter().position(|w| *w != 0).map_or(u64::MAX, |i| i as u64 * 64 + set.words[i].trailing_zeros() as u64);
+        let hi = set.words.iter().rposition(|w| *w != 0).map_or(0, |i| i as u64 * 64 + 63 - set.words[i].leading_zeros() as u64);
+        ByNum { set, inside, lo, hi }
+    }
+
+    fn has(&self, n: u64) -> bool {
+        self.set.contains(n) == self.inside
+    }
+}
+
+impl Query for ByNum {
+    fn weight(&self, _: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl Weight for ByNum {
+    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+        let col = seg.fast_fields().u64(f::TRACE_NUM)?;
+        let mut docs = BitSet::with_max_value(seg.max_doc());
+        // A segment with no number of the set (the range is in the column header) is not read.
+        if !self.inside || (col.max_value() >= self.lo && col.min_value() <= self.hi) {
+            for doc in 0..seg.max_doc() {
+                if col.first(doc).is_some_and(|n| self.has(n)) {
+                    docs.insert(doc);
+                }
+            }
+        }
+        Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        match seg.fast_fields().u64(f::TRACE_NUM)?.first(doc).is_some_and(|n| self.has(n)) {
+            true => Ok(Explanation::new("trace number", 1.0)),
+            false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+        }
+    }
+}

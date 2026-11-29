@@ -1,5 +1,5 @@
 //! Model-based (differential) test. A random stream of `write`, `upsert`, `delete_trace`, `write_scores`, `drop_before`,
-//! `commit`, close/drop/reopen, crashes (directory copies, torn log records) and read-only opens goes into a
+//! `delete_traces`, `purge_deleted`, `commit`, close/drop/reopen, crashes (directory copies, torn log records) and read-only opens goes into a
 //! real Store and into a naive in-memory reference that implements the documented semantics from scratch (it never calls the crate's private code). After every
 //! commit, every trace, every score list and many random queries are compared exactly.
 //!
@@ -9,6 +9,10 @@
 //!   current state visible. Accepted writes survive close, drop and (with a write log) crashes.
 //! - `drop_before` (retention) rounds its cutoff down to a whole hour and removes every span that started before
 //!   it; a trace that had spans and has none left loses its scores. It commits, so it survives a crash with no log.
+//! - `delete_traces` removes whole traces with their scores: every trace with a span of the user or of the session,
+//!   every listed trace (its scores also when it has no span), or every trace that the filter matches (the rule of
+//!   `find_traces`). It commits. An empty id, a filter with no condition and an invalid filter are refused.
+//!   `purge_deleted` changes no answer and leaves no segment with a deleted document.
 //! - trace summaries are computed from the live spans at query time (trace.rs `summarize` rules): root = the span
 //!   with no parent, earliest (ties: smallest span id), else the earliest span; started_at = earliest start;
 //!   ended_at = latest end; user/session from the root, else from the earliest span that has one; saturating sums.
@@ -145,8 +149,10 @@ struct Cfg {
     big_numbers: bool,
     /// Percent of the operations that are a `drop_before`.
     drop_pct: u64,
+    /// Percent of the operations that are a `delete_traces` (some with a `purge_deleted` after).
+    delete_pct: u64,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0 };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0 };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -583,6 +589,29 @@ impl State {
             traces_cut: cut.len() as u64,
             segments_removed: 0,
         }
+    }
+    /// `Store::delete_traces`: the (traces, spans, scores) that go.
+    fn delete_traces(&mut self, what: &DeleteTraces) -> (u64, u64, u64) {
+        let gone: BTreeSet<String> = self
+            .by_trace()
+            .iter()
+            .filter(|(tid, spans)| match what {
+                DeleteTraces::UserId(u) => spans.iter().any(|s| s.user_id.as_ref() == Some(u)),
+                DeleteTraces::SessionId(x) => spans.iter().any(|s| s.session_id.as_ref() == Some(x)),
+                DeleteTraces::TraceIds(ids) => ids.iter().any(|i| i == *tid),
+                DeleteTraces::Filter(tf) => self.trace_matches(tf, &summarize(tid, spans), spans),
+            })
+            .map(|(tid, _)| tid.to_string())
+            .collect();
+        // The scores of a listed trace go also when it has no span.
+        let listed: BTreeSet<&String> = match what {
+            DeleteTraces::TraceIds(ids) => ids.iter().collect(),
+            _ => BTreeSet::new(),
+        };
+        let (spans, scores) = (self.spans.len(), self.scores.len());
+        self.spans.retain(|s| !gone.contains(&s.trace_id));
+        self.scores.retain(|k, _| !gone.contains(&k.0) && !listed.contains(&k.0));
+        (gone.len() as u64, (spans - self.spans.len()) as u64, (scores - self.scores.len()) as u64)
     }
     fn write_scores(&mut self, v: &[Score]) {
         for s in v {
@@ -2504,10 +2533,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             hist.extend(op.between);
             hist.push(m.cur.clone());
             if op.committed {
-                // A drop commits what was written before it, and itself: the history starts again here.
+                // A drop or a delete commits what was written before it, and itself: the history starts again here.
                 m.vis = m.cur.clone();
                 hist = vec![m.vis.clone()];
-                verify(&ctx(c, "after drop_before"), &st, &m.vis, &g.tids, &[]);
+                verify(&ctx(c, "after a call that commits (drop_before, delete_traces)"), &st, &m.vis, &g.tids, &[]);
             }
         }
         match g.r.below(8) {
@@ -2553,6 +2582,8 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 assert!(matches!(ro.write_scores(vec![Score::new("x", "n", 1.0, 0)]), Err(Error::ReadOnly)));
                 assert!(matches!(ro.delete_trace("x"), Err(Error::ReadOnly)));
                 assert!(matches!(ro.drop_before(0), Err(Error::ReadOnly)));
+                assert!(matches!(ro.delete_user("u1"), Err(Error::ReadOnly)));
+                assert!(matches!(ro.purge_deleted(), Err(Error::ReadOnly)));
                 assert!(matches!(ro.commit(), Err(Error::ReadOnly)));
                 ro.close().unwrap();
                 // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
@@ -2599,11 +2630,69 @@ fn print_drops(test: &str) {
     eprintln!("{test}: drop_before so far, all tests of this run: {calls} calls, {spans} spans dropped, {traces} traces dropped, {cut} traces cut, {segments} segments removed whole");
 }
 
+/// What the deletes of all cases did, by kind (user, session, id list, filter): calls, calls refused, calls that
+/// removed a trace, traces, spans and scores removed, traces left after the call.
+static DELETES: [[AtomicUsize; 7]; 4] = [const { [const { AtomicUsize::new(0) }; 7] }; 4];
+/// The purges: calls, segments written again, deleted documents that left the files.
+static PURGES: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+fn print_deletes(test: &str) {
+    for (kind, row) in ["user", "session", "id list", "filter"].iter().zip(&DELETES) {
+        let [calls, refused, hit, traces, spans, scores, left] = [0, 1, 2, 3, 4, 5, 6].map(|i| row[i].load(Ordering::Relaxed));
+        eprintln!("{test}: delete_traces by {kind} so far, all tests of this run: {calls} calls, {refused} refused, {hit} removed a trace, {traces} traces, {spans} spans, {scores} scores removed, {left} traces left after them");
+    }
+    let [calls, segments, docs] = [0, 1, 2].map(|i| PURGES[i].load(Ordering::Relaxed));
+    eprintln!("{test}: purge_deleted so far: {calls} calls, {segments} segments written again, {docs} deleted documents removed");
+}
+
+/// A `delete_traces` of a random kind, sometimes with a `purge_deleted` after it.
+fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
+    let (kind, what) = match g.r.below(10) {
+        0..=2 => (0, DeleteTraces::UserId(g.val(USERS))),
+        3 | 4 => (1, DeleteTraces::SessionId(g.val(SESSIONS))),
+        5 | 6 => (2, DeleteTraces::TraceIds((0..g.r.below(4)).map(|_| if g.r.chance(10) { g.orphan.clone() } else { g.some_tid() }).collect())),
+        _ => (3, DeleteTraces::Filter(g.trace_filter(cur, 2))),
+    };
+    log!("X {}", serde_json::to_string(&what).unwrap());
+    let count = |i: usize, n: u64| DELETES[kind][i].fetch_add(n as usize, Ordering::Relaxed);
+    count(0, 1);
+    let refused = match &what {
+        DeleteTraces::UserId(id) | DeleteTraces::SessionId(id) => id.is_empty(),
+        DeleteTraces::TraceIds(_) => false,
+        DeleteTraces::Filter(tf) => !valid_trace(tf) || serde_json::to_value(tf).unwrap() == serde_json::to_value(TraceFilter::default()).unwrap(),
+    };
+    let got = st.delete_traces(&what);
+    if refused {
+        assert!(matches!(got, Err(Error::InvalidQuery(_))), "delete_traces({what:?}) must be refused, got {got:?}");
+        count(1, 1);
+        return Applied { between: None, committed: false };
+    }
+    let got = got.unwrap_or_else(|e| panic!("delete_traces({what:?}) failed: {e}"));
+    let want = cur.delete_traces(&what);
+    assert_eq!((got.traces_deleted, got.spans_deleted, got.scores_deleted), want, "delete_traces({what:?}) reported {got:?}");
+    for (i, n) in [(2, u64::from(want.0 > 0)), (3, want.0), (4, want.1), (5, want.2), (6, cur.by_trace().len() as u64)] {
+        count(i, n);
+    }
+    // An empty list is done before it reaches the writer: no commit.
+    let mut committed = !matches!(&what, DeleteTraces::TraceIds(ids) if ids.is_empty());
+    if g.r.chance(30) {
+        log!("P");
+        let p = st.purge_deleted().unwrap_or_else(|e| panic!("purge_deleted failed: {e}"));
+        let dead: Vec<SegmentInfo> = st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).collect();
+        assert!(p.segments_with_deleted == 0 && dead.is_empty(), "purge_deleted left deleted documents: {p:?} {dead:?}");
+        for (n, v) in PURGES.iter().zip([1, p.segments_rewritten, p.docs_removed]) {
+            n.fetch_add(v as usize, Ordering::Relaxed);
+        }
+        committed = true;
+    }
+    Applied { between: None, committed }
+}
+
 /// What `apply_random_op` did.
 struct Applied {
     /// The state between the two calls of a delete + write again.
     between: Option<State>,
-    /// The call committed (`drop_before`).
+    /// The call committed (`drop_before`, `delete_traces`, `purge_deleted`).
     committed: bool,
 }
 
@@ -2619,6 +2708,9 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             n.fetch_add(v as usize, Ordering::Relaxed);
         }
         return Applied { between: None, committed: true };
+    }
+    if g.cfg.delete_pct > 0 && g.r.chance(g.cfg.delete_pct) {
+        return apply_delete(g, st, cur);
     }
     let mut between = None;
     let ti = g.r.below(g.tids.len() as u64) as usize;
@@ -2758,8 +2850,8 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 #[test]
 fn model_small() {
     par(seeds(0..32), |seed| {
-        // Two seeds of three have drops.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 } };
+        // Two seeds of three have drops, one of two has deletes.
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 } };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -2773,19 +2865,28 @@ fn model_small() {
         let every_seed = std::env::var_os("MODEL_SEED").is_none();
         assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few aggregates of the shape {name:?}: {with_rows} with rows of {all}");
     }
+    print_deletes("model_small");
 }
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4 }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4 }, 12, 20, 40));
     print_drops("model_long");
+    print_deletes("model_long");
 }
 
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20 }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3 }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
+}
+
+/// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
+#[test]
+fn model_deletes() {
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16 }, 4 + seed as usize % 9, 8, 20));
+    print_deletes("model_deletes");
 }
 
 // ---------------------------------------------------------------- targeted checks
