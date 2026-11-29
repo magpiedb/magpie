@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Mastra observability storage (spans and traces) on Magpie, with full-text search over span input and output.",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

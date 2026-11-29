@@ -80,3 +80,7 @@ bench/magpie/run.sh dev zstd live        # same, written like live agents write:
 ```
 
 Bigger runs (`small` 1.1 GB, `heavy` 4.8 GB, the scale test, the other engines) are described in [bench/SPEC.md](bench/SPEC.md) and [bench/scale/README.md](bench/scale/README.md). Do not run two timed runs at the same time: the numbers will be wrong.
+
+## License
+
+Apache-2.0 ([LICENSE](LICENSE)). You may use, change and ship Magpie, also in paid products, if you keep the license and copyright notices.

@@ -201,9 +201,9 @@ Each milestone ends with something a user can run, and a check that fails if it 
 
 | # | decision | options | my pick |
 |---|---|---|---|
-| P1 | License | (a) Apache-2.0: same as Tantivy, easy for companies to adopt. (b) AGPL: protects against a cloud copy, but many companies block it. | (a) Apache-2.0. Companies can adopt it without a legal review, and platform teams can build on it. |
+| P1 | License | Decided by Anurag, 2026-11-29: **Apache-2.0** (`LICENSE`). Companies can adopt it without a long legal review, and platform teams can build on it. The cost: a cloud company may sell Magpie as a service without sharing its changes. | done |
 | P2 | First user | Decided by Anurag, 2026-11-29: any company. The doors are OpenTelemetry and the library. Framework adapters are optional (section 3). | done |
-| P3 | Name | Keep "Magpie", or pick a new one before M6. Check the npm and crates.io names before M3. | Decide before M3. It does not block M1. |
+| P3 | Name | Decided by Anurag, 2026-11-29: **Magpie**. npm `magpie` is taken, so the packages are `@magpie/node` and `@magpie/mastra` (the npm org `magpie` must be created first); crates `magpie-core`, `magpie-server` (free on 2026-11-29; `magpie` is taken). Check in ANU-14. | done |
 
 ## 13. Risks
 
@@ -285,7 +285,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 **Next, in this order:**
 1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
-3. Decisions for Anurag: license and name (ANU-14), the Tantivy bug report (ANU-21).
+3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
 4. M3: publish the Node package (ANU-23), one JSON shape (ANU-26), a Python package (ANU-33).
 5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
 6. Research for every company: how other products keep and query traces (ANU-31), many customers in one store (ANU-34), import from other stores (ANU-32).
