@@ -5,7 +5,7 @@
 //! on the JavaScript thread. Input is checked when it is parsed (unknown fields, wrong types), so a bad call is a JS
 //! error, never a crash.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use magpiedb as mc;
@@ -68,6 +68,61 @@ impl NativeStore {
         })
         .await
     }
+
+    /// Starts an export: `kind` is "spans" (`arg`: an `ExportQuery`) or "scores" (a `ScoreExportQuery`), as JSON.
+    /// The export reads the commit the store shows now; `NativeExport::next` gives its chunks.
+    #[napi]
+    pub async fn export(&self, kind: String, arg: String) -> napi::Result<NativeExport> {
+        let inner = self.inner.clone();
+        blocking(move || {
+            let guard = inner.read().map_err(|_| "store lock poisoned")?;
+            let s = guard.as_ref().ok_or("store is closed")?;
+            let ex = match kind.as_str() {
+                "spans" => s.export(&parse::<Option<mc::ExportQuery>>(&arg)?.unwrap_or_default()),
+                "scores" => s.export_scores(&parse::<Option<mc::ScoreExportQuery>>(&arg)?.unwrap_or_default()),
+                _ => return Err(format!("unknown export {kind:?}")),
+            };
+            Ok(NativeExport { inner: Arc::new(Mutex::new(Some(ex.map_err(|e| e.to_string())?))) })
+        })
+        .await
+    }
+}
+
+/// An export that is being read. None after its last chunk, after an error and after `close`: the files it held
+/// are free then.
+#[napi]
+pub struct NativeExport {
+    inner: Arc<Mutex<Option<mc::Export>>>,
+}
+
+#[napi]
+impl NativeExport {
+    /// The next chunk: whole JSON lines, each ended by `\n`. `null` after the last chunk. Made on a blocking
+    /// thread, when it is asked for.
+    #[napi]
+    pub async fn next(&self) -> napi::Result<Option<String>> {
+        let inner = self.inner.clone();
+        blocking(move || {
+            let mut guard = inner.lock().map_err(|_| "export lock poisoned")?;
+            let chunk = guard.as_mut().and_then(Iterator::next).transpose().map_err(|e| e.to_string());
+            if !matches!(chunk, Ok(Some(_))) {
+                *guard = None;
+            }
+            chunk
+        })
+        .await
+    }
+
+    /// Gives the export up. A second close does nothing.
+    #[napi]
+    pub async fn close(&self) -> napi::Result<()> {
+        let inner = self.inner.clone();
+        blocking(move || {
+            *inner.lock().map_err(|_| "export lock poisoned")? = None;
+            Ok(())
+        })
+        .await
+    }
 }
 
 fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
@@ -84,6 +139,11 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
         "getTrace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "getScores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
+        "traceSpans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
+        "getSpan" => {
+            let k: mc::SpanKey = parse(arg)?;
+            out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)
+        }
         "findTraces" => {
             let l = s.find_traces(&parse(arg)?).map_err(e)?;
             for t in &l.traces {

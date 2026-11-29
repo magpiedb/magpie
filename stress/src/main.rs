@@ -1243,6 +1243,562 @@ fn child_big(a: &[String]) -> R<()> {
     Ok(())
 }
 
+// ---------- 3b. bigtrace: one trace of 30,000 spans, one of 100,000, one span of 30 MB ----------
+/// Spans of the big trace in one batch, batches between two commits, and the page size of the list walk.
+const BIG_BATCH: u64 = 100;
+const BIG_COMMIT_EVERY: u64 = 5;
+const BIG_PAGE: usize = 1_000;
+const BIG_BASE: i64 = 1_700_000_500_000;
+
+/// Bytes of the input of each span of the big trace (a prompt; the same when the span starts and when it ends).
+const BIG_INPUT: usize = 2048;
+
+/// Span `i` of the trace of `n` spans (`big<n>`): a tree (the parent of span i is span (i - 1) / 4), two spans
+/// per millisecond (so ties go by span id), ids that sort like `i`. So the trace in order is i = 0, 1, 2, ...
+fn big_span(n: u64, i: u64, ended: bool) -> Span {
+    let mut s = gen_span("big", n, i as u32, ended);
+    let old = s.started_at;
+    s.input = text(BIG_INPUT, i, "");
+    s.span_id = format!("s{i:06}");
+    s.parent_span_id = (i > 0).then(|| format!("s{:06}", (i - 1) / 4));
+    s.started_at = BIG_BASE + (i / 2) as i64;
+    s.ended_at = s.ended_at.map(|e| s.started_at + (e - old));
+    s
+}
+/// The small trace written next to batch `b` of the big trace: 4 spans.
+fn other_trace(b: u64) -> Vec<Span> {
+    (0..4).map(|i| gen_span("o", b, i, true)).collect()
+}
+/// The row of the light list that a span must give.
+fn light(s: &Span) -> TraceSpan {
+    TraceSpan {
+        span_id: s.span_id.clone(),
+        parent_span_id: s.parent_span_id.clone(),
+        name: s.name.clone(),
+        kind: s.kind.clone(),
+        model: s.model.clone(),
+        started_at: s.started_at,
+        ended_at: s.ended_at,
+        has_error: s.has_error(),
+        input_tokens: s.input_tokens,
+        output_tokens: s.output_tokens,
+        cost: s.cost,
+    }
+}
+/// Bytes of a value as JSON, without building the text.
+fn json_bytes(v: &impl serde::Serialize) -> u64 {
+    struct Count(u64);
+    impl Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len() as u64;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    serde_json::to_writer(&mut c, v).unwrap();
+    c.0
+}
+/// "AC Power" or "Battery Power" (macOS `pmset`); "unknown" elsewhere.
+fn power() -> String {
+    let o = Command::new("pmset").args(["-g", "batt"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    o.split('\'').nth(1).unwrap_or("unknown").to_string()
+}
+
+/// Each step runs in a process of its own, so its peak memory (the kernel's highest `phys_footprint` of the process)
+/// is the cost of that step alone, on a store that was closed and opened again.
+fn bigtrace(_a: &[String]) -> R<()> {
+    let dir = fresh("bigtrace")?;
+    let ac = power() == "AC Power";
+    let mut pass = true;
+    let mut run = |step: &str, d: &Path, n: u64| -> Value {
+        let (mut v, code) = run_child(&["child-bigtrace".into(), step.into(), d.to_str().unwrap().into(), s(n)]);
+        pass &= code == 0 && v["pass"] == true;
+        eprintln!("bigtrace {n} {step}: {} ms (a time on this machine now, not a result){}", v["ms"], if v["pass"] == true { "" } else { "  FAILED" });
+        match v.as_object_mut() {
+            None => json!({"pass": false, "exit_code": code}),
+            Some(o) => {
+                if !ac {
+                    o.remove("ms"); // on battery a time is not a result (AGENTS.md rule 2)
+                }
+                v
+            }
+        }
+    };
+    let mut traces = vec![];
+    for n in [30_000u64, 100_000] {
+        let d = dir.join(format!("t{n}"));
+        let mut r = json!({"spans": n});
+        for step in ["write", "open", "list", "pages", "get_span", "get_trace", "summary", "export", "delete"] {
+            r[step] = run(step, &d, n);
+        }
+        let _ = fs::remove_dir_all(&d);
+        traces.push(r);
+    }
+    let d = dir.join("span");
+    let mut one = json!({"span_mb": 30});
+    for step in ["span-write", "open", "span-find", "span-get", "span-list", "span-export"] {
+        one[step] = run(step, &d, 0);
+    }
+    let v = json!({"pass": pass, "power": power(), "times_in_file": ac, "batch_spans": BIG_BATCH, "batches_per_commit": BIG_COMMIT_EVERY, "page_rows": BIG_PAGE,
+        "span_input_bytes": BIG_INPUT,
+        "footprint": "footprint_peak_mb: the highest phys_footprint of the step's process (it opens the store, runs the step, checks every answer). The step 'open' is the store opened and nothing more. footprint_peak_of_the_call_mb, footprint_peak_of_the_export_mb: the same counter read right after the call (or after an export whose chunks are only counted), before the checker makes its own copy of the answer: the store's own cost. footprint_after_the_call_mb: with the answer still held, and with what the allocator has not yet given back.",
+        "traces": traces, "span_30mb": one});
+    finish("bigtrace", v, &dir)
+}
+
+/// What the store must hold after the write step for the trace of `n` spans: every trace with its spans (as
+/// `get_trace` returns them) and its scores.
+fn big_expect(n: u64) -> std::collections::HashMap<String, Exp> {
+    let mut m = std::collections::HashMap::new();
+    let mut score = gen_score(n, "big", 0.5);
+    score.span_id = Some("s000007".into());
+    m.insert(format!("big{n}"), Exp { spans: (0..n).map(|i| big_span(n, i, true)).collect(), scores: vec![gen_score(n, "big", 1.0), score] });
+    for b in 0..n.div_ceil(BIG_BATCH) {
+        let mut spans = other_trace(b);
+        spans.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
+        m.insert(format!("o{b}"), Exp { spans, scores: if b % 10 == 0 { vec![gen_score(b, "o", 0.25)] } else { vec![] } });
+    }
+    for e in m.values_mut() {
+        sort_scores(&mut e.scores);
+    }
+    m
+}
+
+fn child_bigtrace(a: &[String]) -> R<()> {
+    let (step, dir, n): (&str, &str, u64) = (&a[2], &a[3], a[4].parse()?);
+    let big = format!("big{n}");
+    let batches = n.div_ceil(BIG_BATCH);
+    let read_only = Options { read_only: true, ..base_opts() };
+    // No commit timer: the step commits where it says, so every run makes the same commits.
+    let writer = Options { commit_interval: None, ..base_opts() };
+    let mut f: Vec<String> = vec![];
+    let mut out = json!({});
+    let t = Instant::now();
+    let mut bad = |m: String| {
+        if f.len() < 6 {
+            f.push(m);
+        }
+    };
+    let tail = " omega needle zeta";
+    let big_len = 30usize << 20;
+    match step {
+        // As a live agent writes it: batches by `upsert`, every 4th span first when it starts and again in the next
+        // batch when it ends, a small trace of another agent with each batch, a commit every few batches.
+        "write" => {
+            let st = Store::open(dir, writer)?;
+            let (mut open, mut calls, mut commits, mut text) = (Vec::<u64>::new(), 0u64, 0u64, 0u64);
+            for b in 0..batches {
+                let mut spans: Vec<Span> = open.drain(..).map(|i| big_span(n, i, true)).collect();
+                for i in b * BIG_BATCH..((b + 1) * BIG_BATCH).min(n) {
+                    spans.push(big_span(n, i, i % 4 != 0));
+                    if i % 4 == 0 {
+                        open.push(i);
+                    }
+                }
+                calls += spans.len() as u64;
+                st.upsert(spans)?;
+                st.write(other_trace(b))?;
+                if b % 10 == 0 {
+                    st.write_scores(vec![gen_score(b, "o", 0.25)])?;
+                }
+                if b % BIG_COMMIT_EVERY == BIG_COMMIT_EVERY - 1 {
+                    st.commit()?;
+                    commits += 1;
+                }
+            }
+            calls += open.len() as u64;
+            st.upsert(open.drain(..).map(|i| big_span(n, i, true)))?;
+            let mut on_span = gen_score(n, "big", 0.5);
+            on_span.span_id = Some("s000007".into());
+            st.write_scores(vec![gen_score(n, "big", 1.0), on_span])?;
+            st.commit()?;
+            commits += 1;
+            for i in 0..n {
+                let s = big_span(n, i, true);
+                text += (s.input.len() + s.output.len()) as u64;
+            }
+            if (st.span_count(), st.trace_count()) != (n + batches * 4, batches + 1) {
+                bad(format!("after the load: {} spans, {} traces; expected {} and {}", st.span_count(), st.trace_count(), n + batches * 4, batches + 1));
+            }
+            out = json!({"spans_in_trace": n, "span_versions_written": calls, "batches": batches, "commits": commits, "other_traces": batches, "other_spans": batches * 4,
+                "text_bytes_of_trace": text, "segments_before_close": st.segment_count()});
+            st.close()?;
+            let st = Store::open(dir, read_only)?;
+            out["segments"] = st.segment_count().into();
+            out["disk_mb"] = mb(st.disk_bytes()?).into();
+        }
+        "open" => {
+            let st = Store::open(dir, read_only)?;
+            out = json!({"spans_in_store": st.span_count(), "segments": st.segment_count()});
+        }
+        // The whole light list in one call.
+        "list" => {
+            let st = Store::open(dir, read_only)?;
+            let open_mb = mb(rss_now());
+            let p = st.trace_spans(&TraceSpansQuery { trace_id: big.clone(), limit: n as usize + 10, cursor: None })?;
+            let (held_mb, call_mb) = (mb(rss_now()), mb(peak_foot()));
+            if p.count != n || p.spans.len() as u64 != n || p.next_cursor.is_some() {
+                bad(format!("count {}, {} rows, cursor {:?}; expected {n} rows and no cursor", p.count, p.spans.len(), p.next_cursor));
+            }
+            for (i, row) in p.spans.iter().enumerate() {
+                let want = light(&big_span(n, i as u64, true));
+                if *row != want {
+                    bad(format!("row {i}: {row:?}, expected {want:?}"));
+                }
+            }
+            let with_parent = p.spans.iter().filter(|r| r.parent_span_id.is_some()).count();
+            out = json!({"rows": p.spans.len(), "rows_checked": p.spans.len(), "stored_spans_read_for_the_parent_id": with_parent, "json_bytes": json_bytes(&p),
+                "footprint_after_open_mb": open_mb, "footprint_after_the_call_mb": held_mb, "footprint_peak_of_the_call_mb": call_mb});
+        }
+        // The list as a screen reads it: pages of 1,000 by cursor. Every row of every page is checked.
+        "pages" => {
+            let st = Store::open(dir, read_only)?;
+            let mut q = TraceSpansQuery { trace_id: big.clone(), limit: BIG_PAGE, cursor: None };
+            let (mut i, mut pages, mut largest) = (0u64, 0u64, 0u64);
+            loop {
+                let p = st.trace_spans(&q)?;
+                pages += 1;
+                largest = largest.max(json_bytes(&p));
+                if p.count != n || (p.spans.len() != BIG_PAGE && p.next_cursor.is_some()) || p.spans.is_empty() {
+                    bad(format!("page {pages}: count {}, {} rows, cursor {}", p.count, p.spans.len(), p.next_cursor.is_some()));
+                }
+                for row in &p.spans {
+                    let want = light(&big_span(n, i, true));
+                    if *row != want {
+                        bad(format!("page {pages}, row {i}: {row:?}, expected {want:?}"));
+                    }
+                    i += 1;
+                }
+                match p.next_cursor {
+                    Some(c) if pages <= n => q.cursor = Some(c),
+                    Some(_) => {
+                        bad("the pages do not end".into());
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            if i != n || pages != n.div_ceil(BIG_PAGE as u64) {
+                bad(format!("{i} rows in {pages} pages; expected {n} rows in {} pages", n.div_ceil(BIG_PAGE as u64)));
+            }
+            out = json!({"pages": pages, "rows_checked": i, "largest_page_json_bytes": largest});
+        }
+        // The text of single steps, without the trace.
+        "get_span" => {
+            let st = Store::open(dir, read_only)?;
+            let ids = [0, 1, n / 2, n - 1];
+            for i in ids {
+                let want = big_span(n, i, true);
+                match st.get_span(&big, &want.span_id)? {
+                    Some(got) if got == want => {}
+                    got => bad(format!("get_span({i}): {got:?}, expected {want:?}")),
+                }
+            }
+            if st.get_span(&big, "nope")?.is_some() || st.get_span("nope", "s000001")?.is_some() {
+                bad("get_span of a span that is not there gave a span".into());
+            }
+            out = json!({"spans_fetched": ids.len()});
+        }
+        // What the light list is for: the whole trace in one answer.
+        "get_trace" => {
+            let st = Store::open(dir, read_only)?;
+            let open_mb = mb(rss_now());
+            let spans = st.get_trace(&big)?;
+            let (held_mb, call_mb) = (mb(rss_now()), mb(peak_foot()));
+            if spans.len() as u64 != n {
+                bad(format!("get_trace: {} spans, expected {n}", spans.len()));
+            }
+            let mut text = 0u64;
+            for (i, sp) in spans.iter().enumerate() {
+                text += (sp.input.len() + sp.output.len()) as u64;
+                let want = big_span(n, i as u64, true);
+                if *sp != want {
+                    bad(format!("span {i}: {sp:?}, expected {want:?}"));
+                }
+            }
+            out = json!({"spans": spans.len(), "spans_checked": spans.len(), "text_bytes": text, "json_bytes": json_bytes(&spans),
+                "footprint_after_open_mb": open_mb, "footprint_after_the_call_mb": held_mb, "footprint_peak_of_the_call_mb": call_mb});
+        }
+        // Every trace summary (one list query and one by id), every span and score, every session row, and the
+        // row of the big trace in a list with previews. The step holds the expected store: its memory is not a result.
+        "summary" => {
+            let st = Store::open(dir, read_only)?;
+            let exp = big_expect(n);
+            let ids: Vec<String> = exp.keys().cloned().collect();
+            let total: u64 = exp.values().map(|e| e.spans.len() as u64).sum();
+            let ex = |i: usize| Exp { spans: exp[&ids[i]].spans.clone(), scores: exp[&ids[i]].scores.clone() };
+            for m in verify(&st, &ids, &ex, total, &["nope".to_string()], ids.len()) {
+                bad(m);
+            }
+            let traces: std::collections::HashMap<String, Vec<Span>> = exp.iter().map(|(k, e)| (k.clone(), e.spans.clone())).collect();
+            if let Some(m) = check_sessions(&st, &traces) {
+                bad(m);
+            }
+            // The list of the traces of the big trace's session, with previews: the big trace's row.
+            let session = exp[&big].spans[0].session_id.clone();
+            let l = st.find_traces(&TraceQuery { filter: TraceFilter { session_id: session.clone(), ..Default::default() }, sort: Sort::Oldest, limit: 50, preview_chars: Some(40), ..Default::default() })?;
+            let root = &exp[&big].spans[0];
+            let cut = |t: &str| t.chars().take(40).collect::<String>();
+            let want = TraceRef { input_preview: Some(cut(&root.input)), output_preview: Some(cut(&root.output)), ..expect_ref(&big, &exp[&big].spans) };
+            let in_session = traces.values().filter(|sp| expect_ref("", sp).session_id == session).count() as u64;
+            match l.traces.iter().find(|r| r.trace_id == big) {
+                Some(got) if *got == want && l.count == in_session => {}
+                got => bad(format!("list row of {big} in session {session:?}: {got:?} (count {}), expected {want:?} (count {in_session})", l.count)),
+            }
+            let srow = st.get_session(session.as_deref().unwrap_or(""))?.map(|s| s.session);
+            out = json!({"traces_checked": ids.len(), "spans_checked": total, "sessions_checked": expect_sessions(&traces).len(),
+                "big_trace": {"span_count": want.span_count, "error_count": want.error_count, "input_tokens": want.input_tokens, "output_tokens": want.output_tokens, "cost_nanos": want.cost_nanos},
+                "its_session": srow.map(|s| json!({"session_id": s.session_id, "trace_count": s.trace_count, "span_count": s.span_count, "cost_nanos": s.cost_nanos})),
+                "footprint_peak_is_of_the_checker": true});
+        }
+        // The whole store as JSON lines, read chunk by chunk and dropped. Every line is checked.
+        "export" => {
+            let st = Store::open(dir, read_only)?;
+            let open_mb = mb(rss_now());
+            // First the export alone, each chunk dropped when the next is asked for: its memory. Then again, checked.
+            let (mut bytes, mut chunks, mut largest) = (0u64, 0u64, 0usize);
+            for chunk in st.export(&ExportQuery::default())? {
+                let chunk = chunk?;
+                (chunks, bytes, largest) = (chunks + 1, bytes + chunk.len() as u64, largest.max(chunk.len()));
+            }
+            let export_mb = mb(peak_foot());
+            let (mut lines, mut last, mut of_big) = (0u64, i64::MIN, 0u64);
+            for chunk in st.export(&ExportQuery::default())? {
+                let chunk = chunk?;
+                for line in chunk.split_terminator('\n') {
+                    lines += 1;
+                    let sp: Span = serde_json::from_str(line)?;
+                    if sp.started_at < last {
+                        bad(format!("line {lines}: start {} after start {last}", sp.started_at));
+                    }
+                    last = sp.started_at;
+                    let i: u64 = sp.span_id.trim_start_matches('s').parse().unwrap_or(0);
+                    let want = if sp.trace_id == big {
+                        of_big += 1;
+                        big_span(n, i, true)
+                    } else {
+                        gen_span("o", sp.trace_id[1..].parse()?, i as u32, true)
+                    };
+                    if sp != want {
+                        bad(format!("line {lines}: {sp:?}, expected {want:?}"));
+                    }
+                }
+            }
+            if lines != st.span_count() || of_big != n {
+                bad(format!("{lines} lines, {of_big} of the big trace; the store has {} spans, the trace {n}", st.span_count()));
+            }
+            let scores: usize = st.export_scores(&ScoreExportQuery::default())?.map(|c| c.map(|c| c.lines().count())).sum::<Result<usize, _>>()?;
+            if scores as u64 != 2 + batches.div_ceil(10) {
+                bad(format!("{scores} score lines, expected {}", 2 + batches.div_ceil(10)));
+            }
+            let (span_segments, most_open) = segments_at_one_moment(&st)?;
+            out = json!({"lines": lines, "lines_checked": lines, "bytes": bytes, "chunks": chunks, "largest_chunk_bytes": largest, "score_lines": scores,
+                "span_segments": span_segments, "most_span_segments_at_one_moment": most_open,
+                "footprint_after_open_mb": open_mb, "footprint_peak_of_the_export_mb": export_mb});
+        }
+        // Delete the big trace: nothing of it is left, the other traces are as before.
+        "delete" => {
+            let st = Store::open(dir, writer)?;
+            st.delete_trace(&big)?;
+            st.commit()?;
+            let mut exp = big_expect(n);
+            let session = exp[&big].spans[0].session_id.clone();
+            exp.remove(&big);
+            let ids: Vec<String> = exp.keys().cloned().collect();
+            let total: u64 = exp.values().map(|e| e.spans.len() as u64).sum();
+            let ex = |i: usize| Exp { spans: exp[&ids[i]].spans.clone(), scores: exp[&ids[i]].scores.clone() };
+            for m in verify(&st, &ids, &ex, total, std::slice::from_ref(&big), ids.len()) {
+                bad(m);
+            }
+            let traces: std::collections::HashMap<String, Vec<Span>> = exp.iter().map(|(k, e)| (k.clone(), e.spans.clone())).collect();
+            if let Some(m) = check_sessions(&st, &traces) {
+                bad(m);
+            }
+            let of_trace = Filter { trace_id: Some(big.clone()), ..Default::default() };
+            let list = st.trace_spans(&TraceSpansQuery { trace_id: big.clone(), limit: 10, cursor: None })?;
+            let left = (st.count(&of_trace)?, list.count, list.spans.len(), st.get_span(&big, "s000000")?.is_some(), st.get_span(&big, "s000007")?.is_some());
+            if left != (0, 0, 0, false, false) {
+                bad(format!("after the delete: (count, list count, list rows, root, span 7) = {left:?}"));
+            }
+            let exported: usize = st.export(&ExportQuery { filter: of_trace })?.map(|c| c.map(|c| c.lines().count())).sum::<Result<usize, _>>()?;
+            let all: usize = st.export(&ExportQuery::default())?.map(|c| c.map(|c| c.lines().count())).sum::<Result<usize, _>>()?;
+            let score_lines: usize = st.export_scores(&ScoreExportQuery::default())?.map(|c| c.map(|c| c.lines().count())).sum::<Result<usize, _>>()?;
+            if (exported, all as u64, score_lines as u64) != (0, total, batches.div_ceil(10)) {
+                bad(format!("export after the delete: {exported} lines of the trace, {all} lines in all (expected {total}), {score_lines} scores (expected {})", batches.div_ceil(10)));
+            }
+            let srow = st.get_session(session.as_deref().unwrap_or(""))?.map(|s| s.session);
+            out = json!({"spans_left_of_the_trace": left.0, "spans_in_store": st.span_count(), "traces_in_store": st.trace_count(), "traces_checked": ids.len(),
+                "its_session_after": srow.map(|s| json!({"session_id": s.session_id, "trace_count": s.trace_count, "span_count": s.span_count}))});
+            st.close()?;
+            out["disk_mb_after_close"] = mb(Store::open(dir, read_only)?.disk_bytes()?).into();
+        }
+        // One span of 30 MB (s7 of trace t1, a child of s5) between spans of 1 KB.
+        "span-write" => {
+            let st = Store::open(dir, writer)?;
+            for seq in 0..10u64 {
+                st.upsert(vec![if seq == 7 { span(seq, big_len, tail) } else { span(seq, 1024, "") }])?;
+            }
+            st.commit()?;
+            out = json!({"spans": 10, "big_span_bytes": span(7, big_len, tail).input.len(), "segments": st.segment_count()});
+            st.close()?;
+            out["disk_mb"] = mb(Store::open(dir, read_only)?.disk_bytes()?).into();
+        }
+        // Found by words at its very end.
+        "span-find" => {
+            let st = Store::open(dir, read_only)?;
+            let phrase = |t: &str| Filter { text: Some(Text::phrase(t)), ..Default::default() };
+            for (what, got, want) in [
+                ("the last word", st.count(&words("zeta"))?, 1),
+                ("the phrase at the end", st.count(&phrase("omega needle zeta"))?, 1),
+                ("the phrase the other way round", st.count(&phrase("zeta needle omega"))?, 0),
+                ("the word of span 7", st.count(&words("u7"))?, 1),
+            ] {
+                if got != want {
+                    bad(format!("{what}: {got}, expected {want}"));
+                }
+            }
+            let hits = st.search(&words("needle zeta"), Sort::Newest, 5)?;
+            if hits.len() != 1 || (hits[0].trace_id.as_str(), hits[0].span_id.as_str()) != ("t1", "s7") {
+                bad(format!("search for the end of the span: {hits:?}"));
+            }
+            out = json!({"queries": 5});
+        }
+        "span-get" => {
+            let st = Store::open(dir, read_only)?;
+            let open_mb = mb(rss_now());
+            let got = st.get_span("t1", "s7")?;
+            let (held_mb, call_mb) = (mb(rss_now()), mb(peak_foot()));
+            let want = span(7, big_len, tail);
+            match &got {
+                Some(g) if *g == want => {}
+                g => bad(format!("get_span of the 30 MB span: input of {:?} bytes, expected {}", g.as_ref().map(|s| s.input.len()), want.input.len())),
+            }
+            if st.get_span("t1", "s6")? != Some(span(6, 1024, "")) {
+                bad("get_span of its neighbour s6 differs".into());
+            }
+            out = json!({"span_bytes": want.input.len() + want.output.len(), "json_bytes": json_bytes(&got),
+                "footprint_after_open_mb": open_mb, "footprint_after_the_call_mb": held_mb, "footprint_peak_of_the_call_mb": call_mb});
+        }
+        // The light list of its trace: the row has no text, but the parent id comes from the stored span.
+        "span-list" => {
+            let st = Store::open(dir, read_only)?;
+            let p = st.trace_spans(&TraceSpansQuery { trace_id: "t1".into(), limit: 50, cursor: None })?;
+            let call_mb = mb(peak_foot());
+            let want: Vec<TraceSpan> = (5..10).map(|seq| light(&if seq == 7 { span(seq, big_len, tail) } else { span(seq, 1024, "") })).collect();
+            if p.count != 5 || p.spans != want {
+                bad(format!("list of t1: {:?}, expected {want:?}", p.spans));
+            }
+            out = json!({"rows": p.spans.len(), "json_bytes": json_bytes(&p), "stored_spans_read_for_the_parent_id": p.spans.iter().filter(|r| r.parent_span_id.is_some()).count(),
+                "footprint_peak_of_the_call_mb": call_mb});
+        }
+        "span-export" => {
+            let st = Store::open(dir, read_only)?;
+            let (mut lines, mut bytes, mut chunks, mut largest) = (0u64, 0u64, 0u64, 0usize);
+            for chunk in st.export(&ExportQuery::default())? {
+                let chunk = chunk?;
+                (chunks, bytes, largest) = (chunks + 1, bytes + chunk.len() as u64, largest.max(chunk.len()));
+            }
+            let export_mb = mb(peak_foot());
+            for chunk in st.export(&ExportQuery::default())? {
+                let chunk = chunk?;
+                for line in chunk.split_terminator('\n') {
+                    let sp: Span = serde_json::from_str(line)?;
+                    let seq: u64 = sp.span_id[1..].parse()?;
+                    if seq != lines || sp != if seq == 7 { span(seq, big_len, tail) } else { span(seq, 1024, "") } {
+                        bad(format!("line {lines}: span {} with an input of {} bytes", sp.span_id, sp.input.len()));
+                    }
+                    lines += 1;
+                }
+            }
+            if lines != 10 {
+                bad(format!("{lines} lines, expected 10"));
+            }
+            out = json!({"lines": lines, "bytes": bytes, "chunks": chunks, "largest_chunk_bytes": largest, "footprint_peak_of_the_export_mb": export_mb});
+        }
+        other => return Err(format!("child-bigtrace: unknown step {other}").into()),
+    }
+    out["ms"] = ((t.elapsed().as_secs_f64() * 1000.0).round()).into();
+    out["pass"] = f.is_empty().into();
+    out["failures"] = json!(f);
+    out["footprint_peak_mb"] = mb(peak_foot()).into();
+    println!("{out}");
+    Ok(())
+}
+
+// ---------- 3c. export: the memory of an export of a store that is there already ----------
+/// `magpie-stress export --store DIR --name NAME`: reads the whole export of a store (made by another tool, opened
+/// read-only), twice: once with every chunk only counted and dropped (the memory of the export alone), once with
+/// every line checked. Writes counts, bytes and peak `phys_footprint` to `results/stress-export-NAME.json`.
+fn export_mem(a: &[String]) -> R<()> {
+    let store = sflag(a, "--store").ok_or("usage: export --store DIR --name NAME")?;
+    let name = sflag(a, "--name").ok_or("usage: export --store DIR --name NAME")?;
+    let work = fresh("export")?; // nothing is written: `finish` removes it
+    let ac = power() == "AC Power";
+    let (mut v, code) = run_child(&["child-export".into(), store.into()]);
+    eprintln!("export of {name}: {} ms (a time on this machine now, not a result)", v["ms"]);
+    if v.is_null() {
+        v = json!({"pass": false, "exit_code": code});
+    }
+    if !ac {
+        v.as_object_mut().unwrap().remove("ms"); // on battery a time is not a result (AGENTS.md rule 2)
+    }
+    v["pass"] = (code == 0 && v["pass"] == true).into();
+    v["power"] = power().into();
+    v["store"] = name.into();
+    finish(&format!("export-{name}"), v, &work)
+}
+
+/// The span segments of a store, and the most of them that hold one moment: an export has that many open at a
+/// time (their rows, 16 bytes per span, and one block each).
+fn segments_at_one_moment(st: &Store) -> R<(usize, i32)> {
+    let segs: Vec<SegmentInfo> = st.segments()?.into_iter().filter(|s| s.index == "spans").collect();
+    let mut ends: Vec<(i64, i32)> = segs.iter().filter_map(|s| Some([(s.from?, 1), (s.to?, -1)])).flatten().collect();
+    ends.sort_by_key(|&(at, d)| (at, -d)); // a segment that starts where another ends holds that moment too
+    let (mut open, mut most_open) = (0, 0);
+    for (_, d) in ends {
+        open += d;
+        most_open = most_open.max(open);
+    }
+    Ok((segs.len(), most_open))
+}
+
+fn child_export(a: &[String]) -> R<()> {
+    let st = Store::open(&a[2], Options { read_only: true, ..base_opts() })?;
+    let open_mb = mb(rss_now());
+    let t = Instant::now();
+    let mut f: Vec<String> = vec![];
+    let (span_segments, most_open) = segments_at_one_moment(&st)?;
+    let (mut bytes, mut chunks, mut largest) = (0u64, 0u64, 0usize);
+    for chunk in st.export(&ExportQuery::default())? {
+        let chunk = chunk?;
+        (chunks, bytes, largest) = (chunks + 1, bytes + chunk.len() as u64, largest.max(chunk.len()));
+    }
+    let export_mb = mb(peak_foot());
+    // Again, checked: every line is one span, oldest first, as many lines as spans.
+    let (mut lines, mut last, mut text) = (0u64, i64::MIN, 0u64);
+    for chunk in st.export(&ExportQuery::default())? {
+        for line in chunk?.split_terminator('\n') {
+            let sp: Span = serde_json::from_str(line)?;
+            if sp.started_at < last && f.len() < 5 {
+                f.push(format!("line {lines}: start {} after start {last}", sp.started_at));
+            }
+            (last, lines, text) = (sp.started_at, lines + 1, text + (sp.input.len() + sp.output.len()) as u64);
+        }
+    }
+    if lines != st.span_count() {
+        f.push(format!("{lines} lines, the store has {} spans", st.span_count()));
+    }
+    let scores: usize = st.export_scores(&ScoreExportQuery::default())?.map(|c| c.map(|c| c.lines().count())).sum::<Result<usize, _>>()?;
+    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": st.span_count(), "traces": st.trace_count(), "span_segments": span_segments, "most_span_segments_at_one_moment": most_open,
+        "disk_mb": mb(st.disk_bytes()?), "lines": lines, "lines_checked": lines, "export_bytes": bytes, "text_bytes": text, "chunks": chunks, "largest_chunk_bytes": largest, "score_lines": scores,
+        "footprint_after_open_mb": open_mb, "footprint_peak_of_the_export_mb": export_mb, "footprint_peak_mb": mb(peak_foot()),
+        "ms": (t.elapsed().as_secs_f64() * 1000.0).round()}));
+    Ok(())
+}
+
 // ---------- 4. soak ----------
 fn soak(a: &[String]) -> R<()> {
     let secs = flag(a, "--secs", 600);
@@ -2079,6 +2635,10 @@ fn main() {
         Some("crash") => crash(&a),
         Some("concurrent") => concurrent(&a),
         Some("bigspan") => bigspan(&a),
+        Some("bigtrace") => bigtrace(&a),
+        Some("child-bigtrace") => child_bigtrace(&a),
+        Some("export") => export_mem(&a),
+        Some("child-export") => child_export(&a),
         Some("soak") => soak(&a),
         Some("ingest-max") => ingest_max(&a),
         Some("updates") => updates(&a),
@@ -2091,7 +2651,7 @@ fn main() {
         Some("child-big") => child_big(&a),
         Some("child-ingest") => child_ingest(&a),
         _ => {
-            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | bigtrace | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
             std::process::exit(2);
         }
     };

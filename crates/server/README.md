@@ -84,6 +84,10 @@ All bodies are JSON. They are the magpiedb types in their JSON shape, the same a
 | `POST /v1/aggregate` | `{filter, groupBy, thenBy, metrics, percentiles, sort, limit}` | `{"rows": [{key, key2, count, sums, percentiles}]}` |
 | `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
 | `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
+| `GET /v1/traces/:id/spans?limit=n&cursor=c` | | `{"count": n, "spans": [lightSpan], "nextCursor": c}`: the spans of the trace without their text, oldest first (`count`: all spans of the trace) |
+| `GET /v1/traces/:id/spans/:spanId` | | `span` (every field), or `404` when there is no such span |
+| `POST /v1/export` | `{filter}` | JSON Lines (`application/x-ndjson`): one `span` per line, oldest first. Sent in chunks while it is made |
+| `POST /v1/export/scores` | `{from, to}` | JSON Lines: one `score` per line, in no promised order |
 | `POST /v1/scores` | `{"scores": [score]}` | `{"written": n}` |
 | `POST /v1/sessions/find` | `{filter: {userId, from, to}, sort, limit, cursor}` | `{"count": n, "sessions": [session], "nextCursor": c}`, newest first (ties by session id) |
 | `GET /v1/sessions/:id` | | `{"session": session, "traces": [trace]}` (every trace, oldest first; for a very large session, page `/v1/traces/find` with `filter.sessionId`), or `404` when no trace has this session id |
@@ -114,6 +118,18 @@ All bodies are JSON. They are the magpiedb types in their JSON shape, the same a
   - Cost: with no percentiles, a filter on `kind`, `model` and time only (also as a tree of `and`, `or`, `not`) reads the saved sums, one row per hour, kind and model, and the spans only for the parts of the time range that are not whole hours. The groups that the saved sums can give: `"all"`, kind, model, buckets of whole hours, and buckets of whole hours with `thenBy` kind or model. Every other query visits every matching span: another field, a tag, an attribute, a bucket that is not whole hours, any percentile. A group by attribute also reads, in each part of the store, the list of spans of every value of the path: a path with very many values is slow.
 - `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
 - `session`: `sessionId`, `userId`, `startedAt`, `endedAt`, `traceCount`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`, `firstTraceId`, `lastTraceId`, `firstInput`, `lastOutput`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one. Sums are over the session's traces; `startedAt` is its first trace's start; `userId` is of its earliest trace that has one. `firstInput`: the first 200 characters of the input of the first trace (earliest start, ties by `traceId`); `lastOutput`: the same of the output of the last trace (latest start, ties by `traceId` ascending); both by the rule of `previewChars` for traces. Session `filter`: `userId`, `from`, `to` (ms, `from <= session start < to`). `limit: 0` returns only the count.
+- Very large traces (ANU-57): `GET /v1/traces/:id` returns every span with its text, which is hundreds of MB for a trace of 100,000 spans. For such a trace, page `/v1/traces/:id/spans` to draw the tree, and get the text of one step with `/v1/traces/:id/spans/:spanId`.
+  - `lightSpan`: `spanId`, `parentSpanId`, `name`, `kind`, `model`, `startedAt`, `endedAt`, `hasError` (`status` is `error` or `error` is set), `inputTokens`, `outputTokens`, `cost`: the same names and values as in `span`, and no `input`, `output`, `attributes` or `events`. The order is that of `GET /v1/traces/:id`: `startedAt`, then `spanId`.
+  - `limit`: default 50, at most 10000; `limit=0` returns only the count. `cursor`: the `nextCursor` of the page before, as it is (it needs no escaping). A parameter that is not `limit` or `cursor` is a `400`. A trace that is not there is an empty list with `count` 0.
+  - Each page reads the time of every span of the trace once, as every list by cursor does: for a whole trace use a large `limit`. All fields come from columns but `parentSpanId`, which is read from the stored span of each row of the page that has a parent.
+  - A span that was written twice with the same ids by a client that does not use `upsert` (OTLP always does): `/spans/:spanId` returns the copy that started last.
+- Export (ANU-59): `POST /v1/export` returns every span that matches `filter` (the span filter above; `{}` or no body: every span; a time range is `{"filter": {"from": a, "to": b}}`), one JSON object per line, in the shape of `span`. That is the shape the library's `write` takes, so the lines load back into a store.
+  - One line per span: a line has no line break inside. JSON escapes the control characters, and U+0085, U+2028 and U+2029 are written as `\u` escapes too, so tools that end a line at them (Node's `readline`, Python's `str.splitlines`) still see one span per line. Spans with one `startedAt` come in no promised order.
+  - The body is sent in chunks of whole lines, at most a few MB each (more if one span is bigger), and the next chunk is made only when the one before is on its way: the server holds about three chunks, for a store of any size. A client that goes away stops the export.
+  - The export reads the commit that the store shows when the request comes, from start to end: later writes and deletes are not in it. It keeps that commit's files open until it ends, so a merge during a long export cannot free their disk space before.
+  - A request that cannot run (unknown field, bad filter) is a `400` before any line. If the export fails after its first chunk, the status is already sent: the connection ends without the end of the body. A body read to its end with no error has every line.
+  - `POST /v1/export/scores`: every score, or those with `from <= at < to` (the time of the score, not of its trace). Scores are a second file because a score can come long after its trace; a filter on spans does not pick scores. For the scores of one trace use `GET /v1/traces/:id/scores`.
+  - With `curl`: `curl -sN localhost:4318/v1/export -d '{"filter": {"from": 1764000000000, "to": 1764086400000}}' > spans.ndjson`
 - `span` and `score`: the magpiedb `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
 
 Example:
@@ -152,7 +168,7 @@ For a company that keeps the traces of many customers (ANU-34). With `--tenants-
 `--auth keys --keys-file keys.jsonl` (ANU-52, `src/auth.rs`). Every request needs a key, except `GET /healthz`.
 
 - Send it as `Authorization: Bearer <key>` (HTTP), or as the gRPC metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.
-- A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, get scores), `write` (OTLP exports, `POST /v1/scores`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.
+- A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, its span list, one span, get scores, the two exports), `write` (OTLP exports, `POST /v1/scores`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.
 - No key, a key that is not in the file, or not `Bearer <key>`: `401` with `WWW-Authenticate: Bearer`. A key without the right: `403`. An `x-magpie-tenant` header that is not the key's tenant: `403`, and nothing is read or written. A key never decides more than its own tenant's store.
 - A server with one store (`--dir`) takes keys of tenant `default` only (or lines with no `tenant`), so nobody thinks their data is apart. Keys are optional there.
 - A new HTTP route must be listed with its right in `ROUTES` in `src/auth.rs`. With keys, a route that is not listed gets `500` and does not run.
@@ -217,6 +233,7 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 
 ## Limits
 
+- An export has no time limit and no size limit, and it holds one thread of the server while it runs (also while a slow client reads). There is no limit on the number of exports at one time.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
 - API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder.
@@ -231,7 +248,7 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # needs the openssl command and Node 24
 ```
 

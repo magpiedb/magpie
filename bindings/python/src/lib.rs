@@ -7,7 +7,7 @@
 //! message, never a crash.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use magpiedb as mc;
@@ -69,12 +69,59 @@ impl NativeStore {
             store.map_or(Ok(()), |s| s.close().map_err(|e| e.to_string()))
         })
     }
+
+    /// Starts an export: `kind` is "spans" (`arg`: an `ExportQuery`) or "scores" (a `ScoreExportQuery`), as JSON.
+    /// The export reads the commit the store shows now; `NativeExport.next` gives its chunks.
+    fn export(&self, py: Python<'_>, kind: String, arg: String) -> PyResult<NativeExport> {
+        detached(py, || {
+            let guard = self.inner.read().map_err(|_| "store lock poisoned")?;
+            let s = guard.as_ref().ok_or("store is closed")?;
+            let ex = match kind.as_str() {
+                "spans" => s.export(&parse::<Option<mc::ExportQuery>>(&arg)?.unwrap_or_default()),
+                "scores" => s.export_scores(&parse::<Option<mc::ScoreExportQuery>>(&arg)?.unwrap_or_default()),
+                _ => return Err(format!("unknown export {kind:?}")),
+            };
+            Ok(NativeExport { inner: Mutex::new(Some(ex.map_err(|e| e.to_string())?)) })
+        })
+    }
+}
+
+/// An export that is being read. None after its last chunk, after an error and after `close`: the files it held
+/// are free then.
+#[pyclass(frozen, module = "magpiedb._native")]
+struct NativeExport {
+    inner: Mutex<Option<mc::Export>>,
+}
+
+#[pymethods]
+impl NativeExport {
+    /// The next chunk: whole JSON lines, each ended by `\n`. None after the last chunk. Made with the GIL released,
+    /// when it is asked for.
+    fn next(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        detached(py, || {
+            let mut guard = self.inner.lock().map_err(|_| "export lock poisoned")?;
+            let chunk = guard.as_mut().and_then(Iterator::next).transpose().map_err(|e| e.to_string());
+            if !matches!(chunk, Ok(Some(_))) {
+                *guard = None;
+            }
+            chunk
+        })
+    }
+
+    /// Gives the export up. A second close does nothing.
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        detached(py, || {
+            *self.inner.lock().map_err(|_| "export lock poisoned")? = None;
+            Ok(())
+        })
+    }
 }
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(open, m)?)?;
     m.add_class::<NativeStore>()?;
+    m.add_class::<NativeExport>()?;
     m.add("MagpieError", m.py().get_type::<MagpieError>())?;
     Ok(())
 }
@@ -95,6 +142,11 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
         "get_trace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "get_scores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
+        "trace_spans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
+        "get_span" => {
+            let k: mc::SpanKey = parse(arg)?;
+            out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)
+        }
         "find_traces" => out(s.find_traces(&parse(arg)?).map_err(e)?),
         "find_sessions" => out(s.find_sessions(&parse(arg)?).map_err(e)?),
         "get_session" => out(s.get_session(&parse::<String>(arg)?).map_err(e)?),

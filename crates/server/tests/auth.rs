@@ -185,7 +185,7 @@ async fn no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403() {
     let app = &e.app;
     let id = hexid(0x11, 16);
     let score = json!({"scores": [{"traceId": id, "name": "x", "value": 1.0}]});
-    let reads: [Route; 8] = [
+    let reads: [Route; 12] = [
         ("POST", "/v1/sessions/find".to_string(), json!({})),
         ("GET", "/v1/sessions/s1".into(), Value::Null),
         ("POST", "/v1/search".into(), json!({})),
@@ -194,6 +194,10 @@ async fn no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403() {
         ("POST", "/v1/aggregate".into(), json!({})),
         ("GET", format!("/v1/traces/{id}"), Value::Null),
         ("GET", format!("/v1/traces/{id}/scores"), Value::Null),
+        ("GET", format!("/v1/traces/{id}/spans?limit=5"), Value::Null),
+        ("GET", format!("/v1/traces/{id}/spans/{}", hexid(1, 8)), Value::Null),
+        ("POST", "/v1/export".into(), json!({})),
+        ("POST", "/v1/export/scores".into(), json!({})),
     ];
     assert_eq!(otlp(app, Some(write), None, vec![chat(0x11, 1, "hello")]).await, StatusCode::OK);
     assert_eq!(post(app, Some(write), None, "/v1/scores", score.clone()).await.0, StatusCode::OK);

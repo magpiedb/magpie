@@ -33,6 +33,10 @@
 //!   rule over the values of the group (duration, cost, tokens; spans with no value do not count). With `then_by`
 //!   the series (one value over all buckets) are ranked by their own count, sum or percentile, cut at `limit`, and
 //!   the rows come by bucket and then by that rank.
+//! - the light list of a trace (`trace_spans`) is `get_trace` without the text; `get_span` is one span of it.
+//! - `export` is the live spans, each as often as it is live, oldest first; `export_scores` is the scores. On a
+//!   third of the commits the lines go into an empty store with `write` and `write_scores`, and that store is
+//!   compared with the reference like the first one.
 //!
 //! The generator keeps one invariant so the documented tie rules decide everything: all live versions of one
 //! (trace_id, span_id) are identical (a duplicate `write` is an exact copy, as a retry is).
@@ -121,7 +125,9 @@ fn long_words() -> Vec<String> {
     ]
 }
 // Also JSON escapes as written in JSON text (a backslash and a letter), and a written backslash.
-const SEPS: &[&str] = &[" ", "  ", ", ", ". ", "\n", "\t", "--", "/", "🙂", "_", "!?", "、", "。", "・", "\\n", "\\t", "\\\\", "\\u00e9", "\\b"];
+/// The last three end a line for some line readers (U+2028 and U+2029: Node's `readline`; U+0085 too: Python's
+/// `str.splitlines`): an export line must not hold them as they are.
+const SEPS: &[&str] = &[" ", "  ", ", ", ". ", "\n", "\t", "--", "/", "🙂", "_", "!?", "、", "。", "・", "\\n", "\\t", "\\\\", "\\u00e9", "\\b", "\u{2028}", "\u{2029}", "\u{85}", "\r\n"];
 const PHRASE: &[&str] = &["refund", "policy", "denied"];
 const NEEDLE: &str = "zqxneedle";
 // "user.plan" is a flat key with a dot: the path "user.plan" finds it, like {"user": {"plan": ..}}.
@@ -2103,6 +2109,7 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         if got != m.get_scores(t) {
             return diff(&format!("get_scores({t:?})"), &got, &m.get_scores(t));
         }
+        check_light(st, t, &want)?;
         let one = TraceFilter { trace_id: Some(t.to_string()), ..Default::default() };
         check_find(st, m, &TraceQuery { filter: one, limit: 5, ..Default::default() })?;
     }
@@ -2123,10 +2130,126 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         ..Default::default()
     };
     check_agg(st, m, &per_hour).map_err(|e| format!("spans and errors per hour (saved sums)\n{e}"))?;
+    exported(st, m)?;
     for q in qs {
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
     }
     Ok(())
+}
+
+/// The light list of a trace (`trace_spans`, every page from the cursor of the page before) is `get_trace` without
+/// the text, in the same order, and `get_span` gives every span. `want`: the model's `get_trace`.
+fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
+    let rows: Vec<TraceSpan> = want
+        .iter()
+        .map(|s| TraceSpan {
+            span_id: s.span_id.clone(),
+            parent_span_id: s.parent_span_id.clone(),
+            name: s.name.clone(),
+            kind: s.kind.clone(),
+            model: s.model.clone(),
+            started_at: s.started_at,
+            ended_at: s.ended_at,
+            has_error: failed(s),
+            input_tokens: s.input_tokens,
+            output_tokens: s.output_tokens,
+            cost: s.cost,
+        })
+        .collect();
+    let mut q = TraceSpansQuery { trace_id: t.to_string(), limit: 1 + want.len() % 4, cursor: None };
+    let mut got: Vec<TraceSpan> = Vec::new();
+    for page in 1.. {
+        let p = st.trace_spans(&q).map_err(|e| format!("trace_spans({t:?}) page {page} failed: {e}"))?;
+        if p.count != rows.len() as u64 || p.spans.len() != q.limit && p.next_cursor.is_some() || p.spans.is_empty() && page > 1 {
+            return diff(&format!("trace_spans({t:?}) page {page} of {} (count {})", q.limit, rows.len()), &p, &"a full page, or the last");
+        }
+        got.extend(p.spans);
+        match p.next_cursor {
+            Some(c) if page <= rows.len() => q.cursor = Some(c),
+            Some(_) => return diff(&format!("trace_spans({t:?}) pages do not end"), &got.len(), &rows.len()),
+            None => break,
+        }
+    }
+    if got != rows {
+        return diff(&format!("trace_spans({t:?})"), &got, &rows);
+    }
+    // All live versions of one span are the same (the generator's rule), so any copy is the answer.
+    for s in want {
+        let got = st.get_span(t, &s.span_id).map_err(|e| format!("get_span({t:?}, {:?}) failed: {e}", s.span_id))?;
+        if got.as_ref() != Some(s) {
+            return diff(&format!("get_span({t:?}, {:?})", s.span_id), &got, s);
+        }
+    }
+    match st.get_span(t, "no such span") {
+        Ok(None) => Ok(()),
+        got => diff(&format!("get_span({t:?}, no such span)"), &got, &"None"),
+    }
+}
+
+/// A span for comparing export lines: all fields but the cost as text, and the cost as the store keeps it. (An
+/// exported cost above 2 million dollars may be the number next to the stored one, so that `write` gives the same
+/// nano-dollars again.)
+fn line_key(s: &Span) -> (String, Option<u64>) {
+    (format!("{:?}", Span { cost: None, ..s.clone() }), s.cost.map(nanos))
+}
+
+/// The export of the store: one value per line, `\n` only at the end of a line.
+fn export_lines<T: serde::de::DeserializeOwned>(what: &str, ex: magpiedb::Result<Export>) -> Result<Vec<T>, String> {
+    let mut text = String::new();
+    for chunk in ex.map_err(|e| format!("{what} failed: {e}"))? {
+        text.push_str(&chunk.map_err(|e| format!("{what} failed: {e}"))?);
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        diff(&format!("{what}: the last line has no end"), &text.len(), &"\\n")?;
+    }
+    // One value per line for every line reader, also for one that ends a line at each of these (the widest rule in
+    // use is Python's `str.splitlines`). The generator puts them into text.
+    let lines: Vec<&str> = text.split_terminator('\n').collect();
+    let strict = text.split(['\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}']).filter(|l| !l.is_empty()).count();
+    if strict != lines.len() {
+        diff(&format!("{what}: a line break inside a line"), &strict, &lines.len())?;
+    }
+    lines.into_iter().map(|l| serde_json::from_str(l).map_err(|e| format!("{what}: a line is not one value: {e}: {l:?}"))).collect()
+}
+
+/// `export` gives the live spans, each as often as it is live, oldest first; `export_scores` gives the scores.
+/// Returns them.
+fn exported(st: &Store, m: &State) -> Result<(Vec<Span>, Vec<Score>), String> {
+    let spans: Vec<Span> = export_lines("export", st.export(&ExportQuery::default()))?;
+    if let Some(w) = spans.windows(2).find(|w| w[0].started_at > w[1].started_at) {
+        diff("export is not oldest first", &(w[0].started_at, w[1].started_at), &"ascending")?;
+    }
+    let (mut got, mut want): (Vec<_>, Vec<_>) = (spans.iter().map(line_key).collect(), m.spans.iter().map(|s| line_key(&stored(s))).collect());
+    got.sort();
+    want.sort();
+    if got != want {
+        let i = got.iter().zip(&want).position(|(a, b)| a != b);
+        diff(&format!("export: {} lines, {} live spans, first difference", got.len(), want.len()), &i.map(|i| &got[i]), &i.map(|i| &want[i]))?;
+    }
+    let scores: Vec<Score> = export_lines("export_scores", st.export_scores(&ScoreExportQuery::default()))?;
+    let mut got: Vec<&Score> = scores.iter().collect();
+    got.sort_by_key(|s| score_key(s));
+    let want: Vec<&Score> = m.scores.values().collect(); // in key order
+    if got != want {
+        diff("export_scores", &got, &want)?;
+    }
+    Ok((spans, scores))
+}
+
+/// The export, loaded into an empty store with `write` and `write_scores`, is the same store: it is checked
+/// against the model like the first one (every trace, every score list, the summaries, the sessions, the queries).
+fn round_trip(ctx: &str, st: &Store, m: &State, tids: &[String], qs: &[Q], opts: &Options) {
+    let (spans, scores) = exported(st, m).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+    let dir = TempDir::new("loaded");
+    // No write log: a flush per batch (Disk) would only make the test slow.
+    let st2 = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..opts.clone() }).unwrap();
+    for batch in spans.chunks(7) {
+        st2.write(batch.to_vec()).unwrap();
+    }
+    st2.write_scores(scores).unwrap();
+    st2.commit().unwrap();
+    verify(ctx, &st2, m, tids, qs);
+    st2.close().unwrap();
 }
 
 /// Runs `check_state`; a panic inside the store is a finding too.
@@ -2409,6 +2532,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         m.vis = m.cur.clone();
         let qs = g.queries(&m.vis, n_queries);
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
+        if (seed + c as u64) % 3 == 0 {
+            round_trip(&ctx(c, "export loaded into an empty store"), &st, &m.vis, &g.tids, &qs, &opts);
+        }
         match g.r.below(20) {
             0 => {
                 log!("REOPEN");

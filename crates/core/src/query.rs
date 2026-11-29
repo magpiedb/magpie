@@ -1164,7 +1164,7 @@ impl Store {
     }
 
     /// Filter -> index query.
-    fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
+    pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         if let Some(text) = &fl.text {

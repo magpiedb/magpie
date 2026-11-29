@@ -5,7 +5,7 @@
 # Keys that are Python keywords (`from`) need the TypedDict call form.
 
 import os
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, TypedDict, Union
+from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, TypedDict, Union
 
 from typing_extensions import Unpack
 
@@ -176,6 +176,54 @@ class SpanList(TypedDict):
     spans: List[SpanRef]
     #: Give it back as `cursor` for the next page. None: no row after this page (at the time of the call).
     nextCursor: Optional[str]
+
+class _TraceSpansRequired(TypedDict):
+    traceId: str
+
+class TraceSpansQuery(_TraceSpansRequired, total=False):
+    #: Default 50. 0: only the count.
+    limit: Optional[int]
+    #: The `nextCursor` of the page before.
+    cursor: Optional[str]
+
+class TraceSpan(TypedDict):
+    """One span of a trace without its text: what a trace view needs for the tree and the timeline. The fields have
+    the names and the values of the same fields of a span."""
+
+    spanId: str
+    parentSpanId: Optional[str]
+    #: "" when the span has no name.
+    name: str
+    kind: str
+    model: Optional[str]
+    startedAt: int
+    endedAt: Optional[int]
+    #: `status` is "error" or `error` is set. The status and the message are in the full span (`get_span`).
+    hasError: bool
+    inputTokens: int
+    outputTokens: int
+    #: US dollars.
+    cost: Optional[float]
+
+class TraceSpanList(TypedDict):
+    """One page of `trace_spans`."""
+
+    #: All spans of the trace, not only the returned ones.
+    count: int
+    spans: List[TraceSpan]
+    #: Give it back as `cursor` for the next page. None: no span after this page (at the time of the call).
+    nextCursor: Optional[str]
+
+class SpanKey(TypedDict):
+    traceId: str
+    spanId: str
+
+class ExportQuery(TypedDict, total=False):
+    #: Every span that matches; left out: every span of the store. A time range is `{"from": a, "to": b}`.
+    filter: Optional[Filter]
+
+#: `from`, `to`: at >= from and at < to (ms), the time of the score, not of its trace.
+ScoreExportQuery = TypedDict("ScoreExportQuery", {"from": Optional[int], "to": Optional[int]}, total=False)
 
 class NumRange(TypedDict, total=False):
     """A range of one total of a trace: min <= value <= max; each end may be left out. A trace with no value for the
@@ -536,6 +584,24 @@ class Store:
         """Every span of one trace with all fields, by startedAt, then spanId."""
     def get_scores(self, trace_id: str) -> List[StoredScore]:
         """Every score of one trace, by time, then name."""
+    def trace_spans(self, query: TraceSpansQuery) -> TraceSpanList:
+        """One page of the spans of a trace without their text, by startedAt, then spanId (the order of `get_trace`),
+        with the count of all its spans. For a trace that is too big for `get_trace`: the list draws the tree,
+        `get_span` gets the text of one step. Read from columns; only the parent ids are read from the stored spans
+        of the page."""
+    def get_span(self, key: SpanKey) -> Optional[StoredSpan]:
+        """One span with all fields. None: no such span. Reads one stored span, not the trace. A span written more
+        than once with `write`: the copy that started last."""
+    def export(self, query: Optional[ExportQuery] = None) -> Iterator[str]:
+        """Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
+        Each item is a str of whole lines (each ended by "\\n"), at most a few MB; the next one is made when the loop
+        asks for it, so memory stays small for a store of any size. A line has no line break inside, also not
+        U+2028, U+2029 or U+0085 (`str.splitlines` is safe). The export reads the commit of the moment of the call:
+        later writes and deletes are not in it. It keeps the files of that commit open until the loop ends; leave
+        the loop (`break`) or call `.close()` on the iterator to give it up."""
+    def export_scores(self, query: Optional[ScoreExportQuery] = None) -> Iterator[str]:
+        """Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
+        In no promised order."""
     def find_traces(self, query: TraceQuery) -> TraceList: ...
     def find_sessions(self, query: SessionQuery) -> SessionList:
         """One page of sessions with their sums and previews, newest first by default."""

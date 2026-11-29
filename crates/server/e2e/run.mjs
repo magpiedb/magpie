@@ -183,6 +183,39 @@ try {
     console.log(`e2e: ${name}: found trace ${traceId} by "${words[name]}", ${t.spanCount} spans, ${t.inputTokens}+${t.outputTokens} tokens`);
   }
 
+  // A trace's span list, one span, and export as JSON lines (ANU-57, ANU-59): through TLS, with the key.
+  const auth = { authorization: `Bearer ${writer.key}` };
+  const getJson = async (path) => {
+    const r = await fetch(api + path, { headers: auth });
+    return { status: r.status, json: await r.json() };
+  };
+  const page1 = (await getJson(`/v1/traces/${sent.proto}/spans?limit=3`)).json;
+  check(page1.count === 4 && page1.spans.length === 3 && typeof page1.nextCursor === 'string', `span list page 1: ${JSON.stringify(page1)}`);
+  const page2 = (await getJson(`/v1/traces/${sent.proto}/spans?limit=3&cursor=${page1.nextCursor}`)).json;
+  check(page2.count === 4 && page2.spans.length === 1 && page2.nextCursor === null, `span list page 2: ${JSON.stringify(page2)}`);
+  const rows = [...page1.spans, ...page2.spans];
+  const root = rows.find((r) => r.parentSpanId === null);
+  check(root?.kind === 'agent_run' && rows.filter((r) => r.parentSpanId === root.spanId).length === 3, `span list: the tree ${JSON.stringify(rows)}`);
+  check(rows.every((r) => !('input' in r) && !('attributes' in r)) && rows.filter((r) => r.hasError).length === 1, `span list: rows ${JSON.stringify(rows)}`);
+  const failed = rows.find((r) => r.hasError);
+  const one = await getJson(`/v1/traces/${sent.proto}/spans/${failed.spanId}`);
+  check(one.status === 200 && one.json.spanId === failed.spanId && one.json.error === 'orders API timed out' && typeof one.json.input === 'string', `one span: ${JSON.stringify(one)}`);
+  check((await getJson(`/v1/traces/${sent.proto}/spans/0000000000000000`)).status === 404, 'a span that is not there');
+  const exported = await fetch(`${api}/v1/export`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}' });
+  const lines = (await exported.text()).split('\n');
+  check(exported.status === 200 && exported.headers.get('content-type') === 'application/x-ndjson', `export: ${exported.status} ${exported.headers.get('content-type')}`);
+  check(exported.headers.get('transfer-encoding') === 'chunked', `export: transfer-encoding ${exported.headers.get('transfer-encoding')}`);
+  check(lines.pop() === '' && lines.length === 12, `export: ${lines.length} lines, want the 12 spans of the 3 runs`);
+  const spansOut = lines.map((l) => JSON.parse(l));
+  check(spansOut.every((s, i) => i === 0 || spansOut[i - 1].startedAt <= s.startedAt), 'export: oldest first');
+  check(Object.values(sent).every((id) => spansOut.filter((s) => s.traceId === id).length === 4), 'export: 4 spans of each run');
+  const some = await fetch(`${api}/v1/export`, { method: 'POST', headers: auth, body: JSON.stringify({ filter: { traceId: sent.grpc, kind: 'model_generation' } }) });
+  check((await some.text()).split('\n').filter(Boolean).length === 2, 'export of a filter: the 2 model calls of one run');
+  const noScores = await fetch(`${api}/v1/export/scores`, { method: 'POST', headers: auth, body: '{}' });
+  check(noScores.status === 200 && (await noScores.text()) === '', 'export of scores: none yet');
+  check((await fetch(`${api}/v1/export`, { method: 'POST', body: '{}' })).status === 401, 'export without a key');
+  console.log(`e2e: span list (4 rows in 2 pages), one span, export (${lines.length} lines, chunked) through TLS with the key`);
+
   // Keys: none or a wrong one is a 401. A key added to the file while the server runs works within seconds
   // (the file is read every 2 s); it reads only its own tenant and, read-only, cannot write.
   const none = await call('/v1/count', {}, null);

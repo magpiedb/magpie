@@ -16,6 +16,7 @@
 //! ```
 
 mod dir;
+mod export;
 mod merge;
 mod percentile;
 mod query;
@@ -28,6 +29,7 @@ mod tokenizer;
 mod trace;
 mod wal;
 
+pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
     SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,

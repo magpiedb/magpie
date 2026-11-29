@@ -1,0 +1,570 @@
+//! Reads for very large traces and for export (ANU-57, ANU-59): the light list of the spans of one trace, one span
+//! by its ids, and every span of a filter (or every score) as JSON lines.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+use tantivy::collector::DocSetCollector;
+use tantivy::columnar::{Column, StrColumn};
+use tantivy::query::{BooleanQuery, EnableScoring, Query, Weight};
+use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentDeserializer};
+use tantivy::schema::{Field, OwnedValue, Value as _};
+use tantivy::store::StoreReader;
+use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument};
+
+use crate::query::{default_limit, limit_or_default, term, time_range, Hit, Pos};
+use crate::span::{f, Fields, DOC_SCORE};
+use crate::{Filter, Result, Sort, Span, Store};
+
+/// The `Pos::list` of the light list: its cursors are refused by the other lists.
+const LIST_TRACE_SPANS: &str = "trace spans";
+
+/// The arguments of `Store::trace_spans`: the JSON shape of the call. `{"traceId": "t1", "limit": 500, "cursor": c}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TraceSpansQuery {
+    pub trace_id: String,
+    /// 0 = only the count. JSON: `DEFAULT_LIMIT` when left out or `null`.
+    #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
+    pub limit: usize,
+    /// The `next_cursor` of the page before. The rule while writes go on: `TraceQuery::cursor`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+/// One span of a trace without its text: what a trace view needs to draw the tree and the timeline. The fields
+/// have the names and the values of the same fields of `Span`; `has_error` is `Span::has_error`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceSpan {
+    pub span_id: String,
+    pub parent_span_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub model: Option<String>,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    /// `status` is `Error` or `error` is set. (The status itself and the error message are in the full span.)
+    pub has_error: bool,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost: Option<f64>,
+}
+
+/// One page of `Store::trace_spans`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceSpanList {
+    /// All spans of the trace, not only the returned ones.
+    pub count: u64,
+    pub spans: Vec<TraceSpan>,
+    /// Give it back as `cursor` for the next page. None: no span after this page (at the time of the query).
+    pub next_cursor: Option<String>,
+}
+
+/// The arguments of `Store::get_span` in JSON: `{"traceId": "t1", "spanId": "s1"}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpanKey {
+    pub trace_id: String,
+    pub span_id: String,
+}
+
+/// The arguments of `Store::export`: the JSON shape of the call. `{"filter": {"from": 0, "to": 1000}}`; `{}` is
+/// every span.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct ExportQuery {
+    #[serde(deserialize_with = "crate::null_default")]
+    pub filter: Filter,
+}
+
+/// The arguments of `Store::export_scores`: the JSON shape of the call. `{}` is every score.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct ScoreExportQuery {
+    /// at >= from (ms): the time of the score, not of its trace.
+    pub from: Option<i64>,
+    /// at < to (ms).
+    pub to: Option<i64>,
+}
+
+/// The columns of the span index that the light list reads, for one segment.
+struct SpanColumns {
+    name: Option<StrColumn>,
+    kind: Option<StrColumn>,
+    model: Option<StrColumn>,
+    ended_at: Column<i64>,
+    is_root: Column<bool>,
+    has_error: Column<bool>,
+    input_tokens: Column<u64>,
+    output_tokens: Column<u64>,
+    cost_nanos: Column<u64>,
+    /// For the parent id: the only field of a row that is not a column.
+    store: StoreReader,
+}
+
+/// The parent id of a stored span, and nothing else of it. A stored span has its fields in the order in which
+/// `Fields::to_doc` adds them, and the parent id comes before the texts: the read stops at the parent id, so the
+/// text of the span is not copied out of its block. (For a 30 MB span, reading the whole document for this one id
+/// took 94 MB at the peak; `magpie-stress bigtrace`, step `span-list`.)
+struct ParentOf(Option<String>);
+
+/// The field `ParentOf` looks for. The same in every store: the schema is the one of this build.
+static PARENT: OnceLock<Field> = OnceLock::new();
+
+impl DocumentDeserialize for ParentOf {
+    fn deserialize<'de, D: DocumentDeserializer<'de>>(mut d: D) -> std::result::Result<ParentOf, DeserializeError> {
+        let parent = PARENT.get().copied();
+        while let Some((field, value)) = d.next_field::<OwnedValue>()? {
+            if Some(field) == parent {
+                return Ok(ParentOf(match value {
+                    OwnedValue::Str(id) => Some(id),
+                    _ => None,
+                }));
+            }
+        }
+        Ok(ParentOf(None))
+    }
+}
+
+impl SpanColumns {
+    fn open(seg: &SegmentReader) -> Result<SpanColumns> {
+        let ff = seg.fast_fields();
+        Ok(SpanColumns {
+            name: ff.str(f::NAME)?,
+            kind: ff.str(f::KIND)?,
+            model: ff.str(f::MODEL)?,
+            ended_at: ff.i64(f::ENDED_AT)?,
+            is_root: ff.bool(f::IS_ROOT)?,
+            has_error: ff.bool(f::HAS_ERROR)?,
+            input_tokens: ff.u64(f::INPUT_TOKENS)?,
+            output_tokens: ff.u64(f::OUTPUT_TOKENS)?,
+            cost_nanos: ff.u64(f::COST_NANOS)?,
+            // One block: the parents of a page are read in document order (`Store::trace_spans`).
+            store: seg.get_store_reader(1)?,
+        })
+    }
+
+    /// The row of one hit of the list, without its parent id. Returns also whether the span has a parent.
+    fn row(&self, h: Hit) -> Result<(TraceSpan, bool)> {
+        let doc = h.addr.doc_id;
+        let text = |col: &Option<StrColumn>| -> Result<Option<String>> {
+            let Some(col) = col else { return Ok(None) };
+            let Some(ord) = col.term_ords(doc).next() else { return Ok(None) };
+            let mut out = String::new();
+            col.ord_to_str(ord, &mut out)?;
+            Ok(Some(out))
+        };
+        let row = TraceSpan {
+            span_id: h.id,
+            parent_span_id: None,
+            name: text(&self.name)?.unwrap_or_default(),
+            kind: text(&self.kind)?.unwrap_or_default(),
+            model: text(&self.model)?,
+            started_at: h.time,
+            ended_at: self.ended_at.first(doc),
+            has_error: self.has_error.first(doc).unwrap_or(false),
+            input_tokens: self.input_tokens.first(doc).unwrap_or(0),
+            output_tokens: self.output_tokens.first(doc).unwrap_or(0),
+            cost: self.cost_nanos.first(doc).map(|n| n as f64 / 1e9),
+        };
+        Ok((row, !self.is_root.first(doc).unwrap_or(true)))
+    }
+}
+
+impl Store {
+    /// One page of the spans of a trace without their text (`TraceSpan`), ordered by `started_at`, then `span_id`
+    /// (as `get_trace`), with the count of all spans of the trace. For a trace too big for `get_trace`: the page
+    /// draws the tree, and `get_span` gets the text of the step that the user opens.
+    ///
+    /// Every field but the parent id comes from columns: about 10 column values and 4 short strings per row, and no
+    /// stored text. The parent id is not a column in this file format. It is read from the stored span, only for
+    /// the rows of the page that have a parent, in document order (neighbours share a compressed block). The
+    /// block of each such span is decompressed, but only its first fields are read (`ParentOf`), and no block is
+    /// kept after the call.
+    ///
+    /// Each page visits every span of the trace once in the time column (as every list by cursor does): to read a
+    /// whole trace, use a large `limit` and few pages.
+    // ponytail: a row with a parent costs the decompression of the block of its stored span (16 KB; for a 30 MB
+    // span: 30 MB) to read one id. A column for `parent_span_id` ends that; it changes the file format
+    // (`SCHEMA_VERSION`).
+    pub fn trace_spans(&self, q: &TraceSpansQuery) -> Result<TraceSpanList> {
+        let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACE_SPANS, Sort::Oldest)).transpose()?;
+        let s = self.searcher();
+        let query = term(self.fields.trace_id, &q.trace_id);
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*query, f::STARTED_AT, f::SPAN_ID, LIST_TRACE_SPANS, Sort::Oldest, q.limit, after)?;
+        let mut cols: HashMap<SegmentOrdinal, SpanColumns> = HashMap::new(); // opened once per segment
+        let mut spans = Vec::with_capacity(hits.len());
+        let mut with_parent: Vec<(DocAddress, usize)> = Vec::new();
+        for h in hits {
+            let addr = h.addr;
+            let c = match cols.entry(addr.segment_ord) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => e.insert(SpanColumns::open(s.segment_reader(addr.segment_ord))?),
+            };
+            let (row, has_parent) = c.row(h)?;
+            if has_parent {
+                with_parent.push((addr, spans.len()));
+            }
+            spans.push(row);
+        }
+        with_parent.sort_unstable();
+        PARENT.get_or_init(|| self.fields.parent_span_id);
+        for (addr, i) in with_parent {
+            spans[i].parent_span_id = cols[&addr.segment_ord].store.get::<ParentOf>(addr.doc_id)?.0;
+        }
+        Ok(TraceSpanList { count, spans, next_cursor })
+    }
+
+    /// One span with all its fields, by trace id and span id. None: no such span. Reads one stored span, not the
+    /// trace, and keeps no block of the document store after the call.
+    ///
+    /// When the span was written more than once with `write` (copies, see `Store::write`), the copy that started
+    /// last is returned; of copies that start together, any one.
+    pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
+        let s = self.searcher();
+        let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), term(self.fields.span_id, span_id)]);
+        let mut best: Option<(i64, DocAddress)> = None;
+        for a in s.search(&q, &DocSetCollector)? {
+            let start = s.segment_reader(a.segment_ord).fast_fields().i64(f::STARTED_AT)?.first(a.doc_id).unwrap_or(0);
+            best = best.max(Some((start, a)));
+        }
+        let Some((_, a)) = best else { return Ok(None) };
+        let d: TantivyDocument = s.segment_reader(a.segment_ord).get_store_reader(0)?.get(a.doc_id)?;
+        Ok(Some(self.fields.from_doc(&d)))
+    }
+
+    /// Every span that matches the filter, oldest first (by `started_at`), as JSON lines: one span per line, in the
+    /// JSON shape of `Span`, which is what `write` takes. So the lines load back into a store with `write`, and the
+    /// loaded store gives the same answers. Scores are not in it: `export_scores`.
+    ///
+    /// The result is an iterator of chunks of text. Each chunk is a number of whole lines, each ended by `\n`, at
+    /// most a few MB. Write the chunks to a file or a socket one after the other; the export does the work of a
+    /// chunk when it is asked for it.
+    ///
+    /// **One line per span.** A line has no line break but the `\n` at its end: JSON writes the control characters
+    /// in strings as escapes, and U+0085, U+2028 and U+2029 (which some line readers also take as a line end) are
+    /// written as `\u` escapes too. Spans with one start time come in no promised order.
+    ///
+    /// **One commit.** The export reads the commit that the store shows when `export` is called, from start to
+    /// end. Writes, commits, merges and deletes that come later do not change what it returns.
+    ///
+    /// **Memory** does not grow with the store, when its segments follow time (merge.rs). The export holds:
+    /// - Per open segment: 16 bytes for each matching span of the segment (its start and its place, sorted), and
+    ///   one decompressed block of the document store (about 16 KB, or one span when a span is bigger). A segment
+    ///   is opened when the export reaches the earliest start in it, and dropped after its last span. With
+    ///   segments in time order, only the few segments that hold the current time are open. A store whose segments
+    ///   all cover the same time (a bulk load in no time order) has them all open: 16 bytes per matching span.
+    /// - Per chunk: its lines, at most `CHUNK_BYTES` plus one span (most chunks are a quarter to a half of that),
+    ///   and for a moment the same bytes again as the chunk itself. The spans of a chunk are read in the order of
+    ///   the document store, so a block is decompressed once per chunk.
+    /// - One span while it becomes a line: its block, its document and its JSON. With the chunk, that is about 4
+    ///   times the size of the largest span (`magpie-stress bigtrace`, step `span-export`).
+    ///
+    /// Measured (`results/stress-export-small.json`): the export of 809,982 spans, 1.2 GB of lines, from 3
+    /// segments that all cover the same time, took 23 MB at its peak.
+    ///
+    /// **Disk.** The export keeps open the files of the segments it has not finished. A merge (or a delete of old
+    /// data) that replaces such a segment removes the file's name, but its disk space is free only when the export
+    /// has passed that segment, or is dropped. So a long export of a store with many merges can hold up to one
+    /// more copy of the part it has not read yet. Drop the `Export` to give up early.
+    // ponytail: in a store written in no time order, the rows of a chunk are spread over the whole document store,
+    // so nearly every span costs the decompression of one block (16 KB). A bigger look-ahead if such exports show.
+    pub fn export(&self, q: &ExportQuery) -> Result<Export> {
+        let query = self.build(&q.filter)?;
+        Export::new(&self.searcher(), &*query, self.fields, Kind::Spans)
+    }
+
+    /// Every score (with a time range on `at`, if given) as JSON lines: one score per line, in the JSON shape of
+    /// `Score`, which is what `write_scores` takes. In no promised order: a score replaces the one with the same
+    /// trace, span, name and source, so the order of the lines does not matter when they are loaded. Scores of
+    /// traces that have no span are in it too.
+    ///
+    /// Chunks, lines, the commit it reads and the disk it holds: as `export`. Memory: one segment of the traces
+    /// index at a time, 16 bytes per score of that segment, and one chunk.
+    pub fn export_scores(&self, q: &ScoreExportQuery) -> Result<Export> {
+        let mut must = vec![self.of_type(DOC_SCORE)];
+        must.extend(time_range(self.fields.sc_at, q.from, q.to));
+        Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores)
+    }
+}
+
+/// The lines of one chunk hold at most this many bytes, plus one line.
+const CHUNK_BYTES: usize = 4 << 20;
+/// A chunk has at most this many lines.
+const CHUNK_ROWS: usize = 4096;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Spans, by start.
+    Spans,
+    /// Scores, segment by segment.
+    Scores,
+}
+
+/// A segment the export is reading.
+struct Open {
+    /// (order key, document) of every matching document, sorted. The key is the start of the span.
+    rows: Vec<(i64, DocId)>,
+    /// The next row of `rows` to hand out.
+    at: usize,
+    /// Rows handed out and not yet in a chunk: the segment stays open for them.
+    out: usize,
+    /// Keeps one decompressed block.
+    store: StoreReader,
+}
+
+/// The chunks of an export (`Store::export`, `Store::export_scores`): an iterator of `Result<String>`. After an
+/// error it gives nothing more.
+pub struct Export {
+    fields: Fields,
+    kind: Kind,
+    weight: Box<dyn Weight>,
+    /// Segments not opened yet, with the smallest key one of their rows can have; the smallest is last.
+    waiting: Vec<(i64, SegmentReader)>,
+    /// A slot per opened segment; None when all its rows are in chunks.
+    open: Vec<Option<Open>>,
+    /// (key of its next row, slot) of every open segment that has rows to hand out.
+    heap: BinaryHeap<Reverse<(i64, usize)>>,
+    /// (slot, document) of rows handed out and not yet in a chunk, in order.
+    pending: VecDeque<(usize, DocId)>,
+    /// Rows to try for the next chunk.
+    batch: usize,
+}
+
+impl Export {
+    fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind) -> Result<Export> {
+        let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
+        let mut waiting = Vec::with_capacity(s.segment_readers().len());
+        for (i, seg) in s.segment_readers().iter().enumerate() {
+            let lo = match kind {
+                Kind::Spans => {
+                    let col = seg.fast_fields().i64(f::STARTED_AT)?;
+                    if col.values.num_vals() == 0 {
+                        continue; // no span in it
+                    }
+                    col.min_value() // of all its spans, deleted ones too: never above the first row
+                }
+                // The key of a score is the number of its segment: one segment after the other.
+                Kind::Scores => i as i64,
+            };
+            waiting.push((lo, seg.clone()));
+        }
+        waiting.sort_by_key(|x| Reverse(x.0));
+        // Only the segments are kept, not the searcher: a segment's files are free when the export has passed it.
+        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64 })
+    }
+
+    /// Finds the matching documents of a segment and puts it among the open ones.
+    fn open_segment(&mut self, lo: i64, seg: SegmentReader) -> Result<()> {
+        let start = match self.kind {
+            Kind::Spans => Some(seg.fast_fields().i64(f::STARTED_AT)?),
+            Kind::Scores => None,
+        };
+        let alive = seg.alive_bitset();
+        let mut rows: Vec<(i64, DocId)> = Vec::new();
+        self.weight.for_each_no_score(&seg, &mut |docs| {
+            for &doc in docs {
+                // A deleted document stays in its segment until a merge: it is not in the commit.
+                if alive.is_none_or(|a| a.is_alive(doc)) {
+                    rows.push((start.as_ref().map_or(lo, |c| c.first(doc).unwrap_or(0)), doc));
+                }
+            }
+        })?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        rows.sort_unstable();
+        self.heap.push(Reverse((rows[0].0, self.open.len())));
+        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader(1)? }));
+        Ok(())
+    }
+
+    /// The next row in order: (slot, document).
+    fn next_row(&mut self) -> Result<Option<(usize, DocId)>> {
+        loop {
+            // A segment that can hold a row at or before the best row of the open ones is opened first.
+            let best = self.heap.peek().map(|x| x.0 .0);
+            if self.waiting.last().is_some_and(|(lo, _)| best.is_none_or(|b| *lo <= b)) {
+                let (lo, seg) = self.waiting.pop().expect("checked above");
+                self.open_segment(lo, seg)?;
+                continue;
+            }
+            let Some(Reverse((_, slot))) = self.heap.pop() else { return Ok(None) };
+            let o = self.open[slot].as_mut().expect("a slot in the heap is open");
+            let doc = o.rows[o.at].1;
+            (o.at, o.out) = (o.at + 1, o.out + 1);
+            match o.rows.get(o.at) {
+                Some(next) => self.heap.push(Reverse((next.0, slot))),
+                None => o.rows = Vec::new(), // all handed out: free the list
+            }
+            return Ok(Some((slot, doc)));
+        }
+    }
+
+    /// The stored document of a row as one JSON line (no `\n` at its end).
+    fn line(&self, (slot, doc): (usize, DocId)) -> Result<String> {
+        let d: TantivyDocument = self.open[slot].as_ref().expect("a row keeps its segment open").store.get(doc)?;
+        let line = match self.kind {
+            Kind::Spans => {
+                let mut span = self.fields.from_doc(&d);
+                span.cost = d.get_first(self.fields.cost_nanos).and_then(|v| v.as_u64()).map(exact_cost);
+                drop(d); // one copy of a big span less while its JSON is made
+                serde_json::to_string(&span)
+            }
+            Kind::Scores => serde_json::to_string(&self.fields.score_from_doc(&d)),
+        };
+        Ok(one_line(line.map_err(std::io::Error::other)?))
+    }
+
+    fn chunk(&mut self) -> Result<Option<String>> {
+        let mut rows: Vec<(usize, DocId)> = self.pending.drain(..self.batch.min(self.pending.len())).collect();
+        while rows.len() < self.batch {
+            match self.next_row()? {
+                Some(r) => rows.push(r),
+                None => break,
+            }
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        // Read in the order of the document store, so that rows of one block follow each other. Stop when the
+        // lines hold `CHUNK_BYTES`: the chunk is then the rows from the first up to the first one not read.
+        let mut by_place: Vec<usize> = (0..rows.len()).collect();
+        by_place.sort_unstable_by_key(|&i| rows[i]);
+        let mut lines: Vec<Option<String>> = vec![None; rows.len()];
+        let (mut held, mut read) = (0, 0);
+        for i in by_place {
+            if held >= CHUNK_BYTES {
+                break;
+            }
+            let line = self.line(rows[i])?;
+            (held, read) = (held + line.len(), read + 1);
+            lines[i] = Some(line);
+        }
+        if lines[0].is_none() {
+            lines[0] = Some(self.line(rows[0])?); // every chunk has at least one line
+        }
+        let n = lines.iter().take_while(|l| l.is_some()).count();
+        let mut out = String::with_capacity(lines[..n].iter().flatten().map(|l| l.len() + 1).sum());
+        for (line, &(slot, _)) in lines.drain(..n).flatten().zip(&rows) {
+            out.push_str(&line);
+            out.push('\n');
+            let o = self.open[slot].as_mut().expect("a row keeps its segment open");
+            o.out -= 1;
+            if o.out == 0 && o.rows.is_empty() {
+                self.open[slot] = None; // frees its block and its files
+            }
+        }
+        // The rows after the first one that was not read wait for the next chunk, and their lines are read again:
+        // work done twice. So the next chunk tries half the rows that fitted. When all rows fitted in a quarter of
+        // the limit, it tries twice as many: with spans of one size the chunks settle between a quarter and a
+        // half of `CHUNK_BYTES`, and nothing is read twice.
+        let all = read == rows.len();
+        for r in rows.drain(n..).rev() {
+            self.pending.push_front(r);
+        }
+        self.batch = match all {
+            false => (read / 2).max(1),
+            true if held < CHUNK_BYTES / 4 => (self.batch * 2).min(CHUNK_ROWS),
+            true => self.batch,
+        };
+        Ok(Some(out))
+    }
+}
+
+/// The bindings and the server move an export to other threads.
+const _: fn() = || {
+    fn is_send<T: Send>() {}
+    is_send::<Export>();
+};
+
+impl Iterator for Export {
+    type Item = Result<String>;
+    fn next(&mut self) -> Option<Result<String>> {
+        let res = self.chunk();
+        if res.is_err() {
+            (self.waiting, self.open, self.heap, self.pending) = Default::default(); // nothing more after an error
+        }
+        res.transpose()
+    }
+}
+
+/// JSON text of one value -> one line for every line reader. serde_json writes the control characters below U+0020
+/// as escapes, so the text has no `\n` and no `\r`. Three more characters end a line for some readers: U+2028 and
+/// U+2029 (Node's `readline`, JavaScript source), and U+0085 with them (Python's `str.splitlines`). JSON allows
+/// them as they are inside a string, and they can be nowhere else in the text; here they become `\u` escapes.
+fn one_line(line: String) -> String {
+    if !line.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        return line;
+    }
+    line.replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+/// The cost in dollars that `write` turns back into exactly `nanos` nano-dollars. `nanos / 1e9` does that up to
+/// about 2 million dollars (2^51 nano-dollars). Above, the product `cost * 1e9` can round to the number next to
+/// it (found for 5% of such values), so the numbers next to the quotient are tried.
+fn exact_cost(nanos: u64) -> f64 {
+    let back = |c: f64| (c * 1e9).round() as u64 == nanos;
+    let c = nanos as f64 / 1e9;
+    if back(c) {
+        return c;
+    }
+    let (mut down, mut up) = (c, c);
+    for _ in 0..4 {
+        (down, up) = (down.next_down(), up.next_up());
+        if back(down) {
+            return down;
+        }
+        if back(up) {
+            return up;
+        }
+    }
+    c // not reached for a value that `Span::cost_nanos` made (the test below)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_has_no_line_break() {
+        let text = "a\nb\rc\u{b}d\u{c}e\u{1c}f\u{1d}g\u{1e}h\u{85}i\u{2028}j\u{2029}k \"q\" \\ é 日本 🙂";
+        let json = serde_json::to_string(&serde_json::json!({ text: text })).unwrap();
+        let line = one_line(json.clone());
+        assert_ne!(line, json);
+        // Every character that Python's str.splitlines (the widest rule in use) takes as a line end.
+        assert!(!line.contains(['\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}']), "{line}");
+        // The same value comes back.
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()[text], text);
+        assert_eq!(one_line("{\"a\":\"é 日本\"}".into()), "{\"a\":\"é 日本\"}");
+    }
+
+    #[test]
+    fn a_cost_comes_back_as_the_same_nanos() {
+        // As `Span::cost_nanos`.
+        let nanos = |c: f64| (c * 1e9).round() as u64;
+        let mut x = 0x9E3779B97F4A7C15u64;
+        let (mut n, mut plain_differs) = (0, 0);
+        for top in [1e-6, 1.0, 1e3, 2.2e6, 1e8, 1.8e10] {
+            for _ in 0..200_000 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let want = nanos((x >> 11) as f64 / (1u64 << 53) as f64 * top);
+                assert_eq!(nanos(exact_cost(want)), want, "{want} nano-dollars");
+                assert!((0.0..=1.8e10).contains(&exact_cost(want)), "{want}: a cost that `write` takes");
+                n += 1;
+                plain_differs += u64::from(nanos(want as f64 / 1e9) != want);
+            }
+        }
+        for want in [0, 1, 999_999_999, 1 << 51, 1 << 53, nanos(1.8e10)] {
+            assert_eq!(nanos(exact_cost(want)), want);
+        }
+        // The plain quotient alone is not enough: this test would not see a broken `exact_cost` otherwise.
+        assert!(plain_differs > 0, "{plain_differs} of {n}");
+    }
+}

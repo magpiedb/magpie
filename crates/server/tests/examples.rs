@@ -46,6 +46,16 @@ async fn query_examples() {
             "aggregate" => call("POST", "/v1/aggregate".into(), Some(arg.clone())).await,
             "getTrace" => call("GET", format!("/v1/traces/{}", id()), None).await,
             "getScores" => call("GET", format!("/v1/traces/{}/scores", id()), None).await,
+            "traceSpans" => {
+                // GET /v1/traces/{traceId}/spans?limit=..&cursor=..
+                let params: Vec<String> = ["limit", "cursor"]
+                    .iter()
+                    .filter(|k| !arg[**k].is_null())
+                    .map(|k| format!("{k}={}", arg[*k].as_str().map_or_else(|| arg[*k].to_string(), str::to_owned)))
+                    .collect();
+                call("GET", format!("/v1/traces/{}/spans?{}", arg["traceId"].as_str().unwrap(), params.join("&")), None).await
+            }
+            "getSpan" => call("GET", format!("/v1/traces/{}/spans/{}", arg["traceId"].as_str().unwrap(), arg["spanId"].as_str().unwrap()), None).await,
             "writeScores" => call("POST", "/v1/scores".into(), Some(json!({"scores": arg}))).await,
             "findSessions" => call("POST", "/v1/sessions/find".into(), Some(arg.clone())).await,
             "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
@@ -56,8 +66,8 @@ async fn query_examples() {
             assert!(r["error"].as_str().unwrap().contains(want), "{name}: {r} does not contain {want:?}");
             continue;
         }
-        // getSession: null (no such session) is a 404 over HTTP
-        if ex["call"] == "getSession" && ex["answer"].is_null() {
+        // getSession, getSpan: null (no such session, no such span) is a 404 over HTTP
+        if (ex["call"] == "getSession" || ex["call"] == "getSpan") && ex["answer"].is_null() {
             assert_eq!(status, StatusCode::NOT_FOUND, "{name}: {r}");
             continue;
         }

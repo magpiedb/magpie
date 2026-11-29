@@ -36,6 +36,10 @@ class Store {
   count(filter) { return this.#call('count', filter) }
   getTrace(traceId) { return this.#call('getTrace', traceId) }
   getScores(traceId) { return this.#call('getScores', traceId) }
+  traceSpans(query) { return this.#call('traceSpans', query) }
+  getSpan(key) { return this.#call('getSpan', key) }
+  export(query) { return chunks(this.#native, 'spans', query) }
+  exportScores(query) { return chunks(this.#native, 'scores', query) }
   findTraces(query) { return this.#call('findTraces', query) }
   findSessions(query) { return this.#call('findSessions', query) }
   getSession(sessionId) { return this.#call('getSession', sessionId) }
@@ -46,6 +50,17 @@ class Store {
   diskBytes() { return this.#call('diskBytes') }
   async refresh() { await this.#call('refresh') }
   async close() { await this.#native.close() }
+}
+
+// The chunks of an export, one at a time: the next one is made when the loop asks for it. A loop that is left
+// early (break, an error) gives the export up, which frees the files it holds.
+async function* chunks(native, kind, query) {
+  const ex = await native.export(kind, JSON.stringify(query ?? null))
+  try {
+    for (let chunk; (chunk = await ex.next()) !== null;) yield chunk
+  } finally {
+    await ex.close()
+  }
 }
 
 module.exports = { Store }

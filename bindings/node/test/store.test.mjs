@@ -4,6 +4,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { Store } from '../index.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magpie-node-test-'))
@@ -149,6 +152,150 @@ test('deleteTrace removes spans, scores and summary', async () => {
   assert.deepEqual(await s.getTrace('t2'), [])
   assert.deepEqual(await s.getScores('t2'), [])
   await s.close()
+})
+
+test('traceSpans: the spans of a trace without their text, by pages; getSpan: one span', async () => {
+  const s = await filled()
+  const light = [
+    { spanId: 'r1', parentSpanId: null, name: 'chat', kind: 'agent_run', model: null, startedAt: 1000, endedAt: 5000, hasError: false, inputTokens: 0, outputTokens: 0, cost: null },
+    { spanId: 'm1', parentSpanId: 'r1', name: '', kind: 'model_generation', model: 'gpt-x', startedAt: 1100, endedAt: 1600, hasError: false, inputTokens: 100, outputTokens: 50, cost: 0.0015 },
+    { spanId: 'tl1', parentSpanId: 'r1', name: 'lookup', kind: 'tool_call', model: null, startedAt: 1700, endedAt: 1900, hasError: true, inputTokens: 0, outputTokens: 0, cost: null },
+  ]
+  assert.deepEqual(await s.traceSpans({ traceId: 't1' }), { count: 3, spans: light, nextCursor: null })
+  const page1 = await s.traceSpans({ traceId: 't1', limit: 2 })
+  assert.deepEqual([page1.count, page1.spans, typeof page1.nextCursor], [3, light.slice(0, 2), 'string'])
+  assert.deepEqual(await s.traceSpans({ traceId: 't1', limit: 2, cursor: page1.nextCursor }), { count: 3, spans: light.slice(2), nextCursor: null })
+  assert.deepEqual(await s.traceSpans({ traceId: 't1', limit: 0 }), { count: 3, spans: [], nextCursor: null })
+  assert.deepEqual(await s.traceSpans({ traceId: 'nope' }), { count: 0, spans: [], nextCursor: null })
+  await assert.rejects(s.traceSpans({}), /traceId/)
+  await assert.rejects(s.traceSpans({ traceId: 't1', sort: 'newest' }), /unknown field/)
+  await assert.rejects(s.traceSpans({ traceId: 't1', cursor: (await s.searchPage({ limit: 1 })).nextCursor }), /cursor is from the list of spans/)
+
+  // One span with its text, without the trace.
+  const t1 = await s.getTrace('t1')
+  assert.deepEqual(await s.getSpan({ traceId: 't1', spanId: 'tl1' }), t1[2])
+  assert.equal(await s.getSpan({ traceId: 't1', spanId: 'r2' }), null)
+  assert.equal(await s.getSpan({ traceId: 'nope', spanId: 'r1' }), null)
+  await assert.rejects(s.getSpan('t1'), /invalid type/)
+  await assert.rejects(s.getSpan({ traceId: 't1' }), /spanId/)
+
+  // A trace of 5,000 spans in pages of 1,000: every row once, in the order of getTrace, and no text in a row.
+  const big = Array.from({ length: 5000 }, (_, i) => ({ traceId: 'big', spanId: `s${String(i).padStart(4, '0')}`, parentSpanId: i ? `s${String((i - 1) >> 2).padStart(4, '0')}` : null,
+    kind: 'tool_call', startedAt: 10_000 + (i >> 1), input: `input ${i} `.repeat(50) }))
+  for (let i = 0; i < big.length; i += 500) { await s.upsert(big.slice(i, i + 500)); await s.commit() }
+  const rows = []
+  let pages = 0
+  for (let cursor = null; ;) {
+    const p = await s.traceSpans({ traceId: 'big', limit: 1000, cursor })
+    assert.equal(p.count, 5000)
+    rows.push(...p.spans)
+    pages++
+    if ((cursor = p.nextCursor) === null) break
+  }
+  assert.equal(pages, 5)
+  assert.deepEqual(rows.map((r) => [r.spanId, r.parentSpanId, r.startedAt]), big.map((x) => [x.spanId, x.parentSpanId, x.startedAt]))
+  assert.ok(rows.every((r) => !('input' in r) && !('output' in r) && !('attributes' in r)))
+  assert.equal((await s.getSpan({ traceId: 'big', spanId: 's4999' })).input, big[4999].input)
+  await s.close()
+})
+
+// Text with every character that a line reader can take as a line end, and scripts with and without spaces.
+const nasty = 'one\ntwo\r\nnel\u0085ls\u{2028}ps\u{2029} "q" back\\slash 日本語 ภาษาไทย 🙂'
+
+async function text(chunks) {
+  let out = ''
+  let n = 0
+  for await (const chunk of chunks) {
+    assert.ok(typeof chunk === 'string' && chunk.endsWith('\n'), 'a chunk is whole lines')
+    out += chunk
+    n++
+  }
+  return { out, chunks: n }
+}
+
+test('export: JSON lines in chunks, one span per line, and the lines load back with write', async () => {
+  const s = await Store.open(newDir(), quiet)
+  const all = Array.from({ length: 3000 }, (_, i) => ({
+    traceId: `t${i % 40}`, spanId: `s${i}`, parentSpanId: i % 40 === i ? null : `s${i % 40}`, kind: i % 3 ? 'tool_call' : 'model_generation',
+    userId: `u${i % 7}`, sessionId: `c${i % 11}`, startedAt: 1000 + ((i * 7919) % 3000), endedAt: i % 5 ? 5000 + i : null,
+    inputTokens: i, cost: i % 3 ? null : i / 1e6, input: `${nasty} ${i}`, output: i % 2 ? `answer ${i}` : '', attributes: { [`k\u{2028}${i % 2}`]: nasty, n: i },
+  }))
+  for (let i = 0; i < all.length; i += 600) { await s.write(all.slice(i, i + 600)); await s.commit() }
+  await s.writeScores([{ traceId: 't1', name: 'quality', value: 0.5, comment: nasty, at: 7 }, { traceId: 't2', spanId: 's2', name: 'quality', value: 1, source: 'human', at: 9 }])
+  await s.commit()
+
+  const { out, chunks } = await text(s.export())
+  assert.ok(chunks > 1, `${chunks} chunks`)
+  const lines = out.split('\n')
+  assert.equal(lines.pop(), '')
+  assert.equal(lines.length, 3000)
+  // One span per line for every line reader: the same count when every kind of line end splits.
+  assert.equal(out.split(/\r\n|[\n\r\u0085\u{2028}\u{2029}]/u).filter(Boolean).length, 3000)
+  const spans = lines.map((l) => JSON.parse(l))
+  assert.ok(spans.every((x, i) => i === 0 || spans[i - 1].startedAt <= x.startedAt), 'oldest first')
+  assert.deepEqual(spans.find((x) => x.spanId === 's7'), (await s.getTrace('t7')).find((x) => x.spanId === 's7'))
+
+  // A filter with a time range; no match is no chunk at all.
+  const part = (await text(s.export({ filter: { kind: 'tool_call', from: 1000, to: 2000 } }))).out.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  assert.equal(part.length, await s.count({ kind: 'tool_call', from: 1000, to: 2000 }))
+  assert.ok(part.length > 0 && part.every((x) => x.kind === 'tool_call' && x.startedAt >= 1000 && x.startedAt < 2000))
+  assert.deepEqual(await text(s.export({ filter: { userId: 'nobody' } })), { out: '', chunks: 0 })
+  assert.equal((await text(s.export({ filter: null }))).out, out)
+
+  // Scores have their own export; with a time range on `at`.
+  const scores = (await text(s.exportScores())).out.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  assert.deepEqual(scores.map((x) => x.at).sort(), [7, 9])
+  assert.equal(scores.find((x) => x.at === 7).comment, nasty)
+  assert.equal((await text(s.exportScores({ from: 8 }))).out.split('\n').filter(Boolean).length, 1)
+
+  // The lines load back: a second store gives the same answers.
+  const s2 = await Store.open(newDir(), quiet)
+  assert.equal(await s2.write(spans), 3000)
+  assert.equal(await s2.writeScores(scores), 2)
+  await s2.commit()
+  for (const t of ['t0', 't7', 't39']) {
+    assert.deepEqual(await s2.getTrace(t), await s.getTrace(t))
+    assert.deepEqual(await s2.getScores(t), await s.getScores(t))
+    assert.deepEqual(await s2.traceSpans({ traceId: t, limit: 100 }), await s.traceSpans({ traceId: t, limit: 100 }))
+  }
+  const agg = { groupBy: { field: 'userId' }, metrics: ['inputTokens', 'costNanos', 'durationMs'], percentiles: [{ p: 50 }] }
+  assert.deepEqual(await s2.aggregate(agg), await s.aggregate(agg))
+  assert.deepEqual(await s2.findTraces({ limit: 100, sort: 'oldest', previewChars: 20 }), await s.findTraces({ limit: 100, sort: 'oldest', previewChars: 20 }))
+  assert.deepEqual(await s2.findSessions({ limit: 100 }), await s.findSessions({ limit: 100 }))
+  assert.equal(await s2.count({ text: { words: 'ภาษาไทย' } }), 3000)
+  await s2.close()
+
+  // Through a file, read back line by line with readline (which also ends a line at U+2028 and U+2029).
+  const file = path.join(root, 'export.ndjson')
+  await pipeline(Readable.from(s.export()), fs.createWriteStream(file))
+  let fromFile = 0
+  for await (const line of readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity })) {
+    assert.equal(JSON.parse(line).input.startsWith(nasty), true)
+    fromFile++
+  }
+  assert.equal(fromFile, 3000)
+
+  // One commit: an export that has started does not see a later delete; one that starts after it does.
+  const it = s.export()
+  let rest = (await it.next()).value
+  await s.deleteTrace('t0')
+  await s.commit()
+  for await (const chunk of it) rest += chunk
+  assert.equal(rest, out)
+  assert.equal((await text(s.export())).out.split('\n').length - 1, 3000 - 75)
+
+  // A loop that is left early gives the export up; a bad query is rejected when the loop starts.
+  for await (const chunk of s.export()) { assert.ok(chunk.length > 0); break }
+  await assert.rejects(s.export({ filter: { nope: 1 } }).next(), /unknown field/)
+  await assert.rejects(s.export({ limit: 3 }).next(), /unknown field/)
+  await assert.rejects(s.exportScores({ traceId: 't1' }).next(), /unknown field/)
+  // An export that is open goes on with its commit after the store is closed; a new one is rejected.
+  const open = s.export()
+  let tail = (await open.next()).value
+  await s.close()
+  for await (const chunk of open) tail += chunk
+  assert.equal(tail.split('\n').length - 1, 3000 - 75)
+  await assert.rejects(s.export().next(), /closed/)
 })
 
 test('search: words, phrase, sort, limit', async () => {

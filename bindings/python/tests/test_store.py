@@ -1,5 +1,6 @@
 # .venv/bin/python -m unittest discover -s tests   (after `maturin develop --release`)
 # The same cases as bindings/node/test/store.test.mjs, plus what is different in Python (exact big ints, threads, with).
+import json
 import os
 import shutil
 import tempfile
@@ -164,6 +165,152 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(s.trace_count(), 2)
             self.assertEqual(s.get_trace("t2"), [])
             self.assertEqual(s.get_scores("t2"), [])
+
+    def test_trace_spans_by_pages_and_get_span(self):
+        light = [
+            {"spanId": "r1", "parentSpanId": None, "name": "chat", "kind": "agent_run", "model": None, "startedAt": 1000, "endedAt": 5000,
+             "hasError": False, "inputTokens": 0, "outputTokens": 0, "cost": None},
+            {"spanId": "m1", "parentSpanId": "r1", "name": "", "kind": "model_generation", "model": "gpt-x", "startedAt": 1100, "endedAt": 1600,
+             "hasError": False, "inputTokens": 100, "outputTokens": 50, "cost": 0.0015},
+            {"spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "model": None, "startedAt": 1700, "endedAt": 1900,
+             "hasError": True, "inputTokens": 0, "outputTokens": 0, "cost": None},
+        ]
+        with filled() as s:
+            self.assertEqual(s.trace_spans({"traceId": "t1"}), {"count": 3, "spans": light, "nextCursor": None})
+            page1 = s.trace_spans({"traceId": "t1", "limit": 2})
+            self.assertEqual((page1["count"], page1["spans"]), (3, light[:2]))
+            self.assertEqual(s.trace_spans({"traceId": "t1", "limit": 2, "cursor": page1["nextCursor"]}), {"count": 3, "spans": light[2:], "nextCursor": None})
+            self.assertEqual(s.trace_spans({"traceId": "t1", "limit": 0}), {"count": 3, "spans": [], "nextCursor": None})
+            self.assertEqual(s.trace_spans({"traceId": "nope"}), {"count": 0, "spans": [], "nextCursor": None})
+            for bad, why in [({}, "traceId"), ({"traceId": "t1", "sort": "newest"}, "unknown field"),
+                             ({"traceId": "t1", "cursor": s.search_page({"limit": 1})["nextCursor"]}, "cursor is from the list of spans")]:
+                with self.assertRaises(MagpieError) as cm:
+                    s.trace_spans(bad)
+                self.assertIn(why, str(cm.exception))
+
+            # One span with its text, without the trace.
+            self.assertEqual(s.get_span({"traceId": "t1", "spanId": "tl1"}), s.get_trace("t1")[2])
+            self.assertIsNone(s.get_span({"traceId": "t1", "spanId": "r2"}))
+            self.assertIsNone(s.get_span({"traceId": "nope", "spanId": "r1"}))
+            with self.assertRaises(MagpieError):
+                s.get_span("t1")
+
+            # A trace of 5,000 spans in pages of 1,000: every row once, in the order of get_trace, no text in a row.
+            big = [{"traceId": "big", "spanId": f"s{i:04}", "parentSpanId": f"s{(i - 1) >> 2:04}" if i else None, "kind": "tool_call",
+                    "startedAt": 10_000 + (i >> 1), "input": f"input {i} " * 50} for i in range(5000)]
+            for i in range(0, len(big), 500):
+                s.upsert(big[i:i + 500])
+                s.commit()
+            rows, pages, cursor = [], 0, None
+            while True:
+                p = s.trace_spans({"traceId": "big", "limit": 1000, "cursor": cursor})
+                self.assertEqual(p["count"], 5000)
+                rows += p["spans"]
+                pages += 1
+                cursor = p["nextCursor"]
+                if cursor is None:
+                    break
+            self.assertEqual(pages, 5)
+            self.assertEqual([(r["spanId"], r["parentSpanId"], r["startedAt"]) for r in rows], [(x["spanId"], x["parentSpanId"], x["startedAt"]) for x in big])
+            self.assertTrue(all("input" not in r and "output" not in r and "attributes" not in r for r in rows))
+            self.assertEqual(s.get_span({"traceId": "big", "spanId": "s4999"})["input"], big[4999]["input"])
+
+    def test_export_json_lines_in_chunks_and_the_lines_load_back(self):
+        # Text with every character that a line reader can take as a line end, and scripts with and without spaces.
+        ls, ps, nel = "\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\N{NEXT LINE}"
+        nasty = f'one\ntwo\r\nnel{nel}ls{ls}ps{ps}vt\x0bff\x0cfs\x1c "q" back\\slash 日本語 ภาษาไทย 🙂'
+        spans_in = [{
+            "traceId": f"t{i % 40}", "spanId": f"s{i}", "parentSpanId": None if i % 40 == i else f"s{i % 40}", "kind": "tool_call" if i % 3 else "model_generation",
+            "userId": f"u{i % 7}", "sessionId": f"c{i % 11}", "startedAt": 1000 + (i * 7919) % 3000, "endedAt": 5000 + i if i % 5 else None,
+            "inputTokens": i, "cost": None if i % 3 else i / 1e6, "input": f"{nasty} {i}", "output": f"answer {i}" if i % 2 else "",
+            "attributes": {f"k{ls}{i % 2}": nasty, "n": i, "big": 2**63 + i},
+        } for i in range(3000)]
+        with Store.open(new_dir(), **QUIET) as s, Store.open(new_dir(), **QUIET) as s2:
+            for i in range(0, len(spans_in), 600):
+                s.write(spans_in[i:i + 600])
+                s.commit()
+            s.write_scores([{"traceId": "t1", "name": "quality", "value": 0.5, "comment": nasty, "at": 7},
+                            {"traceId": "t2", "spanId": "s2", "name": "quality", "value": 1, "source": "human", "at": 9}])
+            s.commit()
+
+            chunks = list(s.export())
+            self.assertGreater(len(chunks), 1)
+            self.assertTrue(all(isinstance(c, str) and c.endswith("\n") for c in chunks), "a chunk is whole lines")
+            text = "".join(chunks)
+            lines = text.split("\n")
+            self.assertEqual(lines.pop(), "")
+            self.assertEqual(len(lines), 3000)
+            # One span per line for every line reader: str.splitlines ends a line at more characters than any other.
+            self.assertEqual(text.splitlines(), lines)
+            spans = [json.loads(line) for line in lines]
+            self.assertTrue(all(a["startedAt"] <= b["startedAt"] for a, b in zip(spans, spans[1:])), "oldest first")
+            self.assertEqual(next(x for x in spans if x["spanId"] == "s7"), next(x for x in s.get_trace("t7") if x["spanId"] == "s7"))
+            self.assertEqual(spans[5]["attributes"]["big"], 2**63 + int(spans[5]["spanId"][1:]))
+
+            # A filter with a time range; no match is no chunk at all.
+            part = [json.loads(line) for c in s.export({"filter": {"kind": "tool_call", "from": 1000, "to": 2000}}) for line in c.splitlines()]
+            self.assertEqual(len(part), s.count({"kind": "tool_call", "from": 1000, "to": 2000}))
+            self.assertTrue(part and all(x["kind"] == "tool_call" and 1000 <= x["startedAt"] < 2000 for x in part))
+            self.assertEqual(list(s.export({"filter": {"userId": "nobody"}})), [])
+            self.assertEqual("".join(s.export({"filter": None})), text)
+
+            # Scores have their own export; with a time range on `at`.
+            scores = [json.loads(line) for c in s.export_scores() for line in c.splitlines()]
+            self.assertEqual(sorted(x["at"] for x in scores), [7, 9])
+            self.assertEqual(next(x for x in scores if x["at"] == 7)["comment"], nasty)
+            self.assertEqual(sum(len(c.splitlines()) for c in s.export_scores({"from": 8})), 1)
+
+            # The lines load back: a second store gives the same answers.
+            self.assertEqual(s2.write(spans), 3000)
+            self.assertEqual(s2.write_scores(scores), 2)
+            s2.commit()
+            for t in ["t0", "t7", "t39"]:
+                self.assertEqual(s2.get_trace(t), s.get_trace(t))
+                self.assertEqual(s2.get_scores(t), s.get_scores(t))
+                self.assertEqual(s2.trace_spans({"traceId": t, "limit": 100}), s.trace_spans({"traceId": t, "limit": 100}))
+            agg = {"groupBy": {"field": "userId"}, "metrics": ["inputTokens", "costNanos", "durationMs"], "percentiles": [{"p": 50}]}
+            self.assertEqual(s2.aggregate(agg), s.aggregate(agg))
+            self.assertEqual(s2.find_traces({"limit": 100, "sort": "oldest", "previewChars": 20}), s.find_traces({"limit": 100, "sort": "oldest", "previewChars": 20}))
+            self.assertEqual(s2.find_sessions({"limit": 100}), s.find_sessions({"limit": 100}))
+            self.assertEqual(s2.count({"text": {"words": "ภาษาไทย"}}), 3000)
+
+            # Through a file, read back line by line.
+            path = os.path.join(ROOT, "export.ndjson")
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                for chunk in s.export():
+                    f.write(chunk)
+            with open(path, encoding="utf-8", newline="\n") as f:
+                self.assertEqual(sum(1 for line in f if json.loads(line)["input"].startswith(nasty)), 3000)
+
+            # One commit: an export that has started does not see a later delete; one that starts after it does.
+            it = s.export()
+            rest = next(it)
+            s.delete_trace("t0")
+            s.commit()
+            rest += "".join(it)
+            self.assertEqual(rest, text)
+            self.assertEqual(sum(len(c.splitlines()) for c in s.export()), 3000 - 75)
+
+            # A loop that is left early gives the export up; a bad query raises at the call, not in the loop.
+            for chunk in s.export():
+                self.assertTrue(chunk)
+                break
+            it = s.export()
+            next(it)
+            it.close()
+            for bad in [lambda: s.export({"filter": {"nope": 1}}), lambda: s.export({"limit": 3}), lambda: s.export_scores({"traceId": "t1"})]:
+                with self.assertRaises(MagpieError) as cm:
+                    bad()
+                self.assertIn("unknown field", str(cm.exception))
+            # An export that is open goes on with its commit after the store is closed; a new one raises.
+            it = s.export()
+            tail = next(it)
+            s.close()
+            tail += "".join(it)
+            self.assertEqual(len(tail.splitlines()), 3000 - 75)
+            with self.assertRaises(MagpieError) as cm:
+                s.export()
+            self.assertIn("closed", str(cm.exception))
 
     def test_search_words_phrase_sort_limit(self):
         with filled() as s:

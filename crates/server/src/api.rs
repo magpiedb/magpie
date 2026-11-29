@@ -4,13 +4,16 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use magpiedb::{AggregateQuery, Error, Filter, Score, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery};
+use magpiedb::{
+    AggregateQuery, Error, ExportQuery, Filter, Score, ScoreExportQuery, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery,
+    TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +31,10 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/aggregate", post(aggregate))
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
+        .route("/v1/traces/{id}/spans", get(trace_spans))
+        .route("/v1/traces/{id}/spans/{span_id}", get(get_span))
+        .route("/v1/export", post(export))
+        .route("/v1/export/scores", post(export_scores))
         .route("/v1/scores", post(write_scores))
         .route("/v1/sessions/find", post(find_sessions))
         .route("/v1/sessions/{id}", get(get_session))
@@ -151,6 +158,56 @@ async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Stri
     Ok(Json(serde_json::json!({ "scores": scores })))
 }
 
+/// The light list of the spans of a trace: `?limit=500&cursor=<nextCursor>`. A cursor needs no escaping.
+async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>, RawQuery(query): RawQuery) -> Reply<TraceSpanList> {
+    let mut q = TraceSpansQuery { trace_id: id, limit: DEFAULT_LIMIT, cursor: None };
+    for pair in query.as_deref().unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        match pair.split_once('=') {
+            Some(("limit", v)) => q.limit = v.parse().map_err(|_| bad(format!("limit must be a whole number, got {v:?}")))?,
+            Some(("cursor", v)) => q.cursor = Some(v.to_string()),
+            _ => return Err(bad(format!("unknown query parameter {pair:?}: the parameters are limit and cursor"))),
+        }
+    }
+    check_limit(q.limit)?;
+    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.trace_spans(&q)).await??))
+}
+
+async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): Path<(String, String)>) -> Reply<Span> {
+    let v = srv.blocking(tenant(&h)?, false, move |s| s.get_span(&id, &span_id)).await??;
+    v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no span with this trace id and span id".into()))
+}
+
+async fn export(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let q: ExportQuery = parse(&body)?;
+    Ok(json_lines(srv.blocking(tenant(&h)?, false, move |s| s.export(&q)).await??))
+}
+
+async fn export_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let q: ScoreExportQuery = parse(&body)?;
+    Ok(json_lines(srv.blocking(tenant(&h)?, false, move |s| s.export_scores(&q)).await??))
+}
+
+/// An export as a response body that is sent while it is made (chunked). The export runs on a thread that may
+/// block, and makes its next chunk only when the one before is on its way to the client: the server holds about
+/// three chunks (one being made, one waiting, one being sent), never the whole export. When the client goes away,
+/// the export stops. An error after the first chunk cannot change the status any more: the connection then ends
+/// without the end of the body, so a client that reads the whole body with no error has every line.
+///
+/// The export holds its own commit of the store (`magpiedb::Store::export`), not the store: a tenant's store may
+/// close while its export runs.
+fn json_lines(chunks: impl Iterator<Item = Result<String, Error>> + Send + 'static) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, Error>>(1);
+    tokio::task::spawn_blocking(move || {
+        for chunk in chunks {
+            let failed = chunk.is_err();
+            if tx.blocking_send(chunk).is_err() || failed {
+                break;
+            }
+        }
+    });
+    ([(header::CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))).into_response()
+}
+
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
@@ -166,4 +223,41 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
         .collect::<Result<Vec<_>, _>>()?;
     let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
     Ok(Json(serde_json::json!({ "written": n })))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use tokio_stream::StreamExt;
+
+    use super::*;
+
+    /// An export makes a chunk only when the client took the one before, and none after the client is gone.
+    #[tokio::test]
+    async fn an_export_runs_as_fast_as_its_client_reads() {
+        let made = Arc::new(AtomicUsize::new(0));
+        let count = made.clone();
+        // An export with no end.
+        let chunks = std::iter::repeat_with(move || {
+            count.fetch_add(1, Relaxed);
+            Ok("{}\n".to_string())
+        });
+        let mut body = json_lines(chunks).into_body().into_data_stream();
+        let pause = || tokio::time::sleep(Duration::from_millis(200));
+        // Nobody reads: one chunk waits, the next is made and held back.
+        pause().await;
+        assert_eq!(made.load(Relaxed), 2, "chunks made with no reader");
+        for _ in 0..10 {
+            assert_eq!(&body.next().await.unwrap().unwrap()[..], b"{}\n");
+        }
+        pause().await;
+        assert_eq!(made.load(Relaxed), 12, "10 chunks read: 10 more made");
+        // The client goes away: the chunk that was held back is dropped, and no other is made.
+        drop(body);
+        pause().await;
+        assert_eq!(made.load(Relaxed), 12, "the export went on after its client left");
+    }
 }

@@ -132,6 +132,61 @@ export interface SpanList {
   nextCursor: string | null
 }
 
+export interface TraceSpansQuery {
+  traceId: string
+  /** Default 50. 0: only the count. */
+  limit?: number | null
+  /** The `nextCursor` of the page before. */
+  cursor?: string | null
+}
+
+/**
+ * One span of a trace without its text: what a trace view needs for the tree and the timeline. The fields have the
+ * names and the values of the same fields of a span.
+ */
+export interface TraceSpan {
+  spanId: string
+  parentSpanId: string | null
+  /** '' when the span has no name. */
+  name: string
+  kind: string
+  model: string | null
+  startedAt: number
+  endedAt: number | null
+  /** `status` is 'error' or `error` is set. The status and the message are in the full span (`getSpan`). */
+  hasError: boolean
+  inputTokens: number
+  outputTokens: number
+  /** US dollars. */
+  cost: number | null
+}
+
+/** One page of `traceSpans`. */
+export interface TraceSpanList {
+  /** All spans of the trace, not only the returned ones. */
+  count: number
+  spans: TraceSpan[]
+  /** Give it back as `cursor` for the next page. null: no span after this page (at the time of the call). */
+  nextCursor: string | null
+}
+
+export interface SpanKey {
+  traceId: string
+  spanId: string
+}
+
+export interface ExportQuery {
+  /** Every span that matches; left out: every span of the store. A time range is `{ from, to }`. */
+  filter?: Filter | null
+}
+
+export interface ScoreExportQuery {
+  /** at >= from (ms): the time of the score, not of its trace. */
+  from?: number | null
+  /** at < to (ms). */
+  to?: number | null
+}
+
 /**
  * A range of one total of a trace: min <= value <= max; each end may be left out. A trace with no value for the
  * total (a duration, while no span has ended) is in no range, not even `{}`. min above max matches no trace.
@@ -493,6 +548,27 @@ export declare class Store {
   getTrace(traceId: string): Promise<StoredSpan[]>
   /** Every score of one trace, by time, then name. */
   getScores(traceId: string): Promise<StoredScore[]>
+  /**
+   * One page of the spans of a trace without their text, by startedAt, then spanId (the order of `getTrace`), with
+   * the count of all its spans. For a trace that is too big for `getTrace`: the list draws the tree, `getSpan` gets
+   * the text of one step. Read from columns; only the parent ids are read from the stored spans of the page.
+   */
+  traceSpans(query: TraceSpansQuery): Promise<TraceSpanList>
+  /**
+   * One span with all fields. null: no such span. Reads one stored span, not the trace. A span written more than
+   * once with `write`: the copy that started last.
+   */
+  getSpan(key: SpanKey): Promise<StoredSpan | null>
+  /**
+   * Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes. Each
+   * item is a string of whole lines (each ended by '\n'), at most a few MB; the next one is made when the loop asks
+   * for it, so memory stays small for a store of any size. A line has no line break inside, also not U+2028 or
+   * U+2029. The export reads the commit of the moment it starts: later writes and deletes are not in it. It keeps
+   * the files of that commit open until the loop ends; leave the loop (`break`) to give it up.
+   */
+  export(query?: ExportQuery | null): AsyncGenerator<string, void, void>
+  /** Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `writeScores` takes. In no promised order. */
+  exportScores(query?: ScoreExportQuery | null): AsyncGenerator<string, void, void>
   findTraces(query: TraceQuery): Promise<TraceList>
   /** One page of sessions with their sums and previews, newest first by default. */
   findSessions(query: SessionQuery): Promise<SessionList>

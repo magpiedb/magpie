@@ -19,6 +19,19 @@ _dumps = json.JSONEncoder(allow_nan=False, separators=(",", ":")).encode
 _loads = json.loads
 
 
+def _chunks(export):
+    """The chunks of an export, one at a time: the next one is made when the loop asks for it. A loop that is left
+    early (break, an exception) gives the export up, which frees the files it holds."""
+    try:
+        while True:
+            chunk = export.next()
+            if chunk is None:
+                return
+            yield chunk
+    finally:
+        export.close()
+
+
 class Store:
     """A trace store in one folder. One writer per folder; any number of read-only stores.
 
@@ -68,6 +81,18 @@ class Store:
 
     def get_scores(self, trace_id):
         return self._call("get_scores", trace_id)
+
+    def trace_spans(self, query):
+        return self._call("trace_spans", query)
+
+    def get_span(self, key):
+        return self._call("get_span", key)
+
+    def export(self, query=None):
+        return _chunks(self._native.export("spans", _dumps(query)))
+
+    def export_scores(self, query=None):
+        return _chunks(self._native.export("scores", _dumps(query)))
 
     def find_traces(self, query):
         return self._call("find_traces", query)
