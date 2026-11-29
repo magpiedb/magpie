@@ -10,6 +10,7 @@ Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main 
 
 - Names (2026-11-29): the product is Magpie. In the package shops the name is `magpiedb`, because `magpie` is taken on crates.io, npm and PyPI: the Rust crate `magpiedb` (`crates/core`; before: `magpie-core`), the npm package `magpiedb` with `magpiedb-<platform>` binaries, the PyPI package `magpiedb` (`import magpiedb`). The server stays `magpie-server`. Old sections of `docs/FINDINGS.md` and files in `results/` keep the old names.
 - Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
+- What the market needs: `docs/MARKET.md` (features of 10 products, what the store must do for each, Magpie's status, the must-have list; sources in `docs/market/`). The order of the roadmap comes from it. Update its "Magpie today" cell in the same change that ships a feature.
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
 - Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
 
@@ -70,7 +71,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               PRODUCT.md, PLAN.md, FINDINGS.md; img/: the two system design pictures and the script that draws them
+docs/               PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the four research reports behind MARKET.md; img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)
