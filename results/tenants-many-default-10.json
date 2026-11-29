@@ -1,0 +1,167 @@
+{
+  "after_close": {
+    "fds": 3,
+    "footprint_mb": 96.0,
+    "threads": 9,
+    "virtual_gb": 415.2118225097656
+  },
+  "after_first_commit": {
+    "fds": 33,
+    "footprint_mb": 199.6,
+    "threads": 211,
+    "virtual_gb": 415.6976623535156
+  },
+  "after_open": {
+    "fds": 33,
+    "footprint_mb": 81.7,
+    "stores": 10,
+    "threads": 211,
+    "virtual_gb": 415.65911865234375
+  },
+  "after_writes": {
+    "fds": 33,
+    "footprint_mb": 250.7,
+    "threads": 211,
+    "virtual_gb": 415.7016296386719
+  },
+  "baseline": {
+    "fds": 3,
+    "footprint_mb": 1.4,
+    "threads": 1,
+    "virtual_gb": 415.1427001953125
+  },
+  "broke": null,
+  "cap": 10,
+  "close_ms": {
+    "max": 5.411,
+    "n": 10,
+    "p50": 0.548,
+    "p90": 2.066,
+    "p99": 5.411,
+    "sum": 11.5
+  },
+  "commit_ms": {
+    "max": 58.371,
+    "n": 20,
+    "p50": 39.917,
+    "p90": 51.048,
+    "p99": 58.371,
+    "sum": 811.3
+  },
+  "disk_bytes_per_store": {
+    "max": 2703715,
+    "min": 334018,
+    "n": 10,
+    "p50": 599059,
+    "p90": 1395332,
+    "sum": 8454655
+  },
+  "disk_bytes_smallest_tenants": {
+    "max": 334018,
+    "min": 334018,
+    "n": 1,
+    "p50": 334018,
+    "p90": 334018,
+    "sum": 334018
+  },
+  "end": {
+    "fds": 3,
+    "footprint_mb": 96.1,
+    "threads": 9,
+    "virtual_gb": 415.21128845214844
+  },
+  "failures": [],
+  "files_per_store": {
+    "max": 34,
+    "min": 34,
+    "n": 10,
+    "p50": 34,
+    "p90": 34,
+    "sum": 340
+  },
+  "knobs": "default",
+  "min": 5,
+  "mode": "many",
+  "note": "times: busy machine (other builds ran), not results. Memory, threads, files, segments and disk are counts.",
+  "open_ms": {
+    "max": 66.864,
+    "n": 10,
+    "p50": 63.448,
+    "p90": 65.874,
+    "p99": 66.864,
+    "sum": 612.3
+  },
+  "options": "Options { durability: Disk, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 268435456, indexing_threads: 1, compression: Zstd(3), cluster_by_trace: false, final_segment_bytes: 1073741824, trace_cache_spans: 500000, read_only: false }",
+  "peak_all_open": {
+    "fds": 33,
+    "footprint_mb": 250.7,
+    "stores": 10,
+    "threads": 211,
+    "virtual_gb": 415.7016296386719
+  },
+  "query_check_ms": {
+    "max": 0.325,
+    "n": 10,
+    "p50": 0.105,
+    "p90": 0.183,
+    "p99": 0.325,
+    "sum": 1.2
+  },
+  "reopen": {
+    "close_ms": {
+      "max": 0.227,
+      "n": 10,
+      "p50": 0.184,
+      "p90": 0.226,
+      "p99": 0.227,
+      "sum": 1.9
+    },
+    "first_count_ms": {
+      "max": 0.017,
+      "n": 10,
+      "p50": 0.008,
+      "p90": 0.009,
+      "p99": 0.017,
+      "sum": 0.1
+    },
+    "open_ms": {
+      "max": 1.858,
+      "n": 10,
+      "p50": 1.611,
+      "p90": 1.675,
+      "p99": 1.858,
+      "sum": 16.1
+    },
+    "span_segments": {
+      "max": 2,
+      "min": 2,
+      "n": 10,
+      "p50": 2,
+      "p90": 2,
+      "sum": 20
+    }
+  },
+  "rounds": 2,
+  "smallest_tenant_spans": 1000,
+  "span_bytes": 500,
+  "span_segments_after_writes": {
+    "max": 2,
+    "min": 2,
+    "n": 10,
+    "p50": 2,
+    "p90": 2,
+    "sum": 20
+  },
+  "spans_total": 29300,
+  "stores_done": 10,
+  "tenants": 10,
+  "top": 10000,
+  "write_ms": {
+    "max": 13.377,
+    "n": 20,
+    "p50": 6.384,
+    "p90": 9.692,
+    "p99": 13.377,
+    "sum": 137.3
+  }
+}

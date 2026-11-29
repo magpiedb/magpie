@@ -1,0 +1,118 @@
+{
+  "after_close": {
+    "fds": 3,
+    "footprint_mb": 410.4,
+    "threads": 9,
+    "virtual_gb": 415.38356018066406
+  },
+  "after_first_commit": {
+    "fds": 1791,
+    "footprint_mb": 2932.8,
+    "threads": 6144,
+    "virtual_gb": 430.7560119628906
+  },
+  "after_open": {
+    "fds": 879,
+    "footprint_mb": 2074.3,
+    "stores": 292,
+    "threads": 6133,
+    "virtual_gb": 430.1005554199219
+  },
+  "after_writes": {
+    "fds": 1791,
+    "footprint_mb": 2932.8,
+    "threads": 6144,
+    "virtual_gb": 430.7560119628906
+  },
+  "baseline": {
+    "fds": 3,
+    "footprint_mb": 1.4,
+    "threads": 1,
+    "virtual_gb": 415.1426696777344
+  },
+  "broke_open": {
+    "at_store": 293,
+    "error": "index: An IO error occurred: 'Resource temporarily unavailable (os error 35)'",
+    "stats": {
+      "fds": 879,
+      "footprint_mb": 2074.3,
+      "threads": 6133,
+      "virtual_gb": 430.1005554199219
+    }
+  },
+  "broke_write": {
+    "error": "index: An error occurred in a thread: 'An index writer was killed.. A worker thread encountered an error (io::Error most likely) or panicked.'",
+    "open_stores": 292,
+    "phase": "commit round 0, tenant1",
+    "stats": {
+      "fds": 1791,
+      "footprint_mb": 2932.8,
+      "threads": 6144,
+      "virtual_gb": 430.7560119628906
+    }
+  },
+  "cap": 1000,
+  "close_ms": {
+    "n": 0
+  },
+  "commit_ms": {
+    "n": 0
+  },
+  "disk_bytes_per_store": {
+    "n": 0
+  },
+  "disk_bytes_smallest_tenants": {
+    "n": 0
+  },
+  "end": {
+    "fds": 3,
+    "footprint_mb": 410.3,
+    "threads": 1,
+    "virtual_gb": 415.36903381347656
+  },
+  "failures": [],
+  "files_per_store": {
+    "n": 0
+  },
+  "knobs": "default",
+  "min": 5,
+  "mode": "many",
+  "note": "times: busy machine (other builds ran), not results. Memory, threads, files, segments and disk are counts.",
+  "open_ms": {
+    "max": 88.911,
+    "n": 292,
+    "p50": 67.581,
+    "p90": 74.865,
+    "p99": 82.939,
+    "sum": 19961.8
+  },
+  "options": "Options { durability: Disk, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 268435456, indexing_threads: 1, compression: Zstd(3), cluster_by_trace: false, final_segment_bytes: 1073741824, trace_cache_spans: 500000, read_only: false }",
+  "peak_all_open": {
+    "fds": 1791,
+    "footprint_mb": 2932.8,
+    "stores": 292,
+    "threads": 6144,
+    "virtual_gb": 430.7560119628906
+  },
+  "query_check_ms": {
+    "n": 0
+  },
+  "rounds": 2,
+  "smallest_tenant_spans": 10,
+  "span_bytes": 500,
+  "span_segments_after_writes": {
+    "n": 0
+  },
+  "spans_total": 76350,
+  "stores_done": 292,
+  "tenants": 1000,
+  "top": 10000,
+  "write_ms": {
+    "max": 13.98,
+    "n": 292,
+    "p50": 6.659,
+    "p90": 8.902,
+    "p99": 11.132,
+    "sum": 1942.5
+  }
+}

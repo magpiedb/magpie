@@ -1,0 +1,110 @@
+{
+  "empty_store": {
+    "disk_bytes": 31188,
+    "files": 15
+  },
+  "failures": [],
+  "mode": "cycle",
+  "options": "Options { durability: Os, commit_interval: None, max_queued_bytes: 8388608, writer_heap_bytes: 15728640, indexing_threads: 1, compression: Zstd(3), cluster_by_trace: false, final_segment_bytes: 1073741824, trace_cache_spans: 10000, read_only: false }",
+  "points": [
+    {
+      "cycles": 0,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 15.0,
+        "threads": 9,
+        "virtual_gb": 415.16197204589844
+      }
+    },
+    {
+      "cycles": 200,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 54.5,
+        "threads": 9,
+        "virtual_gb": 415.17030334472656
+      }
+    },
+    {
+      "cycles": 400,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 50.3,
+        "threads": 8,
+        "virtual_gb": 415.1698913574219
+      }
+    },
+    {
+      "cycles": 600,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 48.3,
+        "threads": 9,
+        "virtual_gb": 415.16949462890625
+      }
+    },
+    {
+      "cycles": 800,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 47.4,
+        "threads": 9,
+        "virtual_gb": 415.1758728027344
+      }
+    },
+    {
+      "cycles": 1000,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 38.5,
+        "threads": 9,
+        "virtual_gb": 415.17431640625
+      }
+    },
+    {
+      "cycles": 1200,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 37.5,
+        "threads": 9,
+        "virtual_gb": 415.17616271972656
+      }
+    },
+    {
+      "cycles": 1400,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 37.7,
+        "threads": 9,
+        "virtual_gb": 415.17576599121094
+      }
+    },
+    {
+      "cycles": 1600,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 37.8,
+        "threads": 9,
+        "virtual_gb": 415.17645263671875
+      }
+    },
+    {
+      "cycles": 1800,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 37.9,
+        "threads": 9,
+        "virtual_gb": 415.1759033203125
+      }
+    },
+    {
+      "cycles": 2000,
+      "stats": {
+        "fds": 3,
+        "footprint_mb": 37.9,
+        "threads": 9,
+        "virtual_gb": 415.1757507324219
+      }
+    }
+  ]
+}

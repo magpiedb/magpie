@@ -1,0 +1,209 @@
+{
+  "disk_bytes": {
+    "own_sum": 20425225,
+    "shared": 13433656
+  },
+  "failures": [],
+  "knobs": "small",
+  "min": 5,
+  "mode": "shared",
+  "note": "times: busy machine (other builds ran), not results; median of --reps runs, warm (files in the OS cache).",
+  "queries": [
+    {
+      "aggregate_by_model": {
+        "own_store_ms": 0.02,
+        "shared_filtered_ms": 0.533
+      },
+      "count_text": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.008
+      },
+      "count_text_attr": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.008
+      },
+      "count_word": {
+        "own_store_ms": 0.1,
+        "shared_filtered_ms": 0.208
+      },
+      "find_traces_join": {
+        "own_store_ms": 0.551,
+        "shared_filtered_ms": 0.995
+      },
+      "find_traces_join_scoped": {
+        "own_store_ms": 0.556,
+        "shared_filtered_ms": 0.702
+      },
+      "no_filter_sees_other_tenant_spans": 5000,
+      "search_newest_50": {
+        "own_store_ms": 0.389,
+        "shared_filtered_ms": 0.356
+      },
+      "spans": 10000,
+      "tenant": "tenant1",
+      "trace_list_50": {
+        "own_store_ms": 0.452,
+        "shared_filtered_ms": 0.44
+      }
+    },
+    {
+      "aggregate_by_model": {
+        "own_store_ms": 0.018,
+        "shared_filtered_ms": 0.206
+      },
+      "count_text": {
+        "own_store_ms": 0.002,
+        "shared_filtered_ms": 0.007
+      },
+      "count_text_attr": {
+        "own_store_ms": 0.002,
+        "shared_filtered_ms": 0.007
+      },
+      "count_word": {
+        "own_store_ms": 0.113,
+        "shared_filtered_ms": 0.364
+      },
+      "find_traces_join": {
+        "own_store_ms": 0.283,
+        "shared_filtered_ms": 1.113
+      },
+      "find_traces_join_scoped": {
+        "own_store_ms": 0.279,
+        "shared_filtered_ms": 0.837
+      },
+      "no_filter_sees_other_tenant_spans": 10000,
+      "search_newest_50": {
+        "own_store_ms": 0.367,
+        "shared_filtered_ms": 0.77
+      },
+      "spans": 5000,
+      "tenant": "tenant2",
+      "trace_list_50": {
+        "own_store_ms": 0.22,
+        "shared_filtered_ms": 0.558
+      }
+    },
+    {
+      "aggregate_by_model": {
+        "own_store_ms": 0.039,
+        "shared_filtered_ms": 0.148
+      },
+      "count_text": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.005
+      },
+      "count_text_attr": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.006
+      },
+      "count_word": {
+        "own_store_ms": 0.013,
+        "shared_filtered_ms": 0.151
+      },
+      "find_traces_join": {
+        "own_store_ms": 0.084,
+        "shared_filtered_ms": 0.718
+      },
+      "find_traces_join_scoped": {
+        "own_store_ms": 0.088,
+        "shared_filtered_ms": 0.479
+      },
+      "no_filter_sees_other_tenant_spans": 10000,
+      "search_newest_50": {
+        "own_store_ms": 0.156,
+        "shared_filtered_ms": 0.44
+      },
+      "spans": 1000,
+      "tenant": "tenant10",
+      "trace_list_50": {
+        "own_store_ms": 0.067,
+        "shared_filtered_ms": 0.324
+      }
+    },
+    {
+      "aggregate_by_model": {
+        "own_store_ms": 0.019,
+        "shared_filtered_ms": 0.053
+      },
+      "count_text": {
+        "own_store_ms": 0.002,
+        "shared_filtered_ms": 0.006
+      },
+      "count_text_attr": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.005
+      },
+      "count_word": {
+        "own_store_ms": 0.007,
+        "shared_filtered_ms": 0.267
+      },
+      "find_traces_join": {
+        "own_store_ms": 0.047,
+        "shared_filtered_ms": 0.667
+      },
+      "find_traces_join_scoped": {
+        "own_store_ms": 0.051,
+        "shared_filtered_ms": 0.525
+      },
+      "no_filter_sees_other_tenant_spans": 10000,
+      "search_newest_50": {
+        "own_store_ms": 0.096,
+        "shared_filtered_ms": 0.209
+      },
+      "spans": 200,
+      "tenant": "tenant50",
+      "trace_list_50": {
+        "own_store_ms": 0.042,
+        "shared_filtered_ms": 0.385
+      }
+    },
+    {
+      "aggregate_by_model": {
+        "own_store_ms": 0.018,
+        "shared_filtered_ms": 0.041
+      },
+      "count_text": {
+        "own_store_ms": 0.002,
+        "shared_filtered_ms": 0.005
+      },
+      "count_text_attr": {
+        "own_store_ms": 0.001,
+        "shared_filtered_ms": 0.005
+      },
+      "count_word": {
+        "own_store_ms": 0.005,
+        "shared_filtered_ms": 0.257
+      },
+      "find_traces_join": {
+        "own_store_ms": 0.037,
+        "shared_filtered_ms": 0.422
+      },
+      "find_traces_join_scoped": {
+        "own_store_ms": 0.04,
+        "shared_filtered_ms": 0.148
+      },
+      "no_filter_sees_other_tenant_spans": 10000,
+      "search_newest_50": {
+        "own_store_ms": 0.063,
+        "shared_filtered_ms": 0.191
+      },
+      "spans": 100,
+      "tenant": "tenant100",
+      "trace_list_50": {
+        "own_store_ms": 0.031,
+        "shared_filtered_ms": 0.041
+      }
+    }
+  ],
+  "reps": 15,
+  "rounds": 2,
+  "same_ids_two_tenants_upsert": {
+    "spans_left": 1,
+    "tenant1_spans": 0
+  },
+  "shared_segments": 12,
+  "shared_spans": 52030,
+  "span_bytes": 500,
+  "tenants": 100,
+  "top": 10000
+}
