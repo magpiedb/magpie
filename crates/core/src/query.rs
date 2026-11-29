@@ -5,6 +5,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
+use serde::{Deserialize, Deserializer, Serialize};
 use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector};
 use tantivy::columnar::{Column, NumericalValue, StrColumn};
 use tantivy::query::{
@@ -22,8 +23,35 @@ use crate::{Error, Result, Score, Span, Store};
 /// Relevance score of a hit. Never used: results are sorted by time.
 type Relevance = tantivy::Score;
 
+// JSON: every query type and result below has one JSON shape, used by the Node package, the server and every later
+// binding: camelCase field names, unknown fields refused, `null` the same as a missing field. Shared examples with
+// their answers: testdata/query-examples.json.
+
+/// `limit` of a search or trace query when the JSON leaves it out or sends `null`. (The Rust `Default` is 0.)
+pub const DEFAULT_LIMIT: usize = 50;
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
+}
+
+fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
+    Ok(Option::<usize>::deserialize(d)?.unwrap_or(DEFAULT_LIMIT))
+}
+
+/// `[["path", value], ...]` or `{"path": value, ...}`.
+fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(String, serde_json::Value)>, D::Error> {
+    match Option::<serde_json::Value>::deserialize(d)? {
+        None => Ok(vec![]),
+        Some(serde_json::Value::Object(m)) => Ok(m.into_iter().collect()),
+        Some(v) => serde_json::from_value(v)
+            .map_err(|e| serde::de::Error::custom(format!("attributes must be an object or an array of [path, value] pairs: {e}"))),
+    }
+}
+
 /// Text to find in span `input` or `output`. Text is split into words the same way it was indexed (lowercase).
-#[derive(Clone, Debug, PartialEq)]
+/// JSON: `{"words": "refund policy"}` or `{"phrase": "refund policy"}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Text {
     /// Every word must occur in the span (each in input or in output).
     Words(String),
@@ -41,7 +69,8 @@ impl Text {
 }
 
 /// Conditions on one span. All set conditions must hold. The default matches every span.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Filter {
     pub text: Option<Text>,
     pub trace_id: Option<String>,
@@ -61,13 +90,17 @@ pub struct Filter {
     /// started_at < to (ms).
     pub to: Option<i64>,
     /// Only spans with no parent.
+    #[serde(deserialize_with = "crate::null_default")]
     pub root_only: bool,
     /// Exact match on attribute values: (path, value). `("user.plan", "pro")` matches `{"user": {"plan": "pro"}}`.
-    /// The value must be a string, a number or a boolean.
+    /// The value must be a string, a number or a boolean. JSON: `[["user.plan", "pro"]]` or `{"user.plan": "pro"}`.
+    #[serde(deserialize_with = "attributes")]
     pub attributes: Vec<(String, serde_json::Value)>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// JSON: `"newest"` or `"oldest"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Sort {
     /// started_at descending. Ties: span id ascending (spans), trace id ascending (traces).
     #[default]
@@ -76,7 +109,21 @@ pub enum Sort {
     Oldest,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// The arguments of `Store::search` in one value: the JSON shape of a search call.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct SearchQuery {
+    #[serde(deserialize_with = "crate::null_default")]
+    pub filter: Filter,
+    #[serde(deserialize_with = "crate::null_default")]
+    pub sort: Sort,
+    /// JSON: `DEFAULT_LIMIT` when left out or `null`.
+    #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpanRef {
     pub trace_id: String,
     pub span_id: String,
@@ -84,7 +131,8 @@ pub struct SpanRef {
 }
 
 /// Conditions on a whole trace. All set conditions must hold. The default matches every trace.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceFilter {
     pub trace_id: Option<String>,
     /// The user of the trace: the root span's user, or else the user of its earliest span that has one.
@@ -105,7 +153,8 @@ pub struct TraceFilter {
 }
 
 /// A condition on the scores of a trace (on the trace itself or on one of its spans).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScoreFilter {
     pub name: String,
     /// value >= min
@@ -119,18 +168,26 @@ pub struct ScoreFilter {
 /// Traces that match `filter` and that have, for each entry of `any_span`, at least one matching span, and for
 /// each entry of `any_score`, at least one matching score. Different entries may match different spans: that is
 /// the cross-span query (Q7).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceQuery {
+    #[serde(deserialize_with = "crate::null_default")]
     pub filter: TraceFilter,
+    #[serde(deserialize_with = "crate::null_default")]
     pub any_span: Vec<Filter>,
+    #[serde(deserialize_with = "crate::null_default")]
     pub any_score: Vec<ScoreFilter>,
     /// By trace start; ties by trace id ascending.
+    #[serde(deserialize_with = "crate::null_default")]
     pub sort: Sort,
+    /// 0 = only the count. JSON: `DEFAULT_LIMIT` when left out or `null`.
+    #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
     pub limit: usize,
 }
 
 /// A trace and its summary.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TraceRef {
     pub trace_id: String,
     /// The span with no parent. If the trace has none, its earliest span.
@@ -149,14 +206,16 @@ pub struct TraceRef {
     pub cost_nanos: u64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TraceList {
     /// All matching traces, not only the returned ones.
     pub count: u64,
     pub traces: Vec<TraceRef>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// JSON: `"traceId"`, `"kind"`, `"model"`, `"userId"`, `"sessionId"`, `"name"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StrField {
     TraceId,
     Kind,
@@ -179,16 +238,21 @@ impl StrField {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// JSON: `"all"`, `{"field": "model"}` or `{"time": {"bucketMs": 3600000}}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum GroupBy {
     /// One group for all matching spans.
+    #[default]
     All,
     Field(StrField),
     /// Buckets of started_at, `bucket_ms` wide, aligned to the Unix epoch.
     Time { bucket_ms: i64 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// JSON: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Metric {
     InputTokens,
     OutputTokens,
@@ -211,7 +275,21 @@ impl Metric {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// The arguments of `Store::aggregate` in one value: the JSON shape of an aggregate call.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct AggregateQuery {
+    #[serde(deserialize_with = "crate::null_default")]
+    pub filter: Filter,
+    #[serde(deserialize_with = "crate::null_default")]
+    pub group_by: GroupBy,
+    #[serde(deserialize_with = "crate::null_default")]
+    pub metrics: Vec<Metric>,
+}
+
+/// JSON: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` for `All` and `Missing`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
 pub enum GroupKey {
     All,
     /// The span has no value for the grouped field.
@@ -221,7 +299,7 @@ pub enum GroupKey {
     Time(i64),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GroupRow {
     pub key: GroupKey,
     /// Number of spans in the group.

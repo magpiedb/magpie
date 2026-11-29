@@ -7,8 +7,9 @@ use tantivy::{TantivyDocument, Term};
 use crate::span::{Fields, DOC_SCORE};
 use crate::{Error, Result};
 
+/// JSON: unknown fields are refused. Stored in the write log in this shape (see `Span`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Score {
     pub trace_id: String,
     /// None = the score is on the whole trace.

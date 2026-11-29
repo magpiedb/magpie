@@ -24,15 +24,18 @@ pub enum Status {
 }
 
 /// One unit of work in an agent run: the agent run itself, a model call, a tool call.
+///
+/// JSON: unknown fields are refused, and `null` is the same as a missing field. The write log (wal.rs) stores spans
+/// in this shape: a field that is removed or renamed makes old log records unreadable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Span {
     pub trace_id: String,
     pub span_id: String,
     /// None = the root span of the trace.
     #[serde(default)]
     pub parent_span_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub name: String,
     /// `agent_run`, `model_generation`, `tool_call`, ... Free text, exact match.
     pub kind: String,
@@ -46,28 +49,28 @@ pub struct Span {
     pub service: Option<String>,
     #[serde(default)]
     pub environment: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub tags: Vec<String>,
     /// Unix time, milliseconds.
     pub started_at: i64,
     /// None = the span is still running. Write the span again with `Store::upsert` when it ends.
     #[serde(default)]
     pub ended_at: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub input_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub output_tokens: u64,
     /// US dollars. Stored as whole nano-dollars, so values round to 9 decimals.
     #[serde(default)]
     pub cost: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub status: Status,
     /// Error message. A span counts as failed when `status` is `Error` or `error` is set.
     #[serde(default)]
     pub error: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub input: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::null_default")]
     pub output: String,
     /// A JSON object. Stored, and each leaf value can be filtered by exact match (`Filter::attributes`).
     #[serde(default)]

@@ -227,3 +227,51 @@ impl Wal {
         fs::read_dir(&self.dir).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).map(|m| m.len()).sum())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Status;
+
+    /// Spans and scores refuse unknown JSON fields; the log must still read back what it wrote, every field and every
+    /// bit of every number (`float_roundtrip`).
+    #[test]
+    fn record_reads_back_exactly() {
+        let mut s = Span::new("t", "s", "k", 1_700_000_000_123);
+        s.parent_span_id = Some("p".into());
+        s.name = "n".into();
+        s.model = Some("m".into());
+        s.user_id = Some("u".into());
+        s.session_id = Some("c".into());
+        s.service = Some("svc".into());
+        s.environment = Some("prod".into());
+        s.tags = vec!["a".into(), "b".into()];
+        s.ended_at = Some(1_700_000_000_456);
+        s.input_tokens = u64::MAX / 2;
+        s.output_tokens = 7;
+        s.cost = Some(0.1 + 0.2);
+        s.status = Status::Error;
+        s.error = Some("boom".into());
+        s.input = "in \u{2028} put".into();
+        s.output = "out".into();
+        s.attributes = Some(serde_json::json!({"x": {"y": 1.0000000000000002}, "z": [true, null]}));
+        s.events = Some(serde_json::json!([{"name": "e"}]));
+        let mut sc = Score::new("t", "q", 0.30000000000000004, 9);
+        (sc.span_id, sc.label, sc.source, sc.comment) = (Some("s".into()), Some("l".into()), Some("src".into()), Some("c".into()));
+        let spans = vec![s, Span::new("t", "s2", "k", 0)];
+        let buf = Wal::encode(&OpRef::Spans { replace: true, spans: &spans }).unwrap();
+        let Op::Spans { replace: true, spans: back } = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not spans") };
+        assert_eq!(back, spans);
+        let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc))).unwrap();
+        let Op::Scores(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not scores") };
+        assert_eq!(back, vec![sc]);
+
+        let e = serde_json::from_str::<Span>(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "inputToken": 5}"#).unwrap_err();
+        assert!(e.to_string().contains("unknown field `inputToken`"), "{e}");
+        let e = serde_json::from_str::<Score>(r#"{"traceId": "t", "name": "q", "value": 1, "at": 1, "comments": ""}"#).unwrap_err();
+        assert!(e.to_string().contains("unknown field `comments`"), "{e}");
+        // null = not set, also for fields that are not optional
+        let s: Span = serde_json::from_str(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "name": null, "tags": null, "inputTokens": null, "status": null, "input": null}"#).unwrap();
+        assert_eq!(s, Span::new("t", "s", "k", 1));
+    }
+}

@@ -27,7 +27,8 @@ mod trace;
 mod wal;
 
 pub use query::{
-    Filter, GroupBy, GroupKey, GroupRow, Metric, ScoreFilter, Sort, SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef,
+    AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, Metric, ScoreFilter, SearchQuery, Sort, SpanRef, StrField, Text, TraceFilter, TraceList,
+    TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use score::Score;
 pub use span::{Span, Status};
@@ -50,3 +51,9 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Serde: `null` reads as the default value, like a missing field. JSON callers (Node, HTTP, Python) send `null` for
+/// "not set"; use it with `#[serde(default, deserialize_with = "crate::null_default")]` on fields that are not `Option`.
+pub(crate) fn null_default<'de, D: serde::Deserializer<'de>, T: Default + serde::Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    <Option<T> as serde::Deserialize>::deserialize(d).map(Option::unwrap_or_default)
+}
