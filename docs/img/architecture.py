@@ -150,8 +150,8 @@ def engine():
           "- Columns for time, kind, model, user, session, tokens, cost, errors.\n- The full span, compressed.", "built", size=18)
     p.box(589, 445, 422, 250, "traces/ index", "Small rows that the writer keeps exact:\n- one summary per trace\n- one row per session\n- scores\n"
           "- saved sums per hour, kind and model\n- one commit record, for the repair", "built", size=18)
-    p.box(589, 720, 422, 125, "Merges", "Small files are joined in the background. A size cap keeps queries on many threads.", "built", size=18)
-    p.box(589, 870, 422, 115, "Readers", "A read-only process sees both indexes at one commit.", "built", size=18)
+    p.box(589, 715, 422, 145, "Merges", "Small files are joined in the background, only neighbours in time, up to a size cap. So each file covers one stretch of time.", "built", size=18)
+    p.box(589, 885, 422, 100, "Readers", "A read-only process sees both indexes at one commit.", "built", size=18)
     p.arrow(510, 560, 564, 560)
     p.arrow(1035, 560, 1089, 560)
     p.frame(1090, 120, 470, 890, "Read path")
@@ -161,7 +161,7 @@ def engine():
         ("find_traces", "A tool failed AND model X ran in another span. The join uses trace numbers, not id text."),
         ("find_sessions", "One row per conversation, with its totals."),
         ("aggregate", "Tokens, cost, errors, p95 time, per model, user or hour. Whole hours come from saved sums."),
-        ("Lists", "A cursor for the next page. Short previews of input and output."),
+        ("Lists", "The newest files first, then stop. A cursor for the next page. Short previews."),
     ]
     y = 180
     for title, body in reads:
@@ -170,7 +170,7 @@ def engine():
         y += h + 14
     p.box(40, 1050, 1520, 115, "Next in the engine (planned)",
           "Retention: drop old traces by time. Deletes by user, session or filter. Search inside a word. OR / NOT filters and filters on trace totals. "
-          "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Merges that keep time order.", "planned")
+          "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Export as plain files.", "planned")
     p.legend(1216)
     p.save("engine.svg")
 

@@ -1211,3 +1211,211 @@ Sources: quickwit.io/docs/configuration/index-config and /overview/concepts/dele
 **Next (ANU-35, then ANU-37).** A merge rule that orders segments by the time of their newest span and merges only neighbours in that order, under the size cap of D23 (what Quickwit and Lucene's `LogMergePolicy` do). Then measure: the rows of the table above, the load time, and Q8 and Q11. Retention then is one range delete: whole segments go at the commit, and only the few crossing segments keep dead spans.
 
 **Limits.** Synthetic data. The time-ordered stores come from a bulk load in generation order; live traffic with spans written twice (at start and at end) and late scores was not measured apart from the "1,000 traces in flight" run. Other engines: their docs only, read on one day; we did not run them.
+
+## F29. Segments in time order, and lists that stop early
+
+**Status: MEASURED** on one laptop, on AC power, one run at a time, nothing else running. Date: 2026-11-29. Tickets ANU-35, ANU-56 (and it answers ANU-36). Decisions D35, D36. Every answer was checked in every run; the 8-thread mixes had 0 failures. "Main" is the code of F27. "New" is the code after this section.
+
+**What changed.**
+1. **The merge rule (D35).** Both indexes now merge only segments that are neighbours in time. F28 showed why: one commit of a bulk load makes a big and a small segment next to each other in time, Tantivy's rule merged big with big and small with small, and so two rows of segments covered the same time.
+2. **Lists stop early (D36).** A list sorted by time (`search`, `find_traces`, `find_sessions`) visits the segments from the newest one on, and stops when the rows it keeps are newer than everything a segment left can hold.
+
+**How the segments follow time (`magpie-scale segments`)**
+
+| | 10 M, main | 10 M, new | 100 M, main | 100 M, new | 25 KB spans, new |
+|---|---|---|---|---|---|
+| span segments | 26 | 12 | 76 | 97 | 78 |
+| segments that cover one moment, mean | 1.82 | 1.00 | 3.11 | 1.00 | 1.01 |
+| widest segment, % of the time range | 20.7 | 10.8 | 17.1 | 2.1 | 2.2 |
+| drop the oldest 10%: segments that cross the cutoff | 2 | 1 | 5 | 1 | 1 |
+| ... dead spans left in them | 999,942 | 999,942 | 4,274,553 | 287,400 | 20,200 |
+| drop the oldest 50%: segments that cross the cutoff | 2 | 1 | 3 | 1 | 1 |
+| ... dead spans left in them | 688,256 | 688,256 | 3,620,936 | 375,194 | 72,289 |
+| traces index: segments | 25 | 15 | 28 | 22 | 22 |
+| traces index: segments that cover one moment, mean | 2.48 | 1.00 | 3.15 | 1.00 | 1.00 |
+
+With the new rule a moment is in one segment. After a cut at any of the four cutoffs of `magpie-scale segments` (10, 25, 50 and 75% of the time range), one segment crosses it, and on 100 M spans it holds 0.2 to 0.5 M dead spans where main left 3.4 to 4.3 M (F28). So retention (ANU-37) can drop old data as whole files.
+
+**The two changes together, back to back with main** (`results/scale-10m-1k-f29e-*.json`). Query times are warm medians in ms.
+
+**10 M spans of 1 KB: main and the new code, run in this order**
+
+| | main, run 1 | new, run 2 | main, run 3 | new, run 4 |
+|---|---|---|---|---|
+| all answers correct | yes | yes | yes | yes |
+| load, spans/s | 109,279 | 106,943 | 111,955 | 108,724 |
+| span segments at the end | 19 | 12 | 26 | 12 |
+| Q1, ms | 0.01 | 0.01 | 0.01 | 0.01 |
+| Q2, ms | 1.08 | 0.60 | 1.11 | 0.60 |
+| Q3, ms | 0.08 | 0.06 | 0.09 | 0.06 |
+| Q4, ms | 0.02 | 0.02 | 0.02 | 0.02 |
+| Q5, ms | 1.01 | 0.94 | 0.96 | 0.91 |
+| Q6, ms | 0.19 | 0.22 | 0.21 | 0.24 |
+| Q7, ms | 1.18 | 1.14 | 1.20 | 1.13 |
+| Q8, ms | 2.27 | 1.46 | 2.25 | 1.45 |
+| Q9, ms | 2.60 | 2.58 | 2.59 | 2.52 |
+| Q10, ms | 1.79 | 0.88 | 1.83 | 0.88 |
+| Q11, ms | 3.64 | 4.50 | 3.55 | 4.56 |
+| Q13, ms | 1.47 | 1.28 | 1.52 | 1.23 |
+| Q14, ms | 15.63 | 17.55 | 14.22 | 17.47 |
+| Q18, ms | 68.72 | 79.31 | 67.66 | 77.79 |
+| Q19, ms | 11.19 | 12.05 | 11.10 | 11.94 |
+| 8-thread mix, queries/s | 4,599 | 8,179 | 4,644 | 8,099 |
+
+- Lists: Q2 (the newest 50 spans with a word) is 44 to 46% faster and Q10 (the newest 50 of all traces) takes half the time. Q8 (a word, a kind and the last 7 days) is 36% faster: the time filter skips segments. The 8-thread mix does 74 to 78% more queries.
+- The load is 2 to 3% slower in both pairs.
+- **Slower:** Q11 (+24 to 28%), Q14 (+12 to 23%) and Q18 (+15%). These are sums and percentiles over a time range. A query works on one segment per thread, and a time range now lies in fewer, bigger segments (12 where main had 19 to 26), so fewer threads work on it. Ticket ANU-61.
+
+**The merge rule alone is not enough** (`results/scale-10m-1k-f29-*.json`; lists still read every segment):
+
+**10 M spans of 1 KB: the merge rule alone (lists still read every segment), run in this order**
+
+| | main, run 1 | rule only, run 2 | main, run 3 | rule only, run 4 |
+|---|---|---|---|---|
+| all answers correct | yes | yes | yes | yes |
+| load, spans/s | 110,240 | 105,518 | 109,356 | 107,021 |
+| span segments at the end | 19 | 12 | 19 | 12 |
+| Q2, ms | 1.12 | 1.17 | 1.11 | 1.12 |
+| Q8, ms | 2.33 | 1.50 | 2.31 | 1.45 |
+| Q10, ms | 1.99 | 2.00 | 1.85 | 2.02 |
+| Q11, ms | 3.55 | 4.74 | 3.50 | 4.72 |
+| Q14, ms | 16.48 | 17.88 | 15.39 | 17.66 |
+| Q18, ms | 69.73 | 77.67 | 72.07 | 77.88 |
+| 8-thread mix, queries/s | 4,581 | 4,902 | 4,570 | 4,844 |
+
+Q8 is faster, but at 100 M spans the lists got slower with the rule alone (next table, middle column: Q2 6.77 against 5.55 ms, the mix 600 against 708). The likely cause, not profiled: inside a segment the documents are now in rising time order, so for a "newest first" list every match is better than the worst row kept and pays the full cost; on main the merged parts are in mixed order and many matches lose on time alone. With the early stop the list never reads those segments.
+
+**Full size.** One run each. The first column is from F27, an earlier batch of the same day (reference only, F27 limits).
+
+**100 M spans of 1 KB**
+
+| | main (F27) | merge rule only | merge rule + early stop |
+|---|---|---|---|
+| load, s | 969.3 | 979.6 | 915.5 |
+| all answers correct | yes | yes | yes |
+| load, spans/s | 103,166 | 102,078 | 109,229 |
+| span segments at the end | 76 | 97 | 97 |
+| Q1, ms | 0.06 | 0.07 | 0.07 |
+| Q2, ms | 5.55 | 6.77 | 1.86 |
+| Q3, ms | 0.51 | 0.57 | 0.57 |
+| Q4, ms | 0.02 | 0.02 | 0.02 |
+| Q5, ms | 1.29 | 1.56 | 1.13 |
+| Q6, ms | 0.20 | 0.19 | 0.21 |
+| Q7, ms | 2.62 | 3.11 | 1.70 |
+| Q8, ms | 15.99 | 14.01 | 13.88 |
+| Q9, ms | 18.71 | 20.50 | 18.08 |
+| Q10, ms | 11.97 | 14.38 | 1.26 |
+| Q11, ms | 7.73 | 7.47 | 6.62 |
+| Q13, ms | 5.28 | 6.75 | 5.41 |
+| Q14, ms | 93.74 | 96.06 | 89.79 |
+| Q18, ms | 575.72 | 613.46 | 584.62 |
+| Q19, ms | 51.11 | 51.10 | 50.46 |
+| 8-thread mix, queries/s | 708 | 600 | 1,879 |
+
+**3.9 M spans of 25 KB (98 GB)**
+
+| | main (F27) | merge rule only | merge rule + early stop |
+|---|---|---|---|
+| load, s | 536.5 | 522.8 | 516.0 |
+| all answers correct | yes | yes | yes |
+| load, spans/s | 7,316 | 7,508 | 7,606 |
+| span segments at the end | 64 | 65 | 78 |
+| Q1, ms | 0.01 | 0.01 | 0.01 |
+| Q2, ms | 0.97 | 1.03 | 0.64 |
+| Q3, ms | 0.13 | 0.14 | 0.14 |
+| Q4, ms | 0.02 | 0.02 | 0.02 |
+| Q5, ms | 1.10 | 0.80 | 0.78 |
+| Q6, ms | 0.17 | 0.21 | 0.29 |
+| Q7, ms | 1.31 | 1.04 | 1.03 |
+| Q8, ms | 0.88 | 0.71 | 0.72 |
+| Q9, ms | 2.21 | 1.64 | 1.54 |
+| Q10, ms | 1.68 | 1.44 | 0.63 |
+| Q11, ms | 0.75 | 0.82 | 0.99 |
+| Q13, ms | 1.84 | 1.40 | 1.33 |
+| Q14, ms | 3.68 | 3.47 | 3.54 |
+| Q18, ms | 24.80 | 23.82 | 23.38 |
+| Q19, ms | 2.21 | 2.28 | 2.29 |
+| 8-thread mix, queries/s | 6,225 | 5,593 | 9,336 |
+
+On 100 M spans, Q2 takes a third of the time and Q10 a tenth; the mix does 2.7 times the queries. With big spans the mix is at 9,336 queries per second: above the 7,063 of the oldest code in F21, so the open question of ANU-36 (a mix 12% slower since F21) is gone, by this change and not by an explanation of the old cause.
+
+**Pages of 50 on 100 M spans, ms (median of 15 runs; previews: median of 20 pages)**
+
+| | main (F27) | merge rule + early stop |
+|---|---|---|
+| trace list, page 1 | 12.45 | 1.26 |
+| trace list, page 10 | 12.50 | 1.25 |
+| trace list, page 100 | 12.56 | 1.50 |
+| trace list, page 1,000 | 12.64 | 2.10 |
+| newest spans with a word, no previews | 8.09 | 1.89 |
+| newest spans with a word, previews, first read | 6.65 | 2.30 |
+| newest traces, no previews | 12.31 | 1.24 |
+| newest traces, previews, first read | 18.15 | 3.93 |
+
+The trace list is ten times faster on page 1. A deep page now costs more than page 1 (2.10 against 1.26 ms). Likely cause, not profiled: the rows of page 1 are in the small newest segments, and the rows of page 1,000 are in an older, bigger one.
+
+**Data in no time order** (`bench/magpie` small and heavy: traces at random times, F28), back to back (`results/deep-f29-*.json`):
+
+**bench/magpie small, bulk load: main and the new code, run in this order**
+
+| | main, run 1 | new, run 2 | main, run 3 | new, run 4 |
+|---|---|---|---|---|
+| load, s | 13.97 | 14.79 | 14.07 | 14.77 |
+| Q2, ms | 0.573 | 0.619 | 0.573 | 0.644 |
+| Q4, ms | 0.010 | 0.011 | 0.010 | 0.010 |
+| Q5, ms | 0.623 | 0.580 | 0.644 | 0.585 |
+| Q6, ms | 0.195 | 0.146 | 0.189 | 0.154 |
+| Q7, ms | 0.659 | 0.649 | 0.687 | 0.660 |
+| Q8, ms | 0.369 | 0.411 | 0.369 | 0.407 |
+| extra load, s | 2.23 | 2.22 | 2.23 | 2.22 |
+| Q13, ms | 1.090 | 1.071 | 1.116 | 1.086 |
+| Q14, ms | 2.309 | 3.900 | 2.296 | 4.008 |
+| Q17, ms | 3.414 | 3.917 | 3.426 | 3.872 |
+| Q18, ms | 2.106 | 3.290 | 2.011 | 3.236 |
+
+**bench/magpie heavy, bulk load: main and the new code, run in this order**
+
+| | main, run 1 | new, run 2 | main, run 3 | new, run 4 |
+|---|---|---|---|---|
+| load, s | 42.70 | 45.71 | 43.52 | 43.48 |
+| Q2, ms | 0.542 | 0.563 | 0.579 | 0.633 |
+| Q4, ms | 0.062 | 0.064 | 0.063 | 0.066 |
+| Q5, ms | 0.222 | 0.208 | 0.224 | 0.210 |
+| Q6, ms | 0.152 | 0.112 | 0.152 | 0.113 |
+| Q7, ms | 0.490 | 0.488 | 0.494 | 0.468 |
+| Q8, ms | 0.102 | 0.129 | 0.105 | 0.129 |
+| extra load, s | 4.09 | 12.29 | 4.10 | 10.99 |
+| Q13, ms | 0.716 | 0.736 | 0.716 | 0.687 |
+| Q14, ms | 0.335 | 0.340 | 0.321 | 0.323 |
+| Q17, ms | 1.745 | 1.759 | 1.746 | 1.633 |
+| Q18, ms | 0.433 | 0.488 | 0.419 | 0.480 |
+
+**bench/magpie small, live load (every span twice, late scores): main and the new code, run in this order**
+
+| | main, run 1 | new, run 2 | main, run 3 | new, run 4 |
+|---|---|---|---|---|
+| load, s | 84.81 | 82.36 | 85.90 | 85.73 |
+| Q2, ms | 0.597 | 0.661 | 0.624 | 0.661 |
+| Q4, ms | 0.011 | 0.099 | 0.011 | 0.011 |
+| Q5, ms | 0.583 | 0.695 | 0.652 | 0.666 |
+| Q6, ms | 0.198 | 0.234 | 0.208 | 0.232 |
+| Q7, ms | 0.619 | 0.748 | 0.668 | 0.717 |
+| Q8, ms | 0.486 | 0.474 | 0.509 | 0.501 |
+
+- No list gets faster here: every segment covers the whole time range, so nothing can be skipped. The first round of a list is then all segments on all threads, as before.
+- **Slower:** Q14 and Q18 on small (+56 to 75%, 1.2 to 1.7 ms: the same fewer-threads effect, ANU-61), Q17 on small (+13 to 15%), Q8 on heavy (about +25%, 0.03 ms), the small bulk load (+5 to 6%).
+- **The extra load of heavy takes 11 to 12 s where it took 4 s.** The bulk load leaves 8 segments in both versions. After the extra load main still has 8 and the new code has 6 (and 132 MB less on disk): the new rule merges some of the big open segments when the small commits of the extra load come, and `close` waits for that merge. Main never makes it. It is the step that makes full segments in a long load, done here at a bad moment for this harness.
+- Q4 (one trace) on small live was 0.099 ms in one new run and 0.011 ms in the other (main: 0.011 twice): it depends on where the spans of that trace lie after the merges. Not explained further.
+
+**Three versions of the merge rule were needed** (the timed runs of each are kept: `results/scale-*-f29-*.json`, `-f29c-*`, `-f29d-*`).
+1. Neighbours in time, 8 per merge: the layout above. A live load of small was 14% slower (97.0 and 96.4 s against 84.5 and 85.0 s, `results/deep-f29v1-*.json`), because small segments with a third dead were written again one by one. Now they wait for the merge with their neighbours, and the live load is as fast as main (table above).
+2. "Wait until neighbours fill a segment": fewer, fuller old segments (63 at 100 M), but up to 15 small ones wait at the newest end, where most queries look. Slower at 10 M spans (Q8 3.1 against 2.3 ms on main), no faster at 100 M. Dropped.
+3. A flaw found by the segment report in version 2, and present in all: Tantivy does not give a merge rule the segments that a running merge holds, so the segments on both sides of a running merge looked like neighbours, and one merged segment covered 43% of the time range (`results/segments-10m-1k-f29b-trial.json`). The rule now reads all committed segments and treats the missing ones as walls.
+
+**Checks on the final code.** `cargo test --release -p magpiedb`: 14 unit, 14 model, 16 smoke, 1 doc test. Server 30, Node 94, Python 17, the Mastra adapter's 3, the server end-to-end test, `bench/magpie run.sh dev zstd` and `dev zstd live`, the 8 checks through Node and Python: all pass. `magpie-stress crash`: disk 20 kills, 2,078 acknowledged writes, 0 lost; os 20 kills, 8,927 acknowledged writes, 0 lost (`results/stress-crash-f29-*.json`). Planted mistakes: stopping a list on an equal time (`<=`) made 3 model tests fail; skipping a segment that ends at the cursor's time made 5 fail.
+
+**Limits.**
+- One laptop, synthetic text. The time-ordered stores are bulk loads in generation order; a long run of live traffic with late spans was not measured.
+- The early stop needs segments in time order. An import in no time order gets none of it (ANU-32 must write in time order).
+- The count of `find_traces` still visits every segment, so Q13 (sessions in a time range, with their count) did not get faster at 100 M spans (5.41 against 5.28 ms).
+- The 100 M and 25 KB columns of main are from another batch (F27): compare them loosely. The 10 M and `bench/magpie` tables are back to back.
