@@ -1004,3 +1004,158 @@ What the model test now checks after every commit and in every crash copy: each 
 - Keys: a removed key works for up to 2 s; a new certificate needs a restart; each request compares its hash with every key in the file (not measured with many keys); no key expiry, no limit on failed tries, no client certificates. Tested with one kind of private key file (RSA, PKCS#8).
 - Stores of schema 4 are refused, as with every schema change.
 - One machine (macOS), synthetic text.
+
+## F27. Timed runs of the new features, and a slower list query found and fixed
+
+**Status: MEASURED** on one laptop, on AC power, one run at a time with nothing else running. Date: 2026-11-29. Ticket ANU-50 (it also closes the "times" part of ANU-39, ANU-40 and ANU-41). Every answer was checked in every run, and the 8-thread mixes had 0 failures. Raw files: `results/scale-10m-1k-f27-*.json`, `results/scale-10m-1k-f27b-*.json`, `results/scale-100m-1k-f27*.json`, `results/scale-bt-25k-f27*.json`, `results/magpie-zstd-small.json`, `results/magpie-zstd-heavy.json`. Code: "the F21 code" is the binary of F21's last runs; "main" is commit `fa1b979` (sessions, cursor pages, previews, the rename); "the fix" is main plus the change described below, which is the code after this section.
+
+Query times are warm medians in ms. Q1 to Q11 are the checks of F16 to F18; Q13 = the newest 50 sessions with totals, Q14 = duration percentiles per model, Q18 = top 10 users by cost, Q19 = sums per hour (F23).
+
+**1. Main against the F21 code.** Two runs each, one after the other, same flags.
+
+**10 M spans of 1 KB: the F21 code and main (`fa1b979`), run in this order**
+
+| | F21 code, run 1 | main, run 2 | F21 code, run 3 | main, run 4 |
+|---|---|---|---|---|
+| all answers correct | yes | yes | yes | yes |
+| load, spans/s | 108,067 | 106,951 | 110,760 | 111,075 |
+| Q2, ms | 1.22 | 1.36 | 1.23 | 1.36 |
+| Q5, ms | 1.00 | 0.99 | 1.01 | 0.98 |
+| Q7, ms | 1.21 | 1.19 | 1.17 | 1.20 |
+| Q9, ms | 2.56 | 2.62 | 2.64 | 2.59 |
+| Q10, ms | 2.39 | 2.32 | 2.37 | 2.35 |
+| Q13, ms | - | 1.45 | - | 1.54 |
+| 8-thread mix, queries/s | 4,300 | 3,927 | 4,396 | 3,925 |
+
+- The load did not get slower: the session rows that the writer now keeps (D31) do not show in the load time.
+- Q2 (the newest 50 spans with a word) was 11% slower in both pairs, and the 8-thread mix did 9 to 11% fewer queries. In the mix Q2's median went from 4.0 to 4.8 ms. The other checks were the same.
+
+**2. The cause, and the fix.** The list collector (`TopByTimeSeg::collect` in `crates/core/src/query.rs`) read the id column of every matching document to break ties, and since the cursor change (D32) two id columns for spans. But almost every document loses on its time alone. The fix: when the page is full and a document's time is worse than the worst one kept, or it is before the cursor, stop there and read no id. A planted mistake (`<=` in place of `<`, which drops ties at the edge of a page) made 4 model tests fail.
+
+**10 M spans of 1 KB: main (`fa1b979`) and the fix, run in this order**
+
+| | main, run 1 | fix, run 2 | main, run 3 | fix, run 4 |
+|---|---|---|---|---|
+| all answers correct | yes | yes | yes | yes |
+| load, spans/s | 105,633 | 96,373 | 100,289 | 98,090 |
+| Q2, ms | 1.56 | 1.21 | 1.36 | 1.09 |
+| Q5, ms | 1.00 | 0.99 | 0.99 | 1.00 |
+| Q7, ms | 1.23 | 1.27 | 1.21 | 1.23 |
+| Q9, ms | 2.57 | 3.98 | 2.58 | 2.62 |
+| Q10, ms | 2.37 | 1.83 | 2.36 | 1.82 |
+| Q13, ms | 1.52 | 1.50 | 1.45 | 1.48 |
+| 8-thread mix, queries/s | 3,727 | 4,168 | 3,368 | 4,479 |
+
+- Q2 is 20 to 22% faster than main (1.21 and 1.09 ms; the F21 code had 1.22 and 1.23 ms in the first table, another batch). Q10 (the newest 50 of all traces) is 23% faster. The mix does 12 to 33% more queries.
+- The fix is in the read path only. The load times of this table differ by up to 9% between runs of the same kind, and Q9 of run 2 is an outlier (3.98 ms; 2.57 to 2.62 in the other three): that is the noise of this machine, see the limits.
+
+**3. Full size.** One run each. The first column is from F21 (another session of the same day, shown for reference only).
+
+**100 M spans of 1 KB**
+
+| | F21 (earlier session) | main `fa1b979` | with the fix (final) |
+|---|---|---|---|
+| all answers correct | yes | yes | yes |
+| load, s | 956.4 | 1,021.2 | 969.3 |
+| load, spans/s | 104,563 | 97,923 | 103,166 |
+| load, MB/s | 99.7 | 93.4 | 98.4 |
+| commits | 371 | 371 | 371 |
+| span segments at the end | 82 | 77 | 76 |
+| disk, GB | 89.61 | 89.88 | 90.59 |
+| Q1, ms | 0.06 | 0.06 | 0.06 |
+| Q2, ms | 6.74 | 9.14 | 5.55 |
+| Q3, ms | 0.54 | 0.52 | 0.51 |
+| Q4, ms | 0.02 | 0.02 | 0.02 |
+| Q5, ms | 1.38 | 1.50 | 1.29 |
+| Q6, ms | 0.17 | 0.21 | 0.20 |
+| Q7, ms | 2.71 | 2.98 | 2.62 |
+| Q8, ms | 15.47 | 14.97 | 15.99 |
+| Q9, ms | 18.17 | 19.94 | 18.71 |
+| Q10, ms | 16.88 | 18.55 | 11.97 |
+| Q11, ms | 8.96 | 8.85 | 7.73 |
+| Q13, ms | - | 6.34 | 5.28 |
+| Q14, ms | - | 91.45 | 93.74 |
+| Q18, ms | - | 596.30 | 575.72 |
+| Q19, ms | - | 51.80 | 51.11 |
+| 8-thread mix, queries/s | 620 | 532 | 708 |
+
+**3.9 M spans of 25 KB (98 GB)**
+
+| | F21 (earlier session) | main `fa1b979` | with the fix (final) |
+|---|---|---|---|
+| all answers correct | yes | yes | yes |
+| load, s | 554.5 | 572.8 | 536.5 |
+| load, spans/s | 7,078 | 6,852 | 7,316 |
+| load, MB/s | 168.5 | 163.1 | 174.2 |
+| commits | 362 | 362 | 362 |
+| span segments at the end | 66 | 66 | 64 |
+| disk, GB | 80.19 | 80.22 | 80.22 |
+| Q1, ms | 0.01 | 0.01 | 0.01 |
+| Q2, ms | 1.04 | 1.06 | 0.97 |
+| Q3, ms | 0.14 | 0.14 | 0.13 |
+| Q4, ms | 0.02 | 0.03 | 0.02 |
+| Q5, ms | 0.92 | 1.14 | 1.10 |
+| Q6, ms | 0.19 | 0.23 | 0.17 |
+| Q7, ms | 1.14 | 1.26 | 1.31 |
+| Q8, ms | 0.80 | 0.74 | 0.88 |
+| Q9, ms | 1.95 | 2.08 | 2.21 |
+| Q10, ms | 1.96 | 1.83 | 1.68 |
+| Q11, ms | 0.94 | 0.87 | 0.75 |
+| Q13, ms | - | 1.76 | 1.84 |
+| Q14, ms | - | 3.43 | 3.68 |
+| Q18, ms | - | 24.66 | 24.80 |
+| Q19, ms | - | 2.16 | 2.21 |
+| 8-thread mix, queries/s | 6,246 | 5,388 | 6,225 |
+
+On 100 M spans the final code has the best Q2, Q10 and query mix of the three columns, and the load is at F21's speed (969 against 956 s). Q13 (502,770 sessions) takes 5 ms. With big spans the mix is at the level of F21 (6,225 against 6,246 queries per second).
+
+**4. Pages and previews on 100 M spans** (`magpie-scale pages` on the store of the run above; `results/scale-100m-1k-f27b-pages.json`). The walk returned 50,000 traces with none twice, and each timed page was equal to the page of the walk.
+
+**Trace list pages on 100 M spans, final code: 8,650,433 traces, 76 segments; pages of 50, median of 15 runs**
+
+| page | 1 | 10 | 100 | 1000 |
+|---|---|---|---|---|
+| ms | 12.45 | 12.50 | 12.56 | 12.64 |
+
+| list of 50 (median of 20 pages), ms | no previews | 200-character previews, first read | previews again |
+|---|---|---|---|
+| newest spans with a word | 8.09 | 6.65 | 6.19 |
+| newest traces | 12.31 | 18.15 | 12.75 |
+
+Page 1,000 costs the same as page 1 (12.64 against 12.45 ms): the cursor needs no offset (D32). Previews add about 6 ms to a page of 50 traces when their spans are read for the first time, and under 0.5 ms when the doc store blocks are in memory. In this run the span list with previews was faster than the one without. The three are measured in a fixed order, no previews first, so the first one may pay for a cold cache (not checked): do not read it as "previews make it faster".
+
+**5. Small and heavy data, with Q13 to Q19** (`bench/magpie/run.sh small zstd` and `heavy zstd`, final code; Q12 and Q16b are not supported).
+
+**bench/magpie, zstd (warm median of 7)**
+
+| | small | heavy |
+|---|---|---|
+| load, s | 15.45 | 45.44 |
+| load, spans/s | 52,438 | 2,784 |
+| extra load (Q12..Q19 data), s | 2.50 | 4.54 |
+| Q1, ms | 0.005 | 0.007 |
+| Q2, ms | 0.569 | 0.518 |
+| Q3, ms | 0.039 | 0.025 |
+| Q4, ms | 0.010 | 0.065 |
+| Q5, ms | 0.644 | 0.224 |
+| Q6, ms | 0.199 | 0.150 |
+| Q7, ms | 0.669 | 0.492 |
+| Q8, ms | 0.419 | 0.101 |
+| Q13, ms | 1.109 | 0.731 |
+| Q14, ms | 2.326 | 0.328 |
+| Q15, ms | 1.464 | 0.486 |
+| Q16a, ms | 6.411 | 1.275 |
+| Q17, ms | 3.451 | 1.750 |
+| Q18, ms | 2.007 | 0.421 |
+| Q19, ms | 0.323 | 0.139 |
+
+**What is slow or not explained.**
+- Q18 (top 10 users by cost): 576 ms on 100 M spans with 1 M users. Each segment turns every user's group into a string before the groups are merged (read in the code, not profiled). Ticket ANU-53.
+- Q14 (exact p50, p95, p99 per model over 7 days): 94 ms on 100 M spans. Exact percentiles read the duration of every span in the range (D29); `approx` was not timed here.
+- Big spans: the mix is still 12% under the oldest code of F21 (6,225 against 7,063 queries per second). Not explained (ANU-36).
+
+**Limits.**
+- One laptop, synthetic text, one run of each full-size test.
+- Runs of the same binary differ here: Q2 at 10 M spans was 1.36 ms twice in the first batch and 1.56 and 1.36 ms in the second, 35 minutes later; 10 M loads were between 96,373 and 111,075 spans per second. Compare only runs that stand next to each other in one table, and the full-size tables only loosely.
+- Memory was not measured: `peak_rss_mb` in the result files is the system's peak resident size, which counts pages of the store's files (AGENTS.md), so it is not the engine's own memory. The memory of exact percentiles (8 bytes per ended span, D29) is not measured.
+- Q15, Q16a and Q17 are timed on small and heavy only; at 100 M spans the page walk of point 4 stands in for Q17, and the scale data has no attributes or scores. The other engines have no harness for Q12 to Q19, so there is no comparison.

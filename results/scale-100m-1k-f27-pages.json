@@ -1,0 +1,69 @@
+{
+  "previews": {
+    "chars": 200,
+    "page_size": 50,
+    "preview_chars_read": 474459,
+    "rows_checked_against_stored_text": 40,
+    "span_pages": {
+      "plain": {
+        "median_ms": 11.12925,
+        "pages": 20
+      },
+      "previews_again": {
+        "median_ms": 9.36575,
+        "pages": 20
+      },
+      "previews_first_read": {
+        "median_ms": 11.371208000000001,
+        "pages": 20
+      }
+    },
+    "trace_pages": {
+      "plain": {
+        "median_ms": 19.710709,
+        "pages": 20
+      },
+      "previews_again": {
+        "median_ms": 19.995208,
+        "pages": 20
+      },
+      "previews_first_read": {
+        "median_ms": 26.566125,
+        "pages": 20
+      }
+    }
+  },
+  "store": {
+    "disk_bytes": 89878943057,
+    "segments": 77,
+    "spans": 100000000,
+    "traces": 8650433
+  },
+  "trace_pages": {
+    "page_size": 50,
+    "pages": [
+      {
+        "median_ms": 18.900208000000003,
+        "page": 1,
+        "rows": 50
+      },
+      {
+        "median_ms": 19.283082999999998,
+        "page": 10,
+        "rows": 50
+      },
+      {
+        "median_ms": 19.35775,
+        "page": 100,
+        "rows": 50
+      },
+      {
+        "median_ms": 20.072458,
+        "page": 1000,
+        "rows": 50
+      }
+    ],
+    "runs": 15,
+    "walked_traces": 50000
+  }
+}
