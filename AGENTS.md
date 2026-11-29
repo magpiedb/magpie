@@ -87,6 +87,7 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 #   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
+cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -133,6 +134,7 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
 - Writes go: caller -> write log (`wal.rs`) -> queue -> one writer thread -> index. `commit()` waits for that thread. There is no `rollback`.
+- The data of `bench/gen.mjs` (dev, small, heavy) has its traces at random times in file order: loading it is an import in random time order, and then every segment covers the whole time range (F28). For anything about time order (retention, time filters, merges) use the scale generator, which makes spans in time order like live traffic. `Store::segments` and `magpie-scale segments` show each segment's time range.
 - Both indexes merge with our own rule (`merge.rs`, `CappedMerges`), never Tantivy's `LogMergePolicy` alone: its merges have no size limit, and one `traces/` segment once held 86% of the summaries, so trace queries ran on one thread (F21, D23).
 - Never drop an `IndexWriter` without `wait_merging_threads` if the folder can be opened again in this process: Tantivy frees the lock at once and still runs queued tasks (the end of a merge writes `meta.json` and deletes files). The writer thread waits on `close` and on drop (F24).
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.

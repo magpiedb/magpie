@@ -22,7 +22,12 @@ $B run --spans 100000000 --span-bytes 1000 --name 100m-1k --keep
 $B run --name braintrust-25k --spans 3925153 --span-bytes 25000 --query-only   # same flags + --seed as the ingest
 $B run --spans 20000 --span-bytes 5000 --verify            # brute-force check of the generator truth (<= 200 MB raw)
 $B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: trace pages 1, 10, 100, 1000 from their cursors; previews
+$B segments --name 1m-1k --out /tmp/segments.json          # on a kept store: how well its segments follow time
 ```
+
+`segments` opens a kept store (or `--store DIR`) read-only and reports how well its segments follow time: how many
+segments cover one moment, how much of the data before a cutoff lies in whole segments, and how many segments a time
+filter touches (counts, no times; FINDINGS F28).
 
 `pages` opens a kept store read-only. It walks the trace list (pages of 50) once for the cursors and checks that no
 trace comes twice, then fetches pages 1, 10, 100 and 1,000 from their cursors 15 times each (median; each must equal

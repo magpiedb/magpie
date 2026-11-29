@@ -32,7 +32,7 @@ use crate::dir::{IndexDir, Pinned};
 use crate::merge::{Cap, CappedMerges};
 use crate::rollup::{self, Delta, RowKey, Totals};
 use crate::session::{self, Part};
-use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
+use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
@@ -779,6 +779,22 @@ fn live_files(meta: &IndexMeta) -> Vec<PathBuf> {
     files
 }
 
+/// One segment of a store (`Store::segments`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentInfo {
+    /// `"spans"` or `"traces"`: the index it is in.
+    pub index: &'static str,
+    pub id: String,
+    /// Live documents.
+    pub docs: u32,
+    pub deleted_docs: u32,
+    /// The earliest and the latest start (ms) of its documents, deleted ones included: of the spans in the span
+    /// index, of the trace summaries in the traces index. None: it has no such document.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+}
+
 /// Both indexes at one commit: what a reader needs to open the store as of that commit, and what an uploader copies
 /// (docs/S3.md). Given by `Store::on_commit`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1390,6 +1406,28 @@ impl Store {
 
     pub fn segment_count(&self) -> usize {
         self.searcher().segment_readers().len()
+    }
+
+    /// Every segment of both indexes at the commit this store shows: its size and the time range of its documents.
+    /// For tools and tests (how well segments follow time, ANU-35); reads only column headers.
+    pub fn segments(&self) -> Result<Vec<SegmentInfo>> {
+        let (spans, traces) = self.both();
+        let mut out = Vec::new();
+        for (index, searcher, time) in [("spans", &spans, f::STARTED_AT), ("traces", &traces, f::TR_STARTED_AT)] {
+            for seg in searcher.segment_readers() {
+                let col = seg.fast_fields().i64(time)?;
+                let range = (col.values.num_vals() > 0).then(|| (col.min_value(), col.max_value()));
+                out.push(SegmentInfo {
+                    index,
+                    id: seg.segment_id().uuid_string(),
+                    docs: seg.num_docs(),
+                    deleted_docs: seg.num_deleted_docs(),
+                    from: range.map(|r| r.0),
+                    to: range.map(|r| r.1),
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Bytes of all files of the store. On folders (`open_on`): of the files of the commit it shows.

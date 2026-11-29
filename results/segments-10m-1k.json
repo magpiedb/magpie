@@ -1,0 +1,392 @@
+{
+  "spans": {
+    "deleted_docs": 0,
+    "depth_max": 8,
+    "depth_mean": 1.825,
+    "docs": 10000000,
+    "from": 1790899200364,
+    "list": [
+      {
+        "deleted_docs": 0,
+        "docs": 1429885,
+        "from_share": 0.0,
+        "to_share": 0.2066606987396975
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 729230,
+        "from_share": 0.017820693609602548,
+        "to_share": 0.21594533243826108
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 1429214,
+        "from_share": 0.215904631368001,
+        "to_share": 0.42223051653772925
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 723476,
+        "from_share": 0.2337073368306566,
+        "to_share": 0.43120542704456377
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 1429281,
+        "from_share": 0.43116666185773544,
+        "to_share": 0.6383601774528803
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 733965,
+        "from_share": 0.4491592469266028,
+        "to_share": 0.6475117439870028
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 1436441,
+        "from_share": 0.6474846006683204,
+        "to_share": 0.8543720840376725
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 721037,
+        "from_share": 0.6652901657217087,
+        "to_share": 0.863250072885084
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 181252,
+        "from_share": 0.8632256956660567,
+        "to_share": 0.8813813936910515
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 90031,
+        "from_share": 0.8813500594995956,
+        "to_share": 0.8903827034512144
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 179253,
+        "from_share": 0.8903530482358898,
+        "to_share": 0.9083140128451664
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 91755,
+        "from_share": 0.9082774980117587,
+        "to_share": 0.917492635388122
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 178684,
+        "from_share": 0.9174529754685002,
+        "to_share": 0.9353493647859407
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 10992,
+        "from_share": 0.9353206185974999,
+        "to_share": 0.9445096163321226
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 18049,
+        "from_share": 0.9353206185974999,
+        "to_share": 0.9445229863288913
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 10547,
+        "from_share": 0.9353232286211409,
+        "to_share": 0.944399833081957
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 11878,
+        "from_share": 0.9353243138130308,
+        "to_share": 0.944513674694815
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 10430,
+        "from_share": 0.9353267268100204,
+        "to_share": 0.9445204922032805
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 10327,
+        "from_share": 0.9353277436220724,
+        "to_share": 0.9445072852364077
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 9324,
+        "from_share": 0.9353309659736398,
+        "to_share": 0.9444854280268845
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 10096,
+        "from_share": 0.9353320515518565,
+        "to_share": 0.9445223183699103
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 179687,
+        "from_share": 0.9444847334113566,
+        "to_share": 0.9624832926373561
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 87140,
+        "from_share": 0.9624528543376739,
+        "to_share": 0.9711813505654717
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 180673,
+        "from_share": 0.9711666137445998,
+        "to_share": 0.9892707537581884
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 89515,
+        "from_share": 0.9892331471653358,
+        "to_share": 0.9982194628109995
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 17838,
+        "from_share": 0.9981843951576627,
+        "to_share": 1.0
+      }
+    ],
+    "retention": [
+      {
+        "cutoff_share": 0.1,
+        "dead_spans_left_in_them": 999942,
+        "segments_that_cross": 2,
+        "segments_wholly_before": 0,
+        "share_dropped_as_whole_files": 0.0,
+        "spans_before": 999942,
+        "spans_in_crossing_segments": 2159115,
+        "spans_in_them": 0
+      },
+      {
+        "cutoff_share": 0.25,
+        "dead_spans_left_in_them": 340864,
+        "segments_that_cross": 2,
+        "segments_wholly_before": 2,
+        "share_dropped_as_whole_files": 0.8636532546873393,
+        "spans_before": 2499979,
+        "spans_in_crossing_segments": 2152690,
+        "spans_in_them": 2159115
+      },
+      {
+        "cutoff_share": 0.5,
+        "dead_spans_left_in_them": 688256,
+        "segments_that_cross": 2,
+        "segments_wholly_before": 4,
+        "share_dropped_as_whole_files": 0.8623504793241522,
+        "spans_before": 5000061,
+        "spans_in_crossing_segments": 2163246,
+        "spans_in_them": 4311805
+      },
+      {
+        "cutoff_share": 0.75,
+        "dead_spans_left_in_them": 1025091,
+        "segments_that_cross": 2,
+        "segments_wholly_before": 6,
+        "share_dropped_as_whole_files": 0.8633237877362855,
+        "spans_before": 7500142,
+        "spans_in_crossing_segments": 2157478,
+        "spans_in_them": 6475051
+      }
+    ],
+    "segments": 26,
+    "time_filter": [
+      {
+        "newest_share": 0.01,
+        "segments_touched": 2,
+        "spans_in_touched_segments": 107353,
+        "spans_that_match": 99773
+      },
+      {
+        "newest_share": 0.1,
+        "segments_touched": 16,
+        "spans_in_touched_segments": 1096188,
+        "spans_that_match": 999778
+      },
+      {
+        "newest_share": 0.25,
+        "segments_touched": 20,
+        "spans_in_touched_segments": 3524949,
+        "spans_that_match": 2499858
+      }
+    ],
+    "to": 1793487682665
+  },
+  "traces": {
+    "deleted_docs": 170,
+    "depth_max": 4,
+    "depth_mean": 2.483,
+    "docs": 1087599,
+    "from": 1790899200364,
+    "list": [
+      {
+        "deleted_docs": 0,
+        "docs": 77265,
+        "from_share": 0.0,
+        "to_share": 0.15274894897122204
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 40639,
+        "from_share": 0.017821262785453266,
+        "to_share": 0.21590796279011987
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 77970,
+        "from_share": 0.027046033459678712,
+        "to_share": 0.1886830160766172
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 78384,
+        "from_share": 0.16216005756421778,
+        "to_share": 0.36849973317296447
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 77733,
+        "from_share": 0.2159115271547153,
+        "to_share": 0.34169677577955765
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 49775,
+        "from_share": 0.23371480121869745,
+        "to_share": 0.4311768990633027
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 67171,
+        "from_share": 0.26074527641622325,
+        "to_share": 0.422212538718374
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 78622,
+        "from_share": 0.4311804329071087,
+        "to_share": 0.6114205629831588
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 60897,
+        "from_share": 0.449173592641875,
+        "to_share": 0.647503592403156
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 76557,
+        "from_share": 0.4583883165676391,
+        "to_share": 0.6383454470668426
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 98343,
+        "from_share": 0.5301865724652418,
+        "to_share": 0.8272574799433116
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 78105,
+        "from_share": 0.6653114144510985,
+        "to_share": 0.863251411065918
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 57571,
+        "from_share": 0.7016863087714165,
+        "to_share": 0.7732162185481382
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19574,
+        "from_share": 0.836130666963509,
+        "to_share": 0.8543677685504846
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19666,
+        "from_share": 0.8632532662663068,
+        "to_share": 0.8813773312121822
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 9815,
+        "from_share": 0.8813782089746319,
+        "to_share": 0.8903787611807069
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19529,
+        "from_share": 0.890381485257746,
+        "to_share": 0.9083031741895281
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 9892,
+        "from_share": 0.9083065075233379,
+        "to_share": 0.9174785293876742
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19375,
+        "from_share": 0.9174822780360233,
+        "to_share": 0.9353478172147629
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 10051,
+        "from_share": 0.9353504918403964,
+        "to_share": 0.9445136047249396
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19585,
+        "from_share": 0.944514899347285,
+        "to_share": 0.9624819139693664
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 9551,
+        "from_share": 0.9624835941581401,
+        "to_share": 0.9711972242864213
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 19856,
+        "from_share": 0.9711976318741785,
+        "to_share": 0.9892646403291288
+      },
+      {
+        "deleted_docs": 10,
+        "docs": 9752,
+        "from_share": 0.9892647423226528,
+        "to_share": 0.9982138368641321
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 1921,
+        "from_share": 0.9982162762092498,
+        "to_share": 1.0
+      }
+    ],
+    "segments": 25,
+    "to": 1793487599994
+  }
+}

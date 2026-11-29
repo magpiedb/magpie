@@ -1159,3 +1159,55 @@ Page 1,000 costs the same as page 1 (12.64 against 12.45 ms): the cursor needs n
 - Runs of the same binary differ here: Q2 at 10 M spans was 1.36 ms twice in the first batch and 1.56 and 1.36 ms in the second, 35 minutes later; 10 M loads were between 96,373 and 111,075 spans per second. Compare only runs that stand next to each other in one table, and the full-size tables only loosely.
 - Memory was not measured: `peak_rss_mb` in the result files is the system's peak resident size, which counts pages of the store's files (AGENTS.md), so it is not the engine's own memory. The memory of exact percentiles (8 bytes per ended span, D29) is not measured.
 - Q15, Q16a and Q17 are timed on small and heavy only; at 100 M spans the page walk of point 4 stands in for Q17, and the scale data has no attributes or scores. The other engines have no harness for Q12 to Q19, so there is no comparison.
+
+## F28. Research: how engines drop old data, and how well our segments follow time today
+
+**Status: SECOND-HAND for other engines (their public docs, read 2026-11-29); PROVEN for Tantivy 0.27 (its source) and for our own counts (`results/segments-*.json`).** Tickets ANU-35 (research), ANU-37 (retention, not built). No times in this section: the counts do not depend on the machine.
+
+**Why this research.** Every trace product has retention (F22), and Magpie keeps everything forever. The cost of retention depends on one thing: can old data go as whole files, or must files be rewritten?
+
+**What other engines do.** All of them group files by time and drop whole files. None rewrites data to remove old rows as the normal path.
+
+| engine | how files are grouped by time | how old data goes |
+|---|---|---|
+| Quickwit 0.9 (built on Tantivy) | its default merge rule merges "splits with a similar size, and with a close time span"; a split is not merged again after 48 h | "drops data on a split basis as opposed to individually dropping documents", when `now() - split.time_range.end >= period`. Deletes by query: "expensive: typically a few queries per hour or day" |
+| Cassandra (TWCS) | one file per time window; only the newest window is compacted | a whole file is dropped when all of it expired; out-of-order writes put old and new data in one file and block the drop |
+| ClickHouse | partitions by the unit of the TTL (for example the day) | `ttl_only_drop_parts = 1` drops whole parts; else expired rows inside a live part need "resource-intensive mutations" |
+| Elasticsearch data streams | one hidden index per time span | lifecycle rules "delete unneeded indices" |
+| Grafana Tempo | "Blocks in this time window will be compacted together" (`compaction_window`, default 1 h) | blocks older than `block_retention` |
+| Grafana Loki | chunks by time | the index drops the chunk references first; the chunk files are deleted after a delay (default 2 h), so readers of the old index still find them |
+
+Sources: quickwit.io/docs/configuration/index-config and /overview/concepts/deletes; cassandra.apache.org/doc/4.0/operating/compaction/twcs.html; clickhouse.com/docs (TTL, ClickStack TTL); elastic.co data-streams; grafana.com/docs/tempo/latest/configuration (the two defaults come from a summary of that page, not a verbatim read); grafana.com/docs/loki/latest/operations/storage/retention. Lucene's `TieredMergePolicy` "freely merges non-adjacent segments; if this is a problem, use LogMergePolicy" (javadoc 10.0).
+
+**What Tantivy 0.27 gives and does not give** (read in its source).
+- A segment whose documents are all deleted is removed at the next commit with no merge (`SegmentManager::remove_empty_segments`, `segment_manager.rs`). So "delete everything before a time" is cheap for every segment that lies wholly before it.
+- `IndexWriter::delete_query` takes any query, so a time range.
+- Its `LogMergePolicy` sorts segments by size and groups them by size level; it does not look at time or at neighbours. A merge rule sees only a segment's id, size and deleted count. Our `CappedMerges` (D23) builds on it, so it can join segments from far-apart times.
+- The min and max of a column are in its header: a segment's time range is cheap to read. `Store::segments` now returns it.
+
+**How well our segments follow time today** (`magpie-scale segments`: `results/segments-*.json`). The first three stores get their spans in time order, as live traffic does. The last one is the benchmark's small data set in its live scenario (every span written twice), in the order of its file, which has traces at random times in a 30-day window (`bench/gen.mjs`): that is what an import in no time order looks like.
+
+| | 10 M spans, in time order | 10 M spans, 1,000 traces in flight | 100 M spans, in time order | 810,000 spans, in random time order |
+|---|---|---|---|---|
+| span segments | 26 | 19 | 76 | 15 |
+| segments that cover one moment: mean (highest) | 1.82 (8) | 1.81 (2) | 3.11 (5) | 14.99 (15) |
+| widest segment, share of the whole time range | 21% | 21% | 17% | 100% |
+| drop the oldest 10% of the time range: spans in whole segments | 0% | 0% | 57% | 0% |
+| drop the oldest 25% of the time range: spans in whole segments | 86% | 87% | 86% | 0% |
+| drop the oldest 50% of the time range: spans in whole segments | 86% | 86% | 93% | 0% |
+| drop the oldest 75% of the time range: spans in whole segments | 86% | 86% | 97% | 0% |
+| ... at 50%: segments that cross the cutoff (spans in them, dead ones left) | 2 (2,163,246; 688,256) | 2 (2,161,555; 685,836) | 3 (5,065,997; 3,620,936) | 15 (809,982; 405,152) |
+| filter on the newest 1%: spans in the segments it touches / spans that match | 1.08 (2 segments) | 1.11 (2 segments) | 1.69 (5 segments) | 98.57 (15 segments) |
+| filter on the newest 10%: spans in the segments it touches / spans that match | 1.10 (16 segments) | 1.10 (9 segments) | 1.11 (16 segments) | 10.08 (15 segments) |
+| filter on the newest 25%: spans in the segments it touches / spans that match | 1.41 (20 segments) | 1.41 (13 segments) | 1.08 (27 segments) | 3.99 (15 segments) |
+| traces index: segments; mean that cover one moment | 25; 2.48 | 25; 3.23 | 28; 3.15 | 3; 3.00 |
+
+**What this says.**
+1. With spans in time order, most old data already lies in whole segments when the cutoff is at 25% of the range or later: 86% at 10 M spans, 86 to 97% at 100 M. For a cutoff at 10% it is 0% and 57%: the oldest segments are the widest. And a moment is covered by 1.8 to 3.1 segments, not 1, and at 100 M spans a segment with 1.5% of the spans covers 17% of the time range: the size-only rule merged segments from far-apart times.
+2. The spans that are not in whole segments sit in 2 to 5 segments that cross the cutoff. At 100 M spans and a 50% cutoff those hold 5.1 M spans, 3.6 M of them dead: our "more than 30% dead" rule (D23) would rewrite them.
+3. With spans in random time order, every segment covers the whole range. Nothing can be dropped as a file, and a time filter touches every segment. No merge rule can fix that after the fact: such data must be written in time order (the import tool, ANU-32), or retention on it rewrites data.
+4. A time filter on the newest 1% of 100 M spans touches segments with 1.7 times the spans that match.
+
+**Next (ANU-35, then ANU-37).** A merge rule that orders segments by the time of their newest span and merges only neighbours in that order, under the size cap of D23 (what Quickwit and Lucene's `LogMergePolicy` do). Then measure: the rows of the table above, the load time, and Q8 and Q11. Retention then is one range delete: whole segments go at the commit, and only the few crossing segments keep dead spans.
+
+**Limits.** Synthetic data. The time-ordered stores come from a bulk load in generation order; live traffic with spans written twice (at start and at end) and late scores was not measured apart from the "1,000 traces in flight" run. Other engines: their docs only, read on one day; we did not run them.

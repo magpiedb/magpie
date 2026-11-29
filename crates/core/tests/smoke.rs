@@ -731,6 +731,33 @@ fn drop_then_open_again_at_once() -> Result<()> {
     Ok(())
 }
 
+/// `Store::segments`: each commit of new spans makes a span segment with the time range of its spans; the traces
+/// index has segments too; the documents add up.
+#[test]
+fn segments_have_their_time_range() -> Result<()> {
+    let dir = dir("segments");
+    // no merges here: the two commits stay two segments
+    let st = Store::open(&dir, Options { commit_interval: None, final_segment_bytes: 1, ..Default::default() })?;
+    // a new store has no span segment (its traces index already holds the commit record)
+    assert!(st.segments()?.iter().all(|s| s.index == "traces" && s.from.is_none()));
+    st.write(vec![span("a", "r", None, "agent_run", 100, "one"), span("a", "c", Some("r"), "tool_call", 150, "two")])?;
+    st.commit()?;
+    st.write(vec![span("b", "r", None, "agent_run", 900, "three")])?;
+    st.commit()?;
+    let segs = st.segments()?;
+    let mut spans: Vec<(Option<i64>, Option<i64>, u32)> = segs.iter().filter(|s| s.index == "spans").map(|s| (s.from, s.to, s.docs)).collect();
+    spans.sort();
+    assert_eq!(spans, [(Some(100), Some(150), 2), (Some(900), Some(900), 1)], "{segs:?}");
+    let traces: Vec<_> = segs.iter().filter(|s| s.index == "traces").collect();
+    assert!(!traces.is_empty() && traces.iter().all(|s| s.id.len() == 32), "{segs:?}");
+    // The trace summaries start at 100 and 900 (in one segment or two: the traces index merges on its own).
+    let ranges: Vec<(i64, i64)> = traces.iter().filter_map(|s| Some((s.from?, s.to?))).collect();
+    assert_eq!((ranges.iter().map(|r| r.0).min(), ranges.iter().map(|r| r.1).max()), (Some(100), Some(900)), "{segs:?}");
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// Session rows: `""` is no session; a trace with no root span stands in its earliest span (as its summary does);
 /// previews are cut at `SESSION_PREVIEW_CHARS` characters, not bytes, and come from another span when the root has
 /// no text; moving and deleting traces keep the rows exact; pages go by cursor.
