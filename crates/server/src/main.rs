@@ -5,18 +5,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use magpie_core::{Durability, Options, Store};
+use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
+use magpie_server::tls::{self, TlsListener};
 use magpie_server::{genai, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-dir <directory>
+  [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
+                                    --tenants-dir)
+  [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
+  [--tls-cert <pem> --tls-key <pem>]  TLS on both ports
   [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
   [--grpc-addr 127.0.0.1:4317]   OTLP/gRPC
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
-  [--max-body-bytes 16777216]    largest request body, before and after gzip decoding";
+  [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+   or: magpie-server keygen [--tenant default] --rights read|write|read,write
+                                 prints a new key's line for the key file (stdout) and the key (stderr, once)";
+
+/// How often the key file is read again.
+const KEYS_RELOAD: Duration = Duration::from_secs(2);
+
+enum AuthMode {
+    None,
+    Keys,
+    TrustedHeader,
+}
 
 struct Args {
     dir: PathBuf,
@@ -28,6 +45,46 @@ struct Args {
     grpc: SocketAddr,
     durability: Durability,
     max_body: usize,
+    auth: AuthMode,
+    keys_file: Option<PathBuf>,
+    tls: Option<(PathBuf, PathBuf)>,
+}
+
+/// `(flag, value)` pairs, from `--flag value` or `--flag=value`. `-h`/`--help` prints the usage and exits.
+fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, String> {
+    let mut it = args;
+    let mut out = Vec::new();
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            println!("{USAGE}");
+            std::process::exit(0);
+        }
+        out.push(match arg.split_once('=') {
+            Some((f, v)) => (f.to_owned(), v.to_owned()),
+            None => {
+                let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                (arg, v)
+            }
+        });
+    }
+    Ok(out)
+}
+
+/// `magpie-server keygen`: the key file line on stdout (so `>> keys.jsonl` appends it), the key on stderr.
+fn keygen(args: impl Iterator<Item = String>) -> Result<(), String> {
+    let (mut tenant, mut rights) = (DEFAULT_TENANT.to_string(), None);
+    for (flag, value) in flags(args)? {
+        match flag.as_str() {
+            "--tenant" => tenant = value,
+            "--rights" => rights = Some(value),
+            _ => return Err(format!("keygen: unknown flag {flag}")),
+        }
+    }
+    let rights = rights.ok_or("keygen: --rights is required: read, write or read,write")?;
+    let (key, line) = auth::new_key(&tenant, &rights)?;
+    println!("{line}");
+    eprintln!("magpie-server: a new API key of tenant {tenant:?} ({rights}). It is shown only now; the key file holds its hash:\n{key}");
+    Ok(())
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -41,20 +98,12 @@ fn parse_args() -> Result<Args, String> {
         grpc: "127.0.0.1:4317".parse().unwrap(),
         durability: Durability::Disk,
         max_body: 16 << 20,
+        auth: AuthMode::None,
+        keys_file: None,
+        tls: None,
     };
-    let mut it = std::env::args().skip(1);
-    while let Some(arg) = it.next() {
-        if arg == "-h" || arg == "--help" {
-            println!("{USAGE}");
-            std::process::exit(0);
-        }
-        let (flag, value) = match arg.split_once('=') {
-            Some((f, v)) => (f.to_owned(), v.to_owned()),
-            None => {
-                let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
-                (arg, v)
-            }
-        };
+    let (mut cert, mut key) = (None, None);
+    for (flag, value) in flags(std::env::args().skip(1))? {
         let bad = |e: &dyn std::fmt::Display| format!("{flag} {value:?}: {e}");
         match flag.as_str() {
             "--dir" | "--tenants-dir" if dir.is_some() => return Err("give one of --dir and --tenants-dir".into()),
@@ -76,10 +125,36 @@ fn parse_args() -> Result<Args, String> {
                     _ => return Err(bad(&"must be none, os or disk")),
                 }
             }
+            "--auth" => {
+                a.auth = match value.as_str() {
+                    "keys" => AuthMode::Keys,
+                    "trusted-header" => AuthMode::TrustedHeader,
+                    _ => return Err(bad(&"must be keys or trusted-header")),
+                }
+            }
+            "--keys-file" => a.keys_file = Some(PathBuf::from(&value)),
+            "--tls-cert" => cert = Some(PathBuf::from(&value)),
+            "--tls-key" => key = Some(PathBuf::from(&value)),
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
     a.dir = dir.ok_or("--dir or --tenants-dir is required")?;
+    match (&a.auth, &a.keys_file) {
+        (AuthMode::Keys, None) => return Err("--auth keys needs --keys-file <path>".into()),
+        (AuthMode::None | AuthMode::TrustedHeader, Some(_)) => return Err("--keys-file needs --auth keys".into()),
+        (AuthMode::TrustedHeader, _) if !a.tenants => return Err("--auth trusted-header is for --tenants-dir".into()),
+        (AuthMode::None, _) if a.tenants => {
+            return Err("--tenants-dir needs --auth: `--auth keys --keys-file <path>` (API keys decide the tenant), or \
+                `--auth trusted-header` (x-magpie-tenant is trusted: only behind a proxy that authenticates callers and sets it)"
+                .into())
+        }
+        _ => {}
+    }
+    a.tls = match (cert, key) {
+        (Some(c), Some(k)) => Some((c, k)),
+        (None, None) => None,
+        _ => return Err("give both --tls-cert and --tls-key".into()),
+    };
     Ok(a)
 }
 
@@ -99,12 +174,42 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("keygen") {
+        return match keygen(std::env::args().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("magpie-server: {e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let a = match parse_args() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("magpie-server: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
+    };
+    // Keys and certificates first: a bad file stops the server before it opens a store.
+    let keys = match &a.keys_file {
+        None => None,
+        Some(path) => match Keys::open(path, !a.tenants) {
+            Ok(k) => Some(Arc::new(k)),
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let tls = match &a.tls {
+        None => None,
+        Some((cert, key)) => match tls::load(cert, key) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
     };
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
@@ -132,6 +237,25 @@ async fn main() -> ExitCode {
             }
         }
     };
+    let srv = match &keys {
+        Some(k) => srv.with_keys(k.clone()),
+        None => srv,
+    };
+    if let Some(k) = &keys {
+        // Read the key file again now and then: a new key works, and a removed key stops working, without a restart.
+        let k = k.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(KEYS_RELOAD).await;
+                let k = k.clone();
+                match tokio::task::spawn_blocking(move || k.reload()).await {
+                    Ok(Ok(Some(n))) => eprintln!("magpie-server: key file changed, {n} keys"),
+                    Ok(Err(e)) => eprintln!("magpie-server: {e}. The keys from before stay in use."),
+                    _ => {}
+                }
+            }
+        });
+    }
     if let Some(t) = &tenants {
         // Close stores that were idle for `idle`, checked four times per `idle`.
         let (t, idle) = (t.clone(), a.idle);
@@ -154,10 +278,17 @@ async fn main() -> ExitCode {
         Some(s) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
         None => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
     };
+    let auth = match (&a.auth, &keys) {
+        (_, Some(k)) => format!("API keys: {} in {}", k.len(), a.keys_file.as_ref().expect("keys").display()),
+        (AuthMode::TrustedHeader, _) => "no API keys: x-magpie-tenant is trusted".into(),
+        _ => "no API keys".into(),
+    };
     eprintln!(
-        "magpie-server: {what}. OTLP/HTTP and query API on http://{}, OTLP/gRPC on {}. GenAI mapping v{} ({}).",
+        "magpie-server: {what}; {auth}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
+        if tls.is_some() { "https" } else { "http" },
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),
+        if tls.is_some() { " (TLS)" } else { "" },
         genai::MAPPING_VERSION,
         genai::SEMCONV
     );
@@ -170,13 +301,33 @@ async fn main() -> ExitCode {
             let _ = rx.wait_for(|v| *v).await;
         }
     };
+    let (http_tls, grpc_tls) = match tls {
+        Some(t) => (Some(t.http), Some(t.grpc)),
+        None => (None, None),
+    };
     let http_run = async {
-        let r = axum::serve(http, srv.http()).with_graceful_shutdown(stopped()).await;
+        let r = match http_tls {
+            None => axum::serve(http, srv.http()).with_graceful_shutdown(stopped()).await,
+            Some(config) => match TlsListener::new(http, config) {
+                Ok(l) => axum::serve(l, srv.http()).with_graceful_shutdown(stopped()).await,
+                Err(e) => Err(e),
+            },
+        };
         tx.send_replace(true);
         r.map_err(|e| format!("HTTP server: {e}"))
     };
     let grpc_run = async {
-        let r = tonic::transport::Server::builder()
+        let mut builder = tonic::transport::Server::builder();
+        if let Some(config) = grpc_tls {
+            builder = match builder.tls_config(config) {
+                Ok(b) => b,
+                Err(e) => {
+                    tx.send_replace(true);
+                    return Err(format!("gRPC server: TLS: {e}"));
+                }
+            };
+        }
+        let r = builder
             .add_service(srv.grpc())
             .serve_with_incoming_shutdown(tonic::transport::server::TcpIncoming::from(grpc), stopped())
             .await;

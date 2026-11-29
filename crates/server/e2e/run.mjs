@@ -1,13 +1,17 @@
 // End-to-end test: a standard OpenTelemetry SDK sends a fake agent run to magpie-server, and the run is found
 // again through the HTTP query API by a word from a prompt. One run per OTLP exporter: protobuf over HTTP,
 // JSON over HTTP, gRPC. No real model is called: the spans and their GenAI attributes are made up here.
+// The server runs with one store per tenant, API keys (made with `magpie-server keygen`) and TLS on both ports
+// (a test CA made with the `openssl` command). The exporters get the key and the CA from the standard
+// OTEL_EXPORTER_OTLP_HEADERS and OTEL_EXPORTER_OTLP_CERTIFICATE variables.
 //
 //   cargo build --release -p magpie-server && npm ci && node run.mjs
 //   MAGPIE_SERVER=<path to binary> overrides the binary.
 
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import * as tls from 'node:tls';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { context, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
@@ -30,28 +34,60 @@ function check(cond, msg) {
   if (!cond) fail(msg);
 }
 
+/** A new key: `{ key, line }` (the key file line is on stdout, the key on the last line of stderr). */
+function keygen(tenant, rights) {
+  const r = spawnSync(bin, ['keygen', '--tenant', tenant, '--rights', rights], { encoding: 'utf8' });
+  check(r.status === 0, `keygen: ${r.stderr}`);
+  const key = r.stderr.trim().split('\n').at(-1);
+  check(/^mgp_[0-9a-f]{64}$/.test(key) && !r.stdout.includes(key.slice(4)), `keygen printed ${r.stdout} / ${r.stderr}`);
+  return { key, line: r.stdout };
+}
+
+// A test CA, and a server certificate for localhost and 127.0.0.1 that it signed (as in a real setup; see README "TLS").
+const openssl = (...args) => execFileSync('openssl', args, { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+writeFileSync(join(dir, 'ext.cnf'), 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n');
+openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=magpie-e2e-ca');
+openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'key.pem', '-out', 'leaf.csr', '-subj', '/CN=localhost');
+openssl('x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-set_serial', '1', '-days', '2', '-extfile', 'ext.cnf', '-out', 'cert.pem');
+const ca = readFileSync(join(dir, 'ca.pem'), 'utf8');
+tls.setDefaultCACertificates([...tls.getCACertificates('default'), ca]); // for fetch()
+
+const writer = keygen('e2e', 'read,write');
+const keysFile = join(dir, 'keys.jsonl');
+writeFileSync(keysFile, `# e2e keys\n${writer.line}`);
+process.env.OTEL_EXPORTER_OTLP_HEADERS = `authorization=Bearer%20${writer.key}`;
+process.env.OTEL_EXPORTER_OTLP_CERTIFICATE = join(dir, 'ca.pem');
+
 // Port 0: the system picks free ports; the server prints them.
-const server = spawn(bin, ['--dir', dir, '--http-addr', '127.0.0.1:0', '--grpc-addr', '127.0.0.1:0', '--durability', 'os'], {
-  stdio: ['ignore', 'inherit', 'pipe'],
-});
+const server = spawn(
+  bin,
+  ['--tenants-dir', join(dir, 'tenants'), '--auth', 'keys', '--keys-file', keysFile, '--tls-cert', join(dir, 'cert.pem'), '--tls-key', join(dir, 'key.pem'),
+    '--http-addr', '127.0.0.1:0', '--grpc-addr', '127.0.0.1:0', '--durability', 'os'],
+  { stdio: ['ignore', 'inherit', 'pipe'] },
+);
 let log = '';
 const exited = new Promise((resolve) => server.on('exit', (code, signal) => resolve({ code, signal })));
 const addrs = await new Promise((resolve, reject) => {
   server.stderr.on('data', (d) => {
     log += d;
     process.stderr.write(d);
-    const m = log.match(/on http:\/\/([\d.]+:\d+), OTLP\/gRPC on ([\d.]+:\d+)/);
+    const m = log.match(/on https:\/\/([\d.]+:\d+), OTLP\/gRPC on ([\d.]+:\d+) \(TLS\)/);
     if (m) resolve({ http: m[1], grpc: m[2] });
   });
   server.on('exit', () => reject(new Error(`server exited early:\n${log}`)));
   setTimeout(() => reject(new Error('server did not start in 30 s')), 30_000);
 });
-const api = `http://${addrs.http}`;
+const api = `https://${addrs.http}`;
 
+/** POST to the query API. Returns `{ status, json }`. */
+async function call(path, body, key = writer.key) {
+  const headers = { 'content-type': 'application/json', ...(key && { authorization: `Bearer ${key}` }) };
+  const r = await fetch(api + path, { method: 'POST', headers, body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json() };
+}
 async function post(path, body) {
-  const r = await fetch(api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const json = await r.json();
-  check(r.ok, `${path} ${JSON.stringify(body)} -> ${r.status} ${JSON.stringify(json)}`);
+  const { status, json } = await call(path, body);
+  check(status === 200, `${path} ${JSON.stringify(body)} -> ${status} ${JSON.stringify(json)}`);
   return json;
 }
 
@@ -100,7 +136,7 @@ function agentRun(tracer, word, user) {
 const exporters = {
   proto: () => new ProtoExporter({ url: `${api}/v1/traces` }),
   json: () => new JsonExporter({ url: `${api}/v1/traces` }),
-  grpc: () => new GrpcExporter({ url: `http://${addrs.grpc}`, compression: 'gzip' }),
+  grpc: () => new GrpcExporter({ url: `https://${addrs.grpc}`, compression: 'gzip' }),
 };
 const words = { proto: 'kumquat', json: 'persimmon', grpc: 'rambutan' };
 
@@ -128,7 +164,7 @@ try {
     const after = await post('/v1/count', { filter: { text: { phrase: 'can you check it' }, traceId } });
     check(after.count === 1, `${name}: phrase after a line break: ${JSON.stringify(after)}`);
 
-    const { spans } = await (await fetch(`${api}/v1/traces/${traceId}`)).json();
+    const { spans } = await (await fetch(`${api}/v1/traces/${traceId}`, { headers: { authorization: `Bearer ${writer.key}` } })).json();
     check(spans.length === 4, `${name}: trace has ${spans.length} spans`);
     const byKind = Object.groupBy(spans, (s) => s.kind);
     check(byKind.agent_run?.length === 1 && byKind.model_generation?.length === 2 && byKind.tool_call?.length === 1, `${name}: kinds ${Object.keys(byKind)}`);
@@ -145,11 +181,27 @@ try {
     check(t.inputTokens === 320 && t.outputTokens === 40 && t.sessionId === `conv-${words[name]}`, `${name}: summary ${JSON.stringify(t)}`);
     console.log(`e2e: ${name}: found trace ${traceId} by "${words[name]}", ${t.spanCount} spans, ${t.inputTokens}+${t.outputTokens} tokens`);
   }
+
+  // Keys: none or a wrong one is a 401. A key added to the file while the server runs works within seconds
+  // (the file is read every 2 s); it reads only its own tenant and, read-only, cannot write.
+  const none = await call('/v1/count', {}, null);
+  check(none.status === 401 && none.json.error.includes('API key'), `no key: ${JSON.stringify(none)}`);
+  check((await call('/v1/count', {}, keygen('e2e', 'read').key)).status === 401, 'a key that is not in the file');
+  const reader = keygen('other', 'read');
+  appendFileSync(keysFile, reader.line);
+  let r;
+  for (let i = 0; i < 100 && (r = await call('/v1/count', {}, reader.key)).status === 401; i++) await new Promise((res) => setTimeout(res, 100));
+  check(r.status === 404, `the new key of tenant "other" (no data): ${JSON.stringify(r)}`);
+  const header = await fetch(`${api}/v1/count`, { method: 'POST', body: '{}', headers: { authorization: `Bearer ${reader.key}`, 'x-magpie-tenant': 'e2e' } });
+  check(header.status === 403, `a header that names another tenant: ${header.status}`);
+  r = await call('/v1/scores', { scores: [{ traceId: sent.proto, name: 'x', value: 1 }] }, reader.key);
+  check(r.status === 403, `a read-only key writes: ${JSON.stringify(r)}`);
+  console.log('e2e: keys: 401 without a key or with an unknown one; a new key works after a reload; 403 for another tenant and for a write');
 } finally {
   server.kill('SIGTERM');
   const { code, signal } = await exited;
   rmSync(dir, { recursive: true, force: true });
-  if (code !== 0 || !log.includes('store closed')) {
+  if (code !== 0 || !log.includes('tenant stores closed') || log.includes('with errors')) {
     console.error(`e2e: FAIL: server exit code ${code}, signal ${signal}`);
     process.exitCode = 1;
   }

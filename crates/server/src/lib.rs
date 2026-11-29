@@ -1,10 +1,12 @@
 //! magpie-server: one process that takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them to one
 //! Magpie store, or to one store per tenant (`tenants.rs`), and serves a JSON query API. A store allows one writer;
-//! this is that writer. See README.md.
+//! this is that writer. API keys: `auth.rs`; TLS: `tls.rs`. See README.md.
 
 mod api;
+pub mod auth;
 pub mod genai;
 pub mod tenants;
+pub mod tls;
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -16,6 +18,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use auth::Keys;
 use magpie_core::{Error, Store};
 use tenants::{Tenants, TENANT_HEADER};
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{TraceService, TraceServiceServer};
@@ -41,6 +44,8 @@ pub struct Server {
     stores: Stores,
     max_body: usize,
     slots: Arc<Semaphore>,
+    /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
+    keys: Option<Arc<Keys>>,
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -53,22 +58,38 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)) }
+        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None }
     }
 
-    /// One store per tenant: every request must name its tenant (`x-magpie-tenant`).
+    /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
+    /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)) }
+        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None }
+    }
+
+    /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
+    /// For a server with one store, open `keys` with `one_store`.
+    pub fn with_keys(mut self, keys: Arc<Keys>) -> Server {
+        self.keys = Some(keys);
+        self
     }
 
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
     pub fn http(&self) -> Router {
-        Router::new()
-            .route("/v1/traces", post(otlp_http))
-            .route("/healthz", get(|| async { "ok\n" }))
-            .merge(api::routes())
-            .layer(DefaultBodyLimit::max(self.max_body))
-            .with_state(self.clone())
+        let routes = Router::new().route("/v1/traces", post(otlp_http)).merge(api::routes());
+        let routes = match self.keys {
+            Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
+            None => routes,
+        };
+        routes.route("/healthz", get(|| async { "ok\n" })).layer(DefaultBodyLimit::max(self.max_body)).with_state(self.clone())
+    }
+
+    /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
+    /// `x-magpie-tenant` header as sent. `write`: the request writes.
+    fn tenant(&self, authorization: Option<&[u8]>, header: Option<&[u8]>, write: bool) -> Result<Option<String>, Failure> {
+        let Some(keys) = &self.keys else { return tenant_of(header) };
+        let t = keys.check(authorization, header, write)?;
+        Ok(matches!(self.stores, Stores::Tenants(_)).then_some(t))
     }
 
     /// OTLP/gRPC: `opentelemetry.proto.collector.trace.v1.TraceService/Export`.
@@ -240,9 +261,12 @@ impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
         let status = |(code, m): Failure| match code {
             StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
+            StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
+            StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
             _ => tonic::Status::unavailable(m),
         };
-        let tenant = tenant_of(req.metadata().get(TENANT_HEADER).map(|v| v.as_bytes())).map_err(status)?;
+        let md = req.metadata();
+        let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;
         let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
         let req = req.into_inner();
         let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req).map_err(write_failure)).await.and_then(|r| r).map_err(status)?;
