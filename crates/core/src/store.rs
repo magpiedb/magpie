@@ -637,10 +637,15 @@ impl Writer {
                 }
             }
         }
-        // The store was dropped without `close`: commit what is there. Merges are not waited for.
+        // The store was dropped without `close`: commit what is there, and wait for the merges as `close` does.
+        // Tantivy's drop of an index writer frees the folder's lock at once but lets tasks already queued run: the
+        // end of a merge then writes `meta.json` and deletes the merged segments' files while a new store opens the
+        // folder. That store read the old `meta.json` and could not open its files (found by the model test, F24).
         if self.dirty && shared.failed.lock().unwrap().is_none() {
             let _ = self.commit();
         }
+        let _ = self.index.wait_merging_threads();
+        let _ = self.traces.wait_merging_threads();
     }
 }
 

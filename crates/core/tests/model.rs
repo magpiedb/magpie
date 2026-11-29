@@ -1229,7 +1229,10 @@ impl TempDir {
 }
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // A dropped (not closed) store does not wait for its merges: they may still write files for a moment.
+        if std::env::var_os("MODEL_KEEP").is_some() {
+            return; // keep the folder to look at a failure
+        }
+        // A dropped store waits for its merges (F24), but a crash copy or another test may still hold files open.
         for _ in 0..50 {
             if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
                 return;
@@ -1288,12 +1291,34 @@ fn crash_copy(src: &Path, dst: &Path) {
             }
         }
         if metas() == before {
-            let [spans, traces] = before;
-            std::fs::write(dst.join("traces/meta.json"), traces).unwrap();
-            std::fs::write(dst.join("meta.json"), spans).unwrap();
-            return;
+            // Every segment the two lists name must be in the copy. If one is missing but still in the source, the
+            // folder listing missed it: copy again. If it is gone from the source too while its list did not change,
+            // the store deleted a file it still uses: an engine bug (this check found F24).
+            let missing: Vec<PathBuf> = [("", &before[0]), ("traces", &before[1])]
+                .iter()
+                .flat_map(|(sub, meta)| named_terms(meta).into_iter().map(move |f| Path::new(sub).join(f)))
+                .filter(|f| !dst.join(f).exists())
+                .collect();
+            if missing.is_empty() {
+                let [spans, traces] = before;
+                std::fs::write(dst.join("traces/meta.json"), traces).unwrap();
+                std::fs::write(dst.join("meta.json"), spans).unwrap();
+                return;
+            }
+            let gone: Vec<&PathBuf> = missing.iter().filter(|f| !src.join(f).exists()).collect();
+            assert!(gone.is_empty() || metas() != before, "engine bug: {gone:?} are named by the live meta.json but not on disk");
+            CRASH_COPY_RETRIES.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+/// How often `crash_copy` copied again because the folder listing skipped a live file.
+static CRASH_COPY_RETRIES: AtomicUsize = AtomicUsize::new(0);
+
+/// The `.term` file of every segment a `meta.json` names (every segment has one).
+fn named_terms(meta: &[u8]) -> Vec<String> {
+    let v: Value = serde_json::from_slice(meta).unwrap();
+    v["segments"].as_array().unwrap().iter().map(|s| format!("{}.term", s["segment_id"].as_str().unwrap().replace('-', ""))).collect()
 }
 
 /// A torn last write: the last non-empty log file is cut at a random byte, or one bit of its last record is
@@ -1433,10 +1458,11 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         match g.r.below(8) {
             // Close or drop with uncommitted work: both commit it.
             0 => {
-                log!("REOPEN");
                 if g.r.chance(50) {
+                    log!("REOPEN after close");
                     st.close().unwrap();
                 } else {
+                    log!("REOPEN after drop");
                     drop(st);
                 }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
@@ -1649,6 +1675,7 @@ fn model_small() {
         let cfg = Cfg { big_numbers: seed % 4 == 3, ..SAFE };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
+    eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
 }
 
 #[test]

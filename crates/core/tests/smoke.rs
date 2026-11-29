@@ -678,3 +678,30 @@ fn walk(d: &std::path::Path) -> u64 {
     }
     n
 }
+
+/// A dropped store leaves no work behind. Tantivy's drop of an index writer frees the folder's lock at once but lets
+/// tasks already queued run: the end of a merge wrote `meta.json` and deleted the merged segments' files while the
+/// next store opened the folder, and that store failed with "file does not exist" (F24). Now the store waits for its
+/// merges on drop as on `close`. Replaced roots (deleted summaries) and tiny segments keep merges going all the time.
+/// Without the fix this test failed 3 of 6 runs: merges of the dropped stores still wrote files after the last `close`
+/// ("directory not empty" at the clean-up); the model test saw the "file does not exist" side (seed 24, 1 of 32).
+#[test]
+fn drop_then_open_again_at_once() -> Result<()> {
+    let d = dir("drop-open");
+    let opts = Options { commit_interval: None, durability: Durability::None, final_segment_bytes: 1, ..Default::default() };
+    for round in 0..20 {
+        let s = Store::open(&d, opts.clone())?;
+        for c in 0..4 {
+            let t = format!("t{}", (round * 4 + c) % 7);
+            s.write(vec![span(&t, &format!("s{round}-{c}"), Some("r"), "tool_call", c as i64, "word")])?;
+            s.upsert(vec![span(&t, "r", None, "agent_run", 0, &format!("root {round}"))])?;
+            s.commit()?;
+        }
+        drop(s); // not `close`
+    }
+    let s = Store::open(&d, opts)?;
+    assert_eq!((s.span_count(), s.trace_count(), s.count(&words("word"))?), (20 * 4 + 7, 7, 20 * 4));
+    s.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
