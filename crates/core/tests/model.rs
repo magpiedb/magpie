@@ -10,6 +10,9 @@
 //! - trace summaries are computed from the live spans at query time (trace.rs `summarize` rules): root = the span
 //!   with no parent, earliest (ties: smallest span id), else the earliest span; started_at = earliest start;
 //!   ended_at = latest end; user/session from the root, else from the earliest span that has one; saturating sums.
+//! - session rows likewise (session.rs rules): the traces with that session; first trace = earliest (start, then
+//!   trace id), last = latest start (ties: smallest trace id); user of the earliest trace that has one; previews =
+//!   the first `SESSION_PREVIEW_CHARS` characters of the first trace's root input and the last trace's root output.
 //! - span conditions of `find_traces` are evaluated span by span (no facts), so the fact fast path and the join
 //!   are both checked against the plain meaning.
 //! - text: the tokenizer.rs rules (runs of alphanumeric chars; Han/Hiragana/Katakana chars one word each; words
@@ -75,7 +78,7 @@ impl Rng {
 const KINDS: &[&str] = &["agent_run", "model_generation", "tool_call", "retrieval"];
 const MODELS: &[&str] = &["gpt-4o", "claude", "Claude"];
 const USERS: &[&str] = &["u1", "u2", "ü3"];
-const SESSIONS: &[&str] = &["s1", "s2"];
+const SESSIONS: &[&str] = &["s1", "s2", "sé 3"];
 const NAMES: &[&str] = &["", "plan", "Plan", "search web"];
 const SERVICES: &[&str] = &["api", "worker"];
 const ENVS: &[&str] = &["prod", "dev"];
@@ -513,6 +516,68 @@ impl State {
             out.iter_mut().for_each(|t| trace_previews(t, &by[t.trace_id.as_str()], n));
         }
         Some(TraceList { count, traces: out, next_cursor: None })
+    }
+
+    /// Every session (session.rs rules) from the live spans, with its traces oldest first.
+    fn sessions(&self) -> BTreeMap<String, SessionTraces> {
+        let by = self.by_trace();
+        let mut groups: BTreeMap<String, Vec<TraceRef>> = BTreeMap::new();
+        for (tid, spans) in &by {
+            let t = summarize(tid, spans);
+            if let Some(s) = t.session_id.clone() {
+                groups.entry(s).or_default().push(t);
+            }
+        }
+        // The root span of a trace: the summary's. All live versions of one span are equal (the generator's rule).
+        let root = |t: &TraceRef| by[t.trace_id.as_str()].iter().copied().find(|s| s.span_id == t.root_span_id).unwrap();
+        let preview = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
+        groups
+            .into_iter()
+            .map(|(id, mut traces)| {
+                traces.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.trace_id.cmp(&b.trace_id)));
+                let first = &traces[0];
+                let last = traces.iter().min_by(|a, b| b.started_at.cmp(&a.started_at).then(a.trace_id.cmp(&b.trace_id))).unwrap();
+                let sum = |f: &dyn Fn(&TraceRef) -> u64| traces.iter().fold(0u64, |a, t| a.saturating_add(f(t)));
+                let session = SessionRef {
+                    session_id: id.clone(),
+                    user_id: traces.iter().find_map(|t| t.user_id.clone()),
+                    started_at: first.started_at,
+                    ended_at: traces.iter().filter_map(|t| t.ended_at).max(),
+                    trace_count: traces.len() as u64,
+                    span_count: sum(&|t| t.span_count),
+                    error_count: sum(&|t| t.error_count),
+                    input_tokens: sum(&|t| t.input_tokens),
+                    output_tokens: sum(&|t| t.output_tokens),
+                    cost_nanos: sum(&|t| t.cost_nanos),
+                    first_trace_id: first.trace_id.clone(),
+                    last_trace_id: last.trace_id.clone(),
+                    first_input: preview(&root(first).input),
+                    last_output: preview(&root(last).output),
+                };
+                (id, SessionTraces { session, traces })
+            })
+            .collect()
+    }
+
+    fn find_sessions(&self, q: &SessionQuery) -> SessionList {
+        let f = &q.filter;
+        let mut v: Vec<SessionRef> = self
+            .sessions()
+            .into_values()
+            .map(|s| s.session)
+            .filter(|s| {
+                f.user_id.as_ref().is_none_or(|u| s.user_id.as_ref() == Some(u))
+                    && f.from.is_none_or(|x| s.started_at >= x)
+                    && f.to.is_none_or(|x| s.started_at < x)
+            })
+            .collect();
+        v.sort_by(|a, b| match q.sort {
+            Sort::Newest => b.started_at.cmp(&a.started_at).then(a.session_id.cmp(&b.session_id)),
+            Sort::Oldest => a.started_at.cmp(&b.started_at).then(a.session_id.cmp(&b.session_id)),
+        });
+        let count = v.len() as u64;
+        v.truncate(q.limit);
+        SessionList { count, sessions: v }
     }
 
     /// Rows by key, before `sort` and `limit`; approximate percentiles hold the exact value. None = the store must
@@ -1156,9 +1221,19 @@ impl Gen {
         *self.r.pick(&[None, Some(0), Some(1), Some(3), Some(1000)])
     }
 
+    fn session_query(&mut self, s: &State) -> SessionQuery {
+        let filter = SessionFilter {
+            user_id: self.r.chance(30).then(|| if self.r.chance(10) { "nope".to_string() } else { self.r.pick(USERS).to_string() }),
+            from: self.r.chance(30).then(|| self.query_time(s)),
+            to: self.r.chance(30).then(|| self.query_time(s)),
+        };
+        SessionQuery { filter, sort: self.sort(), limit: self.limit() }
+    }
+
     fn queries(&mut self, s: &State, n: usize) -> Vec<Q> {
         (0..n)
-            .map(|_| match self.r.below(12) {
+            .map(|_| match self.r.below(13) {
+                12 => Q::Sessions(self.session_query(s)),
                 0 => Q::Count({ let k = self.r.below(3); self.filter(s, k) }),
                 1 | 2 => Q::Search({ let k = self.r.below(3); self.filter(s, k) }, self.sort(), self.limit()),
                 3..=7 => Q::Find(self.trace_query(s)),
@@ -1226,6 +1301,7 @@ enum Q {
     /// Every page, each from the cursor of the page before; `limit` is the page size.
     SearchPages(SearchQuery),
     FindPages(TraceQuery),
+    Sessions(SessionQuery),
 }
 
 fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Result<(), String> {
@@ -1326,8 +1402,42 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
                 return diff("find_traces pages", &got, &want.traces);
             }
         }
+        Q::Sessions(q) => check_sessions(st, m, q)?,
     }
     Ok(())
+}
+
+fn check_sessions(st: &Store, m: &State, q: &SessionQuery) -> Result<(), String> {
+    let got = st.find_sessions(q).map_err(|e| format!("find_sessions failed: {e}"))?;
+    let want = m.find_sessions(q);
+    if got != want {
+        let i = got.sessions.iter().zip(&want.sessions).position(|(a, b)| a != b);
+        return diff(
+            &format!("find_sessions (count {} vs {}, len {} vs {}, first diff at {i:?})", got.count, want.count, got.sessions.len(), want.sessions.len()),
+            &i.map_or(&got.sessions as &dyn std::fmt::Debug, |i| &got.sessions[i]),
+            &i.map_or(&want.sessions as &dyn std::fmt::Debug, |i| &want.sessions[i]),
+        );
+    }
+    Ok(())
+}
+
+/// Every session row equals the one computed from the live traces, and each session's trace list too.
+fn check_all_sessions(st: &Store, m: &State) -> Result<(), String> {
+    let want = m.sessions();
+    for (id, w) in &want {
+        match st.get_session(id) {
+            Ok(Some(g)) if g == *w => {}
+            got => return diff(&format!("get_session({id:?})"), &got, w),
+        }
+    }
+    for id in ["nope", ""] {
+        match st.get_session(id) {
+            Ok(None) => {}
+            got => return diff(&format!("get_session({id:?})"), &got, &"None"),
+        }
+    }
+    check_sessions(st, m, &SessionQuery { sort: Sort::Oldest, limit: usize::MAX, ..Default::default() })?;
+    check_sessions(st, m, &SessionQuery { sort: Sort::Newest, limit: 2, ..Default::default() })
 }
 
 /// Same keys, counts, sums and exact percentiles; approximate percentiles at most 1% off (`want` holds the exact).
@@ -1396,6 +1506,7 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
     // Every summary, in both orders.
     check_find(st, m, &TraceQuery { sort: Sort::Oldest, limit: usize::MAX, ..Default::default() })?;
     check_find(st, m, &TraceQuery { sort: Sort::Newest, limit: 3, ..Default::default() })?;
+    check_all_sessions(st, m)?;
     for q in qs {
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
     }

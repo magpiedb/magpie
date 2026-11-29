@@ -21,6 +21,7 @@ mod percentile;
 mod query;
 mod rollup;
 mod score;
+mod session;
 mod span;
 mod store;
 mod tokenizer;
@@ -32,6 +33,7 @@ pub use query::{
     StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use score::Score;
+pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
 pub use store::{CommitPoint, Compression, Durability, Options, Store};
 #[doc(hidden)]

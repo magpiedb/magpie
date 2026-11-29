@@ -116,11 +116,8 @@ pub(crate) struct Summary {
 /// - user and session: from the root, or else from the earliest span that has one.
 /// - Sums saturate at the 64-bit maximum.
 pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
-    fn order<'a>(s: &&'a SpanFact) -> (i64, &'a str) {
-        (s.started_at, s.span_id.as_str())
-    }
-    let first = |pred: &dyn Fn(&SpanFact) -> bool| spans.iter().filter(|s| pred(s)).min_by_key(order);
-    let root = first(&|s| s.is_root).or_else(|| first(&|_| true)).expect("a trace summary needs at least one span");
+    let first = |pred: &dyn Fn(&SpanFact) -> bool| earliest(spans, pred);
+    let root = root_of(spans).expect("a trace summary needs at least one span");
     let mut facts = BTreeSet::new();
     let (mut errors, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
     for s in spans {
@@ -148,7 +145,7 @@ pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
         root_span_id: root.span_id.clone(),
         name: root.name.clone(),
         user: root.user_id.clone().or_else(|| first(&|s| s.user_id.is_some()).and_then(|s| s.user_id.clone())),
-        session: root.session_id.clone().or_else(|| first(&|s| s.session_id.is_some()).and_then(|s| s.session_id.clone())),
+        session: session_of(spans),
         started_at: spans.iter().map(|s| s.started_at).min().unwrap(),
         ended_at: spans.iter().filter_map(|s| s.ended_at).max(),
         span_count: spans.len() as u64,
@@ -158,6 +155,21 @@ pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
         cost_nanos: cost,
         facts,
     }
+}
+
+fn earliest<'a>(spans: &'a [SpanFact], pred: &dyn Fn(&SpanFact) -> bool) -> Option<&'a SpanFact> {
+    spans.iter().filter(|s| pred(s)).min_by_key(|s| (s.started_at, s.span_id.as_str()))
+}
+
+/// The root of a trace (`summarize`). None: no spans.
+fn root_of(spans: &[SpanFact]) -> Option<&SpanFact> {
+    earliest(spans, &|s| s.is_root).or_else(|| earliest(spans, &|_| true))
+}
+
+/// The session of a trace (`summarize`): of its root, or else of its earliest span that has one. None: no spans.
+pub(crate) fn session_of(spans: &[SpanFact]) -> Option<String> {
+    let root = root_of(spans)?;
+    root.session_id.clone().or_else(|| earliest(spans, &|s| s.session_id.is_some()).and_then(|s| s.session_id.clone()))
 }
 
 pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> TantivyDocument {

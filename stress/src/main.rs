@@ -417,6 +417,58 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         output_preview: None,
     }
 }
+/// The session rows that these traces must give (magpie-core session.rs rules), oldest first (start, session id).
+fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec<SessionRef> {
+    let mut by: std::collections::BTreeMap<String, Vec<(TraceRef, &[Span])>> = Default::default();
+    for (id, sp) in traces {
+        let t = expect_ref(id, sp);
+        if let Some(s) = t.session_id.clone() {
+            by.entry(s).or_default().push((t, sp));
+        }
+    }
+    let root = |(t, sp): &(TraceRef, &[Span])| sp.iter().find(|s| s.span_id == t.root_span_id).unwrap().clone();
+    let cut = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
+    let mut out: Vec<SessionRef> = by
+        .into_iter()
+        .map(|(id, mut v)| {
+            v.sort_by(|a, b| (a.0.started_at, &a.0.trace_id).cmp(&(b.0.started_at, &b.0.trace_id)));
+            let last = v.iter().min_by(|a, b| b.0.started_at.cmp(&a.0.started_at).then(a.0.trace_id.cmp(&b.0.trace_id))).unwrap();
+            let sum = |f: &dyn Fn(&TraceRef) -> u64| v.iter().map(|x| f(&x.0)).sum();
+            SessionRef {
+                session_id: id,
+                user_id: v.iter().find_map(|x| x.0.user_id.clone()),
+                started_at: v[0].0.started_at,
+                ended_at: v.iter().filter_map(|x| x.0.ended_at).max(),
+                trace_count: v.len() as u64,
+                span_count: sum(&|t| t.span_count),
+                error_count: sum(&|t| t.error_count),
+                input_tokens: sum(&|t| t.input_tokens),
+                output_tokens: sum(&|t| t.output_tokens),
+                cost_nanos: sum(&|t| t.cost_nanos),
+                first_trace_id: v[0].0.trace_id.clone(),
+                last_trace_id: last.0.trace_id.clone(),
+                first_input: cut(&root(&v[0]).input),
+                last_output: cut(&root(last).output),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| (a.started_at, &a.session_id).cmp(&(b.started_at, &b.session_id)));
+    out
+}
+
+/// Every session row equals the one the expected traces give.
+fn check_sessions(st: &Store, traces: &std::collections::HashMap<String, Vec<Span>>) -> Option<String> {
+    let want = expect_sessions(traces);
+    match st.find_sessions(&SessionQuery { sort: Sort::Oldest, limit: want.len() + 10, ..Default::default() }) {
+        Ok(l) if l.count == want.len() as u64 && l.sessions == want => None,
+        Ok(l) => {
+            let d = l.sessions.iter().zip(&want).find(|(a, b)| a != b);
+            Some(format!("sessions: {} rows (count {}), expected {}; first difference: {d:?}", l.sessions.len(), l.count, want.len()))
+        }
+        Err(e) => Some(format!("find_sessions: {e}")),
+    }
+}
+
 fn one_ref(st: &Store, id: &str) -> Result<(u64, Option<TraceRef>), String> {
     let l = st.find_traces(&TraceQuery { filter: TraceFilter { trace_id: Some(id.into()), ..Default::default() }, limit: 2, ..Default::default() })
         .map_err(|e| e.to_string())?;
@@ -654,6 +706,7 @@ impl Model {
         };
         let gone: Vec<String> = self.gone.iter().filter(|g| !self.traces.contains_key(*g)).cloned().collect();
         let mut f = verify(st, &ids, &exp, total, &gone, 3000);
+        f.extend(check_sessions(st, &self.traces));
         // the text index and the columns agree with the spans
         let markers = self.traces.values().flatten().filter(|s| s.input.starts_with("marker ")).count() as u64;
         match st.count(&words("marker")) {

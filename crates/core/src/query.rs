@@ -31,11 +31,11 @@ type Relevance = tantivy::Score;
 /// `limit` of a search or trace query when the JSON leaves it out or sends `null`. (The Rust `Default` is 0.)
 pub const DEFAULT_LIMIT: usize = 50;
 
-fn default_limit() -> usize {
+pub(crate) fn default_limit() -> usize {
     DEFAULT_LIMIT
 }
 
-fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
+pub(crate) fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
     Ok(Option::<usize>::deserialize(d)?.unwrap_or(DEFAULT_LIMIT))
 }
 
@@ -876,7 +876,7 @@ impl Store {
         Box::new(BooleanQuery::intersection(must))
     }
 
-    fn of_type(&self, doc_type: u64) -> Box<dyn Query> {
+    pub(crate) fn of_type(&self, doc_type: u64) -> Box<dyn Query> {
         Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
     }
 
@@ -892,12 +892,12 @@ impl Store {
     }
 }
 
-fn term(field: Field, v: &str) -> Box<dyn Query> {
+pub(crate) fn term(field: Field, v: &str) -> Box<dyn Query> {
     Box::new(TermQuery::new(Term::from_field_text(field, v), IndexRecordOption::Basic))
 }
 
 /// from <= value < to
-fn time_range(field: Field, from: Option<i64>, to: Option<i64>) -> Option<Box<dyn Query>> {
+pub(crate) fn time_range(field: Field, from: Option<i64>, to: Option<i64>) -> Option<Box<dyn Query>> {
     if from.is_none() && to.is_none() {
         return None;
     }
@@ -1004,7 +1004,7 @@ fn summary_fact(fl: &Filter) -> Planned {
 }
 
 /// The summary columns of one segment.
-struct TraceColumns {
+pub(crate) struct TraceColumns {
     root_span_id: Option<StrColumn>,
     name: Option<StrColumn>,
     user: Option<StrColumn>,
@@ -1018,7 +1018,7 @@ struct TraceColumns {
 }
 
 impl TraceColumns {
-    fn open(seg: &SegmentReader) -> Result<TraceColumns> {
+    pub(crate) fn open(seg: &SegmentReader) -> Result<TraceColumns> {
         let ff = seg.fast_fields();
         Ok(TraceColumns {
             root_span_id: ff.str(f::TR_ROOT_SPAN_ID)?,
@@ -1034,7 +1034,7 @@ impl TraceColumns {
         })
     }
 
-    fn trace_ref(&self, trace_id: String, started_at: i64, doc: DocId) -> Result<TraceRef> {
+    pub(crate) fn trace_ref(&self, trace_id: String, started_at: i64, doc: DocId) -> Result<TraceRef> {
         let text = |col: &Option<StrColumn>| -> Result<Option<String>> {
             let Some(col) = col else { return Ok(None) };
             let Some(ord) = col.term_ords(doc).next() else { return Ok(None) };
@@ -1062,12 +1062,12 @@ impl TraceColumns {
 }
 
 /// A row of a sorted list: its sort key (time, id, id2) and where it is.
-struct Hit {
-    time: i64,
-    id: String,
+pub(crate) struct Hit {
+    pub time: i64,
+    pub id: String,
     /// The second id of the key (spans: the trace id); "" when the first is unique (traces).
-    id2: String,
-    addr: DocAddress,
+    pub id2: String,
+    pub addr: DocAddress,
 }
 
 /// The `Pos::list` of each list: a cursor of one is refused by the other.
@@ -1134,6 +1134,18 @@ impl Store {
         } else {
             Ok(s.search(q, c)?)
         }
+    }
+
+    /// Count of all matches and the first `limit` by (time, id ascending), in one pass over the matches.
+    pub(crate) fn count_and_top(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<(u64, Vec<Hit>)> {
+        let c = TopByTime::new(s, time_field, id_field, None, sort, limit, None);
+        if c.limit == 0 {
+            return Ok((self.run(s, q, &Count, true)? as u64, vec![]));
+        }
+        let (n, top) = self.run(s, q, &(Count, c.clone()), true)?;
+        let mut hits = c.finish(s, top)?;
+        hits.truncate(limit); // `TopByTime` collects one more, to know if a next page exists
+        Ok((n as u64, hits))
     }
 }
 

@@ -311,14 +311,21 @@ fn crash_between_the_two_commits_child() -> Result<()> {
         s.status = Status::Error;
         s
     };
-    st.write(vec![span("a", "r", None, "agent_run", 1, "first"), failed(span("a", "x", Some("r"), "tool_call", 2, "second"))])?;
-    st.write(vec![failed(span("gone", "r", None, "agent_run", 3, "doomed"))])?;
+    let in_session = |mut s: Span, id: &str| {
+        s.session_id = Some(id.into());
+        s
+    };
+    st.write(vec![in_session(span("a", "r", None, "agent_run", 1, "first"), "s1"), failed(span("a", "x", Some("r"), "tool_call", 2, "second"))])?;
+    st.write(vec![in_session(failed(span("gone", "r", None, "agent_run", 3, "doomed")), "s2")])?;
     st.write_scores(vec![Score::new("a", "quality", 0.5, 4)])?;
     st.commit()?;
-    // The commit that stops half way: one more span, a replaced span, a new trace, a new score value, a delete.
+    // The commit that stops half way: one more span, a replaced span, a new trace, a new score value, a delete, and
+    // trace a moves from session s1 to s3 (its root is replaced). Session rows: s1 {a}, s2 {gone} before; s1 {new},
+    // s3 {a} after.
     st.write(vec![span("a", "y", Some("r"), "model_generation", 5, "third")])?;
     st.upsert(vec![span("a", "x", Some("r"), "tool_call", 2, "second replaced")])?;
-    st.write(vec![failed(span("new", "r", None, "agent_run", 6, "fresh"))])?;
+    st.upsert(vec![in_session(span("a", "r", None, "agent_run", 1, "first"), "s3")])?;
+    st.write(vec![in_session(failed(span("new", "r", None, "agent_run", 6, "fresh")), "s1")])?;
     st.write_scores(vec![Score::new("a", "quality", 0.9, 7)])?;
     st.delete_trace("gone")?;
     testing::ABORT_BETWEEN_COMMITS.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -358,6 +365,17 @@ fn crash_between_the_two_commits() -> Result<()> {
             assert!(st.get_scores("gone")?.is_empty());
         }
         assert_eq!(st.trace_count(), ids.len() as u64, "{durability}");
+        // Session rows (newest first) agree with the traces: the repair takes the half-done commit's rows back too.
+        let rows: Vec<(String, u64, String, String)> = st
+            .find_sessions(&SessionQuery { limit: 10, ..Default::default() })?
+            .sessions
+            .into_iter()
+            .map(|r| (r.session_id, r.trace_count, r.first_trace_id, r.first_input))
+            .collect();
+        let row = |s: &str, t: &str, input: &str| (s.to_string(), 1, t.to_string(), input.to_string());
+        let want = if durability == "none" { vec![row("s2", "gone", "doomed"), row("s1", "a", "first")] } else { vec![row("s1", "new", "fresh"), row("s3", "a", "first")] };
+        assert_eq!(rows, want, "{durability}");
+        assert_eq!(st.get_session("s2")?.is_some(), durability == "none", "{durability}");
         // A text join reads trace numbers: a summary and its spans must agree on the number after the repair.
         let with = |w: &str| -> Result<Vec<String>> {
             let q = TraceQuery { any_span: vec![words(w)], limit: 10, ..Default::default() };
@@ -710,5 +728,50 @@ fn drop_then_open_again_at_once() -> Result<()> {
     assert_eq!((s.span_count(), s.trace_count(), s.count(&words("word"))?), (20 * 4 + 7, 7, 20 * 4));
     s.close()?;
     std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Session rows: `""` is no session; a trace with no root span stands in its earliest span (as its summary does);
+/// previews are cut at `SESSION_PREVIEW_CHARS` characters, not bytes; moving and deleting traces keep the rows exact.
+#[test]
+fn session_rows() -> Result<()> {
+    let dir = dir("sessions");
+    let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
+    let mk = |t: &str, s: &str, parent: Option<&str>, at: i64, session: &str, input: &str, output: &str| {
+        let mut x = span(t, s, parent, "agent_run", at, input);
+        (x.session_id, x.output, x.ended_at, x.input_tokens) = (Some(session.into()), output.into(), Some(at + 10), 1);
+        x
+    };
+    st.write(vec![mk("e", "r", None, 1, "", "empty session", "")])?;
+    // The parent of both spans was never sent: no root. The earliest span stands in.
+    st.write(vec![mk("orphan", "late", Some("ghost"), 20, "s", "late in", "late out"), mk("orphan", "early", Some("ghost"), 10, "s", "early in", "early out")])?;
+    st.write(vec![mk("t2", "r", None, 30, "s", "second", &"é".repeat(300))])?;
+    st.commit()?;
+    let list = st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?;
+    assert_eq!(list.count, 1, "{list:?}");
+    let s = &list.sessions[0];
+    assert_eq!((s.session_id.as_str(), s.user_id.as_deref(), s.trace_count, s.span_count, s.input_tokens), ("s", Some("u1"), 2, 3, 3));
+    assert_eq!((s.started_at, s.ended_at), (10, Some(40)));
+    assert_eq!((s.first_trace_id.as_str(), s.first_input.as_str()), ("orphan", "early in"));
+    assert_eq!((s.last_trace_id.as_str(), s.last_output.chars().count(), s.last_output.len()), ("t2", SESSION_PREVIEW_CHARS, 2 * SESSION_PREVIEW_CHARS));
+    assert!(st.get_session("")?.is_none());
+    let one = st.get_session("s")?.expect("session s");
+    assert_eq!((&one.session, one.traces.iter().map(|t| t.trace_id.as_str()).collect::<Vec<_>>()), (s, vec!["orphan", "t2"]));
+    // t2 moves to another session (its root is replaced); orphan is deleted: s has no trace left.
+    st.upsert(vec![mk("t2", "r", None, 30, "other", "second", "moved")])?;
+    st.delete_trace("orphan")?;
+    st.commit()?;
+    let rows: Vec<(String, u64, String)> =
+        st.find_sessions(&SessionQuery { limit: 10, ..Default::default() })?.sessions.into_iter().map(|r| (r.session_id, r.trace_count, r.last_output)).collect();
+    assert_eq!(rows, [("other".to_string(), 1, "moved".to_string())]);
+    assert!(st.get_session("s")?.is_none());
+    // Filters: user and start time [from, to).
+    let n = |f: SessionFilter| st.find_sessions(&SessionQuery { filter: f, ..Default::default() }).map(|l| l.count);
+    assert_eq!(n(SessionFilter { user_id: Some("u1".into()), ..Default::default() })?, 1);
+    assert_eq!(n(SessionFilter { user_id: Some("u2".into()), ..Default::default() })?, 0);
+    assert_eq!(n(SessionFilter { from: Some(30), to: Some(31), ..Default::default() })?, 1);
+    assert_eq!(n(SessionFilter { from: Some(31), ..Default::default() })?, 0);
+    st.close()?;
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

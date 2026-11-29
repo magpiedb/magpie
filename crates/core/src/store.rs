@@ -9,7 +9,7 @@
 //! A read-only store follows the writer's commits with both indexes at one commit (`Follow`). It can be opened on
 //! any two Tantivy folders (`Store::open_on`), for example folders that read S3 by range (docs/S3.md).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -31,8 +31,9 @@ use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, Ind
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{Cap, CappedMerges};
 use crate::rollup::{self, Delta, RowKey, Totals};
+use crate::session::{self, Part};
 use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
-use crate::trace::{committed_facts, next_trace_num, summarize, trace_doc, trace_nums, SpanFact};
+use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
 
@@ -206,6 +207,9 @@ struct Undo {
     score_keys: Vec<String>,
     /// The scores it replaced or deleted, as they were before.
     old_scores: Vec<Score>,
+    /// Sessions whose rows it rebuilt (session.rs).
+    #[serde(default)]
+    sessions: Vec<String>,
 }
 
 /// For tests only.
@@ -272,6 +276,8 @@ struct Writer {
     rows: HashMap<RowKey, Totals>,
     /// Rows computed again from the spans by `repair`, to write at the next commit.
     repaired_rows: HashMap<RowKey, Totals>,
+    /// Sessions whose rows `repair` must rebuild at the next commit.
+    repaired_sessions: BTreeSet<String>,
     /// Keys of the scores written since the last commit.
     score_keys: Vec<String>,
     opts: Options,
@@ -406,6 +412,7 @@ impl Writer {
             for id in undo.traces {
                 self.pending.entry(id).or_default().stale = true;
             }
+            self.repaired_sessions.extend(undo.sessions);
         }
         self.dirty = true;
         self.commit_inner(true)?;
@@ -458,8 +465,13 @@ impl Writer {
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
         let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
         let mut deltas: HashMap<RowKey, Delta> = HashMap::new();
+        // Sessions whose rows change: of every touched trace before (its summary in the last commit equals the one
+        // of its committed facts) and after, and those `repair` names. New summaries by session.
+        let mut sessions = std::mem::take(&mut self.repaired_sessions);
+        let mut parts: HashMap<String, Vec<Part>> = HashMap::new();
         for (trace_id, p) in &pending {
             let committed = self.cache.take(trace_id).or_else(|| stored.remove(trace_id)).unwrap_or_default();
+            sessions.extend(session_of(&committed));
             for x in committed.iter().filter(|x| p.reset || p.replaced.contains(&x.span_id)) {
                 deltas.entry(RowKey::of(x)).or_default().add(x, -1);
             }
@@ -473,8 +485,23 @@ impl Writer {
             let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !p.replaced.contains(&x.span_id)).collect();
             all.extend(p.facts.iter().cloned());
             if !all.is_empty() {
-                self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &summarize(&all)))?;
+                let sm = summarize(&all);
+                self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &sm))?;
+                if let Some(id) = &sm.session {
+                    sessions.insert(id.clone());
+                    parts.entry(id.clone()).or_default().push(Part::of(trace_id, &sm));
+                }
                 now.push((trace_id.clone(), all, p.num));
+            }
+        }
+        if !sessions.is_empty() {
+            // The summaries of touched traces in the last commit are replaced: leave them out by number.
+            let skip: HashSet<u64> = pending.values().map(|p| p.num).collect();
+            for (id, row) in session::rebuild(&self.treader.searcher(), &self.fields, &sessions, &skip, parts)? {
+                self.traces.delete_term(Term::from_field_text(self.fields.ss_id, &id));
+                if let Some(doc) = row {
+                    self.traces.add_document(doc)?;
+                }
             }
         }
         let rows = self.write_rows(deltas)?;
@@ -486,7 +513,7 @@ impl Writer {
         } else {
             let score_keys = std::mem::take(&mut self.score_keys);
             let old_scores = self.scores_now(&score_keys, &deleted)?;
-            Undo { traces: touched, rows: rows.iter().map(|(k, _)| k.term()).collect(), score_keys, old_scores }
+            Undo { traces: touched, rows: rows.iter().map(|(k, _)| k.term()).collect(), score_keys, old_scores, sessions: sessions.into_iter().collect() }
         };
         self.traces.delete_term(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT));
         let mut record = TantivyDocument::default();
@@ -1104,6 +1131,7 @@ impl Store {
                 next_num: next_trace_num(&treader.searcher())?,
                 rows: HashMap::new(),
                 repaired_rows: HashMap::new(),
+                repaired_sessions: BTreeSet::new(),
                 score_keys: Vec::new(),
                 opts: opts.clone(),
             };

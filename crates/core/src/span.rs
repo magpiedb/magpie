@@ -1,9 +1,10 @@
 //! The span type, the index schema, and the conversion between them.
 //!
-//! One index holds three kinds of documents, told apart by `doc_type`:
-//! spans (written by the user), trace summaries (kept by the writer, see trace.rs) and scores (score.rs).
-//! Only `doc_type` and `trace_id` are shared. Every other field belongs to one kind, so a query on a span field
-//! can never match a trace or score document.
+//! One schema for both indexes. Documents are told apart by `doc_type`: spans (written by the user, in the span
+//! index), and in the traces index trace summaries (kept by the writer, see trace.rs), scores (score.rs), the
+//! commit record, saved-sum rows (rollup.rs) and session rows (session.rs). Only `doc_type` and `trace_id` are
+//! shared (and `kind`, `model` by spans and saved-sum rows). Every other field belongs to one kind, so a query on a
+//! span field can never match a trace or score document.
 
 use serde::{Deserialize, Serialize};
 use tantivy::schema::{
@@ -186,6 +187,8 @@ pub(crate) const DOC_SCORE: u64 = 2;
 pub(crate) const DOC_COMMIT: u64 = 3;
 /// A row of saved sums (rollup.rs).
 pub(crate) const DOC_ROLLUP: u64 = 4;
+/// A session row: the sums of the traces of one session (session.rs).
+pub(crate) const DOC_SESSION: u64 = 5;
 
 /// Field names. Kept in one place: queries, collectors and the schema must agree.
 pub(crate) mod f {
@@ -261,6 +264,23 @@ pub(crate) mod f {
     pub const RU_COST_HI: &str = "ru_cost_hi";
     pub const RU_DUR_LO: &str = "ru_dur_lo";
     pub const RU_DUR_HI: &str = "ru_dur_hi";
+    // session row (session.rs)
+    pub const SS_ID: &str = "ss_id";
+    /// The user of its earliest trace that has one.
+    pub const SS_USER: &str = "ss_user";
+    pub const SS_STARTED_AT: &str = "ss_started_at";
+    pub const SS_ENDED_AT: &str = "ss_ended_at";
+    pub const SS_TRACE_COUNT: &str = "ss_trace_count";
+    pub const SS_SPAN_COUNT: &str = "ss_span_count";
+    pub const SS_ERROR_COUNT: &str = "ss_error_count";
+    pub const SS_INPUT_TOKENS: &str = "ss_input_tokens";
+    pub const SS_OUTPUT_TOKENS: &str = "ss_output_tokens";
+    pub const SS_COST_NANOS: &str = "ss_cost_nanos";
+    /// The first trace and its root span (the input preview), the last trace and its root span (the output preview).
+    pub const SS_FIRST_TRACE: &str = "ss_first_trace";
+    pub const SS_FIRST_SPAN: &str = "ss_first_span";
+    pub const SS_LAST_TRACE: &str = "ss_last_trace";
+    pub const SS_LAST_SPAN: &str = "ss_last_span";
 }
 
 /// Resolved fields, so hot paths do not look names up.
@@ -325,6 +345,14 @@ pub(crate) struct Fields {
     pub ru_errors: Field,
     /// (low, high) 64 bits of the sums of input tokens, output tokens, cost and duration.
     pub ru_sums: [(Field, Field); 4],
+    pub ss_id: Field,
+    pub ss_user: Field,
+    pub ss_started_at: Field,
+    pub ss_ended_at: Field,
+    /// Traces, spans, failed spans, input tokens, output tokens, cost.
+    pub ss_counts: [Field; 6],
+    /// First trace, its root span, last trace, its root span.
+    pub ss_ends: [Field; 4],
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -404,11 +432,19 @@ pub(crate) fn schema() -> Schema {
     for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
         b.add_u64_field(name, FAST);
     }
+    for name in [f::SS_ID, f::SS_USER, f::SS_FIRST_TRACE, f::SS_FIRST_SPAN, f::SS_LAST_TRACE, f::SS_LAST_SPAN] {
+        b.add_text_field(name, column.clone());
+    }
+    b.add_i64_field(f::SS_STARTED_AT, INDEXED | FAST);
+    b.add_i64_field(f::SS_ENDED_AT, FAST);
+    for name in [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS] {
+        b.add_u64_field(name, FAST);
+    }
     b.build()
 }
 
-/// 4: saved-sum rows have an error count (`ru_errors`).
-pub(crate) const SCHEMA_VERSION: u32 = 4;
+/// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`).
+pub(crate) const SCHEMA_VERSION: u32 = 5;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -479,6 +515,19 @@ impl Fields {
                 (g(f::RU_COST_LO)?, g(f::RU_COST_HI)?),
                 (g(f::RU_DUR_LO)?, g(f::RU_DUR_HI)?),
             ],
+            ss_id: g(f::SS_ID)?,
+            ss_user: g(f::SS_USER)?,
+            ss_started_at: g(f::SS_STARTED_AT)?,
+            ss_ended_at: g(f::SS_ENDED_AT)?,
+            ss_counts: [
+                g(f::SS_TRACE_COUNT)?,
+                g(f::SS_SPAN_COUNT)?,
+                g(f::SS_ERROR_COUNT)?,
+                g(f::SS_INPUT_TOKENS)?,
+                g(f::SS_OUTPUT_TOKENS)?,
+                g(f::SS_COST_NANOS)?,
+            ],
+            ss_ends: [g(f::SS_FIRST_TRACE)?, g(f::SS_FIRST_SPAN)?, g(f::SS_LAST_TRACE)?, g(f::SS_LAST_SPAN)?],
         })
     }
 
