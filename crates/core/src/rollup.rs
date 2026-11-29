@@ -5,7 +5,8 @@
 //! live spans of its hour, kind and model. A sum over many spans then reads one row per hour (query.rs,
 //! `aggregate`), and only the parts of the time range that do not cover whole hours are read from the spans.
 //!
-//! Sums are kept in 128 bits (two 64-bit columns), so they are exact for any input, like the scan.
+//! Sums are kept in 128 bits (two 64-bit columns), so they are exact for any input, like the scan. The error count
+//! needs 64: it is never more than the span count.
 
 use std::collections::HashMap;
 
@@ -54,10 +55,12 @@ impl RowKey {
     }
 }
 
-/// What a row holds: the span count, and the sums of input tokens, output tokens, cost (nano-dollars) and duration.
+/// What a row holds: the span count, the count of failed spans, and the sums of input tokens, output tokens, cost
+/// (nano-dollars) and duration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Totals {
     pub count: u64,
+    pub errors: u64,
     pub sums: [u128; 4],
 }
 
@@ -70,12 +73,14 @@ fn values(s: &SpanFact) -> [u128; 4] {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Delta {
     count: i64,
+    errors: i64,
     sums: [i128; 4],
 }
 
 impl Delta {
     pub fn add(&mut self, s: &SpanFact, sign: i64) {
         self.count += sign;
+        self.errors += sign * i64::from(s.has_error);
         for (d, v) in self.sums.iter_mut().zip(values(s)) {
             *d += sign as i128 * v as i128;
         }
@@ -87,14 +92,15 @@ impl Totals {
     pub fn apply(self, d: &Delta, key: &RowKey) -> Result<Totals> {
         let bad = || Error::Io(std::io::Error::other(format!("saved sums of {key:?} would go below zero")));
         let count = u64::try_from(self.count as i128 + d.count as i128).map_err(|_| bad())?;
+        let errors = u64::try_from(self.errors as i128 + d.errors as i128).map_err(|_| bad())?;
         let mut sums = [0u128; 4];
         for i in 0..4 {
             sums[i] = u128::try_from(self.sums[i] as i128 + d.sums[i]).map_err(|_| bad())?;
         }
-        if count == 0 && sums != [0; 4] {
+        if errors > count || (count == 0 && sums != [0; 4]) {
             return Err(bad());
         }
-        Ok(Totals { count, sums })
+        Ok(Totals { count, errors, sums })
     }
 }
 
@@ -116,6 +122,7 @@ pub(crate) fn row_doc(fs: &Fields, k: &RowKey, t: &Totals) -> TantivyDocument {
         d.add_text(fs.model, m);
     }
     d.add_u64(fs.ru_count, t.count);
+    d.add_u64(fs.ru_errors, t.errors);
     for (i, (lo, hi)) in fs.ru_sums.iter().enumerate() {
         d.add_u64(*lo, t.sums[i] as u64);
         d.add_u64(*hi, (t.sums[i] >> 64) as u64);
@@ -126,6 +133,7 @@ pub(crate) fn row_doc(fs: &Fields, k: &RowKey, t: &Totals) -> TantivyDocument {
 /// The sum columns of one segment.
 struct SumColumns {
     count: Column<u64>,
+    errors: Column<u64>,
     sums: Vec<(Column<u64>, Column<u64>)>,
 }
 
@@ -133,11 +141,11 @@ impl SumColumns {
     fn open(seg: &SegmentReader) -> tantivy::Result<SumColumns> {
         let ff = seg.fast_fields();
         let sums = SUMS.iter().map(|(lo, hi)| Ok((ff.u64(lo)?, ff.u64(hi)?))).collect::<tantivy::Result<_>>()?;
-        Ok(SumColumns { count: ff.u64(f::RU_COUNT)?, sums })
+        Ok(SumColumns { count: ff.u64(f::RU_COUNT)?, errors: ff.u64(f::RU_ERRORS)?, sums })
     }
 
     fn get(&self, doc: DocId) -> Totals {
-        let mut t = Totals { count: self.count.first(doc).unwrap_or(0), sums: [0; 4] };
+        let mut t = Totals { count: self.count.first(doc).unwrap_or(0), errors: self.errors.first(doc).unwrap_or(0), sums: [0; 4] };
         for (i, (lo, hi)) in self.sums.iter().enumerate() {
             t.sums[i] = (hi.first(doc).unwrap_or(0) as u128) << 64 | lo.first(doc).unwrap_or(0) as u128;
         }
@@ -195,6 +203,7 @@ struct SpanTotalsSeg {
     /// The model's ordinal in this segment. None: the model is not in this segment (or we want spans with none).
     want: Option<u64>,
     want_none: bool,
+    has_error: Column<bool>,
     cols: [Column<u64>; 4],
     total: Totals,
 }
@@ -213,6 +222,7 @@ impl Collector for SpanTotals {
             model,
             want,
             want_none: self.0.is_none(),
+            has_error: ff.bool(f::HAS_ERROR)?,
             cols: [ff.u64(f::INPUT_TOKENS)?, ff.u64(f::OUTPUT_TOKENS)?, ff.u64(f::COST_NANOS)?, ff.u64(f::DURATION_MS)?],
             total: Totals::default(),
         })
@@ -224,6 +234,7 @@ impl Collector for SpanTotals {
         let mut t = Totals::default();
         for x in fruits {
             t.count += x.count;
+            t.errors += x.errors;
             for i in 0..4 {
                 t.sums[i] += x.sums[i];
             }
@@ -241,6 +252,7 @@ impl SegmentCollector for SpanTotalsSeg {
             return;
         }
         self.total.count += 1;
+        self.total.errors += u64::from(self.has_error.first(doc).unwrap_or(false));
         for (s, c) in self.total.sums.iter_mut().zip(&self.cols) {
             *s += c.first(doc).unwrap_or(0) as u128;
         }

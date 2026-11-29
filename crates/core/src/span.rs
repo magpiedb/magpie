@@ -251,6 +251,8 @@ pub(crate) mod f {
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
     pub const RU_COUNT: &str = "ru_count";
+    /// Failed spans (`Span::has_error`).
+    pub const RU_ERRORS: &str = "ru_errors";
     pub const RU_IN_LO: &str = "ru_in_lo";
     pub const RU_IN_HI: &str = "ru_in_hi";
     pub const RU_OUT_LO: &str = "ru_out_lo";
@@ -320,6 +322,7 @@ pub(crate) struct Fields {
     pub ru_key: Field,
     pub ru_hour: Field,
     pub ru_count: Field,
+    pub ru_errors: Field,
     /// (low, high) 64 bits of the sums of input tokens, output tokens, cost and duration.
     pub ru_sums: [(Field, Field); 4],
 }
@@ -398,13 +401,14 @@ pub(crate) fn schema() -> Schema {
     b.add_text_field(f::CM_UNDO, stored);
     b.add_text_field(f::RU_KEY, term_only.clone());
     b.add_i64_field(f::RU_HOUR, INDEXED | FAST);
-    for name in [f::RU_COUNT, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
+    for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
         b.add_u64_field(name, FAST);
     }
     b.build()
 }
 
-pub(crate) const SCHEMA_VERSION: u32 = 3;
+/// 4: saved-sum rows have an error count (`ru_errors`).
+pub(crate) const SCHEMA_VERSION: u32 = 4;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -468,6 +472,7 @@ impl Fields {
             ru_key: g(f::RU_KEY)?,
             ru_hour: g(f::RU_HOUR)?,
             ru_count: g(f::RU_COUNT)?,
+            ru_errors: g(f::RU_ERRORS)?,
             ru_sums: [
                 (g(f::RU_IN_LO)?, g(f::RU_IN_HI)?),
                 (g(f::RU_OUT_LO)?, g(f::RU_OUT_HI)?),

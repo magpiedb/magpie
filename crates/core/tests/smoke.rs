@@ -81,8 +81,8 @@ fn smoke() -> Result<()> {
 
     let g = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &[Metric::TotalTokens, Metric::CostNanos])?;
     assert_eq!(g, vec![
-        GroupRow { key: GroupKey::Missing, count: 3, sums: vec![0, 0] },
-        GroupRow { key: GroupKey::Str("gpt".into()), count: 1, sums: vec![15, 1200] },
+        GroupRow { key: GroupKey::Missing, count: 3, sums: vec![0, 0], percentiles: vec![] },
+        GroupRow { key: GroupKey::Str("gpt".into()), count: 1, sums: vec![15, 1200], percentiles: vec![] },
     ]);
     let g = st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: 100 }, &[Metric::DurationMs])?;
     assert_eq!(g.iter().map(|r| (r.key.clone(), r.count, r.sums[0])).collect::<Vec<_>>(),
@@ -307,14 +307,18 @@ fn crash_between_the_two_commits_child() -> Result<()> {
         _ => Durability::Disk,
     };
     let st = Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?;
-    st.write(vec![span("a", "r", None, "agent_run", 1, "first"), span("a", "x", Some("r"), "tool_call", 2, "second")])?;
-    st.write(vec![span("gone", "r", None, "agent_run", 3, "doomed")])?;
+    let failed = |mut s: Span| {
+        s.status = Status::Error;
+        s
+    };
+    st.write(vec![span("a", "r", None, "agent_run", 1, "first"), failed(span("a", "x", Some("r"), "tool_call", 2, "second"))])?;
+    st.write(vec![failed(span("gone", "r", None, "agent_run", 3, "doomed"))])?;
     st.write_scores(vec![Score::new("a", "quality", 0.5, 4)])?;
     st.commit()?;
     // The commit that stops half way: one more span, a replaced span, a new trace, a new score value, a delete.
     st.write(vec![span("a", "y", Some("r"), "model_generation", 5, "third")])?;
     st.upsert(vec![span("a", "x", Some("r"), "tool_call", 2, "second replaced")])?;
-    st.write(vec![span("new", "r", None, "agent_run", 6, "fresh")])?;
+    st.write(vec![failed(span("new", "r", None, "agent_run", 6, "fresh"))])?;
     st.write_scores(vec![Score::new("a", "quality", 0.9, 7)])?;
     st.delete_trace("gone")?;
     testing::ABORT_BETWEEN_COMMITS.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -363,8 +367,11 @@ fn crash_between_the_two_commits() -> Result<()> {
         assert_eq!(with("doomed")?.len(), usize::from(durability == "none"), "{durability}");
         assert_eq!(with("fresh")?.len(), usize::from(durability != "none"), "{durability}");
         // Saved sums (no filter: whole hours, read from rows) must count the same spans as the store holds.
-        let rows = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Kind), &[Metric::TotalTokens])?;
+        let rows = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Kind), &[Metric::TotalTokens, Metric::ErrorCount])?;
         assert_eq!(rows.iter().map(|r| r.count).sum::<u64>(), st.span_count(), "{durability}: {rows:?}");
+        // failed: a/x and gone/r before the lost commit; after it only new/r (a/x was replaced by a span that did not fail)
+        let errors = rows.iter().map(|r| r.sums[1]).sum::<u64>();
+        assert_eq!((errors, st.count(&Filter { has_error: Some(true), ..Default::default() })?), if durability == "none" { (2, 2) } else { (1, 1) }, "{durability}: {rows:?}");
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }

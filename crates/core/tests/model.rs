@@ -476,12 +476,20 @@ impl State {
         Some(TraceList { count, traces: out })
     }
 
-    /// None = the store must return an error (invalid filter or bucket, or a sum that does not fit u64).
-    fn aggregate(&self, f: &Filter, g: GroupBy, metrics: &[Metric]) -> Option<Vec<GroupRow>> {
+    /// Rows by key, before `sort` and `limit`; approximate percentiles hold the exact value. None = the store must
+    /// return an error (invalid filter, bucket, percentile or sort, or a sum that does not fit u64).
+    fn aggregate(&self, q: &AggregateQuery) -> Option<Vec<GroupRow>> {
+        let (f, g, metrics) = (&q.filter, q.group_by, &q.metrics[..]);
         if !valid(f) || matches!(g, GroupBy::Time { bucket_ms } if bucket_ms <= 0) {
             return None;
         }
-        let mut acc: BTreeMap<GroupKey, (u64, Vec<u128>)> = BTreeMap::new();
+        let ps = q.percentiles.iter().map(|p| pct_fraction(p.p)).collect::<Option<Vec<_>>>()?;
+        match q.sort.map(|s| s.by) {
+            Some(GroupSortBy::Sum(i)) if i >= metrics.len() => return None,
+            Some(GroupSortBy::Percentile(i)) if i >= ps.len() => return None,
+            _ => {}
+        }
+        let mut acc: BTreeMap<GroupKey, (u64, Vec<u128>, Vec<u64>)> = BTreeMap::new();
         for s in self.spans.iter().filter(|s| matches(f, s)) {
             let field = |v: Option<&str>| v.map_or(GroupKey::Missing, |v| GroupKey::Str(v.to_string()));
             let key = match g {
@@ -497,8 +505,9 @@ impl State {
                 GroupBy::Field(StrField::SessionId) => field(s.session_id.as_deref()),
                 GroupBy::Field(StrField::Name) => field((!s.name.is_empty()).then_some(&s.name)),
             };
-            let e = acc.entry(key).or_insert_with(|| (0, vec![0; metrics.len()]));
+            let e = acc.entry(key).or_insert_with(|| (0, vec![0; metrics.len()], vec![]));
             e.0 += 1;
+            e.2.extend(s.ended_at.map(|e| (e as i128 - s.started_at as i128) as u64));
             for (sum, m) in e.1.iter_mut().zip(metrics) {
                 *sum += match m {
                     Metric::InputTokens => s.input_tokens as u128,
@@ -506,16 +515,52 @@ impl State {
                     Metric::TotalTokens => s.input_tokens as u128 + s.output_tokens as u128,
                     Metric::CostNanos => s.cost.map_or(0, nanos) as u128,
                     Metric::DurationMs => s.ended_at.map_or(0, |e| (e as i128 - s.started_at as i128) as u128),
+                    Metric::ErrorCount => failed(s) as u128,
                 };
             }
         }
         acc.into_iter()
-            .map(|(key, (count, sums))| {
+            .map(|(key, (count, sums, mut durations))| {
                 let sums = sums.into_iter().map(u64::try_from).collect::<Result<Vec<u64>, _>>().ok()?;
-                Some(GroupRow { key, count, sums })
+                durations.sort_unstable();
+                let n = durations.len() as u128;
+                // nearest rank: ceil(p / 100 * n), at least 1
+                let percentiles =
+                    ps.iter().map(|&(num, den)| (n > 0).then(|| durations[((num * n).div_ceil(den * 100).max(1) - 1) as usize])).collect();
+                Some(GroupRow { key, count, sums, percentiles })
             })
             .collect()
     }
+}
+
+/// p as an exact fraction, from its shortest decimal form (99.9 -> 999/10). None: not from 0 to 100 with at most
+/// 4 decimals.
+fn pct_fraction(p: f64) -> Option<(u128, u128)> {
+    if !(0.0..=100.0).contains(&p) {
+        return None;
+    }
+    let s = format!("{p}");
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    (frac.len() <= 4).then(|| (format!("{int}{frac}").parse().unwrap(), 10u128.pow(frac.len() as u32)))
+}
+
+/// The documented order of `sort` (rows come in by key), then the cut at `limit`.
+fn sort_rows(mut rows: Vec<GroupRow>, sort: Option<GroupSort>, limit: Option<usize>) -> Vec<GroupRow> {
+    if let Some(GroupSort { by, order }) = sort {
+        let v = |r: &GroupRow| match by {
+            GroupSortBy::Count => Some(r.count),
+            GroupSortBy::Sum(i) => Some(r.sums[i]),
+            GroupSortBy::Percentile(i) => r.percentiles[i],
+        };
+        let (mut with, without): (Vec<GroupRow>, Vec<GroupRow>) = rows.into_iter().partition(|r| v(r).is_some());
+        match order {
+            Order::Asc => with.sort_by_key(|r| v(r).unwrap()), // stable: ties stay by key
+            Order::Desc => with.sort_by_key(|r| std::cmp::Reverse(v(r).unwrap())),
+        }
+        rows = with.into_iter().chain(without).collect();
+    }
+    rows.truncate(limit.unwrap_or(usize::MAX));
+    rows
 }
 
 fn sort_by_time<'a, T>(v: &mut [&'a T], sort: Sort, key: impl Fn(&'a T) -> (i64, &'a str)) {
@@ -727,7 +772,13 @@ impl Gen {
         s.ended_at = if self.r.chance(30) {
             None
         } else {
-            let d = if self.cfg.big_numbers && self.r.chance(10) { i64::MAX } else { *self.r.pick(&[0, 0, 1, 7, 999, 86_400_000]) };
+            let d = if self.cfg.big_numbers && self.r.chance(10) {
+                i64::MAX
+            } else if self.r.chance(30) {
+                self.r.range(2, 5000) // many values for percentiles
+            } else {
+                *self.r.pick(&[0, 0, 1, 7, 999, 86_400_000])
+            };
             Some(s.started_at.saturating_add(d))
         };
     }
@@ -1082,9 +1133,29 @@ impl Gen {
                             StrField::Name,
                         ])),
                     };
-                    let all = [Metric::InputTokens, Metric::OutputTokens, Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs];
-                    let metrics = (0..self.r.below(6)).map(|_| *self.r.pick(&all)).collect();
-                    Q::Agg({ let k = self.r.below(3); self.filter(s, k) }, g, metrics)
+                    let all = [Metric::InputTokens, Metric::OutputTokens, Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs, Metric::ErrorCount];
+                    let metrics: Vec<Metric> = (0..self.r.below(6)).map(|_| *self.r.pick(&all)).collect();
+                    // Invalid p too: below 0, above 100, 5 decimals.
+                    const PS: &[f64] = &[0.0, 0.1, 1.0, 12.5, 25.0, 33.3333, 50.0, 90.0, 95.0, 99.0, 99.9, 99.99, 100.0, -1.0, 100.5, 12.34567, 1e-5];
+                    let percentiles: Vec<Percentile> = match self.r.below(3) {
+                        0 => vec![],
+                        _ => (0..self.r.range(1, 3)).map(|_| Percentile { p: *self.r.pick(PS), approx: self.r.chance(50) }).collect(),
+                    };
+                    let sort = match self.r.below(5) {
+                        0 | 1 => None,
+                        k => Some(GroupSort {
+                            // sometimes one past the end: an error
+                            by: match k {
+                                2 => GroupSortBy::Count,
+                                3 => GroupSortBy::Sum(self.r.below(metrics.len() as u64 + 1) as usize),
+                                _ => GroupSortBy::Percentile(self.r.below(percentiles.len() as u64 + 1) as usize),
+                            },
+                            order: if self.r.chance(50) { Order::Desc } else { Order::Asc },
+                        }),
+                    };
+                    let limit = self.r.chance(50).then(|| *self.r.pick(&[0, 1, 2, 3, 1000]));
+                    let filter = { let k = self.r.below(3); self.filter(s, k) };
+                    Q::Agg(AggregateQuery { filter, group_by: g, metrics, percentiles, sort, limit })
                 }
             })
             .collect()
@@ -1098,7 +1169,7 @@ enum Q {
     Count(Filter),
     Search(Filter, Sort, usize),
     Find(TraceQuery),
-    Agg(Filter, GroupBy, Vec<Metric>),
+    Agg(AggregateQuery),
 }
 
 fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Result<(), String> {
@@ -1159,13 +1230,45 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
             }
         }
         Q::Find(tq) => check_find(st, m, tq)?,
-        Q::Agg(f, g, ms) => {
-            let got = st.aggregate(f, *g, ms);
-            let want = m.aggregate(f, *g, ms);
-            if got.as_ref().ok() != want.as_ref() {
-                return diff("aggregate", &got, &want);
-            }
-        }
+        Q::Agg(q) => check_agg(st, m, q)?,
+    }
+    Ok(())
+}
+
+/// Same keys, counts, sums and exact percentiles; approximate percentiles at most 1% off (`want` holds the exact).
+fn rows_match(got: &[GroupRow], want: &[GroupRow], ps: &[Percentile]) -> bool {
+    got.len() == want.len()
+        && got.iter().zip(want).all(|(g, w)| {
+            (&g.key, g.count, &g.sums) == (&w.key, w.count, &w.sums)
+                && g.percentiles.len() == ps.len()
+                && g.percentiles.iter().zip(&w.percentiles).zip(ps).all(|((g, w), p)| match (g, w) {
+                    // the sketch knows the smallest and the largest value exactly
+                    (Some(g), Some(w)) if p.approx && p.p != 0.0 && p.p != 100.0 => g.abs_diff(*w) as u128 * 100 <= *w as u128,
+                    _ => g == w,
+                })
+        })
+}
+
+fn check_agg(st: &Store, m: &State, q: &AggregateQuery) -> Result<(), String> {
+    let got = st.aggregate_query(q);
+    let Some(want) = m.aggregate(q) else {
+        return if got.is_err() { Ok(()) } else { diff("aggregate should fail", &got, &"Err") };
+    };
+    let got = got.map_err(|e| format!("aggregate failed: {e}"))?;
+    if q.percentiles.iter().all(|p| !p.approx) {
+        let want = sort_rows(want, q.sort, q.limit);
+        return if got == want { Ok(()) } else { diff("aggregate", &got, &want) };
+    }
+    // The order can depend on the estimates. Every row (no limit, back in key order) must match the reference, and
+    // the documented order of those estimates, cut at `limit`, must be what the store returned.
+    let mut all = st.aggregate_query(&AggregateQuery { limit: None, ..q.clone() }).map_err(|e| format!("aggregate failed: {e}"))?;
+    all.sort_by(|a, b| a.key.cmp(&b.key));
+    if !rows_match(&all, &want, &q.percentiles) {
+        return diff("aggregate rows (approximate percentiles)", &all, &want);
+    }
+    let want = sort_rows(all, q.sort, q.limit);
+    if got != want {
+        return diff("aggregate order or limit", &got, &want);
     }
     Ok(())
 }
@@ -1823,7 +1926,11 @@ fn summary_rules() {
             Q::Count(attr("f", json!(1))), // the whole float 1.0 is found by the integer 1
             Q::Count(attr("u", json!(u64::MAX))),
             Q::Count(attr("u", Value::Null)), // not a leaf value: an error
-            Q::Agg(Filter::default(), GroupBy::Field(StrField::TraceId), vec![Metric::OutputTokens, Metric::DurationMs]),
+            Q::Agg(AggregateQuery {
+                group_by: GroupBy::Field(StrField::TraceId),
+                metrics: vec![Metric::OutputTokens, Metric::DurationMs, Metric::ErrorCount],
+                ..Default::default()
+            }),
             Q::Find(TraceQuery { any_span: vec![Filter { has_error: Some(false), ..Default::default() }], limit: 10, ..Default::default() }),
         ];
         verify("rules", &st, &m, &["noroot".into(), "tworoots".into(), "sums".into()], &qs);

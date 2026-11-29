@@ -17,6 +17,7 @@
 
 mod dir;
 mod merge;
+mod percentile;
 mod query;
 mod rollup;
 mod score;
@@ -27,8 +28,8 @@ mod trace;
 mod wal;
 
 pub use query::{
-    AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, Metric, ScoreFilter, SearchQuery, Sort, SpanRef, StrField, Text, TraceFilter, TraceList,
-    TraceQuery, TraceRef, DEFAULT_LIMIT,
+    AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanRef,
+    StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use score::Score;
 pub use span::{Span, Status};
