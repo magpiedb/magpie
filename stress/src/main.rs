@@ -413,6 +413,8 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         input_tokens: sp.iter().map(|s| s.input_tokens).sum(),
         output_tokens: sp.iter().map(|s| s.output_tokens).sum(),
         cost_nanos: sp.iter().filter_map(|s| s.cost).map(|c| (c * 1e9).round() as u64).sum(),
+        input_preview: None,
+        output_preview: None,
     }
 }
 fn one_ref(st: &Store, id: &str) -> Result<(u64, Option<TraceRef>), String> {

@@ -23,7 +23,7 @@
 //! Run: `cargo test --release -p magpie-core --test model`. One seed: `MODEL_SEED=17 cargo test ...`.
 //! Bugs this test found are kept as small regression tests at the end of the file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -342,6 +342,39 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
         input_tokens: sum(&|s| s.input_tokens),
         output_tokens: sum(&|s| s.output_tokens),
         cost_nanos: sum(&|s| s.cost.map_or(0, nanos)),
+        input_preview: None,
+        output_preview: None,
+    }
+}
+
+/// The first `n` characters.
+fn preview(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// The documented trace previews (`TraceQuery::preview_chars`): the root's input; the output of the span that
+/// ended last among those with a non-empty output (ties: earlier start, then smaller span id).
+fn trace_previews(t: &mut TraceRef, spans: &[&Span], n: usize) {
+    let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&Span> {
+        spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
+    };
+    let root = earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap();
+    let last = spans
+        .iter()
+        .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
+        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+    t.input_preview = Some(preview(&root.input, n));
+    t.output_preview = Some(last.map_or(String::new(), |s| preview(&s.output, n)));
+}
+
+/// A search row as the store gives it.
+fn span_ref(s: &Span, n: Option<usize>) -> SpanRef {
+    SpanRef {
+        trace_id: s.trace_id.clone(),
+        span_id: s.span_id.clone(),
+        started_at: s.started_at,
+        input_preview: n.map(|n| preview(&s.input, n)),
+        output_preview: n.map(|n| preview(&s.output, n)),
     }
 }
 
@@ -416,6 +449,8 @@ impl State {
             return None;
         }
         let mut hits: Vec<&Span> = self.spans.iter().filter(|s| matches(f, s)).collect();
+        // ties: span id, then trace id
+        hits.sort_by(|a, b| a.trace_id.cmp(&b.trace_id));
         sort_by_time(&mut hits, sort, |s| (s.started_at, s.span_id.as_str()));
         Some(hits)
     }
@@ -473,7 +508,11 @@ impl State {
         });
         let count = out.len() as u64;
         out.truncate(tq.limit);
-        Some(TraceList { count, traces: out })
+        if let Some(n) = tq.preview_chars {
+            let by = self.by_trace();
+            out.iter_mut().for_each(|t| trace_previews(t, &by[t.trace_id.as_str()], n));
+        }
+        Some(TraceList { count, traces: out, next_cursor: None })
     }
 
     /// Rows by key, before `sort` and `limit`; approximate percentiles hold the exact value. None = the store must
@@ -1098,7 +1137,7 @@ impl Gen {
                 }
             })
             .collect();
-        TraceQuery { filter: tf, any_span, any_score, sort: self.sort(), limit: self.limit() }
+        TraceQuery { filter: tf, any_span, any_score, sort: self.sort(), limit: self.limit(), ..Default::default() }
     }
 
     fn sort(&mut self) -> Sort {
@@ -1113,12 +1152,26 @@ impl Gen {
         *self.r.pick(&[0, 1, 2, 3, 5, 10, 1000, usize::MAX])
     }
 
+    fn preview_chars(&mut self) -> Option<usize> {
+        *self.r.pick(&[None, Some(0), Some(1), Some(3), Some(1000)])
+    }
+
     fn queries(&mut self, s: &State, n: usize) -> Vec<Q> {
         (0..n)
-            .map(|_| match self.r.below(10) {
+            .map(|_| match self.r.below(12) {
                 0 => Q::Count({ let k = self.r.below(3); self.filter(s, k) }),
                 1 | 2 => Q::Search({ let k = self.r.below(3); self.filter(s, k) }, self.sort(), self.limit()),
                 3..=7 => Q::Find(self.trace_query(s)),
+                10 => {
+                    let k = self.r.below(3);
+                    let filter = self.filter(s, k);
+                    let (sort, limit, preview_chars) = (self.sort(), 1 + self.r.below(4) as usize, self.preview_chars());
+                    Q::SearchPages(SearchQuery { filter, sort, limit, cursor: None, preview_chars })
+                }
+                11 => {
+                    let tq = self.trace_query(s);
+                    Q::FindPages(TraceQuery { limit: 1 + self.r.below(4) as usize, preview_chars: self.preview_chars(), ..tq })
+                }
                 _ => {
                     let g = match self.r.below(10) {
                         0 => GroupBy::All,
@@ -1170,6 +1223,9 @@ enum Q {
     Search(Filter, Sort, usize),
     Find(TraceQuery),
     Agg(AggregateQuery),
+    /// Every page, each from the cursor of the page before; `limit` is the page size.
+    SearchPages(SearchQuery),
+    FindPages(TraceQuery),
 }
 
 fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Result<(), String> {
@@ -1184,6 +1240,9 @@ fn check_find(st: &Store, m: &State, tq: &TraceQuery) -> Result<(), String> {
     let got = got.map_err(|e| format!("find_traces failed: {e}"))?;
     if got.count != want.count {
         return diff("find_traces count", &got.count, &want.count);
+    }
+    if got.next_cursor.is_some() != (tq.limit > 0 && want.count > tq.limit as u64) {
+        return diff("find_traces next_cursor", &got.next_cursor, &format!("a cursor iff count {} > limit {}", want.count, tq.limit));
     }
     if got.traces != want.traces {
         let i = got.traces.iter().zip(&want.traces).position(|(a, b)| a != b);
@@ -1211,26 +1270,62 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
                 return if got.is_err() { Ok(()) } else { diff("search should fail", &got, &"Err") };
             };
             let got = got.map_err(|e| format!("search failed: {e}"))?;
-            // Equal (started_at, span_id) in different traces (or duplicates) have no documented order: compare
-            // the sort keys, then check that the hits are matches, each at most as often as it is stored.
-            let gk: Vec<(i64, &str)> = got.iter().map(|h| (h.started_at, h.span_id.as_str())).collect();
-            let wk: Vec<(i64, &str)> = all.iter().take(*limit).map(|s| (s.started_at, s.span_id.as_str())).collect();
-            if gk != wk {
-                return diff("search keys", &gk, &wk);
-            }
-            let mut pool: HashMap<(i64, &str, &str), usize> = HashMap::new();
-            for s in &all {
-                *pool.entry((s.started_at, &s.span_id, &s.trace_id)).or_default() += 1;
-            }
-            for h in &got {
-                match pool.get_mut(&(h.started_at, h.span_id.as_str(), h.trace_id.as_str())) {
-                    Some(n) if *n > 0 => *n -= 1,
-                    _ => return diff("search hit is not a match or is repeated", h, &""),
-                }
+            // Ties: span id, then trace id. Rows with equal keys are copies of one span, so the rows are exact.
+            let want: Vec<SpanRef> = all.iter().take(*limit).map(|s| span_ref(s, None)).collect();
+            if got != want {
+                return diff("search", &got, &want);
             }
         }
         Q::Find(tq) => check_find(st, m, tq)?,
         Q::Agg(q) => check_agg(st, m, q)?,
+        Q::SearchPages(q) => {
+            let Some(all) = m.search(&q.filter, q.sort) else {
+                let got = st.search_query(q);
+                return if got.is_err() { Ok(()) } else { diff("search should fail", &got, &"Err") };
+            };
+            let want: Vec<SpanRef> = all.iter().map(|s| span_ref(s, q.preview_chars)).collect();
+            let mut got: Vec<SpanRef> = Vec::new();
+            let mut q = q.clone();
+            for page in 1.. {
+                let p = st.search_query(&q).map_err(|e| format!("search page {page} failed: {e}"))?;
+                // A page with a cursor is full; the last page has none (no empty page after it).
+                if p.spans.len() != q.limit && p.next_cursor.is_some() || p.spans.is_empty() && page > 1 {
+                    return diff(&format!("search page {page} of {}", q.limit), &p, &"a full page, or the last");
+                }
+                got.extend(p.spans);
+                match p.next_cursor {
+                    Some(c) if page <= want.len() => q.cursor = Some(c),
+                    Some(_) => return diff("search pages do not end", &got.len(), &want.len()),
+                    None => break,
+                }
+            }
+            if got != want {
+                return diff("search pages", &got, &want);
+            }
+        }
+        Q::FindPages(tq) => {
+            let Some(want) = m.find_traces(&TraceQuery { limit: usize::MAX, ..tq.clone() }) else {
+                let got = st.find_traces(tq);
+                return if got.is_err() { Ok(()) } else { diff("find_traces should fail", &got, &"Err") };
+            };
+            let mut got: Vec<TraceRef> = Vec::new();
+            let mut tq = tq.clone();
+            for page in 1.. {
+                let p = st.find_traces(&tq).map_err(|e| format!("find_traces page {page} failed: {e}"))?;
+                if p.count != want.count || p.traces.len() != tq.limit && p.next_cursor.is_some() || p.traces.is_empty() && page > 1 {
+                    return diff(&format!("find_traces page {page} of {} (count {})", tq.limit, want.count), &p, &"a full page, or the last");
+                }
+                got.extend(p.traces);
+                match p.next_cursor {
+                    Some(c) if page <= want.traces.len() => tq.cursor = Some(c),
+                    Some(_) => return diff("find_traces pages do not end", &got.len(), &want.traces.len()),
+                    None => break,
+                }
+            }
+            if got != want.traces {
+                return diff("find_traces pages", &got, &want.traces);
+            }
+        }
     }
     Ok(())
 }
@@ -1787,6 +1882,178 @@ fn model_long() {
 }
 
 // ---------------------------------------------------------------- targeted checks
+
+/// The key of a list row (time, id, id2) and its order in the list.
+type Key = (i64, String, String);
+
+fn key_cmp(sort: Sort, a: &Key, b: &Key) -> std::cmp::Ordering {
+    let t = match sort {
+        Sort::Newest => b.0.cmp(&a.0),
+        Sort::Oldest => a.0.cmp(&b.0),
+    };
+    t.then_with(|| (&a.1, &a.2).cmp(&(&b.1, &b.2)))
+}
+
+/// The documented page (`TraceQuery::cursor`) from the whole list as of now: the rows after the position `at`
+/// (key, copies of it returned so far), the first `limit` of them. Returns the rows, whether more follow, and the
+/// position after the page.
+fn page_after<T: Clone>(all: &[(Key, T)], sort: Sort, at: &Option<(Key, usize)>, limit: usize) -> (Vec<T>, bool, Option<(Key, usize)>) {
+    let mut rest: Vec<&(Key, T)> = match at {
+        None => all.iter().collect(),
+        Some((k, n)) => {
+            let mut v: Vec<&(Key, T)> = all.iter().filter(|r| key_cmp(sort, &r.0, k) != std::cmp::Ordering::Less).collect();
+            let copies = v.iter().take_while(|r| &r.0 == k).count().min(*n);
+            v.drain(..copies);
+            v
+        }
+    };
+    let more = rest.len() > limit;
+    rest.truncate(limit);
+    let next = rest.last().map(|last| {
+        let same = rest.iter().rev().take_while(|r| r.0 == last.0).count();
+        let before = match at {
+            Some((k, n)) if same == rest.len() && *k == last.0 => *n,
+            _ => 0,
+        };
+        (last.0.clone(), before + same)
+    });
+    (rest.into_iter().map(|r| r.1.clone()).collect(), more, next)
+}
+
+/// Walks every page with a cursor while writes and commits happen between the pages, and checks each page
+/// exactly against the rule of `TraceQuery::cursor` on the state of that moment (also with ties on time and
+/// copies of one span). The walk ends when a page has no cursor.
+#[test]
+fn model_cursor_walk_with_writes() {
+    par(seeds(0..12), |seed| {
+        let dir = TempDir::new(&format!("walk{seed}"));
+        let mut g = Gen::new(seed, SAFE, 3 + seed as usize % 5);
+        let mut cur = State::default();
+        let st = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..small() }).unwrap();
+        for _ in 0..25 {
+            apply_random_op(&mut g, &st, &mut cur);
+        }
+        st.commit().unwrap();
+        for walk in 0..12 {
+            let traces = walk % 2 == 1;
+            let (sort, limit, preview_chars) = (g.sort(), 1 + g.r.below(4) as usize, g.preview_chars());
+            let ctx = format!("seed {seed} walk {walk} traces {traces} {sort:?} limit {limit} previews {preview_chars:?}");
+            let k = g.r.below(3);
+            let filter = if g.r.chance(50) { Filter::default() } else { g.filter(&cur, k) };
+            let tq = if g.r.chance(50) { TraceQuery::default() } else { g.trace_query(&cur) };
+            let (mut at, mut cursor, mut pages) = (None, None, 0);
+            loop {
+                pages += 1;
+                assert!(pages < 500, "{ctx}: the walk does not end");
+                let (got, next) = if traces {
+                    let q = TraceQuery { sort, limit, cursor: cursor.clone(), preview_chars, ..tq.clone() };
+                    let Some(want) = cur.find_traces(&TraceQuery { limit: usize::MAX, ..q.clone() }) else {
+                        assert!(st.find_traces(&q).is_err(), "{ctx}: find_traces should fail");
+                        break;
+                    };
+                    let all: Vec<(Key, TraceRef)> = want.traces.into_iter().map(|t| ((t.started_at, t.trace_id.clone(), String::new()), t)).collect();
+                    let (rows, more, next) = page_after(&all, sort, &at, limit);
+                    let p = st.find_traces(&q).unwrap_or_else(|e| panic!("{ctx}: page {pages}: {e}"));
+                    assert_eq!(p.count, want.count, "{ctx}: page {pages}: count");
+                    assert_eq!(p.traces, rows, "{ctx}: page {pages}");
+                    assert_eq!(p.next_cursor.is_some(), more, "{ctx}: page {pages}: next_cursor");
+                    (p.next_cursor, next)
+                } else {
+                    let q = SearchQuery { filter: filter.clone(), sort, limit, cursor: cursor.clone(), preview_chars };
+                    let Some(want) = cur.search(&q.filter, sort) else {
+                        assert!(st.search_query(&q).is_err(), "{ctx}: search should fail");
+                        break;
+                    };
+                    let all: Vec<(Key, SpanRef)> =
+                        want.iter().map(|s| ((s.started_at, s.span_id.clone(), s.trace_id.clone()), span_ref(s, preview_chars))).collect();
+                    let (rows, more, next) = page_after(&all, sort, &at, limit);
+                    let p = st.search_query(&q).unwrap_or_else(|e| panic!("{ctx}: page {pages}: {e}"));
+                    assert_eq!(p.spans, rows, "{ctx}: page {pages}");
+                    assert_eq!(p.next_cursor.is_some(), more, "{ctx}: page {pages}: next_cursor");
+                    (p.next_cursor, next)
+                };
+                let Some(c) = got else { break };
+                (cursor, at) = (Some(c), next);
+                // Writes between the pages, for the first pages of the walk.
+                if pages < 8 {
+                    for _ in 0..g.r.below(4) {
+                        apply_random_op(&mut g, &st, &mut cur);
+                    }
+                    st.commit().unwrap();
+                }
+            }
+        }
+        st.close().unwrap();
+    });
+}
+
+/// Many ties on time across segments, ids that sort between the dictionary blocks, and copies of spans: walking
+/// every page with a cursor gives every row exactly once, in order. Also the cursor errors.
+#[test]
+fn cursor_walk_many_ties() {
+    let dir = TempDir::new("ties");
+    let st = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..small() }).unwrap();
+    let mut all: Vec<Span> = Vec::new();
+    for batch in 0..4 {
+        let mut v = Vec::new();
+        for i in 0..1500 {
+            // 3 traces share every span id, 20 distinct times, every 50th span written twice
+            let mut sp = Span::new(format!("t{}", (i + batch) % 3), format!("s{:05}", i * 7 % 1000), "tool_call", (i % 20) as i64);
+            sp.input = format!("in {i} ü");
+            v.push(sp.clone());
+            if i % 50 == 0 {
+                v.push(sp);
+            }
+        }
+        st.write(v.clone()).unwrap();
+        st.commit().unwrap(); // a segment per batch
+        all.extend(v);
+    }
+    for sort in [Sort::Newest, Sort::Oldest] {
+        let mut want: Vec<SpanRef> = all.iter().map(|s| span_ref(s, None)).collect();
+        want.sort_by(|a, b| {
+            let t = if sort == Sort::Newest { b.started_at.cmp(&a.started_at) } else { a.started_at.cmp(&b.started_at) };
+            t.then_with(|| (&a.span_id, &a.trace_id).cmp(&(&b.span_id, &b.trace_id)))
+        });
+        for limit in [1, 7, 1000] {
+            let mut q = SearchQuery { sort, limit, ..Default::default() };
+            let mut got = Vec::new();
+            loop {
+                let p = st.search_query(&q).unwrap();
+                got.extend(p.spans);
+                assert!(got.len() <= want.len(), "{sort:?} limit {limit}: more rows than spans");
+                match p.next_cursor {
+                    Some(c) => q.cursor = Some(c),
+                    None => break,
+                }
+            }
+            assert_eq!(got.len(), want.len(), "{sort:?} limit {limit}");
+            assert!(got == want, "{sort:?} limit {limit}: first difference at {:?}", got.iter().zip(&want).position(|(a, b)| a != b));
+        }
+        // traces: 3 of them, each page of 1
+        let mut tq = TraceQuery { sort, limit: 1, ..Default::default() };
+        let mut ids = Vec::new();
+        loop {
+            let l = st.find_traces(&tq).unwrap();
+            assert_eq!(l.count, 3);
+            ids.extend(l.traces.into_iter().map(|t| t.trace_id));
+            assert!(ids.len() <= 3, "{sort:?}: more rows than traces");
+            match l.next_cursor {
+                Some(c) => tq.cursor = Some(c),
+                None => break,
+            }
+        }
+        assert_eq!(ids, ["t0", "t1", "t2"], "{sort:?}"); // all start at 0: by trace id
+    }
+    // Errors: not a cursor, a span cursor for traces, another sort.
+    let c = st.search_query(&SearchQuery { limit: 1, ..Default::default() }).unwrap().next_cursor.unwrap();
+    let err = |r: Result<SpanList>| r.unwrap_err().to_string();
+    assert!(err(st.search_query(&SearchQuery { cursor: Some("nope!".into()), ..Default::default() })).contains("cursor is not valid"));
+    assert!(err(st.search_query(&SearchQuery { cursor: Some(c.clone()), sort: Sort::Oldest, ..Default::default() })).contains("cursor is for sort newest"));
+    let e = st.find_traces(&TraceQuery { cursor: Some(c), ..Default::default() }).unwrap_err().to_string();
+    assert!(e.contains("cursor is from the list of spans, not of traces"), "{e}");
+    st.close().unwrap();
+}
 
 fn store_with(tag: &str, opts: Options, spans: Vec<Span>) -> (TempDir, Store) {
     let dir = TempDir::new(tag);

@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector};
-use tantivy::columnar::{Column, NumericalValue, StrColumn};
+use tantivy::columnar::{Column, NumericalValue, StrColumn, TermOrdHit};
 use tantivy::query::{
     AllQuery, BitSetDocSet, BooleanQuery, ConstScorer, EnableScoring, Explanation, PhraseQuery, Query, RangeQuery, Scorer, TermQuery, TermSetQuery,
     Weight,
 };
-use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::{BitSet, DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term};
+use tantivy::schema::{Field, IndexRecordOption, Value as _};
+use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term, TERMINATED};
 
 use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
@@ -103,14 +103,14 @@ pub struct Filter {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Sort {
-    /// started_at descending. Ties: span id ascending (spans), trace id ascending (traces).
+    /// started_at descending. Ties: span id, then trace id ascending (spans); trace id ascending (traces).
     #[default]
     Newest,
     /// started_at ascending, same ties.
     Oldest,
 }
 
-/// The arguments of `Store::search` in one value: the JSON shape of a search call.
+/// The arguments of `Store::search_query`: the JSON shape of a search call.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct SearchQuery {
@@ -121,6 +121,12 @@ pub struct SearchQuery {
     /// JSON: `DEFAULT_LIMIT` when left out or `null`.
     #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
     pub limit: usize,
+    /// The `next_cursor` of the page before: this page starts right after it. None: the first page. The rule
+    /// while writes go on: `TraceQuery::cursor`.
+    pub cursor: Option<String>,
+    /// Give each row the first `preview_chars` characters (Unicode scalar values) of the span's input and output,
+    /// read from the stored span.
+    pub preview_chars: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -129,6 +135,20 @@ pub struct SpanRef {
     pub trace_id: String,
     pub span_id: String,
     pub started_at: i64,
+    /// Only when the query asks for previews (`preview_chars`); left out of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_preview: Option<String>,
+}
+
+/// One page of `Store::search_query`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpanList {
+    pub spans: Vec<SpanRef>,
+    /// Give it back as `cursor` for the next page. None: no row after this page (at the time of the query).
+    pub next_cursor: Option<String>,
 }
 
 /// Conditions on a whole trace. All set conditions must hold. The default matches every trace.
@@ -184,6 +204,21 @@ pub struct TraceQuery {
     /// 0 = only the count. JSON: `DEFAULT_LIMIT` when left out or `null`.
     #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
     pub limit: usize,
+    /// The `next_cursor` of the page before: this page starts right after it, with no offset. None: the first page.
+    ///
+    /// A cursor is a position in the sort order (the sort key of the last row returned), not a saved result. Each
+    /// page is read from the store as of its own call: it holds the rows that match then and sort after the
+    /// position. So a row whose sort key does not change during the walk is returned exactly once, in order, also
+    /// while writes go on; a new row that sorts before the position (with `Newest`: a trace newer than page 1) is
+    /// not returned and does not shift later pages; a new row that sorts after it is returned on a later page. A
+    /// row whose key changes during the walk (a trace whose start moves earlier because an earlier span arrives, a
+    /// span written again with another start) can be returned twice or not at all. `count` is always of all
+    /// matching traces. Given with another `sort`, or from the other list, a cursor is an error.
+    pub cursor: Option<String>,
+    /// Give each trace the first `preview_chars` characters (Unicode scalar values) of: the input of its root span
+    /// (`TraceRef::root_span_id`), and the output of the span that ended last among its spans with a non-empty
+    /// output (ties: the earlier start, then the smaller span id). Read from the stored spans.
+    pub preview_chars: Option<usize>,
 }
 
 /// A trace and its summary.
@@ -205,13 +240,21 @@ pub struct TraceRef {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_nanos: u64,
+    /// Only when the query asks for previews (`TraceQuery::preview_chars`); left out of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_preview: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TraceList {
-    /// All matching traces, not only the returned ones.
+    /// All matching traces, not only the returned ones (and not only those after the cursor).
     pub count: u64,
     pub traces: Vec<TraceRef>,
+    /// Give it back as `cursor` for the next page. None: no trace after this page (at the time of the query).
+    pub next_cursor: Option<String>,
 }
 
 /// JSON: `"traceId"`, `"kind"`, `"model"`, `"userId"`, `"sessionId"`, `"name"`.
@@ -386,16 +429,31 @@ pub struct GroupRow {
 }
 
 impl Store {
-    /// Matching spans, sorted. Ids come from columns; no stored text is read.
+    /// The first `limit` matching spans, sorted. Ids come from columns; no stored text is read.
     pub fn search(&self, filter: &Filter, sort: Sort, limit: usize) -> Result<Vec<SpanRef>> {
+        Ok(self.search_query(&SearchQuery { filter: filter.clone(), sort, limit, ..Default::default() })?.spans)
+    }
+
+    /// One page of matching spans, sorted, from `q.cursor` on. Ids come from columns; stored text is read only for
+    /// previews (one stored span per row).
+    pub fn search_query(&self, q: &SearchQuery) -> Result<SpanList> {
+        let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let s = self.searcher();
-        let q = self.build(filter)?;
-        let hits = self.top_by_time(&s, &*q, f::STARTED_AT, f::SPAN_ID, sort, limit)?;
-        hits.into_iter()
-            .map(|(started_at, span_id, addr)| {
-                Ok(SpanRef { trace_id: str_at(&s, addr, f::TRACE_ID)?.unwrap_or_default(), span_id, started_at })
-            })
-            .collect()
+        let query = self.build(&q.filter)?;
+        let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
+        let hits = if c.limit == 0 { vec![] } else { c.finish(&s, self.run(&s, &*query, &c, true)?)? };
+        let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
+        let mut spans = Vec::with_capacity(hits.len());
+        for h in hits {
+            let mut r = SpanRef { trace_id: h.id2, span_id: h.id, started_at: h.time, input_preview: None, output_preview: None };
+            if let Some(n) = q.preview_chars {
+                let d: TantivyDocument = s.doc(h.addr)?;
+                r.input_preview = Some(preview(text_of(&d, self.fields.input), n));
+                r.output_preview = Some(preview(text_of(&d, self.fields.output), n));
+            }
+            spans.push(r);
+        }
+        Ok(SpanList { spans, next_cursor })
     }
 
     pub fn count(&self, filter: &Filter) -> Result<u64> {
@@ -439,6 +497,8 @@ impl Store {
     /// trace number of each matching span from a column and keeps a bit per trace; no id string is read.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         let fs = &self.fields;
+        let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
+        let none = || TraceList { count: 0, traces: vec![], next_cursor: None };
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
         let (spans, s) = self.both();
         let tf = &tq.filter;
@@ -489,7 +549,7 @@ impl Store {
                 Some(prev) => prev.and(&set),
             });
             if nums.as_ref().is_some_and(|n| n.len == 0) {
-                return Ok(TraceList { count: 0, traces: vec![] });
+                return Ok(none());
             }
         }
         if let Some(nums) = nums {
@@ -507,7 +567,7 @@ impl Store {
                 }
             });
             if ids.as_ref().is_some_and(HashSet::is_empty) {
-                return Ok(TraceList { count: 0, traces: vec![] });
+                return Ok(none());
             }
         }
         if let Some(ids) = ids {
@@ -518,19 +578,99 @@ impl Store {
             1 => must.pop().unwrap(),
             _ => Box::new(BooleanQuery::intersection(must)),
         };
-        let (count, top) = self.count_and_top(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, tq.sort, tq.limit)?;
+        // Count of all matches and the page, in one pass over the matches.
+        let c = TopByTime::new(&s, f::TR_STARTED_AT, f::TRACE_ID, None, tq.sort, tq.limit, after);
+        let (count, top) = if c.limit == 0 {
+            (self.run(&s, &*q, &Count, true)? as u64, vec![])
+        } else {
+            let (n, top) = self.run(&s, &*q, &(Count, c.clone()), true)?;
+            (n as u64, c.finish(&s, top)?)
+        };
+        let (top, next_cursor) = c.page(top, LIST_TRACES, tq.limit);
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
-        let traces = top
+        let mut traces = top
             .into_iter()
-            .map(|(started_at, trace_id, addr)| {
-                let c = match cols.entry(addr.segment_ord) {
+            .map(|h| {
+                let c = match cols.entry(h.addr.segment_ord) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(s.segment_reader(addr.segment_ord))?),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(s.segment_reader(h.addr.segment_ord))?),
                 };
-                c.trace_ref(trace_id, started_at, addr.doc_id)
+                c.trace_ref(h.id, h.time, h.addr.doc_id)
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(TraceList { count, traces })
+        if let Some(n) = tq.preview_chars {
+            self.trace_previews(&spans, &mut traces, n)?;
+        }
+        Ok(TraceList { count, traces, next_cursor })
+    }
+
+    /// Sets the previews of `traces` (`TraceQuery::preview_chars`). Picks the two spans of each trace from columns,
+    /// then reads only those from the doc store (one span when the root is also the span that ended last).
+    fn trace_previews(&self, s: &Searcher, traces: &mut [TraceRef], n: usize) -> Result<()> {
+        let fs = &self.fields;
+        let mut ids: Vec<&str> = traces.iter().map(|t| t.trace_id.as_str()).collect();
+        ids.sort_unstable();
+        // The spans of these traces: (address, is root, start, end, span id).
+        let mut of: HashMap<String, Vec<(DocAddress, bool, i64, Option<i64>, String)>> = HashMap::new();
+        for (ord, seg) in s.segment_readers().iter().enumerate() {
+            let inv = seg.inverted_index(fs.trace_id)?;
+            let mut cols = None; // opened only if this segment has one of the traces
+            for id in &ids {
+                let Some(info) = inv.terms().get(str::as_bytes(id))? else { continue };
+                let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+                let mut doc = postings.doc();
+                while doc != TERMINATED {
+                    if !seg.is_deleted(doc) {
+                        let (root, start, end, sid) = match &cols {
+                            Some(c) => c,
+                            None => {
+                                let ff = seg.fast_fields();
+                                cols.insert((ff.bool(f::IS_ROOT)?, ff.i64(f::STARTED_AT)?, ff.i64(f::ENDED_AT)?, ff.str(f::SPAN_ID)?.expect("span_id column")))
+                            }
+                        };
+                        let mut span_id = String::new();
+                        if let Some(o) = sid.term_ords(doc).next() {
+                            sid.ord_to_str(o, &mut span_id)?;
+                        }
+                        let row = (DocAddress::new(ord as SegmentOrdinal, doc), root.first(doc).unwrap_or(false), start.first(doc).unwrap_or(0), end.first(doc), span_id);
+                        of.entry((*id).to_string()).or_default().push(row);
+                    }
+                    doc = postings.advance();
+                }
+            }
+        }
+        for t in traces {
+            let mut spans = of.remove(&t.trace_id).unwrap_or_default(); // never empty: summary and spans are of one commit
+            let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
+            // The preview of a stored text; None if the text is empty.
+            let mut text = |a: DocAddress, field: Field| -> Result<Option<String>> {
+                let d = match docs.entry(a) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(s.doc(a)?),
+                };
+                let t = text_of(d, field);
+                Ok((!t.is_empty()).then(|| preview(t, n)))
+            };
+            // The root as in the summary (trace.rs `summarize`): the earliest span with no parent, else the earliest.
+            let root = spans.iter().filter(|x| x.1).min_by(|a, b| (a.2, &a.4).cmp(&(b.2, &b.4)))
+                .or_else(|| spans.iter().min_by(|a, b| (a.2, &a.4).cmp(&(b.2, &b.4))))
+                .map(|x| x.0);
+            t.input_preview = Some(match root {
+                Some(a) => text(a, fs.input)?.unwrap_or_default(),
+                None => String::new(),
+            });
+            spans.retain(|x| x.3.is_some());
+            spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)).then(a.4.cmp(&b.4)));
+            let mut out = None;
+            for x in &spans {
+                out = text(x.0, fs.output)?;
+                if out.is_some() {
+                    break;
+                }
+            }
+            t.output_preview = Some(out.unwrap_or_default());
+        }
+        Ok(())
     }
 
     /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
@@ -891,11 +1031,74 @@ impl TraceColumns {
             input_tokens: self.input_tokens.first(doc).unwrap_or(0),
             output_tokens: self.output_tokens.first(doc).unwrap_or(0),
             cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
+            input_preview: None,
+            output_preview: None,
         })
     }
 }
 
-type Hit = (i64, String, DocAddress);
+/// A row of a sorted list: its sort key (time, id, id2) and where it is.
+struct Hit {
+    time: i64,
+    id: String,
+    /// The second id of the key (spans: the trace id); "" when the first is unique (traces).
+    id2: String,
+    addr: DocAddress,
+}
+
+/// The `Pos::list` of each list: a cursor of one is refused by the other.
+const LIST_SPANS: &str = "spans";
+const LIST_TRACES: &str = "traces";
+
+/// What a cursor holds: a position in a sorted list, after the first `n` rows with the key (time, id, id2). Rows
+/// with one key are copies of one span (`write` twice); `n` counts those already returned, so a page may end
+/// between them. Encoded as base64url of JSON: callers must not read it.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pos {
+    list: String,
+    sort: Sort,
+    time: i64,
+    id: String,
+    id2: String,
+    n: u64,
+}
+
+impl Pos {
+    fn encode(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("a cursor is plain JSON"))
+    }
+
+    fn decode(c: &str, list: &str, sort: Sort) -> Result<Pos> {
+        use base64::Engine;
+        let bad = || Error::InvalidQuery("cursor is not valid: give back the nextCursor of a page unchanged".into());
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(c).map_err(|_| bad())?;
+        let p: Pos = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+        if p.list != list {
+            return Err(Error::InvalidQuery(format!("cursor is from the list of {}, not of {list}", p.list)));
+        }
+        if p.sort != sort {
+            let name = |s: Sort| if s == Sort::Newest { "newest" } else { "oldest" };
+            return Err(Error::InvalidQuery(format!("cursor is for sort {}, the query has sort {}", name(p.sort), name(sort))));
+        }
+        Ok(p)
+    }
+
+    fn is(&self, h: &Hit) -> bool {
+        (self.time, self.id.as_str(), self.id2.as_str()) == (h.time, h.id.as_str(), h.id2.as_str())
+    }
+}
+
+/// The first `n` characters (Unicode scalar values) of `s`.
+fn preview(s: &str, n: usize) -> String {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i]).to_string()
+}
+
+/// A stored text field of a span document ("" if absent).
+fn text_of(d: &TantivyDocument, field: Field) -> &str {
+    d.get_first(field).and_then(|v| v.as_str()).unwrap_or("")
+}
 
 impl Store {
     /// Runs a query. `parallel`: spread the segments over the search threads. Worth it for queries that visit many
@@ -908,53 +1111,82 @@ impl Store {
             Ok(s.search(q, c)?)
         }
     }
-
-    /// Top `limit` docs by (time, id asc). Returns (time, id, address).
-    fn top_by_time(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<Vec<Hit>> {
-        let limit = limit.min(s.num_docs() as usize);
-        if limit == 0 {
-            return Ok(vec![]);
-        }
-        let c = TopByTime { time_field, id_field, newest: sort == Sort::Newest, limit };
-        c.finish(s, self.run(s, q, &c, true)?)
-    }
-
-    /// Count of all matches and the top `limit`, in one pass over the matches.
-    fn count_and_top(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<(u64, Vec<Hit>)> {
-        let limit = limit.min(s.num_docs() as usize);
-        if limit == 0 {
-            return Ok((self.run(s, q, &Count, true)? as u64, vec![]));
-        }
-        let c = TopByTime { time_field, id_field, newest: sort == Sort::Newest, limit };
-        let (n, top) = self.run(s, q, &(Count, TopByTime { ..c }), true)?;
-        Ok((n as u64, c.finish(s, top)?))
-    }
 }
 
-/// The best `limit` documents by time, ties by id ascending.
+/// The best `limit` documents by time, ties by id ascending, then by id2 ascending; with `after`, only the
+/// documents at or after that position.
 ///
 /// Inside a segment, ids are compared by their ordinal in the id column (ordinals are in id order), so no id
 /// string is read while collecting. Strings are read at the end, only for the documents that are returned and
 /// for ties at the cut. Reading an id string costs a dictionary lookup; doing it per segment made a query cost
-/// 0.2 ms for every segment in the store.
-#[derive(Clone, Copy)]
+/// 0.2 ms for every segment in the store. The cursor is found in each segment's id dictionaries once.
+#[derive(Clone)]
 struct TopByTime {
     time_field: &'static str,
     id_field: &'static str,
+    id2_field: Option<&'static str>,
     newest: bool,
+    /// Rows to collect: the page, the rows with the cursor's key that were returned already, and one more (is
+    /// there a next page?). At most the number of documents. 0: collect nothing.
     limit: usize,
+    after: Option<Arc<Pos>>,
 }
 
-/// (rank key, !id ordinal, doc): bigger is better. The rank key is the time, or !time for oldest-first.
-type Cand = (i64, u64, DocAddress);
+/// (rank key, !id ordinal, !id2 ordinal, doc): bigger is better. The rank key is the time, or !time for oldest-first.
+type Cand = (i64, u64, u64, DocAddress);
+
+/// A cursor in one segment: its rank key and where its ids sort among the segment's ids.
+struct SegPos {
+    rank: i64,
+    id: (u64, bool),
+    id2: (u64, bool),
+}
+
+/// Where `id` sorts among the terms of a column: (the ordinal of the first term >= id, whether that term is id).
+fn position(col: &StrColumn, id: &str) -> std::io::Result<(u64, bool)> {
+    Ok(match col.dictionary().term_ord_or_next(id)? {
+        TermOrdHit::Exact(o) => (o, true),
+        TermOrdHit::Next(o) => (o, false),
+    })
+}
+
+/// A document's id ordinal against a cursor's id `(first ord >= id, exact)`.
+fn cmp_pos(ord: u64, (lo, exact): (u64, bool)) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    if ord < lo {
+        Less
+    } else if ord == lo && exact {
+        Equal
+    } else {
+        Greater
+    }
+}
+
+impl SegPos {
+    /// The document is at the cursor's key or after it in the order.
+    fn keeps(&self, rank: i64, o1: u64, o2: u64) -> bool {
+        use std::cmp::Ordering::*;
+        match rank.cmp(&self.rank) {
+            Greater => false,
+            Less => true,
+            Equal => match cmp_pos(o1, self.id) {
+                Less => false,
+                Greater => true,
+                Equal => cmp_pos(o2, self.id2) != Less,
+            },
+        }
+    }
+}
 
 struct TopByTimeSeg {
     seg: SegmentOrdinal,
     time: Column<i64>,
     ids: Column<u64>,
+    ids2: Option<Column<u64>>,
     newest: bool,
     limit: usize,
-    heap: BinaryHeap<Reverse<(i64, u64, DocId)>>,
+    after: Option<SegPos>,
+    heap: BinaryHeap<Reverse<(i64, u64, u64, DocId)>>,
 }
 
 impl Collector for TopByTime {
@@ -962,8 +1194,27 @@ impl Collector for TopByTime {
     type Child = TopByTimeSeg;
     fn for_segment(&self, seg_ord: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<TopByTimeSeg> {
         let ff = seg.fast_fields();
-        let ids = ff.str(self.id_field)?.unwrap_or_else(|| panic!("{} has no fast column", self.id_field)).ords().clone();
-        Ok(TopByTimeSeg { seg: seg_ord, time: ff.i64(self.time_field)?, ids, newest: self.newest, limit: self.limit, heap: BinaryHeap::new() })
+        let col = |name: &str| ff.str(name).map(|c| c.unwrap_or_else(|| panic!("{name} has no fast column")));
+        let ids = col(self.id_field)?;
+        let ids2 = self.id2_field.map(col).transpose()?;
+        let after = match &self.after {
+            None => None,
+            Some(p) => Some(SegPos {
+                rank: if self.newest { p.time } else { !p.time },
+                id: position(&ids, &p.id)?,
+                id2: ids2.as_ref().map_or(Ok((0, true)), |c| position(c, &p.id2))?,
+            }),
+        };
+        Ok(TopByTimeSeg {
+            seg: seg_ord,
+            time: ff.i64(self.time_field)?,
+            ids: ids.ords().clone(),
+            ids2: ids2.map(|c| c.ords().clone()),
+            newest: self.newest,
+            limit: self.limit,
+            after,
+            heap: BinaryHeap::new(),
+        })
     }
     fn requires_scoring(&self) -> bool {
         false
@@ -977,7 +1228,13 @@ impl SegmentCollector for TopByTimeSeg {
     type Fruit = Vec<Cand>;
     fn collect(&mut self, doc: DocId, _: Relevance) {
         let t = self.time.first(doc).unwrap_or(0);
-        let key = (if self.newest { t } else { !t }, !self.ids.first(doc).unwrap_or(0), doc);
+        let rank = if self.newest { t } else { !t };
+        let o1 = self.ids.first(doc).unwrap_or(0);
+        let o2 = self.ids2.as_ref().map_or(0, |c| c.first(doc).unwrap_or(0));
+        if self.after.as_ref().is_some_and(|p| !p.keeps(rank, o1, o2)) {
+            return;
+        }
+        let key = (rank, !o1, !o2, doc);
         if self.heap.len() < self.limit {
             self.heap.push(Reverse(key));
         } else if key > self.heap.peek().unwrap().0 {
@@ -986,48 +1243,86 @@ impl SegmentCollector for TopByTimeSeg {
         }
     }
     fn harvest(self) -> Vec<Cand> {
-        self.heap.into_iter().map(|Reverse((k, o, doc))| (k, o, DocAddress::new(self.seg, doc))).collect()
+        self.heap.into_iter().map(|Reverse((k, o1, o2, doc))| (k, o1, o2, DocAddress::new(self.seg, doc))).collect()
     }
 }
 
 impl TopByTime {
-    /// Candidates of all segments -> the final hits, in order.
+    fn new(
+        s: &Searcher,
+        time_field: &'static str,
+        id_field: &'static str,
+        id2_field: Option<&'static str>,
+        sort: Sort,
+        page: usize,
+        after: Option<Pos>,
+    ) -> TopByTime {
+        let skip = after.as_ref().map_or(0, |p| usize::try_from(p.n).unwrap_or(usize::MAX));
+        let limit = if page == 0 { 0 } else { page.saturating_add(skip).saturating_add(1).min(s.num_docs() as usize) };
+        TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new) }
+    }
+
+    /// Candidates of all segments -> the best `limit` hits, in order.
     fn finish(&self, s: &Searcher, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
-        // Everything strictly better than the time at the cut is in. Ties at the cut are decided by id.
+        // Everything strictly better than the time at the cut is in. Ties at the cut are decided by the ids.
         cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         if cands.len() > self.limit {
             let cut = cands[self.limit - 1].0;
             cands.retain(|c| c.0 >= cut);
         }
-        let mut cols: HashMap<SegmentOrdinal, StrColumn> = HashMap::new();
+        let mut cols: HashMap<SegmentOrdinal, (StrColumn, Option<StrColumn>)> = HashMap::new();
         let mut hits = cands
             .into_iter()
-            .map(|(k, inv_ord, addr)| {
-                let col = match cols.entry(addr.segment_ord) {
+            .map(|(k, inv1, inv2, addr)| {
+                let (c1, c2) = match cols.entry(addr.segment_ord) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => e.insert(
-                        s.segment_reader(addr.segment_ord).fast_fields().str(self.id_field)?.expect("id column was open while collecting"),
-                    ),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let ff = s.segment_reader(addr.segment_ord).fast_fields();
+                        let c1 = ff.str(self.id_field)?.expect("id column was open while collecting");
+                        let c2 = self.id2_field.map(|f| ff.str(f)).transpose()?.flatten();
+                        e.insert((c1, c2))
+                    }
                 };
-                let mut id = String::new();
-                col.ord_to_str(!inv_ord, &mut id)?;
-                Ok((if self.newest { k } else { !k }, id, addr))
+                let (mut id, mut id2) = (String::new(), String::new());
+                c1.ord_to_str(!inv1, &mut id)?;
+                if let Some(c2) = c2 {
+                    c2.ord_to_str(!inv2, &mut id2)?;
+                }
+                Ok(Hit { time: if self.newest { k } else { !k }, id, id2, addr })
             })
             .collect::<Result<Vec<Hit>>>()?;
         let newest = self.newest;
-        hits.sort_unstable_by(|a, b| (if newest { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) }).then_with(|| a.1.cmp(&b.1)));
+        hits.sort_unstable_by(|a, b| {
+            (if newest { b.time.cmp(&a.time) } else { a.time.cmp(&b.time) }).then_with(|| (&a.id, &a.id2).cmp(&(&b.id, &b.id2)))
+        });
         hits.truncate(self.limit);
         Ok(hits)
     }
-}
 
-/// First value of a string column for one doc.
-fn str_at(s: &Searcher, a: DocAddress, field: &str) -> Result<Option<String>> {
-    let Some(col) = s.segment_reader(a.segment_ord).fast_fields().str(field)? else { return Ok(None) };
-    let Some(ord) = col.term_ords(a.doc_id).next() else { return Ok(None) };
-    let mut out = String::new();
-    col.ord_to_str(ord, &mut out)?;
-    Ok(Some(out))
+    /// The sorted hits from the cursor on -> the rows of the page (at most `page`) and the cursor of the next.
+    fn page(&self, mut hits: Vec<Hit>, list: &str, page: usize) -> (Vec<Hit>, Option<String>) {
+        if let Some(p) = &self.after {
+            // the rows with the cursor's key that the pages before returned
+            let skip = hits.iter().take(usize::try_from(p.n).unwrap_or(usize::MAX)).take_while(|h| p.is(h)).count();
+            hits.drain(..skip);
+        }
+        let more = hits.len() > page;
+        hits.truncate(page);
+        let next = match hits.last() {
+            Some(last) if more => {
+                let same = hits.iter().rev().take_while(|h| (h.time, &h.id, &h.id2) == (last.time, &last.id, &last.id2)).count();
+                let before = match &self.after {
+                    Some(p) if same == hits.len() && p.is(last) => p.n, // the whole page is more copies of the cursor's row
+                    _ => 0,
+                };
+                let sort = if self.newest { Sort::Newest } else { Sort::Oldest };
+                let p = Pos { list: list.into(), sort, time: last.time, id: last.id.clone(), id2: last.id2.clone(), n: before + same as u64 };
+                Some(p.encode())
+            }
+            _ => None,
+        };
+        (hits, next)
+    }
 }
 
 /// Distinct values of a string column over all matching docs (the cross-span "join" of find_traces).
