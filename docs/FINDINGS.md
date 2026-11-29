@@ -1620,3 +1620,59 @@ Every older request is valid and gives the same rows (`key2` is in a row only wi
 - No times: the new shapes, and the old aggregates after this change (the group key in the collector is now a pair), are not measured (ANU-63).
 - Percentiles always read every matching span. Day buckets are UTC days. Buckets with no span are not returned.
 - Not built: two fields with no time, more than two keys, time zones, a limit per bucket, sums or percentiles of an attribute value.
+
+## F35. Very large traces: 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of a trace's spans
+
+**Status: PROVEN for answers, counts and memory** (`results/stress-bigtrace.json`, command `cargo run --release -p magpie-stress -- bigtrace`). **Times: NOT MEASURED** (battery; the file holds no times). Date: 2026-11-30. Ticket ANU-57. Decision D44. One machine, made-up text, spans with 2 KB of input.
+
+**Why.** Users of other products report that traces of 3,000 to 33,000 spans crash servers and screens, and that requests over 20 to 25 MB are dropped (`docs/market/4-usage-and-complaints.md`). `get_trace` returns every span with its full text: for a big trace that is hundreds of MB in one answer.
+
+**What a user gets.**
+- `trace_spans`: the spans of one trace without their text (span id, parent id, name, kind, model, start, end, error flag, tokens, cost), in start order, page by page with a cursor, with the count.
+- `get_span`: one full span by trace id and span id, without reading the whole trace.
+- In the library, Node, Python and the server (`GET /v1/traces/{id}/spans`, `GET /v1/traces/{id}/spans/{spanId}`).
+
+**The test.** One trace of 30,000 spans and one of 100,000, written in batches of 100 by `upsert` over 61 and 201 commits (37,500 and 125,000 span versions), with 300 and 1,000 other traces around them. Then every span of `get_trace`, every row of the list, the trace summary, the session row and every export line were checked against what was written. After `delete_trace` no span of the trace was left.
+
+Peak memory of the process (`phys_footprint`), each step in its own process:
+
+| Trace | List, one call | List, pages of 1,000 | `get_trace` | JSON of the list | JSON of `get_trace` |
+|---|---|---|---|---|---|
+| 30,000 spans | 17.2 MB | 5.5 MB | 96.4 MB | 6.5 MB | 74.0 MB |
+| 100,000 spans | 44.8 MB | 6.2 MB | 306.1 MB | 21.7 MB | 246.9 MB |
+
+**One span of 30 MB**: written (peak 160.9 MB), found by its last word and by a phrase at its end, fetched with `get_span` (peak 92.9 MB), in the list of its trace (32.9 MB), exported (123.1 MB).
+
+**Limits.**
+- The list saves memory and answer size, not work: the parent id is not a column, so the list reads it from the stored span of each row that has a parent (29,999 and 99,999 stored spans here). A column for the parent id would end that; it changes the file format and is not built.
+- The row has an error flag, not the status text.
+- The write of the 100,000-span trace grew faster than the span count (not timed; a likely cause is the scan of the trace's spans at each `upsert` in `store.rs`). ANU-64.
+- After the delete of the 30,000-span trace the disk stayed at 30.5 of 30.6 MB (the dead documents wait for a merge); after the 100,000 one it fell from 101.4 to 2.6 MB.
+
+## F36. Export: every span of a filter as JSON lines, as a stream
+
+**Status: PROVEN for answers and memory** (`crates/core/tests/export.rs`, the model test, `results/stress-export-small.json`, `results/stress-export-scale-2m.json`). **Times: NOT MEASURED.** Date: 2026-11-30. Ticket ANU-59. Decision D45.
+
+**Why.** 9 of 10 products export traces, and users complain about lock-in ("28 hours to pull 29 M rows by API").
+
+**What a user gets.**
+- `export`: every span that matches a filter (and so a time range), oldest first, one span per line, in the JSON shape that `write` takes. So the file loads back into Magpie.
+- `export_scores`: the scores, as a second call (a score can come long after its trace).
+- A stream, not one big answer: the library gives an iterator of chunks, Node an async iterator, Python an iterator, the server a chunked body (`POST /v1/export`, `POST /v1/export/scores`).
+
+**How.** The export reads the commit of the moment of the call from start to end. It opens a segment when it reaches the segment's earliest span and lets it go after its last span. Memory: 16 bytes per matching span of each open segment, one block, and at most about 4 MB of lines per chunk. One span is exactly one line: U+0085, U+2028 and U+2029 are written as escapes. A cost is written as the number that loads back as the same nano-dollars (the plain quotient by 10^9 does not always do that above 2^51).
+
+| Store | Spans | Span segments (most open at one moment) | Bytes of lines | Peak memory of the export |
+|---|---|---|---|---|
+| `small` (random time order) | 809,982 | 3 (3) | 1.23 GB | 23.2 MB |
+| scale test (time order) | 2,000,000 | 8 (2) | 2.95 GB | 52.3 MB |
+| the 100,000-span trace of F35 | 104,000 | 12 (11) | 249 MB | 20.8 MB |
+
+Every line was checked (809,982 and 2,000,000 of them).
+
+**Tests.** A round trip: export, load into an empty store with `write` and `write_scores`, then compare every span and the answers of a list of queries. The model test does this on a third of its commits. Four planted bugs (a dropped field; a span of a deleted trace still exported; a line end inside a line; pretty JSON): each fails the export test and the model test. Two of them passed one of the tests at first: the test deleted the trace early and a merge removed the dead spans before the export; and the model test's text had no such characters. Both are fixed.
+
+**Limits.**
+- No times. A store larger than RAM is not measured: memory follows the size of the open segments, so a store with random time order (all segments open) needs 16 bytes per span.
+- The server has no time limit, no size limit and no cap on exports at one time; an export holds one server thread while a slow client reads.
+- No Parquet, no export to a bucket on a timer, no import call (the lines load with `write`). Spans with the same start time have no fixed order in the export.

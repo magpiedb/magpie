@@ -89,7 +89,7 @@ node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
-cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|soak|ingest-max|profile>
+cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|bigtrace|export|soak|ingest-max|profile>
 #   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
@@ -139,6 +139,10 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - A new truth key in `bench/extra.mjs` must not call `rnd()`, or `extra.ndjson` changes. Check its sha256 before and after.
 - Lists page by cursor (D32): `search_query`, `find_traces` and `find_sessions` share `count_and_page` and `TopByTime` in `query.rs`. A cursor is the sort key of the last row, not a snapshot. `testdata/query-examples.json` holds cursor strings as text: a change of the cursor encoding (`Pos`) changes that file. Span ties sort by span id, then trace id.
 - The list collector (`TopByTimeSeg::collect`) must reject a document on its time before it reads an id column: almost every match loses on time alone. Reading the ids first cost 20% of the newest-spans list and the mix (F27).
+- The read calls `trace_spans`, `get_span`, `export` and `export_scores` are in `crates/core/src/export.rs` (D44, D45). A stored span has its fields in `to_doc` order: the reader of the parent id (`ParentOf`) needs the parent id before the texts.
+- A test for deleted spans must delete in the last commit and assert that `Store::segments` shows `deleted_docs > 0`. With an early delete, a merge removes the dead spans and the test proves nothing.
+- A `\u2028` typed in a tool command can arrive as the raw character. Write `\u{2028}` in Rust and JS and `\N{LINE SEPARATOR}` in Python, then scan the changed files for the raw character.
+- `n / 1e9` does not always load back as `n` nano-dollars above 2^51: the export writes the number that does.
 - Previews of a trace (trace lists and session rows) come from one function, `Store::trace_texts` (D33): the root span's text, or else another span's. Do not write a second rule; the benchmark's Q13 answers (`bench/SPEC.md`) depend on it.
 - A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.
 - A filter is a tree (D38): `and`, `or`, `not` in `Filter` and `TraceFilter`. `or: Some(vec![])` matches nothing; `None` is not set. If you add a field to `Filter`, also add it to `sums_answer` and `summary_fact` in `query.rs`, to the reference `matches` in `tests/model.rs`, and to the `.d.ts` and `.pyi`.

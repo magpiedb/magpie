@@ -29,11 +29,11 @@ The four research reports with every link are in `docs/market/`:
 |---|---|---|---|---|
 | Self-hosting is heavy | 23 | Langfuse needs 6 parts and has "no plans to create a lightweight mode"; upgrades with long data moves | one process, small memory, a stable file format | yes for one process (7 MB per open store, F25). Upgrade path between schema versions: no (a new schema refuses an old store) |
 | Slow search, filters, dashboards | 21 | a 35 s timeout at 63 M rows; advice ">=128gb memory"; text search wrong for Thai | fast lists and sums at that size; search right in every language | yes for speed on synthetic text (100 M spans: the newest 50 spans with a word 1.9 ms, a phrase count 0.6 ms, page 1 of the trace list 1.3 ms, F29). Chinese and Japanese: yes. Thai, Lao, Khmer, Burmese, Korean: yes, by pairs of characters; 16 languages have a test sentence (F30). A word typed with no space is found as one thing, in every script (F32). Word forms, text without accents: no |
-| Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | partly: 50 MB spans pass (F9, F17), traces up to 3,000 spans in the scale test. A 30,000-span trace: not tested. `get_trace` returns every span in full: no light list |
+| Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | yes (F35): a trace of 30,000 and of 100,000 spans and a 30 MB span pass every check; `trace_spans` is a light list by cursor (6 MB of memory in pages of 1,000, against 306 MB for `get_trace` of 100,000 spans) and `get_span` gives one full span. The parent id is not a column yet. Times not measured |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
 | Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions. No sums of scores, no filter on totals |
 | Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | partly: "keep N days" is built (F33); deletes by user or filter are not (ANU-38) |
-| Export and lock-in | 6 | 28 hours to pull 29 M rows by API | all rows of a filter as plain files | no |
+| Export and lock-in | 6 | 28 hours to pull 29 M rows by API | all rows of a filter as plain files | yes (F36): JSON lines by filter and time range, as a stream, in the library, Node, Python and HTTP; the file loads back. Times not measured |
 | Cost of hosted plans | 4 (weak) | | | not a proven theme |
 
 ## 3. The feature map
@@ -80,7 +80,7 @@ The four research reports with every link are in `docs/market/`:
 | Percentiles | 8 | p50 to p99 of duration, cost, tokens | partly: duration only (D29) | ANU-60 |
 | Alerts | 7 | the same sum every minute, cheap | partly: the query exists; sending alerts is not ours | |
 | Metrics API | 5 | one call: measures, groups, filters, top-N | yes (`aggregate`) | |
-| Export | 9 yes, 1 partly; to a bucket on a timer: 3, on top plans | all rows of a time range by cursor; Parquet or JSON lines to object storage | no | ANU-59 |
+| Export | 9 yes, 1 partly; to a bucket on a timer: 3, on top plans | all rows of a time range by cursor; Parquet or JSON lines to object storage | partly (F36): JSON lines as a stream, by filter and time range. No Parquet, no export to a bucket on a timer | ANU-59 |
 
 ### D. Evals
 
@@ -142,10 +142,10 @@ These are store features that most products have, or that the strongest complain
 4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
 6. **Substring search**, or a clear "words only" with the reason (ANU-42). 4 of 10 have it.
-7. **Large traces**: prove a 30,000-span trace and a 30 MB span; a light list of the spans of a trace (ANU-57). 13 complaints.
+7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. Times not measured. 13 complaints.
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). A run of Thai or Chinese typed with no space is found as that run (F32, ANU-62). Open: one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
 9. **Import in time order** (ANU-32). Without it nobody can try Magpie on the data they have, and unsorted data breaks cheap retention (F28).
-10. **Export**: all rows of a filter as JSON lines (ANU-59). 9 of 10 export.
+10. **Export**: built (D45, F36, ANU-59): all rows of a filter as JSON lines, as a stream. Times not measured. 9 of 10 export.
 11. **A time series grouped by a field**, and percentiles of cost and tokens: built (D43, F34, ANU-60); speed not measured. The base of every dashboard.
 12. **Real Amazon S3** (ANU-24).
 
