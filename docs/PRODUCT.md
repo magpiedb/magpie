@@ -88,7 +88,7 @@ One engine. Three ways to use it. Same file format everywhere.
 | `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
 | framework adapters | Thin and optional. The first is `@magpie/mastra` (`bindings/mastra`, built 2026-11-29). | users of that framework |
 | `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
-| `magpie` (Python) | Python package (`bindings/python`, built 2026-11-29): every Node call, the same JSON shape. Not on PyPI yet; the name `magpie` is taken there. | A, B |
+| `magpie` (Python) | Python package (`bindings/python`, built 2026-11-29): every Node call, the same JSON shape. Not on PyPI yet; it will be `magpie-traces` (`magpie` is taken there), `import magpie`. | A, B |
 | `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
 
 **Why a server exists at all.** The engine allows one writer per store (D4). In production, many app instances write. They need one process that takes all spans and writes them. That is `magpie-server`. Readers can be many processes that open the same S3 bucket read-only.

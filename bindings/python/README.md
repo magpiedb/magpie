@@ -2,7 +2,7 @@
 
 The Python package of `magpie-core`: a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
-Not on PyPI yet. The name `magpie` is taken on PyPI by another project, so the release needs a different distribution name. The import name is `magpie`.
+Not on PyPI yet. It will be `pip install magpie-traces` (the name `magpie` is taken on PyPI by another project); the import name is `magpie`.
 
 ## Example
 
@@ -31,7 +31,7 @@ uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 .venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
 .venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
 .venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
-.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpie-0.1.0-cp39-abi3-<platform>.whl
+.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpie_traces-0.1.0-cp39-abi3-<platform>.whl
 ```
 
 ## API

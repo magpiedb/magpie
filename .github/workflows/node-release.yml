@@ -1,6 +1,6 @@
 name: node-release
 # Prebuilt binaries of the Node package (bindings/node), uploaded as workflow artifacts. Manual runs only.
-# Nothing is published to npm: the package name and license are not decided yet (ANU-14).
+# Nothing is published to npm from here yet (ANU-23): the first publish of @magpie/node needs the npm org "magpie".
 on: workflow_dispatch
 jobs:
   build:
