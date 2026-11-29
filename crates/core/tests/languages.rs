@@ -370,6 +370,7 @@ fn size_on_text() {
     let st = Store::open(&dir.0, Options::default()).unwrap();
     let (mut spans, mut bytes) = (0u64, 0u64);
     let mut batch = Vec::new();
+    let start = std::time::Instant::now(); // a time only on a quiet machine (AGENTS rule 2)
     for line in text.lines().filter(|l| !l.is_empty()) {
         let mut s = Span::new(format!("t{spans}"), "s", "model_generation", spans as i64);
         s.input = line.to_string();
@@ -381,6 +382,7 @@ fn size_on_text() {
     }
     st.write(batch).unwrap();
     st.commit().unwrap();
+    let load_seconds = start.elapsed().as_secs_f64();
     assert_eq!(st.span_count(), spans);
     let segments = st.segments().unwrap().len();
     st.close().unwrap();
@@ -398,7 +400,7 @@ fn size_on_text() {
     let total: u64 = sizes.values().sum();
     let parts: Vec<String> = sizes.iter().map(|(k, v)| format!("\"{k}\": {v}")).collect();
     println!(
-        "{{\"file\": {:?}, \"spans\": {spans}, \"text_bytes\": {bytes}, \"store_bytes\": {total}, \"segments\": {segments}, \"bytes_by_file_kind\": {{{}}}}}",
+        "{{\"file\": {:?}, \"spans\": {spans}, \"text_bytes\": {bytes}, \"load_seconds\": {load_seconds:.3}, \"store_bytes\": {total}, \"segments\": {segments}, \"bytes_by_file_kind\": {{{}}}}}",
         std::path::Path::new(&path).file_name().unwrap(),
         parts.join(", ")
     );

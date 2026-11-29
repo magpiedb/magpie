@@ -382,6 +382,20 @@ mod tests {
     fn count_tokens() {
         let text = std::fs::read_to_string(std::env::var("TOKENS_TEXT").expect("TOKENS_TEXT")).unwrap();
         let mut a = analyzer();
+        // The analyzer alone, 3 passes over the text: a time only on a quiet machine (AGENTS rule 2).
+        let mut passes = Vec::new();
+        for _ in 0..3 {
+            let (start, mut n) = (std::time::Instant::now(), 0u64);
+            for line in text.lines() {
+                let mut ts = a.token_stream(line);
+                while ts.advance() {
+                    n += ts.token().text.len() as u64;
+                }
+            }
+            std::hint::black_box(n);
+            passes.push(start.elapsed().as_secs_f64());
+        }
+        passes.sort_by(f64::total_cmp);
         let (mut tokens, mut token_bytes, mut terms) = (0u64, 0u64, std::collections::HashSet::new());
         for line in text.lines() {
             let mut ts = a.token_stream(line);
@@ -393,8 +407,8 @@ mod tests {
         }
         let term_bytes: usize = terms.iter().map(String::len).sum();
         println!(
-            "{{\"lines\": {}, \"text_bytes\": {}, \"tokens\": {tokens}, \"token_bytes\": {token_bytes}, \"distinct_terms\": {}, \"distinct_term_bytes\": {term_bytes}}}",
-            text.lines().count(), text.len(), terms.len()
+            "{{\"lines\": {}, \"text_bytes\": {}, \"tokens\": {tokens}, \"token_bytes\": {token_bytes}, \"distinct_terms\": {}, \"distinct_term_bytes\": {term_bytes}, \"analyzer_seconds_median_of_3\": {:.4}}}",
+            text.lines().count(), text.len(), terms.len(), passes[1]
         );
     }
 }
