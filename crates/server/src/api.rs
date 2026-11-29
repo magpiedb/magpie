@@ -1,4 +1,4 @@
-//! The JSON query API. Requests and responses are the magpie-core types and their JSON shape (camelCase names,
+//! The JSON query API. Requests and responses are the magpiedb types and their JSON shape (camelCase names,
 //! `Filter::user_id` -> `userId`; `null` = not set), the same as in the Node package. Unknown fields are refused,
 //! so a typo is a 400, not a filter that silently matches everything. Examples: testdata/query-examples.json.
 
@@ -10,14 +10,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use magpie_core::{AggregateQuery, Error, Filter, Score, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery};
+use magpiedb::{AggregateQuery, Error, Filter, Score, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{tenant_of, Failure, Server, TENANT_HEADER};
 
-/// The most spans or traces one query returns. (Left out, `limit` is `magpie_core::DEFAULT_LIMIT`.)
+/// The most spans or traces one query returns. (Left out, `limit` is `magpiedb::DEFAULT_LIMIT`.)
 const MAX_LIMIT: usize = 10_000;
 
 pub(crate) fn routes() -> Router<Server> {
@@ -78,7 +78,7 @@ fn check_limit(l: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
-// ---- requests and responses: the magpie-core types (same JSON as the Node package), in an envelope ----
+// ---- requests and responses: the magpiedb types (same JSON as the Node package), in an envelope ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

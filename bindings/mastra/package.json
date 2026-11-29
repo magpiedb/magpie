@@ -1,5 +1,5 @@
 {
-  "name": "@magpie/mastra",
+  "name": "magpiedb-mastra",
   "version": "0.1.0",
   "private": true,
   "description": "Mastra observability storage (spans and traces) on Magpie, with full-text search over span input and output.",
@@ -21,7 +21,7 @@
     "test:mastra": "node test/copy-suite.mjs && vitest run test/mastra-"
   },
   "dependencies": {
-    "@magpie/node": "file:../node"
+    "magpiedb": "file:../node"
   },
   "peerDependencies": {
     "@mastra/core": ">=1.87.0-alpha.7 <2.0.0-0"

@@ -1,4 +1,4 @@
-//! Node.js binding of magpie-core. `index.js` wraps it in the `Store` class.
+//! Node.js binding of magpiedb. `index.js` wraps it in the `Store` class.
 //!
 //! Every call crosses the boundary as JSON text: JavaScript sends one argument as JSON, the answer comes back as
 //! JSON. Parsing, the store call and the answer run on a blocking thread of the binding's tokio runtime, never
@@ -8,7 +8,7 @@
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use magpie_core as mc;
+use magpiedb as mc;
 use napi::bindgen_prelude::spawn_blocking;
 use napi_derive::napi;
 use serde::de::DeserializeOwned;
@@ -145,7 +145,7 @@ fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
     items.into_iter().enumerate().map(|(i, v)| serde_json::from_value(v).map_err(|e| format!("{what} {i}: {e}"))).collect()
 }
 
-// Spans, scores, queries and results are the magpie-core types and their JSON shape (camelCase, unknown fields
+// Spans, scores, queries and results are the magpiedb types and their JSON shape (camelCase, unknown fields
 // refused, null = not set). Only the store options have a shape of their own here.
 
 #[derive(Deserialize, Clone, Copy)]

@@ -27,7 +27,7 @@ target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file key
 | `--keys-file` | | The key file, with `--auth keys`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). See "TLS". |
 
-New spans are searchable at the next commit, about 0.5 s after they arrive (`Options::commit_interval` in magpie-core).
+New spans are searchable at the next commit, about 0.5 s after they arrive (`Options::commit_interval` in magpiedb).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit).
 
 The default addresses accept local connections only. To accept traces from other machines (`--http-addr 0.0.0.0:4318`), use API keys and TLS, or a private network.
@@ -73,7 +73,7 @@ OTLP behavior:
 
 ## Query API
 
-All bodies are JSON. They are the magpie-core types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `401` or `403` (API keys, see there), `404` or `500`. An empty body is `{}`.
+All bodies are JSON. They are the magpiedb types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `401` or `403` (API keys, see there), `404` or `500`. An empty body is `{}`.
 
 | request | body | response |
 |---|---|---|
@@ -101,7 +101,7 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
   - `sort`: `{"by": "count" | {"sum": i} | {"percentile": i}, "order": "desc" | "asc"}` (default `"desc"`; `i` indexes the row's `sums` or `percentiles`). Ties by key; `null` values last. `limit`: keep that many rows after the sort (default: all). Top 10 users by cost: `{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).
 - `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
 - `session`: `sessionId`, `userId`, `startedAt`, `endedAt`, `traceCount`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`, `firstTraceId`, `lastTraceId`, `firstInput`, `lastOutput`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one. Sums are over the session's traces; `startedAt` is its first trace's start; `userId` is of its earliest trace that has one. `firstInput`: the first 200 characters of the input of the first trace (earliest start, ties by `traceId`); `lastOutput`: the same of the output of the last trace (latest start, ties by `traceId` ascending); both by the rule of `previewChars` for traces. Session `filter`: `userId`, `from`, `to` (ms, `from <= session start < to`). `limit: 0` returns only the count.
-- `span` and `score`: the magpie-core `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
+- `span` and `score`: the magpiedb `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
 
 Example:
 
@@ -120,7 +120,7 @@ For a company that keeps the traces of many customers (ANU-34). With `--tenants-
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only: on a file system that ignores case (macOS by default), `Acme` and `acme` would be one folder.
 - A write (OTLP export, `POST /v1/scores`) makes the tenant's store if it has none. A query of a tenant with no store is a `404`, and no folder is made.
 - A tenant's store opens at its first request and closes after `--tenant-idle-secs` without requests. When `--max-open-tenants` stores are open, the one used longest ago closes first; if every open store is in use by a request, the request gets `503` (OTLP clients retry). A close commits; with durability `os` or `disk`, what a failed close did not commit is replayed from the write log at the next open.
-- Why a limit: an open store holds 21 threads and about 7 MB of memory with no data, 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process (`sysctl kern.num_taskthreads`): the 293rd open store failed, and the next commit of an open store failed too. Each tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone gets 256 MB each). By magpie-core's rule (`Options::max_queued_bytes`: 2 to 3 times the queue plus the heap) a store that takes writes then holds about 100 to 130 MB at most; not measured.
+- Why a limit: an open store holds 21 threads and about 7 MB of memory with no data, 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process (`sysctl kern.num_taskthreads`): the 293rd open store failed, and the next commit of an open store failed too. Each tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone gets 256 MB each). By magpiedb's rule (`Options::max_queued_bytes`: 2 to 3 times the queue plus the heap) a store that takes writes then holds about 100 to 130 MB at most; not measured.
 - Shutdown closes every tenant store.
 
 ## API keys

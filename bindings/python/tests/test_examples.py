@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import unittest
 
-from magpie import MagpieError, Store
+from magpiedb import MagpieError, Store
 
 FILE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "testdata", "query-examples.json")
 

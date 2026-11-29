@@ -7,7 +7,7 @@ description = "Takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them
 publish = false
 
 [dependencies]
-magpie-core = { path = "../core" }
+magpiedb = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "with-serde"] }

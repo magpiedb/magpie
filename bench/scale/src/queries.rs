@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use magpie_core::*;
+use magpiedb::*;
 use serde_json::{json, Value};
 
 use crate::gen::*;

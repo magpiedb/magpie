@@ -36,7 +36,7 @@ Known weak spots are listed in F21. They are not hidden: with big spans the mixe
 ## Use (Rust, from this repo)
 
 ```rust
-use magpie_core::{Filter, Options, Span, Store, Text, TraceQuery};
+use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
 
 let store = Store::open("traces", Options::default())?;
 
@@ -51,7 +51,7 @@ let failed = store.find_traces(&TraceQuery {
     limit: 50,
     ..Default::default()
 })?;
-# Ok::<(), magpie_core::Error>(())
+# Ok::<(), magpiedb::Error>(())
 ```
 
 ## Repo
@@ -73,7 +73,7 @@ let failed = store.find_traces(&TraceQuery {
 Needs Rust (stable) and Node 24. The other-engine harnesses also need pnpm and Docker.
 
 ```sh
-cargo test --release -p magpie-core -- --test-threads=4   # unit, smoke and model tests (about 1.5 min)
+cargo test --release -p magpiedb -- --test-threads=4   # unit, smoke and model tests (about 1.5 min)
 node bench/gen.mjs dev                   # make the small test data (3 MB)
 bench/magpie/run.sh dev zstd             # the 8 checked queries through the engine
 bench/magpie/run.sh dev zstd live        # same, written like live agents write: every span twice, late scores

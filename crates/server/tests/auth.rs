@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
-use magpie_core::{Durability, Options, Store};
+use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{new_key, Keys};
 use magpie_server::tenants::Tenants;
 use magpie_server::Server;

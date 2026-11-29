@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gen::{Gen, GenCfg, Truth};
-use magpie_core::{Options, Span, Store};
+use magpiedb::{Options, Span, Store};
 use serde_json::{json, Value};
 
 const MB: u64 = 1 << 20;
@@ -418,7 +418,7 @@ fn cmd_run(cli: Cli) -> i32 {
         let t_ing = Instant::now();
         let opts = Options { writer_heap_bytes: (cli.heap_mb * MB) as usize, indexing_threads: cli.threads, cluster_by_trace: cli.cluster,
             commit_interval: None, // the harness commits every --commit-mb
-            durability: match cli.durability.as_str() { "os" => magpie_core::Durability::Os, "disk" => magpie_core::Durability::Disk, _ => magpie_core::Durability::None },
+            durability: match cli.durability.as_str() { "os" => magpiedb::Durability::Os, "disk" => magpiedb::Durability::Disk, _ => magpiedb::Durability::None },
             ..Options::default() };
         let store = match Store::open(&dir, opts) {
             Ok(s) => s,

@@ -8,6 +8,7 @@ Magpie is a trace store for AI agents: full-text search over prompts, whole-trac
 
 Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main doors are OpenTelemetry (`magpie-server`) and the library (Rust, Node, later Python). Framework adapters such as `bindings/mastra` are thin and optional. Never publish anything with the Mastra name: `bindings/mastra/package.json` stays `"private": true`, and no release workflow publishes it (Anurag, 2026-11-29). Learn from other products (Langfuse, LangSmith, Datadog, Braintrust, Mastra) through public docs and open code only; never copy private company code or details into this repo.
 
+- Names (2026-11-29): the product is Magpie. In the package shops the name is `magpiedb`, because `magpie` is taken on crates.io, npm and PyPI: the Rust crate `magpiedb` (`crates/core`; before: `magpie-core`), the npm package `magpiedb` with `magpiedb-<platform>` binaries, the PyPI package `magpiedb` (`import magpiedb`). The server stays `magpie-server`. Old sections of `docs/FINDINGS.md` and files in `results/` keep the old names.
 - Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
 - Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
@@ -50,17 +51,17 @@ Mistakes already made here (do not repeat):
 ## Layout
 
 ```
-crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
-bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
-bindings/python/    magpie (Python): pyo3 + maturin binding of magpie-core, one abi3 wheel for CPython 3.9+. README.md, python/magpie/__init__.pyi, tests/
-bindings/mastra/    @magpie/mastra: Mastra observability store (spans, traces) on @magpie/node. README.md: mapping, Mastra test counts, gaps
+crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs
+bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, index.d.ts, test/
+bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
+bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
 crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
 crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
-bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
-bench/node/run.mjs  the 8 queries through @magpie/node (checks only, writes nothing to results/)
+bench/magpie/       the 8 queries through the Rust crate; also the "live" scenario
+bench/node/run.mjs  the 8 queries through the Node package (checks only, writes nothing to results/)
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
@@ -76,7 +77,7 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q19 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
@@ -91,7 +92,7 @@ node bench/report.mjs > results/TABLES.md
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
 (cd bindings/python && uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
 bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks through the Python package; exits 1 on a wrong answer
-(cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpie_traces-*.whl and source package (checked 2026-11-29)
+(cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpiedb-*.whl and source package (checked 2026-11-29)
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server (tenants, API keys, TLS) -> HTTP API; needs the openssl command and Node 24
@@ -144,7 +145,7 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 
 1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
 2. Make the change. Add or extend a test that fails without it.
-3. Run `cargo test --release -p magpie-core` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).
+3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket.

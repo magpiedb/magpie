@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use magpie_core::Span;
+use magpiedb::Span;
 
 use crate::gen::*;
 

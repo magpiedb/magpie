@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use magpie_core::{Durability, Options, Span, Store};
+use magpiedb::{Durability, Options, Span, Store};
 use magpie_server::Server;
 use serde_json::{json, Value};
 use tower::ServiceExt;

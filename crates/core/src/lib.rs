@@ -1,4 +1,4 @@
-//! magpie-core: an embedded store for AI-agent traces.
+//! magpiedb: an embedded store for AI-agent traces.
 //!
 //! One engine does three jobs (PRODUCT.md section 2): full-text search over span input and output,
 //! whole-trace queries, and sums. Data lives in immutable segment files (Tantivy) under one directory.
@@ -7,12 +7,12 @@
 //! trace. Spans can be replaced (`Store::upsert`), and scores can be added at any time (`Store::write_scores`).
 //!
 //! ```no_run
-//! use magpie_core::{Store, Options, Span, Filter, Text};
+//! use magpiedb::{Store, Options, Span, Filter, Text};
 //! let store = Store::open("traces", Options::default())?;
 //! store.write(vec![Span::new("trace-1", "span-1", "agent_run", 1_700_000_000_000)])?;
 //! store.commit()?;
 //! let n = store.count(&Filter { text: Some(Text::words("refund")), ..Default::default() })?;
-//! # Ok::<(), magpie_core::Error>(())
+//! # Ok::<(), magpiedb::Error>(())
 //! ```
 
 mod dir;

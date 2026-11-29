@@ -6,6 +6,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-magpie-core = { path = "../../crates/core" }
+magpiedb = { path = "../../crates/core" }
 serde_json.workspace = true
 libc = "0.2"

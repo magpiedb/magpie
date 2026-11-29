@@ -30,7 +30,7 @@ use std::sync::{mpsc, Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use futures::{StreamExt, TryStreamExt};
-use magpie_core::{CommitPoint, Durability, Filter, GroupBy, Metric, Options, Score, Sort, Span, Store, StrField, Text, TraceQuery};
+use magpiedb::{CommitPoint, Durability, Filter, GroupBy, Metric, Options, Score, Sort, Span, Store, StrField, Text, TraceQuery};
 use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
 use object_store::path::Path as Key;
@@ -548,7 +548,7 @@ fn one_commit(st: &Store) -> Res<(bool, Vec<u64>)> {
     let traces = st.find_traces(&TraceQuery { limit: st.trace_count() as usize + 1000, ..Default::default() })?;
     let rows = st.aggregate(&Filter::default(), GroupBy::All, &[Metric::TotalTokens])?; // the saved sums
     let scan = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Name), &[Metric::TotalTokens])?; // every span
-    let sum = |g: &[magpie_core::GroupRow], i: usize| g.iter().map(|r| if i == 0 { r.count } else { r.sums[0] }).sum::<u64>();
+    let sum = |g: &[magpiedb::GroupRow], i: usize| g.iter().map(|r| if i == 0 { r.count } else { r.sums[0] }).sum::<u64>();
     let c = vec![st.span_count(), traces.traces.iter().map(|t| t.span_count).sum(), sum(&rows, 0), sum(&scan, 0), sum(&rows, 1), sum(&scan, 1)];
     Ok((c[..4].iter().all(|&n| n == c[0]) && c[4] == c[5], c))
 }

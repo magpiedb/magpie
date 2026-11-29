@@ -1,8 +1,8 @@
 name: python-release
-# Wheels of the Python package (bindings/python, PyPI name magpie-traces, import name magpie). Manual runs only.
+# Wheels of the Python package (bindings/python, PyPI name and import name magpiedb). Manual runs only.
 # By default the wheels are only uploaded as workflow artifacts. With "publish" set, a last job uploads them to PyPI
 # through trusted publishing (no token in the repo): PyPI must first list this repo, this workflow and the
-# environment "pypi" as a trusted publisher of magpie-traces.
+# environment "pypi" as a trusted publisher of magpiedb.
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +40,7 @@ jobs:
         run: python -m pip install bindings/python/dist/*.whl && python -m unittest discover -s bindings/python/tests -v
       - uses: actions/upload-artifact@v4
         with:
-          name: magpie-traces-${{ matrix.target }}
+          name: magpiedb-${{ matrix.target }}
           if-no-files-found: error
           path: bindings/python/dist/*.whl
   sdist:
@@ -54,7 +54,7 @@ jobs:
           args: --out dist
       - uses: actions/upload-artifact@v4
         with:
-          name: magpie-traces-sdist
+          name: magpiedb-sdist
           if-no-files-found: error
           path: bindings/python/dist/*.tar.gz
   publish:
@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: magpie-traces-*
+          pattern: magpiedb-*
           path: dist
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1

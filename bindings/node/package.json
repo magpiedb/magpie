@@ -1,14 +1,14 @@
 {
-  "name": "@magpie/node",
+  "name": "magpiedb",
   "version": "0.1.0",
   "private": true,
-  "description": "Node.js package of magpie-core: an embedded trace store for AI agents.",
+  "description": "Magpie: an embedded trace store for AI agents. Full-text search, whole-trace queries and sums in one engine.",
   "license": "Apache-2.0",
   "main": "index.js",
   "types": "index.d.ts",
   "files": ["index.js", "index.d.ts", "binding.js", "*.node"],
   "napi": {
-    "binaryName": "magpie",
+    "binaryName": "magpiedb",
     "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
   },
   "engines": { "node": ">= 18" },

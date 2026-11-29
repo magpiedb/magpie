@@ -1,4 +1,4 @@
-// Types of @magpie/node. These are the magpie-core types in their JSON shape, the same as in the magpie-server API:
+// Types of the magpiedb Node package. These are the types of the Rust crate in their JSON shape, the same as in the magpie-server API:
 // camelCase names, unknown fields refused, null = not set. Examples with answers: testdata/query-examples.json.
 // Times are Unix milliseconds. Integers are exact up to 2^53; a sum above that is an error, not a rounded number.
 
@@ -329,7 +329,7 @@ export type Durability = 'none' | 'os' | 'disk'
 /** Doc store compression. Chosen when the store is created. zstd level: 1 to 22. */
 export type Compression = 'lz4' | { zstd: number }
 
-/** Every field is optional; absent fields take the magpie-core default (shown). */
+/** Every field is optional; absent fields take the magpiedb default (shown). */
 export interface Options {
   /** Default 'disk'. */
   durability?: Durability

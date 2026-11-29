@@ -1,6 +1,6 @@
-//! Stress tests for magpie-core. See the subcommands in `main`. Each prints one JSON line and writes
+//! Stress tests for magpiedb. See the subcommands in `main`. Each prints one JSON line and writes
 //! `results/stress-<name>.json`. Stores live in `stress/work/` and are deleted after each run.
-use magpie_core::*;
+use magpiedb::*;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
@@ -417,7 +417,7 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         output_preview: None,
     }
 }
-/// The session rows that these traces must give (magpie-core session.rs rules), oldest first (start, session id).
+/// The session rows that these traces must give (magpiedb session.rs rules), oldest first (start, session id).
 fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec<SessionRef> {
     let mut by: std::collections::BTreeMap<String, Vec<(TraceRef, &[Span])>> = Default::default();
     for (id, sp) in traces {
@@ -426,7 +426,7 @@ fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec
             by.entry(s).or_default().push((t, sp));
         }
     }
-    // The previews of a trace (magpie-core `Store::trace_texts`): the root's input and output; a root with no input
+    // The previews of a trace (magpiedb `Store::trace_texts`): the root's input and output; a root with no input
     // gives the input of the earliest span that has one; a root with no output gives the output of the span that
     // ended last among those that have one (ties: earlier start, then smaller span id).
     let texts = |(t, sp): &(TraceRef, &[Span])| -> (String, String) {

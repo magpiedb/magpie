@@ -1,8 +1,8 @@
-# @magpie/mastra
+# magpiedb-mastra
 
 A [Mastra](https://github.com/mastra-ai/mastra) observability store on Magpie. Mastra writes its spans and traces here, Mastra Studio reads them back, and you can find a span by a word from its input or output. Mastra's own DuckDB store cannot do that last part.
 
-Private. Not on npm (ANU-16).
+Private: for our own tests, never published (the package has `"private": true`).
 
 It covers the tracing part of Mastra's `ObservabilityStorage` class (`packages/core/src/storage/domains/observability/base.ts`, read at Mastra commit `ca7ab94843bdb14086704dad149b54d275ed92ca`). It does not cover logs, metrics, scores or feedback (see "Gaps").
 
@@ -12,9 +12,9 @@ It covers the tracing part of Mastra's `ObservabilityStorage` class (`packages/c
 import { Mastra } from '@mastra/core';
 import { MastraCompositeStore } from '@mastra/core/storage';
 import { LibSQLStore } from '@mastra/libsql';
-import { MagpieStore } from '@magpie/mastra';
+import { MagpieStore } from 'magpiedb-mastra';
 
-const magpie = new MagpieStore({ path: './traces' }); // options: the @magpie/node Store options
+const magpie = new MagpieStore({ path: './traces' }); // options: the magpiedb Store options
 export const mastra = new Mastra({
   storage: new MastraCompositeStore({
     id: 'app',
@@ -147,7 +147,7 @@ Not run: `createThreadQueryTests`, `createPreviewTests` and the trace query / tr
 10. `metadata` / `scope` filter values longer than 1024 characters as JSON are refused (not indexed).
 11. Not tested: a real Mastra app with its storage exporter end to end, Mastra Studio, speed, Linux.
 
-Changes in `magpie-core` / `@magpie/node` that would close gaps 3 and 5 to 8: a text filter on one field; a stored-only payload field (or index-only text); sort by `endedAt` and range on it; a "not set" filter; an offset or a cursor in `search`; get spans by (`traceId`, `spanId`).
+Changes in `magpiedb` (the crate and the Node package) that would close gaps 3 and 5 to 8: a text filter on one field; a stored-only payload field (or index-only text); sort by `endedAt` and range on it; a "not set" filter; an offset or a cursor in `search`; get spans by (`traceId`, `spanId`).
 
 ## Build and test
 

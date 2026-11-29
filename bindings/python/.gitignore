@@ -1,5 +1,5 @@
 .venv/
 dist/
 __pycache__/
-python/magpie/*.so
-python/magpie/*.pyd
+python/magpiedb/*.so
+python/magpiedb/*.pyd

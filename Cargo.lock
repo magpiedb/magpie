@@ -1264,29 +1264,16 @@ name = "magpie-bench"
 version = "0.1.0"
 dependencies = [
  "libc",
- "magpie-core",
+ "magpiedb",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "magpie-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "crc32fast",
- "libc",
- "serde",
- "serde_json",
- "tantivy",
- "thiserror",
 ]
 
 [[package]]
 name = "magpie-node"
 version = "0.1.0"
 dependencies = [
- "magpie-core",
+ "magpiedb",
  "napi",
  "napi-build",
  "napi-derive",
@@ -1298,7 +1285,7 @@ dependencies = [
 name = "magpie-python"
 version = "0.1.0"
 dependencies = [
- "magpie-core",
+ "magpiedb",
  "pyo3",
  "pyo3-build-config",
  "serde",
@@ -1310,7 +1297,7 @@ name = "magpie-s3"
 version = "0.1.0"
 dependencies = [
  "futures",
- "magpie-core",
+ "magpiedb",
  "object_store",
  "serde_json",
  "tantivy",
@@ -1322,7 +1309,7 @@ name = "magpie-scale"
 version = "0.1.0"
 dependencies = [
  "libc",
- "magpie-core",
+ "magpiedb",
  "serde",
  "serde_json",
 ]
@@ -1333,7 +1320,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
- "magpie-core",
+ "magpiedb",
  "opentelemetry-proto",
  "prost",
  "ring",
@@ -1350,7 +1337,7 @@ name = "magpie-stress"
 version = "0.1.0"
 dependencies = [
  "libc",
- "magpie-core",
+ "magpiedb",
  "serde",
  "serde_json",
 ]
@@ -1360,8 +1347,21 @@ name = "magpie-tenants"
 version = "0.1.0"
 dependencies = [
  "libc",
- "magpie-core",
+ "magpiedb",
  "serde_json",
+]
+
+[[package]]
+name = "magpiedb"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "crc32fast",
+ "libc",
+ "serde",
+ "serde_json",
+ "tantivy",
+ "thiserror",
 ]
 
 [[package]]

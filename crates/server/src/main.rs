@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use magpie_core::{Durability, Options, Store};
+use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};

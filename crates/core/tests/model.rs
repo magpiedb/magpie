@@ -23,7 +23,7 @@
 //! The generator keeps one invariant so the documented tie rules decide everything: all live versions of one
 //! (trace_id, span_id) are identical (a duplicate `write` is an exact copy, as a retry is).
 //!
-//! Run: `cargo test --release -p magpie-core --test model`. One seed: `MODEL_SEED=17 cargo test ...`.
+//! Run: `cargo test --release -p magpiedb --test model`. One seed: `MODEL_SEED=17 cargo test ...`.
 //! Bugs this test found are kept as small regression tests at the end of the file.
 
 use std::collections::BTreeMap;
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use magpie_core::*;
+use magpiedb::*;
 use serde_json::{json, Value};
 
 /// `MODEL_LOG=1`: print every operation (for minimizing a failure).

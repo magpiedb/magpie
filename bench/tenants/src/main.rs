@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use magpie_core::{Durability, Filter, GroupBy, Metric, Options, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery};
+use magpiedb::{Durability, Filter, GroupBy, Metric, Options, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery};
 use serde_json::{json, Value};
 
 const USAGE: &str = "usage: magpie-tenants many|shared|cycle [flags]
@@ -275,7 +275,7 @@ fn words(w: &str) -> Filter {
 /// The answers a tenant's store must give. Returns the failures.
 fn check(st: &Store, r: usize, n: u64, others: usize) -> Vec<String> {
     let mut f = vec![];
-    let mut is = |what: &str, got: magpie_core::Result<u64>, want: u64| match got {
+    let mut is = |what: &str, got: magpiedb::Result<u64>, want: u64| match got {
         Ok(g) if g == want => {}
         x => f.push(format!("{}: {what} = {x:?}, expected {want}", tenant(r))),
     };
@@ -444,7 +444,7 @@ fn many(c: &Cfg) -> Result<Value, String> {
 
 /// A router opens and closes stores all day: memory must not grow with the number of cycles.
 fn cycle(c: &Cfg) -> Result<Value, String> {
-    let e = |e: magpie_core::Error| e.to_string();
+    let e = |e: magpiedb::Error| e.to_string();
     let dir = c.work.join("cycle");
     let empty = Store::open(&dir, c.opts.clone()).map_err(e)?;
     let empty_disk = (empty.disk_bytes().map_err(e)?, files_in(&dir));
@@ -468,7 +468,7 @@ fn cycle(c: &Cfg) -> Result<Value, String> {
 // ---- option B, estimated ----
 
 /// An answer as text, to compare the shared store's with the own store's.
-fn s<T: std::fmt::Debug>(v: magpie_core::Result<T>) -> Result<String, String> {
+fn s<T: std::fmt::Debug>(v: magpiedb::Result<T>) -> Result<String, String> {
     v.map(|x| format!("{x:?}")).map_err(|e| e.to_string())
 }
 
@@ -487,7 +487,7 @@ fn timed<T>(reps: usize, mut f: impl FnMut() -> T) -> (f64, T) {
 
 fn shared(c: &Cfg) -> Result<Value, String> {
     let opts = Options { durability: Durability::None, ..c.opts.clone() };
-    let e = |e: magpie_core::Error| e.to_string();
+    let e = |e: magpiedb::Error| e.to_string();
     let sh = Store::open(c.work.join("shared"), opts.clone()).map_err(e)?;
     let own: Vec<Store> = (1..=c.tenants).map(|r| Store::open(c.work.join("own").join(tenant(r)), opts.clone())).collect::<Result<_, _>>().map_err(e)?;
     // Interleaved, as live traffic: the shared store's segments mix the tenants.
@@ -515,7 +515,7 @@ fn shared(c: &Cfg) -> Result<Value, String> {
         let mut row = json!({"tenant": t, "spans": tenant_spans(c, r)});
         let with = |f: Filter| Filter { service: Some(t.clone()), ..f };
         let by_attr = |f: Filter| Filter { attributes: vec![("tenant".into(), json!(t))], ..f };
-        let span_ids = |v: Vec<magpie_core::SpanRef>| v.into_iter().map(|s| (s.started_at, s.span_id)).collect::<Vec<_>>();
+        let span_ids = |v: Vec<magpiedb::SpanRef>| v.into_iter().map(|s| (s.started_at, s.span_id)).collect::<Vec<_>>();
         let mut cmp = |name: &str, (ts, a): (f64, Result<String, String>), (to, b): (f64, Result<String, String>)| {
             if a.is_err() || a != b {
                 failures.push(format!("{t} {name}: shared {a:?} != own {b:?}"));

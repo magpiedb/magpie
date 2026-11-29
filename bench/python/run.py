@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from magpie import Store
+from magpiedb import Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).

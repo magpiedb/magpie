@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use magpie_core::{Durability, Options, Store};
+use magpiedb::{Durability, Options, Store};
 use magpie_server::tenants::Tenants;
 use magpie_server::Server;
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;

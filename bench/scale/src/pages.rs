@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use magpie_core::*;
+use magpiedb::*;
 use serde_json::{json, Value};
 
 use crate::gen::COMMON;

@@ -296,7 +296,7 @@ mod tests {
         let (key, line) = new_key("acme", "read,write").unwrap();
         std::fs::write(dir.join("keys.jsonl"), line).unwrap();
         let keys = Arc::new(Keys::open(dir.join("keys.jsonl"), false).unwrap());
-        let tenants = Arc::new(crate::tenants::Tenants::new(dir.join("tenants"), magpie_core::Options::default(), 1).unwrap());
+        let tenants = Arc::new(crate::tenants::Tenants::new(dir.join("tenants"), magpiedb::Options::default(), 1).unwrap());
         let srv = Server::with_tenants(tenants, 1 << 10).with_keys(keys);
         let app = axum::Router::new()
             .route("/v1/new", axum::routing::post(|| async { "ran" }))

@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use magpie_core::{Span, Status};
+use magpiedb::{Span, Status};
 use opentelemetry_proto::tonic::common::v1::{any_value::Value as Av, AnyValue, InstrumentationScope, KeyValue};
 use opentelemetry_proto::tonic::resource::v1::Resource;
 use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;

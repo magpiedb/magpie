@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: cargo test --release -p magpie-core -- --test-threads=4
+      - run: cargo test --release -p magpiedb -- --test-threads=4
       # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
       - run: cargo test --release -p magpie-server
       # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API.

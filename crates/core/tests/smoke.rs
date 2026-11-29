@@ -1,4 +1,4 @@
-use magpie_core::*;
+use magpiedb::*;
 
 fn span(t: &str, s: &str, parent: Option<&str>, kind: &str, at: i64, input: &str) -> Span {
     let mut x = Span::new(t, s, kind, at);

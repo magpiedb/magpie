@@ -9,6 +9,8 @@ What we measured before we wrote one line of the product. Each finding has a sta
 
 Date of runs: 2026-11-15 (10 engines). Round 3, 5 more engines (ParadeDB, Elasticsearch, Apache Doris, GreptimeDB, OpenObserve): 2026-11-28, same machine, same data, same checks (F14). Machine: Apple M5, 10 cores, 24 GB RAM (an earlier version of this file said 32), macOS. Docker Desktop VM: 8.3 GB RAM.
 
+> **Names (2026-11-29).** The Rust crate `magpie-core` is now `magpiedb`, the Node package `@magpie/node` is now `magpiedb`, and the Python package (first `magpie-traces`) is now `magpiedb`. The sections below keep the names of their day; in their commands read `-p magpiedb` for `-p magpie-core`.
+
 ## The question
 
 Braintrust published "The Trace Lake" (2026-11-03). It says agent traces need a new kind of store: fast full-text search over big prompts, cheap object storage, and analysis over whole traces. Their engine (Brainstore) is closed source.

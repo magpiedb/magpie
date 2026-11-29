@@ -45,7 +45,7 @@ The gap: **no open tool is fast at all three jobs, needs no cluster, and keeps i
 
 **Magpie is for any company, not for one framework** (decision by Anurag, 2026-11-29). The doors in:
 - **OpenTelemetry (OTLP).** The standard way to send traces. Any app or framework that sends OTLP can use `magpie-server` with no code for that framework.
-- **The library.** `magpie-core` (Rust), `@magpie/node` and the Python package `magpie`. An app or a platform puts the engine inside its own process.
+- **The library.** `magpiedb`: a Rust crate, an npm package and a PyPI package with one name. An app or a platform puts the engine inside its own process.
 - **Framework adapters** are thin and optional. `bindings/mastra` is the first one: a check that the engine fits a real framework's storage tests. It is not the main door, and more adapters come only when users ask.
 
 We learn from how other products keep traces (Langfuse, LangSmith, Datadog, Braintrust, Phoenix, Mastra; FINDINGS F6, F11, F13) to check that our data model and queries are the right ones. We build our own engine.
@@ -73,10 +73,10 @@ One engine. Three ways to use it. Same file format everywhere.
 
 ```
                        +----------------------------+
- your app (Node)  ---> | @magpie/node (napi-rs)     |---+
- your app (Python)---> | magpie (pyo3, later)       |   |
+ your app (Node)  ---> | magpiedb (npm, napi-rs)    |---+
+ your app (Python)---> | magpiedb (PyPI, pyo3)      |   |
  frameworks       ---> | thin adapters (optional)   |   |      +-------------------+
-                       +----------------------------+   +----> |   magpie-core     |      local disk (cache)
+                       +----------------------------+   +----> | magpiedb (crate)  |      local disk (cache)
                                                         |      |   (Rust, Tantivy) | <--> S3 / MinIO / GCS
  OTel SDK / Collector --> magpie-server (OTLP in,       |      +-------------------+      (durable home)
                           HTTP query API out) ----------+
@@ -84,11 +84,11 @@ One engine. Three ways to use it. Same file format everywhere.
 
 | part | what it is | who needs it |
 |---|---|---|
-| `magpie-core` | Rust crate. The engine: schema, write log, segments, merges, queries, S3. | everyone |
-| `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
-| framework adapters | Thin and optional. The first is `@magpie/mastra` (`bindings/mastra`, built 2026-11-29). | users of that framework |
+| `magpiedb` | Rust crate. The engine: schema, write log, segments, merges, queries, S3. | everyone |
+| `magpiedb` (npm) | Node package, prebuilt for macOS and Linux (`bindings/node`). | A, B |
+| framework adapters | Thin and optional. The first is `magpiedb-mastra` (`bindings/mastra`, built 2026-11-29). | users of that framework |
 | `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
-| `magpie` (Python) | Python package (`bindings/python`, built 2026-11-29): every Node call, the same JSON shape. Not on PyPI yet; it will be `magpie-traces` (`magpie` is taken there), `import magpie`. | A, B |
+| `magpiedb` (PyPI) | Python package (`bindings/python`, built 2026-11-29): every Node call, the same JSON shape; `import magpiedb`. Not on PyPI yet. | A, B |
 | `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
 
 **Why a server exists at all.** The engine allows one writer per store (D4). In production, many app instances write. They need one process that takes all spans and writes them. That is `magpie-server`. Readers can be many processes that open the same S3 bucket read-only.
@@ -154,10 +154,10 @@ await store.close()
 
 ```
 magpie/
-  crates/core/        magpie-core
+  crates/core/        magpiedb
   crates/server/      magpie-server
   crates/cli/         magpie CLI
-  bindings/node/      @magpie/node
+  bindings/node/      magpiedb
   bench/              the benchmark (already here), runs in CI
   docs/
 ```
@@ -178,10 +178,10 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | milestone | goal | build (PLAN steps) | done when |
 |---|---|---|---|
 | **M0** research | Know the gap and the base | done | FINDINGS F1 to F14 |
-| **M1** engine on one disk | Write, search, sum, get traces through our own crate | 1, 2, 3, 7 (manifest and file interface on local disk only) | The 8 checks pass through `magpie-core`. Times are within 10% of `bench/tantivy`. Disk size is reported for LZ4 and zstd. |
+| **M1** engine on one disk | Write, search, sum, get traces through our own crate | 1, 2, 3, 7 (manifest and file interface on local disk only) | The 8 checks pass through `magpiedb`. Times are within 10% of `bench/tantivy`. Disk size is reported for LZ4 and zstd. |
 | **M1.5** trace-native core | Make the engine our own, not a thin layer (section 15) | T1 to T5 in section 15 | Live, interleaved start/end traffic with late scores gives the same 8 answers as a whole-trace load. Q4 and Q7 within 2x of today. |
 | **M2** safe and correct | No data lost, spans can update | 4, 5, 6 | Kill the process 100 times during ingest: no lost or double spans. Start/end events give the same answers as whole spans. A 30-minute run stays bounded in memory and segments. |
-| **M3** easy to adopt | Any app can use it in minutes | 9 | `npm install @magpie/node` works on macOS and Linux. One JSON shape for queries in every package. A Python package. A developer adds it to an app and searches prompt text in under 10 minutes. |
+| **M3** easy to adopt | Any app can use it in minutes | 9 | `npm install magpiedb` works on macOS and Linux. One JSON shape for queries in every package. A Python package. A developer adds it to an app and searches prompt text in under 10 minutes. |
 | **M4** server | Many apps send traces to one place | 10, plus `magpie-server` | A real agent run, sent with a standard OTel SDK, is searchable through the HTTP API. First real prompt data goes into the benchmark. |
 | **M5** S3 | The main promise | 8 | Cold open and cold query times on MinIO and real S3 are in FINDINGS. A second process opens the same bucket read-only and gets the same answers. |
 | **M6** public | Others can use and check it | 12 | README with the method, the numbers and the limits. Someone else runs `bench/` and gets numbers of the same shape. |
@@ -198,7 +198,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | 1.3 | `Store::open`, `write`, `commit`, one writer thread | Done. A second writer is refused. Read-only processes work. |
 | 1.4 | Manifest and file interface | Partly. Tantivy's `meta.json` is the list of live segments. The format version is still a separate file; it moves into the commit payload in M1.5. The `object_store` interface is dropped from M1: the review showed that local reads must stay on mmap (F2 speed depends on it); S3 goes behind a cache in M5. |
 | 1.5 | Queries: search, count, get_trace, find_traces, aggregate | Done. Each of Q1 to Q8 is one call. |
-| 1.6 | Benchmark on `magpie-core` | Done. 8 of 8 correct on dev, small and heavy. Within 10% of raw Tantivy except text queries, which pay for the `sstable` dictionary (F15). |
+| 1.6 | Benchmark on `magpiedb` | Done. 8 of 8 correct on dev, small and heavy. Within 10% of raw Tantivy except text queries, which pay for the `sstable` dictionary (F15). |
 | 1.7 | Zstd | Done. 17 to 29% less disk, same speed. Now the default. |
 | extra | Model test, crash, concurrency, big spans, soak, max write rate | Done (F15). 5 bugs found and fixed. |
 
@@ -208,7 +208,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 |---|---|---|---|
 | P1 | License | Decided by Anurag, 2026-11-29: **Apache-2.0** (`LICENSE`). Companies can adopt it without a long legal review, and platform teams can build on it. The cost: a cloud company may sell Magpie as a service without sharing its changes. | done |
 | P2 | First user | Decided by Anurag, 2026-11-29: any company. The doors are OpenTelemetry and the library. Framework adapters are optional (section 3). | done |
-| P3 | Name | Decided by Anurag, 2026-11-29: **Magpie**. npm `magpie` is taken, so the packages are `@magpie/node` and `@magpie/mastra` (the npm org `magpie` must be created first); crates `magpie-core`, `magpie-server` (free on 2026-11-29; `magpie` is taken). Check in ANU-14. | done |
+| P3 | Name | Decided by Anurag, 2026-11-29: **Magpie**. `magpie` is taken on crates.io, npm and PyPI, and the npm scope `@magpie` belongs to someone else. So the name in all three is `magpiedb` (free on 2026-11-29): the crate, the npm package (with `magpiedb-<platform>` binaries, no org needed) and the PyPI package. The server crate stays `magpie-server`. The Mastra adapter is private and never published. Check in ANU-14. | done |
 
 ## 13. Risks
 

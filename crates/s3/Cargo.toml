@@ -7,7 +7,7 @@ publish = false
 description = "Prototype: a Magpie store on S3 with a local disk cache. Measures cold open and cold query (docs/S3.md)."
 
 [dependencies]
-magpie-core = { path = "../core" }
+magpiedb = { path = "../core" }
 tantivy.workspace = true
 serde_json.workspace = true
 object_store = { version = "0.14", features = ["aws"] }

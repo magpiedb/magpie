@@ -1,4 +1,4 @@
-// magpie-core harness for bench/SPEC.md. Uses ONLY the public magpie-core API.
+// magpiedb harness for bench/SPEC.md. Uses ONLY the public magpiedb API.
 //   magpie-bench ingest <data_dir> <store_dir> <variant>
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
 //   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::Instant;
 
-use magpie_core::{
+use magpiedb::{
     AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, Options, Order, Percentile, ScoreFilter, Score, SessionFilter, SessionQuery,
     Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
 };
@@ -93,9 +93,9 @@ fn opts(variant: &str, read_only: bool) -> Options {
         // here, so the numbers compare with the earlier rounds and with engines loaded in bulk.
         commit_interval: None,
         durability: match std::env::var("MAGPIE_DURABILITY").as_deref() {
-            Ok("os") => magpie_core::Durability::Os,
-            Ok("disk") => magpie_core::Durability::Disk,
-            _ => magpie_core::Durability::None,
+            Ok("os") => magpiedb::Durability::Os,
+            Ok("disk") => magpiedb::Durability::Disk,
+            _ => magpiedb::Durability::None,
         },
         ..Options::default()
     }
@@ -108,7 +108,7 @@ fn peak_rss_bytes() -> u64 {
     if cfg!(target_os = "macos") { m } else { m * 1024 } // macOS: bytes, Linux: KiB
 }
 
-fn ingest(data: &Path, dir: &Path, variant: &str) -> magpie_core::Result<()> {
+fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let _ = fs::remove_dir_all(dir);
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
     let o = opts(variant, false);
@@ -155,7 +155,7 @@ const SCORE_MIN: f64 = 0.5; // the any_score check: min filter
 
 /// The M1.5 scenario. `window` traces open at once, spans interleaved round-robin; each span upserted as a
 /// "start" version and, 2 spans later in its own trace (so many upserts later overall), as the "end" version.
-fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64) -> magpie_core::Result<()> {
+fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64) -> magpiedb::Result<()> {
     let _ = fs::remove_dir_all(dir);
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
     let o = opts(variant, false);
@@ -202,7 +202,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     let mut trace_ids: Vec<String> = Vec::new();
     let mut buf: Vec<Span> = Vec::with_capacity(100);
     let mut eof = false;
-    let commit = |commit_ms: &mut Vec<f64>| -> magpie_core::Result<()> {
+    let commit = |commit_ms: &mut Vec<f64>| -> magpiedb::Result<()> {
         let t = Instant::now();
         store.commit()?;
         commit_ms.push(ms(t));
@@ -264,7 +264,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
 /// Loads extra.ndjson (bench/SPEC.md, "Extra data") into a store made by `ingest`, after its queries ran: span lines
 /// with `upsert` (they replace spans of the base load, or a span of an earlier extra line), score lines with
 /// `write_scores`, in file order.
-fn extra(data: &Path, dir: &Path, variant: &str) -> magpie_core::Result<()> {
+fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let file = data.join("extra.ndjson");
     let raw_bytes = fs::metadata(&file)?.len();
     let t0 = Instant::now();
@@ -273,7 +273,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpie_core::Result<()> {
     let (mut spans, mut scores): (Vec<Span>, Vec<Score>) = (Vec::with_capacity(BATCH), Vec::new());
     let (mut n_spans, mut n_scores, mut commits, mut uncommitted) = (0u64, 0u64, 0u64, 0u64);
     // One kind is waiting at a time, so the file order holds: a later version of a span or score comes later.
-    let flush = |spans: &mut Vec<Span>, scores: &mut Vec<Score>, n_spans: &mut u64, n_scores: &mut u64| -> magpie_core::Result<()> {
+    let flush = |spans: &mut Vec<Span>, scores: &mut Vec<Score>, n_spans: &mut u64, n_scores: &mut u64| -> magpiedb::Result<()> {
         *n_spans += store.upsert(std::mem::take(spans))? as u64;
         *n_scores += store.write_scores(std::mem::take(scores))? as u64;
         Ok(())
@@ -355,7 +355,7 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
 }
 
-fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> magpie_core::Result<()> {
+fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> magpiedb::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
     let needle = |k: &str| truth["needles"][k].as_str().unwrap().to_string();
@@ -476,7 +476,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
-            "embedded Rust library magpie-core (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: {}, {} commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: {} (variant {variant}), heap {} bytes (core default). Doc store: {}. Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): {:.2} ms. Peak RSS of the ingest process: {} bytes.",
+            "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: {}, {} commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: {} (variant {variant}), heap {} bytes (core default). Doc store: {}. Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): {:.2} ms. Peak RSS of the ingest process: {} bytes.",
             if is_live { format!("LIVE: {} traces open at once, round-robin; every span Store::upsert-ed twice (start version, then end version 2 spans later in its trace); commit every {} upserts; then one score per 10th trace, commit, overwrite half, commit", ing["window"], ing["commit_every"]) }
             else { "Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one".to_string() },
             ing["commits"],
@@ -515,7 +515,7 @@ fn not_supported(why: String) -> Value {
 }
 
 /// The checks Q12..Q19 on the store after `extra`, added to the result file that `query` wrote.
-fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_core::Result<()> {
+fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::Result<()> {
     let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
     let ext: Value = serde_json::from_slice(&fs::read(dir.with_extension("extra.json"))?).unwrap();
     let p = |k: &str| t["params"][k].clone();
@@ -668,7 +668,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
     Ok(())
 }
 
-fn main() -> magpie_core::Result<()> {
+fn main() -> magpiedb::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),

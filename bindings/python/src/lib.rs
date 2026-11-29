@@ -1,4 +1,4 @@
-//! Python binding of magpie-core. `python/magpie/__init__.py` wraps it in the `Store` class.
+//! Python binding of magpiedb. `python/magpiedb/__init__.py` wraps it in the `Store` class.
 //!
 //! Like the Node package, every call crosses the boundary as JSON text: Python sends one argument as JSON
 //! (`json.dumps`), the answer comes back as JSON (`json.loads`). Parsing, the store call and the answer run with the
@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::RwLock;
 use std::time::Duration;
 
-use magpie_core as mc;
+use magpiedb as mc;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -20,7 +20,7 @@ use serde_json::Value;
 
 type Res<T> = std::result::Result<T, String>;
 
-create_exception!(magpie, MagpieError, PyException, "An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write.");
+create_exception!(magpiedb, MagpieError, PyException, "An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write.");
 
 /// Runs `f` with the GIL released. An error or a panic becomes a `MagpieError`.
 fn detached<T: Send>(py: Python<'_>, f: impl FnOnce() -> Res<T> + Send) -> PyResult<T> {
@@ -34,7 +34,7 @@ fn detached<T: Send>(py: Python<'_>, f: impl FnOnce() -> Res<T> + Send) -> PyRes
 }
 
 /// None after `close`.
-#[pyclass(frozen, module = "magpie._native")]
+#[pyclass(frozen, module = "magpiedb._native")]
 struct NativeStore {
     inner: RwLock<Option<mc::Store>>,
 }
@@ -130,7 +130,7 @@ fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
     Err(err)
 }
 
-// Spans, scores, queries and results are the magpie-core types and their JSON shape (camelCase, unknown fields
+// Spans, scores, queries and results are the magpiedb types and their JSON shape (camelCase, unknown fields
 // refused, None = not set). Only the store options have a shape of their own here: the keyword arguments of
 // `Store.open`, so snake_case names (the Node package has the same options in camelCase).
 

@@ -2,8 +2,8 @@
 // Mastra interface: packages/core/src/storage/domains/observability/base.ts in github.com/mastra-ai/mastra.
 // README.md lists what maps, what does not, and which Mastra tests pass.
 
-import { Store } from '@magpie/node';
-import type { Filter, Options as MagpieOptions, Span as MagpieSpan, SpanRef, StoredSpan } from '@magpie/node';
+import { Store } from 'magpiedb';
+import type { Filter, Options as MagpieOptions, Span as MagpieSpan, SpanRef, StoredSpan } from 'magpiedb';
 import { ErrorCategory, ErrorDomain, MastraError } from '@mastra/core/error';
 import {
   BRANCH_SPAN_TYPE_SET,
@@ -51,7 +51,7 @@ import type {
 export interface MagpieObservabilityConfig {
   /** The store folder. One writer process per folder. */
   path: string;
-  /** `@magpie/node` options (durability, commitInterval, compression, ...). */
+  /** `magpiedb` options (durability, commitInterval, compression, ...). */
   options?: MagpieOptions;
 }
 
@@ -576,7 +576,7 @@ export class ObservabilityStorageMagpie extends ObservabilityStorage {
   /**
    * One page of matching spans. Fast path: Magpie counts, sorts by start and cuts the page. Slow path (a condition
    * Magpie cannot check, or endedAt order): every match is read and checked here.
-   * ponytail: slow path reads all matches; add an endedAt sort and "is null" filters to magpie-core when it matters.
+   * ponytail: slow path reads all matches; add an endedAt sort and "is null" filters to magpiedb when it matters.
    */
   async #page(
     filters: Record<string, unknown> | undefined,

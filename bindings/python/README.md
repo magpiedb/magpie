@@ -1,14 +1,14 @@
-# magpie (Python)
+# magpiedb (Python)
 
-The Python package of `magpie-core`: a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
+The Python package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
-Not on PyPI yet. It will be `pip install magpie-traces` (the name `magpie` is taken on PyPI by another project); the import name is `magpie`.
+Not on PyPI yet. It will be `pip install magpiedb`, and the import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project).
 
 ## Example
 
 ```python
 import time
-from magpie import Store
+from magpiedb import Store
 
 now = int(time.time() * 1000)  # times are Unix milliseconds
 with Store.open("./traces") as store:
@@ -31,7 +31,7 @@ uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 .venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
 .venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
 .venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
-.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpie_traces-0.1.0-cp39-abi3-<platform>.whl
+.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpiedb-0.1.0-cp39-abi3-<platform>.whl
 ```
 
 ## API
@@ -59,7 +59,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
 | `close()` | Commits, waits for merges, frees the folder for another writer. A `with` block calls it. | |
 
-Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the `magpie-core` JSON shape (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`): the same as in `@magpie/node` and in the `magpie-server` query API. `testdata/query-examples.json` has examples with their answers, and the Node, server and Python tests all run them. Shapes that are not plain values:
+Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the `magpiedb` JSON shape (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`): the same as in the Node package and in the `magpie-server` query API. `testdata/query-examples.json` has examples with their answers, and the Node, server and Python tests all run them. Shapes that are not plain values:
 
 - text: `{"words": "refund policy"}` (every word) or `{"phrase": "refund policy"}` (the words in this order)
 - sort: `"newest"` (default) or `"oldest"`
@@ -80,7 +80,7 @@ Options are keyword arguments of `Store.open`, in snake_case:
 | `commit_interval` | milliseconds from the first uncommitted write to an automatic commit. `None`: no timer. | 500 |
 | `compression` | `"lz4"` or `{"zstd": level}` (1 to 22). Chosen when the store is created. | `{"zstd": 3}` |
 | `read_only` | open without a writer. Many read-only processes can open one store. | `False` |
-| `max_queued_bytes`, `writer_heap_bytes`, `indexing_threads`, `cluster_by_trace`, `final_segment_bytes`, `trace_cache_spans` | the `magpie-core` options of the same name | the `magpie-core` defaults |
+| `max_queued_bytes`, `writer_heap_bytes`, `indexing_threads`, `cluster_by_trace`, `final_segment_bytes`, `trace_cache_spans` | the `magpiedb` options of the same name | the `magpiedb` defaults |
 
 ## Rules and limits
 

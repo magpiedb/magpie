@@ -1,5 +1,5 @@
-# Types of the magpie package (for type checkers only: `from magpie import Span` works under `if TYPE_CHECKING:`).
-# These are the magpie-core types in their JSON shape, the same as in @magpie/node (index.d.ts) and the magpie-server
+# Types of the magpiedb package (for type checkers only: `from magpiedb import Span` works under `if TYPE_CHECKING:`).
+# These are the types of the Rust crate in their JSON shape, the same as in the Node package (index.d.ts) and the magpie-server
 # API: camelCase keys, unknown keys refused, None = not set. Examples with answers: testdata/query-examples.json.
 # Times are Unix milliseconds. Integers are exact at any size the engine stores (u64): Python ints have no limit.
 # Keys that are Python keywords (`from`) need the TypedDict call form.
@@ -392,7 +392,7 @@ class _Zstd(TypedDict):
 Compression = Union[Literal["lz4"], _Zstd]
 
 class Options(TypedDict, total=False):
-    """The keyword arguments of `Store.open`. Every one is optional; a missing one takes the magpie-core default."""
+    """The keyword arguments of `Store.open`. Every one is optional; a missing one takes the magpiedb default."""
 
     #: Default 'disk'.
     durability: Durability

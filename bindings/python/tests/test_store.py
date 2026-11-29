@@ -8,7 +8,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from magpie import MagpieError, Store
+from magpiedb import MagpieError, Store
 
 ROOT = tempfile.mkdtemp(prefix="magpie-python-test-")
 _n = 0

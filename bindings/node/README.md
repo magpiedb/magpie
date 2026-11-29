@@ -1,13 +1,13 @@
-# @magpie/node
+# magpiedb
 
-The Node.js package of `magpie-core`: a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with napi-rs.
+The Node.js package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with napi-rs.
 
-Not on npm yet: the name and license are not decided (ANU-14).
+Not on npm yet (ANU-23). It will be `npm install magpiedb`, with one `magpiedb-<platform>` package per prebuilt binary.
 
 ## Example
 
 ```js
-import { Store } from '@magpie/node'
+import { Store } from 'magpiedb'
 
 const store = await Store.open('./traces')
 await store.write([
@@ -45,7 +45,7 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
 | `close()` | Commits, waits for merges, frees the folder for another writer. | |
 
-Names are the camelCase names of the `magpie-core` fields (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`). The shapes are the `magpie-core` JSON shapes, the same as in the `magpie-server` query API; `testdata/query-examples.json` has examples with their answers, and both test suites run them. Shapes that are not plain values:
+Names are the camelCase names of the `magpiedb` fields (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`). The shapes are the `magpiedb` JSON shapes, the same as in the `magpie-server` query API; `testdata/query-examples.json` has examples with their answers, and both test suites run them. Shapes that are not plain values:
 
 - text: `{ words: 'refund policy' }` (every word) or `{ phrase: 'refund policy' }` (the words in this order)
 - sort: `'newest'` (default) or `'oldest'`
@@ -59,7 +59,7 @@ Names are the camelCase names of the `magpie-core` fields (`traceId`, `startedAt
 - pages: give the `nextCursor` of a page as `cursor` to get the next one; `nextCursor` is `null` on the last page. Ties: `spanId`, then `traceId` (spans); `traceId` (traces); `sessionId` (sessions). A cursor is a position in the sort order (the key of the last row), not a saved result: each page is read as of its own call, and costs about as much as page 1 (no offset). A row whose sort key does not change is returned exactly once, in order, also while writes go on; a new row that sorts before the position (with `newest`: newer than page 1) is not returned and does not shift later pages; a new row that sorts after it comes on a later page. A trace whose start moves during the walk (an earlier span arrives) can come twice or not at all. A cursor given with another `sort`, or to another list, is an error, and so is a string that is not a cursor.
 - previews: with `previewChars`, every row has `inputPreview` and `outputPreview`: the first `previewChars` characters of each span's `input` and `output` (search); of the root span's `input` and `output` (traces); a root with no input gives the input of the earliest span that has one (start, then span id), a root with no output gives the output of the span that ended last among those that have one (ties: earlier start, then smaller span id). Read from the stored spans: one stored span per search row; one per trace when its root has both texts. Without it, the rows have no such keys
 - group key: the value, the bucket start, or `null` (groupBy `'all'`, or spans with no value)
-- options: `durability` (`'none'`, `'os'`, `'disk'`), `commitInterval` (ms, `null` = no timer), `compression` (`'lz4'` or `{ zstd: 3 }`), `readOnly`, and the other `magpie-core` options
+- options: `durability` (`'none'`, `'os'`, `'disk'`), `commitInterval` (ms, `null` = no timer), `compression` (`'lz4'` or `{ zstd: 3 }`), `readOnly`, and the other `magpiedb` options
 
 Rules:
 

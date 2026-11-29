@@ -4,14 +4,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use magpie_core::{Span, Status};
+use magpiedb::{Span, Status};
 use serde::Serialize;
 
 pub const END_MS: i64 = 1_793_491_200_000; // 2026-11-01T00:00:00Z, same as bench/gen.mjs
 pub const WINDOW_MS: i64 = 30 * 86_400_000;
 pub const AGG_FROM: i64 = END_MS - 7 * 86_400_000;
 /// Q11: Q6 on a window that starts and ends off the hour (20 min 34.567 s after one, 39 min 5.678 s before one),
-/// so saved sums need the spans for the two edges (magpie-core rollup.rs).
+/// so saved sums need the spans for the two edges (magpiedb rollup.rs).
 pub const Q11_FROM: i64 = AGG_FROM + 1_234_567;
 pub const Q11_TO: i64 = END_MS - 86_400_000 - 2_345_678;
 pub const RARE: &str = "zqrareword";
@@ -195,7 +195,7 @@ pub const PREVIEW_CHARS: usize = 100;
 pub const Q19_ENV: &str = "prod";
 pub const HOUR_MS: i64 = 3_600_000;
 
-/// Nano-dollars of a span, as the store keeps them (magpie-core `Span::cost_nanos`).
+/// Nano-dollars of a span, as the store keeps them (magpiedb `Span::cost_nanos`).
 pub fn cost_nanos(s: &Span) -> u64 {
     s.cost.map_or(0, |c| (c * 1e9).round() as u64)
 }

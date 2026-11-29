@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use magpie_core::{Options, Store};
+use magpiedb::{Options, Store};
 
 use crate::Failure;
 
