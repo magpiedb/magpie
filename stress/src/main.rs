@@ -389,6 +389,24 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
     }
     s
 }
+const HOUR: i64 = 3_600_000;
+/// Start of the retention traces `r<k>`: long before every other trace of the crash test, so a drop takes only them.
+const RET_BASE: i64 = 100_000 * HOUR;
+/// Trace `r<k>` has an hour of its own: its root and one span in hour k, one span in hour k + 1. So a drop at an hour
+/// line cuts one of these traces in two. Three traces in a row share a session.
+fn ret_spans(k: u64) -> Vec<Span> {
+    let at = [10, HOUR / 2, HOUR + 5];
+    (0..3u32)
+        .map(|i| {
+            let mut s = gen_span("r", k, i, true);
+            let len = s.ended_at.unwrap() - s.started_at;
+            s.started_at = RET_BASE + k as i64 * HOUR + at[i as usize];
+            s.ended_at = Some(s.started_at + len);
+            s.session_id = Some(format!("rsess{}", k / 3));
+            s
+        })
+        .collect()
+}
 fn gen_score(t: u64, p: &str, v: f64) -> Score {
     let mut s = Score::new(format!("{p}{t}"), "quality", v, 1_700_100_000_000 + t as i64);
     s.source = Some("eval".into());
@@ -611,6 +629,8 @@ enum Op {
     Upsert(Vec<Span>),
     Scores(Vec<Score>),
     Delete(String),
+    /// `drop_before` with this cutoff.
+    Drop(i64),
 }
 /// Score values. By default exact binary fractions. With `--ugly-scores` values such as 1.1600000000000001, which
 /// the write log gives back changed in the last digit (wal.rs reads them with serde_json without float_roundtrip).
@@ -624,6 +644,9 @@ fn nch(j: u64) -> u32 {
 /// Traces `c<j>` start in commit j/4 (root and children are written without an end), end 3 commits later
 /// (every span written again with output, tokens, sometimes an error), get scores, and are deleted later.
 /// Traces `t<n>` are plain `write`s of 5 spans (the old crash workload).
+/// Traces `r<k>` are for retention (`ret_spans`), each with a score. Every 5th group drops everything before the
+/// hour of group k - 4 (the cutoff is given off the hour line): the traces up to r<k-6> go whole, r<k-5> loses its
+/// two spans of hour k - 5 and keeps one, and the trace that the drop before this one cut goes now.
 fn crash_ops(k: u64) -> Vec<Op> {
     let mut r = rng(k * 7919 + 13);
     let mut ops = vec![];
@@ -669,6 +692,11 @@ fn crash_ops(k: u64) -> Vec<Op> {
     if k % 11 == 0 {
         ops.push(Op::Delete("nope".into()));
     }
+    ops.push(Op::Upsert(ret_spans(k)));
+    ops.push(Op::Scores(vec![gen_score(k, "r", 0.25)]));
+    if k % 5 == 0 && k > 6 {
+        ops.push(Op::Drop(RET_BASE + (k as i64 - 4) * HOUR + 1234));
+    }
     ops
 }
 
@@ -677,6 +705,8 @@ struct Model {
     traces: std::collections::HashMap<String, Vec<Span>>,
     scores: std::collections::HashMap<String, Vec<Score>>,
     gone: HashSet<String>,
+    /// What the drops did: calls, spans dropped, traces dropped, traces cut.
+    drops: [u64; 4],
 }
 impl Model {
     fn apply_op(&mut self, op: &Op) {
@@ -702,6 +732,28 @@ impl Model {
                     self.traces.remove(&id);
                     self.scores.remove(&id);
                     self.gone.insert(id);
+                }
+                Op::Drop(cutoff) => {
+                    // the cutoff goes down to a whole hour; a trace with no span left loses its scores
+                    let cutoff = cutoff - cutoff.rem_euclid(HOUR);
+                    self.drops[0] += 1;
+                    let mut emptied = vec![];
+                    for (id, sp) in self.traces.iter_mut() {
+                        let n = sp.len();
+                        sp.retain(|s| s.started_at >= cutoff);
+                        self.drops[1] += (n - sp.len()) as u64;
+                        if sp.is_empty() {
+                            emptied.push(id.clone());
+                        } else if sp.len() < n {
+                            self.drops[3] += 1;
+                        }
+                    }
+                    self.drops[2] += emptied.len() as u64;
+                    for id in emptied {
+                        self.traces.remove(&id);
+                        self.scores.remove(&id);
+                        self.gone.insert(id);
+                    }
                 }
             }
         }
@@ -914,6 +966,7 @@ fn crash(a: &[String]) -> R<()> {
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
         "kills_between_the_two_commits": between,
+        "drops": {"calls": model.drops[0], "spans_dropped": model.drops[1], "traces_dropped": model.drops[2], "traces_cut": model.drops[3]},
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)
@@ -944,6 +997,10 @@ fn child_crash(a: &[String]) -> R<()> {
                 Op::Scores(v) => st.write_scores(v)?,
                 Op::Delete(id) => {
                     st.delete_trace(&id)?;
+                    0
+                }
+                Op::Drop(cutoff) => {
+                    st.drop_before(cutoff)?;
                     0
                 }
             };

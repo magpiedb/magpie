@@ -23,7 +23,21 @@ $B run --name braintrust-25k --spans 3925153 --span-bytes 25000 --query-only   #
 $B run --spans 20000 --span-bytes 5000 --verify            # brute-force check of the generator truth (<= 200 MB raw)
 $B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: trace pages 1, 10, 100, 1000 from their cursors; previews
 $B segments --name 1m-1k --out /tmp/segments.json          # on a kept store: how well its segments follow time
+$B retention --name 1m-1k --keep-share 0.5 --out /tmp/retention.json   # on a kept store: drop the older half; CHANGES the store
 ```
+
+`retention` opens a kept store (or `--store DIR`) as its writer and drops the oldest part of it with
+`Store::drop_before` (ANU-37): the store's time range is cut at `--keep-share` (0.5: the older half goes). With
+`--steps K` the cutoff moves there in K equal steps, one drop each; the data here covers 30 days, so `--keep-share 0.5
+--steps 15` is one drop per day. After each step it closes the store, which waits for the merges that the drop
+started, and opens it again. Per step it reports: spans and traces dropped, traces cut, span segments before, at the
+commit and after the merges, segments that went as whole files, files and bytes freed, documents that merges wrote
+again, dead span documents left, and two times (the drop call, the wait for merges). At the end it checks the store:
+no span before the cutoff, the span count, the count from the saved sums, the span counts of all summaries, and the
+number of trace ids among the spans against the number of summaries; exit code 1 if one is wrong. `--rewrite-dead`
+runs the merge rule that the store does not use (write the segment that crosses the cutoff again when a third of it is
+dead), to compare the two. The store is changed in place: on APFS, `cp -cR bench/scale/work/NAME bench/scale/work/COPY`
+makes a copy that costs no disk, and `--name COPY` runs on it. It prints JSON and writes only to `--out`.
 
 `segments` opens a kept store (or `--store DIR`) read-only and reports how well its segments follow time: how many
 segments cover one moment, how much of the data before a cutoff lies in whole segments, and how many segments a time
