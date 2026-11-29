@@ -124,7 +124,7 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Search inside a word. Sums of scores. Hide private data. "
+          "Sums of scores. Cache tokens and time to first token. Hide private data. "
           "Import from other trace tools. Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
@@ -156,7 +156,7 @@ def engine():
     p.arrow(1035, 560, 1089, 560)
     p.frame(1090, 120, 470, 1040, "Read path")
     reads = [
-        ("search / count / export", "Words and phrases in every script. Filters with AND, OR, NOT. Export: all matches as a file of JSON lines."),
+        ("search / count / export", "Words, phrases and pieces of words, in every script. Filters with AND, OR, NOT. Export: all matches as a file."),
         ("get_trace / trace_spans", "Every span of one trace: the tree. For a big trace: a light list, page by page."),
         ("find_traces", "A tool failed AND model X ran in another span. Also by the cost, time and tokens of a trace. Joins compare trace numbers, not id text."),
         ("find_sessions", "One row per conversation, with its totals."),
@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Search inside a word. "
+          "Import of old data in time order. "
           "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Faster writes into very big traces.", "planned")
     p.legend(1366)
     p.save("engine.svg")
