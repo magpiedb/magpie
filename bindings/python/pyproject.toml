@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+# Not on PyPI. The name `magpie` is taken there by another project: pick the distribution name before a release.
+name = "magpie"
+version = "0.1.0"
+description = "Python package of magpie-core: an embedded trace store for AI agents."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Typing :: Typed",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "magpie._native"

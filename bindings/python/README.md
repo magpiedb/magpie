@@ -1,0 +1,86 @@
+# magpie (Python)
+
+The Python package of `magpie-core`: a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
+
+Not on PyPI yet. The name `magpie` is taken on PyPI by another project, so the release needs a different distribution name. The import name is `magpie`.
+
+## Example
+
+```python
+import time
+from magpie import Store
+
+now = int(time.time() * 1000)  # times are Unix milliseconds
+with Store.open("./traces") as store:
+    store.write([
+        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
+        {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
+    ])
+    store.commit()
+    print(store.search({"filter": {"text": {"words": "refund"}}, "limit": 10}))
+    print(store.find_traces({"anySpan": [{"kind": "tool_call", "hasError": True}], "limit": 10}))
+```
+
+## Install from source
+
+Needs Rust (stable) and `uv` (or any Python 3.9+ with a venv).
+
+```sh
+cd bindings/python
+uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
+.venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
+.venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
+.venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
+.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpie-0.1.0-cp39-abi3-<platform>.whl
+```
+
+## API
+
+Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpie/__init__.pyi`.
+
+| call | returns | benchmark query (bench/SPEC.md) |
+|---|---|---|
+| `Store.open(path, **options)` (same as `Store(path, **options)`) | `Store` | |
+| `write(spans)` | count written. Does not look for an older version. | |
+| `upsert(spans)` | count. Replaces the span with the same `traceId` + `spanId`. | |
+| `write_scores(scores)` | count. Replaces the score with the same trace, span, name, source. | |
+| `delete_trace(trace_id)` | `None` | |
+| `commit()` | operation stamp. Writes become searchable. | |
+| `search({"filter", "sort", "limit"})` | `[{traceId, spanId, startedAt}]` | Q2 |
+| `count(filter=None)` | number of spans | Q1, Q3, Q8 |
+| `get_trace(trace_id)` | every span, every key | Q4 |
+| `get_scores(trace_id)` | every score of the trace | |
+| `find_traces({"filter", "anySpan", "anyScore", "sort", "limit"})` | `{count, traces: [summary]}` | Q5, Q7 |
+| `aggregate({"filter", "groupBy", "metrics"})` | `[{key, count, sums}]` | Q6 |
+| `span_count()`, `trace_count()`, `segment_count()`, `disk_bytes()` | int | |
+| `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
+| `close()` | Commits, waits for merges, frees the folder for another writer. A `with` block calls it. | |
+
+Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the `magpie-core` JSON shape (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`): the same as in `@magpie/node` and in the `magpie-server` query API. `testdata/query-examples.json` has examples with their answers, and the Node, server and Python tests all run them. Shapes that are not plain values:
+
+- text: `{"words": "refund policy"}` (every word) or `{"phrase": "refund policy"}` (the words in this order)
+- sort: `"newest"` (default) or `"oldest"`
+- groupBy: `"all"`, `{"field": "model"}` (also `traceId`, `kind`, `userId`, `sessionId`, `name`), `{"time": {"bucketMs": 3600000}}`
+- metrics: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`
+- attributes filter: `[("user.plan", "pro")]` (pairs of path and value) or `{"user.plan": "pro"}`
+- `limit` (search, find_traces): default 50. `groupBy`: default `"all"`
+- group key: the value, the bucket start, or `None` (groupBy `"all"`, or spans with no value)
+
+Options are keyword arguments of `Store.open`, in snake_case:
+
+| option | values | default |
+|---|---|---|
+| `durability` | `"none"` (no write log), `"os"` (survives a crash of the process), `"disk"` (survives a crash of the machine) | `"disk"` |
+| `commit_interval` | milliseconds from the first uncommitted write to an automatic commit. `None`: no timer. | 500 |
+| `compression` | `"lz4"` or `{"zstd": level}` (1 to 22). Chosen when the store is created. | `{"zstd": 3}` |
+| `read_only` | open without a writer. Many read-only processes can open one store. | `False` |
+| `max_queued_bytes`, `writer_heap_bytes`, `indexing_threads`, `cluster_by_trace`, `final_segment_bytes`, `trace_cache_spans` | the `magpie-core` options of the same name | the `magpie-core` defaults |
+
+## Rules and limits
+
+- A key the package does not know is an error, not ignored: a typo like `inputToken` must not lose data or widen a filter. The error names the key: ``span 0: unknown field `inputToken` ``. `None` means "not set".
+- Errors from the engine are `magpie.MagpieError` (a subclass of `Exception`), with the engine's message. That includes bad input: the engine finds it when it reads the call. A value that JSON cannot hold is Python's own error, raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime` (send times as int milliseconds).
+- Times are Unix milliseconds (int). Integers are exact at every size the engine stores (u64 for tokens and sums, i64 for times): Python ints have no limit, so sums above 2^53 stay exact. Larger numbers are an error.
+- One writer per folder. Other processes can open it with `read_only=True`.
+- Use a `with` block or call `close()`. It commits what is left and frees the folder.
+- Each call sends its argument as JSON text to the engine and gets the answer back as JSON text (`json` from the standard library). No asyncio API, and no wheel for the free-threaded Python build (abi3 does not support it).

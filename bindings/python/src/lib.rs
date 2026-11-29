@@ -1,0 +1,203 @@
+//! Python binding of magpie-core. `python/magpie/__init__.py` wraps it in the `Store` class.
+//!
+//! Like the Node package, every call crosses the boundary as JSON text: Python sends one argument as JSON
+//! (`json.dumps`), the answer comes back as JSON (`json.loads`). Parsing, the store call and the answer run with the
+//! GIL released (`Python::detach`, the new name of `allow_threads`), so other Python threads run meanwhile. Input is
+//! checked when it is parsed (unknown fields, wrong types), so a bad call is a `MagpieError` with the engine's
+//! message, never a crash.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::RwLock;
+use std::time::Duration;
+
+use magpie_core as mc;
+use pyo3::create_exception;
+use pyo3::exceptions::PyException;
+use pyo3::prelude::*;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+type Res<T> = std::result::Result<T, String>;
+
+create_exception!(magpie, MagpieError, PyException, "An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write.");
+
+/// Runs `f` with the GIL released. An error or a panic becomes a `MagpieError`.
+fn detached<T: Send>(py: Python<'_>, f: impl FnOnce() -> Res<T> + Send) -> PyResult<T> {
+    match py.detach(|| catch_unwind(AssertUnwindSafe(f))) {
+        Ok(r) => r.map_err(MagpieError::new_err),
+        Err(p) => {
+            let why = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+            Err(MagpieError::new_err(format!("magpie: internal error: {why}")))
+        }
+    }
+}
+
+/// None after `close`.
+#[pyclass(frozen, module = "magpie._native")]
+struct NativeStore {
+    inner: RwLock<Option<mc::Store>>,
+}
+
+#[pyfunction]
+fn open(py: Python<'_>, path: String, options: String) -> PyResult<NativeStore> {
+    detached(py, move || {
+        if path.is_empty() {
+            return Err("path must not be empty".into());
+        }
+        let opts = parse::<Option<OptionsPy>>(&options)?.unwrap_or_default().into_core()?;
+        let store = mc::Store::open(path, opts).map_err(|e| e.to_string())?;
+        Ok(NativeStore { inner: RwLock::new(Some(store)) })
+    })
+}
+
+#[pymethods]
+impl NativeStore {
+    /// Runs call `op` with its argument `arg` (JSON). Returns the answer as JSON.
+    fn call(&self, py: Python<'_>, op: String, arg: String) -> PyResult<String> {
+        detached(py, || {
+            let guard = self.inner.read().map_err(|_| "store lock poisoned")?;
+            run(guard.as_ref().ok_or("store is closed")?, &op, &arg)
+        })
+    }
+
+    /// Waits for running calls, then commits, waits for merges and releases the writer lock. A second close does
+    /// nothing.
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        detached(py, || {
+            let store = self.inner.write().map_err(|_| "store lock poisoned")?.take();
+            store.map_or(Ok(()), |s| s.close().map_err(|e| e.to_string()))
+        })
+    }
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(open, m)?)?;
+    m.add_class::<NativeStore>()?;
+    m.add("MagpieError", m.py().get_type::<MagpieError>())?;
+    Ok(())
+}
+
+// Python ints have no size limit and serde_json writes u64 as digits, so sums come back exact (Node has to refuse
+// sums above 2^53; this binding does not).
+fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
+    let e = |e: mc::Error| e.to_string();
+    match op {
+        "write" => out(s.write(items::<mc::Span>(arg, "span")?).map_err(e)?),
+        "upsert" => out(s.upsert(items::<mc::Span>(arg, "span")?).map_err(e)?),
+        "write_scores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
+        "delete_trace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
+        "commit" => out(s.commit().map_err(e)?),
+        "search" => {
+            let q: mc::SearchQuery = parse(arg)?;
+            out(s.search(&q.filter, q.sort, q.limit).map_err(e)?)
+        }
+        "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
+        "get_trace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
+        "get_scores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
+        "find_traces" => out(s.find_traces(&parse(arg)?).map_err(e)?),
+        "aggregate" => {
+            let q: mc::AggregateQuery = parse(arg)?;
+            out(s.aggregate(&q.filter, q.group_by, &q.metrics).map_err(e)?)
+        }
+        "span_count" => out(s.span_count()),
+        "trace_count" => out(s.trace_count()),
+        "segment_count" => out(s.segment_count()),
+        "disk_bytes" => out(s.disk_bytes().map_err(e)?),
+        "refresh" => out(s.refresh().map_err(e)?),
+        _ => Err(format!("unknown call {op:?}")),
+    }
+}
+
+fn out(v: impl Serialize) -> Res<String> {
+    serde_json::to_string(&v).map_err(|e| e.to_string())
+}
+
+fn parse<T: DeserializeOwned>(arg: &str) -> Res<T> {
+    serde_json::from_str(arg).map_err(|e| e.to_string())
+}
+
+/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The array is parsed straight
+/// to `T` (twice as fast as through `Value`); only a failed parse is done again, item by item, to find the item.
+fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
+    let err = match serde_json::from_str(arg) {
+        Ok(v) => return Ok(v),
+        Err(e) => e.to_string(),
+    };
+    let items: Vec<Value> = parse(arg).map_err(|e| format!("expected an array of {what} objects: {e}"))?;
+    for (i, v) in items.into_iter().enumerate() {
+        serde_json::from_value::<T>(v).map_err(|e| format!("{what} {i}: {e}"))?;
+    }
+    Err(err)
+}
+
+// Spans, scores, queries and results are the magpie-core types and their JSON shape (camelCase, unknown fields
+// refused, None = not set). Only the store options have a shape of their own here: the keyword arguments of
+// `Store.open`, so snake_case names (the Node package has the same options in camelCase).
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum DurabilityPy {
+    None,
+    Os,
+    Disk,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum CompressionPy {
+    Lz4,
+    Zstd(i32),
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct OptionsPy {
+    durability: Option<DurabilityPy>,
+    /// Milliseconds. Absent: the default. `None`: no timer.
+    #[serde(default, deserialize_with = "present")]
+    commit_interval: Option<Option<u64>>,
+    max_queued_bytes: Option<usize>,
+    writer_heap_bytes: Option<usize>,
+    indexing_threads: Option<usize>,
+    compression: Option<CompressionPy>,
+    cluster_by_trace: Option<bool>,
+    final_segment_bytes: Option<u64>,
+    trace_cache_spans: Option<usize>,
+    read_only: Option<bool>,
+}
+
+/// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl OptionsPy {
+    fn into_core(self) -> Res<mc::Options> {
+        let d = mc::Options::default();
+        let compression = match self.compression {
+            None => d.compression,
+            Some(CompressionPy::Lz4) => mc::Compression::Lz4,
+            Some(CompressionPy::Zstd(l)) if (1..=22).contains(&l) => mc::Compression::Zstd(l),
+            Some(CompressionPy::Zstd(l)) => return Err(format!("zstd level must be 1 to 22, got {l}")),
+        };
+        Ok(mc::Options {
+            durability: match self.durability {
+                None => d.durability,
+                Some(DurabilityPy::None) => mc::Durability::None,
+                Some(DurabilityPy::Os) => mc::Durability::Os,
+                Some(DurabilityPy::Disk) => mc::Durability::Disk,
+            },
+            commit_interval: self.commit_interval.map_or(d.commit_interval, |ms| ms.map(Duration::from_millis)),
+            max_queued_bytes: self.max_queued_bytes.unwrap_or(d.max_queued_bytes),
+            writer_heap_bytes: self.writer_heap_bytes.unwrap_or(d.writer_heap_bytes),
+            indexing_threads: self.indexing_threads.unwrap_or(d.indexing_threads),
+            compression,
+            cluster_by_trace: self.cluster_by_trace.unwrap_or(d.cluster_by_trace),
+            final_segment_bytes: self.final_segment_bytes.unwrap_or(d.final_segment_bytes),
+            trace_cache_spans: self.trace_cache_spans.unwrap_or(d.trace_cache_spans),
+            read_only: self.read_only.unwrap_or(d.read_only),
+        })
+    }
+}

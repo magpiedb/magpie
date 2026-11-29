@@ -1,0 +1,326 @@
+# Types of the magpie package (for type checkers only: `from magpie import Span` works under `if TYPE_CHECKING:`).
+# These are the magpie-core types in their JSON shape, the same as in @magpie/node (index.d.ts) and the magpie-server
+# API: camelCase keys, unknown keys refused, None = not set. Examples with answers: testdata/query-examples.json.
+# Times are Unix milliseconds. Integers are exact at any size the engine stores (u64): Python ints have no limit.
+# Keys that are Python keywords (`from`) need the TypedDict call form.
+
+import os
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, TypedDict, Union
+
+from typing_extensions import Unpack
+
+__all__ = ["Store", "MagpieError"]
+
+Status = Literal["unset", "ok", "error"]
+
+class _SpanRequired(TypedDict):
+    traceId: str
+    spanId: str
+    #: `agent_run`, `model_generation`, `tool_call`, ... Exact match.
+    kind: str
+    startedAt: int
+
+class Span(_SpanRequired, total=False):
+    """One unit of work in an agent run: the agent run itself, a model call, a tool call."""
+
+    #: None = the root span of the trace.
+    parentSpanId: Optional[str]
+    name: Optional[str]
+    model: Optional[str]
+    userId: Optional[str]
+    sessionId: Optional[str]
+    service: Optional[str]
+    environment: Optional[str]
+    tags: Optional[List[str]]
+    #: None = still running. Write the span again with `upsert` when it ends.
+    endedAt: Optional[int]
+    inputTokens: Optional[int]
+    outputTokens: Optional[int]
+    #: US dollars. Stored as whole nano-dollars, so values round to 9 decimals.
+    cost: Optional[float]
+    status: Optional[Status]
+    #: Error message. A span counts as failed when `status` is `'error'` or `error` is set.
+    error: Optional[str]
+    input: Optional[str]
+    output: Optional[str]
+    #: A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`).
+    attributes: Optional[Dict[str, Any]]
+    #: A JSON array of span events. Stored, not indexed.
+    events: Optional[List[Any]]
+
+class StoredSpan(TypedDict):
+    """A span as `get_trace` returns it: every key is present."""
+
+    traceId: str
+    spanId: str
+    parentSpanId: Optional[str]
+    name: str
+    kind: str
+    model: Optional[str]
+    userId: Optional[str]
+    sessionId: Optional[str]
+    service: Optional[str]
+    environment: Optional[str]
+    tags: List[str]
+    startedAt: int
+    endedAt: Optional[int]
+    inputTokens: int
+    outputTokens: int
+    cost: Optional[float]
+    status: Status
+    error: Optional[str]
+    input: str
+    output: str
+    attributes: Optional[Dict[str, Any]]
+    events: Optional[List[Any]]
+
+class _ScoreRequired(TypedDict):
+    traceId: str
+    name: str
+    value: float
+    at: int
+
+class Score(_ScoreRequired, total=False):
+    """A number or a label on a trace or a span."""
+
+    #: None = the score is on the whole trace.
+    spanId: Optional[str]
+    label: Optional[str]
+    #: Who gave it. Scores with the same trace, span, name and source replace each other.
+    source: Optional[str]
+    comment: Optional[str]
+
+class StoredScore(TypedDict):
+    traceId: str
+    spanId: Optional[str]
+    name: str
+    value: float
+    label: Optional[str]
+    source: Optional[str]
+    comment: Optional[str]
+    at: int
+
+class _Words(TypedDict):
+    words: str
+
+class _Phrase(TypedDict):
+    phrase: str
+
+#: Words: every word must occur (in input or output). Phrase: the words next to each other, in order.
+Text = Union[_Words, _Phrase]
+
+AttributeValue = Union[str, int, float, bool]
+
+#: Conditions on one span. All set conditions must hold. `{}` matches every span.
+#: `from`: startedAt >= from. `to`: startedAt < to. `tag`: the span has this tag. `hasError`: failed spans, or spans
+#: that did not fail. `rootOnly`: only spans with no parent. `attributes`: exact match on attribute values, as
+#: (path, value) pairs (`[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`) or a dict of path: value.
+Filter = TypedDict(
+    "Filter",
+    {
+        "text": Optional[Text],
+        "traceId": Optional[str],
+        "kind": Optional[str],
+        "model": Optional[str],
+        "userId": Optional[str],
+        "sessionId": Optional[str],
+        "name": Optional[str],
+        "service": Optional[str],
+        "environment": Optional[str],
+        "tag": Optional[str],
+        "hasError": Optional[bool],
+        "from": Optional[int],
+        "to": Optional[int],
+        "rootOnly": Optional[bool],
+        "attributes": Union[Sequence[Union[Tuple[str, AttributeValue], List[AttributeValue]]], Dict[str, AttributeValue], None],
+    },
+    total=False,
+)
+
+#: newest: startedAt descending. oldest: ascending. Ties: id ascending.
+Sort = Literal["newest", "oldest"]
+
+class SearchQuery(TypedDict, total=False):
+    filter: Optional[Filter]
+    sort: Optional[Sort]
+    #: Default 50.
+    limit: Optional[int]
+
+class SpanRef(TypedDict):
+    traceId: str
+    spanId: str
+    startedAt: int
+
+#: Conditions on a whole trace. `userId`: the root span's user, or else the user of the earliest span that has one.
+#: `name`: the name of the root span. `hasError`: traces with a failed span, or traces with none. `from` / `to`: the
+#: trace started at or after / before this time (a trace starts when its earliest span starts). `tag`, `service`,
+#: `environment`: a span of the trace has this value.
+TraceFilter = TypedDict(
+    "TraceFilter",
+    {
+        "traceId": Optional[str],
+        "userId": Optional[str],
+        "sessionId": Optional[str],
+        "name": Optional[str],
+        "hasError": Optional[bool],
+        "from": Optional[int],
+        "to": Optional[int],
+        "tag": Optional[str],
+        "service": Optional[str],
+        "environment": Optional[str],
+    },
+    total=False,
+)
+
+class _ScoreFilterRequired(TypedDict):
+    name: str
+
+class ScoreFilter(_ScoreFilterRequired, total=False):
+    """A condition on the scores of a trace (on the trace or on one of its spans)."""
+
+    #: value >= min
+    min: Optional[float]
+    #: value <= max
+    max: Optional[float]
+    label: Optional[str]
+    source: Optional[str]
+
+class TraceQuery(TypedDict, total=False):
+    """Traces that match `filter`, that have at least one matching span for each `anySpan` entry, and at least one
+    matching score for each `anyScore` entry. Different entries may match different spans."""
+
+    filter: Optional[TraceFilter]
+    anySpan: Optional[List[Filter]]
+    anyScore: Optional[List[ScoreFilter]]
+    #: By trace start; ties by trace id ascending.
+    sort: Optional[Sort]
+    #: 0 = only the count. Default 50.
+    limit: Optional[int]
+
+class TraceRef(TypedDict):
+    traceId: str
+    #: The span with no parent. If the trace has none, its earliest span.
+    rootSpanId: str
+    #: Start of the earliest span.
+    startedAt: int
+    #: End of the latest span. None while no span has ended.
+    endedAt: Optional[int]
+    name: Optional[str]
+    userId: Optional[str]
+    sessionId: Optional[str]
+    spanCount: int
+    errorCount: int
+    inputTokens: int
+    outputTokens: int
+    costNanos: int
+
+class TraceList(TypedDict):
+    #: All matching traces, not only the returned ones.
+    count: int
+    traces: List[TraceRef]
+
+StrField = Literal["traceId", "kind", "model", "userId", "sessionId", "name"]
+
+class _ByField(TypedDict):
+    field: StrField
+
+class _Bucket(TypedDict):
+    bucketMs: int
+
+class _ByTime(TypedDict):
+    time: _Bucket
+
+#: all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch.
+GroupBy = Union[Literal["all"], _ByField, _ByTime]
+
+#: costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
+Metric = Literal["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]
+
+class AggregateQuery(TypedDict, total=False):
+    filter: Optional[Filter]
+    #: Default 'all'.
+    groupBy: Optional[GroupBy]
+    metrics: Optional[List[Metric]]
+
+class GroupRow(TypedDict):
+    #: groupBy 'all': None. field: the value, or None for spans with no value. time: the bucket start.
+    key: Union[str, int, None]
+    #: Number of spans in the group.
+    count: int
+    #: One exact integer sum per requested metric, in the requested order.
+    sums: List[int]
+
+#: What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine.
+Durability = Literal["none", "os", "disk"]
+
+class _Zstd(TypedDict):
+    zstd: int
+
+#: Doc store compression. Chosen when the store is created. zstd level: 1 to 22.
+Compression = Union[Literal["lz4"], _Zstd]
+
+class Options(TypedDict, total=False):
+    """The keyword arguments of `Store.open`. Every one is optional; a missing one takes the magpie-core default."""
+
+    #: Default 'disk'.
+    durability: Durability
+    #: Milliseconds from the first uncommitted write to an automatic commit. Default 500. None: no timer.
+    commit_interval: Optional[int]
+    #: `write` waits when this many bytes are accepted but not yet indexed. Default 256 MiB.
+    max_queued_bytes: int
+    #: Memory the writer may use before it flushes a segment. Default 256 MiB.
+    writer_heap_bytes: int
+    #: Threads that build the index. Default 1.
+    indexing_threads: int
+    #: Default {'zstd': 3}.
+    compression: Compression
+    #: Keep every segment sorted by trace. Chosen when the store is created. Default False.
+    cluster_by_trace: bool
+    #: A segment with more span text than this is not merged again. Default 1 GiB.
+    final_segment_bytes: int
+    #: Spans of recent traces the writer remembers. Default 500000.
+    trace_cache_spans: int
+    #: Open without a writer. Many read-only processes can open one store. Default False.
+    read_only: bool
+
+class MagpieError(Exception):
+    """An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write."""
+
+class Store:
+    """A trace store in one folder. One writer per folder; any number of read-only stores."""
+
+    def __init__(self, path: Union[str, os.PathLike[str]], **options: Unpack[Options]) -> None: ...
+    @classmethod
+    def open(cls, path: Union[str, os.PathLike[str]], **options: Unpack[Options]) -> "Store":
+        """Opens or creates the store in `path`. The same as `Store(path, **options)`."""
+    def write(self, spans: Sequence[Span]) -> int:
+        """Adds spans (no check for an older version). Searchable after the next commit. Returns the count."""
+    def upsert(self, spans: Sequence[Span]) -> int:
+        """Adds spans, each replacing the stored span with the same traceId and spanId."""
+    def write_scores(self, scores: Sequence[Score]) -> int:
+        """Adds scores. A score replaces the one with the same trace, span, name and source."""
+    def delete_trace(self, trace_id: str) -> None:
+        """Removes a trace: its spans, scores and summary. Takes effect at the next commit."""
+    def commit(self) -> int:
+        """Makes everything written so far durable and searchable. Returns the commit's operation stamp."""
+    def search(self, query: SearchQuery) -> List[SpanRef]:
+        """Matching spans, sorted by time."""
+    def count(self, filter: Optional[Filter] = None) -> int: ...
+    def get_trace(self, trace_id: str) -> List[StoredSpan]:
+        """Every span of one trace with all fields, by startedAt, then spanId."""
+    def get_scores(self, trace_id: str) -> List[StoredScore]:
+        """Every score of one trace, by time, then name."""
+    def find_traces(self, query: TraceQuery) -> TraceList: ...
+    def aggregate(self, query: AggregateQuery) -> List[GroupRow]:
+        """Count and exact integer sums per group, over matching spans. Rows sorted by key."""
+    def span_count(self) -> int: ...
+    def trace_count(self) -> int: ...
+    def segment_count(self) -> int: ...
+    def disk_bytes(self) -> int:
+        """Bytes of all files in the store directory."""
+    def refresh(self) -> None:
+        """Picks up commits made by the writer process (read-only stores also do this on their own)."""
+    def close(self) -> None:
+        """Commits, waits for merges and releases the writer lock. Later calls raise MagpieError."""
+    def __enter__(self) -> "Store": ...
+    def __exit__(self, *exc: object) -> None: ...

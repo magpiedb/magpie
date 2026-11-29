@@ -1,0 +1,367 @@
+# .venv/bin/python -m unittest discover -s tests   (after `maturin develop --release`)
+# The same cases as bindings/node/test/store.test.mjs, plus what is different in Python (exact big ints, threads, with).
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+from magpie import MagpieError, Store
+
+ROOT = tempfile.mkdtemp(prefix="magpie-python-test-")
+_n = 0
+
+
+def new_dir():
+    global _n
+    _n += 1
+    return os.path.join(ROOT, f"s{_n}")
+
+
+def tearDownModule():
+    shutil.rmtree(ROOT, ignore_errors=True)
+
+
+# No write log and no timer: the tests commit when they want, and do few disk flushes (AGENTS.md rule 2).
+QUIET = dict(durability="none", commit_interval=None)
+
+
+# 3 traces, 7 spans. Expected answers below are worked out by hand from these.
+def spans():
+    return [
+        {"traceId": "t1", "spanId": "r1", "name": "chat", "kind": "agent_run", "userId": "u1", "sessionId": "s1", "service": "api",
+         "environment": "prod", "tags": ["beta"], "startedAt": 1000, "endedAt": 5000, "input": "please refund my order", "output": "refund policy applies"},
+        {"traceId": "t1", "spanId": "m1", "parentSpanId": "r1", "kind": "model_generation", "model": "gpt-x", "userId": "u1", "sessionId": "s1",
+         "startedAt": 1100, "endedAt": 1600, "inputTokens": 100, "outputTokens": 50, "cost": 0.0015,
+         "input": "what is the refund policy", "output": "the refund policy is thirty days"},
+        {"traceId": "t1", "spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "userId": "u1", "sessionId": "s1",
+         "startedAt": 1700, "endedAt": 1900, "status": "error", "error": "timeout", "input": "lookup order",
+         "attributes": {"user": {"plan": "pro"}, "retries": 2}, "events": [{"name": "retry"}]},
+        {"traceId": "t2", "spanId": "r2", "kind": "agent_run", "userId": "u2", "startedAt": 2000, "endedAt": 3000, "input": "hello world"},
+        {"traceId": "t2", "spanId": "m2", "parentSpanId": "r2", "kind": "model_generation", "model": "gpt-y", "userId": "u2",
+         "startedAt": 2100, "endedAt": 2600, "inputTokens": 10, "outputTokens": 5, "cost": 0.0001, "input": "policy refund"},
+        {"traceId": "t3", "spanId": "r3", "kind": "agent_run", "userId": "u1", "startedAt": 3000, "input": "refund"},
+        {"traceId": "t3", "spanId": "tl3", "parentSpanId": "r3", "kind": "tool_call", "userId": "u1", "startedAt": 3100, "endedAt": 3200, "input": "refund lookup"},
+    ]
+
+
+def filled():
+    s = Store.open(new_dir(), **QUIET)
+    assert s.write(spans()) == 7
+    s.commit()
+    return s
+
+
+class StoreTest(unittest.TestCase):
+    def test_open_write_commit_counts_get_trace_returns_every_field(self):
+        with filled() as s:
+            self.assertEqual(s.span_count(), 7)
+            self.assertEqual(s.trace_count(), 3)
+            self.assertGreaterEqual(s.segment_count(), 1)
+            self.assertGreater(s.disk_bytes(), 0)
+            t1 = s.get_trace("t1")
+            self.assertEqual([x["spanId"] for x in t1], ["r1", "m1", "tl1"])
+            self.assertEqual(t1[2], {
+                "traceId": "t1", "spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "model": None, "userId": "u1",
+                "sessionId": "s1", "service": None, "environment": None, "tags": [], "startedAt": 1700, "endedAt": 1900, "inputTokens": 0,
+                "outputTokens": 0, "cost": None, "status": "error", "error": "timeout", "input": "lookup order", "output": "",
+                "attributes": {"user": {"plan": "pro"}, "retries": 2}, "events": [{"name": "retry"}],
+            })
+            self.assertEqual(t1[1]["cost"], 0.0015)
+            self.assertEqual(t1[0]["tags"], ["beta"])
+            self.assertEqual(s.get_trace("nope"), [])
+
+    def test_write_appends_upsert_replaces(self):
+        with Store.open(new_dir(), **QUIET) as s:
+            start = {"traceId": "t", "spanId": "a", "kind": "agent_run", "startedAt": 10}
+            s.upsert([start])
+            s.commit()
+            s.upsert([{**start, "endedAt": 20, "output": "done", "inputTokens": 3}])
+            s.commit()
+            self.assertEqual(s.span_count(), 1)
+            [got] = s.get_trace("t")
+            self.assertEqual((got["endedAt"], got["output"], got["inputTokens"]), (20, "done", 3))
+            s.write([start])
+            s.commit()
+            self.assertEqual(s.span_count(), 2, "write does not look for an older version")
+
+    def test_scores_write_replace_get_scores_find_traces_any_score(self):
+        with filled() as s:
+            s.write_scores([
+                {"traceId": "t1", "name": "quality", "value": 0.9, "at": 1},
+                {"traceId": "t2", "name": "quality", "value": 0.2, "at": 1, "source": "human", "label": "fail", "comment": "wrong"},
+                {"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1, "at": 2},
+            ])
+            s.commit()
+            self.assertEqual(s.write_scores([{"traceId": "t1", "name": "quality", "value": 0.4, "at": 3}]), 1)
+            s.commit()
+            self.assertEqual(s.get_scores("t1"), [
+                {"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1, "label": None, "source": None, "comment": None, "at": 2},
+                {"traceId": "t1", "spanId": None, "name": "quality", "value": 0.4, "label": None, "source": None, "comment": None, "at": 3},
+            ])
+
+            def ids(any_score):
+                return [t["traceId"] for t in s.find_traces({"anyScore": any_score, "limit": 10})["traces"]]
+
+            self.assertEqual(ids([{"name": "quality", "min": 0.3}]), ["t1"])
+            self.assertEqual(ids([{"name": "quality", "max": 0.3}]), ["t2"])
+            self.assertEqual(ids([{"name": "quality", "label": "fail", "source": "human"}]), ["t2"])
+            self.assertEqual(ids([{"name": "quality"}, {"name": "hallucination"}]), ["t1"])
+
+    def test_delete_trace_removes_spans_scores_and_summary(self):
+        with filled() as s:
+            s.write_scores([{"traceId": "t2", "name": "q", "value": 1, "at": 1}])
+            s.commit()
+            self.assertIsNone(s.delete_trace("t2"))
+            s.commit()
+            self.assertEqual(s.span_count(), 5)
+            self.assertEqual(s.trace_count(), 2)
+            self.assertEqual(s.get_trace("t2"), [])
+            self.assertEqual(s.get_scores("t2"), [])
+
+    def test_search_words_phrase_sort_limit(self):
+        with filled() as s:
+            def ids(q):
+                return [h["spanId"] for h in s.search(q)]
+
+            self.assertEqual(ids({"filter": {"text": {"words": "refund"}}, "limit": 3}), ["tl3", "r3", "m2"])
+            self.assertEqual(ids({"filter": {"text": {"words": "refund"}}, "sort": "oldest", "limit": 2}), ["r1", "m1"])
+            self.assertEqual(ids({"filter": {"text": {"phrase": "refund policy"}}, "limit": 10}), ["m1", "r1"])
+            self.assertEqual(s.search({"filter": {"kind": "tool_call"}, "sort": "newest", "limit": 1}),
+                             [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}])
+            self.assertEqual(s.search({"limit": 0}), [])
+
+    def test_count_every_filter_field(self):
+        with filled() as s:
+            cases = [
+                (None, 7), ({}, 7),
+                ({"text": {"words": "refund"}}, 5), ({"text": {"words": "refund policy"}}, 3), ({"text": {"phrase": "refund policy"}}, 2),
+                ({"traceId": "t2"}, 2), ({"kind": "tool_call"}, 2), ({"model": "gpt-x"}, 1), ({"userId": "u1"}, 5),
+                ({"sessionId": "s1"}, 3), ({"name": "lookup"}, 1), ({"service": "api"}, 1), ({"environment": "prod"}, 1),
+                ({"tag": "beta"}, 1), ({"hasError": True}, 1), ({"hasError": False}, 6), ({"from": 2000, "to": 3000}, 2),
+                ({"rootOnly": True}, 3), ({"attributes": [["user.plan", "pro"]]}, 1), ({"attributes": [["retries", 2]]}, 1),
+                ({"attributes": [("user.plan", "pro")]}, 1), ({"attributes": {"user.plan": "pro"}}, 1),
+                ({"attributes": [["user.plan", "free"]]}, 0), ({"text": {"words": "refund"}, "kind": "tool_call", "from": 3000}, 1),
+                ({"kind": "agent_run", "model": None, "rootOnly": None}, 3),
+            ]
+            for f, want in cases:
+                self.assertEqual(s.count(f), want, f)
+            self.assertEqual(s.count(), 7)
+
+    def test_find_traces_every_trace_filter_field_any_span_sort_limit_summaries(self):
+        with filled() as s:
+            def ids(q):
+                return [t["traceId"] for t in s.find_traces({"limit": 10, **q})["traces"]]
+
+            self.assertEqual(ids({}), ["t3", "t2", "t1"])
+            self.assertEqual(ids({"filter": {"userId": "u1"}}), ["t3", "t1"])
+            self.assertEqual(ids({"filter": {"traceId": "t2"}}), ["t2"])
+            self.assertEqual(ids({"filter": {"sessionId": "s1"}}), ["t1"])
+            self.assertEqual(ids({"filter": {"name": "chat"}}), ["t1"])
+            self.assertEqual(ids({"filter": {"hasError": True}}), ["t1"])
+            self.assertEqual(ids({"filter": {"hasError": False}}), ["t3", "t2"])
+            self.assertEqual(ids({"filter": {"from": 2000}}), ["t3", "t2"])
+            self.assertEqual(ids({"filter": {"to": 2000}}), ["t1"])
+            self.assertEqual(ids({"filter": {"tag": "beta", "service": "api", "environment": "prod"}}), ["t1"])
+            self.assertEqual(ids({"anySpan": [{"kind": "tool_call", "hasError": True}, {"kind": "model_generation", "model": "gpt-x"}]}), ["t1"])
+            self.assertEqual(ids({"anySpan": [{"kind": "tool_call", "hasError": True}, {"model": "gpt-y"}]}), [])
+            self.assertEqual(ids({"anySpan": [{"text": {"words": "hello"}}]}), ["t2"])
+            self.assertEqual(ids({"sort": "oldest", "limit": 2}), ["t1", "t2"])
+            self.assertEqual(s.find_traces({"limit": 0}), {"count": 3, "traces": []})
+            self.assertEqual(s.find_traces({"filter": {"traceId": "t1"}, "limit": 1}), {
+                "count": 1,
+                "traces": [{"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1",
+                            "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}],
+            })
+            [t3] = s.find_traces({"filter": {"traceId": "t3"}, "limit": 1})["traces"]
+            self.assertEqual(t3["endedAt"], 3200)
+            self.assertIsNone(t3["name"])
+
+    def test_aggregate_all_field_time_every_metric_exact_sums(self):
+        with filled() as s:
+            metrics = ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]
+            self.assertEqual(s.aggregate({"groupBy": "all", "metrics": metrics}), [{"key": None, "count": 7, "sums": [110, 55, 165, 1600000, 6300]}])
+            self.assertEqual(s.aggregate({"filter": {"kind": "model_generation"}, "groupBy": {"field": "model"}, "metrics": ["totalTokens"]}), [
+                {"key": "gpt-x", "count": 1, "sums": [150]},
+                {"key": "gpt-y", "count": 1, "sums": [15]},
+            ])
+            self.assertEqual(s.aggregate({"groupBy": {"field": "model"}})[0], {"key": None, "count": 5, "sums": []}, "spans with no model")
+            self.assertEqual(s.aggregate({"groupBy": {"field": "userId"}, "metrics": ["inputTokens"]}), [
+                {"key": "u1", "count": 5, "sums": [100]},
+                {"key": "u2", "count": 2, "sums": [10]},
+            ])
+            self.assertEqual(s.aggregate({"filter": {"rootOnly": True}, "groupBy": {"time": {"bucketMs": 1000}}}), [
+                {"key": 1000, "count": 1, "sums": []},
+                {"key": 2000, "count": 1, "sums": []},
+                {"key": 3000, "count": 1, "sums": []},
+            ])
+            for field in ["traceId", "kind", "sessionId", "name"]:
+                self.assertEqual(sum(r["count"] for r in s.aggregate({"groupBy": {"field": field}})), 7, field)
+
+    def test_ints_above_2_to_the_53_stay_exact(self):
+        # Node has to refuse these sums (a JavaScript number is a float). A Python int holds them exactly.
+        big = 2**53 + 1
+        with Store.open(new_dir(), **QUIET) as s:
+            s.write([{"traceId": "t", "spanId": f"s{i}", "kind": "k", "startedAt": big + i, "endedAt": big + 2 * i, "inputTokens": big} for i in range(3)])
+            s.commit()
+            [row] = s.aggregate({"metrics": ["inputTokens", "totalTokens", "durationMs"]})
+            self.assertEqual(row, {"key": None, "count": 3, "sums": [3 * big, 3 * big, 0 + 1 + 2]})
+            self.assertIs(type(row["sums"][0]), int)
+            [t] = s.find_traces({})["traces"]
+            self.assertEqual((t["inputTokens"], t["startedAt"]), (3 * big, big))
+            self.assertEqual([x["inputTokens"] for x in s.get_trace("t")], [big] * 3)
+            self.assertEqual(s.count({"from": big + 1}), 2)
+            # Larger than the engine stores (u64): an error, never a rounded number.
+            with self.assertRaisesRegex(MagpieError, "span 0: invalid type: floating point"):
+                s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "inputTokens": 2**64}])
+
+    def test_read_only_open_sees_commits_and_refuses_writes_a_second_writer_is_refused(self):
+        d = new_dir()
+        w = Store.open(d, **QUIET)
+        w.write(spans()[:3])
+        w.commit()
+        r = Store.open(d, read_only=True)
+        self.assertEqual(r.count(), 3)
+        with self.assertRaisesRegex(MagpieError, "store is read-only"):
+            r.write(spans())
+        with self.assertRaisesRegex(MagpieError, "store is read-only"):
+            r.commit()
+        with self.assertRaises(MagpieError):
+            Store.open(d, **QUIET)
+        w.write(spans()[3:])
+        w.commit()
+        r.refresh()
+        self.assertEqual(r.count(), 7)
+        r.close()
+        w.close()
+
+    def test_close_later_calls_raise_close_twice_is_fine_data_survives_a_reopen(self):
+        d = new_dir()
+        s = Store.open(d, **QUIET)
+        s.write(spans())
+        s.close()  # commits
+        with self.assertRaisesRegex(MagpieError, "store is closed"):
+            s.count()
+        with self.assertRaisesRegex(MagpieError, "store is closed"):
+            s.write(spans())
+        s.close()
+        with Store(d, **QUIET) as again:
+            self.assertEqual(again.span_count(), 7)
+
+    def test_with_block_closes_the_store_also_on_an_exception(self):
+        d = new_dir()
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            with Store.open(d, **QUIET) as s:
+                s.write(spans())
+                raise RuntimeError("boom")
+        with self.assertRaisesRegex(MagpieError, "store is closed"):
+            s.count()
+        with Store.open(d, **QUIET) as again:  # the writer lock is free again; close committed the spans
+            self.assertEqual(again.span_count(), 7)
+
+    def test_options_commit_timer_lz4_zstd_level_durability_os(self):
+        from pathlib import Path
+
+        with Store.open(Path(new_dir()), durability="os", commit_interval=20, compression="lz4", indexing_threads=2) as s:
+            s.write(spans())
+            until = time.monotonic() + 10
+            while s.count() != 7 and time.monotonic() < until:
+                time.sleep(0.02)
+            self.assertEqual(s.count(), 7, "the commit timer made the spans searchable")
+        with Store.open(new_dir(), **QUIET, compression={"zstd": 1}, cluster_by_trace=True, max_queued_bytes=1 << 20,
+                        writer_heap_bytes=64 << 20, final_segment_bytes=1 << 20, trace_cache_spans=10) as z:
+            z.write(spans())
+            z.commit()
+            self.assertEqual(z.count({"text": {"words": "refund"}}), 5)
+
+    def test_errors_invalid_input_raises_with_the_engine_text_and_the_store_still_works(self):
+        with filled() as s:
+            bad = [
+                (lambda: s.write([{"traceId": "", "spanId": "x", "kind": "k", "startedAt": 1}]), "invalid span: trace_id, span_id and kind must not be empty"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 5, "endedAt": 1}]), "invalid span: ended_at is before started_at"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "inputToken": 5}]), "span 0: unknown field `inputToken`"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k"}]), "span 0: missing field `startedAt`"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1.5}]), "span 0: invalid type"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "inputTokens": -1}]), "span 0: invalid value"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "status": "broken"}]), "unknown variant `broken`"),
+                (lambda: s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "attributes": [1]}]), "attributes must be a JSON object"),
+                (lambda: s.write([spans()[0], {"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "bogus": 1}]), "span 1: unknown field `bogus`"),
+                (lambda: s.write("spans"), "expected an array of span objects"),
+                (lambda: s.write(None), "expected an array of span objects"),
+                (lambda: s.write_scores([{"traceId": "t", "name": "q", "value": 1}]), "score 0: missing field `at`"),
+                (lambda: s.write_scores([{"traceId": "t", "name": "", "value": 1, "at": 1}]), "invalid span: score: trace_id and name must not be empty"),
+                (lambda: s.count({"userID": "u1"}), "unknown field `userID`"),
+                (lambda: s.count({"text": "refund"}), "unknown variant `refund`"),
+                (lambda: s.count({"attributes": [["a", {"b": 1}]]}), "invalid query"),
+                (lambda: s.search(None), "invalid type: null, expected struct SearchQuery"),
+                (lambda: s.search({"sort": "up", "limit": 1}), "unknown variant `up`"),
+                (lambda: s.search({"limit": -1}), "invalid value"),
+                (lambda: s.find_traces({"anySpan": [{"kind": "x", "bogus": 1}], "limit": 1}), "unknown field `bogus`"),
+                (lambda: s.find_traces({"anyScore": [{"min": 1}], "limit": 1}), "missing field `name`"),
+                (lambda: s.aggregate({"groupBy": {"time": {"bucketMs": 0}}}), "invalid query: bucket_ms must be > 0"),
+                (lambda: s.aggregate({"groupBy": {"field": "cost"}}), "unknown variant `cost`"),
+                (lambda: s.aggregate({"groupBy": "all", "metrics": ["tokens"]}), "unknown variant `tokens`"),
+                (lambda: s.get_trace(5), "invalid type: integer `5`, expected a string"),
+                (lambda: Store.open(new_dir(), readonly=True), "unknown field `readonly`"),
+                (lambda: Store.open(new_dir(), readOnly=True), "unknown field `readOnly`"),
+                (lambda: Store.open(new_dir(), compression={"zstd": 99}), "zstd level must be 1 to 22"),
+                (lambda: Store.open(new_dir(), durability="fast"), "unknown variant `fast`"),
+                (lambda: Store.open(new_dir(), commit_interval=0.5), "invalid type: floating point `0.5`"),
+                (lambda: Store.open(""), "path must not be empty"),
+            ]
+            for call, text in bad:
+                with self.assertRaises(MagpieError) as cm:
+                    call()
+                self.assertIn(text, str(cm.exception))
+            # Values that JSON cannot hold are Python's own errors, raised before the engine sees the call.
+            with self.assertRaisesRegex(ValueError, "Out of range float values are not JSON compliant"):
+                s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "cost": float("nan")}])
+            with self.assertRaisesRegex(TypeError, "not JSON serializable"):
+                s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "attributes": {"at": object()}}])
+            with self.assertRaises(TypeError):
+                Store.open(None)
+            with self.assertRaises(TypeError):
+                s.write()
+            self.assertEqual(s.span_count(), 7, "nothing was written by the bad calls")
+            self.assertEqual(s.write([{"traceId": "t9", "spanId": "a", "kind": "k", "startedAt": 1, "name": None, "tags": None}]), 1, "None = not set")
+            s.commit()
+            self.assertEqual(s.span_count(), 8)
+
+    def test_calls_from_many_threads_run_concurrently(self):
+        with filled() as s:
+            with ThreadPoolExecutor(8) as pool:
+                got = list(pool.map(lambda i: s.count({"text": {"words": "refund" if i % 2 else "policy"}}), range(50)))
+            self.assertEqual(got[:2], [3, 5])
+            self.assertEqual(sorted(set(got)), [3, 5])
+
+    def test_a_long_call_releases_the_gil(self):
+        with Store.open(new_dir(), **QUIET) as s:
+            text = "word " * 200
+            s.write([{"traceId": f"t{i % 50}", "spanId": f"s{i}", "kind": "k", "startedAt": i, "input": text} for i in range(20000)])
+            # A thread that counts while the main thread commits. If commit held the GIL, it could not count.
+            ticks = 0
+            stop = threading.Event()
+
+            def tick():
+                nonlocal ticks
+                while not stop.is_set():
+                    ticks += 1
+                    time.sleep(0.001)
+
+            t = threading.Thread(target=tick)
+            t.start()
+            time.sleep(0.01)
+            before = ticks
+            started = time.monotonic()
+            s.commit()
+            during, took = ticks - before, time.monotonic() - started
+            stop.set()
+            t.join()
+            self.assertGreater(during, 5, f"ticks of another thread during a {took * 1000:.0f} ms commit: {during}")
+            self.assertEqual(s.span_count(), 20000)
+
+
+if __name__ == "__main__":
+    unittest.main()
