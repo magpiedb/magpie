@@ -893,6 +893,8 @@ At scale (`bench/scale`), the truth for Q13, Q14, Q18 and Q19 comes from the spa
 
 On dev all answers that Magpie gives are correct (`RESULTS=/tmp/... bench/magpie/run.sh dev zstd`).
 
+**Update, same day (after ANU-41, D29):** Q14, Q18 and Q19 are now one engine call each, in `bench/magpie` and in `bench/scale`: exact percentiles per model; top 10 by `sort` + `limit`; the error count as a metric. Correct on dev and on a 20,000-span scale run with `--verify`. Magpie now answers 6 of the 9 checks, 5 of them without help from the harness (Q17 still builds its cursor in the harness, ANU-40). Not supported: Q12, Q13, Q16b.
+
 **Limits.** The enriched fields are only on every 10th user's traces (on dev: all users), so on heavy some answers are small (Q15: 22 traces, Q19: 76 hours). At scale, model calls never fail, so the Q19 error counts are 0. The Q12 string depends on the word list (macOS here). Live mode does not run Q12..Q19 (its load writes its own scores). The other 14 engines' harnesses do not have Q12..Q19 yet. No times yet.
 
 ## F24. A dropped store could break the next open in the same process

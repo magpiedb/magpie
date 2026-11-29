@@ -14,14 +14,14 @@ pub const NAMES: [&str; 15] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "
 fn not_supported(q: usize, t: &Truth) -> Option<String> {
     match q {
         11 => Some(format!("no session list (ANU-39); {} sessions in the range", t.q13_sessions)),
-        12 => Some(format!("no percentiles (ANU-41); the client would need all {} durations", t.q14_by_model.values().map(|v| v.0).sum::<u64>())),
         _ => None,
     }
 }
 
-/// Answers built in the harness from several engine calls (SPEC: say so).
-fn client_side(q: usize) -> bool {
-    matches!(q, 13 | 14)
+/// Answers built in the harness from several engine calls (SPEC: say so). None since ANU-41 gave aggregate
+/// percentiles, top-N and an error count.
+fn client_side(_q: usize) -> bool {
+    false
 }
 
 fn words(w: &str) -> Filter {
@@ -85,35 +85,58 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
         8 => trace_check("Q9 traces", traces(st, vec![words(COMMON)], None)?, t.q9_traces, &t.q9_newest50),
         9 => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
         10 => by_model(st, "Q11", Some(Q11_FROM), Some(Q11_TO), &t.q11_by_model),
+        12 => {
+            // per model: n and the exact p50/p95/p99 of the duration (nearest rank), one aggregate call
+            let q = AggregateQuery {
+                filter: Filter { kind: Some("model_generation".into()), from: Some(AGG_FROM), ..Default::default() },
+                group_by: GroupBy::Field(StrField::Model),
+                percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, approx: false }).to_vec(),
+                ..Default::default()
+            };
+            let got: std::collections::BTreeMap<String, (u64, i64, i64, i64)> = st.aggregate_query(&q).map_err(e)?.into_iter().filter_map(|r| match (r.key, r.percentiles.as_slice()) {
+                (GroupKey::Str(m), [Some(a), Some(b), Some(c)]) => Some((m, (r.count, *a as i64, *b as i64, *c as i64))),
+                _ => None,
+            }).collect();
+            if got != t.q14_by_model {
+                return Err(format!("Q14: got {got:?}, want {:?}", t.q14_by_model));
+            }
+            Ok(format!("{} models, exact p50/p95/p99, one aggregate_query", got.len()))
+        }
         13 => {
-            // the 10 users with the highest cost: the top 10 is picked here (no top-N in aggregate, ANU-41)
-            let rows = st.aggregate(&Filter { from: Some(AGG_FROM), ..Default::default() }, GroupBy::Field(StrField::UserId), &[Metric::CostNanos]).map_err(e)?;
-            let n = rows.len();
-            let mut v: Vec<(String, u64)> = rows.into_iter().filter_map(|r| match r.key {
+            // the 10 users with the highest cost: top-N in one aggregate call
+            let q = AggregateQuery {
+                filter: Filter { from: Some(AGG_FROM), ..Default::default() },
+                group_by: GroupBy::Field(StrField::UserId),
+                metrics: vec![Metric::CostNanos],
+                sort: Some(GroupSort { by: GroupSortBy::Sum(0), order: Order::Desc }),
+                limit: Some(10),
+                ..Default::default()
+            };
+            let v: Vec<(String, u64)> = st.aggregate_query(&q).map_err(e)?.into_iter().filter_map(|r| match r.key {
                 GroupKey::Str(u) if r.sums[0] > 0 => Some((u, r.sums[0])),
                 _ => None,
             }).collect();
-            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            v.truncate(10);
             if v != t.q18_top10 {
                 return Err(format!("Q18: got {v:?}, want {:?}", t.q18_top10));
             }
-            Ok(format!("top 10 of {n} user rows, picked in the harness"))
+            Ok("top 10 by cost, one aggregate_query (sort + limit)".to_string())
         }
         14 => {
-            // per hour: one aggregate for count, tokens, cost and one with has_error for the errors, joined here
-            let f = Filter { kind: Some("model_generation".into()), environment: Some(Q19_ENV.into()), from: Some(AGG_FROM), to: Some(END_MS), ..Default::default() };
-            let hour = GroupBy::Time { bucket_ms: HOUR_MS };
-            let errs: std::collections::HashMap<GroupKey, u64> =
-                st.aggregate(&Filter { has_error: Some(true), ..f.clone() }, hour, &[]).map_err(e)?.into_iter().map(|r| (r.key, r.count)).collect();
-            let got: std::collections::BTreeMap<i64, (u64, u64, u64, u64)> = st.aggregate(&f, hour, &[Metric::TotalTokens, Metric::CostNanos]).map_err(e)?
-                .into_iter().map(|r| (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, (r.count, errs.get(&r.key).copied().unwrap_or(0), r.sums[0], r.sums[1])))
+            // per hour: count, errors, tokens, cost in one aggregate call
+            let q = AggregateQuery {
+                filter: Filter { kind: Some("model_generation".into()), environment: Some(Q19_ENV.into()), from: Some(AGG_FROM), to: Some(END_MS), ..Default::default() },
+                group_by: GroupBy::Time { bucket_ms: HOUR_MS },
+                metrics: vec![Metric::ErrorCount, Metric::TotalTokens, Metric::CostNanos],
+                ..Default::default()
+            };
+            let got: std::collections::BTreeMap<i64, (u64, u64, u64, u64)> = st.aggregate_query(&q).map_err(e)?
+                .into_iter().map(|r| (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, (r.count, r.sums[0], r.sums[1], r.sums[2])))
                 .collect();
             if got != t.q19_hours {
                 let d = got.iter().find(|(h, v)| t.q19_hours.get(h) != Some(v));
                 return Err(format!("Q19: {} hours, want {}; first difference {d:?}", got.len(), t.q19_hours.len()));
             }
-            Ok(format!("{} hours; 2 aggregate calls joined by hour in the harness", got.len()))
+            Ok(format!("{} hours, one aggregate_query", got.len()))
         }
         q => Err(format!("no query {q}")),
     }

@@ -5,13 +5,16 @@
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
 //   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q19, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::Instant;
 
-use magpie_core::{Compression, Filter, GroupBy, GroupKey, Metric, Options, ScoreFilter, Score, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef};
+use magpie_core::{
+    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, Options, Order, Percentile, ScoreFilter, Score, Sort, Span, StrField, Store, Text,
+    TraceFilter, TraceQuery, TraceRef,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -538,8 +541,22 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
     q.insert("Q13".into(), not_supported(format!(
         "no session list (ANU-39). aggregate can group spans by session but has no min(start), so the newest 50 sessions would need find_traces for each of the {} sessions in the range, and get_trace for the previews", n("q13_sessions"))));
 
-    let durations: u64 = t["q14_duration_ms"].as_object().unwrap().values().map(|v| v["n"].as_u64().unwrap()).sum();
-    q.insert("Q14".into(), not_supported(format!("no percentiles (ANU-41): aggregate returns sums; the client would need all {durations} durations")));
+    // Q14: one aggregate call, exact percentiles (nearest rank), grouped by model.
+    let mut want14: Vec<(String, u64, u64, u64, u64)> = t["q14_duration_ms"].as_object().unwrap().iter()
+        .map(|(m, v)| (m.clone(), v["n"].as_u64().unwrap(), v["p50"].as_u64().unwrap(), v["p95"].as_u64().unwrap(), v["p99"].as_u64().unwrap())).collect();
+    want14.sort();
+    let q14 = AggregateQuery {
+        filter: Filter { kind: Some("model_generation".into()), from: Some(from), ..Default::default() },
+        group_by: GroupBy::Field(StrField::Model),
+        percentiles: [50.0, 95.0, 99.0].map(|p| Percentile { p, approx: false }).to_vec(),
+        ..Default::default()
+    };
+    q.insert("Q14".into(), bench(
+        || store.aggregate_query(&q14).unwrap().into_iter().filter_map(|r| match (r.key, r.percentiles.as_slice()) {
+            (GroupKey::Str(m), [Some(a), Some(b), Some(c)]) => Some((m, r.count, *a, *b, *c)),
+            _ => None,
+        }).collect::<Vec<_>>(),
+        |got| eq(got, &want14, format!("{} models; one aggregate_query: GroupBy::Field(Model), exact p50/p95/p99 of duration (nearest rank)", got.len()))));
 
     let any15 = vec![
         Filter { root_only: true, attributes: vec![("env".into(), p("ENV"))], tag: Some(ps("TAG")), ..Default::default() },
@@ -604,34 +621,32 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
             size + 1)))));
 
     let want18: Vec<(String, u64)> = t["q18_top10"].as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap().to_string(), r[1].as_u64().unwrap())).collect();
-    q.insert("Q18".into(), client(bench(
-        || {
-            let rows = store.aggregate(&Filter { from: Some(from), ..Default::default() }, GroupBy::Field(StrField::UserId), &[Metric::CostNanos]).unwrap();
-            let users = rows.len();
-            let mut v: Vec<(String, u64)> = rows.into_iter().filter_map(|r| match r.key {
-                GroupKey::Str(u) if r.sums[0] > 0 => Some((u, r.sums[0])),
-                _ => None,
-            }).collect();
-            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            v.truncate(10);
-            (v, users)
-        },
-        |got| eq(&got.0, &want18, format!("aggregate(from, GroupBy::Field(UserId), CostNanos), exact sums. Client side: the top 10 of {} user rows (no top-N in aggregate, ANU-41)", got.1)))));
+    // Q18: one aggregate call with top-N (sort by the cost sum, limit 10). Users with no cost are not in the truth.
+    let q18 = AggregateQuery {
+        filter: Filter { from: Some(from), ..Default::default() },
+        group_by: GroupBy::Field(StrField::UserId),
+        metrics: vec![Metric::CostNanos],
+        sort: Some(GroupSort { by: GroupSortBy::Sum(0), order: Order::Desc }),
+        limit: Some(10),
+        ..Default::default()
+    };
+    q.insert("Q18".into(), bench(
+        || store.aggregate_query(&q18).unwrap().into_iter().filter_map(|r| match r.key {
+            GroupKey::Str(u) if r.sums[0] > 0 => Some((u, r.sums[0])),
+            _ => None,
+        }).collect::<Vec<_>>(),
+        |got| eq(got, &want18, "one aggregate_query: GroupBy::Field(UserId), CostNanos, sort by the sum desc, limit 10 (ties: key asc)".to_string())));
 
     let f19 = Filter { kind: Some("model_generation".into()), environment: Some(ps("ENV")), from: Some(from), to: Some(to), ..Default::default() };
     let hour = GroupBy::Time { bucket_ms: p("HOUR_MS").as_i64().unwrap() };
     let want19: Vec<(i64, u64, u64, u64, u64)> = t["q19_hours"].as_array().unwrap().iter()
         .map(|r| (r[0].as_i64().unwrap(), r[1].as_u64().unwrap(), r[2].as_u64().unwrap(), r[3].as_u64().unwrap(), r[4].as_u64().unwrap())).collect();
-    q.insert("Q19".into(), client(bench(
-        || {
-            let errors: HashMap<GroupKey, u64> = store.aggregate(&Filter { has_error: Some(true), ..f19.clone() }, hour, &[]).unwrap()
-                .into_iter().map(|r| (r.key, r.count)).collect();
-            store.aggregate(&f19, hour, &[Metric::TotalTokens, Metric::CostNanos]).unwrap().into_iter().map(|r| {
-                let e = errors.get(&r.key).copied().unwrap_or(0);
-                (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, r.count, e, r.sums[0], r.sums[1])
-            }).collect::<Vec<_>>()
-        },
-        |got| eq(got, &want19, format!("{} hours; 2 aggregate calls (GroupBy::Time 1 h; the second with has_error for the error counts). Client side: the two lists joined by hour", got.len())))));
+    // Q19: one aggregate call; the error count is a metric.
+    let q19 = AggregateQuery { filter: f19.clone(), group_by: hour, metrics: vec![Metric::ErrorCount, Metric::TotalTokens, Metric::CostNanos], ..Default::default() };
+    q.insert("Q19".into(), bench(
+        || store.aggregate_query(&q19).unwrap().into_iter()
+            .map(|r| (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, r.count, r.sums[0], r.sums[1], r.sums[2])).collect::<Vec<_>>(),
+        |got| eq(got, &want19, format!("{} hours; one aggregate_query: GroupBy::Time 1 h, ErrorCount, TotalTokens, CostNanos", got.len()))));
 
     let mut result: Value = serde_json::from_slice(&fs::read(out)?).unwrap();
     for (k, v) in &q {
