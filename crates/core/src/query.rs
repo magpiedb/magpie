@@ -443,7 +443,7 @@ impl Store {
         let s = self.searcher();
         let query = self.build(&q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
-        let hits = if c.limit == 0 { vec![] } else { c.finish(&s, self.run(&s, &*query, &c, true)?)? };
+        let hits = c.finish(&s, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         let mut spans = Vec::with_capacity(hits.len());
         for h in hits {
@@ -1179,14 +1179,85 @@ impl Store {
         after: Option<Pos>,
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
         let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after);
-        let (count, top) = if c.limit == 0 {
-            (self.run(s, q, &Count, true)? as u64, vec![])
-        } else {
-            let (n, top) = self.run(s, q, &(Count, c.clone()), true)?;
-            (n as u64, c.finish(s, top)?)
-        };
-        let (top, next) = c.page(top, list, limit);
+        let (count, top) = self.top_by_time(s, q, &c, true)?;
+        let (top, next) = c.page(c.finish(s, top)?, list, limit);
         Ok((count, top, next))
+    }
+
+    /// The candidates of a list sorted by time, and the count of all matches when `count` is set.
+    ///
+    /// The segments are visited from the one that can hold the best time for this sort (newest first: the segment
+    /// with the newest document). The visit stops when `c.limit` candidates are kept and the worst of them is
+    /// better than every time a segment left can hold; a segment's time range is in the header of its time column.
+    /// With segments in time order (merge.rs) a list of the newest rows reads the newest segments only, however
+    /// big the store is. A segment that lies wholly before the cursor is not visited either. For the count, the
+    /// matches of the segments that were not visited are counted without their columns.
+    ///
+    /// Rounds: first the best segment with every segment that overlaps it in time (none of them can rule out
+    /// another), then twice as many each time. When all segments overlap (data written in no time order), the
+    /// first round is all of them, on all threads, as a plain search does.
+    fn top_by_time(&self, s: &Searcher, q: &dyn Query, c: &TopByTime, count: bool) -> Result<(u64, Vec<Cand>)> {
+        let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
+        // (best rank, worst rank, segment): the ranks that a document of the segment can have (bigger is better).
+        // A segment with no value in the time column has no document of this list (every span, summary and
+        // session row has its time): it is only counted. In the traces index that is a commit of late scores.
+        let mut order: Vec<(i64, i64, SegmentOrdinal)> = Vec::with_capacity(s.segment_readers().len());
+        let mut no_rows: Vec<(i64, i64, SegmentOrdinal)> = vec![];
+        for (ord, seg) in s.segment_readers().iter().enumerate() {
+            let col = seg.fast_fields().i64(c.time_field)?;
+            if col.values.num_vals() == 0 {
+                no_rows.push((0, 0, ord as SegmentOrdinal));
+            } else {
+                let (lo, hi) = (col.min_value(), col.max_value());
+                order.push(if c.newest { (hi, lo, ord as SegmentOrdinal) } else { (!lo, !hi, ord as SegmentOrdinal) });
+            }
+        }
+        order.sort_unstable_by_key(|x| Reverse((x.0, x.2)));
+        let cursor = c.after.as_ref().map(|p| if c.newest { p.time } else { !p.time });
+        let parallel = s.segment_readers().len() >= 2 && s.num_docs() >= 50_000; // as `run`
+        let each = |part: &[(i64, i64, SegmentOrdinal)], f: &(dyn Fn(&(i64, i64, SegmentOrdinal)) -> tantivy::Result<(u64, Vec<Cand>)> + Sync)| {
+            if parallel && part.len() > 1 {
+                self.executor.map(f, part.iter())
+            } else {
+                part.iter().map(f).collect()
+            }
+        };
+        let visit = |&(_, worst, ord): &(i64, i64, SegmentOrdinal)| -> tantivy::Result<(u64, Vec<Cand>)> {
+            let seg = s.segment_reader(ord);
+            if cursor.is_some_and(|at| worst > at) {
+                // every document of it is before the cursor
+                return Ok((if count { weight.count(seg)? as u64 } else { 0 }, vec![]));
+            }
+            if count {
+                let (n, cands) = (Count, c.clone()).collect_segment(weight.as_ref(), ord, seg)?;
+                Ok((n as u64, cands))
+            } else {
+                Ok((0, c.collect_segment(weight.as_ref(), ord, seg)?))
+            }
+        };
+        let (mut n, mut cands, mut kept): (u64, Vec<Cand>, Vec<i64>) = (0, vec![], vec![]);
+        let (mut i, mut step) = (0, order.iter().take_while(|x| x.0 >= order[0].1).count().max(1));
+        while c.limit > 0 && i < order.len() {
+            // Strictly better: documents with the time of the worst one kept are ordered by their ids.
+            if kept.len() >= c.limit && order[i].0 < kept[c.limit - 1] {
+                break;
+            }
+            let part = &order[i..(i + step).min(order.len())];
+            for (k, v) in each(part, &visit)? {
+                n += k;
+                kept.extend(v.iter().map(|x| x.0));
+                cands.extend(v);
+            }
+            kept.sort_unstable_by(|a, b| b.cmp(a));
+            kept.truncate(c.limit);
+            (i, step) = (i + part.len(), step * 2);
+        }
+        if count {
+            let only_count = |&(_, _, ord): &(i64, i64, SegmentOrdinal)| -> tantivy::Result<(u64, Vec<Cand>)> { Ok((weight.count(s.segment_reader(ord))? as u64, vec![])) };
+            n += each(&order[i..], &only_count)?.iter().map(|x| x.0).sum::<u64>();
+            n += each(&no_rows, &only_count)?.iter().map(|x| x.0).sum::<u64>();
+        }
+        Ok((n, cands))
     }
 }
 
