@@ -21,6 +21,12 @@ pub const DECOY: &str = "zqgamma zqbeta zqalpha";
 pub const Q5_USER: &str = "user_0";
 pub const MODELS: [&str; 6] = ["gpt-6-luna", "claude-opus-5-5", "gemini-4-pro", "gpt-6-mini", "claude-sonnet-5-5", "llama-5-70b"];
 pub const Q7_MODEL: &str = MODELS[0];
+/// Q20: traces with no span of this model.
+pub const Q20_MODEL: &str = MODELS[3];
+/// Q20: the cost limit of a trace is this many nano-dollars for each byte of mean span size and each span of the
+/// mean trace (`Truth::q20_cost_min`): about one trace in six costs that much or more, at 1 KB and at 25 KB spans
+/// (with the failed traces, Q20 matches about a fifth of all traces).
+pub const Q20_NANOS_PER_BYTE_AND_SPAN: u64 = 1000;
 const TOOLS: [&str; 5] = ["search_docs", "run_db", "send_email", "fetch_url", "read_file"];
 const SERVICES: [&str; 8] = ["svc-api", "svc-worker", "svc-chat", "svc-batch", "svc-voice", "svc-admin", "svc-eval", "svc-sync"];
 const ENVS: [&str; 5] = ["prod", "prod", "prod", "staging", "dev"];
@@ -159,6 +165,14 @@ pub struct Truth {
     /// Q19: hour start -> (spans, errors, tokens, nano-dollars) of model_generation spans with environment "prod" and
     /// AGG_FROM <= started_at < END_MS.
     pub q19_hours: BTreeMap<i64, (u64, u64, u64, u64)>,
+    /// Q20 (SPEC): traces that failed (a span has an error) or cost `q20_cost_min` nano-dollars or more, and that
+    /// have no span of the model Q20_MODEL: the count and the newest 50.
+    pub q20_cost_min: u64,
+    pub q20_traces: u64,
+    pub q20_newest50: Top50,
+    /// Q21a (SPEC): (hour start, model, spans, nano-dollars) of model_generation spans with AGG_FROM <= started_at <
+    /// END_MS, by hour, then model.
+    pub q21_cells: Vec<(i64, String, u64, u64)>,
     #[serde(skip)]
     pub acc: Acc,
 }
@@ -188,6 +202,7 @@ pub struct Acc {
     session: Option<Session>,
     durations: BTreeMap<String, BTreeMap<i64, u64>>,
     cost_by_user: HashMap<u64, u64>,
+    cells: BTreeMap<(i64, &'static str), (u64, u64)>,
     finished: bool,
 }
 
@@ -252,6 +267,7 @@ impl Truth {
         users.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         users.truncate(10);
         self.q18_top10 = users;
+        self.q21_cells = self.acc.cells.iter().map(|((h, m), (n, c))| (*h, m.to_string(), *n, *c)).collect();
     }
 
     pub fn add_q4(&mut self, id: &str, spans: u64, bytes: u64) {
@@ -348,7 +364,7 @@ impl Gen {
             sum_bytes: 0,
             trace_idx: 0,
             span_idx: 0,
-            truth: Truth::default(),
+            truth: Truth { q20_cost_min: cfg.span_bytes * cfg.spans_per_trace * Q20_NANOS_PER_BYTE_AND_SPAN, ..Default::default() },
         }
     }
 
@@ -526,6 +542,10 @@ impl Gen {
                 }
                 *t.acc.durations.get_mut(m).unwrap().entry(s.ended_at.unwrap() - s.started_at).or_insert(0) += 1;
             }
+            if s.kind == "model_generation" && s.started_at >= AGG_FROM && s.started_at < END_MS {
+                let e = t.acc.cells.entry((s.started_at.div_euclid(HOUR_MS) * HOUR_MS, model)).or_insert((0, 0));
+                *e = (e.0 + 1, e.1 + c);
+            }
             if s.kind == "model_generation" && s.environment.as_deref() == Some(Q19_ENV) && s.started_at >= AGG_FROM && s.started_at < END_MS {
                 let e = t.q19_hours.entry(s.started_at.div_euclid(HOUR_MS) * HOUR_MS).or_insert((0, 0, 0, 0));
                 *e = (e.0 + 1, e.1 + s.has_error() as u64, e.2 + s.input_tokens + s.output_tokens, e.3 + c);
@@ -583,6 +603,10 @@ impl Gen {
         if common {
             t.q9_traces += 1;
             t.q9_newest50.push(start, &trace_id);
+        }
+        if (errors > 0 || cost >= t.q20_cost_min) && !out.iter().any(|s| s.model.as_deref() == Some(Q20_MODEL)) {
+            t.q20_traces += 1;
+            t.q20_newest50.push(start, &trace_id);
         }
         t.add_q4(&trace_id, k as u64, tbytes);
         // Q13: the traces of a session are generated one after the other (session = trace number / 4)

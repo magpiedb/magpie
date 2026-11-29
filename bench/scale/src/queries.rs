@@ -1,4 +1,4 @@
-//! Q1..Q11 (and Q13, Q14, Q18, Q19 of SPEC) against a store, each checked against the truth, and the concurrent mix.
+//! Q1..Q11 (and Q13, Q14, Q18, Q19, Q20, Q21a of SPEC) against a store, each checked against the truth, and the concurrent mix.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::gen::*;
 
-pub const NAMES: [&str; 15] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q13", "Q14", "Q18", "Q19"];
+pub const NAMES: [&str; 17] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q13", "Q14", "Q18", "Q19", "Q20", "Q21a"];
 
 /// Checks the engine cannot answer today (bench/SPEC.md): reported, not run. None since ANU-39 gave a session list.
 fn not_supported(_q: usize, _t: &Truth) -> Option<String> {
@@ -161,6 +161,38 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
                 return Err(format!("Q19: {} hours, want {}; first difference {d:?}", got.len(), t.q19_hours.len()));
             }
             Ok(format!("{} hours, one aggregate_query", got.len()))
+        }
+        15 => {
+            // a filter tree: (failed OR a cost of the limit or more) AND NOT (a span of the model)
+            let filter = TraceFilter {
+                or: Some(vec![
+                    TraceFilter { has_error: Some(true), ..Default::default() },
+                    TraceFilter { cost_nanos: Some(NumRange { min: Some(t.q20_cost_min), max: None }), ..Default::default() },
+                ]),
+                not: Some(Box::new(TraceFilter { any_span: vec![Filter { model: Some(Q20_MODEL.into()), ..Default::default() }], ..Default::default() })),
+                ..Default::default()
+            };
+            let r = st.find_traces(&TraceQuery { filter, limit: 50, ..Default::default() }).map_err(e)?;
+            trace_check("Q20", r, t.q20_traces, &t.q20_newest50)
+        }
+        16 => {
+            // a time series per model: spans and cost per hour and model, one aggregate call (from the saved sums)
+            let q = AggregateQuery {
+                filter: Filter { kind: Some("model_generation".into()), from: Some(AGG_FROM), to: Some(END_MS), ..Default::default() },
+                group_by: GroupBy::Time { bucket_ms: HOUR_MS },
+                then_by: Some(GroupBy::Field(StrField::Model)),
+                metrics: vec![Metric::CostNanos],
+                ..Default::default()
+            };
+            let got: Vec<(i64, String, u64, u64)> = st.aggregate_query(&q).map_err(e)?.into_iter().filter_map(|r| match (r.key, r.key2) {
+                (GroupKey::Time(h), Some(GroupKey::Str(m))) => Some((h, m, r.count, r.sums[0])),
+                _ => None,
+            }).collect();
+            if got != t.q21_cells {
+                let d = got.iter().zip(&t.q21_cells).find(|(a, b)| a != b);
+                return Err(format!("Q21a: {} rows, want {}; first difference {d:?}", got.len(), t.q21_cells.len()));
+            }
+            Ok(format!("{} rows (hour x model), one aggregate_query with then_by", got.len()))
         }
         q => Err(format!("no query {q}")),
     }

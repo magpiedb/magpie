@@ -26,8 +26,9 @@ fn top(mut v: Vec<(i64, String)>) -> Top50 {
     Top50(v)
 }
 
-pub fn brute(spans: &[Span]) -> Truth {
-    let mut t = Truth { spans: spans.len() as u64, ..Default::default() };
+/// `q20_cost_min`: the cost limit of Q20, a parameter of the run (gen.rs).
+pub fn brute(spans: &[Span], q20_cost_min: u64) -> Truth {
+    let mut t = Truth { spans: spans.len() as u64, q20_cost_min, ..Default::default() };
     let (mut q2, mut by_trace): (Vec<(i64, String)>, HashMap<&str, Vec<&Span>>) = (vec![], HashMap::new());
     for s in spans {
         by_trace.entry(&s.trace_id).or_default().push(s);
@@ -53,7 +54,8 @@ pub fn brute(spans: &[Span]) -> Truth {
     }
     t.q2_newest50 = top(q2);
     t.traces = by_trace.len() as u64;
-    let (mut q5, mut q7, mut q9, mut q10) = (vec![], vec![], vec![], vec![]);
+    let (mut q5, mut q7, mut q9, mut q10, mut q20) = (vec![], vec![], vec![], vec![], vec![]);
+    let cost_of = |s: &Span| s.cost.map_or(0, |c| (c * 1e9).round() as u64);
     let mut per: BTreeMap<u64, (String, u64, u64)> = BTreeMap::new();
     for (id, sp) in &by_trace {
         let start = sp.iter().map(|s| s.started_at).min().unwrap();
@@ -70,9 +72,14 @@ pub fn brute(spans: &[Span]) -> Truth {
         if sp.iter().any(|s| has_word(s, COMMON)) {
             q9.push((start, id.to_string()));
         }
+        let failed_or_costly = sp.iter().any(|s| s.has_error()) || sp.iter().map(|s| cost_of(s)).sum::<u64>() >= q20_cost_min;
+        if failed_or_costly && !sp.iter().any(|s| s.model.as_deref() == Some(Q20_MODEL)) {
+            q20.push((start, id.to_string()));
+        }
         per.insert(fnv(id), (id.to_string(), sp.len() as u64, sp.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum()));
     }
     (t.q5_traces, t.q7_traces, t.q9_traces) = (q5.len() as u64, q7.len() as u64, q9.len() as u64);
+    (t.q20_traces, t.q20_newest50) = (q20.len() as u64, top(q20));
     (t.q5_newest50, t.q7_newest50, t.q9_newest50, t.q10_newest50) = (top(q5), top(q7), top(q9), top(q10));
     t.q4_traces = per.into_iter().take(20).map(|(h, (id, n, b))| (h, id, n, b)).collect();
 
@@ -109,10 +116,15 @@ pub fn brute(spans: &[Span]) -> Truth {
     rows.truncate(50);
     t.q13_newest50 = rows;
 
-    // Q14, Q18, Q19
+    // Q14, Q18, Q19, Q21a
     let mut dur: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut cost: HashMap<&str, u64> = HashMap::new();
+    let mut cells: BTreeMap<(i64, String), (u64, u64)> = BTreeMap::new();
     for s in spans {
+        if s.kind == "model_generation" && s.started_at >= AGG_FROM && s.started_at < END_MS {
+            let e = cells.entry((s.started_at - s.started_at.rem_euclid(3_600_000), s.model.clone().unwrap())).or_default();
+            *e = (e.0 + 1, e.1 + nanos(s));
+        }
         if s.kind == "model_generation" && s.started_at >= AGG_FROM {
             dur.entry(s.model.clone().unwrap()).or_default().push(s.ended_at.unwrap() - s.started_at);
         }
@@ -133,6 +145,7 @@ pub fn brute(spans: &[Span]) -> Truth {
     users.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     users.truncate(10);
     t.q18_top10 = users;
+    t.q21_cells = cells.into_iter().map(|((h, m), (n, c))| (h, m, n, c)).collect();
     t
 }
 

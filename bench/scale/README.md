@@ -1,7 +1,7 @@
 # magpie-scale
 
 Scale test for the Magpie store. Spans are generated in process (no big file on disk), and the true answers of
-the 8 SPEC queries (plus Q9, Q10, Q11, and Q13, Q14, Q18, Q19 of SPEC) are computed while generating, so a run at
+the 8 SPEC queries (plus Q9, Q10, Q11, and Q13, Q14, Q18, Q19, Q20, Q21a of SPEC) are computed while generating, so a run at
 100 GB can still be checked.
 
 Public reference points:
@@ -69,7 +69,12 @@ computed on the side: the generator's random stream is the same as before (old t
 2026-11-29 with `gen-only` at 300,000 x 1,000 and 20,000 x 5,000 B), and `--verify` checks them by brute force too.
 - Q13 sessions (no late errors here: errors are failed tool calls), Q14 duration percentiles, Q18 top 10 users by cost,
   Q19 per hour for `prod` model_generation spans (errors are always 0: model calls never fail in this data).
-- Magpie answers all four with one engine call each: Q13 `find_sessions`, Q14, Q18 and Q19 `aggregate_query`. Q12, Q15,
+- Q20 (a filter tree, added 2026-11-30): traces that failed or cost `q20_cost_min` or more, and that have no span of the
+  model `gpt-6-mini`; about a fifth of all traces. The cost limit follows the span size (1,000 nano-dollars for each
+  byte of mean span size and each span of the mean trace), so the share is the same at 1 KB and at 25 KB spans.
+  Q21a (a time series per model): spans and cost per hour and model over the last 7 days, about 1,000 rows.
+- Magpie answers all six with one engine call each: Q13 `find_sessions`, Q14, Q18, Q19 and Q21a `aggregate_query`, Q20
+  `find_traces`. Q12, Q15,
   Q16 are not run: no substring rule, attributes or scores in this data. Q17 is not in `run`: the cursor walk is
   1,000 pages over every trace; `pages` above does that walk on a kept store, with its own checks.
 

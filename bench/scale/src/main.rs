@@ -353,7 +353,8 @@ fn truth_summary(t: &Truth) -> Value {
     json!({"spans": t.spans, "traces": t.traces, "raw_bytes": t.raw_bytes, "q1_rare_spans": t.q1_rare_spans,
         "q2_common_spans": t.q2_common_spans, "q3_phrase_spans": t.q3_phrase_spans, "decoy_spans": t.decoy_spans,
         "q5_traces": t.q5_traces, "q6_by_model": t.q6_by_model, "q7_traces": t.q7_traces, "q8_spans": t.q8_spans, "q9_traces": t.q9_traces, "q11_by_model": t.q11_by_model,
-        "q13_sessions": t.q13_sessions, "q14_by_model": t.q14_by_model, "q18_top10": t.q18_top10, "q19_hours": t.q19_hours.len()})
+        "q13_sessions": t.q13_sessions, "q14_by_model": t.q14_by_model, "q18_top10": t.q18_top10, "q19_hours": t.q19_hours.len(),
+        "q20_cost_min": t.q20_cost_min, "q20_traces": t.q20_traces, "q21_cells": t.q21_cells.len()})
 }
 
 fn fail(msg: &str) -> i32 {
@@ -510,7 +511,7 @@ fn cmd_run(cli: Cli) -> i32 {
 
     // ---- verify the streaming truth by brute force
     if cli.verify {
-        let b = verify::brute(&all);
+        let b = verify::brute(&all, truth.q20_cost_min);
         let d = verify::diff(&truth, &b);
         eprintln!("verify: {} spans, {}", all.len(), if d.is_empty() { "streaming truth == brute-force truth".to_string() } else { format!("MISMATCH in {d:?}") });
         res["verify"] = json!({"ok": d.is_empty(), "differs": d});
