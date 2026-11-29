@@ -229,15 +229,15 @@ async fn otlp_protobuf_then_every_query() {
     assert_eq!(
         r["rows"],
         json!([
-            {"key": {"str": "agent_run"}, "count": 1, "sums": [0, 0]},
-            {"key": {"str": "model_generation"}, "count": 2, "sums": [250, 300]},
-            {"key": {"str": "tool_call"}, "count": 1, "sums": [0, 0]},
+            {"key": "agent_run", "count": 1, "sums": [0, 0]},
+            {"key": "model_generation", "count": 2, "sums": [250, 300]},
+            {"key": "tool_call", "count": 1, "sums": [0, 0]},
         ])
     );
     let (_, r) = e.post("/v1/aggregate", json!({"groupBy": {"time": {"bucketMs": 1000}}, "metrics": ["durationMs"], "filter": {"from": 1_764_000_000_000i64}})).await;
-    assert_eq!(r["rows"], json!([{"key": {"time": 1_764_000_000_000i64}, "count": 4, "sums": [5300]}]));
+    assert_eq!(r["rows"], json!([{"key": 1_764_000_000_000i64, "count": 4, "sums": [5300]}]));
     let (_, r) = e.post("/v1/aggregate", json!({})).await;
-    assert_eq!(r["rows"], json!([{"key": "all", "count": 4, "sums": []}]));
+    assert_eq!(r["rows"], json!([{"key": null, "count": 4, "sums": []}]));
 
     let (status, r) = e.get(&format!("/v1/traces/{tid}")).await;
     assert_eq!(status, StatusCode::OK);

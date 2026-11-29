@@ -42,13 +42,14 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
 | `close()` | Commits, waits for merges, frees the folder for another writer. | |
 
-Names are the camelCase names of the `magpie-core` fields (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`). Shapes that are not plain values:
+Names are the camelCase names of the `magpie-core` fields (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`). The shapes are the `magpie-core` JSON shapes, the same as in the `magpie-server` query API; `testdata/query-examples.json` has examples with their answers, and both test suites run them. Shapes that are not plain values:
 
 - text: `{ words: 'refund policy' }` (every word) or `{ phrase: 'refund policy' }` (the words in this order)
 - sort: `'newest'` (default) or `'oldest'`
 - groupBy: `'all'`, `{ field: 'model' }` (also `traceId`, `kind`, `userId`, `sessionId`, `name`), `{ time: { bucketMs: 3600000 } }`
 - metrics: `'inputTokens'`, `'outputTokens'`, `'totalTokens'`, `'costNanos'`, `'durationMs'`
-- attributes filter: `[['user.plan', 'pro']]`, pairs of path and value
+- attributes filter: `[['user.plan', 'pro']]` (pairs of path and value) or `{ 'user.plan': 'pro' }`
+- `limit` (search, findTraces): default 50. `groupBy`: default `'all'`
 - group key: the value, the bucket start, or `null` (groupBy `'all'`, or spans with no value)
 - options: `durability` (`'none'`, `'os'`, `'disk'`), `commitInterval` (ms, `null` = no timer), `compression` (`'lz4'` or `{ zstd: 3 }`), `readOnly`, and the other `magpie-core` options
 
@@ -67,7 +68,7 @@ Needs Rust (stable) and Node 24.
 cd bindings/node
 npm ci
 npm run build    # release build: magpie.<platform>.node and binding.js
-npm test         # node --test
+npm test         # node --test: test/store.test.mjs and the shared examples (test/examples.test.mjs)
 node ../../bench/node/run.mjs dev   # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
 ```
 

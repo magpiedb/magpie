@@ -245,7 +245,7 @@ test('errors: invalid input is a rejected Promise with the error text, and the s
   const bad = [
     [() => s.write([{ traceId: '', spanId: 'x', kind: 'k', startedAt: 1 }]), /invalid span: trace_id, span_id and kind must not be empty/],
     [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 5, endedAt: 1 }]), /invalid span: ended_at is before started_at/],
-    [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 1, inputToken: 5 }]), /span 0: unknown field "inputToken"/],
+    [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 1, inputToken: 5 }]), /span 0: unknown field `inputToken`/],
     [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k' }]), /span 0: missing field `startedAt`/],
     [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 1.5 }]), /span 0: invalid type/],
     [() => s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 1, inputTokens: -1 }]), /span 0: invalid value/],
@@ -259,7 +259,7 @@ test('errors: invalid input is a rejected Promise with the error text, and the s
     [() => s.count({ userID: 'u1' }), /unknown field `userID`/],
     [() => s.count({ text: 'refund' }), /unknown variant `refund`/],
     [() => s.count({ attributes: [['a', { b: 1 }]] }), /invalid query/],
-    [() => s.search({ filter: {} }), /missing field `limit`/],
+    [() => s.search(), /invalid type: null, expected struct SearchQuery/],
     [() => s.search({ sort: 'up', limit: 1 }), /unknown variant `up`/],
     [() => s.search({ limit: -1 }), /invalid value/],
     [() => s.findTraces({ anySpan: [{ kind: 'x', bogus: 1 }], limit: 1 }), /unknown field `bogus`/],

@@ -59,7 +59,7 @@ OTLP behavior:
 
 ## Query API
 
-All bodies are JSON. Field names are the magpie-core Rust names in camelCase. Unknown fields are refused, so a typo is a `400`, not a filter that matches everything. Every error is `{"error": "message"}` with `400` (bad request), `404` or `500`. An empty body is `{}`.
+All bodies are JSON. They are the magpie-core types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `404` or `500`. An empty body is `{}`.
 
 | request | body | response |
 |---|---|---|
@@ -78,7 +78,7 @@ All bodies are JSON. Field names are the magpie-core Rust names in camelCase. Un
 - `traceFilter`: `traceId`, `userId`, `sessionId`, `name` (of the root span), `hasError`, `from`, `to`, `tag`, `service`, `environment`.
 - `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
 - `sort`: `"newest"` (default) or `"oldest"`. `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
-- `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics`: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`. `sums` are in the order of `metrics`. `key`: `"all"`, `"missing"`, `{"str": "gpt-4o"}` or `{"time": 1764000000000}`.
+- `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics`: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`. `sums` are in the order of `metrics`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).
 - `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
 - `span` and `score`: the magpie-core `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
 
@@ -129,7 +129,7 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, then OTLP HTTP/gRPC + query API (tests/server.rs)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test
 ```
 

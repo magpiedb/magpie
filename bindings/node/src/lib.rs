@@ -2,11 +2,10 @@
 //!
 //! Every call crosses the boundary as JSON text: JavaScript sends one argument as JSON, the answer comes back as
 //! JSON. Parsing, the store call and the answer run on a blocking thread of the binding's tokio runtime, never
-//! on the JavaScript thread. Input is checked here (unknown fields, wrong types), so a bad call is a JS error,
-//! never a crash.
+//! on the JavaScript thread. Input is checked when it is parsed (unknown fields, wrong types), so a bad call is a JS
+//! error, never a crash.
 
-use std::collections::HashSet;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use magpie_core as mc;
@@ -14,7 +13,7 @@ use napi::bindgen_prelude::spawn_blocking;
 use napi_derive::napi;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
 type Res<T> = std::result::Result<T, String>;
 
@@ -74,40 +73,29 @@ impl NativeStore {
 fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
     let e = |e: mc::Error| e.to_string();
     match op {
-        "write" => out(s.write(strict::<mc::Span>(arg, "span", span_fields())?).map_err(e)?),
-        "upsert" => out(s.upsert(strict::<mc::Span>(arg, "span", span_fields())?).map_err(e)?),
-        "writeScores" => out(s.write_scores(strict::<mc::Score>(arg, "score", score_fields())?).map_err(e)?),
+        "write" => out(s.write(items::<mc::Span>(arg, "span")?).map_err(e)?),
+        "upsert" => out(s.upsert(items::<mc::Span>(arg, "span")?).map_err(e)?),
+        "writeScores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
         "deleteTrace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
         "commit" => out(s.commit().map_err(e)?),
         "search" => {
-            let a: SearchJs = parse(arg)?;
-            let hits = s.search(&a.filter.unwrap_or_default().into_core()?, a.sort.unwrap_or_default().into(), a.limit).map_err(e)?;
-            out(hits.into_iter().map(|h| json!({"traceId": h.trace_id, "spanId": h.span_id, "startedAt": h.started_at})).collect::<Vec<_>>())
+            let q: mc::SearchQuery = parse(arg)?;
+            out(s.search(&q.filter, q.sort, q.limit).map_err(e)?)
         }
-        "count" => out(s.count(&parse::<Option<FilterJs>>(arg)?.unwrap_or_default().into_core()?).map_err(e)?),
+        "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
         "getTrace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "getScores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
         "findTraces" => {
-            let l = s.find_traces(&parse::<TraceQueryJs>(arg)?.into_core()?).map_err(e)?;
-            let traces = l.traces.into_iter().map(trace_ref).collect::<Res<Vec<_>>>()?;
-            out(json!({"count": l.count, "traces": traces}))
+            let l = s.find_traces(&parse(arg)?).map_err(e)?;
+            for t in &l.traces {
+                [t.input_tokens, t.output_tokens, t.cost_nanos].into_iter().try_for_each(exact)?;
+            }
+            out(l)
         }
         "aggregate" => {
-            let a: AggregateJs = parse(arg)?;
-            let metrics: Vec<mc::Metric> = a.metrics.unwrap_or_default().into_iter().map(Into::into).collect();
-            let rows = s.aggregate(&a.filter.unwrap_or_default().into_core()?, a.group_by.into_core(), &metrics).map_err(e)?;
-            let rows = rows
-                .into_iter()
-                .map(|r| {
-                    let key = match r.key {
-                        mc::GroupKey::All | mc::GroupKey::Missing => Value::Null,
-                        mc::GroupKey::Str(s) => Value::String(s),
-                        mc::GroupKey::Time(t) => json!(t),
-                    };
-                    let sums = r.sums.into_iter().map(exact).collect::<Res<Vec<_>>>()?;
-                    Ok(json!({"key": key, "count": r.count, "sums": sums}))
-                })
-                .collect::<Res<Vec<_>>>()?;
+            let q: mc::AggregateQuery = parse(arg)?;
+            let rows = s.aggregate(&q.filter, q.group_by, &q.metrics).map_err(e)?;
+            rows.iter().flat_map(|r| r.sums.iter().copied()).try_for_each(exact)?;
             out(rows)
         }
         "spanCount" => out(s.span_count()),
@@ -129,265 +117,21 @@ fn parse<T: DeserializeOwned>(arg: &str) -> Res<T> {
 
 /// JavaScript numbers hold integers exactly only up to 2^53. A sum above that would come back rounded: refuse it
 /// instead of returning a wrong number.
-fn exact(v: u64) -> Res<u64> {
+fn exact(v: u64) -> Res<()> {
     if v > 1 << 53 {
         return Err(format!("{v} is larger than 2^53, so a JavaScript number cannot hold it exactly"));
     }
-    Ok(v)
+    Ok(())
 }
 
-fn trace_ref(t: mc::TraceRef) -> Res<Value> {
-    Ok(json!({
-        "traceId": t.trace_id, "rootSpanId": t.root_span_id, "startedAt": t.started_at, "endedAt": t.ended_at,
-        "name": t.name, "userId": t.user_id, "sessionId": t.session_id, "spanCount": t.span_count,
-        "errorCount": t.error_count, "inputTokens": exact(t.input_tokens)?, "outputTokens": exact(t.output_tokens)?,
-        "costNanos": exact(t.cost_nanos)?,
-    }))
+/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`.
+fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
+    let items: Vec<Value> = parse(arg).map_err(|e| format!("expected an array of {what} objects: {e}"))?;
+    items.into_iter().enumerate().map(|(i, v)| serde_json::from_value(v).map_err(|e| format!("{what} {i}: {e}"))).collect()
 }
 
-// Core's Span and Score read camelCase JSON but ignore unknown fields. A typo (`inputToken`) would lose data
-// without a word, so unknown fields are refused here. The known names come from core itself.
-fn span_fields() -> &'static HashSet<String> {
-    static F: OnceLock<HashSet<String>> = OnceLock::new();
-    F.get_or_init(|| field_names(mc::Span::new("t", "s", "k", 0)))
-}
-
-fn score_fields() -> &'static HashSet<String> {
-    static F: OnceLock<HashSet<String>> = OnceLock::new();
-    F.get_or_init(|| field_names(mc::Score::new("t", "n", 0.0, 0)))
-}
-
-fn field_names(v: impl Serialize) -> HashSet<String> {
-    match serde_json::to_value(v) {
-        Ok(Value::Object(m)) => m.into_iter().map(|(k, _)| k).collect(),
-        _ => HashSet::new(),
-    }
-}
-
-/// A JSON array of objects -> core values. `null` fields count as not set.
-fn strict<T: DeserializeOwned>(arg: &str, what: &str, known: &HashSet<String>) -> Res<Vec<T>> {
-    let items: Vec<Map<String, Value>> = parse(arg).map_err(|e| format!("expected an array of {what} objects: {e}"))?;
-    items
-        .into_iter()
-        .enumerate()
-        .map(|(i, mut m)| {
-            if let Some(k) = m.keys().find(|k| !known.contains(*k)) {
-                return Err(format!("{what} {i}: unknown field {k:?}"));
-            }
-            m.retain(|_, v| !v.is_null());
-            serde_json::from_value(Value::Object(m)).map_err(|e| format!("{what} {i}: {e}"))
-        })
-        .collect()
-}
-
-// The JSON shapes of the query and option types: the core types with camelCase names (README.md).
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FilterJs {
-    text: Option<TextJs>,
-    trace_id: Option<String>,
-    kind: Option<String>,
-    model: Option<String>,
-    user_id: Option<String>,
-    session_id: Option<String>,
-    name: Option<String>,
-    service: Option<String>,
-    environment: Option<String>,
-    tag: Option<String>,
-    has_error: Option<bool>,
-    from: Option<i64>,
-    to: Option<i64>,
-    root_only: Option<bool>,
-    attributes: Option<Vec<(String, Value)>>,
-}
-
-impl FilterJs {
-    fn into_core(self) -> Res<mc::Filter> {
-        Ok(mc::Filter {
-            text: self.text.map(|t| match t {
-                TextJs::Words(s) => mc::Text::Words(s),
-                TextJs::Phrase(s) => mc::Text::Phrase(s),
-            }),
-            trace_id: self.trace_id,
-            kind: self.kind,
-            model: self.model,
-            user_id: self.user_id,
-            session_id: self.session_id,
-            name: self.name,
-            service: self.service,
-            environment: self.environment,
-            tag: self.tag,
-            has_error: self.has_error,
-            from: self.from,
-            to: self.to,
-            root_only: self.root_only.unwrap_or(false),
-            attributes: self.attributes.unwrap_or_default(),
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-enum TextJs {
-    Words(String),
-    Phrase(String),
-}
-
-#[derive(Deserialize, Default, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
-enum SortJs {
-    #[default]
-    Newest,
-    Oldest,
-}
-
-impl From<SortJs> for mc::Sort {
-    fn from(s: SortJs) -> Self {
-        match s {
-            SortJs::Newest => mc::Sort::Newest,
-            SortJs::Oldest => mc::Sort::Oldest,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SearchJs {
-    filter: Option<FilterJs>,
-    sort: Option<SortJs>,
-    limit: usize,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TraceFilterJs {
-    trace_id: Option<String>,
-    user_id: Option<String>,
-    session_id: Option<String>,
-    name: Option<String>,
-    has_error: Option<bool>,
-    from: Option<i64>,
-    to: Option<i64>,
-    tag: Option<String>,
-    service: Option<String>,
-    environment: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ScoreFilterJs {
-    name: String,
-    min: Option<f64>,
-    max: Option<f64>,
-    label: Option<String>,
-    source: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TraceQueryJs {
-    filter: Option<TraceFilterJs>,
-    any_span: Option<Vec<FilterJs>>,
-    any_score: Option<Vec<ScoreFilterJs>>,
-    sort: Option<SortJs>,
-    limit: usize,
-}
-
-impl TraceQueryJs {
-    fn into_core(self) -> Res<mc::TraceQuery> {
-        let f = self.filter.unwrap_or_default();
-        Ok(mc::TraceQuery {
-            filter: mc::TraceFilter {
-                trace_id: f.trace_id,
-                user_id: f.user_id,
-                session_id: f.session_id,
-                name: f.name,
-                has_error: f.has_error,
-                from: f.from,
-                to: f.to,
-                tag: f.tag,
-                service: f.service,
-                environment: f.environment,
-            },
-            any_span: self.any_span.unwrap_or_default().into_iter().map(FilterJs::into_core).collect::<Res<_>>()?,
-            any_score: self
-                .any_score
-                .unwrap_or_default()
-                .into_iter()
-                .map(|s| mc::ScoreFilter { name: s.name, min: s.min, max: s.max, label: s.label, source: s.source })
-                .collect(),
-            sort: self.sort.unwrap_or_default().into(),
-            limit: self.limit,
-        })
-    }
-}
-
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
-enum StrFieldJs {
-    TraceId,
-    Kind,
-    Model,
-    UserId,
-    SessionId,
-    Name,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
-enum GroupByJs {
-    All,
-    Field(StrFieldJs),
-    Time { bucket_ms: i64 },
-}
-
-impl GroupByJs {
-    fn into_core(self) -> mc::GroupBy {
-        match self {
-            GroupByJs::All => mc::GroupBy::All,
-            GroupByJs::Time { bucket_ms } => mc::GroupBy::Time { bucket_ms },
-            GroupByJs::Field(f) => mc::GroupBy::Field(match f {
-                StrFieldJs::TraceId => mc::StrField::TraceId,
-                StrFieldJs::Kind => mc::StrField::Kind,
-                StrFieldJs::Model => mc::StrField::Model,
-                StrFieldJs::UserId => mc::StrField::UserId,
-                StrFieldJs::SessionId => mc::StrField::SessionId,
-                StrFieldJs::Name => mc::StrField::Name,
-            }),
-        }
-    }
-}
-
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
-enum MetricJs {
-    InputTokens,
-    OutputTokens,
-    TotalTokens,
-    CostNanos,
-    DurationMs,
-}
-
-impl From<MetricJs> for mc::Metric {
-    fn from(m: MetricJs) -> Self {
-        match m {
-            MetricJs::InputTokens => mc::Metric::InputTokens,
-            MetricJs::OutputTokens => mc::Metric::OutputTokens,
-            MetricJs::TotalTokens => mc::Metric::TotalTokens,
-            MetricJs::CostNanos => mc::Metric::CostNanos,
-            MetricJs::DurationMs => mc::Metric::DurationMs,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AggregateJs {
-    filter: Option<FilterJs>,
-    group_by: GroupByJs,
-    metrics: Option<Vec<MetricJs>>,
-}
+// Spans, scores, queries and results are the magpie-core types and their JSON shape (camelCase, unknown fields
+// refused, null = not set). Only the store options have a shape of their own here.
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]

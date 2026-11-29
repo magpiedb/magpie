@@ -1,4 +1,5 @@
-// Types of @magpie/node. Names are the camelCase names of the magpie-core (Rust) fields.
+// Types of @magpie/node. These are the magpie-core types in their JSON shape, the same as in the magpie-server API:
+// camelCase names, unknown fields refused, null = not set. Examples with answers: testdata/query-examples.json.
 // Times are Unix milliseconds. Integers are exact up to 2^53; a sum above that is an error, not a rounded number.
 
 export type Status = 'unset' | 'ok' | 'error'
@@ -79,7 +80,11 @@ export interface Filter {
   to?: number | null
   /** Only spans with no parent. */
   rootOnly?: boolean | null
-  /** Exact match on attribute values: [path, value] pairs. `['user.plan', 'pro']` matches `{ user: { plan: 'pro' } }`. */
+  /**
+   * Exact match on attribute values: [path, value] pairs. `[['user.plan', 'pro']]` matches `{ user: { plan: 'pro' } }`.
+   * An object of path: value (`{ 'user.plan': 'pro' }`) also works; this type keeps only the array, so code that
+   * pushes to it still compiles.
+   */
   attributes?: Array<[string, string | number | boolean]> | null
 }
 
@@ -89,7 +94,8 @@ export type Sort = 'newest' | 'oldest'
 export interface SearchQuery {
   filter?: Filter | null
   sort?: Sort | null
-  limit: number
+  /** Default 50. */
+  limit?: number | null
 }
 
 export interface SpanRef {
@@ -139,8 +145,8 @@ export interface TraceQuery {
   anyScore?: ScoreFilter[] | null
   /** By trace start; ties by trace id ascending. */
   sort?: Sort | null
-  /** 0 = only the count. */
-  limit: number
+  /** 0 = only the count. Default 50. */
+  limit?: number | null
 }
 
 export interface TraceRef {
@@ -177,7 +183,8 @@ export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos
 
 export interface AggregateQuery {
   filter?: Filter | null
-  groupBy: GroupBy
+  /** Default 'all'. */
+  groupBy?: GroupBy | null
   metrics?: Metric[] | null
 }
 

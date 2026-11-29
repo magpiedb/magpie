@@ -1,0 +1,110 @@
+{
+  "about": [
+    "The JSON shape of magpie queries and answers, as examples. Every door runs them and must get the same answers:",
+    "bindings/node/test/examples.test.mjs (Node package) and crates/server/tests/examples.rs (HTTP API). A new binding runs them too.",
+    "Write `spans` and `scores`, commit, then run each example in order. `call` is the Node method; `arg` is its argument.",
+    "HTTP: search -> POST /v1/search arg, answer = .spans; count -> POST /v1/count {filter: arg}, answer = .count;",
+    "findTraces -> POST /v1/traces/find arg; aggregate -> POST /v1/aggregate arg, answer = .rows; getTrace -> GET /v1/traces/{arg}, answer = .spans;",
+    "getScores -> GET /v1/traces/{arg}/scores, answer = .scores; writeScores -> POST /v1/scores {scores: arg}, answer = .written.",
+    "`answer`: the exact answer. `error`: the call fails (HTTP 400) and its message contains this text.",
+    "The answers were worked out by hand from the data; floats are written with a decimal point (1.0) so that Rust compares them as floats."
+  ],
+  "spans": [
+    {"traceId": "t1", "spanId": "r1", "name": "chat", "kind": "agent_run", "userId": "u1", "sessionId": "s1", "service": "api", "environment": "prod", "tags": ["beta"], "startedAt": 1000, "endedAt": 5000, "input": "please refund my order", "output": "refund policy applies"},
+    {"traceId": "t1", "spanId": "m1", "parentSpanId": "r1", "kind": "model_generation", "model": "gpt-x", "userId": "u1", "sessionId": "s1", "startedAt": 1100, "endedAt": 1600, "inputTokens": 100, "outputTokens": 50, "cost": 0.0015, "input": "what is the refund policy", "output": "the refund policy is thirty days"},
+    {"traceId": "t1", "spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "userId": "u1", "sessionId": "s1", "startedAt": 1700, "endedAt": 1900, "status": "error", "error": "timeout", "input": "lookup order", "attributes": {"user": {"plan": "pro"}, "retries": 2}, "events": [{"name": "retry"}]},
+    {"traceId": "t2", "spanId": "r2", "kind": "agent_run", "userId": "u2", "startedAt": 2000, "endedAt": 3000, "input": "hello world"},
+    {"traceId": "t2", "spanId": "m2", "parentSpanId": "r2", "kind": "model_generation", "model": "gpt-y", "userId": "u2", "startedAt": 2100, "endedAt": 2600, "inputTokens": 10, "outputTokens": 5, "cost": 0.0001, "input": "policy refund"},
+    {"traceId": "t3", "spanId": "r3", "kind": "agent_run", "userId": "u1", "startedAt": 3000, "input": "refund"},
+    {"traceId": "t3", "spanId": "tl3", "parentSpanId": "r3", "kind": "tool_call", "userId": "u1", "startedAt": 3100, "endedAt": 3200, "input": "refund lookup"}
+  ],
+  "scores": [
+    {"traceId": "t1", "name": "quality", "value": 0.4, "at": 3},
+    {"traceId": "t2", "name": "quality", "value": 0.2, "at": 1, "source": "human", "label": "fail", "comment": "wrong"},
+    {"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1.0, "at": 2}
+  ],
+  "examples": [
+    {"name": "search: words, newest first", "call": "search", "arg": {"filter": {"text": {"words": "refund"}}, "limit": 3},
+     "answer": [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}, {"traceId": "t3", "spanId": "r3", "startedAt": 3000}, {"traceId": "t2", "spanId": "m2", "startedAt": 2100}]},
+    {"name": "search: words, oldest first", "call": "search", "arg": {"filter": {"text": {"words": "refund"}}, "sort": "oldest", "limit": 2},
+     "answer": [{"traceId": "t1", "spanId": "r1", "startedAt": 1000}, {"traceId": "t1", "spanId": "m1", "startedAt": 1100}]},
+    {"name": "search: phrase", "call": "search", "arg": {"filter": {"text": {"phrase": "refund policy"}}, "limit": 10},
+     "answer": [{"traceId": "t1", "spanId": "m1", "startedAt": 1100}, {"traceId": "t1", "spanId": "r1", "startedAt": 1000}]},
+    {"name": "search: everything left out (limit 50, newest first)", "call": "search", "arg": {},
+     "answer": [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}, {"traceId": "t3", "spanId": "r3", "startedAt": 3000}, {"traceId": "t2", "spanId": "m2", "startedAt": 2100},
+                {"traceId": "t2", "spanId": "r2", "startedAt": 2000}, {"traceId": "t1", "spanId": "tl1", "startedAt": 1700}, {"traceId": "t1", "spanId": "m1", "startedAt": 1100},
+                {"traceId": "t1", "spanId": "r1", "startedAt": 1000}]},
+    {"name": "search: null is not set", "call": "search", "arg": {"filter": {"kind": "agent_run", "model": null, "rootOnly": null, "attributes": null}, "sort": null, "limit": null},
+     "answer": [{"traceId": "t3", "spanId": "r3", "startedAt": 3000}, {"traceId": "t2", "spanId": "r2", "startedAt": 2000}, {"traceId": "t1", "spanId": "r1", "startedAt": 1000}]},
+
+    {"name": "count: every span", "call": "count", "arg": {}, "answer": 7},
+    {"name": "count: null filter", "call": "count", "arg": null, "answer": 7},
+    {"name": "count: words", "call": "count", "arg": {"text": {"words": "refund"}}, "answer": 5},
+    {"name": "count: two words, each in input or output", "call": "count", "arg": {"text": {"words": "refund policy"}}, "answer": 3},
+    {"name": "count: attributes as [path, value] pairs", "call": "count", "arg": {"attributes": [["user.plan", "pro"]]}, "answer": 1},
+    {"name": "count: attributes as an object", "call": "count", "arg": {"attributes": {"user.plan": "pro", "retries": 2}}, "answer": 1},
+    {"name": "count: attribute value that no span has", "call": "count", "arg": {"attributes": [["user.plan", "free"]]}, "answer": 0},
+    {"name": "count: spans that did not fail", "call": "count", "arg": {"hasError": false}, "answer": 6},
+    {"name": "count: time range, from <= startedAt < to", "call": "count", "arg": {"from": 2000, "to": 3000}, "answer": 2},
+    {"name": "count: tag, service, environment", "call": "count", "arg": {"tag": "beta", "service": "api", "environment": "prod"}, "answer": 1},
+    {"name": "count: root spans", "call": "count", "arg": {"rootOnly": true}, "answer": 3},
+    {"name": "count: text, kind and time together", "call": "count", "arg": {"text": {"words": "refund"}, "kind": "tool_call", "from": 3000}, "answer": 1},
+
+    {"name": "findTraces: every trace, newest first, with summaries", "call": "findTraces", "arg": {},
+     "answer": {"count": 3, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
+    {"name": "findTraces: limit 0 is only the count", "call": "findTraces", "arg": {"limit": 0}, "answer": {"count": 3, "traces": []}},
+    {"name": "findTraces: null is not set", "call": "findTraces", "arg": {"filter": null, "anySpan": null, "anyScore": null, "sort": null, "limit": 0}, "answer": {"count": 3, "traces": []}},
+    {"name": "findTraces: trace filter, oldest first", "call": "findTraces", "arg": {"filter": {"userId": "u1"}, "sort": "oldest", "limit": 10},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000},
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0}]}},
+    {"name": "findTraces: two span conditions, met by two different spans of one trace", "call": "findTraces",
+     "arg": {"anySpan": [{"kind": "tool_call", "hasError": true}, {"kind": "model_generation", "model": "gpt-x"}], "limit": 10},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
+    {"name": "findTraces: span conditions that no single trace meets", "call": "findTraces", "arg": {"anySpan": [{"kind": "tool_call", "hasError": true}, {"model": "gpt-y"}]},
+     "answer": {"count": 0, "traces": []}},
+    {"name": "findTraces: score label and source", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "label": "fail", "source": "human"}]},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}]}},
+    {"name": "findTraces: score range, and a score on a span", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "min": 0.3}, {"name": "hallucination"}], "limit": 0},
+     "answer": {"count": 1, "traces": []}},
+
+    {"name": "aggregate: one group, every metric", "call": "aggregate", "arg": {"groupBy": "all", "metrics": ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]},
+     "answer": [{"key": null, "count": 7, "sums": [110, 55, 165, 1600000, 6300]}]},
+    {"name": "aggregate: everything left out (one group, no metrics)", "call": "aggregate", "arg": {}, "answer": [{"key": null, "count": 7, "sums": []}]},
+    {"name": "aggregate: by field; spans with no value have key null", "call": "aggregate", "arg": {"groupBy": {"field": "model"}, "metrics": ["totalTokens"]},
+     "answer": [{"key": null, "count": 5, "sums": [0]}, {"key": "gpt-x", "count": 1, "sums": [150]}, {"key": "gpt-y", "count": 1, "sums": [15]}]},
+    {"name": "aggregate: by user", "call": "aggregate", "arg": {"groupBy": {"field": "userId"}, "metrics": ["inputTokens"]},
+     "answer": [{"key": "u1", "count": 5, "sums": [100]}, {"key": "u2", "count": 2, "sums": [10]}]},
+    {"name": "aggregate: by time bucket", "call": "aggregate", "arg": {"filter": {"rootOnly": true}, "groupBy": {"time": {"bucketMs": 1000}}},
+     "answer": [{"key": 1000, "count": 1, "sums": []}, {"key": 2000, "count": 1, "sums": []}, {"key": 3000, "count": 1, "sums": []}]},
+
+    {"name": "getTrace: every field of every span", "call": "getTrace", "arg": "t2",
+     "answer": [
+       {"traceId": "t2", "spanId": "r2", "parentSpanId": null, "name": "", "kind": "agent_run", "model": null, "userId": "u2", "sessionId": null, "service": null, "environment": null, "tags": [],
+        "startedAt": 2000, "endedAt": 3000, "inputTokens": 0, "outputTokens": 0, "cost": null, "status": "unset", "error": null, "input": "hello world", "output": "", "attributes": null, "events": null},
+       {"traceId": "t2", "spanId": "m2", "parentSpanId": "r2", "name": "", "kind": "model_generation", "model": "gpt-y", "userId": "u2", "sessionId": null, "service": null, "environment": null, "tags": [],
+        "startedAt": 2100, "endedAt": 2600, "inputTokens": 10, "outputTokens": 5, "cost": 0.0001, "status": "unset", "error": null, "input": "policy refund", "output": "", "attributes": null, "events": null}]},
+    {"name": "getScores: by time", "call": "getScores", "arg": "t1",
+     "answer": [
+       {"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1.0, "label": null, "source": null, "comment": null, "at": 2},
+       {"traceId": "t1", "spanId": null, "name": "quality", "value": 0.4, "label": null, "source": null, "comment": null, "at": 3}]},
+
+    {"name": "error: unknown span filter field", "call": "count", "arg": {"userID": "u1"}, "error": "unknown field `userID`"},
+    {"name": "error: unknown field in a span condition", "call": "search", "arg": {"filter": {"kind": "x", "bogus": 1}}, "error": "unknown field `bogus`"},
+    {"name": "error: unknown trace filter field", "call": "findTraces", "arg": {"filter": {"spanId": "x"}}, "error": "unknown field `spanId`"},
+    {"name": "error: unknown score filter field", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "minimum": 1}]}, "error": "unknown field `minimum`"},
+    {"name": "error: unknown aggregate field", "call": "aggregate", "arg": {"metric": ["inputTokens"]}, "error": "unknown field `metric`"},
+    {"name": "error: unknown field in groupBy", "call": "aggregate", "arg": {"groupBy": {"time": {"bucketMs": 1000, "size": 2}}}, "error": "unknown field `size`"},
+    {"name": "error: unknown score field", "call": "writeScores", "arg": [{"traceId": "t1", "name": "q", "value": 1.0, "at": 1, "comments": "x"}], "error": "score 0: unknown field `comments`"},
+    {"name": "error: unknown sort", "call": "search", "arg": {"sort": "up"}, "error": "unknown variant `up`"},
+    {"name": "error: text must be words or phrase", "call": "count", "arg": {"text": "refund"}, "error": "unknown variant `refund`"},
+    {"name": "error: attributes of the wrong type", "call": "count", "arg": {"attributes": "user.plan"}, "error": "attributes must be an object or an array of [path, value] pairs"},
+    {"name": "error: negative limit", "call": "search", "arg": {"limit": -1}, "error": "invalid value: integer `-1`"},
+    {"name": "error: time bucket 0", "call": "aggregate", "arg": {"groupBy": {"time": {"bucketMs": 0}}}, "error": "invalid query: bucket_ms must be > 0"}
+  ]
+}
