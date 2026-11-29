@@ -9,8 +9,7 @@ V=${2:-lz4}
 MODE=${3:-}
 OUT=${RESULTS:-../../results}
 if [ "$MODE" != live ] && [ ! -f "../../data/$P/extra.ndjson" ]; then
-  echo "missing data/$P/extra.ndjson: run node bench/extra.mjs $P first" >&2
-  exit 1
+  node ../extra.mjs "$P" "../../data/$P" # the Q12..Q19 extra data: seconds, and the base files do not change (bench/SPEC.md)
 fi
 # This Mac's default SDK is newer than its linker; use the 26 SDK if present (same as bench/tantivy/run.sh).
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
