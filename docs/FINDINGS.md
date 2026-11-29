@@ -827,3 +827,44 @@ All answers correct in every run (0 failures in the mixes). The 100 M load is no
 **Checks on the final code.** Unit, smoke and model tests (`cargo test -p magpie-core`), `magpie-server` tests, the Node package (14 tests and the 8 checks), `bench/magpie` dev and dev live (all correct). `magpie-stress memory` (with the commit fix, before the merge rule) with 50 MB and 50 KB spans passed with peaks of 321 to 1,403 MB, the same or lower than F17's file (`results/stress-memory-f21-disk.json`, `results/stress-memory-os.json`). `magpie-stress crash` on the final code: `Disk` mode 30 kills, 3,253 acknowledged writes, 0 lost; `Os` mode 30 kills, 14,250 acknowledged writes, 0 lost (`results/stress-crash-f21-{disk,os}.json`).
 
 **Limits.** One laptop, synthetic text, one run of each full-size test. The 10 M comparisons ran twice each, back to back. The other engines in `results/TABLES.md` were measured on earlier days; this section shows that runs on two days can differ by 10 to 20% on this laptop.
+
+## F22. How other trace products store and query traces
+
+**Status: PROVEN for open-source schemas (read in the source at the commits below). SECOND-HAND for closed products (their public docs).** Date: 2026-11-29. Ticket ANU-31 (the full tables per product, with a link for each fact). No runs: this section has no times of ours.
+
+Sources. Code: langfuse/langfuse `969a060`, Helicone/helicone `9254d10`, comet-ml/opik `ae3af5e`, Arize-ai/phoenix `2676de0`, lmnr-ai/lmnr `95cc998`, mlflow/mlflow `f7c099c`, mastra-ai/mastra `9900fbd`, wandb/weave `a1dfc3a` (the last commit with the trace server in it; it moved to a repo we cannot read on 2026-10-13, PR #8018). Docs: LangSmith (trace-query-syntax, filter-traces, self-host-smithdb-architecture, usage-and-billing), Datadog (DataDog/documentation `aff325a`, `llm_observability/`), Braintrust (brainstore-architecture blog, SQL reference, retention). Public sources only. Four claims were checked again by hand in the code: Langfuse's text index on `lower(input)`/`lower(output)` (`0039_create_events_full.up.sql`), Opik's `ilike` filter (`FilterQueryBuilder.java`), no text index in Phoenix's migrations, Laminar's span sort key.
+
+**Where the data lives.**
+
+| product | engine | spans of a trace together on disk | text index on input/output | retention |
+|---|---|---|---|---|
+| Langfuse v4 | ClickHouse, events to S3 first | no: (project, minute, hash(trace)) | ClickHouse text index, tokens; the UI adds ILIKE | per project, at least 3 days |
+| LangSmith | ClickHouse, or SmithDB (object storage + Postgres) | not stated | token set, at most 2,000 tokens per field | 14 / 180 / 400 days |
+| Datadog | not public | not public | free text, first 20,500 characters only | 15 days (to 90) |
+| Braintrust | Brainstore: WAL on object storage, Tantivy segments | yes | inverted index, opt-in per project | 14 to 180 days |
+| Laminar | ClickHouse + Quickwit | yes | Quickwit with positions, ids only | 90 days (Quickwit) |
+| Opik | ClickHouse | yes | none, ILIKE scan | 14 / 60 / 400 days / no limit |
+| Weave | ClickHouse | no: (project, time, id) | token bloom filter (skips blocks only) | per project |
+| Helicone | ClickHouse, bodies on S3 | no tree: one row per request | n-gram bloom filter, ILIKE | bodies 3 months |
+| Phoenix | Postgres or SQLite | no | none, substring | days or count |
+| MLflow | SQL (SQLite, Postgres, MySQL) | no | none, LIKE / RLIKE on the span JSON | archival per experiment |
+| Mastra (ClickHouse store) | ClickHouse | yes | the store refuses it | config |
+
+**What this says.**
+1. F13 named 5 open tools, all on ClickHouse. With Phoenix, MLflow and Mastra read too, 6 of the 8 open tools use ClickHouse; Phoenix and MLflow use SQL databases with no text index.
+2. Only 4 products have a real inverted index on prompts: Langfuse v4 (since 2026), LangSmith, Braintrust, Laminar. Two of them use Tantivy (Braintrust, and Laminar through Quickwit). The others scan, or use a bloom filter and then scan.
+3. Every index has a limit that Magpie does not have today: LangSmith keeps 2,000 tokens per field, Datadog reads 20,500 characters, Laminar keeps 90 days, Braintrust needs a switch per project. Magpie indexes all text with positions (F15, F16). This is a reading of their docs, not a test.
+4. Two closed engines keep data on object storage in segments that never change (Brainstore, SmithDB). That is the Magpie design (F10, F20).
+5. Many products keep one summary row per trace (Laminar `traces_replacing`, Braintrust `summary`, Mastra `trace_roots`, MLflow `trace_info`) and daily rollups (MLflow). Magpie does the same (summaries F16, saved sums F18).
+6. Cross-span queries exist in LangSmith (`tree_filter`), Braintrust (`ANY_SPAN`) and Mastra (`spans.some`). Q7 and Q9 test this shape.
+7. Most open tools search text as a substring (ILIKE), not as words. Magpie has words and phrases only.
+
+**Query shapes that our benchmark does not test** (number of the 11 products that have it): session list (10), attribute = value (11), tags (9), traces by score (7), substring (6), light list rows (6), time series (5), deletes (5), cursor paging (4), score sums (4), percentiles (2 seen in code or docs), top-N users by a sum (1).
+
+**What our data model lacks** (number of products that have it): tenant id (10), session as its own row (4), a usage map with cache tokens (5), input and output cost and a price table (6), time to first token (5), short previews for list rows (5), text search in metadata and errors (3).
+
+**New checks** (OPEN, not built; ANU-47): Q12 substring, Q13 sessions, Q14 duration percentiles, Q15 attribute + tag + text, Q16 traces by score and score sums, Q17 cursor pages, Q18 top 10 users by cost, Q19 hourly time series.
+
+**Their numbers (SECOND-HAND, not checked):** Langfuse: 90% of updates come within 10 s; data grew 19x in 2025; v4 table loads "from seconds to tens of milliseconds". Braintrust: 100,000 spans/s; a typical span 50 KB, a trace 10 MB; p90 traces tens of GB.
+
+**Limits.** Public code and docs only, read on one day, each repo at one commit; they change. Closed products: docs only; Datadog's storage is not public. We did not run any of these products. We did not read every query path; "none" means a search of the migrations found nothing. The product counts are from our reading of 11 products, not a survey.

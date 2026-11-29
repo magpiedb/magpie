@@ -181,6 +181,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | **M4** server | Many apps send traces to one place | 10, plus `magpie-server` | A real agent run, sent with a standard OTel SDK, is searchable through the HTTP API. First real prompt data goes into the benchmark. |
 | **M5** S3 | The main promise | 8 | Cold open and cold query times on MinIO and real S3 are in FINDINGS. A second process opens the same bucket read-only and gets the same answers. |
 | **M6** public | Others can use and check it | 12 | README with the method, the numbers and the limits. Someone else runs `bench/` and gets numbers of the same shape. |
+| **M7** what companies expect | The features most trace products have (FINDINGS F22) | ANU-34, ANU-37 to ANU-47 | Tenants, retention, deletes by user and session, sessions, cursor paging, percentiles and time series, a filter language, score sums, PII masking. Benchmark checks Q12 to Q19 pass or show `n/a` with a reason. |
 
 **Order changed from PLAN.md:** the packages (M3) and the server (M4) come before S3 (M5). The file rules that S3 needs (immutable segments, manifest, one file interface) are still built in M1. So the slow work moves later, and the hard-to-change decisions stay early. Framework adapters (PLAN step 11) are optional and not a milestone.
 
@@ -288,7 +289,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
 4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), a Python package (ANU-33).
 5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
-6. Research for every company: how other products keep and query traces (ANU-31), many customers in one store (ANU-34), import from other stores (ANU-32).
+6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: the benchmark checks Q12 to Q19 (ANU-47), tenants (ANU-34), retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
 7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
 
 
