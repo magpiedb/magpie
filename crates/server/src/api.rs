@@ -112,7 +112,7 @@ async fn find_traces(State(srv): State<Server>, body: Bytes) -> Reply<TraceList>
 
 async fn aggregate(State(srv): State<Server>, body: Bytes) -> Reply<Value> {
     let q: AggregateQuery = parse(&body)?;
-    let rows = srv.blocking(move |s| s.aggregate(&q.filter, q.group_by, &q.metrics)).await?;
+    let rows = srv.blocking(move |s| s.aggregate_query(&q)).await?;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 

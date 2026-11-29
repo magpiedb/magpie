@@ -82,6 +82,26 @@
      "answer": [{"key": "u1", "count": 5, "sums": [100]}, {"key": "u2", "count": 2, "sums": [10]}]},
     {"name": "aggregate: by time bucket", "call": "aggregate", "arg": {"filter": {"rootOnly": true}, "groupBy": {"time": {"bucketMs": 1000}}},
      "answer": [{"key": 1000, "count": 1, "sums": []}, {"key": 2000, "count": 1, "sums": []}, {"key": 3000, "count": 1, "sums": []}]},
+    {"name": "aggregate: error count (status error or an error message) per kind", "call": "aggregate", "arg": {"groupBy": {"field": "kind"}, "metrics": ["errorCount", "durationMs"]},
+     "answer": [{"key": "agent_run", "count": 3, "sums": [0, 5000]}, {"key": "model_generation", "count": 2, "sums": [0, 1000]}, {"key": "tool_call", "count": 2, "sums": [1, 300]}]},
+    {"name": "aggregate: exact duration percentiles, nearest rank over the 6 spans that ended (100 200 500 500 1000 4000)", "call": "aggregate",
+     "arg": {"percentiles": [{"p": 0}, {"p": 33.3333}, {"p": 50}, {"p": 95}, {"p": 100}]},
+     "answer": [{"key": null, "count": 7, "sums": [], "percentiles": [100, 200, 500, 4000, 4000]}]},
+    {"name": "aggregate: percentile null when no span of the group has ended", "call": "aggregate", "arg": {"filter": {"traceId": "t3"}, "groupBy": {"field": "kind"}, "percentiles": [{"p": 50}]},
+     "answer": [{"key": "agent_run", "count": 1, "sums": [], "percentiles": [null]}, {"key": "tool_call", "count": 1, "sums": [], "percentiles": [100]}]},
+    {"name": "aggregate: approximate percentiles from a sketch (at most 1% off; the last rank is exact)", "call": "aggregate",
+     "arg": {"percentiles": [{"p": 50, "approx": true}, {"p": 99.9, "approx": true}, {"p": 50, "approx": null}]},
+     "answer": [{"key": null, "count": 7, "sums": [], "percentiles": [500, 4000, 500]}]},
+    {"name": "aggregate: top 1 user by cost (sort desc is the default)", "call": "aggregate", "arg": {"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 1},
+     "answer": [{"key": "u1", "count": 5, "sums": [1500000]}]},
+    {"name": "aggregate: sort by count ascending, ties by key", "call": "aggregate", "arg": {"groupBy": {"field": "kind"}, "sort": {"by": "count", "order": "asc"}},
+     "answer": [{"key": "model_generation", "count": 2, "sums": []}, {"key": "tool_call", "count": 2, "sums": []}, {"key": "agent_run", "count": 3, "sums": []}]},
+    {"name": "aggregate: sort by a percentile; a group with no value comes last in both orders", "call": "aggregate",
+     "arg": {"filter": {"traceId": "t3"}, "groupBy": {"field": "kind"}, "percentiles": [{"p": 50}], "sort": {"by": {"percentile": 0}, "order": "asc"}},
+     "answer": [{"key": "tool_call", "count": 1, "sums": [], "percentiles": [100]}, {"key": "agent_run", "count": 1, "sums": [], "percentiles": [null]}]},
+    {"name": "aggregate: limit without sort keeps the first rows by key; null is not set", "call": "aggregate",
+     "arg": {"groupBy": {"field": "kind"}, "percentiles": null, "sort": null, "limit": 2},
+     "answer": [{"key": "agent_run", "count": 3, "sums": []}, {"key": "model_generation", "count": 2, "sums": []}]},
 
     {"name": "getTrace: every field of every span", "call": "getTrace", "arg": "t2",
      "answer": [
@@ -105,6 +125,13 @@
     {"name": "error: text must be words or phrase", "call": "count", "arg": {"text": "refund"}, "error": "unknown variant `refund`"},
     {"name": "error: attributes of the wrong type", "call": "count", "arg": {"attributes": "user.plan"}, "error": "attributes must be an object or an array of [path, value] pairs"},
     {"name": "error: negative limit", "call": "search", "arg": {"limit": -1}, "error": "invalid value: integer `-1`"},
-    {"name": "error: time bucket 0", "call": "aggregate", "arg": {"groupBy": {"time": {"bucketMs": 0}}}, "error": "invalid query: bucket_ms must be > 0"}
+    {"name": "error: time bucket 0", "call": "aggregate", "arg": {"groupBy": {"time": {"bucketMs": 0}}}, "error": "invalid query: bucket_ms must be > 0"},
+    {"name": "error: percentile above 100", "call": "aggregate", "arg": {"percentiles": [{"p": 100.5}]}, "error": "invalid query: percentile p must be from 0 to 100 with at most 4 decimals, got 100.5"},
+    {"name": "error: percentile with 5 decimals", "call": "aggregate", "arg": {"percentiles": [{"p": 99.99999}]}, "error": "with at most 4 decimals"},
+    {"name": "error: unknown field in a percentile", "call": "aggregate", "arg": {"percentiles": [{"p": 50, "exact": true}]}, "error": "unknown field `exact`"},
+    {"name": "error: sort by a sum the query does not ask for", "call": "aggregate", "arg": {"metrics": ["costNanos"], "sort": {"by": {"sum": 1}}},
+     "error": "invalid query: sort by {\"sum\":1}: the query has 1 metrics and 0 percentiles"},
+    {"name": "error: unknown sort order", "call": "aggregate", "arg": {"sort": {"by": "count", "order": "down"}}, "error": "unknown variant `down`"},
+    {"name": "error: unknown field in sort", "call": "aggregate", "arg": {"sort": {"by": "count", "limit": 3}}, "error": "unknown field `limit`"}
   ]
 }

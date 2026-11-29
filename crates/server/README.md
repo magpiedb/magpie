@@ -66,7 +66,7 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
 | `POST /v1/search` | `{filter, sort, limit}` | `{"spans": [{traceId, spanId, startedAt}]}` |
 | `POST /v1/count` | `{filter}` | `{"count": n}` |
 | `POST /v1/traces/find` | `{filter: traceFilter, anySpan: [filter], anyScore: [scoreFilter], sort, limit}` | `{"count": n, "traces": [trace]}` (`count`: all matches, not only the returned ones) |
-| `POST /v1/aggregate` | `{filter, groupBy, metrics}` | `{"rows": [{key, count, sums}]}` |
+| `POST /v1/aggregate` | `{filter, groupBy, metrics, percentiles, sort, limit}` | `{"rows": [{key, count, sums, percentiles}]}` |
 | `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
 | `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
 | `POST /v1/scores` | `{"scores": [score]}` | `{"written": n}` |
@@ -78,7 +78,9 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
 - `traceFilter`: `traceId`, `userId`, `sessionId`, `name` (of the root span), `hasError`, `from`, `to`, `tag`, `service`, `environment`.
 - `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
 - `sort`: `"newest"` (default) or `"oldest"`. `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
-- `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics`: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`. `sums` are in the order of `metrics`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).
+- `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics` (exact sums): `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`, `"errorCount"` (failed spans). `sums` are in the order of `metrics`.
+  - `percentiles` of span duration: `[{"p": 95}, {"p": 99.9, "approx": true}]` (p from 0 to 100, at most 4 decimals). Exact: the nearest-rank rule. `approx`: a sketch, at most 1% off, small memory for any span count. Spans that have not ended do not count; a group where none has ended gets `null`. The row has `percentiles` (in the order asked) only when the query asks for some. A query with percentiles reads every matching span (saved sums hold no durations).
+  - `sort`: `{"by": "count" | {"sum": i} | {"percentile": i}, "order": "desc" | "asc"}` (default `"desc"`; `i` indexes the row's `sums` or `percentiles`). Ties by key; `null` values last. `limit`: keep that many rows after the sort (default: all). Top 10 users by cost: `{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).
 - `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
 - `span` and `score`: the magpie-core `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
 

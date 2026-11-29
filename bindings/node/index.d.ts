@@ -178,14 +178,44 @@ export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | '
 /** all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch. */
 export type GroupBy = 'all' | { field: StrField } | { time: { bucketMs: number } }
 
-/** costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0. */
-export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos' | 'durationMs'
+/**
+ * A sum per group. costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
+ * errorCount: failed spans (status 'error' or an error message).
+ */
+export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos' | 'durationMs' | 'errorCount'
+
+/**
+ * A percentile of span duration (ms) per group; spans that have not ended do not count.
+ * Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n durations (p 0 = shortest, p 100 = longest).
+ * approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
+ */
+export interface Percentile {
+  /** 0 to 100, at most 4 decimals. */
+  p: number
+  /** Default false. */
+  approx?: boolean | null
+}
+
+/** count: the row's count. sum: its sums[i]. percentile: its percentiles[i]. */
+export type GroupSortBy = 'count' | { sum: number } | { percentile: number }
+
+/** Ties: key ascending. Rows with no value (a percentile of a group where no span has ended) come last. */
+export interface GroupSort {
+  by: GroupSortBy
+  /** Default 'desc'. */
+  order?: 'desc' | 'asc' | null
+}
 
 export interface AggregateQuery {
   filter?: Filter | null
   /** Default 'all'. */
   groupBy?: GroupBy | null
   metrics?: Metric[] | null
+  percentiles?: Percentile[] | null
+  /** Default: rows by key. */
+  sort?: GroupSort | null
+  /** Keep the first `limit` rows after sort (top-N). Default: every row. */
+  limit?: number | null
 }
 
 export interface GroupRow {
@@ -195,6 +225,8 @@ export interface GroupRow {
   count: number
   /** One exact integer sum per requested metric, in the requested order. */
   sums: number[]
+  /** One duration (ms) per requested percentile, in the requested order; null when no span of the group has ended. Absent when the query asks for none. */
+  percentiles?: (number | null)[]
 }
 
 /** What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine. */
@@ -250,7 +282,7 @@ export declare class Store {
   /** Every score of one trace, by time, then name. */
   getScores(traceId: string): Promise<StoredScore[]>
   findTraces(query: TraceQuery): Promise<TraceList>
-  /** Count and exact integer sums per group, over matching spans. Rows sorted by key. */
+  /** Count, exact integer sums and duration percentiles per group, over matching spans. Rows by key, or by `sort`, cut to `limit`. */
   aggregate(query: AggregateQuery): Promise<GroupRow[]>
   spanCount(): Promise<number>
   traceCount(): Promise<number>

@@ -94,8 +94,8 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         }
         "aggregate" => {
             let q: mc::AggregateQuery = parse(arg)?;
-            let rows = s.aggregate(&q.filter, q.group_by, &q.metrics).map_err(e)?;
-            rows.iter().flat_map(|r| r.sums.iter().copied()).try_for_each(exact)?;
+            let rows = s.aggregate_query(&q).map_err(e)?;
+            rows.iter().flat_map(|r| r.sums.iter().copied().chain(r.percentiles.iter().flatten().copied())).try_for_each(exact)?;
             out(rows)
         }
         "spanCount" => out(s.span_count()),
