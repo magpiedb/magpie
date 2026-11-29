@@ -36,6 +36,8 @@ Mistakes already made here (do not repeat):
 - A ticket comment said what a profile showed before the profile file was read. The file did not exist (the run ended before the profiler started). Read the output first, then write about it.
 - "A dropped store does not wait for its merges" was taken as harmless. It was not: Tantivy frees a dropped index writer's lock at once but still runs its queued tasks, so a merge ended after the drop and deleted files that the next store in the same process had just opened (F24). A flaky test is a bug report: find the cause before you call it noise.
 - A helper reported a load 30x slower on real data; on a quiet machine it was not slower at all. Times from a busy machine are not even good for comparisons between two runs.
+- A test script step was `run && mv result ...; git checkout old-result`. The step's status was that of `git checkout`, so two failed crash runs showed as PASS. Only the missing result files gave it away. Take the status from the test command itself, and read the result file before you write "pass".
+- Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 
 ## Rule 2: timed runs need a quiet machine
@@ -83,6 +85,7 @@ bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|soak|ingest-max|profile>
 #   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
+cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -91,7 +94,8 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 (cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpie_traces-*.whl and source package (checked 2026-11-29)
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
-cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server -> HTTP API
+cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server (tenants, API keys, TLS) -> HTTP API; needs the openssl command and Node 24
+target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl     # a new API key: the file line on stdout, the key once on stderr
 ```
 
 S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
@@ -104,10 +108,13 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
 - An open writer store holds 21 threads and about 7 MB before any write, whatever the `Options`. macOS stops a process at 6,144 threads: the 293rd open store failed, and then commits of open stores failed too (F25). Never open stores without a limit (the server's tenant router has `--max-open-tenants`).
-- Tenants (D30): one store per tenant in the server, `x-magpie-tenant` header, lower-case ids only (macOS file names ignore case). The server trusts the header: never expose it without an authenticating proxy (ANU-52).
-- A store is TWO Tantivy indexes with one schema: spans in the store folder, and `traces/` with the trace summaries, the scores, the saved-sum rows and one commit record. Told apart by `doc_type` (span 0, summary 1, score 2, commit record 3, saved-sum row 4).
+- Tenants (D30): one store per tenant in the server, lower-case ids only (macOS file names ignore case). `--tenants-dir` starts only with `--auth keys` (the tenant comes from the API key) or `--auth trusted-header` (the server trusts `x-magpie-tenant`: only behind a proxy or Collector that authenticates the caller) (D34).
+- Server auth (D34, `crates/server/src/auth.rs`): every new HTTP route goes into `ROUTES` with its right (a query: read; anything that changes data: write). With keys, an unlisted route answers 500 and does not run. The middleware overwrites `x-magpie-tenant` with the key's tenant; handlers keep reading that header. Never log a key.
+- Workspace builds have rustls with two crypto providers (ring, and aws-lc-rs from magpie-s3). `tls::load` installs ring as the default; without that, rustls panics at the first handshake. A rustls client refuses a server certificate that is a CA: tests sign a `CA:FALSE` certificate with a test CA (`openssl` command).
+- A store is TWO Tantivy indexes with one schema: spans in the store folder, and `traces/` with the trace summaries, the scores, the saved-sum rows and one commit record. Told apart by `doc_type` (span 0, summary 1, score 2, commit record 3, saved-sum row 4, session row 5).
 - Each store commit commits `traces/` first, then the spans. The commit record says what the traces commit changed; if the process stops between the two, `open` takes that commit back in `traces/` (`Writer::repair`). Test: `crash_between_the_two_commits` (a child process aborts in that window).
 - The writer keeps one summary per trace and one saved-sum row per (hour, kind, model), both rebuilt at each commit from the spans it touched. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" and exact sums after every commit.
+- The traces index also has one session row per session id (D31, `session.rs`). At each commit the writer rebuilds the row of every session that a touched trace was in before or is in after: the summaries in the last commit, minus the touched traces (by trace number), plus their new summaries. The commit record names them for `repair`. A trace's session before a commit comes from its committed facts (`trace::session_of`); it must use the same rule as `summarize`. If you change how summaries are written, the model test must still show "session row == row computed from the live traces".
 - Every trace has a number (`trace_num`, on spans and summaries), given by the writer. Joins in `find_traces` compare numbers through a bit set, not id strings. A span and its trace's summary must always carry the same number.
 - A read-only store never uses Tantivy's `OnCommitWithDelay` reload: it goes through `Follow`/`Pinned` (D26), which take both indexes at one `wal_seq`. After a writer stops between its two commits, read-only opens fail (after 10 s) until a writer opens the store and repairs it.
 - `Store::on_commit` runs inside Tantivy's commit: keep the hook short, never call the store from it, never panic. Copy or open the files in the hook: a merge can delete them soon after.
@@ -116,7 +123,10 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
 - `Store::aggregate_query(&AggregateQuery)` runs percentiles, sort and limit. The old 3-argument `aggregate` ignores them: every package must call `aggregate_query` (the Python package once did not; the shared examples caught it).
 - Percentile `p` is kept in ten-thousandths of a percent and ranks are integer math: never compute ranks in floats (99.9 x 1000 / 100 lands above 999). With many small groups (group by trace) the sketch uses more memory than exact.
-- The JSON shape of every query type is in `crates/core/src/query.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
+- Lists page by cursor (D32): `search_query`, `find_traces` and `find_sessions` share `count_and_page` and `TopByTime` in `query.rs`. A cursor is the sort key of the last row, not a snapshot. `testdata/query-examples.json` holds cursor strings as text: a change of the cursor encoding (`Pos`) changes that file. Span ties sort by span id, then trace id.
+- Previews of a trace (trace lists and session rows) come from one function, `Store::trace_texts` (D33): the root span's text, or else another span's. Do not write a second rule; the benchmark's Q13 answers (`bench/SPEC.md`) depend on it.
+- A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.
+- The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.

@@ -955,3 +955,50 @@ A small tenant pays for the whole shared store (6 to 47 times slower than its ow
 **Decision (D30): option A,** with the tenant router in `magpie-server` (`--tenants-dir`, header `x-magpie-tenant`, a store opens on demand and closes when idle, at most `--max-open-tenants` open, default 100). Tests: `crates/server/tests/tenants.rs` (tenant A never sees tenant B's spans, traces, sums or scores, also with the same trace ids; bad ids; the open limit and the idle close lose no data; gRPC metadata). Breaking the router on purpose (one shared folder; upper-case ids) made 3 and 2 of them fail.
 
 **Limits.** One Mac (`kern.num_taskthreads` 6,144), synthetic text, at most 100,000 spans per tenant, writes one after the other (no concurrent traffic). Linux limits (`threads-max`, `ulimit -u`, cgroup `pids.max`, `vm.max_map_count`): OPEN. S3: not tested. The server trusts the header: it must sit behind a proxy or Collector that authenticates the caller (ANU-52).
+
+## F26. Sessions, cursor pages, previews, and API keys in the server
+
+**Status: PROVEN for correctness** (the tests below, run on the final code after the three changes were put together). **Times: NOT MEASURED** (ANU-50: a quiet machine). Date: 2026-11-29. Tickets ANU-39, ANU-40, ANU-52. Decisions D31 to D34.
+
+Four gaps from F22 and F25, built by three helpers in parallel and then joined.
+
+**Sessions (D31).** `find_sessions` (filter by user and start time, newest or oldest first, cursor pages) and `get_session` (the row and all its traces, oldest first). One row per session id in `traces/`: trace count, span count, failed spans, tokens, cost, start, end, user, first and last trace, and a preview of the first input and the last output. The writer rebuilds the row of every session that a touched trace was in before or is in after, and the commit record names those sessions, so a stop between the two commits is repaired. A trace with no session id is in no row.
+
+**Cursor pages (D32).** `search`, `find_traces` and `find_sessions` return `nextCursor`; giving it back returns the next page with no offset. The rule while writes go on: a row whose sort key does not change comes exactly once, in order; a new row that sorts before the position (with newest first: newer than page 1) does not come and does not shift later pages; a row whose key changes during the walk can come twice or not at all. A cursor given to another list or with another sort is an error.
+
+**Previews (D33).** `previewChars` on `search` and `find_traces`; session rows always carry 200 characters. One rule for traces and sessions: the root span's input and output; a root with no input gives the input of the earliest span that has one; a root with no output gives the output of the span that ended last among those that have one.
+
+**API keys and TLS in `magpie-server` (D34).** Keys per tenant with `read` and `write` rights in a key file (only SHA-256 hashes), `magpie-server keygen`, the file read again every 2 s, TLS on both ports. `--tenants-dir` no longer starts without `--auth keys` or `--auth trusted-header`.
+
+**Benchmark checks (the table of F23, now).** Q13 is one `find_sessions` call. Q17 is one `find_traces` call per page from its cursor (the harness no longer builds the cursor). Magpie answers 7 of the 9 checks, all with engine calls only. Not supported: Q12 substring (ANU-42), Q16b score sums (ANU-45). On dev: Q13 41 sessions, all 7 correct (`RESULTS=/tmp/... bench/magpie/run.sh dev zstd`; live mode: Q1..Q8 and the 4 live checks correct).
+
+**Checks on the final code.**
+
+| suite | result |
+|---|---|
+| `cargo test --release -p magpie-core -- --test-threads=4` | 10 unit, 14 model, 15 smoke, 1 doc test: all pass |
+| `magpie-stress crash --durability disk --n 20` | 20 kills, 2 between the two commits, 2,229 acknowledged writes, 0 lost (`results/stress-crash-f26-disk.json`) |
+| `magpie-stress crash --durability os --n 20` | 20 kills, 3 between the two commits, 10,212 acknowledged writes, 0 lost (`results/stress-crash-f26-os.json`) |
+| `cargo test --release -p magpie-server` | 30 pass: 14 unit, 6 API keys and TLS, 1 shared examples, 5 server, 4 tenants |
+| server end-to-end (OpenTelemetry JS SDK, tenants + keys + TLS) | ok on Node 24.11 and on Node 25.8 |
+| Node package | 94 pass |
+| Python package | 17 pass |
+| `bench/node/run.mjs dev`, `bench/python/run.py dev` | all 8 checks correct |
+| Mastra adapter | its 3 tests pass; Mastra's main suite 72 of 72, the other two suites as in `bindings/mastra/README.md` (no change) |
+| shared JSON examples (`testdata/query-examples.json`) | 79, run by the server, Node and Python |
+
+What the model test now checks after every commit and in every crash copy: each session row equals the row computed from the live traces; `get_session` of each session; session lists page by page; every page of span and trace lists with previews; and a walk with writes and commits between the pages, checked against the rule above. The crash test compares every session row after each kill.
+
+**Planted bugs.** On the final code: reversing the order of the input fallback made 4 model tests fail. On their branches before the join, the helpers report 8 more, each caught: a session row that keeps a moved trace, a rebuild that counts a touched trace twice, a repair that forgets the sessions, the copy count of a cursor, the tie order, rights not checked, the tenant header not compared, gRPC ignoring the key (their reports; not run again here).
+
+**Two things the join showed.**
+1. The two helpers had two preview rules (sessions: the root span's output; traces: the span that ended last). They are now one function, `Store::trace_texts`, and the session row no longer stores root span ids (schema 5 has two fields fewer than the helper's version). After the change the crash test failed on every kill: its own reference still had the old rule. That was a wrong test, not lost data; with the reference fixed, both runs pass.
+2. The end-to-end test failed on Node 25: it refuses an IP address as a TLS server name, and the gRPC client sets one. The test now connects to `localhost`.
+
+**Not measured, and limits.**
+- No times: Q13 and Q17 at scale, page 1 against page 1,000, the cost of previews, the commit cost of session rows (ANU-50). A helper's informal comparison on a busy machine (previews from the doc store against a stored preview column; the prototype was not kept) is the only reason given for D33's "not faster": it is not a result.
+- Ceilings in the code (marked `ponytail:`): a commit reads every summary of each session it touches, so a session with very many traces costs more per commit; a trace where no span has an input or an output is read whole to learn that.
+- `get_session` returns every trace of the session. A cursor is not tied to its filter: given with another filter it returns the rows after that position. `previewChars` has no upper limit.
+- Keys: a removed key works for up to 2 s; a new certificate needs a restart; each request compares its hash with every key in the file (not measured with many keys); no key expiry, no limit on failed tries, no client certificates. Tested with one kind of private key file (RSA, PKCS#8).
+- Stores of schema 4 are refused, as with every schema change.
+- One machine (macOS), synthetic text.

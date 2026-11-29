@@ -139,10 +139,14 @@ await store.getTrace(traceId)                                                   
 await store.findTraces({ filter: { userId }, anySpan: [{ kind: 'tool_call', hasError: true },
                                                        { model: 'gpt-x' }], sort: 'newest', limit: 50 })           // Q5, Q7
 await store.aggregate({ filter: { from }, groupBy: { field: 'model' }, metrics: ['totalTokens', 'costNanos'] })    // Q6
+const page = await store.findTraces({ sort: 'newest', limit: 50, previewChars: 200 })                              // Q17: a page with previews
+await store.findTraces({ sort: 'newest', limit: 50, previewChars: 200, cursor: page.nextCursor })                  // the next page, no offset
+await store.findSessions({ filter: { userId }, limit: 50 })                                                        // Q13: sessions with sums and previews
+await store.getSession(sessionId)
 await store.close()
 ```
 
-`magpie-server` (built, `crates/server/README.md`) serves the same operations as JSON over HTTP, with the same field names: `POST /v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `/v1/scores`, `GET /v1/traces/:id`, `/v1/traces/:id/scores`.
+`magpie-server` (built, `crates/server/README.md`) serves the same operations as JSON over HTTP, with the same field names: `POST /v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/sessions/find`, `/v1/aggregate`, `/v1/scores`, `GET /v1/traces/:id`, `/v1/traces/:id/scores`, `/v1/sessions/:id`. It has API keys per tenant (read and write rights) and TLS (D34).
 
 ## 9. Repos
 
@@ -289,7 +293,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
 4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), ~~a Python package (ANU-33)~~ built 2026-11-29 (D27; not on PyPI yet).
 5. M5: ~~S3 in the core (ANU-25), read-only stores at one commit (ANU-27)~~ done 2026-11-29 (D26; checked for correctness on MinIO, `docs/S3.md`), then real S3 (ANU-24).
-6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: ~~the benchmark checks Q12 to Q19 (ANU-47)~~ built (F23); ~~percentiles, error counts, top-N (ANU-41)~~ built (D29); ~~tenants (ANU-34)~~ one store per tenant in the server (D30, F25), authentication next (ANU-52); retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
+6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: ~~the benchmark checks Q12 to Q19 (ANU-47)~~ built (F23); ~~percentiles, error counts, top-N (ANU-41)~~ built (D29); ~~tenants (ANU-34)~~ one store per tenant in the server (D30, F25); ~~API keys and TLS in the server (ANU-52)~~ built (D34); ~~sessions (ANU-39)~~ built (D31); ~~cursor pages and list previews (ANU-40)~~ built (D32, D33); all three checked in F26, times open (ANU-50). Then retention (ANU-37), deletes (ANU-38), ANU-42 to ANU-46, fewer threads per store (ANU-51). Import from other stores (ANU-32).
 7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
 
 
