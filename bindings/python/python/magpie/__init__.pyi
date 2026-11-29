@@ -234,21 +234,57 @@ class _ByTime(TypedDict):
 GroupBy = Union[Literal["all"], _ByField, _ByTime]
 
 #: costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
-Metric = Literal["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]
+#: errorCount: failed spans (status 'error' or an error message).
+Metric = Literal["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs", "errorCount"]
+
+class Percentile(TypedDict, total=False):
+    """A percentile of span duration (ms) per group; spans that have not ended do not count.
+
+    Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n durations (p 0 = shortest, p 100 = longest).
+    approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
+    """
+    #: 0 to 100, at most 4 decimals. Required.
+    p: float
+    #: Default False.
+    approx: Optional[bool]
+
+class _SumIndex(TypedDict):
+    sum: int
+
+class _PercentileIndex(TypedDict):
+    percentile: int
+
+#: "count": the row's count. {"sum": i}: its sums[i]. {"percentile": i}: its percentiles[i].
+GroupSortBy = Union[Literal["count"], _SumIndex, _PercentileIndex]
+
+class GroupSort(TypedDict, total=False):
+    """Ties: key ascending. Rows with no value (a percentile of a group where no span has ended) come last."""
+    #: Required.
+    by: GroupSortBy
+    #: Default 'desc'.
+    order: Optional[Literal["desc", "asc"]]
 
 class AggregateQuery(TypedDict, total=False):
     filter: Optional[Filter]
     #: Default 'all'.
     groupBy: Optional[GroupBy]
     metrics: Optional[List[Metric]]
+    percentiles: Optional[List[Percentile]]
+    #: Default: rows by key.
+    sort: Optional[GroupSort]
+    #: Keep the first `limit` rows after sort (top-N). Default: every row.
+    limit: Optional[int]
 
-class GroupRow(TypedDict):
-    #: groupBy 'all': None. field: the value, or None for spans with no value. time: the bucket start.
+class GroupRow(TypedDict, total=False):
+    #: groupBy 'all': None. field: the value, or None for spans with no value. time: the bucket start. Always set.
     key: Union[str, int, None]
-    #: Number of spans in the group.
+    #: Number of spans in the group. Always set.
     count: int
-    #: One exact integer sum per requested metric, in the requested order.
+    #: One exact integer sum per requested metric, in the requested order. Always set.
     sums: List[int]
+    #: One duration (ms) per requested percentile, in the requested order; None when no span of the group has ended.
+    #: Absent when the query asks for none.
+    percentiles: List[Optional[int]]
 
 #: What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine.
 Durability = Literal["none", "os", "disk"]
