@@ -631,6 +631,10 @@ enum Op {
     Delete(String),
     /// `drop_before` with this cutoff.
     Drop(i64),
+    /// `delete_traces`: whole traces by user, by session, by id list or by filter.
+    DeleteTraces(DeleteTraces),
+    /// `purge_deleted`: changes no answer.
+    Purge,
 }
 /// Score values. By default exact binary fractions. With `--ugly-scores` values such as 1.1600000000000001, which
 /// the write log gives back changed in the last digit (wal.rs reads them with serde_json without float_roundtrip).
@@ -647,6 +651,8 @@ fn nch(j: u64) -> u32 {
 /// Traces `r<k>` are for retention (`ret_spans`), each with a score. Every 5th group drops everything before the
 /// hour of group k - 4 (the cutoff is given off the hour line): the traces up to r<k-6> go whole, r<k-5> loses its
 /// two spans of hour k - 5 and keeps one, and the trace that the drop before this one cut goes now.
+/// Deletes for privacy (`delete_traces`) come in all four kinds, some on traces that are still open (their end
+/// versions then start them again), and every 10th group ends with a `purge_deleted`.
 fn crash_ops(k: u64) -> Vec<Op> {
     let mut r = rng(k * 7919 + 13);
     let mut ops = vec![];
@@ -697,7 +703,46 @@ fn crash_ops(k: u64) -> Vec<Op> {
     if k % 5 == 0 && k > 6 {
         ops.push(Op::Drop(RET_BASE + (k as i64 - 4) * HOUR + 1234));
     }
+    if k % 4 == 2 && k > 6 {
+        // A user: a trace of group k - 2 (still open), the older `c` traces with that user, and others.
+        ops.push(Op::DeleteTraces(DeleteTraces::UserId(format!("user{}", (4 * (k - 2) + 1) % 100))));
+    }
+    if k % 6 == 3 && k > 6 {
+        ops.push(Op::DeleteTraces(DeleteTraces::SessionId(format!("sess{}", 4 * (k - 1) % 1000))));
+    }
+    if k % 9 == 5 && k > 6 {
+        // A list: a trace with scores, a retention trace, a plain one, and one that is not there.
+        ops.push(Op::DeleteTraces(DeleteTraces::TraceIds(vec![format!("c{}", 4 * (k - 4) + 2), format!("r{}", k - 1), format!("t{}", (k - 1) * 200), "nope".into()])));
+    }
+    if k % 8 == 7 && k > 8 {
+        // A filter tree: the failed traces that started in group k - 4, or one trace by id, or the traces with a
+        // span of one user; but no trace with 7 spans or more (the trace named by id has 7).
+        let from = 1_700_000_000_000 + 4 * (k as i64 - 4) * 1000;
+        let failed = TraceFilter { has_error: Some(true), from: Some(from), to: Some(from + 4000), ..Default::default() };
+        let one = TraceFilter { trace_id: Some(format!("c{}", 4 * (k - 2) + 3)), ..Default::default() };
+        let of_user = TraceFilter { any_span: vec![Filter { user_id: Some(format!("user{}", 4 * (k - 5) % 100)), ..Default::default() }], ..Default::default() };
+        let big = TraceFilter { span_count: Some(NumRange { min: Some(7), max: None }), ..Default::default() };
+        ops.push(Op::DeleteTraces(DeleteTraces::Filter(TraceFilter { or: Some(vec![failed, one, of_user]), not: Some(Box::new(big)), ..Default::default() })));
+    }
+    if k % 10 == 9 {
+        ops.push(Op::Purge);
+    }
     ops
+}
+
+/// The trace meets the filter: the fields that `crash_ops` uses, by their plain meaning.
+fn trace_matches(tf: &TraceFilter, id: &str, sp: &[Span]) -> bool {
+    let start = sp.iter().map(|s| s.started_at).min().unwrap_or(0);
+    let within = |r: Option<NumRange>, v: u64| r.is_none_or(|r| r.min.is_none_or(|m| v >= m) && r.max.is_none_or(|m| v <= m));
+    tf.trace_id.as_deref().is_none_or(|t| t == id)
+        && tf.has_error.is_none_or(|e| sp.iter().any(Span::has_error) == e)
+        && tf.from.is_none_or(|f| start >= f)
+        && tf.to.is_none_or(|t| start < t)
+        && within(tf.span_count, sp.len() as u64)
+        && tf.any_span.iter().all(|c| sp.iter().any(|s| c.user_id.is_none() || c.user_id == s.user_id))
+        && tf.and.iter().all(|c| trace_matches(c, id, sp))
+        && tf.or.as_ref().is_none_or(|v| v.iter().any(|c| trace_matches(c, id, sp)))
+        && tf.not.as_ref().is_none_or(|n| !trace_matches(n, id, sp))
 }
 
 #[derive(Default, Clone)]
@@ -707,6 +752,9 @@ struct Model {
     gone: HashSet<String>,
     /// What the drops did: calls, spans dropped, traces dropped, traces cut.
     drops: [u64; 4],
+    /// What the deletes did, by kind (user, session, id list, filter): calls, traces, spans.
+    deletes: [[u64; 3]; 4],
+    purges: u64,
 }
 impl Model {
     fn apply_op(&mut self, op: &Op) {
@@ -755,6 +803,34 @@ impl Model {
                         self.gone.insert(id);
                     }
                 }
+                Op::DeleteTraces(what) => {
+                    // Whole traces: every span, and the scores. The scores of a listed trace go also when it has no span.
+                    let hit: Vec<String> = self
+                        .traces
+                        .iter()
+                        .filter(|(id, sp)| match &what {
+                            DeleteTraces::UserId(u) => sp.iter().any(|s| s.user_id.as_ref() == Some(u)),
+                            DeleteTraces::SessionId(x) => sp.iter().any(|s| s.session_id.as_ref() == Some(x)),
+                            DeleteTraces::TraceIds(list) => list.contains(id),
+                            DeleteTraces::Filter(tf) => trace_matches(tf, id, sp),
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    let (kind, listed) = match what {
+                        DeleteTraces::UserId(_) => (0, vec![]),
+                        DeleteTraces::SessionId(_) => (1, vec![]),
+                        DeleteTraces::TraceIds(list) => (2, list),
+                        DeleteTraces::Filter(_) => (3, vec![]),
+                    };
+                    self.deletes[kind][0] += 1;
+                    self.deletes[kind][1] += hit.len() as u64;
+                    for id in hit.into_iter().chain(listed) {
+                        self.deletes[kind][2] += self.traces.remove(&id).map_or(0, |sp| sp.len() as u64);
+                        self.scores.remove(&id);
+                        self.gone.insert(id);
+                    }
+                }
+                Op::Purge => self.purges += 1,
             }
         }
     }
@@ -783,6 +859,22 @@ impl Model {
             Ok(g) if g.first().map(|r| (r.count, r.sums[0])) == Some((total, tokens)) || (total == 0 && g.is_empty()) => {}
             x => f.push(format!("aggregate(All) = {x:?}, expected ({total}, {tokens})")),
         }
+        // the saved sums of each hour: spans and input tokens
+        let mut hours: std::collections::BTreeMap<i64, (u64, u64)> = Default::default();
+        for s in self.traces.values().flatten() {
+            let e = hours.entry(s.started_at.div_euclid(HOUR) * HOUR).or_default();
+            *e = (e.0 + 1, e.1 + s.input_tokens);
+        }
+        match st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &[Metric::InputTokens]) {
+            Ok(g) => {
+                let got: std::collections::BTreeMap<i64, (u64, u64)> = g.iter().filter_map(|r| if let GroupKey::Time(t) = r.key { Some((t, (r.count, r.sums[0]))) } else { None }).collect();
+                if got != hours {
+                    let d = hours.iter().find(|(h, v)| got.get(h) != Some(v)).map(|(h, v)| (*h, *v, got.get(h).copied()));
+                    f.push(format!("sums per hour: {} rows, expected {}; first difference (hour, expected, got): {d:?}", got.len(), hours.len()));
+                }
+            }
+            Err(e) => f.push(format!("aggregate(per hour): {e}")),
+        }
         f
     }
 }
@@ -798,6 +890,8 @@ fn crash(a: &[String]) -> R<()> {
     let (mut fails, mut iters) = (vec![], vec![]);
     let (mut max_open_ms, mut max_verify_ms, mut inflight_landed, mut acked_total, mut lost_total, mut lost_kills) = (0f64, 0f64, 0u32, 0u64, 0u64, 0u32);
     let mut between = 0u32;
+    // Kills while a `delete_traces` call was not yet acknowledged, and those of them between its two commits.
+    let (mut in_delete, mut between_in_delete) = (0u32, 0u32);
     let mut model = Model::default();
     let mut pos = (1u64, 0usize); // the next operation: operation j of group k
     let mut cur: (u64, Vec<Op>) = (1, crash_ops(1));
@@ -853,6 +947,10 @@ fn crash(a: &[String]) -> R<()> {
         // two indexes at different commits (it waits for the writer, ANU-27), so that case is read from meta.json.
         let apart = commit_seqs(&dir).is_some_and(|(s, t)| s != t);
         between += apart as u32;
+        if matches!(crash_ops(ack_pos.0).get(ack_pos.1), Some(Op::DeleteTraces(_))) {
+            in_delete += 1;
+            between_in_delete += apart as u32;
+        }
         let pre = if apart { None } else { Store::open(&dir, Options { read_only: true, ..base_opts() }).ok() }.map(|ro| {
             let sum: u64 = ro.find_traces(&TraceQuery { limit: ro.trace_count() as usize + 10, ..Default::default() }).map(|l| l.traces.iter().map(|t| t.span_count).sum()).unwrap_or(0);
             (ro.span_count(), sum)
@@ -962,11 +1060,18 @@ fn crash(a: &[String]) -> R<()> {
             break;
         }
     }
+    let deletes: serde_json::Map<String, Value> = ["by_user", "by_session", "by_id_list", "by_filter"]
+        .iter()
+        .zip(model.deletes)
+        .map(|(k, d)| (k.to_string(), json!({"calls": d[0], "traces_deleted": d[1], "spans_deleted": d[2]})))
+        .collect();
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
         "kills_between_the_two_commits": between,
+        "kills_with_a_delete_in_flight": in_delete, "kills_between_the_two_commits_with_a_delete_in_flight": between_in_delete,
         "drops": {"calls": model.drops[0], "spans_dropped": model.drops[1], "traces_dropped": model.drops[2], "traces_cut": model.drops[3]},
+        "deletes": deletes, "purges": model.purges,
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)
@@ -1001,6 +1106,14 @@ fn child_crash(a: &[String]) -> R<()> {
                 }
                 Op::Drop(cutoff) => {
                     st.drop_before(cutoff)?;
+                    0
+                }
+                Op::DeleteTraces(what) => {
+                    st.delete_traces(&what)?;
+                    0
+                }
+                Op::Purge => {
+                    st.purge_deleted()?;
                     0
                 }
             };

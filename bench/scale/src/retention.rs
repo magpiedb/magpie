@@ -22,9 +22,9 @@ use magpiedb::*;
 use serde_json::{json, Value};
 
 /// Per index (spans, traces): every segment that a `meta.json` named, with the documents it was written with.
-type Seen = Arc<Mutex<[HashMap<String, u64>; 2]>>;
+pub(crate) type Seen = Arc<Mutex<[HashMap<String, u64>; 2]>>;
 
-fn note(seen: &Seen, cp: &CommitPoint) {
+pub(crate) fn note(seen: &Seen, cp: &CommitPoint) {
     let mut seen = seen.lock().unwrap();
     for (i, meta) in [&cp.spans_meta, &cp.traces_meta].into_iter().enumerate() {
         let Ok(v) = serde_json::from_slice::<Value>(meta) else { continue };
@@ -57,7 +57,7 @@ fn walk(d: &Path) -> (u64, u64) {
 }
 
 /// (segments, live documents, dead documents) of one index.
-fn shape(segs: &[SegmentInfo], index: &str) -> (u64, u64, u64) {
+pub(crate) fn shape(segs: &[SegmentInfo], index: &str) -> (u64, u64, u64) {
     let of: Vec<&SegmentInfo> = segs.iter().filter(|s| s.index == index).collect();
     (of.len() as u64, of.iter().map(|s| s.docs as u64).sum(), of.iter().map(|s| s.deleted_docs as u64).sum())
 }
@@ -66,7 +66,7 @@ fn ids(segs: &[SegmentInfo], index: &str) -> HashSet<String> {
     segs.iter().filter(|s| s.index == index).map(|s| s.id.clone()).collect()
 }
 
-fn state(st: &Store, dir: &Path) -> Result<Value, String> {
+pub(crate) fn state(st: &Store, dir: &Path) -> Result<Value, String> {
     let segs = st.segments().map_err(|e| e.to_string())?;
     let ((span_segments, _, dead_spans), (traces_segments, _, dead_traces_docs)) = (shape(&segs, "spans"), shape(&segs, "traces"));
     let (files, bytes) = walk(dir);

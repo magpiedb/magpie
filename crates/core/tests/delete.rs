@@ -349,6 +349,25 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         for (field, value) in [("input", &text), ("output", &out), ("user_id", &uid), ("trace_id", &tid), ("session_id", &sid), ("tr_id", &tid), ("tr_user", &uid), ("tr_session", &sid), ("ss_id", &sid)] {
             assert_eq!(segments_with_term(&d, field, value), 0, "{field} still has the term after the purge");
         }
+        // `delete_trace` (no commit of its own) and the commit record. The record of the commit that deleted the
+        // trace names the trace and holds its scores as they were, to take the commit back after a crash. The
+        // purge commits first, so that record is replaced, and then removed with the other deleted documents.
+        let [tid2, comment2] = [9, 10].map(unique);
+        st.write(vec![span(&tid2, "r", None, 600, "keeper", None, "soon gone")])?;
+        st.write_scores(vec![Score { comment: Some(comment2.clone()), ..Score::new(&tid2, "quality", 1.0, 6) }])?;
+        st.commit()?;
+        st.delete_trace(&tid2)?;
+        st.commit()?;
+        assert!(st.get_trace(&tid2)?.is_empty() && st.get_scores(&tid2)?.is_empty());
+        if lz4 {
+            assert!(holding(&d, &comment2).contains("store"), "the raw search does not see the score's comment before the purge");
+        }
+        let p = st.purge_deleted()?;
+        assert_eq!(p.segments_with_deleted, 0, "{p:?}");
+        for s in [&tid2, &comment2] {
+            assert_eq!(holding(&d, s), BTreeSet::new(), "{s} is still in a file after the purge");
+        }
+        assert_eq!((segments_with_term(&d, "trace_id", &tid2), segments_with_term(&d, "tr_id", &tid2)), (0, 0));
         // What stays is all there, and a second purge has nothing to do in the span index.
         assert_eq!((st.count(&words(&keep))?, st.span_count(), st.trace_count()), (300, 300, 300));
         whole(&st, "after the purge")?;

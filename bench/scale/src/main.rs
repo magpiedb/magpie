@@ -1,6 +1,7 @@
 //! magpie-scale: ingest and query a Magpie store at industry scale, with data generated in process.
 //! `magpie-scale run [flags]`, `magpie-scale gen-only [flags]`. See README.md.
 
+mod delete;
 mod gen;
 mod pages;
 mod queries;
@@ -55,6 +56,8 @@ struct Cli {
     keep_share: f64,
     steps: u64,
     rewrite_dead: bool,
+    /// `delete`: the user whose traces go.
+    user: String,
 }
 
 impl Cli {
@@ -63,7 +66,7 @@ impl Cli {
             spans: 100_000, span_bytes: 1000, spans_per_trace: 12, users: 1_000_000, store: None, name: None, threads: 8,
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
-            keep_share: 0.5, steps: 1, rewrite_dead: false,
+            keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(),
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -92,6 +95,7 @@ impl Cli {
                 "--keep-share" => c.keep_share = val(&mut it)?.parse().map_err(bad(a))?,
                 "--steps" => c.steps = val(&mut it)?.parse().map_err(bad(a))?,
                 "--rewrite-dead" => c.rewrite_dead = true,
+                "--user" => c.user = val(&mut it)?,
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -580,9 +584,11 @@ fn cmd_report(cli: Cli, name: &str, run: fn(&Store) -> Result<serde_json::Value,
     }
 }
 
-/// `retention` on a kept store (retention.rs): drops its oldest part. Prints JSON and writes it to `--out`.
-fn cmd_retention(cli: Cli) -> i32 {
-    match retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead) {
+/// `retention` on a kept store (retention.rs): drops its oldest part. `delete` on a kept store (delete.rs): deletes
+/// the traces of one user and purges. Prints JSON and writes it to `--out`.
+fn cmd_retention(cli: Cli, delete: bool) -> i32 {
+    let res = if delete { delete::run(&cli.dir(), &cli.user) } else { retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead) };
+    match res {
         Ok(v) => {
             let text = serde_json::to_string_pretty(&v).unwrap();
             println!("{text}");
@@ -591,13 +597,13 @@ fn cmd_retention(cli: Cli) -> i32 {
             }
             if v["pass"] == true { 0 } else { 1 }
         }
-        Err(e) => fail(&format!("retention: {e}")),
+        Err(e) => fail(&format!("{}: {e}", if delete { "delete" } else { "retention" })),
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -614,7 +620,8 @@ fn main() {
         "gen-only" => cmd_gen_only(cli),
         "pages" => cmd_report(cli, "pages", pages::run),
         "segments" => cmd_report(cli, "segments", segments::run),
-        "retention" => cmd_retention(cli),
+        "retention" => cmd_retention(cli, false),
+        "delete" => cmd_retention(cli, true),
         _ => {
             eprintln!("{usage}");
             2

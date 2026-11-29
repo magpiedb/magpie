@@ -24,7 +24,17 @@ $B run --spans 20000 --span-bytes 5000 --verify            # brute-force check o
 $B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: trace pages 1, 10, 100, 1000 from their cursors; previews
 $B segments --name 1m-1k --out /tmp/segments.json          # on a kept store: how well its segments follow time
 $B retention --name 1m-1k --keep-share 0.5 --out /tmp/retention.json   # on a kept store: drop the older half; CHANGES the store
+$B delete --name 1m-1k --user user_0 --out /tmp/delete.json            # on a kept store: delete one user's traces, then purge; CHANGES the store
 ```
+
+`delete` opens a kept store (or `--store DIR`) as its writer, deletes every trace that has a span of `--user` with
+`Store::delete_user` (ANU-38), closes and opens the store (a close waits for the merges that the merge rule started),
+and then calls `Store::purge_deleted`. It reports, for each of the two steps: traces, spans and segments touched,
+documents that merges wrote again, deleted documents left in the files, bytes, and the most memory the process held
+(`phys_footprint`). `user_0` has the most traces of all users, at all times: a share of `users ^ -1/3` of the traces
+(1% with the default `--users 1000000`; make the store with `--users 8000` for a user with 5%). It checks the store
+after it (no span of the user, the saved sums, the summaries, no deleted document left) and exits with 1 if a check
+fails. Counts and bytes do not depend on the machine; the times do (the result names the power source).
 
 `retention` opens a kept store (or `--store DIR`) as its writer and drops the oldest part of it with
 `Store::drop_before` (ANU-37): the store's time range is cut at `--keep-share` (0.5: the older half goes). With
