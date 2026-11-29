@@ -29,7 +29,7 @@ use tantivy::index::{IndexMeta, SegmentComponent};
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 use crate::dir::{IndexDir, Pinned};
-use crate::merge::{Cap, CappedMerges};
+use crate::merge::{committed_of, newest_time, Cap, CappedMerges, Committed, TimeOf};
 use crate::rollup::{self, Delta, RowKey, Totals};
 use crate::session::{self, Part};
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
@@ -263,6 +263,10 @@ struct Writer {
     text_bytes: u64,
     spans: u64,
     merge_limit_docs: usize,
+    /// The newest span time of each span segment, for the merge rule (`merge.rs`). Kept across rule changes.
+    span_time: TimeOf,
+    /// All committed span segments, for the same rule.
+    span_segments: Committed,
     /// Number of the last write-log record applied, and of the last one committed.
     applied_seq: u64,
     committed_seq: u64,
@@ -292,7 +296,7 @@ impl Writer {
         // Only when it moved by more than a quarter: the policy is swapped under a lock.
         if docs.abs_diff(self.merge_limit_docs) > self.merge_limit_docs / 4 {
             // Segments over `docs` are done; replaced spans leave deleted documents, and a third dead merges again.
-            self.index.set_merge_policy(Box::new(CappedMerges::new(Cap::Docs(2 * docs))));
+            self.index.set_merge_policy(Box::new(CappedMerges::new(Cap::Docs(2 * docs), self.span_time.clone(), self.span_segments.clone())));
             self.merge_limit_docs = docs;
         }
     }
@@ -1125,7 +1129,7 @@ impl Store {
             remove_unfinished(&tindex, &tpath)?;
             remove_unfinished(&index, &path)?;
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
-            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8))));
+            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8), newest_time(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()))));
             let mut w = Writer {
                 index: spans,
                 traces,
@@ -1139,6 +1143,8 @@ impl Store {
                 text_bytes: 0,
                 spans: 0,
                 merge_limit_docs: 0,
+                span_time: newest_time(index.clone(), f::STARTED_AT),
+                span_segments: committed_of(index.clone()),
                 applied_seq: span_seq,
                 committed_seq: span_seq,
                 last_opstamp: 0,
