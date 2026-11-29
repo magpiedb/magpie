@@ -124,7 +124,7 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Delete one user's data. Search inside a word. Sums of scores. Hide private data. "
+          "Search inside a word. Sums of scores. Hide private data. "
           "Import from other trace tools. Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
@@ -134,7 +134,7 @@ def engine():
     p = Pic(1400, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 30 Nov 2026.")
     p.frame(40, 120, 470, 1040, "Write path")
     steps = [
-        ("write / upsert / scores", "The app or the server gives spans. upsert replaces a span that was sent before."),
+        ("write / upsert / scores / delete", "The app or the server gives spans. upsert replaces a span. A delete removes all data of a user, a session or a filter."),
         ("Write log", "Saved on disk first. After a crash, no accepted write is lost."),
         ("Queue", "Has a byte limit, so memory stays small. The caller does not wait for a commit."),
         ("One writer thread", "Adds the spans to the span index. Makes the row of each trace and session it touched again."),
@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Deletes by user, session or filter. Search inside a word. "
+          "Search inside a word. "
           "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Faster writes into very big traces.", "planned")
     p.legend(1366)
     p.save("engine.svg")
