@@ -1,7 +1,8 @@
 //! Deterministic fake agent traces, generated in process, with the true answers of the 8 SPEC queries
-//! (plus Q9, Q10, Q11) computed while generating. Nothing is kept except small top-N lists.
+//! (plus Q9, Q10, Q11, and Q13, Q14, Q18, Q19 of SPEC) computed while generating. Nothing is kept except small
+//! top-N lists, sums per hour, user and model, and counts per duration.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use magpie_core::{Span, Status};
 use serde::Serialize;
@@ -147,9 +148,112 @@ pub struct Truth {
     pub q9_traces: u64,
     pub q9_newest50: Top50,
     pub q10_newest50: Top50,
+    /// Q13: sessions whose start (their earliest trace start) is in [AGG_FROM, END_MS), and the newest 50 of them.
+    pub q13_sessions: u64,
+    pub q13_newest50: Vec<Session>,
+    /// Q14: model -> (spans, p50, p95, p99) of the duration (ms) of model_generation spans with started_at >= AGG_FROM.
+    /// Nearest rank: the value at rank ceil(p/100 x n) of the sorted durations.
+    pub q14_by_model: BTreeMap<String, (u64, i64, i64, i64)>,
+    /// Q18: the 10 users with the highest cost (nano-dollars) of spans with started_at >= AGG_FROM; ties by user id.
+    pub q18_top10: Vec<(String, u64)>,
+    /// Q19: hour start -> (spans, errors, tokens, nano-dollars) of model_generation spans with environment "prod" and
+    /// AGG_FROM <= started_at < END_MS.
+    pub q19_hours: BTreeMap<i64, (u64, u64, u64, u64)>,
+    #[serde(skip)]
+    pub acc: Acc,
+}
+
+/// Q13: one row of the session list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Session {
+    pub id: String,
+    pub start: i64,
+    pub traces: u64,
+    /// First 100 characters of the root input of the earliest trace (start, then trace id).
+    pub first_input: String,
+    /// First 100 characters of the root output of the latest trace (start descending, then trace id).
+    pub last_output: String,
+    pub tokens: u64,
+    pub cost_nanos: u64,
+    pub errors: u64,
+    #[serde(skip)]
+    pub first: (i64, String),
+    #[serde(skip)]
+    pub last: (i64, String),
+}
+
+/// What the new truth needs while generating; turned into the fields above by `Truth::finish`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Acc {
+    session: Option<Session>,
+    durations: BTreeMap<String, BTreeMap<i64, u64>>,
+    cost_by_user: HashMap<u64, u64>,
+    finished: bool,
+}
+
+pub const PREVIEW_CHARS: usize = 100;
+pub const Q19_ENV: &str = "prod";
+pub const HOUR_MS: i64 = 3_600_000;
+
+/// Nano-dollars of a span, as the store keeps them (magpie-core `Span::cost_nanos`).
+pub fn cost_nanos(s: &Span) -> u64 {
+    s.cost.map_or(0, |c| (c * 1e9).round() as u64)
+}
+
+pub fn preview(s: &str) -> String {
+    s.chars().take(PREVIEW_CHARS).collect()
+}
+
+/// Nearest rank of `p` percent in `n` sorted values, 1-based.
+pub fn rank(n: u64, p: u64) -> u64 {
+    (p * n).div_ceil(100).max(1)
+}
+
+/// The newest 50 sessions: start descending, then id.
+pub fn push_session(top: &mut Vec<Session>, s: Session) {
+    let better = |a: &Session, b: &Session| a.start > b.start || (a.start == b.start && a.id < b.id);
+    if top.len() == 50 && !better(&s, top.last().unwrap()) {
+        return;
+    }
+    let pos = top.partition_point(|x| better(x, &s));
+    top.insert(pos, s);
+    top.truncate(50);
 }
 
 impl Truth {
+    fn end_session(&mut self) {
+        if let Some(s) = self.acc.session.take() {
+            if s.start >= AGG_FROM && s.start < END_MS {
+                self.q13_sessions += 1;
+                push_session(&mut self.q13_newest50, s);
+            }
+        }
+    }
+
+    /// After the last trace: the percentiles, the top users and the last session.
+    fn finish(&mut self) {
+        if self.acc.finished {
+            return;
+        }
+        self.acc.finished = true;
+        self.end_session();
+        for (m, h) in &self.acc.durations {
+            let n: u64 = h.values().sum();
+            let at = |p: u64| {
+                let (r, mut seen) = (rank(n, p), 0);
+                *h.iter().find(|(_, c)| {
+                    seen += **c;
+                    seen >= r
+                }).unwrap().0
+            };
+            self.q14_by_model.insert(m.clone(), (n, at(50), at(95), at(99)));
+        }
+        let mut users: Vec<(String, u64)> = self.acc.cost_by_user.iter().map(|(u, c)| (format!("user_{u}"), *c)).collect();
+        users.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        users.truncate(10);
+        self.q18_top10 = users;
+    }
+
     pub fn add_q4(&mut self, id: &str, spans: u64, bytes: u64) {
         let h = fnv(id);
         if self.q4_traces.len() < 20 || h < self.q4_traces.last().unwrap().0 {
@@ -310,6 +414,7 @@ impl Gen {
         out.clear();
         let left = self.cfg.spans - self.span_idx;
         if left == 0 {
+            self.truth.finish();
             return false;
         }
         let k = sample_k(&mut self.rng, self.cfg.spans_per_trace).min(left) as usize;
@@ -319,7 +424,8 @@ impl Gen {
         let frac = self.span_idx as f64 / self.cfg.spans as f64;
         let start = END_MS - WINDOW_MS + (frac * (WINDOW_MS - 3_600_000) as f64) as i64 + self.rng.below(1000) as i64;
         let u = self.rng.f64();
-        let user = format!("user_{}", ((self.cfg.users as f64 * u * u * u) as u64).min(self.cfg.users - 1));
+        let unum = ((self.cfg.users as f64 * u * u * u) as u64).min(self.cfg.users - 1);
+        let user = format!("user_{unum}");
         let session = format!("sess_{}", tidx >> 2);
         let model = MODELS[self.rng.below(6) as usize];
         let service = SERVICES[self.rng.below(8) as usize];
@@ -406,7 +512,24 @@ impl Gen {
         // truth, from the final text of every span
         let t = &mut self.truth;
         let (mut tbytes, mut common) = (0u64, false);
+        let (mut tokens, mut cost, mut errors) = (0u64, 0u64, 0u64);
         for s in out.iter() {
+            let c = cost_nanos(s);
+            (tokens, cost, errors) = (tokens + s.input_tokens + s.output_tokens, cost + c, errors + s.has_error() as u64);
+            if s.started_at >= AGG_FROM && c > 0 {
+                *t.acc.cost_by_user.entry(unum).or_insert(0) += c;
+            }
+            if s.kind == "model_generation" && s.started_at >= AGG_FROM {
+                let m = s.model.as_deref().unwrap();
+                if !t.acc.durations.contains_key(m) {
+                    t.acc.durations.insert(m.to_string(), BTreeMap::new());
+                }
+                *t.acc.durations.get_mut(m).unwrap().entry(s.ended_at.unwrap() - s.started_at).or_insert(0) += 1;
+            }
+            if s.kind == "model_generation" && s.environment.as_deref() == Some(Q19_ENV) && s.started_at >= AGG_FROM && s.started_at < END_MS {
+                let e = t.q19_hours.entry(s.started_at.div_euclid(HOUR_MS) * HOUR_MS).or_insert((0, 0, 0, 0));
+                *e = (e.0 + 1, e.1 + s.has_error() as u64, e.2 + s.input_tokens + s.output_tokens, e.3 + c);
+            }
             let fl = needles(&s.input) | needles(&s.output);
             tbytes += (s.input.len() + s.output.len()) as u64;
             if fl & F_RARE != 0 {
@@ -462,6 +585,19 @@ impl Gen {
             t.q9_newest50.push(start, &trace_id);
         }
         t.add_q4(&trace_id, k as u64, tbytes);
+        // Q13: the traces of a session are generated one after the other (session = trace number / 4)
+        if t.acc.session.as_ref().is_some_and(|s| s.id != session) {
+            t.end_session();
+        }
+        let se = t.acc.session.get_or_insert_with(|| Session { id: session.clone(), start: i64::MAX, ..Default::default() });
+        if se.traces == 0 || (start, &trace_id) < (se.first.0, &se.first.1) {
+            (se.start, se.first, se.first_input) = (start, (start, trace_id.clone()), preview(&out[0].input));
+        }
+        if se.traces == 0 || start > se.last.0 || (start == se.last.0 && trace_id < se.last.1) {
+            (se.last, se.last_output) = ((start, trace_id.clone()), preview(&out[0].output));
+        }
+        se.traces += 1;
+        (se.tokens, se.cost_nanos, se.errors) = (se.tokens + tokens, se.cost_nanos + cost, se.errors + errors);
 
         // size controller: keep the running mean span size at the target
         self.sum_bytes += tbytes;

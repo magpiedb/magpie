@@ -2,14 +2,16 @@
 //   magpie-bench ingest <data_dir> <store_dir> <variant>
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
 //   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
+//   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
+//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q19, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::Instant;
 
-use magpie_core::{Compression, Filter, GroupBy, GroupKey, Metric, Options, ScoreFilter, Score, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery};
+use magpie_core::{Compression, Filter, GroupBy, GroupKey, Metric, Options, ScoreFilter, Score, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -34,6 +36,20 @@ struct In {
     error: Option<String>,
     input: String,
     output: String,
+}
+
+/// A span line of extra.ndjson: a base line plus the fields that the base data does not have.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InExtra {
+    #[serde(flatten)]
+    base: In,
+    session_id: Option<String>,
+    environment: Option<String>,
+    cost: Option<f64>,
+    #[serde(default)]
+    tags: Vec<String>,
+    attributes: Option<Value>,
 }
 
 fn to_span(i: In) -> Span {
@@ -242,6 +258,70 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     Ok(())
 }
 
+/// Loads extra.ndjson (bench/SPEC.md, "Extra data") into a store made by `ingest`, after its queries ran: span lines
+/// with `upsert` (they replace spans of the base load, or a span of an earlier extra line), score lines with
+/// `write_scores`, in file order.
+fn extra(data: &Path, dir: &Path, variant: &str) -> magpie_core::Result<()> {
+    let file = data.join("extra.ndjson");
+    let raw_bytes = fs::metadata(&file)?.len();
+    let t0 = Instant::now();
+    let store = Store::open(dir, opts(variant, false))?;
+    let mut r = BufReader::with_capacity(8 << 20, File::open(&file)?);
+    let (mut spans, mut scores): (Vec<Span>, Vec<Score>) = (Vec::with_capacity(BATCH), Vec::new());
+    let (mut n_spans, mut n_scores, mut commits, mut uncommitted) = (0u64, 0u64, 0u64, 0u64);
+    // One kind is waiting at a time, so the file order holds: a later version of a span or score comes later.
+    let flush = |spans: &mut Vec<Span>, scores: &mut Vec<Score>, n_spans: &mut u64, n_scores: &mut u64| -> magpie_core::Result<()> {
+        *n_spans += store.upsert(std::mem::take(spans))? as u64;
+        *n_scores += store.write_scores(std::mem::take(scores))? as u64;
+        Ok(())
+    };
+    let mut line = String::new();
+    while r.read_line(&mut line)? > 0 {
+        uncommitted += line.len() as u64;
+        let v: Value = serde_json::from_str(&line).expect("bad extra line");
+        line.clear();
+        match v["op"].as_str() {
+            Some("span") => {
+                if !scores.is_empty() {
+                    flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+                }
+                let e: InExtra = serde_json::from_value(v).expect("bad span line");
+                let mut s = to_span(e.base);
+                (s.session_id, s.environment, s.cost, s.tags, s.attributes) = (e.session_id, e.environment, e.cost, e.tags, e.attributes);
+                spans.push(s);
+            }
+            Some("score") => {
+                if !spans.is_empty() {
+                    flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+                }
+                let g = |k: &str| v[k].as_str().expect("bad score line").to_string();
+                scores.push(Score::new(g("traceId"), g("name"), v["value"].as_f64().unwrap(), v["at"].as_i64().unwrap()));
+            }
+            op => panic!("unknown op {op:?}"),
+        }
+        if spans.len() == BATCH || scores.len() == BATCH {
+            flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+        }
+        if uncommitted >= COMMIT_EVERY_BYTES {
+            flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+            store.commit()?;
+            (commits, uncommitted) = (commits + 1, 0);
+        }
+    }
+    flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+    store.commit()?;
+    store.close()?;
+    let secs = t0.elapsed().as_secs_f64();
+    let ro = Store::open(dir, opts(variant, true))?;
+    let stats = json!({
+        "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
+        "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
+    });
+    println!("extra {stats}");
+    fs::write(dir.with_extension("extra.json"), stats.to_string())?;
+    Ok(())
+}
+
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
@@ -426,12 +506,165 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     Ok(())
 }
 
+/// A check the engine cannot answer: reported, not timed (bench/SPEC.md).
+fn not_supported(why: String) -> Value {
+    json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}") })
+}
+
+/// The checks Q12..Q19 on the store after `extra`, added to the result file that `query` wrote.
+fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_core::Result<()> {
+    let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
+    let ext: Value = serde_json::from_slice(&fs::read(dir.with_extension("extra.json"))?).unwrap();
+    let p = |k: &str| t["params"][k].clone();
+    let ps = |k: &str| p(k).as_str().unwrap().to_string();
+    let n = |k: &str| t[k].as_u64().unwrap();
+    let (from, to) = (p("FROM").as_i64().unwrap(), p("TO").as_i64().unwrap());
+    let store = Store::open(dir, opts(variant, true))?;
+    assert_eq!(store.span_count(), n("spans"), "span count in store != truth-extra (upserts must replace, not add)");
+    let mut q = serde_json::Map::new();
+    let client = |mut v: Value| {
+        v["client_side"] = true.into();
+        v
+    };
+
+    let sub = ps("SUBSTRING");
+    let words = store.count(&Filter { text: Some(Text::words(&sub)), ..Default::default() }).unwrap();
+    q.insert("Q12".into(), if words == n("q12_word_spans") {
+        not_supported(format!("no substring search (ANU-42). Checked: the word search for {sub:?} finds {words} spans, as it must ({} spans contain it inside longer words)", n("q12_spans")))
+    } else {
+        json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("MISMATCH the word search for {sub:?} finds {words} spans, want {}", n("q12_word_spans")) })
+    });
+
+    q.insert("Q13".into(), not_supported(format!(
+        "no session list (ANU-39). aggregate can group spans by session but has no min(start), so the newest 50 sessions would need find_traces for each of the {} sessions in the range, and get_trace for the previews", n("q13_sessions"))));
+
+    let durations: u64 = t["q14_duration_ms"].as_object().unwrap().values().map(|v| v["n"].as_u64().unwrap()).sum();
+    q.insert("Q14".into(), not_supported(format!("no percentiles (ANU-41): aggregate returns sums; the client would need all {durations} durations")));
+
+    let any15 = vec![
+        Filter { root_only: true, attributes: vec![("env".into(), p("ENV"))], tag: Some(ps("TAG")), ..Default::default() },
+        Filter { text: Some(Text::words(ps("WORD"))), ..Default::default() },
+    ];
+    let ids = |l: Vec<TraceRef>| l.into_iter().map(|t| t.trace_id).collect::<Vec<_>>();
+    q.insert("Q15".into(), bench(
+        || {
+            let l = store.find_traces(&TraceQuery { any_span: any15.clone(), limit: 50, ..Default::default() }).unwrap();
+            (l.count, ids(l.traces))
+        },
+        |got| eq(got, &(n("q15_traces"), strs(&t["q15_newest50"])), format!("count={}; find_traces, any_span [root_only + attributes env + tag] and [text]", got.0))));
+
+    let below = p("SCORE_BELOW").as_f64().unwrap();
+    q.insert("Q16a".into(), bench(
+        || {
+            let any_score = vec![ScoreFilter { name: ps("SCORE"), max: Some(below), ..Default::default() }];
+            let l = store.find_traces(&TraceQuery { any_score, limit: 50, ..Default::default() }).unwrap();
+            (l.count, ids(l.traces))
+        },
+        |got| eq(got, &(n("q16a_traces"), strs(&t["q16a_newest50"])), format!("count={}; find_traces(any_score max {below}): max is <=, and no value is {below} (SPEC)", got.0))));
+
+    q.insert("Q16b".into(), not_supported("no sums over scores (ANU-45): find_traces filters by score, aggregate sums spans only".into()));
+
+    // Q17. No cursor in find_traces (ANU-40): the next page is find_traces(filter.to = cursor time + 1 ms); the rows
+    // at or before the cursor (same time, id <= cursor id) are dropped here, with a larger limit if too many drop.
+    let size = p("PAGE_SIZE").as_u64().unwrap() as usize;
+    let page = |cur: Option<&(i64, String)>| -> Vec<(i64, String)> {
+        let mut limit = size + 1;
+        loop {
+            let filter = TraceFilter { to: cur.map(|c| c.0 + 1), ..Default::default() };
+            let l = store.find_traces(&TraceQuery { filter, limit, ..Default::default() }).unwrap();
+            let full = l.traces.len() == limit;
+            let rows: Vec<(i64, String)> = l.traces.into_iter().map(|t| (t.started_at, t.trace_id))
+                .filter(|(ts, id)| cur.map_or(true, |(ct, cid)| ts < ct || id > cid)).take(size).collect();
+            if rows.len() == size || !full {
+                return rows;
+            }
+            limit *= 2;
+        }
+    };
+    let pages: Vec<usize> = p("PAGES").as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+    // one walk, not timed, for the cursors: cursor of page k = last row of page k - 1
+    let mut cursors: BTreeMap<usize, Option<(i64, String)>> = BTreeMap::new();
+    let (mut cur, mut walked) = (None, 0);
+    for k in 1..=*pages.iter().max().unwrap() {
+        if pages.contains(&k) {
+            cursors.insert(k, cur.clone());
+        }
+        let rows = page(cur.as_ref());
+        walked = k;
+        match rows.last() {
+            Some(last) => cur = Some(last.clone()),
+            None => break, // pages after k have no cursor: empty, not fetched
+        }
+    }
+    let want17: Vec<Vec<String>> = pages.iter().map(|k| strs(&t["q17_pages"][k.to_string()])).collect();
+    q.insert("Q17".into(), client(bench(
+        || pages.iter().map(|k| cursors.get(k).map_or(vec![], |c| page(c.as_ref()).into_iter().map(|r| r.1).collect())).collect::<Vec<_>>(),
+        |got| eq(got, &want17, format!(
+            "pages {pages:?} of {size}, each from its cursor; cursors from one walk of {walked} pages (not timed). Client side: no cursor in find_traces (ANU-40), the page after a cursor = find_traces(filter.to = cursor time + 1 ms, limit {}+) and the harness drops the rows at or before the cursor",
+            size + 1)))));
+
+    let want18: Vec<(String, u64)> = t["q18_top10"].as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap().to_string(), r[1].as_u64().unwrap())).collect();
+    q.insert("Q18".into(), client(bench(
+        || {
+            let rows = store.aggregate(&Filter { from: Some(from), ..Default::default() }, GroupBy::Field(StrField::UserId), &[Metric::CostNanos]).unwrap();
+            let users = rows.len();
+            let mut v: Vec<(String, u64)> = rows.into_iter().filter_map(|r| match r.key {
+                GroupKey::Str(u) if r.sums[0] > 0 => Some((u, r.sums[0])),
+                _ => None,
+            }).collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            v.truncate(10);
+            (v, users)
+        },
+        |got| eq(&got.0, &want18, format!("aggregate(from, GroupBy::Field(UserId), CostNanos), exact sums. Client side: the top 10 of {} user rows (no top-N in aggregate, ANU-41)", got.1)))));
+
+    let f19 = Filter { kind: Some("model_generation".into()), environment: Some(ps("ENV")), from: Some(from), to: Some(to), ..Default::default() };
+    let hour = GroupBy::Time { bucket_ms: p("HOUR_MS").as_i64().unwrap() };
+    let want19: Vec<(i64, u64, u64, u64, u64)> = t["q19_hours"].as_array().unwrap().iter()
+        .map(|r| (r[0].as_i64().unwrap(), r[1].as_u64().unwrap(), r[2].as_u64().unwrap(), r[3].as_u64().unwrap(), r[4].as_u64().unwrap())).collect();
+    q.insert("Q19".into(), client(bench(
+        || {
+            let errors: HashMap<GroupKey, u64> = store.aggregate(&Filter { has_error: Some(true), ..f19.clone() }, hour, &[]).unwrap()
+                .into_iter().map(|r| (r.key, r.count)).collect();
+            store.aggregate(&f19, hour, &[Metric::TotalTokens, Metric::CostNanos]).unwrap().into_iter().map(|r| {
+                let e = errors.get(&r.key).copied().unwrap_or(0);
+                (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, r.count, e, r.sums[0], r.sums[1])
+            }).collect::<Vec<_>>()
+        },
+        |got| eq(got, &want19, format!("{} hours; 2 aggregate calls (GroupBy::Time 1 h; the second with has_error for the error counts). Client side: the two lists joined by hour", got.len())))));
+
+    let mut result: Value = serde_json::from_slice(&fs::read(out)?).unwrap();
+    for (k, v) in &q {
+        result["queries"][k] = v.clone();
+    }
+    result["extra"] = json!({
+        "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
+        "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
+        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q19 in a new read-only process after that.",
+    });
+    fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
+    let mut bad = false;
+    for (k, v) in &q {
+        let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
+        println!("{k} ok={} warm_med={shown} {}", v["ok"], v["note"]);
+        bad |= v["ok"] != true && !v["note"].as_str().unwrap_or("").starts_with("not supported");
+    }
+    if bad {
+        eprintln!("at least one check returned a wrong answer");
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 fn main() -> magpie_core::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
-        _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json>"),
+        Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("query-extra") => query_extra(Path::new(&a[2]), Path::new(&a[3]), &a[4], Path::new(&a[6])),
+        _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
     }
 }

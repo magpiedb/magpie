@@ -1,4 +1,4 @@
-//! Q1..Q11 against a store, each checked against the truth, and the concurrent mix.
+//! Q1..Q11 (and Q13, Q14, Q18, Q19 of SPEC) against a store, each checked against the truth, and the concurrent mix.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -8,7 +8,21 @@ use serde_json::{json, Value};
 
 use crate::gen::*;
 
-pub const NAMES: [&str; 11] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11"];
+pub const NAMES: [&str; 15] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q13", "Q14", "Q18", "Q19"];
+
+/// Checks the engine cannot answer today (bench/SPEC.md): reported, not run.
+fn not_supported(q: usize, t: &Truth) -> Option<String> {
+    match q {
+        11 => Some(format!("no session list (ANU-39); {} sessions in the range", t.q13_sessions)),
+        12 => Some(format!("no percentiles (ANU-41); the client would need all {} durations", t.q14_by_model.values().map(|v| v.0).sum::<u64>())),
+        _ => None,
+    }
+}
+
+/// Answers built in the harness from several engine calls (SPEC: say so).
+fn client_side(q: usize) -> bool {
+    matches!(q, 13 | 14)
+}
 
 fn words(w: &str) -> Filter {
     Filter { text: Some(Text::words(w)), ..Default::default() }
@@ -37,7 +51,7 @@ fn trace_check(what: &str, r: TraceList, count: u64, top: &Top50) -> Result<Stri
     Ok(note)
 }
 
-/// Runs query `q` (0 = Q1 ... 10 = Q11) once and checks the answer. `tick` picks the trace for Q4.
+/// Runs query `q` (index in NAMES) once and checks the answer. `tick` picks the trace for Q4.
 pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, String> {
     let e = |e: Error| e.to_string();
     match q {
@@ -70,7 +84,38 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
         }
         8 => trace_check("Q9 traces", traces(st, vec![words(COMMON)], None)?, t.q9_traces, &t.q9_newest50),
         9 => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
-        _ => by_model(st, "Q11", Some(Q11_FROM), Some(Q11_TO), &t.q11_by_model),
+        10 => by_model(st, "Q11", Some(Q11_FROM), Some(Q11_TO), &t.q11_by_model),
+        13 => {
+            // the 10 users with the highest cost: the top 10 is picked here (no top-N in aggregate, ANU-41)
+            let rows = st.aggregate(&Filter { from: Some(AGG_FROM), ..Default::default() }, GroupBy::Field(StrField::UserId), &[Metric::CostNanos]).map_err(e)?;
+            let n = rows.len();
+            let mut v: Vec<(String, u64)> = rows.into_iter().filter_map(|r| match r.key {
+                GroupKey::Str(u) if r.sums[0] > 0 => Some((u, r.sums[0])),
+                _ => None,
+            }).collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            v.truncate(10);
+            if v != t.q18_top10 {
+                return Err(format!("Q18: got {v:?}, want {:?}", t.q18_top10));
+            }
+            Ok(format!("top 10 of {n} user rows, picked in the harness"))
+        }
+        14 => {
+            // per hour: one aggregate for count, tokens, cost and one with has_error for the errors, joined here
+            let f = Filter { kind: Some("model_generation".into()), environment: Some(Q19_ENV.into()), from: Some(AGG_FROM), to: Some(END_MS), ..Default::default() };
+            let hour = GroupBy::Time { bucket_ms: HOUR_MS };
+            let errs: std::collections::HashMap<GroupKey, u64> =
+                st.aggregate(&Filter { has_error: Some(true), ..f.clone() }, hour, &[]).map_err(e)?.into_iter().map(|r| (r.key, r.count)).collect();
+            let got: std::collections::BTreeMap<i64, (u64, u64, u64, u64)> = st.aggregate(&f, hour, &[Metric::TotalTokens, Metric::CostNanos]).map_err(e)?
+                .into_iter().map(|r| (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, (r.count, errs.get(&r.key).copied().unwrap_or(0), r.sums[0], r.sums[1])))
+                .collect();
+            if got != t.q19_hours {
+                let d = got.iter().find(|(h, v)| t.q19_hours.get(h) != Some(v));
+                return Err(format!("Q19: {} hours, want {}; first difference {d:?}", got.len(), t.q19_hours.len()));
+            }
+            Ok(format!("{} hours; 2 aggregate calls joined by hour in the harness", got.len()))
+        }
+        q => Err(format!("no query {q}")),
     }
 }
 
@@ -104,6 +149,11 @@ fn r3(x: f64) -> f64 {
 pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
     let (mut out, mut all_ok) = (serde_json::Map::new(), true);
     for (q, name) in NAMES.iter().enumerate() {
+        if let Some(why) = not_supported(q, t) {
+            eprintln!("{name:>4} n/a  not supported: {why}");
+            out.insert(name.to_string(), json!({"ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}")}));
+            continue;
+        }
         let (mut times, mut fail, mut note) = (vec![], None::<String>, String::new());
         for _ in 0..8 {
             let reps = if q == 3 { t.q4_traces.len().max(1) } else { 1 };
@@ -126,7 +176,11 @@ pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
         let note = fail.map_or(note, |m| format!("FAIL: {m}"));
         eprintln!("{:>4} {} cold {:>9.2} ms  warm median {:>9.2} ms  {}", name, if ok { "ok  " } else { "FAIL" }, times[0], med, note);
         warm.iter_mut().for_each(|x| *x = r3(*x));
-        out.insert(name.to_string(), json!({"ok": ok, "cold_ms": r3(times[0]), "warm_ms": warm, "warm_median_ms": r3(med), "note": note}));
+        let mut v = json!({"ok": ok, "cold_ms": r3(times[0]), "warm_ms": warm, "warm_median_ms": r3(med), "note": note});
+        if client_side(q) {
+            v["client_side"] = true.into();
+        }
+        out.insert(name.to_string(), v);
     }
     (Value::Object(out), all_ok)
 }

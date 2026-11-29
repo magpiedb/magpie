@@ -341,7 +341,8 @@ fn gen_speed(cli: &Cli) -> (f64, f64, Truth) {
 fn truth_summary(t: &Truth) -> Value {
     json!({"spans": t.spans, "traces": t.traces, "raw_bytes": t.raw_bytes, "q1_rare_spans": t.q1_rare_spans,
         "q2_common_spans": t.q2_common_spans, "q3_phrase_spans": t.q3_phrase_spans, "decoy_spans": t.decoy_spans,
-        "q5_traces": t.q5_traces, "q6_by_model": t.q6_by_model, "q7_traces": t.q7_traces, "q8_spans": t.q8_spans, "q9_traces": t.q9_traces, "q11_by_model": t.q11_by_model})
+        "q5_traces": t.q5_traces, "q6_by_model": t.q6_by_model, "q7_traces": t.q7_traces, "q8_spans": t.q8_spans, "q9_traces": t.q9_traces, "q11_by_model": t.q11_by_model,
+        "q13_sessions": t.q13_sessions, "q14_by_model": t.q14_by_model, "q18_top10": t.q18_top10, "q19_hours": t.q19_hours.len()})
 }
 
 fn fail(msg: &str) -> i32 {

@@ -1,7 +1,8 @@
 # magpie-scale
 
 Scale test for the Magpie store. Spans are generated in process (no big file on disk), and the true answers of
-the 8 SPEC queries (plus Q9, Q10, Q11) are computed while generating, so a run at 100 GB can still be checked.
+the 8 SPEC queries (plus Q9, Q10, Q11, and Q13, Q14, Q18, Q19 of SPEC) are computed while generating, so a run at
+100 GB can still be checked.
 
 Public reference points:
 - Braintrust full-text benchmark: 3,925,153 spans of 25 KB (~98 GB), phrase search in 240 ms.
@@ -34,6 +35,17 @@ Vocabulary of 50,000 synthetic words, Zipf-like. Needles (not in the vocabulary)
 planted), COMMON (~1 in 40), PHRASE `zqalpha zqbeta zqgamma` and its reversed DECOY (~1 in 30,000, at least ~30 planted).
 Planting is calibrated so the rate counts spans that contain the needle, copies in later LLM inputs included. The truth
 is read from the final text of every span. The result JSON has the real counts under `truth`.
+
+Every span has a session (`sess_<trace number / 4>`: 4 traces in a row), a service, an environment (`prod` in 3 of 5
+traces, else `staging` or `dev`) and 2 tags; model_generation spans have a cost (`in x 2.5e-6 + out x 1e-5` dollars).
+The SPEC checks that this data can answer, with the SPEC rules (`FROM` = AGG_FROM, `TO` = the end of the window), are
+computed on the side: the generator's random stream is the same as before (old truth fields equal, checked on
+2026-11-29 with `gen-only` at 300,000 x 1,000 and 20,000 x 5,000 B), and `--verify` checks them by brute force too.
+- Q13 sessions (no late errors here: errors are failed tool calls), Q14 duration percentiles, Q18 top 10 users by cost,
+  Q19 per hour for `prod` model_generation spans (errors are always 0: model calls never fail in this data).
+- Magpie answers Q18 and Q19 (`client_side`: the top 10 and the join by hour are done in the harness); Q13 and Q14
+  are reported `not supported` (ANU-39, ANU-41). Q12, Q15, Q16, Q17 are not run: no substring rule, attributes or
+  scores in this data, and the cursor walk would be 1,000 pages over every trace.
 
 ## Safety
 
