@@ -26,3 +26,11 @@ jobs:
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node
       - run: node bench/node/run.mjs dev
+      # The Python package on the oldest Python of its abi3 wheel (3.9; setup-python has no 3.9 for macOS arm64, uv
+      # has): build with maturin, its tests (with the shared examples), and the same 8 checks through it.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: false
+      - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v
+        working-directory: bindings/python
+      - run: bindings/python/.venv/bin/python bench/python/run.py dev
