@@ -143,10 +143,10 @@ const INSIDE_KINDS: &[&str] = &[
     "Korean piece", "upper case", "one character", "nowhere", "long word", "prefix mode",
     // near misses: the phrase of the texts with one piece cut so that the rule of its place does not hold
     "near miss: the first piece is not the end of a word", "near miss: the last piece is not the start of a word",
-    "near miss: a piece between is not a whole word",
+    "near miss: a piece between is not a whole word", "near miss: prefix mode, the first word is not whole",
 ];
 /// How many of each kind the model runs (`run_case`) made in this process.
-static INSIDE_MADE: [AtomicUsize; 17] = [const { AtomicUsize::new(0) }; 17];
+static INSIDE_MADE: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
 // "user.plan" is a flat key with a dot: the path "user.plan" finds it, like {"user": {"plan": ..}}.
 const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本", "$x", "a-b", "a/b", "UPPER", "🙂", "n", "user.plan"];
 const SCORE_NAMES: &[&str] = &["helpful", "toxicity", "Helpful", "ü-score"];
@@ -996,7 +996,7 @@ struct Gen {
     /// A trace that only ever gets scores.
     orphan: String,
     /// How many contains and prefix queries of each kind this generator made.
-    inside: [usize; 17],
+    inside: [usize; 18],
 }
 
 impl Gen {
@@ -1011,7 +1011,7 @@ impl Gen {
             })
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), inside: [0; 17] }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), inside: [0; 18] }
     }
 
     fn val(&mut self, vocab: &[&str]) -> String {
@@ -1368,13 +1368,14 @@ impl Gen {
             }
             3 => word.to_string(),
             // the end of one word of the phrase, the start of a later one, the word between as a whole.
-            // 14, 15, 16: the same with one piece cut wrong (1: the first, 2: the last, 3: the one between)
-            4 | 5 | 14..=16 => {
-                let miss = kind.saturating_sub(13);
+            // 14, 15, 16: the same with one piece cut wrong (1: the first, 2: the last, 3: the one between).
+            // 17: a prefix query whose first word is only the end of its word (right for contains, not for prefix)
+            4 | 5 | 14..=17 => {
+                let miss = if kind == 17 { 0 } else { kind.saturating_sub(13) };
                 let (i, j) = if miss == 3 || self.r.chance(40) { (0, 2) } else { *self.r.pick(&[(0, 1), (1, 2)]) };
                 let sep = if kind == 4 || miss > 0 && self.r.chance(50) { " " } else { *self.r.pick(&["-", "/", ", ", "🙂", "\\n", "\\t", "_", "、", "\n", " - "]) };
                 let (a, b) = (PHRASE[i], PHRASE[j]);
-                let from = self.r.below(len(a) as u64) as usize;
+                let from = if kind == 17 { self.r.range(1, len(a) as i64 - 1) as usize } else { self.r.below(len(a) as u64) as usize };
                 let to = self.r.range(1, len(b) as i64) as usize;
                 let mut parts = vec![if miss == 1 { cut(a, from.min(len(a) - 2), len(a) - 1) } else { cut(a, from, len(a)) }];
                 for w in &PHRASE[i + 1..j] {
@@ -1383,6 +1384,9 @@ impl Gen {
                     parts.push(cut(w, lo, len(w) - hi));
                 }
                 parts.push(if miss == 2 { cut(b, 1, to.max(2)) } else { cut(b, 0, to) });
+                if kind == 17 {
+                    return (kind, Text::prefix(parts.join(sep)));
+                }
                 if kind == 5 && self.r.chance(25) {
                     // a word of `WORDS` with a sign inside it
                     let signed = *self.r.pick(&["can't", "x_y", "3.14", "emoji🙂ok", "abc東京def"]);
@@ -1418,6 +1422,7 @@ impl Gen {
                 }
             }
             _ => {
+                assert_eq!(kind, 13);
                 let t = match self.r.below(10) {
                     0..=2 => cut(word, 0, self.r.range(1, n as i64) as usize),
                     3 => "refund pol".into(),
@@ -3010,16 +3015,17 @@ fn model_deletes() {
     print_deletes("model_deletes");
 }
 
-/// The generator must make every kind of contains and prefix query often, and every kind but "nowhere" must often
-/// find a text. A kind that is made rarely, or that never has a hit, tests nothing (AGENTS.md: a generator that
-/// can make a shape is not proof that it does).
+/// The generator must make every kind of contains and prefix query often. The kinds that are cut from the texts
+/// must often find a text; the near misses and "nowhere" must not. A kind that is made rarely tests nothing
+/// (AGENTS.md: a generator that can make a shape is not proof that it does): a planted bug showed it here, when
+/// the near misses were a few of the "across" queries and not kinds of their own.
 #[test]
 fn inside_text_kinds() {
     let mut g = Gen::new(7, SAFE, 4);
     let n = INSIDE_KINDS.len();
     let (mut made, mut runs, mut hits) = (vec![0usize; n], vec![0usize; n], vec![0usize; n]);
     let mut texts: Vec<Vec<(usize, String)>> = vec![];
-    for i in 0..8500 {
+    for i in 0..9000 {
         if i % 50 == 0 {
             // as many texts as a small store of a model run has (input and output of 8 spans)
             texts = (0..16).map(|_| tokens(&g.text())).collect();
@@ -3042,8 +3048,8 @@ fn inside_text_kinds() {
             // the cut piece is in the texts only by chance (another word that ends or starts like it)
             assert!(runs[i] == made[i] && hits[i] * 10 <= made[i], "{name}: {} of {} find a text", hits[i], made[i]);
         } else {
-            // both answers must be common: a kind that always hits, or never, cannot show a wrong rule
-            assert!(hits[i] * 10 >= made[i] && (runs[i] - hits[i]) * 20 >= made[i], "{name}: {} of {} find a text", hits[i], made[i]);
+            // these must often find a text: the near misses are the kinds that must not
+            assert!(hits[i] * 10 >= made[i], "{name}: {} of {} find a text", hits[i], made[i]);
         }
     }
     // of the text queries of a model run, 1 of 3 is one of these
