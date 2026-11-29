@@ -1,0 +1,73 @@
+{
+  "after": {
+    "bytes": 8873276304,
+    "dead_span_docs": 319803,
+    "dead_traces_index_docs": 34943,
+    "files": 184,
+    "span_segments": 12,
+    "spans": 9680197,
+    "traces": 837709,
+    "traces_index_segments": 16
+  },
+  "before": {
+    "bytes": 8873122374,
+    "dead_span_docs": 0,
+    "dead_traces_index_docs": 40,
+    "files": 175,
+    "span_segments": 12,
+    "spans": 10000000,
+    "traces": 865471,
+    "traces_index_segments": 15
+  },
+  "checks": {
+    "count_from_saved_sums": 9680197,
+    "span_count": 9680197,
+    "span_counts_of_all_summaries": 9680197,
+    "spans_before_minus_dropped": 9680197,
+    "spans_before_the_cutoff_left": 0,
+    "summaries": 837709,
+    "trace_count": 837709,
+    "trace_ids_among_the_spans": 837709
+  },
+  "keep_share": 0.966666667,
+  "pass": true,
+  "rule": "the store's rule: the crossing segment keeps its dead documents",
+  "steps": 1,
+  "steps_list": [
+    {
+      "bytes_freed": -153930,
+      "cutoff": 1790982000000,
+      "dead_span_docs_left": 319803,
+      "drop_ms": 164.60412499999998,
+      "files_freed": -9,
+      "segments_removed_whole": 0,
+      "span_docs_written_again_by_merges": 0,
+      "span_segments_after_merges": 12,
+      "span_segments_at_the_commit": 12,
+      "span_segments_before": 12,
+      "span_segments_gone_at_the_commit": 0,
+      "span_segments_written_by_merges": 0,
+      "spans_dropped": 319803,
+      "step": 1,
+      "traces_cut": 12,
+      "traces_dropped": 27762,
+      "traces_index_docs_written": 20,
+      "traces_index_segments_written": 1,
+      "wait_for_merges_ms": 1.645292
+    }
+  ],
+  "store": "/tmp/anu37/stores/w",
+  "time_range": {
+    "from": 1790899200364,
+    "last_cutoff": 1790982000000,
+    "to": 1793487682665
+  },
+  "total": {
+    "bytes_freed": -153930,
+    "files_freed": -9,
+    "most_dead_span_docs_after_a_step": 319803,
+    "span_docs_written_again_by_merges": 0,
+    "spans_dropped": 319803,
+    "traces_index_docs_written": 20
+  }
+}
