@@ -143,7 +143,15 @@ impl Wal {
                     if seq != last_seq + 1 {
                         break 'files; // a gap: never apply records out of order
                     }
-                    let Ok(op) = serde_json::from_slice::<Op>(&body) else { break };
+                    // The checksum is good, so this is not crash damage: the record's format is not this code's
+                    // (a field of `Span` or `Score` renamed or removed). Skipping it would drop it and every
+                    // accepted write after it, so refuse to open instead.
+                    let op = serde_json::from_slice::<Op>(&body).map_err(|e| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            format!("write log {}: record {seq} is whole but cannot be read ({e}); the store does not open, so that no accepted write is lost", path.display()),
+                        )
+                    })?;
                     replay.push((seq, op));
                     last_seq = seq;
                 }
@@ -273,5 +281,31 @@ mod tests {
         // null = not set, also for fields that are not optional
         let s: Span = serde_json::from_str(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "name": null, "tags": null, "inputTokens": null, "status": null, "input": null}"#).unwrap();
         assert_eq!(s, Span::new("t", "s", "k", 1));
+    }
+
+    /// A whole record (good checksum) that does not parse is not crash damage. Open must fail and name it; before,
+    /// replay stopped there without a word, and that record and every later one were lost.
+    #[test]
+    fn a_whole_record_that_cannot_be_read_stops_open() {
+        let dir = std::env::temp_dir().join(format!("magpie-wal-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let spans = vec![Span::new("t", "s", "k", 1)];
+        {
+            let (mut wal, replay) = Wal::open(&dir, 0, false).unwrap();
+            assert!(replay.is_empty());
+            wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }).unwrap())).unwrap();
+            let body = br#"{"Spans":{"replace":false,"spans":[{"traceId":"t","spanId":"s2","kind":"k","startedAt":1,"oldField":1}]}}"#;
+            let mut bad = vec![0u8; HEADER];
+            bad[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
+            bad[4..8].copy_from_slice(&crc32fast::hash(body).to_le_bytes());
+            bad.extend_from_slice(body);
+            wal.append(Some(bad)).unwrap();
+            wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }).unwrap())).unwrap();
+        }
+        let e = Wal::open(&dir, 0, false).err().expect("open must fail").to_string();
+        assert!(e.contains("record 2") && e.contains("oldField"), "{e}");
+        // Records the last commit holds are not read again, so they cannot stop open.
+        assert_eq!(Wal::open(&dir, 3, false).unwrap().1.len(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

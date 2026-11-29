@@ -61,6 +61,7 @@ bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
+testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
 docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 ```
 
@@ -99,6 +100,8 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Both indexes are opened through `IndexDir` (`crates/core/src/dir.rs`), never `Index::open_in_dir` or `MmapDirectory` directly. It flushes the drive once per commit point instead of once per file (macOS `F_FULLFSYNC`); that made commits 3 to 4x faster.
 - A writer deletes leftover segment files of an unfinished commit when it opens (`remove_unfinished`). Without it, a later commit can fail with "file already exists" after a crash.
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
+- The JSON shape of every query type is in `crates/core/src/query.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server` and the Node tests: run both.
+- `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
 - Writes go: caller -> write log (`wal.rs`) -> queue -> one writer thread -> index. `commit()` waits for that thread. There is no `rollback`.

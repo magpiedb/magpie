@@ -286,7 +286,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
 3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
-4. M3: publish the Node package (ANU-23), one JSON shape (ANU-26), a Python package (ANU-33).
+4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), a Python package (ANU-33).
 5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
 6. Research for every company: how other products keep and query traces (ANU-31), many customers in one store (ANU-34), import from other stores (ANU-32).
 7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
