@@ -1,6 +1,6 @@
 # magpie-server
 
-One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store, or to one store per tenant (section "Tenants"). It also serves a JSON query API.
+One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store, or to one store per tenant (section "Tenants"). It also serves a JSON query API. API keys decide who may read and write which tenant (section "API keys"), and both ports can use TLS (section "TLS").
 
 Why: a store has one writer. When many app instances send traces, this server is that one writer.
 
@@ -8,7 +8,9 @@ Why: a store has one writer. When many app instances send traces, this server is
 
 ```sh
 cargo build --release -p magpie-server
-target/release/magpie-server --dir ./traces
+target/release/magpie-server --dir ./traces                       # one store, no keys, local connections only
+target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl   # shows the key once
+target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
 ```
 
 | flag | default | meaning |
@@ -21,11 +23,14 @@ target/release/magpie-server --dir ./traces
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
+| `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
+| `--keys-file` | | The key file, with `--auth keys`. |
+| `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). See "TLS". |
 
 New spans are searchable at the next commit, about 0.5 s after they arrive (`Options::commit_interval` in magpie-core).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit).
 
-The default addresses accept local connections only. There is no TLS and no authentication: to accept traces from other machines, use `--http-addr 0.0.0.0:4318` on a private network only.
+The default addresses accept local connections only. To accept traces from other machines (`--http-addr 0.0.0.0:4318`), use API keys and TLS, or a private network.
 
 ## Send traces to it
 
@@ -34,6 +39,8 @@ Any OpenTelemetry SDK, with the standard environment variables:
 ```sh
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+# with API keys and TLS: the key in a header (%20 is the space), and the CA that signed the server's certificate
+OTEL_EXPORTER_OTLP_ENDPOINT=https://magpie-host:4318 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..." OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem
 ```
 
 An OpenTelemetry Collector, as one more exporter:
@@ -41,28 +48,32 @@ An OpenTelemetry Collector, as one more exporter:
 ```yaml
 exporters:
   otlphttp/magpie:
-    endpoint: http://magpie-host:4318     # the exporter adds /v1/traces
+    endpoint: https://magpie-host:4318    # the exporter adds /v1/traces
+    headers: { authorization: "Bearer ${env:MAGPIE_KEY}" }
+    tls: { ca_file: ca.pem }              # not needed for a certificate of a public CA
   otlp/magpie:                            # or gRPC
     endpoint: magpie-host:4317
-    tls: { insecure: true }
+    headers: { authorization: "Bearer ${env:MAGPIE_KEY}" }
+    tls: { ca_file: ca.pem }              # without TLS on the server: tls: { insecure: true }
 service:
   pipelines:
     traces:
       exporters: [otlphttp/magpie]
 ```
 
-What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC (`e2e/`), and Rust clients (`tests/server.rs`). A Collector binary was not tested; it speaks the same protocol.
+What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC, with an API key and TLS from the environment variables above (`e2e/`), and Rust clients (`tests/server.rs`, `tests/auth.rs`). A Collector binary was not tested; it speaks the same protocol.
 
 OTLP behavior:
 - Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
 - The response has the content type of the request. A span that cannot be stored (bad ids, no start time, end before start) is refused alone: the response is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
 - A body that cannot be decoded: `400` with a `google.rpc.Status` body. Do not retry. Unknown content type or encoding: `415`.
 - The store cannot write (for example, the disk is full): `503`, gRPC `UNAVAILABLE`. OTLP clients retry these.
+- With API keys: no key or an unknown one: `401` (gRPC `UNAUTHENTICATED`); a key without the `write` right, or an `x-magpie-tenant` that is not the key's tenant: `403` (gRPC `PERMISSION_DENIED`). OTLP clients do not retry these.
 - Spans are written with `upsert`: a batch that arrives twice (a retry) is stored once.
 
 ## Query API
 
-All bodies are JSON. They are the magpie-core types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `404` or `500`. An empty body is `{}`.
+All bodies are JSON. They are the magpie-core types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `401` or `403` (API keys, see there), `404` or `500`. An empty body is `{}`.
 
 | request | body | response |
 |---|---|---|
@@ -102,13 +113,56 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpa
 
 For a company that keeps the traces of many customers (ANU-34). With `--tenants-dir`, each tenant has its own store, in its own folder: no query can see another tenant's spans, a tenant can be deleted by deleting its folder, and the same trace id in two tenants is two traces.
 
-- Every request names its tenant in the header `x-magpie-tenant` (gRPC: the metadata key `x-magpie-tenant`): OTLP exports, queries and scores. Without it: `400`. A server with `--dir` refuses the header (`400`), so a caller never thinks its data is apart when it is not.
-- The server trusts the header. Put it behind a proxy or an OpenTelemetry Collector that authenticates the caller and sets the header (the Collector's `headers_setter` extension). The tenant is not read from the spans' resource attributes: those come from the client, and one export could then mix tenants.
+- With `--auth keys`, the tenant of a request is the tenant of its API key (section "API keys"). A request may also send `x-magpie-tenant`, but only with the key's tenant (else `403`).
+- With `--auth trusted-header`, every request names its tenant in the header `x-magpie-tenant` (gRPC: the metadata key `x-magpie-tenant`): OTLP exports, queries and scores. Without it: `400`. The server trusts the header: use this only behind a proxy or an OpenTelemetry Collector that authenticates the caller and sets the header (the Collector's `headers_setter` extension). `--tenants-dir` without `--auth` does not start.
+- A server with `--dir` and no keys refuses the header (`400`), so a caller never thinks its data is apart when it is not.
+- The tenant is not read from the spans' resource attributes: those come from the client, and one export could then mix tenants.
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only: on a file system that ignores case (macOS by default), `Acme` and `acme` would be one folder.
 - A write (OTLP export, `POST /v1/scores`) makes the tenant's store if it has none. A query of a tenant with no store is a `404`, and no folder is made.
 - A tenant's store opens at its first request and closes after `--tenant-idle-secs` without requests. When `--max-open-tenants` stores are open, the one used longest ago closes first; if every open store is in use by a request, the request gets `503` (OTLP clients retry). A close commits; with durability `os` or `disk`, what a failed close did not commit is replayed from the write log at the next open.
 - Why a limit: an open store holds 21 threads and about 7 MB of memory with no data, 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process (`sysctl kern.num_taskthreads`): the 293rd open store failed, and the next commit of an open store failed too. Each tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone gets 256 MB each). By magpie-core's rule (`Options::max_queued_bytes`: 2 to 3 times the queue plus the heap) a store that takes writes then holds about 100 to 130 MB at most; not measured.
 - Shutdown closes every tenant store.
+
+## API keys
+
+`--auth keys --keys-file keys.jsonl` (ANU-52, `src/auth.rs`). Every request needs a key, except `GET /healthz`.
+
+- Send it as `Authorization: Bearer <key>` (HTTP), or as the gRPC metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.
+- A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, get scores), `write` (OTLP exports, `POST /v1/scores`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.
+- No key, a key that is not in the file, or not `Bearer <key>`: `401` with `WWW-Authenticate: Bearer`. A key without the right: `403`. An `x-magpie-tenant` header that is not the key's tenant: `403`, and nothing is read or written. A key never decides more than its own tenant's store.
+- A server with one store (`--dir`) takes keys of tenant `default` only (or lines with no `tenant`), so nobody thinks their data is apart. Keys are optional there.
+- A new HTTP route must be listed with its right in `ROUTES` in `src/auth.rs`. With keys, a route that is not listed gets `500` and does not run.
+
+Make a key:
+
+```sh
+magpie-server keygen --tenant acme --rights read,write >> keys.jsonl
+```
+
+The line for the key file goes to stdout, the key to stderr. The key is shown only then: the file holds its SHA-256, not the key. The key is `mgp_` and 64 hex characters (32 random bytes from the system). A plain SHA-256 is enough because the key is random, not a password a person picks; a slow password hash would only make every request slower.
+
+The key file is JSON Lines, one key per line. Blank lines and lines that start with `#` are skipped. Unknown fields, a bad `sha256`, an empty `rights`, a bad tenant id or the same key twice: the file is refused.
+
+```
+# acme: the app (write) and the dashboard (read)
+{"tenant": "acme", "rights": ["write"], "sha256": "9a50b5a236e7c2a838b141df067c764d2a30a5622c1f1d184355f8e0b28e9ec6"}
+{"tenant": "acme", "rights": ["read"], "sha256": "..."}
+```
+
+- The server reads the file every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. A file that cannot be read or has a bad line is reported once on stderr, and the keys from before stay in use. At start, a bad file stops the server.
+- Each request compares the hash of its key with every hash in the file, each in constant time, so the time of a request says nothing about how close a guess was. The work grows with the number of keys; not measured.
+- The server never logs keys, and no error message holds one.
+- JSON, not TOML: the server reads JSON already (no new crate), and a new key is one line that `>>` appends.
+
+## TLS
+
+`--tls-cert cert.pem --tls-key key.pem` turns on TLS on both ports (`src/tls.rs`): rustls with the ring crypto provider, TLS 1.2 and 1.3. The certificate file holds the chain (the server's certificate first); the key file holds one private key (PEM; rustls reads PKCS#8, PKCS#1 and SEC1; the tests use an RSA key in PKCS#8). The HTTP port then speaks HTTPS only (HTTP/1.1), the gRPC port gRPC over TLS (HTTP/2, ALPN `h2`). A client that does not finish its TLS handshake in 10 s is dropped. No client certificates (mTLS).
+
+Why in the server and not only behind a proxy: an API key sent without TLS can be read on the network, and one binary with keys and TLS is a complete setup. rustls, tokio-rustls and ring were already in `Cargo.lock` (magpie-s3's HTTP client uses them), so `Cargo.lock` has no new crate. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header through. For gRPC through a proxy, the proxy must speak HTTP/2 to the server (for example nginx `grpc_pass grpc://...`).
+
+A changed certificate needs a restart.
+
+Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server certificate for `localhost` and `127.0.0.1` with the `openssl` command. A rustls client refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`, rustls-webpki `verify_cert.rs`), and `openssl req -x509` makes CA certificates by default: so the tests sign a server certificate with `basicConstraints=CA:FALSE` with their CA.
 
 ## Mapping: OpenTelemetry span -> Magpie span
 
@@ -139,7 +193,8 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 
 ## Limits
 
-- No TLS, no authentication, no rate limit. Use it on a private network.
+- No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
+- API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder.
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
@@ -152,8 +207,8 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), tenants (tests/tenants.rs)
-cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command)
+cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # needs the openssl command and Node 24
 ```
 
-`e2e/run.mjs` starts the server on free ports, sends one fake agent run (an agent span, two model calls with prompts, a failing tool call) through each of the OpenTelemetry JS exporters (protobuf, JSON, gRPC), finds each run through the HTTP API by a word from its prompt, checks the spans and the trace summary, then stops the server with SIGTERM and checks that it closed the store. No real model is called: the spans and their GenAI attributes are made up in the script.
+`e2e/run.mjs` makes a test CA and a key (`magpie-server keygen`), starts the server on free ports with `--tenants-dir`, `--auth keys` and TLS, and sends one fake agent run (an agent span, two model calls with prompts, a failing tool call) through each of the OpenTelemetry JS exporters (protobuf, JSON, gRPC), with the key and the CA from `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_CERTIFICATE`. It finds each run through the HTTPS API by a word from its prompt and checks the spans and the trace summary. Then it checks the keys: `401` without a key or with an unknown one; a key of another tenant added to the file while the server runs works within seconds, sees no data (`404`), gets `403` with the first tenant's header and `403` for a write (it is read-only). Last, it stops the server with SIGTERM and checks that it closed the tenant stores. No real model is called: the spans and their GenAI attributes are made up in the script.
