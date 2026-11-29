@@ -289,7 +289,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
 4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), ~~a Python package (ANU-33)~~ built 2026-11-29 (D27; not on PyPI yet).
 5. M5: ~~S3 in the core (ANU-25), read-only stores at one commit (ANU-27)~~ done 2026-11-29 (D26; checked for correctness on MinIO, `docs/S3.md`), then real S3 (ANU-24).
-6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: ~~the benchmark checks Q12 to Q19 (ANU-47)~~ built (F23); ~~percentiles, error counts, top-N (ANU-41)~~ built (D29); tenants (ANU-34), retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
+6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: ~~the benchmark checks Q12 to Q19 (ANU-47)~~ built (F23); ~~percentiles, error counts, top-N (ANU-41)~~ built (D29); ~~tenants (ANU-34)~~ one store per tenant in the server (D30, F25), authentication next (ANU-52); retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
 7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
 
 

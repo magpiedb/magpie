@@ -29,6 +29,7 @@ Mistakes already made here (do not repeat):
 - A doc line said a scale run was "not re-queried after the fixes" when it had been. Check the order of events in the logs before you write about them.
 - A test script reused an old container with less memory than the script said.
 - `for a in "x y"; do cmd $a; done` in zsh passes ONE argument. Use `${=a}` or an array.
+- In zsh a glob that matches nothing stops the whole command: `rm -rf a b*` then deletes nothing, not even `a`. Use `setopt nullglob` or `find`.
 - The first write-log version passed its own smoke test and still had 3 data-loss bugs. They were found only by tests that crash the store at random points and compare with a reference. New storage code is not done until the model test and `magpie-stress crash` cover it.
 - Real text has U+2028/U+2029. They are legal inside JSON strings, but Node's `readline` splits lines on them, so a harness reads half a span. `bench/real/convert.mjs` writes them as `\u2028` escapes.
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
@@ -60,6 +61,7 @@ bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
 bench/node/run.mjs  the 8 queries through @magpie/node (checks only, writes nothing to results/)
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
+bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
@@ -101,6 +103,8 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 ## Core facts that are easy to get wrong
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
+- An open writer store holds 21 threads and about 7 MB before any write, whatever the `Options`. macOS stops a process at 6,144 threads: the 293rd open store failed, and then commits of open stores failed too (F25). Never open stores without a limit (the server's tenant router has `--max-open-tenants`).
+- Tenants (D30): one store per tenant in the server, `x-magpie-tenant` header, lower-case ids only (macOS file names ignore case). The server trusts the header: never expose it without an authenticating proxy (ANU-52).
 - A store is TWO Tantivy indexes with one schema: spans in the store folder, and `traces/` with the trace summaries, the scores, the saved-sum rows and one commit record. Told apart by `doc_type` (span 0, summary 1, score 2, commit record 3, saved-sum row 4).
 - Each store commit commits `traces/` first, then the spans. The commit record says what the traces commit changed; if the process stops between the two, `open` takes that commit back in `traces/` (`Writer::repair`). Test: `crash_between_the_two_commits` (a child process aborts in that window).
 - The writer keeps one summary per trace and one saved-sum row per (hour, kind, model), both rebuilt at each commit from the spans it touched. If you change how spans are written, the model test must still show "summary == summary computed from the live spans" and exact sums after every commit.

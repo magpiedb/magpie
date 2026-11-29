@@ -916,3 +916,42 @@ On dev all answers that Magpie gives are correct (`RESULTS=/tmp/... bench/magpie
 **Who it hit:** only a store that is dropped without `close` and opened again in the same process: a Node or Python store collected by the garbage collector, a server that opens a store again. A crash is not affected: the process and its queued tasks are gone. **The cost:** drop now waits for running merges, like `close`.
 
 **Limits.** One machine (macOS). The failure needs a merge that ends in the moment between the drop and the next open, so it is rare and depends on the load.
+
+## F25. Many tenants in one process: one store per tenant, or one shared store
+
+**Status: MEASURED for counts** (memory as `phys_footprint`, threads, open files, disk, segments) on one Mac with synthetic text; **times are from a busy machine and are NOT results.** Date: 2026-11-29. Ticket ANU-34. Harness `bench/tenants` (README has the commands); raw files `results/tenants-*.json`.
+
+10 of 11 trace products key all data by a tenant or project (F22). Two ways for Magpie: **A**, one store per tenant; **B**, one shared store with a tenant field and a filter on every query.
+
+**Option A, one store per tenant** (`many`: tenant of rank r gets `max(10000/r, 5)` spans of 500 bytes, 2 writes and 2 commits each, then every answer checked; default options, commit timer off):
+
+| | 10 tenants | 100 | 1,000, all open | 1,000, at most 100 open |
+|---|---|---|---|---|
+| stores open | 10 | 100 | **292: store 293 fails** | 100 |
+| threads | 211 | 2,101 | 6,133, then 6,144 | 2,101 |
+| open files | 33 | 303 | 879 | 303 |
+| memory after open, no data | 82 MB | 722 MB | 2,074 MB | 724 MB |
+| memory peak after writes | 251 MB | 1,226 MB | 2,933 MB (broken) | 1,100 MB |
+| answers checked | 10/10 | 100/100 | none (a commit failed) | 1,000/1,000 |
+| disk, smallest tenant | 334 KB, 34 files (1,000 spans) | 83 KB, 27 files (100 spans) | | 52 KB, 27 files (10 spans) |
+| disk, all stores | 8.5 MB | 20.4 MB | | 72.3 MB |
+
+- One open writer store costs 21 threads (8 search threads, 2 indexes x 6 Tantivy writer threads, 1 writer thread: the total is measured, the split is from the code), 3 open files and about 7 MB before any write (11 to 25 MB after small writes).
+- **Where it breaks:** macOS allows 6,144 threads per process. Store 293 failed to open (`os error 35`), and then a commit of a store that was already open failed too ("index writer was killed"). So a process at the limit breaks its open tenants, not only the new one.
+- Smaller options (15 MB heap, `os` durability, 8 MB queue) do not lower the cost: 7.1 against 7.2 MB per open store, the same 21 threads. From the Tantivy code: its term table is 4 MB for every heap of 15 MB or more. Only a core change can lower it (ANU-51).
+- Merges work in each store as in one big store (5 to 6 segments after 20 commits). 2,000 open/close cycles of one store: memory 38 MB, no growth. An empty store: 31 KB, 15 files.
+
+**Option B, one shared store** (`shared`: the tenant in `service`, the same kind of exact field a `tenant_id` would be; 100 tenants, 518,865 spans). Measured: the filtered answers equal the tenant's own store in 8 query forms (5 tenants, 2 data sizes); a query without the filter returns other tenants' spans; two tenants that write the same trace and span ids leave one span (the second write replaces the first tenant's span). Disk: the shared store 130 MB, 100 own stores 143 MB. Times (busy machine, not results; median of 15 runs), shared store with the filter / the tenant's own store, ms:
+
+| query | tenant with 100,000 spans | tenant with 1,000 spans |
+|---|---|---|
+| two-word text count | 1.36 / 0.77 | **0.29 / 0.014** |
+| trace join, tenant filter on the trace only | 5.5 / 1.7 | **4.1 / 0.087** |
+| sum by model | **3.98 / 0.031** | 0.13 / 0.039 |
+| newest 50 by text | 3.9 / 1.7 | 0.38 / 0.16 |
+
+A small tenant pays for the whole shared store (6 to 47 times slower than its own store), and the tenant filter turns off the saved sums, so a big tenant's sums become a scan (about 130 times slower). Estimated, not measured: deleting a tenant in B only marks documents as deleted; the space comes back when merges rewrite those segments.
+
+**Decision (D30): option A,** with the tenant router in `magpie-server` (`--tenants-dir`, header `x-magpie-tenant`, a store opens on demand and closes when idle, at most `--max-open-tenants` open, default 100). Tests: `crates/server/tests/tenants.rs` (tenant A never sees tenant B's spans, traces, sums or scores, also with the same trace ids; bad ids; the open limit and the idle close lose no data; gRPC metadata). Breaking the router on purpose (one shared folder; upper-case ids) made 3 and 2 of them fail.
+
+**Limits.** One Mac (`kern.num_taskthreads` 6,144), synthetic text, at most 100,000 spans per tenant, writes one after the other (no concurrent traffic). Linux limits (`threads-max`, `ulimit -u`, cgroup `pids.max`, `vm.max_map_count`): OPEN. S3: not tested. The server trusts the header: it must sit behind a proxy or Collector that authenticates the caller (ANU-52).
