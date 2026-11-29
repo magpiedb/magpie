@@ -1,11 +1,18 @@
 name: ci
-on: [push, pull_request]
+# Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: on a private
+# repo a macOS minute counts as 10 Linux minutes, and one push used to start 4 jobs of 12 minutes (2 systems, the
+# branch and main). Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
