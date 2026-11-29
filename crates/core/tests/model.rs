@@ -25,7 +25,10 @@
 //!   one trace for a trace filter. `root` is evaluated on the root span of the summary; the ranges of totals on
 //!   the summary's numbers (a trace with no ended span has no duration and is in no duration range).
 //! - text: a phrase query is one part; in a words query each part between white space is a phrase of its own (one
-//!   word: that word), in input or in output, and every part must be found.
+//!   word: that word), in input or in output, and every part must be found. A contains query is one part: a word
+//!   of its first position must be the end of a word of the text (`ends_with`), a word of its last position the
+//!   start of one (`starts_with`), one position alone is anywhere in a word (`contains`); the words between are
+//!   whole words. A prefix query: only the last position may go on.
 //! - words: the tokenizer.rs rules (runs of alphanumeric chars and the marks that follow them; Han/Hiragana/Katakana
 //!   chars one word each; Thai, Khmer and Hangul runs as pairs of chars; ß = ss, ς = σ, İ = i; words of 256 bytes
 //!   or more, measured after these three and before lowercasing, dropped but keep their position; char-wise
@@ -134,6 +137,13 @@ fn long_words() -> Vec<String> {
 const SEPS: &[&str] = &[" ", "  ", ", ", ". ", "\n", "\t", "--", "/", "🙂", "_", "!?", "、", "。", "・", "\\n", "\\t", "\\\\", "\\u00e9", "\\b", "\u{2028}", "\u{2029}", "\u{85}", "\r\n"];
 const PHRASE: &[&str] = &["refund", "policy", "denied"];
 const NEEDLE: &str = "zqxneedle";
+/// The kinds of contains and prefix queries that `Gen::inside_text` makes. `inside_text_kinds` counts them.
+const INSIDE_KINDS: &[&str] = &[
+    "start of a word", "end of a word", "middle of a word", "whole word", "across two words", "across a sign", "Han piece", "Thai or Khmer piece",
+    "Korean piece", "upper case", "one character", "nowhere", "long word", "prefix mode",
+];
+/// How many of each kind the generator made in this process (all tests together).
+static INSIDE_MADE: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
 // "user.plan" is a flat key with a dot: the path "user.plan" finds it, like {"user": {"plan": ..}}.
 const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本", "$x", "a-b", "a/b", "UPPER", "🙂", "n", "user.plan"];
 const SCORE_NAMES: &[&str] = &["helpful", "toxicity", "Helpful", "ü-score"];
@@ -263,17 +273,29 @@ fn tokens(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-fn text_of(t: &Text) -> (&str, bool) {
+/// (the text, it is one part (not split at white space), a word may have letters before the first position, a
+/// word may have letters after the last position)
+fn text_of(t: &Text) -> (&str, bool, bool, bool) {
     match t {
-        Text::Words(t) => (t, false),
-        Text::Phrase(t) => (t, true),
+        Text::Words(t) => (t, false, false, false),
+        Text::Phrase(t) => (t, true, false, false),
+        Text::Contains(t) => (t, true, true, true),
+        Text::Prefix(t) => (t, true, false, true),
     }
 }
 
-/// The query words at their relative offsets, all next to each other in this order.
-fn phrase_in(doc: &[(usize, String)], q: &[(usize, String)]) -> bool {
-    let base = q[0].0;
-    doc.iter().any(|(p, w)| *w == q[0].1 && q.iter().all(|(qp, qw)| doc.iter().any(|(dp, dw)| *dp == p + qp - base && dw == qw)))
+/// The query words at their relative offsets, all next to each other in this order. `open`: (before, after) of
+/// `text_of`.
+fn phrase_in(doc: &[(usize, String)], q: &[(usize, String)], (before, after): (bool, bool)) -> bool {
+    let first = q.iter().map(|x| x.0).min().unwrap();
+    let last = q.iter().map(|x| x.0).max().unwrap();
+    let same = |d: &str, p: usize, w: &str| match (before && p == first, after && p == last) {
+        (true, true) => d.contains(w),
+        (true, false) => d.ends_with(w),
+        (false, true) => d.starts_with(w),
+        (false, false) => d == w,
+    };
+    doc.iter().any(|(p, _)| q.iter().all(|(qp, qw)| doc.iter().any(|(dp, dw)| *dp == p + qp - first && same(dw, *qp, qw))))
 }
 
 // ---------------------------------------------------------------- reference: attributes
@@ -413,15 +435,11 @@ fn valid_trace(tf: &TraceFilter) -> bool {
 /// Assumes `valid(f)`.
 fn matches(f: &Filter, s: &Span) -> bool {
     if let Some(t) = &f.text {
-        let (raw, phrase) = text_of(t);
+        let (raw, one_part, before, after) = text_of(t);
         let (di, d_o) = (tokens(&s.input), tokens(&s.output));
         // a phrase is one part; words: each part between spaces is a phrase of its own
-        let parts: Vec<&str> = if phrase { vec![raw] } else { raw.split_whitespace().collect() };
-        let ok = parts.into_iter().map(tokens).all(|q| match &q[..] {
-            [] => true,
-            [(_, w)] => di.iter().chain(&d_o).any(|(_, d)| d == w),
-            _ => phrase_in(&di, &q) || phrase_in(&d_o, &q),
-        });
+        let parts: Vec<&str> = if one_part { vec![raw] } else { raw.split_whitespace().collect() };
+        let ok = parts.into_iter().map(tokens).all(|q| q.is_empty() || phrase_in(&di, &q, (before, after)) || phrase_in(&d_o, &q, (before, after)));
         if !ok {
             return false;
         }
@@ -1319,9 +1337,98 @@ impl Gen {
 
     // ------------------------------------------------ queries
 
+    /// A contains or prefix query and its kind (the index in `INSIDE_KINDS`). The pieces are cut from the words
+    /// that `text` writes, so most of them are in some text.
+    fn inside_text(&mut self) -> (usize, Text) {
+        let kind = self.r.below(INSIDE_KINDS.len() as u64) as usize;
+        INSIDE_MADE[kind].fetch_add(1, Ordering::Relaxed);
+        let longs = long_words();
+        // characters `from..to` of a word
+        let cut = |w: &str, from: usize, to: usize| w.chars().skip(from).take(to - from).collect::<String>();
+        let len = |w: &str| w.chars().count();
+        // a piece of 1 or more characters from any place of a word
+        let any = |r: &mut Rng, w: &str| {
+            let from = r.below(len(w) as u64) as usize;
+            cut(w, from, from + 1 + r.below((len(w) - from) as u64) as usize)
+        };
+        let word = *self.r.pick(WORDS);
+        let n = len(word); // 2 or more
+        let text = match kind {
+            0 => cut(word, 0, self.r.range(1, n as i64 - 1) as usize),
+            1 => cut(word, self.r.range(1, n as i64 - 1) as usize, n),
+            2 => {
+                let w = *self.r.pick(&["refund", "policy", "denied", "naïve", "Straße", "İstanbul", "σίσυφος", "हिन्दी", "cafe\u{301}", "Ünïcödé", "zqxneedle"]);
+                let from = self.r.range(1, len(w) as i64 - 2) as usize;
+                cut(w, from, self.r.range(from as i64 + 1, len(w) as i64 - 1) as usize)
+            }
+            3 => word.to_string(),
+            // the end of one word of the phrase, the start of a later one, the word between as a whole
+            4 | 5 => {
+                let (i, j) = *self.r.pick(&[(0, 1), (1, 2), (0, 2)]);
+                let sep = if kind == 4 { " " } else { *self.r.pick(&["-", "/", ", ", "🙂", "\\n", "\\t", "_", "、", "\n", " - "]) };
+                let (a, b) = (PHRASE[i], PHRASE[j]);
+                // 1 of 3 is a near miss: the first piece is not the end of its word (1), the last piece is not the
+                // start of its word (2), or the word between is not whole (3)
+                let miss = if self.r.chance(35) { 1 + self.r.below(3) } else { 0 };
+                let from = self.r.below(len(a) as u64) as usize;
+                let to = self.r.range(1, len(b) as i64) as usize;
+                let mut parts = vec![if miss == 1 { cut(a, from.min(len(a) - 2), len(a) - 1) } else { cut(a, from, len(a)) }];
+                parts.extend((i + 1..j).map(|k| if miss == 3 { cut(PHRASE[k], 0, len(PHRASE[k]) - 1) } else { PHRASE[k].to_string() }));
+                parts.push(if miss == 2 { cut(b, 1, to.max(2)) } else { cut(b, 0, to) });
+                if kind == 5 && self.r.chance(25) {
+                    // a word of `WORDS` with a sign inside it
+                    let signed = *self.r.pick(&["can't", "x_y", "3.14", "emoji🙂ok", "abc東京def"]);
+                    any(&mut self.r, signed)
+                } else {
+                    parts.join(sep)
+                }
+            }
+            6..=8 => {
+                let from: &[&str] = match kind {
+                    6 => &["错误", "内存不足", "内存", "東京タワー", "ひらがな", "abc東京def"],
+                    7 => &["ภาษาไทย", "ที่นี่", "ខ្មែរ\u{200B}ភាសា"],
+                    _ => &["한국어", "한국어를"],
+                };
+                let w = *self.r.pick(from);
+                any(&mut self.r, w)
+            }
+            9 => any(&mut self.r, word).to_uppercase(),
+            10 => {
+                let at = self.r.below(n as u64) as usize;
+                cut(word, at, at + 1)
+            }
+            11 => self.r.pick(&["zzqq", "xqz", "refundpolicy", "fundx", "olicyd", "qrefund", "ภษ", "국한", "京東", "ëï", "needlez"]).to_string(),
+            12 => {
+                let long = self.r.pick(&longs).clone();
+                match self.r.below(6) {
+                    0 => cut(&long, 0, 5),
+                    1 => cut(&long, 3, 40),
+                    2 => long, // 256 bytes or more: no searchable words
+                    3 => format!("refund {long} pol"), // over a dropped (or kept) long word
+                    4 => format!("{} ref", cut(&long, 1, len(&long))),
+                    _ => format!("fund {}", cut(&long, 0, 9)),
+                }
+            }
+            _ => {
+                let t = match self.r.below(10) {
+                    0..=2 => cut(word, 0, self.r.range(1, n as i64) as usize),
+                    3 => "refund pol".into(),
+                    4 => "REFUND, Policy d".into(),
+                    5 => "policy den".into(),
+                    6 => self.r.pick(&["한국", "内存不", "ภาษ", "ท"]).to_string(),
+                    7 => self.r.pick(&["refunx", "fund pol", "olicy"]).to_string(), // not the start of a word
+                    8 => format!("refund {} pol", self.r.pick(&longs)),
+                    _ => format!("{} {}", self.r.pick(WORDS), cut(word, 0, self.r.range(1, n as i64) as usize)),
+                };
+                return (kind, Text::prefix(t));
+            }
+        };
+        (kind, Text::contains(text))
+    }
+
     fn query_text(&mut self) -> Text {
         let longs = long_words();
-        match self.r.below(16) {
+        match self.r.below(24) {
             0 => Text::words(*self.r.pick(WORDS)),
             1 => Text::words(format!("{} {}", self.r.pick(WORDS), self.r.pick(WORDS))),
             2 => Text::words(if self.r.chance(50) { NEEDLE.to_string() } else { "REFUND! Policy.".into() }),
@@ -1344,7 +1451,8 @@ impl Gen {
                 "policy-refund", "refund/denied", "refund_policy denied", "denied alpha,beta", "足不", "存内 错误", "京東", "東京 abc東",
                 "ไทยภาษา", "ที่นี่ ไทย", "국어한", "한국어 ok", "can't", "t'can", "y_x 3.14", "emoji🙂ok",
             ])),
-            _ => Text::words(format!("{}{}{}", self.r.pick(WORDS), self.r.pick(&["-", "/", "_", ",", "🙂", "、", "\\"]), self.r.pick(WORDS))),
+            15 => Text::words(format!("{}{}{}", self.r.pick(WORDS), self.r.pick(&["-", "/", "_", ",", "🙂", "、", "\\"]), self.r.pick(WORDS))),
+            _ => self.inside_text().1, // 1 of 3 text queries: inside a word (contains, prefix)
         }
     }
 
@@ -2873,6 +2981,7 @@ fn model_long() {
     par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4 }, 12, 20, 40));
     print_drops("model_long");
     print_deletes("model_long");
+    eprintln!("contains and prefix queries made in this process so far: {}", inside_made());
 }
 
 /// Retention: one operation in five is a `drop_before`.
@@ -2887,6 +2996,48 @@ fn model_retention() {
 fn model_deletes() {
     par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16 }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
+}
+
+/// The generator must make every kind of contains and prefix query often, and every kind but "nowhere" must often
+/// find a text. A kind that is made rarely, or that never has a hit, tests nothing (AGENTS.md: a generator that
+/// can make a shape is not proof that it does).
+#[test]
+fn inside_text_kinds() {
+    let mut g = Gen::new(7, SAFE, 4);
+    let n = INSIDE_KINDS.len();
+    let (mut made, mut runs, mut hits) = (vec![0usize; n], vec![0usize; n], vec![0usize; n]);
+    let mut texts: Vec<Vec<(usize, String)>> = vec![];
+    for i in 0..7000 {
+        if i % 50 == 0 {
+            // as many texts as a small store of a model run has (input and output of 8 spans)
+            texts = (0..16).map(|_| tokens(&g.text())).collect();
+        }
+        let (kind, t) = g.inside_text();
+        made[kind] += 1;
+        let (raw, _, before, after) = text_of(&t);
+        let q = tokens(raw);
+        if !q.is_empty() {
+            runs[kind] += 1;
+            hits[kind] += usize::from(texts.iter().any(|d| phrase_in(d, &q, (before, after))));
+        }
+    }
+    for (i, name) in INSIDE_KINDS.iter().enumerate() {
+        eprintln!("inside_text_kinds: {name}: made {}, can run {}, finds a text {}, finds none {}", made[i], runs[i], hits[i], runs[i] - hits[i]);
+        assert!(made[i] >= 400, "{name}: made only {} times", made[i]);
+        if *name == "nowhere" {
+            assert_eq!(hits[i], 0, "{name}: found a text");
+        } else {
+            // both answers must be common: a kind that always hits, or never, cannot show a wrong rule
+            assert!(hits[i] * 10 >= made[i] && (runs[i] - hits[i]) * 20 >= made[i], "{name}: {} of {} find a text", hits[i], made[i]);
+        }
+    }
+    // of the text queries of a model run, 1 of 3 is one of these
+    let inside = (0..3000).filter(|_| matches!(g.query_text(), Text::Contains(_) | Text::Prefix(_))).count();
+    assert!((800..1200).contains(&inside), "{inside} of 3000 text queries are contains or prefix");
+}
+
+fn inside_made() -> String {
+    INSIDE_KINDS.iter().zip(&INSIDE_MADE).map(|(k, n)| format!("{k} {}", n.load(Ordering::Relaxed))).collect::<Vec<_>>().join(", ")
 }
 
 // ---------------------------------------------------------------- targeted checks

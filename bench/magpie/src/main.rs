@@ -527,10 +527,17 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     assert_eq!(store.span_count(), n("spans"), "span count in store != truth-extra (upserts must replace, not add)");
     let mut q = serde_json::Map::new();
 
+    // Q12: Text::contains (ANU-42). The store reads the word list of each segment for the words that have SUBSTRING
+    // in them, then the span lists of those words. A span list has no count, so one timed run is two store calls:
+    // count, then the 50 newest. The side check stays: as a word, SUBSTRING is in no span.
     let sub = ps("SUBSTRING");
     let words = store.count(&Filter { text: Some(Text::words(&sub)), ..Default::default() }).unwrap();
+    let inside = Filter { text: Some(Text::contains(&sub)), ..Default::default() };
     q.insert("Q12".into(), if words == n("q12_word_spans") {
-        not_supported(format!("no substring search (ANU-42). Checked: the word search for {sub:?} finds {words} spans, as it must ({} spans contain it inside longer words)", n("q12_spans")))
+        bench(
+            || (store.count(&inside).unwrap(), store.search(&inside, Sort::Newest, 50).unwrap().into_iter().map(|h| h.span_id).collect::<Vec<_>>()),
+            |got| eq(got, &(n("q12_spans"), strs(&t["q12_newest50"])), format!(
+                "count={}; Text::contains({sub:?}): count and search(Newest, 50), two store calls in one timed run. Checked too: the word search for it finds {words} spans", got.0)))
     } else {
         json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("MISMATCH the word search for {sub:?} finds {words} spans, want {}", n("q12_word_spans")) })
     });

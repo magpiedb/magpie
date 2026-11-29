@@ -18,6 +18,10 @@
 //!   as written. Vietnamese: one word per syllable, with spaces between them: search a word of two syllables as a
 //!   phrase.
 //!
+//! Inside a word (`Text::contains`, `Text::prefix`; `inside_a_word`, `inside_a_word_every_script`): a piece of a
+//! word is found too, so the half words and the single characters of the `absent` and `limits` lists that are
+//! pieces of the text are found there. What stays not found: another form of a letter (`Bruder` for `Brüder`).
+//!
 //! The sentences are from the Universal Declaration of Human Rights: Article 1 (Tibetan: Article 3; Turkish: the
 //! title and Article 1; German: Article 1 and Article 14 (1); the mixed prompt: Thai Article 3). The translations
 //! are those that the UN human rights office (OHCHR) collects:
@@ -323,6 +327,212 @@ fn mixed_prompt() {
     // an emoji is not a word
     let emoji = st.search(&Filter { text: Some(Text::words("🙏")), ..Default::default() }, Sort::Oldest, 10);
     assert!(matches!(emoji, Err(Error::InvalidQuery(_))), "{emoji:?}");
+    // inside a word: a piece of an English word, and pieces over the JSON escape
+    assert_eq!(hits(&st, Text::contains("ranslat")), ["prompt"]);
+    assert_eq!(hits(&st, Text::contains("eply as JS")), ["prompt"]); // the end of `Reply`, `as`, the start of `JSON`
+    assert_eq!(hits(&st, Text::contains("nReply")), ["prompt"]); // the word as written, with the escape letter
+    assert_eq!(hits(&st, Text::contains(r"glish:\nคน")), ["prompt"]); // as copied from the JSON text
+    assert_eq!(hits(&st, Text::contains("English คนทุกคน")), none); // the same limit as a phrase: the `n` is a word
+    assert_eq!(hits(&st, Text::contains("ชีวิต เสรี")), ["prompt"]); // Thai over a space
+    assert_eq!(hits(&st, Text::contains("eply as SON")), none); // `SON` is not the start of a word
+    assert_eq!(hits(&st, Text::prefix("reply as JS")), ["prompt"]);
+    assert_eq!(hits(&st, Text::prefix("eply as JS")), none); // prefix: the first word is whole
+    // one Thai character: not a word (F30), but contains finds the runs that have it
+    assert_eq!(hits(&st, Text::words("ภ")), none);
+    assert_eq!(hits(&st, Text::contains("ภ")), ["article-1", "prompt"]);
+    let emoji = st.search(&Filter { text: Some(Text::contains("🙏")), ..Default::default() }, Sort::Oldest, 10);
+    assert!(matches!(emoji, Err(Error::InvalidQuery(_))), "{emoji:?}");
+}
+
+/// `Text::contains` on the sentences of `LANGS`: pieces of words, and what a piece means in each kind of script.
+#[test]
+fn inside_a_word_every_script() {
+    let texts: Vec<(&str, &str)> = LANGS.iter().map(|l| (l.id, l.text)).collect();
+    let (_dir, st) = store("inside-all", &texts);
+    let none: [&str; 0] = [];
+    let has = |q: &str| hits(&st, Text::contains(q));
+    // Thai (pairs of characters): a run is that run, as in a words query. One character finds the runs with it.
+    assert_eq!(has("อิสระและเสมอ"), ["tha"]);
+    assert_eq!(has("สิทธรรม"), none); // every pair is in the text, the run is not
+    assert_eq!(hits(&st, Text::words("ศ")), none);
+    assert_eq!(has("ศ"), ["tha"]); // inside `เกียรติศักด`
+    assert_eq!(has("ศ[เกียรติ"), none); // as the first piece it is the end of a run: no run ends with it
+    assert_eq!(has("ด[เกียรติ"), ["tha"]); // `ศักด[เกียรติศักดิ์]`: the run before the sign ends with `ด`
+    assert_eq!(has("สิทธิ ต"), ["tha"]); // as the last piece, one character is the start of a run: `ต่างมี`
+    assert_eq!(has("สิทธิ ม"), none);
+    // Korean (pairs of syllables): a word of one syllable that is joined to a particle (`때부터`)
+    assert_eq!(hits(&st, Text::words("때")), none);
+    assert_eq!(has("때"), ["kor"]);
+    assert_eq!(has("태어날 때"), ["kor"]);
+    assert_eq!(has("인간"), ["kor"]);
+    assert_eq!(has("동하다"), none);
+    // Chinese and Japanese (one character per word): a run is that run
+    assert_eq!(has("严和权"), ["cmn_hans"]);
+    assert_eq!(has("利权"), none);
+    assert_eq!(has("们"), ["cmn_hans"]);
+    assert_eq!(has("自由"), ["cmn_hans", "jpn"]);
+    // German: `ß` is `ss`, in any case; a piece does not find another form of a letter
+    assert_eq!(hits(&st, Text::words("nieß")), none);
+    assert_eq!(has("nieß"), ["deu_1996"]);
+    assert_eq!(has("NIESS"), ["deu_1996"]);
+    assert_eq!(has("ß"), ["deu_1996"]); // `genießen`, and the `ss` of `Gewissen`
+    assert_eq!(has("derlich"), ["deu_1996"]);
+    assert_eq!(has("Bruder"), none);
+    assert_eq!(has("ist der Brüderlich"), ["deu_1996"]); // the end of `Geist`, `der`, the start of `Brüderlichkeit`
+    assert_eq!(has("eist de Brüder"), none); // `de` is not a whole word
+    assert_eq!(hits(&st, Text::prefix("Geist der Brüderlich")), ["deu_1996"]);
+    assert_eq!(hits(&st, Text::prefix("brüder")), ["deu_1996"]);
+    assert_eq!(hits(&st, Text::prefix("derlich")), none);
+    // Hindi: a piece may end, or start, inside a letter with its marks
+    assert_eq!(hits(&st, Text::words("मनुष")), none);
+    assert_eq!(has("मनुष"), ["hin"]);
+    assert_eq!(has("मनुष्"), ["hin"]); // ends with the sign that joins two letters (virama)
+    assert_eq!(has("स्वतन्"), ["hin"]);
+    assert_eq!(has("्यों"), ["hin"]); // starts with that sign: a sign with no letter before it is left out
+    assert_eq!(has("धि"), ["hin"]);
+    assert_eq!(has("हिन्दी"), none);
+    // Greek: one sigma. Turkish: `İ` is `i`. Russian: any case
+    assert_eq!(has("ΎΝΗΣ"), ["ell_monotonic"]); // the end of `αδελφοσύνης`
+    assert_eq!(has("NSAN"), ["tur"]);
+    assert_eq!(has("ОСТОИНСТВ"), ["rus"]);
+}
+
+/// A store with one span per (id, input, error).
+fn store_of(tag: &str, spans: &[(&str, &str, Option<&str>)]) -> (TempDir, Store) {
+    let dir = TempDir::new(tag);
+    let st = Store::open(&dir.0, Options::default()).unwrap();
+    st.write(spans.iter().enumerate().map(|(i, (id, input, error))| {
+        let mut s = Span::new(format!("trace-{id}"), *id, "model_generation", i as i64);
+        s.input = input.to_string();
+        s.error = error.map(str::to_string);
+        s
+    }))
+    .unwrap();
+    st.commit().unwrap();
+    (dir, st)
+}
+
+/// `Text::contains` and `Text::prefix`: pieces of words, signs, JSON escapes, long words, the error text, spans
+/// that are replaced or deleted.
+#[test]
+fn inside_a_word() {
+    let long = format!("x {} y {} z", "b".repeat(255), "c".repeat(256));
+    let (_dir, st) = store_of("inside", &[
+        ("refund", "The refund policy was REFUNDED after funding.", None),
+        ("non", "nonrefundable deposit; fundamental", None),
+        ("dash", "a-b,c d", None),
+        ("json", r#"{"content":"see\nRefund-policy, v2"}"#, None),
+        ("long", &long, None),
+        ("err", "nothing", Some("refundfail")),
+    ]);
+    let none: [&str; 0] = [];
+    let has = |q: &str| hits(&st, Text::contains(q));
+    let starts = |q: &str| hits(&st, Text::prefix(q));
+    // one piece: anywhere in a word, any case
+    assert_eq!(hits(&st, Text::words("refund")), ["json", "refund"]);
+    assert_eq!(has("refund"), ["json", "non", "refund"]);
+    assert_eq!(has("und"), ["json", "non", "refund"]);
+    assert_eq!(has("UND"), ["json", "non", "refund"]);
+    assert_eq!(has("unded"), ["refund"]);
+    assert_eq!(has("d"), ["dash", "json", "non", "refund"]);
+    assert_eq!(has("zz"), none);
+    // prefix: the start of a word
+    assert_eq!(starts("refund"), ["json", "refund"]);
+    assert_eq!(starts("fund"), ["non", "refund"]);
+    assert_eq!(starts("und"), none);
+    // several pieces: the end of a word, whole words, the start of a word, next to each other
+    assert_eq!(has("fund pol"), ["json", "refund"]);
+    assert_eq!(has("eFUND-Polic"), ["json", "refund"]);
+    assert_eq!(has("the refund pol"), ["refund"]);
+    assert_eq!(has("fun policy"), none); // `fun` is not the end of a word
+    assert_eq!(has("refund olicy"), none); // `olicy` is not the start of a word
+    assert_eq!(has("he refun policy"), none); // `refun` is not a whole word
+    assert_eq!(has("policy refund"), none); // the other order
+    assert_eq!(has("refund was"), none); // not next to each other
+    assert_eq!(starts("refund pol"), ["json", "refund"]);
+    assert_eq!(starts("fund pol"), none); // prefix: the first word is whole
+    // signs and spaces are not in the index: they are all the same, and they are left out at the two ends
+    for q in ["a b", "a-b", "a,b", " a-b ", "--a b!"] {
+        assert_eq!(has(q), ["dash"], "{q:?}");
+    }
+    assert_eq!(has("b c d"), ["dash"]);
+    assert_eq!(has("a c"), none);
+    // a word after a JSON escape is in the index as written (`nrefund`) and without the escape letter
+    assert_eq!(has("nRefund"), ["json", "non"]); // and it is a piece of `nonrefundable`
+    assert_eq!(has("enRefund"), none);
+    assert_eq!(has("see refund"), ["json"]);
+    assert_eq!(has(r"see\nRef"), ["json"]);
+    assert_eq!(has("see nref"), ["json"]);
+    // a word of 255 bytes is in the index, a word of 256 bytes is not: no piece of it is found
+    assert_eq!(has("bbbbb"), ["long"]);
+    assert_eq!(has(&"B".repeat(255)), ["long"]);
+    assert_eq!(has("ccccc"), none);
+    assert_eq!(has("y cc"), none);
+    assert_eq!(has(&format!("y {} z", "c".repeat(256))), ["long"]); // as in a phrase: any word may stand at its place
+    let long_only = st.count(&Filter { text: Some(Text::contains("c".repeat(256))), ..Default::default() });
+    assert!(matches!(&long_only, Err(Error::InvalidQuery(m)) if m.contains("no searchable words")), "{long_only:?}");
+    // the longest word that the index can hold: 254 bytes that are 381 bytes in lower case (`Ⱥ` is 2 bytes, `ⱥ` 3)
+    let (_dir2, st2) = store_of("inside-long", &[("wide", &format!("a {} z", "Ⱥ".repeat(127)), None)]);
+    for q in ["Ⱥ".repeat(127), "Ⱥ".repeat(126), format!("a {}", "Ⱥ".repeat(127)), format!("{} z", "Ⱥ".repeat(100))] {
+        assert_eq!(hits(&st2, Text::contains(q.as_str())), ["wide"], "{} bytes", q.len());
+    }
+    assert_eq!(hits(&st2, Text::contains(format!("{}a", "Ⱥ".repeat(126)))), none);
+    // a query word is cut off at 256 bytes as it is typed: the lower case form of that word is too long to ask for
+    let lower = st2.count(&Filter { text: Some(Text::contains("ⱥ".repeat(126))), ..Default::default() });
+    assert!(matches!(&lower, Err(Error::InvalidQuery(m)) if m.contains("no searchable words")), "{lower:?}");
+    // the error text of a span is not searched
+    assert_eq!(has("refundfail"), none);
+    assert_eq!(has("fail"), none);
+    // with other conditions, and in a trace query
+    let f = Filter { text: Some(Text::contains("und")), not: Some(Box::new(Filter { text: Some(Text::prefix("non")), ..Default::default() })), ..Default::default() };
+    assert_eq!(st.count(&f).unwrap(), 2);
+    let tq = TraceQuery { any_span: vec![Filter { text: Some(Text::contains("fund pol")), ..Default::default() }], limit: 10, ..Default::default() };
+    assert_eq!(st.find_traces(&tq).unwrap().count, 2);
+    // a replaced span is found by its new text only; a deleted span is not found
+    let mut s = Span::new("trace-refund", "refund", "model_generation", 0);
+    s.input = "paid in full".into();
+    st.upsert([s]).unwrap();
+    st.delete_trace("trace-non").unwrap();
+    st.commit().unwrap();
+    assert_eq!(has("und"), ["json"]);
+    assert_eq!(has("fund pol"), ["json"]);
+    assert_eq!(starts("fund"), none);
+    assert_eq!(has("aid in fu"), ["refund"]);
+}
+
+/// A text of several pieces reads the positions of every word that its pieces match. More than 16,384 different
+/// words in one segment: an error that names the limit, never a part of the answer. One piece has no limit.
+#[test]
+fn inside_a_word_limit() {
+    // `n` different words that end with `x`, then `stop`: the pieces of `x stop` match n + 1 words
+    let with = |n: usize| {
+        let text = (0..n).map(|i| format!("w{i}x")).chain(["stop".to_string()]).collect::<Vec<_>>().join(" ");
+        store_of(&format!("limit-{n}"), &[("many", &text, None)])
+    };
+    let count = |st: &Store, t: Text| st.count(&Filter { text: Some(t), ..Default::default() });
+    let (_dir, st) = with(16_383);
+    assert_eq!(st.segment_count(), 1);
+    assert_eq!(count(&st, Text::contains("x stop")).unwrap(), 1); // 16,384 words: at the limit
+    let (_dir, st) = with(16_384);
+    assert_eq!(st.segment_count(), 1);
+    for t in [Text::contains("x stop"), Text::prefix("w16383x s"), Text::contains("x st")] {
+        let got = count(&st, t.clone());
+        if matches!(t, Text::Prefix(_)) {
+            assert_eq!(got.unwrap(), 1); // the first word is whole: 2 words match
+            continue;
+        }
+        assert!(matches!(&got, Err(Error::InvalidQuery(m)) if m.contains("more than 16384 different words")), "{t:?}: {got:?}");
+        // the same error from a list and from a trace query
+        let list = st.search(&Filter { text: Some(t.clone()), ..Default::default() }, Sort::Newest, 10);
+        assert!(matches!(&list, Err(Error::InvalidQuery(m)) if m.contains("16384")), "{list:?}");
+        let traces = st.find_traces(&TraceQuery { any_span: vec![Filter { text: Some(t), ..Default::default() }], limit: 10, ..Default::default() });
+        assert!(matches!(&traces, Err(Error::InvalidQuery(m)) if m.contains("16384")), "{traces:?}");
+    }
+    // one piece: no limit. A longer first piece: fewer words
+    assert_eq!(count(&st, Text::contains("x")).unwrap(), 1);
+    assert_eq!(count(&st, Text::contains("w")).unwrap(), 1);
+    assert_eq!(count(&st, Text::contains("83x stop")).unwrap(), 1);
+    assert_eq!(count(&st, Text::contains("83x stopp")).unwrap(), 0);
 }
 
 /// Marks, the two Unicode normal forms, the zero width space. The texts of this test were written for it.

@@ -50,12 +50,16 @@ fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(Strin
 }
 
 /// Text to find in span `input` or `output`. Text is split into words the same way it was indexed (lowercase).
-/// JSON: `{"words": "refund policy"}` or `{"phrase": "refund policy"}`.
+/// JSON: `{"words": "refund policy"}`, `{"phrase": "refund policy"}`, `{"contains": "fund pol"}` or
+/// `{"prefix": "refund pol"}`.
 ///
 /// In `Words`, a space is what makes two words free of each other. Characters with no space between them are found
 /// together, in their order: `e-mail` is `e` next to `mail`, `user@example.com` is that address, and a run of
 /// Thai, Korean or Chinese characters is that run (their text is indexed as pairs of characters or one character
 /// at a time: without this, a word would hit every text that has its pieces in other places).
+///
+/// `Contains` and `Prefix` also find a part of a word. They read the list of the different words of each segment
+/// (contains.rs): the cost follows the number of different words, and a short piece matches many of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Text {
@@ -64,6 +68,17 @@ pub enum Text {
     Words(String),
     /// The words must occur next to each other, in this order, in input or in output.
     Phrase(String),
+    /// The string as a user of `LIKE '%...%'` types it. One piece is found anywhere inside a word: `und` finds
+    /// `refund`, `funding` and `REFUNDED`. In a string of several pieces, the first piece is the end of a word,
+    /// the last piece is the start of a word, the pieces between are whole words, and all are next to each other:
+    /// `fund pol` finds `refund policy`. Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the
+    /// same string, and signs and spaces at the two ends are left out. One character of Thai or Korean finds the
+    /// runs that have it. Several pieces must not match more than 16,384 different words in one segment: the
+    /// query fails with an error that says so.
+    Contains(String),
+    /// As `Phrase`, but the last word may be the start of a longer word: `refund` finds `refunded`, `refund pol`
+    /// finds `refund policy`. The same limit as `Contains` for a text of several words.
+    Prefix(String),
 }
 
 impl Text {
@@ -72,6 +87,12 @@ impl Text {
     }
     pub fn phrase(s: impl Into<String>) -> Text {
         Text::Phrase(s.into())
+    }
+    pub fn contains(s: impl Into<String>) -> Text {
+        Text::Contains(s.into())
+    }
+    pub fn prefix(s: impl Into<String>) -> Text {
+        Text::Prefix(s.into())
     }
 }
 
@@ -1169,9 +1190,12 @@ impl Store {
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         if let Some(text) = &fl.text {
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
-            let (raw, parts): (&str, Vec<&str>) = match text {
-                Text::Words(t) => (t, t.split_whitespace().collect()),
-                Text::Phrase(t) => (t, vec![t]),
+            // `inside`: the first word may be the end of a longer word (Some(true)), the last word the start of one.
+            let (raw, parts, inside): (&str, Vec<&str>, Option<bool>) = match text {
+                Text::Words(t) => (t, t.split_whitespace().collect(), None),
+                Text::Phrase(t) => (t, vec![t], None),
+                Text::Contains(t) => (t, vec![t], Some(true)),
+                Text::Prefix(t) => (t, vec![t], Some(false)),
             };
             let before = must.len();
             for part in parts {
@@ -1179,10 +1203,14 @@ impl Store {
                 let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
                     Box::new(BooleanQuery::union(vec![make(fs.input), make(fs.output)]))
                 };
-                match &words[..] {
-                    [] => {}
-                    [(_, w)] => must.push(in_either(&|fld| term(fld, w))),
-                    [(first, _), ..] => must.push(in_either(&|fld| {
+                match (&words[..], inside) {
+                    ([], _) => {}
+                    (_, Some(inside)) => must.push(Box::new(BooleanQuery::union(vec![
+                        crate::contains::query(fs.input, &words, inside)?,
+                        crate::contains::query(fs.output, &words, inside)?,
+                    ]))),
+                    ([(_, w)], None) => must.push(in_either(&|fld| term(fld, w))),
+                    ([(first, _), ..], None) => must.push(in_either(&|fld| {
                         Box::new(PhraseQuery::new_with_offset(
                             words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect(),
                         ))

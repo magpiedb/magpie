@@ -106,10 +106,23 @@ class _Words(TypedDict):
 class _Phrase(TypedDict):
     phrase: str
 
+class _Contains(TypedDict):
+    contains: str
+
+class _Prefix(TypedDict):
+    prefix: str
+
 #: Words: every part between spaces must occur (in input or output). A part of several words (`e-mail`,
 #: `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
 #: Phrase: the words next to each other, in order.
-Text = Union[_Words, _Phrase]
+#: Contains: the string as typed for `LIKE '%...%'`, also inside words. One piece is found anywhere in a word:
+#: `und` finds `refund`, `funding`, `REFUNDED`. With a space or a sign in it, the first piece is the end of a word,
+#: the last piece is the start of a word, the pieces between are whole words, all next to each other: `fund pol`
+#: finds `refund policy`. Signs and spaces are not in the index: `a-b`, `a b` and `a,b` are the same.
+#: Prefix: as phrase, but the last word may go on: `refund` finds `refunded`, `refund pol` finds `refund policy`.
+#: Contains and prefix read the list of different words of the store: a short piece matches many words and is
+#: slower. Several pieces that match more than 16,384 different words in one segment are an error.
+Text = Union[_Words, _Phrase, _Contains, _Prefix]
 
 AttributeValue = Union[str, int, float, bool]
 

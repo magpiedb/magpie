@@ -15,6 +15,7 @@
 //! # Ok::<(), magpiedb::Error>(())
 //! ```
 
+mod contains;
 mod dir;
 mod export;
 mod merge;
@@ -44,7 +45,7 @@ pub use store::testing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("index: {0}")]
-    Index(#[from] tantivy::TantivyError),
+    Index(tantivy::TantivyError),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid span: {0}")]
@@ -53,6 +54,13 @@ pub enum Error {
     InvalidQuery(String),
     #[error("store is read-only")]
     ReadOnly,
+}
+
+impl From<tantivy::TantivyError> for Error {
+    /// A text that matches too many words fails while the query runs (contains.rs): an invalid query.
+    fn from(e: tantivy::TantivyError) -> Error {
+        contains::limit_error(&e).unwrap_or(Error::Index(e))
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

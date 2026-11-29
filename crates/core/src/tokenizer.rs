@@ -41,7 +41,7 @@ pub(crate) fn analyzer() -> TextAnalyzer {
 }
 
 /// Han, Hiragana, Katakana: one word per character.
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x3040..=0x30FF      // Hiragana, Katakana
         | 0x3400..=0x4DBF    // CJK extension A
@@ -52,7 +52,7 @@ fn is_cjk(c: char) -> bool {
 
 /// The letters and marks that are indexed as pairs: the scripts that Unicode says need a word list to find the
 /// words (line-break class SA in LineBreak.txt), and the Hangul syllables. Their digits are digits as in any script.
-fn is_pair(c: char) -> bool {
+pub(crate) fn is_pair(c: char) -> bool {
     match c as u32 {
         0xAC00..=0xD7A3 => true, // Hangul syllables
         0x0E00..=0x0EFF          // Thai, Lao
