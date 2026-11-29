@@ -15,8 +15,10 @@
 //!   the first `SESSION_PREVIEW_CHARS` characters of the first trace's root input and the last trace's root output.
 //! - span conditions of `find_traces` are evaluated span by span (no facts), so the fact fast path and the join
 //!   are both checked against the plain meaning.
-//! - text: the tokenizer.rs rules (runs of alphanumeric chars; Han/Hiragana/Katakana chars one word each; words
-//!   of 256 bytes or more, measured before lowercasing, dropped but keep their position; char-wise lowercase).
+//! - text: the tokenizer.rs rules (runs of alphanumeric chars and the marks that follow them; Han/Hiragana/Katakana
+//!   chars one word each; Thai, Khmer and Hangul runs as pairs of chars; ß = ss, ς = σ, İ = i; words of 256 bytes
+//!   or more, measured after these three and before lowercasing, dropped but keep their position; char-wise
+//!   lowercase).
 //! - attributes: path split on '.', arrays are transparent, numbers compare by value (1 == 1.0, as the index
 //!   normalizes them).
 //!
@@ -87,9 +89,12 @@ const WORDS: &[&str] = &[
     "alpha", "beta", "gamma", "refund", "Refund", "REFUND", "policy", "denied", "naïve", "NAÏVE", "Straße", "İstanbul",
     "σίσυφος", "ΣΊΣΥΦΟΣ", "can't", "x_y", "3.14", "v2", "emoji🙂ok", "错误", "内存不足", "内存", "東京タワー", "ひらがな",
     "abc東京def", "한국어", "Ünïcödé", "ok",
+    // pairs (Thai, Korean, Khmer with a zero width space), marks inside a word (Hindi, an accent as its own char), ß
+    "ภาษาไทย", "ที่นี่", "한국어를", "ខ្មែរ\u{200B}ភាសា", "हिन्दी", "cafe\u{301}", "STRASSE", "Ⱥb",
 ];
-/// 255 bytes (kept), 256 (dropped), 2-byte chars at 254 and 256 bytes, 1 + 254 = 255, 'İ' x127 = 254 bytes that
-/// grows when lowercased (kept: the limit is checked before lowercasing), 301, and a CJK char that splits a run.
+/// 255 bytes (kept), 256 (dropped), 2-byte chars at 254 and 256 bytes, 1 + 254 = 255, 'Ⱥ' x127 = 254 bytes that
+/// grows when lowercased (kept: the limit is checked before lowercasing), 'İ' x128 = 256 bytes that is 128 as 'i'
+/// (kept: the limit is checked after the three case rules), 301, and a CJK char that splits a run.
 fn long_words() -> Vec<String> {
     vec![
         "l".repeat(255),
@@ -97,7 +102,8 @@ fn long_words() -> Vec<String> {
         "é".repeat(127),
         "é".repeat(128),
         format!("x{}", "é".repeat(127)),
-        "İ".repeat(127),
+        "Ⱥ".repeat(127),
+        "İ".repeat(128),
         format!("Q{}", "q".repeat(300)),
         format!("{}東{}", "a".repeat(255), "b".repeat(256)),
     ]
@@ -124,13 +130,31 @@ const SAFE: Cfg = Cfg { big_numbers: false };
 
 // ---------------------------------------------------------------- reference: text
 
-/// Han, Hiragana, Katakana (tokenizer.rs).
+/// Han, Hiragana, Katakana (tokenizer.rs): one word per character.
 fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F)
 }
 
+/// Combining marks that `char::is_alphanumeric` does not count. The store has the table of all of them; the
+/// reference knows those that the generator can write: accents as their own char, the Devanagari nukta and
+/// virama, the Thai tone marks, the Khmer sign that joins two letters.
+fn is_mark(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x093C | 0x094D | 0x0E47..=0x0E4E | 0x17D2)
+}
+
+/// Letters and marks that are indexed as pairs (tokenizer.rs). Of its scripts the generator writes Thai, Khmer
+/// and Hangul syllables.
+fn is_pair(c: char) -> bool {
+    matches!(c as u32, 0xAC00..=0xD7A3) || matches!(c as u32, 0x0E00..=0x0E7F | 0x1780..=0x17FF) && (c.is_alphabetic() || is_mark(c))
+}
+
+/// The three case rules of tokenizer.rs.
+fn fold(w: &str) -> String {
+    w.replace(['ß', 'ẞ'], "ss").replace('ς', "σ").replace('İ', "i")
+}
+
 fn lower(w: &str) -> String {
-    w.chars().flat_map(char::to_lowercase).collect()
+    fold(w).chars().flat_map(char::to_lowercase).collect()
 }
 
 /// (position, word). Dropped long words keep their position.
@@ -155,8 +179,37 @@ fn tokens(text: &str) -> Vec<(usize, String)> {
             words.push((w, v));
         }
     };
-    for c in text.chars() {
-        if c.is_alphanumeric() && !is_cjk(c) {
+    let cs: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        i += 1;
+        if is_pair(c) {
+            done(&mut cur, escaped, &mut words);
+            slashes = 0;
+            // the run: the pair chars that follow, over zero width spaces
+            let mut run = vec![c];
+            loop {
+                let mut j = i;
+                while cs.get(j) == Some(&'\u{200B}') {
+                    j += 1;
+                }
+                match cs.get(j) {
+                    Some(&n) if is_pair(n) => {
+                        run.push(n);
+                        i = j + 1;
+                    }
+                    _ => break,
+                }
+            }
+            if run.len() == 1 {
+                words.push((c.to_string(), None)); // alone: one word
+            }
+            words.extend(run.windows(2).map(|p| (p.iter().collect(), None)));
+            continue;
+        }
+        // a mark continues a word and does not start one
+        if (c.is_alphanumeric() || is_mark(c) && !cur.is_empty()) && !is_cjk(c) {
             if cur.is_empty() {
                 escaped = slashes % 2 == 1;
             }
@@ -176,7 +229,7 @@ fn tokens(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     for (p, (w, v)) in words.into_iter().enumerate() {
         for x in std::iter::once(w).chain(v) {
-            if x.len() < 256 {
+            if fold(&x).len() < 256 {
                 out.push((p, lower(&x)));
             }
         }
@@ -1042,7 +1095,8 @@ impl Gen {
             4 => Text::words("absentword"),
             5 | 6 => Text::phrase(*self.r.pick(&[
                 "refund policy", "policy denied", "refund policy denied", "denied policy", "Refund, POLICY", "内存不足", "存不",
-                "足不", "東京", "京タ", "abc東", "東京def", "错误 内存",
+                "足不", "東京", "京タ", "abc東", "東京def", "错误 内存", "ษาไท", "ไทยภาษา", "ที่", "국어", "한국어를 한국어", "ខ្មែរភាសា", "ភាសាខ្មែរ",
+                "हिन्दी cafe\u{301}", "strasse",
             ])),
             7 => Text::phrase(format!("{} {}", self.r.pick(WORDS), self.r.pick(WORDS))),
             8 => Text::phrase(format!("{} {} {}", self.r.pick(WORDS), self.r.pick(WORDS), self.r.pick(WORDS))),
@@ -2212,10 +2266,16 @@ fn tokenizer_mirror() {
     assert_eq!(w("错误: 内存不足 OOM"), ["错", "误", "内", "存", "不", "足", "oom"]);
     assert_eq!(w("abc東京def"), ["abc", "東", "京", "def"]);
     assert_eq!(w("東京タワー・ひらがな"), ["東", "京", "タ", "ワ", "ー", "ひ", "ら", "が", "な"]);
-    assert_eq!(w("한국어 텍스트"), ["한국어", "텍스트"]); // Hangul is not split
+    assert_eq!(w("한국어 텍스트"), ["한국", "국어", "텍스", "스트"]); // Hangul syllables: pairs
+    assert_eq!(w("ภาษาไทย ที่ ณ ปี๒๕"), ["ภา", "าษ", "ษา", "าไ", "ไท", "ทย", "ที", "ี่", "ณ", "ปี", "๒๕"]);
+    assert_eq!(w("ខ្មែរ\u{200B}ភាសា"), w("ខ្មែរភាសា"));
+    assert_eq!(w("हिन्दी क़लम cafe\u{301} \u{301}x"), ["हिन्दी", "क़लम", "cafe\u{301}", "x"]);
+    assert_eq!(w("Straße STRASSE ΣΊΣΥΦΟΣ σίσυφος İstanbul ıI"), ["strasse", "strasse", "σίσυφοσ", "σίσυφοσ", "istanbul", "ıi"]);
     assert_eq!(tokens(&format!("x {} y", "b".repeat(256))), [(0, "x".to_string()), (2, "y".to_string())]);
     assert_eq!(w(&"b".repeat(255)).len(), 1);
-    assert_eq!(w(&"İ".repeat(127)), [lower(&"İ".repeat(127))]); // 254 bytes before lowercasing: kept
+    assert_eq!(w(&"Ⱥ".repeat(127)), ["ⱥ".repeat(127)]); // 254 bytes before lowercasing: kept (381 after)
+    assert_eq!(w(&"İ".repeat(128)), ["i".repeat(128)]); // 256 bytes as written, 128 after the case rules: kept
+    assert_eq!(w(&"ß".repeat(128)).len(), 0); // 256 bytes as written and as `ss`: dropped
 
     let long255 = "l".repeat(255);
     let long256 = "m".repeat(256);
@@ -2229,6 +2289,8 @@ fn tokenizer_mirror() {
         format!("{}東{}", "a".repeat(255), "b".repeat(256)),
         format!("{} {}", "é".repeat(127), "é".repeat(128)),
         "ΣΊΣΥΦΟΣ σίσυφος 한국어".to_string(),
+        "ภาษาไทยที่นี่ ខ្មែរ\u{200B}ភាសា 한국어를 배운다".to_string(),
+        "हिन्दी cafe\u{301} GROẞ".to_string(),
     ];
     let spans: Vec<Span> = texts.iter().enumerate().map(|(i, t)| text_span(&format!("s{i}"), t)).collect();
     let (_d, st) = store_with("tok", small(), spans.clone());
@@ -2256,6 +2318,21 @@ fn tokenizer_mirror() {
         Text::words("한국어"),
         Text::words("istanbul"),
         Text::words(lower("İstanbul")),
+        Text::words("ภาษา"),
+        Text::phrase("ไทยที่"),
+        Text::phrase("ทยไ"),
+        Text::words("ไทยภาษา"), // every pair but `ยภ` is in the text
+        Text::words("ที่ไทย"),   // every pair is in the text, not in this order: found as words
+        Text::phrase("ที่ไทย"),
+        Text::words("ท"),       // one char of a run: not a word
+        Text::phrase("ខ្មែរភាសា"),
+        Text::words("한국어"),
+        Text::words("국"),
+        Text::phrase("한국어를 배운"),
+        Text::words("हिन"),
+        Text::words("हिन्दी CAFE\u{301}"),
+        Text::words("cafe"),
+        Text::words("gross"),
     ];
     let qs: Vec<Q> = qs.into_iter().map(|t| Q::Search(Filter { text: Some(t), ..Default::default() }, Sort::Oldest, 100)).collect();
     verify("tokenizer", &st, &m, &["t".into()], &qs);

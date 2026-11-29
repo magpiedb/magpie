@@ -441,8 +441,8 @@ pub(crate) fn schema() -> Schema {
     b.build()
 }
 
-/// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`).
-pub(crate) const SCHEMA_VERSION: u32 = 5;
+/// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`). 6: the tokenizer (pairs, marks, case rules).
+pub(crate) const SCHEMA_VERSION: u32 = 6;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {

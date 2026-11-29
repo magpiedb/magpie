@@ -1,0 +1,52 @@
+{
+ "what": "ANU-58: what one text costs in the index with the old and the new tokenizer. Counts and bytes, no times. One run each, one machine (macOS, Apple silicon).",
+ "made_by": [
+  "TOKENS_TEXT=<text> cargo test --release -p magpiedb --lib count_tokens -- --ignored --nocapture",
+  "LANG_TEXT=<text> cargo test --release -p magpiedb --test languages size_on_text -- --ignored --nocapture"
+ ],
+ "date": "2026-11-30",
+ "tokenizer": "schema 5, commit 36839bf: words end at every character that is not alphanumeric (so at Thai tone marks); Hangul words are not split",
+ "source": {
+  "name": "thwiki",
+  "dataset": "wikimedia/wikipedia",
+  "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa",
+  "file": "20231101.th/train-00002-of-00003.parquet",
+  "sha256": "ab3e7511b888f3829331546fdec2f399d47f1538ce72462bc945328857a3e685",
+  "license": "cc-by-sa-3.0, gfdl (the data set card)",
+  "rows": "the first 20,000 articles with text; one article is one line (its line breaks are spaces) and one span"
+ },
+ "tokens": {
+  "lines": 20000,
+  "text_bytes": 93738975,
+  "tokens": 4652548,
+  "token_bytes": 83107020,
+  "distinct_terms": 956371,
+  "distinct_term_bytes": 36452803
+ },
+ "store": {
+  "file": "th-20000.txt",
+  "spans": 20000,
+  "text_bytes": 93718975,
+  "store_bytes": 76028939,
+  "segments": 4,
+  "bytes_by_file_kind": {
+   "spans.fast": 16187,
+   "spans.fieldnorm": 180321,
+   "spans.idx": 7390914,
+   "spans.json": 17511,
+   "spans.lock": 0,
+   "spans.pos": 7817180,
+   "spans.store": 23530185,
+   "spans.term": 36169040,
+   "traces.del": 1474,
+   "traces.fast": 319220,
+   "traces.fieldnorm": 180357,
+   "traces.idx": 123505,
+   "traces.json": 17617,
+   "traces.lock": 0,
+   "traces.pos": 318,
+   "traces.store": 173497,
+   "traces.term": 91613
+  }
+ }
+}

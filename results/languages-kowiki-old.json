@@ -1,0 +1,52 @@
+{
+ "what": "ANU-58: what one text costs in the index with the old and the new tokenizer. Counts and bytes, no times. One run each, one machine (macOS, Apple silicon).",
+ "made_by": [
+  "TOKENS_TEXT=<text> cargo test --release -p magpiedb --lib count_tokens -- --ignored --nocapture",
+  "LANG_TEXT=<text> cargo test --release -p magpiedb --test languages size_on_text -- --ignored --nocapture"
+ ],
+ "date": "2026-11-30",
+ "tokenizer": "schema 5, commit 36839bf: words end at every character that is not alphanumeric (so at Thai tone marks); Hangul words are not split",
+ "source": {
+  "name": "kowiki",
+  "dataset": "wikimedia/wikipedia",
+  "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa",
+  "file": "20231101.ko/train-00002-of-00003.parquet",
+  "sha256": "5e16f59e25871042fcd2bb1ca8540085e02a4a88177df95447aefe9420e2be64",
+  "license": "cc-by-sa-3.0, gfdl (the data set card)",
+  "rows": "the first 20,000 articles with text; one article is one line (its line breaks are spaces) and one span"
+ },
+ "tokens": {
+  "lines": 20000,
+  "text_bytes": 24058642,
+  "tokens": 2527833,
+  "token_bytes": 20995519,
+  "distinct_terms": 436225,
+  "distinct_term_bytes": 4937550
+ },
+ "store": {
+  "file": "ko-20000.txt",
+  "spans": 20000,
+  "text_bytes": 24038642,
+  "store_bytes": 26221314,
+  "segments": 4,
+  "bytes_by_file_kind": {
+   "spans.fast": 17998,
+   "spans.fieldnorm": 180330,
+   "spans.idx": 4542188,
+   "spans.json": 17511,
+   "spans.lock": 0,
+   "spans.pos": 3950953,
+   "spans.store": 10583304,
+   "spans.term": 6041191,
+   "traces.del": 2226,
+   "traces.fast": 281003,
+   "traces.fieldnorm": 180366,
+   "traces.idx": 125352,
+   "traces.json": 17617,
+   "traces.lock": 0,
+   "traces.pos": 318,
+   "traces.store": 183257,
+   "traces.term": 97700
+  }
+ }
+}

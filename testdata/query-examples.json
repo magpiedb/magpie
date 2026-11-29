@@ -14,7 +14,8 @@
   "spans": [
     {"traceId": "t1", "spanId": "r1", "name": "chat", "kind": "agent_run", "userId": "u1", "sessionId": "s1", "service": "api", "environment": "prod", "tags": ["beta"], "startedAt": 1000, "endedAt": 5000, "input": "please refund my order", "output": "refund policy applies"},
     {"traceId": "t1", "spanId": "m1", "parentSpanId": "r1", "kind": "model_generation", "model": "gpt-x", "userId": "u1", "sessionId": "s1", "startedAt": 1100, "endedAt": 1600, "inputTokens": 100, "outputTokens": 50, "cost": 0.0015, "input": "what is the refund policy", "output": "the refund policy is thirty days"},
-    {"traceId": "t1", "spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "userId": "u1", "sessionId": "s1", "startedAt": 1700, "endedAt": 1900, "status": "error", "error": "timeout", "input": "lookup order", "attributes": {"user": {"plan": "pro"}, "retries": 2}, "events": [{"name": "retry"}]},
+    {"traceId": "t1", "spanId": "tl1", "parentSpanId": "r1", "name": "lookup", "kind": "tool_call", "userId": "u1", "sessionId": "s1", "startedAt": 1700, "endedAt": 1900, "status": "error", "error": "timeout", "input": "lookup order", "output": "{\"role\":\"user\",\"content\":\"Translate to English:\\nคนทุกคนมีสิทธิในการดำรงชีวิต เสรีภาพ และความมั่นคงแห่งตัวตน 🙏\\nReply as JSON.\"}",
+     "attributes": {"user": {"plan": "pro"}, "retries": 2}, "events": [{"name": "retry"}]},
     {"traceId": "t2", "spanId": "r2", "kind": "agent_run", "userId": "u2", "startedAt": 2000, "endedAt": 3000, "input": "hello world"},
     {"traceId": "t2", "spanId": "m2", "parentSpanId": "r2", "kind": "model_generation", "model": "gpt-y", "userId": "u2", "startedAt": 2100, "endedAt": 2600, "inputTokens": 10, "outputTokens": 5, "cost": 0.0001, "input": "policy refund"},
     {"traceId": "t3", "spanId": "r3", "kind": "agent_run", "userId": "u1", "startedAt": 3000, "input": "refund"},
@@ -64,6 +65,11 @@
     {"name": "count: tag, service, environment", "call": "count", "arg": {"tag": "beta", "service": "api", "environment": "prod"}, "answer": 1},
     {"name": "count: root spans", "call": "count", "arg": {"rootOnly": true}, "answer": 3},
     {"name": "count: text, kind and time together", "call": "count", "arg": {"text": {"words": "refund"}, "kind": "tool_call", "from": 3000}, "answer": 1},
+    {"name": "count: a Thai word. Thai has no spaces between words: a run of Thai is indexed as pairs of characters, and a query too", "call": "count", "arg": {"text": {"words": "เสรีภาพ"}}, "answer": 1},
+    {"name": "search: a Thai phrase, over a space", "call": "search", "arg": {"filter": {"text": {"phrase": "ดำรงชีวิต เสรีภาพ"}}},
+     "answer": [{"traceId": "t1", "spanId": "tl1", "startedAt": 1700}]},
+    {"name": "count: a mixed prompt (JSON text of tl1): an English word, a Thai word and the word after the JSON escape in `\\nReply`, in any order", "call": "count", "arg": {"text": {"words": "reply เสรีภาพ Translate"}}, "answer": 1},
+    {"name": "count: the same Thai words in the other order are not a phrase of the text", "call": "count", "arg": {"text": {"phrase": "เสรีภาพ ดำรงชีวิต"}}, "answer": 0},
 
     {"name": "findTraces: every trace, newest first, with summaries", "call": "findTraces", "arg": {},
      "answer": {"count": 3, "traces": [
