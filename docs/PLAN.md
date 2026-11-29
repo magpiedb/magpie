@@ -112,7 +112,7 @@ One step per sitting. Each ends with a check that fails if the step is broken. A
 | 8 | Object storage: upload sealed segments, open a store from a bucket, local disk cache with range reads. Test on MinIO, then on real S3. | Cold open and cold query times on S3 are measured and written into FINDINGS. A second process can open the same bucket read-only and get the same answers. | O1 |
 | 9 | Node binding with `napi-rs`: `open`, `write`, `search`, `getTrace`, `aggregate`. Prebuilt binaries for macOS and Linux. | `npm install` and a 10-line script that writes and searches spans. | |
 | 10 | OpenTelemetry in: accept OTLP spans, map GenAI attributes to the span fields. | A real agent run exported with a standard OTel SDK is searchable. First real prompt data goes into the benchmark. | O5 |
-| 11 | First adapter for a real framework (Mastra's storage interface is the first candidate, because it has a large test suite to run against). | The framework's own observability tests pass on Magpie, and its text search works on input and output. | |
+| 11 | Optional: a thin adapter for a real framework (Mastra's storage interface was the first, because it has a large test suite to run against). Magpie is for any company; the main doors are OpenTelemetry and the library (PRODUCT section 3). | The framework's own observability tests pass on Magpie, and its text search works on input and output. | |
 | 12 | Publish: README with the benchmark tables, the method, and the limits. | Someone else can run `bench/` and get numbers of the same shape. | |
 
 Steps 1 to 5 are the engine on one disk. Steps 6 to 8 are the parts that are hard to change later. Steps 9 to 12 make it usable by others.

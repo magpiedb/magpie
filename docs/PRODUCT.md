@@ -40,15 +40,17 @@ The gap: **no open tool is fast at all three jobs, needs no cluster, and keeps i
 | user | what they want | how Magpie fits |
 |---|---|---|
 | **A. Agent developer** | See and search their own runs while they build. No setup. | `npm install`, then open a folder. |
-| **B. Framework or platform team** (Mastra first) | A storage backend for their observability that can search text. | An adapter that passes their own storage tests. |
+| **B. Platform team** (a company that builds an observability product, or an internal one) | A storage engine for their traces that can search text, work on whole traces and add up numbers. | The Rust crate or the Node package as their storage, or `magpie-server`. |
 | **C. Team in production** | Many app instances send traces. One place to search. Cheap storage. | `magpie-server` takes OpenTelemetry (OTLP), writes to S3, answers queries. |
 
-**First user: B, through Mastra.** Reasons:
-- Mastra's store has no text search on input and output (F6). That is a real, visible gap.
-- Mastra has a large storage test suite. It tells us when the adapter is correct.
-- When B works, A comes with it: Mastra users get Magpie as their local store.
+**Magpie is for any company, not for one framework** (decision by Anurag, 2026-11-29). The doors in:
+- **OpenTelemetry (OTLP).** The standard way to send traces. Any app or framework that sends OTLP can use `magpie-server` with no code for that framework.
+- **The library.** `magpie-core` (Rust) and `@magpie/node` today, Python later. An app or a platform puts the engine inside its own process.
+- **Framework adapters** are thin and optional. `bindings/mastra` is the first one: a check that the engine fits a real framework's storage tests. It is not the main door, and more adapters come only when users ask.
 
-C comes after A and B work. C needs the server and S3, which are the highest risks.
+We learn from how other products keep traces (Langfuse, LangSmith, Datadog, Braintrust, Phoenix, Mastra; FINDINGS F6, F11, F13) to check that our data model and queries are the right ones. We build our own engine.
+
+C needs the server and S3, which are the highest risks.
 
 ## 4. What makes Magpie different
 
@@ -73,7 +75,7 @@ One engine. Three ways to use it. Same file format everywhere.
                        +----------------------------+
  your app (Node)  ---> | @magpie/node (napi-rs)     |---+
  your app (Python)---> | magpie (pyo3, later)       |   |
- Mastra           ---> | @mastra/magpie adapter     |   |      +-------------------+
+ frameworks       ---> | thin adapters (optional)   |   |      +-------------------+
                        +----------------------------+   +----> |   magpie-core     |      local disk (cache)
                                                         |      |   (Rust, Tantivy) | <--> S3 / MinIO / GCS
  OTel SDK / Collector --> magpie-server (OTLP in,       |      +-------------------+      (durable home)
@@ -84,14 +86,14 @@ One engine. Three ways to use it. Same file format everywhere.
 |---|---|---|
 | `magpie-core` | Rust crate. The engine: schema, write log, segments, merges, queries, S3. | everyone |
 | `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
-| `@magpie/mastra` | Mastra storage adapter (`bindings/mastra`, built 2026-11-29). It becomes `@mastra/magpie` if Mastra takes it. | B |
+| framework adapters | Thin and optional. The first is `@magpie/mastra` (`bindings/mastra`, built 2026-11-29). | users of that framework |
 | `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
 | `magpie` (Python) | Python package. | later |
 | `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
 
 **Why a server exists at all.** The engine allows one writer per store (D4). In production, many app instances write. They need one process that takes all spans and writes them. That is `magpie-server`. Readers can be many processes that open the same S3 bucket read-only.
 
-**What we do not build:** a web UI, our own query language, our own index, LLM features, a hosted service. (PLAN.md has the full list.) Magpie is the storage under UIs like Mastra Studio.
+**What we do not build:** a web UI, our own query language, our own index, LLM features, a hosted service. (PLAN.md has the full list.) Magpie is the storage under trace UIs: your own, Grafana, or a framework's UI.
 
 ## 6. Ways to run it
 
@@ -162,7 +164,7 @@ Why one repo:
 - The server is a thin layer on the core. A second repo would split one change into two pull requests.
 
 **Outside this repo:**
-- `@mastra/magpie` lives in the Mastra repo, like its other storage adapters (`stores/*`). It is a pull request to Mastra, not a repo of ours. Until Mastra takes it, it is `bindings/mastra` here (`@magpie/mastra`).
+- Framework adapters stay in `bindings/` here. If a framework wants to own its adapter, it can take a copy.
 - Split the server into its own repo only if it grows its own release cycle. Not before.
 
 ## 10. Milestones
@@ -175,12 +177,12 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | **M1** engine on one disk | Write, search, sum, get traces through our own crate | 1, 2, 3, 7 (manifest and file interface on local disk only) | The 8 checks pass through `magpie-core`. Times are within 10% of `bench/tantivy`. Disk size is reported for LZ4 and zstd. |
 | **M1.5** trace-native core | Make the engine our own, not a thin layer (section 15) | T1 to T5 in section 15 | Live, interleaved start/end traffic with late scores gives the same 8 answers as a whole-trace load. Q4 and Q7 within 2x of today. |
 | **M2** safe and correct | No data lost, spans can update | 4, 5, 6 | Kill the process 100 times during ingest: no lost or double spans. Start/end events give the same answers as whole spans. A 30-minute run stays bounded in memory and segments. |
-| **M3** first user | Mastra developers can use it | 9, 11 | `npm install @magpie/node` works on macOS and Linux. Mastra's storage tests pass on the adapter. Text search on input and output works in Mastra. |
+| **M3** easy to adopt | Any app can use it in minutes | 9 | `npm install @magpie/node` works on macOS and Linux. One JSON shape for queries in every package. A Python package. A developer adds it to an app and searches prompt text in under 10 minutes. |
 | **M4** server | Many apps send traces to one place | 10, plus `magpie-server` | A real agent run, sent with a standard OTel SDK, is searchable through the HTTP API. First real prompt data goes into the benchmark. |
 | **M5** S3 | The main promise | 8 | Cold open and cold query times on MinIO and real S3 are in FINDINGS. A second process opens the same bucket read-only and gets the same answers. |
 | **M6** public | Others can use and check it | 12 | README with the method, the numbers and the limits. Someone else runs `bench/` and gets numbers of the same shape. |
 
-**Order changed from PLAN.md:** the first user (M3) now comes before the server (M4) and S3 (M5). The file rules that S3 needs (immutable segments, manifest, one file interface) are still built in M1. So the slow work moves later, and the hard-to-change decisions stay early.
+**Order changed from PLAN.md:** the packages (M3) and the server (M4) come before S3 (M5). The file rules that S3 needs (immutable segments, manifest, one file interface) are still built in M1. So the slow work moves later, and the hard-to-change decisions stay early. Framework adapters (PLAN step 11) are optional and not a milestone.
 
 ## 11. M1 breakdown and status (2026-11-28)
 
@@ -199,8 +201,8 @@ Each milestone ends with something a user can run, and a check that fails if it 
 
 | # | decision | options | my pick |
 |---|---|---|---|
-| P1 | License | (a) Apache-2.0: same as Tantivy, easy for companies to adopt. (b) AGPL: protects against a cloud copy, but many companies block it. | (a) Apache-2.0. The adapter must go into Mastra, and the first users are framework teams. |
-| P2 | First user | (a) Mastra adapter first (M3 before M4). (b) Generic OTLP server first (M4 before M3). | (a) Mastra first. It has a known gap, a test suite and real users. |
+| P1 | License | (a) Apache-2.0: same as Tantivy, easy for companies to adopt. (b) AGPL: protects against a cloud copy, but many companies block it. | (a) Apache-2.0. Companies can adopt it without a legal review, and platform teams can build on it. |
+| P2 | First user | Decided by Anurag, 2026-11-29: any company. The doors are OpenTelemetry and the library. Framework adapters are optional (section 3). | done |
 | P3 | Name | Keep "Magpie", or pick a new one before M6. Check the npm and crates.io names before M3. | Decide before M3. It does not block M1. |
 
 ## 13. Risks
@@ -210,7 +212,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | Span updates do not fit Tantivy (no update in place) | M2 update test | M2 | Stop condition in PLAN.md. Rethink before M3. |
 | Cold S3 queries are too slow | M5 times | M5 | Magpie becomes "local with backup to S3". Say so in the README. |
 | Quickwit or the Tantivy team ships an embedded trace mode | Watch their releases | always | Our gap gets small. M3 (a real user) protects us more than speed does. |
-| Mastra does not take the adapter | Talk to the maintainers before M3 | before M3 | Ship it as our own package. Use OTLP (M4) as the main door. |
+| Companies do not trust a new storage engine | They ask for proof | always | Every number, crash test and benchmark is public, and anyone can run them (M6). |
 | Real prompts behave unlike our fake data | First real data | M4 | Run the benchmark again on real data. Update FINDINGS. |
 | The OTel GenAI conventions change | Their releases | always | The mapping is one module with its own version (section 7). |
 
@@ -218,7 +220,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 
 | milestone | sign that it works |
 |---|---|
-| M3 | Mastra users can search prompt text in their local traces. |
+| M3 | A developer adds Magpie to an app and searches prompt text in their traces in under 10 minutes. |
 | M4 | One team runs `magpie-server` with real traffic for a week. |
 | M5 | A cold query from S3 takes under 5 s. A warm query is as fast as local disk. |
 | M6 | People outside the project run the benchmark and get the same shape of results. |
@@ -275,7 +277,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 
 **M3, M4, M5: first parts built (2026-11-29).**
 - Node package (ANU-15): built and tested, not published. Publishing needs the name and license (ANU-14, then ANU-23).
-- Mastra adapter (ANU-16): span and trace methods of Mastra's `ObservabilityStorage`; Mastra's own main observability test suite passes 72 of 72, word search works through `querySpans`. Logs, metrics, scores and feedback are not built (`bindings/mastra/README.md`).
+- Mastra adapter (ANU-16), the first optional framework adapter: span and trace methods of Mastra's `ObservabilityStorage`; Mastra's own main observability test suite passes 72 of 72, word search works through `querySpans`. Logs, metrics, scores and feedback are not built (`bindings/mastra/README.md`).
 - Server (ANU-17): OTLP in over HTTP and gRPC, JSON queries out, GenAI mapping v1. Tested with the OpenTelemetry JS SDK and a fake agent run (no real model).
 - S3 (ANU-18): research and a prototype (`docs/S3.md`, `crates/s3`, F20). Not in the core yet (ANU-25).
 
@@ -283,7 +285,9 @@ Write log with three durability levels, a writer thread with a commit timer, and
 1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
 3. Decisions for Anurag: license and name (ANU-14), the Tantivy bug report (ANU-21).
-4. M3: the rest of the Mastra adapter and the core changes it needs (ANU-29, ANU-30), publish the Node package (ANU-23), one JSON shape (ANU-26).
+4. M3: publish the Node package (ANU-23), one JSON shape (ANU-26), a Python package (ANU-33).
 5. M5: S3 in the core (ANU-25), then real S3 (ANU-24).
+6. Research for every company: how other products keep and query traces (ANU-31), many customers in one store (ANU-34), import from other stores (ANU-32).
+7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
 
 
