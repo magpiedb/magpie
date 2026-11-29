@@ -157,13 +157,16 @@ fn ram_bytes() -> u64 {
     Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok()).unwrap_or(0)
 }
 
-/// (bytes, segments) of the store directory. A segment has one `.term` file.
+/// (bytes of the whole store, segments of the span index). A segment has one `.term` file.
+/// Bytes include the sub-folders (`traces/`, the write log); before 2026-11-29 they did not (FINDINGS F21).
 fn dir_stats(d: &Path) -> (u64, u64) {
     let (mut bytes, mut segs) = (0, 0);
     if let Ok(rd) = std::fs::read_dir(d) {
         for e in rd.flatten() {
-            if let Ok(m) = e.metadata() {
-                bytes += m.len();
+            match e.metadata() {
+                Ok(m) if m.is_dir() => bytes += dir_stats(&e.path()).0,
+                Ok(m) => bytes += m.len(),
+                Err(_) => {}
             }
             segs += e.file_name().to_string_lossy().ends_with(".term") as u64;
         }

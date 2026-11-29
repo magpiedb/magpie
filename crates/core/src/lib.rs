@@ -16,6 +16,7 @@
 //! ```
 
 mod dir;
+mod merge;
 mod query;
 mod rollup;
 mod score;

@@ -19,11 +19,11 @@ use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, Query, TermQuery, TermSetQuery};
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
-use tantivy::merge_policy::LogMergePolicy;
 use tantivy::schema::Value;
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 use crate::dir::IndexDir;
+use crate::merge::{Cap, CappedMerges};
 use crate::rollup::{self, Delta, RowKey, Totals};
 use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, summarize, trace_doc, trace_nums, SpanFact};
@@ -58,9 +58,10 @@ pub struct Options {
     /// their own. None: no timer. The store then commits when `commit` is called, and when `max_queued_bytes`
     /// of spans are indexed but not committed.
     pub commit_interval: Option<Duration>,
-    /// `write` waits when this many bytes of spans are accepted but not yet indexed. Also, a commit is made
-    /// when this many bytes are indexed but not yet committed. Together they bound the memory of the write
-    /// path to about 2 to 3 times this value plus `writer_heap_bytes`.
+    /// `write` waits when this many bytes of spans are accepted but not yet indexed (a queued span counts its
+    /// text plus 4 KB). Also, a commit is made when this many bytes are handed to the index but not yet
+    /// committed (a span counts its text plus `FACT_BYTES`). Together they bound the memory of the write path to
+    /// about 2 to 3 times this value plus `writer_heap_bytes`.
     pub max_queued_bytes: usize,
     /// Memory the writer may use before it flushes a segment. Not a hard cap on process memory (F9).
     pub writer_heap_bytes: usize,
@@ -70,8 +71,8 @@ pub struct Options {
     /// Keep every segment sorted by trace, so the spans of a trace sit together on disk even when many traces
     /// are written at the same time. Costs write and merge speed. Chosen when the store is created.
     pub cluster_by_trace: bool,
-    /// A segment with more span text than this is not merged again. Segments end up 1 to 8 times this size.
-    /// Bigger segments make queries a little faster and merges much more costly.
+    /// A segment with more span text than this is not merged again, and no merge makes a segment of more than
+    /// twice this size (`merge.rs`). Bigger segments make queries a little faster and merges much more costly.
     pub final_segment_bytes: u64,
     /// How many spans of recently written traces the writer remembers (about 200 bytes each). A commit rebuilds
     /// the summary of each trace it touched; for a remembered trace it does not read the index to do so.
@@ -174,6 +175,10 @@ const TRACES_DIR: &str = "traces";
 
 /// Memory of the traces index writer. Summaries and scores are small documents.
 const TRACES_HEAP_BYTES: usize = 64 << 20;
+/// What a span handed to the index holds in memory until the next commit, besides its text: its summary fact.
+/// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
+/// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
+const FACT_BYTES: usize = 512;
 
 /// Both indexes at one commit. The writer puts a new pair here after it reloaded both, so a query that reads both
 /// (a join, a sum with rows and spans) never mixes two commits. None in a read-only store (ANU-27).
@@ -249,7 +254,7 @@ struct Writer {
     committed_seq: u64,
     last_opstamp: u64,
     dirty: bool,
-    /// Bytes of spans handed to the index since the last commit.
+    /// Bytes of spans handed to the index since the last commit: text plus `FACT_BYTES` per span.
     uncommitted_bytes: usize,
     /// The number the next new trace gets.
     next_num: u64,
@@ -270,11 +275,8 @@ impl Writer {
         let docs = (self.opts.final_segment_bytes / avg).clamp(1_000, 10_000_000) as usize;
         // Only when it moved by more than a quarter: the policy is swapped under a lock.
         if docs.abs_diff(self.merge_limit_docs) > self.merge_limit_docs / 4 {
-            let mut policy = LogMergePolicy::default();
-            policy.set_max_docs_before_merge(docs);
-            // Replaced spans and summaries leave deleted documents behind. Merge a segment again when a third of it is dead.
-            policy.set_del_docs_ratio_before_merge(0.3);
-            self.index.set_merge_policy(Box::new(policy));
+            // Segments over `docs` are done; replaced spans leave deleted documents, and a third dead merges again.
+            self.index.set_merge_policy(Box::new(CappedMerges::new(Cap::Docs(2 * docs))));
             self.merge_limit_docs = docs;
         }
     }
@@ -326,6 +328,7 @@ impl Writer {
                 for (trace_id, fact, text, mut doc) in items {
                     self.text_bytes += text;
                     self.spans += 1;
+                    self.uncommitted_bytes += text as usize + FACT_BYTES;
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     doc.add_u64(self.fields.trace_num, p.num);
                     if replace {
@@ -576,7 +579,6 @@ impl Writer {
                     }
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
-                    self.uncommitted_bytes += bytes;
                     if deadline.is_none() {
                         deadline = self.opts.commit_interval.map(|iv| Instant::now() + iv);
                     }
@@ -794,9 +796,8 @@ impl Store {
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
             remove_unfinished(&tindex, &tpath)?;
             remove_unfinished(&index, &path)?;
-            let mut policy = LogMergePolicy::default();
-            policy.set_del_docs_ratio_before_merge(0.3); // summaries are replaced often
-            traces.set_merge_policy(Box::new(policy));
+            // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
+            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8))));
             let mut w = Writer {
                 index: spans,
                 traces,
