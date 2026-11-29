@@ -22,7 +22,7 @@
 //!   commit as the row.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::DocSetCollector;
@@ -234,12 +234,12 @@ impl SummaryColumns {
 
     /// Adds these summaries of one segment to `row`, except those whose trace number is in `skip`. Reads numbers per
     /// summary; the trace id and user strings only of the segment's first trace, last trace and first with a user.
-    fn add(&self, seg: &SegmentReader, mut postings: tantivy::postings::SegmentPostings, skip: &HashSet<u64>, row: &mut Row) -> Result<()> {
+    fn add(&self, seg: &SegmentReader, mut postings: tantivy::postings::SegmentPostings, skip: &dyn Fn(u64) -> bool, row: &mut Row) -> Result<()> {
         // Ordinals are in string order inside a segment: (start, ordinal) decides as (start, trace id) would.
         let (mut first, mut last, mut user): (Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>) = (None, None, None);
         let mut doc = postings.doc();
         while doc != TERMINATED {
-            if !seg.is_deleted(doc) && self.num.first(doc).is_none_or(|n| !skip.contains(&n)) {
+            if !seg.is_deleted(doc) && self.num.first(doc).is_none_or(|n| !skip(n)) {
                 let mut s = [0u64; 5];
                 for (v, c) in s.iter_mut().zip(&self.sums) {
                     *v = c.first(doc).unwrap_or(0);
@@ -273,7 +273,8 @@ impl SummaryColumns {
 }
 
 /// The rows of `sessions` after a commit: the summaries of each in `ts` (the traces index at the last commit), minus
-/// those of the traces the commit touched (their numbers: `skip`), plus their new summaries (`parts`, by session).
+/// those of the traces the commit touched (`skip` says so of a trace number), plus their new summaries (`parts`, by
+/// session).
 /// None: the session has no trace left, its row goes.
 // ponytail: reads every summary of each touched session at each commit, so a session with very many traces costs that
 // many column reads per commit that touches it. A cache of recent sessions' rows (as `FactCache` for traces) if it shows.
@@ -281,7 +282,7 @@ pub(crate) fn rebuild(
     ts: &Searcher,
     fs: &Fields,
     sessions: &BTreeSet<String>,
-    skip: &HashSet<u64>,
+    skip: &dyn Fn(u64) -> bool,
     mut parts: HashMap<String, Vec<Part>>,
 ) -> Result<Vec<(String, Option<TantivyDocument>)>> {
     let mut rows: Vec<(&String, Row)> = sessions.iter().map(|s| (s, Row::default())).collect();

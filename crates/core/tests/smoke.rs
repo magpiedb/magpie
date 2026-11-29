@@ -947,3 +947,348 @@ fn filter_trees_root_and_total_ranges() -> Result<()> {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+const HOUR: i64 = 3_600_000;
+
+/// The ids of the span segments, with their live and deleted documents.
+fn span_segments(st: &Store) -> Result<Vec<(String, u32, u32)>> {
+    let mut v: Vec<(String, u32, u32)> = st.segments()?.into_iter().filter(|s| s.index == "spans").map(|s| (s.id, s.docs, s.deleted_docs)).collect();
+    v.sort();
+    Ok(v)
+}
+
+/// Retention: segments that hold old spans only go as whole files at the commit of the drop, with no merge. The
+/// segment that crosses the cutoff stays as it is, with its old spans dead, and is not written again.
+#[test]
+fn drop_before_removes_whole_segments_without_a_merge() -> Result<()> {
+    let d = dir("drop-segments");
+    // The smallest merge limit: a segment of more than 1,000 spans is finished, so it never merges with its
+    // neighbours, and it is written again alone when a third of it is dead.
+    let opts = || Options { commit_interval: None, final_segment_bytes: 1, ..Default::default() };
+    let st = Store::open(&d, opts())?;
+    // One commit, so one span segment, per line: hours 0, 1, 2 and 3 together, 4, 5.
+    const N: usize = 1100;
+    let hours: [&[(i64, usize)]; 5] = [&[(0, N)], &[(1, N)], &[(2, 3 * N), (3, N)], &[(4, N)], &[(5, N)]];
+    for commit in hours {
+        for &(h, n) in commit {
+            st.write((0..n).map(|i| span(&format!("t{h}-{i}"), "r", None, "agent_run", h * HOUR + i as i64, "word")))?;
+        }
+        st.commit()?;
+    }
+    let before = span_segments(&st)?;
+    assert_eq!(before.iter().map(|s| (s.1, s.2)).collect::<Vec<_>>().len(), 5, "{before:?}");
+    let bytes_before = st.disk_bytes()?;
+    // The cutoff goes down to the hour line at 3 h: hours 0, 1 and 2 go.
+    let report = st.drop_before(3 * HOUR + 1234)?;
+    let n = N as u64;
+    assert_eq!(report, DropReport { cutoff: 3 * HOUR, spans_dropped: 5 * n, traces_dropped: 5 * n, traces_cut: 0, segments_removed: 2 });
+    let after = span_segments(&st)?;
+    let ids = |v: &[(String, u32, u32)]| v.iter().map(|s| s.0.clone()).collect::<std::collections::BTreeSet<String>>();
+    assert!(ids(&after).is_subset(&ids(&before)), "a merge wrote a new segment: {before:?} -> {after:?}");
+    let gone: Vec<&(String, u32, u32)> = before.iter().filter(|s| !ids(&after).contains(&s.0)).collect();
+    let m = N as u32;
+    assert_eq!(gone.iter().map(|s| s.1).collect::<Vec<_>>(), [m, m], "the two segments of hours 0 and 1: {before:?} -> {after:?}");
+    // The segment of hours 2 and 3: three quarters of its spans are dead, and it is not written again (the wait
+    // for merges below shows it): it crosses the cutoff, so it goes as a file when the rest of it is old.
+    let mut left: Vec<(u32, u32)> = after.iter().map(|s| (s.1, s.2)).collect();
+    left.sort();
+    assert_eq!(left, [(m, 0), (m, 0), (m, 3 * m)]);
+    assert_eq!((st.span_count(), st.trace_count(), st.count(&words("word"))?), (3 * n, 3 * n, 3 * n));
+    assert_eq!(st.count(&Filter { to: Some(3 * HOUR), ..Default::default() })?, 0);
+    // The files of the two segments are gone from the folder when the drop returns, not at some later commit.
+    let files = |d: &std::path::Path| -> Vec<String> { std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect() };
+    let names = files(&d);
+    assert!(gone.iter().all(|s| names.iter().all(|n| !n.starts_with(&s.0))), "files of {gone:?} are still there: {names:?}");
+    assert!(st.disk_bytes()? < bytes_before);
+    // Nothing to drop: no change, and a second drop at a later line takes the crossing segment as a whole file.
+    assert_eq!(st.drop_before(3 * HOUR + 5)?, DropReport { cutoff: 3 * HOUR, ..Default::default() });
+    assert_eq!(span_segments(&st)?, after);
+    st.close()?; // waits for merges
+    let st = Store::open(&d, opts())?;
+    assert_eq!(span_segments(&st)?, after, "after close and open");
+    let report = st.drop_before(4 * HOUR)?;
+    assert_eq!(report, DropReport { cutoff: 4 * HOUR, spans_dropped: n, traces_dropped: n, traces_cut: 0, segments_removed: 1 });
+    let mut left: Vec<(u32, u32)> = span_segments(&st)?.iter().map(|s| (s.1, s.2)).collect();
+    left.sort();
+    assert_eq!(left, [(m, 0), (m, 0)]);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A store knows its span size, and so its merge limit, right after it opens: a commit with no new span (a delete,
+/// a drop, a score) does not merge finished segments. Before, the size was counted from the spans written since the
+/// open; with none it was taken as 1 byte, the limit was the largest one, and that commit merged 8 finished
+/// neighbours into one (found on 10 M spans: the first drop after an open wrote 8.3 M of them again).
+#[test]
+fn a_reopened_store_keeps_its_merge_limit() -> Result<()> {
+    let d = dir("reopen-limit");
+    // Spans of 100 bytes and segments of 200,000 bytes: a segment of more than 2,000 spans is finished.
+    let opts = || Options { commit_interval: None, final_segment_bytes: 200_000, ..Default::default() };
+    let st = Store::open(&d, opts())?;
+    for c in 0..9 {
+        st.write((0..2100).map(|i| span(&format!("t{c}-{i}"), "r", None, "agent_run", c * 10_000 + i, &"x".repeat(100))))?;
+        st.commit()?;
+    }
+    st.close()?;
+    let st = Store::open(&d, opts())?;
+    let before = span_segments(&st)?;
+    assert_eq!(before.iter().map(|s| s.1).collect::<Vec<_>>(), [2100; 9], "9 finished segments");
+    st.delete_trace("no-such-trace")?;
+    st.commit()?;
+    st.close()?; // waits for merges
+    let st = Store::open(&d, opts())?;
+    assert_eq!(span_segments(&st)?, before, "a commit with no new span merged finished segments");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// What `drop_before_keeps_summaries_sessions_scores_and_sums_exact` and the crash test write. Cutoff: 1 h.
+/// - `old`: both spans in hour 0, session s1, a score. It goes whole, with its score.
+/// - `alone`: hour 0, the only trace of session s3. It goes, and the session row with it.
+/// - `cut`: its root (session s1, user u1, failed) in hour 0, one span at the cutoff and one after it (session s2).
+///   It keeps those two; its summary is made again from them.
+/// - `new`: hour 2, session s1. It stays as it is.
+/// - a score on a trace with no spans stays.
+fn retention_data(st: &Store) -> Result<()> {
+    let mk = |t: &str, s: &str, parent: Option<&str>, at: i64, session: Option<&str>, text: &str, tokens: u64| {
+        let mut x = span(t, s, parent, if parent.is_none() { "agent_run" } else { "model_generation" }, at, text);
+        x.session_id = session.map(Into::into);
+        x.model = parent.map(|_| "m1".into());
+        x.input_tokens = tokens;
+        x
+    };
+    let mut root = mk("cut", "r", None, 10, Some("s1"), "cutroot", 1);
+    root.status = Status::Error;
+    st.write(vec![mk("old", "r", None, 5, Some("s1"), "oldroot", 2), mk("old", "c", Some("r"), HOUR - 1, None, "oldchild", 4)])?;
+    st.write(vec![root, mk("cut", "c1", Some("r"), HOUR, Some("s2"), "atcutoff", 8), mk("cut", "c2", Some("r"), HOUR + 7, None, "aftercutoff", 16)])?;
+    st.write(vec![mk("new", "r", None, 2 * HOUR, Some("s1"), "newroot", 32), mk("alone", "r", None, 7, Some("s3"), "aloneroot", 64)])?;
+    st.write_scores(vec![Score::new("old", "quality", 0.1, 1), Score::new("cut", "quality", 0.2, 2), Score::new("no-spans", "quality", 0.3, 3)])?;
+    Ok(())
+}
+
+/// The store after `retention_data` and a drop at 1 h.
+fn check_retention_data(st: &Store, ctx: &str) -> Result<()> {
+    assert_eq!((st.span_count(), st.trace_count()), (3, 2), "{ctx}");
+    assert!(st.get_trace("old")?.is_empty() && st.get_scores("old")?.is_empty(), "{ctx}");
+    assert_eq!(st.get_trace("cut")?.into_iter().map(|s| s.span_id).collect::<Vec<_>>(), ["c1", "c2"], "{ctx}");
+    assert_eq!((st.get_scores("cut")?.len(), st.get_scores("no-spans")?.len()), (1, 1), "{ctx}");
+    // The summary of the cut trace, from the two spans left: no root is left, so the earliest span stands in; the
+    // session is now s2; the failed root and its token are gone.
+    let all = st.find_traces(&TraceQuery { sort: Sort::Oldest, limit: 10, ..Default::default() })?;
+    assert_eq!(all.count, 2, "{ctx}");
+    let t = &all.traces[0];
+    assert_eq!(
+        (t.trace_id.as_str(), t.root_span_id.as_str(), t.started_at, t.session_id.as_deref(), t.span_count, t.error_count, t.input_tokens),
+        ("cut", "c1", HOUR, Some("s2"), 2, 0, 24),
+        "{ctx}"
+    );
+    assert_eq!(all.traces[1].trace_id, "new", "{ctx}");
+    // Session rows: s1 had old, cut and new and keeps new; s2 is new, with the cut trace.
+    let rows: Vec<(String, u64, i64, String, u64)> = st
+        .find_sessions(&SessionQuery { sort: Sort::Oldest, limit: 10, ..Default::default() })?
+        .sessions
+        .into_iter()
+        .map(|r| (r.session_id, r.trace_count, r.started_at, r.first_trace_id, r.input_tokens))
+        .collect();
+    assert_eq!(rows, [("s2".to_string(), 1, HOUR, "cut".to_string(), 24), ("s1".to_string(), 1, 2 * HOUR, "new".to_string(), 32)], "{ctx}");
+    assert!(st.get_session("s3")?.is_none(), "{ctx}");
+    // Saved sums (no filter: read from the rows per hour): hour 0 is gone, hours 1 and 2 are exact.
+    let rows = st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &[Metric::InputTokens, Metric::ErrorCount])?;
+    let got: Vec<(GroupKey, u64, Vec<u64>)> = rows.into_iter().map(|r| (r.key, r.count, r.sums)).collect();
+    assert_eq!(got, [(GroupKey::Time(HOUR), 2, vec![24, 0]), (GroupKey::Time(2 * HOUR), 1, vec![32, 0])], "{ctx}");
+    // Text and joins: no dropped span is found, and the summary of the cut trace has the number of its spans.
+    assert_eq!((st.count(&words("oldroot"))?, st.count(&words("cutroot"))?, st.count(&words("atcutoff"))?), (0, 0, 1), "{ctx}");
+    let with = |w: &str| -> Result<Vec<String>> {
+        Ok(st.find_traces(&TraceQuery { any_span: vec![words(w)], limit: 10, ..Default::default() })?.traces.into_iter().map(|t| t.trace_id).collect())
+    };
+    assert_eq!((with("aftercutoff")?, with("cutroot")?), (vec!["cut".to_string()], vec![]), "{ctx}");
+    Ok(())
+}
+
+/// A drop keeps everything made from spans exact: a trace that crosses the cutoff, session rows, scores, saved sums.
+#[test]
+fn drop_before_keeps_summaries_sessions_scores_and_sums_exact() -> Result<()> {
+    let d = dir("drop-exact");
+    let st = Store::open(&d, Options { commit_interval: None, ..Default::default() })?;
+    retention_data(&st)?;
+    // Not committed yet: the drop commits what was written before it.
+    let report = st.drop_before(2 * HOUR - 1)?;
+    assert_eq!(report, DropReport { cutoff: HOUR, spans_dropped: 4, traces_dropped: 2, traces_cut: 1, segments_removed: 0 });
+    check_retention_data(&st, "after the drop")?;
+    // The writer has forgotten the dropped spans (its cache of recent traces): a span written again into the cut
+    // trace finds the two spans left, and a span written into the dropped trace starts that trace again.
+    st.upsert(vec![span("cut", "c2", Some("r"), "model_generation", HOUR + 7, "aftercutoff")])?;
+    st.write(vec![span("old", "again", None, "agent_run", 3 * HOUR, "oldagain")])?;
+    st.commit()?;
+    let one = |id: &str| -> Result<(u64, i64)> {
+        let l = st.find_traces(&TraceQuery { filter: TraceFilter { trace_id: Some(id.into()), ..Default::default() }, limit: 1, ..Default::default() })?;
+        Ok((l.traces[0].span_count, l.traces[0].started_at))
+    };
+    assert_eq!((one("cut")?, one("old")?), ((2, HOUR), (1, 3 * HOUR)));
+    assert!(st.get_scores("old")?.is_empty());
+    st.close()?;
+    let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+    assert!(matches!(ro.drop_before(0), Err(Error::ReadOnly)));
+    assert_eq!((ro.span_count(), ro.trace_count()), (4, 3));
+    drop(ro);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The child half of `crash_between_the_two_commits_of_a_drop`. Does nothing unless that test started it.
+#[test]
+fn crash_between_the_two_commits_of_a_drop_child() -> Result<()> {
+    let Ok(dir) = std::env::var("MAGPIE_DROP_CHILD_DIR") else { return Ok(()) };
+    let durability = match std::env::var("MAGPIE_CHILD_DURABILITY").as_deref() {
+        Ok("none") => Durability::None,
+        Ok("os") => Durability::Os,
+        _ => Durability::Disk,
+    };
+    let st = Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?;
+    st.write(vec![span("old", "r", None, "agent_run", 5, "oldroot")])?;
+    st.commit()?;
+    // Not committed when the drop comes: the drop commits these writes first (that commit is whole), then stops
+    // between the two commits of its own commit.
+    retention_data(&st)?;
+    st.upsert(vec![span("old", "r", None, "agent_run", 5, "oldroot")])?; // `retention_data` wrote it a second time
+    testing::ABORT_IN_DROP.store(true, std::sync::atomic::Ordering::Relaxed);
+    st.drop_before(HOUR)?;
+    unreachable!("the drop did not stop the process");
+}
+
+/// A crash after the traces index committed a drop and before the span index did: open finishes the drop. With
+/// every durability the store then holds the writes before the drop and the drop, and goes on working.
+#[test]
+fn crash_between_the_two_commits_of_a_drop() -> Result<()> {
+    for durability in ["none", "os", "disk"] {
+        let d = dir(&format!("drop-between-{durability}"));
+        let out = std::process::Command::new(std::env::current_exe()?)
+            .args(["crash_between_the_two_commits_of_a_drop_child", "--exact", "--test-threads=1", "--nocapture"])
+            .env("MAGPIE_DROP_CHILD_DIR", &d)
+            .env("MAGPIE_CHILD_DURABILITY", durability)
+            .output()?;
+        assert!(!out.status.success(), "{durability}: the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+        // The crash left the two indexes at different commits: a read-only open does not show that state.
+        testing::READ_WAIT_MS.store(200, std::sync::atomic::Ordering::Relaxed);
+        assert!(Store::open(&d, Options { read_only: true, ..Default::default() }).is_err(), "{durability}: read-only opened a half-done drop");
+        let opts = || Options { commit_interval: None, durability: if durability == "none" { Durability::None } else { Durability::Os }, ..Default::default() };
+        let st = Store::open(&d, opts())?;
+        check_retention_data(&st, &format!("{durability}: after the repair"))?;
+        // The store goes on: a write after the repair gets a record number above the drop's, and survives a reopen.
+        st.write(vec![span("later", "r", None, "agent_run", 3 * HOUR, "laterword")])?;
+        st.commit()?;
+        st.close()?;
+        let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+        assert_eq!((ro.span_count(), ro.trace_count(), ro.count(&words("laterword"))?), (4, 3, 1), "{durability}");
+        drop(ro);
+        let st = Store::open(&d, opts())?;
+        assert_eq!((st.span_count(), st.trace_count()), (4, 3), "{durability}: after a reopen");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// `Options::retention`: the writer drops old spans when the store opens and then on a timer.
+#[test]
+fn retention_drops_on_a_timer() -> Result<()> {
+    let d = dir("retention-timer");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    // With 2 h of retention the cutoff is the hour line at or before now - 2 h: later than now - 3 h.
+    let (old, fresh) = (now - 3 * HOUR - 1, now);
+    let st = Store::open(&d, Options { commit_interval: None, ..Default::default() })?;
+    st.write(vec![span("old", "r", None, "agent_run", old, "x"), span("both", "r", None, "agent_run", old, "x"), span("both", "c", Some("r"), "tool_call", fresh, "x")])?;
+    st.close()?;
+    // Other tests in this process have no retention: the period is theirs to ignore.
+    testing::RETENTION_PERIOD_MS.store(50, std::sync::atomic::Ordering::Relaxed);
+    let st = Store::open(&d, Options { commit_interval: None, retention: Some(std::time::Duration::from_millis(2 * HOUR as u64)), ..Default::default() })?;
+    let wait_for = |spans: u64, what: &str| {
+        let t = std::time::Instant::now();
+        while st.span_count() != spans {
+            assert!(t.elapsed().as_secs() < 20, "{what}: {} spans, expected {spans}", st.span_count());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    wait_for(1, "the drop at open");
+    assert_eq!((st.trace_count(), st.get_trace("both")?.len(), st.get_trace("old")?.len()), (1, 1, 0));
+    // An old span that comes late goes at the next look. (It commits too: the store has no commit timer.)
+    st.write(vec![span("late", "r", None, "agent_run", old, "x"), span("late2", "r", None, "agent_run", fresh, "x")])?;
+    st.commit()?;
+    wait_for(2, "the drop on the timer");
+    assert_eq!((st.trace_count(), st.get_trace("late")?.len(), st.get_trace("late2")?.len()), (2, 0, 1));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Drops race with writes from other threads: each call sees a store that is whole, and at the end everything made
+/// from spans agrees with the spans.
+#[test]
+fn drops_race_with_writes() -> Result<()> {
+    let d = dir("drop-race");
+    let st = Store::open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(5)), durability: Durability::Os, max_queued_bytes: 4096, ..Default::default() })?;
+    const TRACES: i64 = 300;
+    std::thread::scope(|sc| -> Result<()> {
+        // 3 writers: trace i of writer w has a root in hour i % 6 (session of its own per hour and writer), and a
+        // second span one hour later, written with `upsert` in a second call. So traces cross every hour line.
+        let writers: Vec<_> = (0..3)
+            .map(|w| {
+                let st = &st;
+                sc.spawn(move || -> Result<()> {
+                    for i in 0..TRACES {
+                        let (t, h) = (format!("w{w}-{i}"), i % 6);
+                        let mut root = span(&t, "r", None, "agent_run", h * HOUR + i, "raceword");
+                        root.session_id = Some(format!("s{w}-{h}"));
+                        root.input_tokens = 1;
+                        st.write(vec![root])?;
+                        st.write_scores(vec![Score::new(&t, "q", 0.5, i)])?;
+                        st.upsert(vec![span(&t, "c", Some("r"), "tool_call", (h + 1) * HOUR + i, "raceword")])?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        // Drops at rising hour lines while they write, and reads that must never see a half-done drop.
+        for round in 0..40 {
+            let cutoff = (1 + round % 3) * HOUR;
+            let r = st.drop_before(cutoff + 17)?;
+            assert_eq!(r.cutoff, cutoff);
+            assert_eq!(st.count(&Filter { to: Some(cutoff), ..Default::default() })?, 0, "an old span right after the drop at {cutoff}");
+            let rows = st.aggregate(&Filter::default(), GroupBy::All, &[])?;
+            // Both from one commit each; writes go on between the two calls, so only a lower bound holds.
+            assert!(rows.iter().map(|r| r.count).sum::<u64>() <= st.span_count() + 6 * TRACES as u64);
+        }
+        writers.into_iter().try_for_each(|w| w.join().unwrap())
+    })?;
+    // The last drop: everything before 3 h. What must be left is known: of each trace, the spans from hour 3 on.
+    let r = st.drop_before(3 * HOUR)?;
+    assert_eq!(r.cutoff, 3 * HOUR);
+    let want_spans: u64 = 3 * (0..TRACES).map(|i| u64::from(i % 6 >= 3) + u64::from(i % 6 + 1 >= 3)).sum::<u64>();
+    let want_traces: u64 = 3 * (0..TRACES).filter(|i| i % 6 + 1 >= 3).count() as u64;
+    assert_eq!((st.span_count(), st.trace_count(), st.count(&words("raceword"))?), (want_spans, want_traces, want_spans));
+    let all = st.find_traces(&TraceQuery { limit: usize::MAX, ..Default::default() })?;
+    assert_eq!((all.count, all.traces.iter().map(|t| t.span_count).sum::<u64>()), (want_traces, want_spans));
+    for t in &all.traces {
+        let spans = st.get_trace(&t.trace_id)?;
+        assert_eq!((t.span_count, t.started_at), (spans.len() as u64, spans.iter().map(|s| s.started_at).min().unwrap()), "summary of {}", t.trace_id);
+        // A trace with its root from hour 3 on never lost a span: it has its score. A trace of hour 2 has it only
+        // if no drop at 3 h came between its root and its second span: then it went whole, with the score, and the
+        // second span started it again.
+        let (hour, scores) = (t.trace_id.split('-').nth(1).unwrap().parse::<i64>().unwrap() % 6, st.get_scores(&t.trace_id)?.len());
+        assert!(if hour >= 3 { scores == 1 } else { scores <= 1 }, "{scores} scores of {}", t.trace_id);
+    }
+    // Traces that went whole lost their scores; saved sums and session rows count the spans that are left.
+    assert!(st.get_scores("w0-0")?.is_empty() && st.get_trace("w0-0")?.is_empty());
+    let rows = st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &[Metric::InputTokens])?;
+    assert_eq!(rows.iter().map(|r| r.count).sum::<u64>(), want_spans, "{rows:?}");
+    assert!(rows.iter().all(|r| matches!(r.key, GroupKey::Time(t) if t >= 3 * HOUR)), "{rows:?}");
+    let sessions = st.find_sessions(&SessionQuery { limit: usize::MAX, ..Default::default() })?;
+    // A trace is in a session while its root is there: the roots of hours 3, 4 and 5.
+    let rooted: u64 = 3 * (0..TRACES).filter(|i| i % 6 >= 3).count() as u64;
+    assert_eq!((sessions.count, sessions.sessions.iter().map(|s| s.trace_count).sum::<u64>()), (9, rooted), "{sessions:?}");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}

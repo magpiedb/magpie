@@ -16,8 +16,17 @@
 //! the way Lucene's `LogMergePolicy` does with its own order (Quickwit's rule: "a similar size, and a close time
 //! span"). Size levels decide when: 8 neighbours of about one size make one segment of the next level. A cap
 //! limits the result. A segment over half the cap is not merged again, unless a third of it is deleted.
+//!
+//! Retention (`Store::drop_before`) deletes the oldest documents. A segment wholly before the cutoff goes as a
+//! file, with no merge. The one segment that crosses the cutoff keeps dead documents at its old end, and each
+//! later drop adds some, until it is wholly old and goes too. Such a segment is not written again for its dead
+//! documents, if all of it is old within 7 days. On 10 M spans with one drop per day, the rule "a third dead:
+//! write it again" wrote 5.7 M documents again to drop 9.7 M; without it, none (ANU-37,
+//! `results/retention-10m-daily*.json`). The price: the dead documents of that one segment stay on disk until it
+//! goes.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use tantivy::index::SegmentId;
@@ -26,6 +35,10 @@ use tantivy::{Index, SegmentMeta, SegmentReader};
 
 /// A finished segment with more deleted documents than this share is written again, alone.
 const DEAD_RATIO: f32 = 0.3;
+/// A segment that crosses the retention cutoff keeps its dead documents if all of it is old within this time (ms):
+/// 7 days. A store with little traffic can have a segment that covers months; that one is written again by the rule
+/// above, so dropped spans do not stay in a file for months.
+const RETIRE_WITHIN_MS: i64 = 7 * 86_400_000;
 /// Neighbours per merge (Tantivy's default `min_num_segments`).
 const MERGE_FACTOR: usize = 8;
 /// A size level spans `MERGE_FACTOR ^ LEVEL_SPAN` = 4.8 times in documents (Lucene's `LEVEL_LOG_SPAN`). Tantivy's
@@ -44,20 +57,22 @@ pub(crate) enum Cap {
     Share(usize),
 }
 
-/// The time of a segment's newest document (ms). None: not known, or the segment has no document with a time.
-pub(crate) type TimeOf = Arc<dyn Fn(&SegmentMeta) -> Option<i64> + Send + Sync>;
+/// The times of a segment's oldest and newest document (ms), deleted ones included. None: not known, or the
+/// segment has no document with a time.
+pub(crate) type TimesOf = Arc<dyn Fn(&SegmentMeta) -> Option<(i64, i64)> + Send + Sync>;
 
-/// A `TimeOf` that reads the largest value of the column `field` from the segment's files, once per segment.
-/// One of these lives as long as its index writer: a store makes a new `CappedMerges` when its cap moves.
-pub(crate) fn newest_time(index: Index, field: &'static str) -> TimeOf {
-    let known: Mutex<HashMap<SegmentId, Option<i64>>> = Mutex::new(HashMap::new());
+/// A `TimesOf` that reads the smallest and the largest value of the column `field` from the segment's files, once
+/// per segment. One of these lives as long as its index writer: a store makes a new `CappedMerges` when its cap
+/// moves.
+pub(crate) fn segment_times(index: Index, field: &'static str) -> TimesOf {
+    let known: Mutex<HashMap<SegmentId, Option<(i64, i64)>>> = Mutex::new(HashMap::new());
     Arc::new(move |meta: &SegmentMeta| {
         if let Some(t) = known.lock().unwrap().get(&meta.id()) {
             return *t;
         }
         // A segment that cannot be read now (a merge just took its files) is not remembered.
         let col = SegmentReader::open(&index.segment(meta.clone())).ok()?.fast_fields().i64(field).ok()?;
-        let t = (col.values.num_vals() > 0).then(|| col.max_value());
+        let t = (col.values.num_vals() > 0).then(|| (col.min_value(), col.max_value()));
         let mut known = known.lock().unwrap();
         if known.len() >= 100_000 {
             known.clear(); // ids of merged segments never come back; the live ones are read again
@@ -78,8 +93,11 @@ pub(crate) fn committed_of(index: Index) -> Committed {
 
 pub(crate) struct CappedMerges {
     cap: Cap,
-    time: TimeOf,
+    times: TimesOf,
     committed: Committed,
+    /// The cutoff of the last retention drop (ms); `i64::MIN`: none. A segment with a document older than this is
+    /// on its way out: it is not written again for its dead documents.
+    retire_before: Arc<AtomicI64>,
 }
 
 impl std::fmt::Debug for CappedMerges {
@@ -89,8 +107,8 @@ impl std::fmt::Debug for CappedMerges {
 }
 
 impl CappedMerges {
-    pub fn new(cap: Cap, time: TimeOf, committed: Committed) -> CappedMerges {
-        CappedMerges { cap, time, committed }
+    pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
+        CappedMerges { cap, times, committed, retire_before }
     }
 
     fn cap(&self, segments: &[SegmentMeta]) -> usize {
@@ -99,10 +117,18 @@ impl CappedMerges {
             Cap::Share(parts) => (segments.iter().map(|s| s.num_docs() as usize).sum::<usize>() / parts.max(1)).max(MIN_SHARE_DOCS),
         }
     }
-}
 
-fn dead(s: &SegmentMeta) -> bool {
-    s.max_doc() > 0 && s.num_deleted_docs() as f32 / s.max_doc() as f32 > DEAD_RATIO
+    /// Is this segment worth writing again alone, to drop its deleted documents?
+    fn dead(&self, s: &SegmentMeta) -> bool {
+        if s.max_doc() == 0 || s.num_deleted_docs() as f32 / s.max_doc() as f32 <= DEAD_RATIO {
+            return false;
+        }
+        // A segment that crosses the retention cutoff: its dead documents are the old ones, and the rest of it
+        // gets old too, soon. It goes as a whole file then (module doc).
+        let cutoff = self.retire_before.load(Relaxed);
+        let retiring = (self.times)(s).is_some_and(|(oldest, newest)| oldest < cutoff && newest.saturating_sub(cutoff) <= RETIRE_WITHIN_MS);
+        !retiring || crate::store::testing::REWRITE_RETIRING.load(Relaxed)
+    }
 }
 
 /// The merges inside one run of neighbours (oldest first), all at most half the cap. Lucene's rule: take the size
@@ -115,7 +141,7 @@ fn dead(s: &SegmentMeta) -> bool {
 /// look, and was slower at 10 M spans and no faster at 100 M (F29).
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
-fn merge_run(run: &[&SegmentMeta], cap: usize, out: &mut Vec<MergeCandidate>) {
+fn merge_run(run: &[&SegmentMeta], cap: usize, dead: &dyn Fn(&SegmentMeta) -> bool, out: &mut Vec<MergeCandidate>) {
     if let [one] = run {
         if dead(one) {
             out.push(MergeCandidate(vec![one.id()])); // no neighbour will take it: written again alone
@@ -156,7 +182,8 @@ impl MergePolicy for CappedMerges {
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
         let held: Vec<SegmentMeta> = (self.committed)().into_iter().filter(|s| !listed.contains(&s.id())).collect();
         // Oldest first, by the newest document. A segment with no known time counts as the newest.
-        let time = |s: &SegmentMeta| (self.time)(s).unwrap_or(i64::MAX);
+        let time = |s: &SegmentMeta| (self.times)(s).map_or(i64::MAX, |t| t.1);
+        let dead = |s: &SegmentMeta| self.dead(s);
         let mut order: Vec<(i64, SegmentId, Option<&SegmentMeta>)> = segments.iter().map(|s| (time(s), s.id(), Some(s))).collect();
         order.extend(held.iter().map(|s| (time(s), s.id(), None)));
         order.sort_by_key(|x| (x.0, x.1));
@@ -174,10 +201,10 @@ impl MergePolicy for CappedMerges {
                 }
             }
             // A finished segment, or one in a running merge, ends the run: only neighbours merge.
-            merge_run(&run, cap, &mut out);
+            merge_run(&run, cap, &dead, &mut out);
             run.clear();
         }
-        merge_run(&run, cap, &mut out);
+        merge_run(&run, cap, &dead, &mut out);
         out
     }
 }
@@ -201,14 +228,19 @@ mod tests {
     }
 
     /// No times known: every segment counts as the newest, in the order of its id.
-    fn no_time() -> TimeOf {
+    fn no_time() -> TimesOf {
         Arc::new(|_| None)
     }
 
-    /// The time of segment i is `times[i]`.
-    fn times_of(metas: &[SegmentMeta], times: &[i64]) -> TimeOf {
+    /// All documents of segment i have the time `times[i]`.
+    fn times_of(metas: &[SegmentMeta], times: &[i64]) -> TimesOf {
         let map: HashMap<SegmentId, i64> = metas.iter().map(|m| m.id()).zip(times.iter().copied()).collect();
-        Arc::new(move |m| map.get(&m.id()).copied())
+        Arc::new(move |m| map.get(&m.id()).map(|t| (*t, *t)))
+    }
+
+    /// No retention drop yet.
+    fn never() -> Arc<AtomicI64> {
+        Arc::new(AtomicI64::new(i64::MIN))
     }
 
     fn docs_of(metas: &[SegmentMeta], c: &MergeCandidate) -> Vec<u32> {
@@ -218,7 +250,7 @@ mod tests {
     #[test]
     fn no_merge_goes_over_the_cap() {
         let (_i, m) = metas(&[30_000; 16]);
-        let got = CappedMerges::new(Cap::Docs(100_000), no_time(), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(Cap::Docs(100_000), no_time(), none_held(), never()).compute_merge_candidates(&m);
         assert!(!got.is_empty());
         for c in &got {
             let d = docs_of(&m, c);
@@ -235,7 +267,7 @@ mod tests {
         // 8 small segments next to one that holds most documents: the cap is 1/8 of all, the big one stays.
         // (The big one is the oldest. In the middle it would also cut the small ones into two runs that wait.)
         let (_i, m) = metas(&[750_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000]);
-        let got = CappedMerges::new(Cap::Share(8), times_of(&m, &[0, 1, 2, 3, 4, 5, 6, 7, 8]), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(Cap::Share(8), times_of(&m, &[0, 1, 2, 3, 4, 5, 6, 7, 8]), none_held(), never()).compute_merge_candidates(&m);
         let cap = (750_000 + 8 * 15_000) / 8;
         assert!(!got.is_empty());
         for c in &got {
@@ -249,7 +281,7 @@ mod tests {
         // 10 segments of 30,000 documents, given in an order that is not the order of their times.
         let (_i, m) = metas(&[30_000; 10]);
         let times = [50, 10, 90, 30, 70, 20, 100, 40, 80, 60];
-        let got = CappedMerges::new(Cap::Docs(100_000), times_of(&m, &times), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(Cap::Docs(100_000), times_of(&m, &times), none_held(), never()).compute_merge_candidates(&m);
         let time = |id: &SegmentId| times[m.iter().position(|x| x.id() == *id).unwrap()];
         let mut parts: Vec<Vec<i64>> = got.iter().map(|c| { let mut t: Vec<i64> = c.0.iter().map(time).collect(); t.sort(); t }).collect();
         parts.sort();
@@ -258,9 +290,9 @@ mod tests {
         // 8 neighbours that fit under the cap step up one level; 7 wait for the eighth.
         let (_i, m) = metas(&[10_000; 8]);
         let cap = Cap::Docs(100_000);
-        let got = CappedMerges::new(cap, times_of(&m, &[8, 7, 6, 5, 4, 3, 2, 1]), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(cap, times_of(&m, &[8, 7, 6, 5, 4, 3, 2, 1]), none_held(), never()).compute_merge_candidates(&m);
         assert_eq!(got.iter().map(|c| c.0.len()).collect::<Vec<_>>(), vec![8]);
-        assert!(CappedMerges::new(cap, times_of(&m[..7], &[7, 6, 5, 4, 3, 2, 1]), none_held()).compute_merge_candidates(&m[..7]).is_empty());
+        assert!(CappedMerges::new(cap, times_of(&m[..7], &[7, 6, 5, 4, 3, 2, 1]), none_held(), never()).compute_merge_candidates(&m[..7]).is_empty());
     }
 
     #[test]
@@ -271,7 +303,7 @@ mod tests {
         let sizes: Vec<u32> = (0..16).map(|i| if i % 2 == 0 { 180_000 } else { 90_000 }).collect();
         let (_i, m) = metas(&sizes);
         let times: Vec<i64> = (0..16).collect();
-        let got = CappedMerges::new(Cap::Docs(3_000_000), times_of(&m, &times), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(Cap::Docs(3_000_000), times_of(&m, &times), none_held(), never()).compute_merge_candidates(&m);
         let mut parts: Vec<Vec<i64>> = got.iter().map(|c| { let mut t: Vec<i64> = c.0.iter().map(|id| time(&m, id)).collect(); t.sort(); t }).collect();
         parts.sort();
         assert_eq!(parts, [(0..8).collect::<Vec<i64>>(), (8..16).collect()]);
@@ -284,8 +316,8 @@ mod tests {
         // an eighth. With the eighth, the 8 small ones merge, without the big one.
         let (_i, m) = metas(&[1_000_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000]);
         let times: Vec<i64> = (0..9).collect();
-        assert!(CappedMerges::new(Cap::Docs(3_000_000), times_of(&m[..8], &times), none_held()).compute_merge_candidates(&m[..8]).is_empty());
-        let got = CappedMerges::new(Cap::Docs(3_000_000), times_of(&m, &times), none_held()).compute_merge_candidates(&m);
+        assert!(CappedMerges::new(Cap::Docs(3_000_000), times_of(&m[..8], &times), none_held(), never()).compute_merge_candidates(&m[..8]).is_empty());
+        let got = CappedMerges::new(Cap::Docs(3_000_000), times_of(&m, &times), none_held(), never()).compute_merge_candidates(&m);
         assert_eq!(got.iter().map(|c| docs_of(&m, c)).collect::<Vec<_>>(), [vec![10_000; 8]]);
     }
 
@@ -299,9 +331,9 @@ mod tests {
         let every = all.clone();
         let committed: Committed = Arc::new(move || every.clone());
         let cap = Cap::Docs(1_000_000);
-        assert!(CappedMerges::new(cap, times_of(&all, &times), committed).compute_merge_candidates(&listed).is_empty());
+        assert!(CappedMerges::new(cap, times_of(&all, &times), committed, never()).compute_merge_candidates(&listed).is_empty());
         // Without the wall the same 8 look like one run and merge.
-        assert_eq!(CappedMerges::new(cap, times_of(&all, &times), none_held()).compute_merge_candidates(&listed).len(), 1);
+        assert_eq!(CappedMerges::new(cap, times_of(&all, &times), none_held(), never()).compute_merge_candidates(&listed).len(), 1);
     }
 
     #[test]
@@ -312,19 +344,48 @@ mod tests {
         let (_i, m) = metas(&[10_000; 3]);
         let m: Vec<SegmentMeta> = m.into_iter().map(|s| s.with_delete_meta(4_000, 1)).collect();
         let cap = Cap::Docs(1_000_000);
-        assert!(CappedMerges::new(cap, times_of(&m, &[1, 2, 3]), none_held()).compute_merge_candidates(&m).is_empty());
+        assert!(CappedMerges::new(cap, times_of(&m, &[1, 2, 3]), none_held(), never()).compute_merge_candidates(&m).is_empty());
         // Alone between finished segments, no neighbour will come: then it is written again.
-        assert_eq!(CappedMerges::new(cap, times_of(&m[..1], &[1]), none_held()).compute_merge_candidates(&m[..1]).len(), 1);
+        assert_eq!(CappedMerges::new(cap, times_of(&m[..1], &[1]), none_held(), never()).compute_merge_candidates(&m[..1]).len(), 1);
     }
 
     #[test]
     fn a_segment_with_many_deletes_is_merged_alone() {
         let (_i, m) = metas(&[100_000]);
         let m: Vec<SegmentMeta> = m.into_iter().map(|s| s.with_delete_meta(40_000, 1)).collect();
-        let got = CappedMerges::new(Cap::Docs(100_000), no_time(), none_held()).compute_merge_candidates(&m);
+        let got = CappedMerges::new(Cap::Docs(100_000), no_time(), none_held(), never()).compute_merge_candidates(&m);
         assert_eq!(got.len(), 1);
         // Without deletes nothing happens: one segment alone is never written again.
         let (_i, m) = metas(&[100_000]);
-        assert!(CappedMerges::new(Cap::Docs(100_000), no_time(), none_held()).compute_merge_candidates(&m).is_empty());
+        assert!(CappedMerges::new(Cap::Docs(100_000), no_time(), none_held(), never()).compute_merge_candidates(&m).is_empty());
+    }
+
+    #[test]
+    fn a_segment_that_crosses_the_retention_cutoff_keeps_its_dead_documents() {
+        // Three finished segments, 40% dead each, with documents from time 10 to 19, 20 to 29 and 30 to 39.
+        let (_i, m) = metas(&[100_000; 3]);
+        let m: Vec<SegmentMeta> = m.into_iter().map(|s| s.with_delete_meta(40_000, 1)).collect();
+        let from: HashMap<SegmentId, i64> = m.iter().map(|s| s.id()).zip([10, 20, 30]).collect();
+        let times: TimesOf = Arc::new(move |s| from.get(&s.id()).map(|t| (*t, *t + 9)));
+        let rewritten = |cutoff: i64| {
+            let got = CappedMerges::new(Cap::Docs(100_000), times.clone(), none_held(), Arc::new(AtomicI64::new(cutoff))).compute_merge_candidates(&m);
+            let mut t: Vec<i64> = got.iter().map(|c| { assert_eq!(c.0.len(), 1); m.iter().position(|s| s.id() == c.0[0]).unwrap() as i64 }).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(rewritten(i64::MIN), [0, 1, 2], "no retention: all three are written again");
+        // The cutoff is at 25: the second segment crosses it (its dead documents are the old ones) and waits to go
+        // as a file. The third has no old document: its dead documents come from deletes, so it is written again.
+        // (The first is wholly old: the store's commit removes it before the rule is asked.)
+        assert_eq!(rewritten(25), [2]);
+        assert_eq!(rewritten(30), [2], "a segment that starts at the cutoff has no old document");
+        // A segment that crosses the cutoff but stays for more than 7 days is written again: its dead documents
+        // would stay in the file that long.
+        let (_i, m) = metas(&[100_000]);
+        let m: Vec<SegmentMeta> = m.into_iter().map(|s| s.with_delete_meta(40_000, 1)).collect();
+        let upto = |newest: i64| -> TimesOf { Arc::new(move |_| Some((0, newest))) };
+        let rule = |t: TimesOf| CappedMerges::new(Cap::Docs(100_000), t, none_held(), Arc::new(AtomicI64::new(1000)));
+        assert!(rule(upto(1000 + RETIRE_WITHIN_MS)).compute_merge_candidates(&m).is_empty());
+        assert_eq!(rule(upto(1001 + RETIRE_WITHIN_MS)).compute_merge_candidates(&m).len(), 1);
     }
 }

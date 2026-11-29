@@ -12,27 +12,31 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
-use tantivy::query::{BooleanQuery, Query, TermQuery, TermSetQuery};
+use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
 use tantivy::index::{IndexMeta, SegmentComponent};
-use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
+use tantivy::{
+    DocId, DocSet, Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, SegmentReader, TantivyDocument, Term,
+    TERMINATED,
+};
 
 use crate::dir::{IndexDir, Pinned};
-use crate::merge::{committed_of, newest_time, Cap, CappedMerges, Committed, TimeOf};
-use crate::rollup::{self, Delta, RowKey, Totals};
+use crate::merge::{committed_of, segment_times, Cap, CappedMerges, Committed, TimesOf};
+use crate::query::time_range;
+use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
-use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
+use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
@@ -86,6 +90,12 @@ pub struct Options {
     pub trace_cache_spans: usize,
     /// Open without a writer. Many read-only processes can open one store; they see new commits within ~0.5 s.
     pub read_only: bool,
+    /// Keep spans this long. The writer then drops every span that started more than this long ago: it calls
+    /// `Store::drop_before` with the time `now - retention` (the clock of this machine). It looks when the store
+    /// opens and then every 10 minutes, and the cutoff is a whole hour, so a span is gone at most 1 hour and 10
+    /// minutes after it got too old, plus the time the drop takes, while the store is open. A drop commits (also
+    /// with `commit_interval: None`). None: keep everything.
+    pub retention: Option<Duration>,
 }
 
 impl Default for Options {
@@ -102,6 +112,7 @@ impl Default for Options {
             final_segment_bytes: 1 << 30,
             trace_cache_spans: 500_000,
             read_only: false,
+            retention: None,
         }
     }
 }
@@ -115,6 +126,12 @@ struct CommitInfo {
     /// The last write-log record that this commit holds.
     #[serde(default)]
     wal_seq: u64,
+    /// Text bytes and count of the spans written lately (`Writer::text_bytes`, `Writer::spans`): the store knows
+    /// its span size, and so its merge limit, right after it opens.
+    #[serde(default)]
+    text_bytes: u64,
+    #[serde(default)]
+    spans: u64,
 }
 
 /// Spans of one trace written since the last commit.
@@ -160,6 +177,11 @@ impl FactCache {
         self.spans -= c.facts.len();
         Some(c.facts)
     }
+    /// Forget every trace with a span that started before `cutoff`: a drop removes it or cuts it.
+    fn forget_before(&mut self, cutoff: i64) {
+        self.traces.retain(|_, c| c.facts.iter().all(|x| x.started_at >= cutoff));
+        self.spans = self.traces.values().map(|c| c.facts.len()).sum();
+    }
     /// Forget the traces not used for the longest time, down to 3/4 of the limit.
     // ponytail: sorts all entries on each sweep; a sweep frees 1/4 of the cache, so it is rare. LRU list if it shows.
     fn shrink(&mut self, limit: usize) {
@@ -182,6 +204,8 @@ const TRACES_DIR: &str = "traces";
 
 /// Memory of the traces index writer. Summaries and scores are small documents.
 const TRACES_HEAP_BYTES: usize = 64 << 20;
+/// The average span size comes from this many spans, to twice as many: the last ones written (`Writer::text_bytes`).
+const SIZE_WINDOW_SPANS: u64 = 1 << 20;
 /// What a span handed to the index holds in memory until the next commit, besides its text: its summary fact.
 /// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
@@ -210,15 +234,107 @@ struct Undo {
     /// Sessions whose rows it rebuilt (session.rs).
     #[serde(default)]
     sessions: Vec<String>,
+    /// The commit was a drop of the spans before this time (`Writer::drop_old`), and nothing else. `repair` does
+    /// not take such a commit back: it finishes it (`Writer::finish_drop`).
+    #[serde(default)]
+    drop_before: Option<i64>,
 }
+
+/// What `Store::drop_before` did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropReport {
+    /// The cutoff used (ms): the given time, rounded down to a whole hour.
+    pub cutoff: i64,
+    pub spans_dropped: u64,
+    /// Traces that lost all their spans: their summaries and their scores are gone too.
+    pub traces_dropped: u64,
+    /// Traces that keep the spans from the cutoff on: their summaries were made again from those.
+    pub traces_cut: u64,
+    /// Span segments that held old spans only: they went as whole files, with no merge.
+    pub segments_removed: u64,
+}
+
+/// `ms` rounded down to a whole hour. Saved sums are per hour: a cutoff on an hour line removes whole rows.
+fn whole_hour(ms: i64) -> i64 {
+    ms.checked_sub(ms.rem_euclid(HOUR_MS)).unwrap_or(i64::MIN) // below the first whole hour: no span is older
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// A set of trace numbers: one bit per number, from the smallest number in it. Numbers are dense (the writer counts
+/// up), and the traces of a drop are the oldest ones, so the set is small.
+#[derive(Default)]
+struct Nums {
+    from: u64,
+    to: u64,
+    words: Vec<u64>,
+    len: u64,
+}
+
+impl Nums {
+    fn of(nums: &[u64]) -> Nums {
+        let (Some(&from), Some(&to)) = (nums.iter().min(), nums.iter().max()) else { return Nums::default() };
+        let mut set = Nums { from, to, words: vec![0; ((to - from) >> 6) as usize + 1], len: 0 };
+        for n in nums {
+            let (w, bit) = (((n - from) >> 6) as usize, 1u64 << ((n - from) & 63));
+            set.len += u64::from(set.words[w] & bit == 0);
+            set.words[w] |= bit;
+        }
+        set
+    }
+    fn contains(&self, n: u64) -> bool {
+        n >= self.from && self.words.get(((n - self.from) >> 6) as usize).is_some_and(|w| w >> ((n - self.from) & 63) & 1 == 1)
+    }
+}
+
+/// A drop, for the commit that holds it (`Writer::drop_old`).
+struct Dropped {
+    cutoff: i64,
+    /// Numbers of the traces with a span before the cutoff.
+    traces: Nums,
+}
+
+/// Calls `f` with every live document of `seg` that `w` matches.
+fn each_live(w: &dyn Weight, seg: &SegmentReader, mut f: impl FnMut(DocId) -> Result<()>) -> Result<()> {
+    let mut docs = w.scorer(seg, 1.0)?;
+    let mut doc = docs.doc();
+    while doc != TERMINATED {
+        if !seg.is_deleted(doc) {
+            f(doc)?;
+        }
+        doc = docs.advance();
+    }
+    Ok(())
+}
+
+/// The text of a document in a text column. None: the document has none.
+fn column_text(col: &tantivy::columnar::StrColumn, doc: DocId) -> Result<Option<String>> {
+    let Some(ord) = col.term_ords(doc).next() else { return Ok(None) };
+    let mut out = String::new();
+    col.ord_to_str(ord, &mut out)?;
+    Ok(Some(out))
+}
+
+/// Trace ids in one delete of scores (`Writer::drop_old`).
+const SCORE_DELETE_IDS: usize = 50_000;
 
 /// For tests only.
 #[doc(hidden)]
 pub mod testing {
     /// Abort the process between the two commits of a store commit.
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The same, but only in the commit of a drop (`Store::drop_before`), not in the commit of the writes before it.
+    pub static ABORT_IN_DROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// How long a read-only store waits for both indexes to reach one commit, in ms (`Follow`).
     pub static READ_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10_000);
+    /// How often a store with `Options::retention` looks for spans to drop, in ms.
+    pub static RETENTION_PERIOD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(600_000);
+    /// The merge rule we did not choose, to measure it (`magpie-scale retention --rewrite-dead`): a segment that
+    /// crosses the retention cutoff is written again when a third of it is dead (merge.rs).
+    pub static REWRITE_RETIRING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
 /// A write, ready for the index: validated, documents built.
@@ -230,6 +346,8 @@ enum Prepared {
 
 enum Msg {
     Op { seq: u64, bytes: usize, op: Prepared },
+    /// `Store::drop_before`, or the retention timer (no answer). `cutoff` is a whole hour.
+    Drop { seq: u64, cutoff: i64, ack: Option<mpsc::SyncSender<Result<DropReport>>> },
     /// Commit everything before this message, then answer.
     Flush(mpsc::SyncSender<Result<u64>>),
     /// Commit, wait for merges, answer, stop.
@@ -257,14 +375,23 @@ struct Writer {
     treader: IndexReader,
     snap: Snapshot,
     wal: Arc<Mutex<Wal>>,
+    /// The callers' end of the queue (`Front::tx`), for the retention timer. None until the thread starts, and
+    /// after the store stopped.
+    tx: Queue,
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
-    /// Span text bytes and spans written since open: the average span size sets the merge limit.
+    /// Text bytes and count of the spans written lately (the last `SIZE_WINDOW_SPANS` to twice that many, kept in
+    /// each commit): the average span size sets the merge limit.
     text_bytes: u64,
     spans: u64,
     merge_limit_docs: usize,
-    /// The newest span time of each span segment, for the merge rule (`merge.rs`). Kept across rule changes.
-    span_time: TimeOf,
+    /// The oldest and the newest span time of each span segment, for the merge rule (`merge.rs`). Kept across
+    /// rule changes.
+    span_times: TimesOf,
+    /// The cutoff of the last drop, for the same rule: a segment with older spans is not written again.
+    // ponytail: in memory only. After a restart with no `Options::retention`, the segment that crosses the cutoff of
+    // an earlier `drop_before` call can be written again once. Keep the cutoff in the commit payload if that shows.
+    retire_before: Arc<AtomicI64>,
     /// All committed span segments, for the same rule.
     span_segments: Committed,
     /// Number of the last write-log record applied, and of the last one committed.
@@ -291,12 +418,21 @@ impl Writer {
     /// Tantivy limits merges by document count. Spans go from 1 KB to many MB, so we turn our byte limit into a
     /// document count from the average span size seen so far.
     fn update_merge_policy(&mut self) {
-        let avg = (self.text_bytes / self.spans.max(1)).max(1);
+        if self.spans > 2 * SIZE_WINDOW_SPANS {
+            // Half of each: the same average, and the next spans weigh more than the old ones.
+            (self.text_bytes, self.spans) = (self.text_bytes / 2, self.spans / 2);
+        }
+        // The span size is not known (a store of an older build that has written no span since it opened): the
+        // smallest limit, so no neighbours merge until it is. A size of 1 byte gave the largest limit, and the
+        // first commit then merged 8 finished segments into one: 8.3 M of 10 M spans written again (ANU-37,
+        // `results/retention-10m-first-day-before-the-limit-fix.json`).
+        let avg = if self.spans == 0 { u64::MAX } else { (self.text_bytes / self.spans).max(1) };
         let docs = (self.opts.final_segment_bytes / avg).clamp(1_000, 10_000_000) as usize;
         // Only when it moved by more than a quarter: the policy is swapped under a lock.
         if docs.abs_diff(self.merge_limit_docs) > self.merge_limit_docs / 4 {
             // Segments over `docs` are done; replaced spans leave deleted documents, and a third dead merges again.
-            self.index.set_merge_policy(Box::new(CappedMerges::new(Cap::Docs(2 * docs), self.span_time.clone(), self.span_segments.clone())));
+            let rule = CappedMerges::new(Cap::Docs(2 * docs), self.span_times.clone(), self.span_segments.clone(), self.retire_before.clone());
+            self.index.set_merge_policy(Box::new(rule));
             self.merge_limit_docs = docs;
         }
     }
@@ -394,13 +530,17 @@ impl Writer {
     /// back in the traces index with its commit record: the scores it wrote go, the scores it replaced or deleted
     /// come back, and the summaries and saved sums it changed are computed again from the spans. Then commit the
     /// traces index alone, so both indexes hold the same commit. The write log (if on) applies it again after.
-    fn repair(&mut self) -> Result<()> {
+    /// A drop is not taken back but finished (`finish_drop`); `trace_seq` is the number of the traces index's commit.
+    fn repair(&mut self, trace_seq: u64) -> Result<()> {
         let s = self.treader.searcher();
         let q = TermQuery::new(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT), IndexRecordOption::Basic);
         for addr in s.search(&q, &DocSetCollector)? {
             let doc: TantivyDocument = s.doc(addr)?;
             let Some(text) = doc.get_first(self.fields.cm_undo).and_then(|v| v.as_str()) else { continue };
             let undo: Undo = serde_json::from_str(text).map_err(|e| refuse(format!("the last commit record cannot be read: {e}")))?;
+            if let Some(cutoff) = undo.drop_before {
+                return self.finish_drop(cutoff, trace_seq);
+            }
             for k in &undo.score_keys {
                 self.traces.delete_term(Term::from_field_text(self.fields.sc_key, k));
             }
@@ -419,18 +559,188 @@ impl Writer {
             self.repaired_sessions.extend(undo.sessions);
         }
         self.dirty = true;
-        self.commit_inner(true)?;
+        self.commit_inner(true, None)?;
         Ok(())
     }
 
     fn commit(&mut self) -> Result<u64> {
-        let res = self.commit_inner(false);
+        let res = self.commit_inner(false, None);
         if res.is_err() {
-            // They may no longer match the index: read from the index again.
-            self.cache = FactCache::default();
-            self.rows.clear();
+            self.forget();
         }
         res
+    }
+
+    /// The caches may no longer match the index: read from the index again.
+    fn forget(&mut self) {
+        self.cache = FactCache::default();
+        self.rows.clear();
+    }
+
+    /// `Store::drop_before` on the writer thread: every span that started before `cutoff` (a whole hour) goes, and
+    /// everything made from spans is exact again after it. `seq` is the number of the drop's log record.
+    ///
+    /// A drop is a commit of its own. What was written before it is committed first, so the drop commit holds the
+    /// drop and nothing else, and what it does follows from the store before it and the cutoff alone. That is why a
+    /// stop between its two commits can be finished from the cutoff in the commit record (`finish_drop`), with no
+    /// list of what changed: a big drop changes millions of summaries.
+    ///
+    /// Most old traces lose all their spans: their summaries go by one delete of a time range, with no look at
+    /// their spans. The few traces that keep spans from the cutoff on (they cross it) go the way of touched traces:
+    /// the commit makes their summaries again from the spans left.
+    // ponytail: one drop holds in memory the ids of the dropped traces (only if the store has scores) and the ids of
+    // the sessions that start before the cutoff, and looks each of those sessions up in every traces segment. Fine
+    // for a drop of a day (about 100 bytes per trace); a first drop of very many traces should go in steps (call
+    // `drop_before` with rising cutoffs).
+    fn drop_old(&mut self, cutoff: i64, seq: u64) -> Result<DropReport> {
+        if self.dirty {
+            self.commit()?;
+        }
+        (self.applied_seq, self.dirty) = (seq, true); // with nothing to drop, the next commit holds the record
+        let res = self.drop_inner(cutoff);
+        if res.is_err() {
+            self.forget();
+        }
+        res
+    }
+
+    fn drop_inner(&mut self, cutoff: i64) -> Result<DropReport> {
+        let fs = self.fields;
+        let before = |field| time_range(field, None, Some(cutoff)).expect("a range with an end");
+        let (spans, ts) = (self.reader.searcher(), self.treader.searcher());
+        let old_spans = before(fs.started_at).weight(EnableScoring::disabled_from_schema(spans.schema()))?;
+        let mut report = DropReport { cutoff, ..Default::default() };
+        for seg in spans.segment_readers() {
+            let n = old_spans.count(seg)?;
+            report.spans_dropped += n as u64;
+            report.segments_removed += u64::from(n > 0 && n == seg.num_docs());
+        }
+        if report.spans_dropped == 0 {
+            return Ok(report);
+        }
+        self.retire_before.fetch_max(cutoff, Relaxed);
+        // The traces with a span before the cutoff: those whose summary starts before it.
+        let old_traces = before(fs.tr_started_at).weight(EnableScoring::disabled_from_schema(ts.schema()))?;
+        let mut nums = Vec::new();
+        for seg in ts.segment_readers() {
+            let col = seg.fast_fields().u64(f::TRACE_NUM)?;
+            each_live(&*old_traces, seg, |doc| {
+                nums.extend(col.first(doc));
+                Ok(())
+            })?;
+        }
+        let traces = Nums::of(&nums);
+        drop(nums);
+        // Of those, the traces that keep a span: a span at or after the cutoff with one of their numbers. Only
+        // segments with such a time and such a number are read (the ranges are in the column headers). Traces get
+        // their numbers in the order they come, so with live traffic these are the few segments around the cutoff.
+        // ponytail: one thread, every span of those segments. With traces imported in no time order that is every
+        // segment; split by segment over threads if a drop on such a store is too slow.
+        let mut cut: HashMap<u64, String> = HashMap::new();
+        for seg in spans.segment_readers() {
+            let ff = seg.fast_fields();
+            let (time, num) = (ff.i64(f::STARTED_AT)?, ff.u64(f::TRACE_NUM)?);
+            if time.max_value() < cutoff || num.min_value() > traces.to || num.max_value() < traces.from {
+                continue;
+            }
+            let ids = ff.str(f::TRACE_ID)?.expect("the schema has a trace id column");
+            for doc in 0..seg.max_doc() {
+                let Some(n) = num.first(doc).filter(|n| traces.contains(*n)) else { continue };
+                if time.first(doc).is_some_and(|t| t >= cutoff) && !seg.is_deleted(doc) && !cut.contains_key(&n) {
+                    cut.insert(n, column_text(&ids, doc)?.unwrap_or_default());
+                }
+            }
+        }
+        report.traces_cut = cut.len() as u64;
+        report.traces_dropped = traces.len - report.traces_cut;
+
+        self.index.delete_query(before(fs.started_at))?;
+        // The summaries of all those traces. The commit writes the ones of the cut traces again, after this delete.
+        self.traces.delete_query(before(fs.tr_started_at))?;
+        // The saved sums of the hours before the cutoff: every span of those hours is gone.
+        let hour = cutoff.div_euclid(HOUR_MS);
+        self.traces.delete_query(time_range(fs.ru_hour, None, Some(hour)).expect("a range with an end"))?;
+        self.rows.retain(|k, _| k.hour >= hour);
+        // The scores of the traces that lost all their spans, by trace id (a score has no time of its trace).
+        let of_type = |t| TermQuery::new(Term::from_field_u64(fs.doc_type, t), IndexRecordOption::Basic);
+        if ts.search(&of_type(DOC_SCORE), &Count)? > 0 {
+            let mut ids: Vec<Term> = Vec::new();
+            for seg in ts.segment_readers() {
+                let ff = seg.fast_fields();
+                let (num, id) = (ff.u64(f::TRACE_NUM)?, ff.str(f::TRACE_ID)?.expect("the schema has a trace id column"));
+                each_live(&*old_traces, seg, |doc| {
+                    if num.first(doc).is_some_and(|n| !cut.contains_key(&n)) {
+                        ids.extend(column_text(&id, doc)?.map(|t| Term::from_field_text(fs.trace_id, &t)));
+                    }
+                    if ids.len() >= SCORE_DELETE_IDS {
+                        self.traces.delete_query(Box::new(TermSetQuery::new(std::mem::take(&mut ids))))?;
+                    }
+                    Ok(())
+                })?;
+            }
+            if !ids.is_empty() {
+                self.traces.delete_query(Box::new(TermSetQuery::new(ids)))?;
+            }
+        }
+        // The session rows that change: a session with an old trace starts before the cutoff. The commit makes
+        // them again from the summaries that stay.
+        let old_sessions = BooleanQuery::intersection(vec![Box::new(of_type(DOC_SESSION)), before(fs.ss_started_at)]);
+        let old_sessions = old_sessions.weight(EnableScoring::disabled_from_schema(ts.schema()))?;
+        for seg in ts.segment_readers() {
+            let Some(id) = seg.fast_fields().str(f::SS_ID)? else { continue };
+            each_live(&*old_sessions, seg, |doc| {
+                self.repaired_sessions.extend(column_text(&id, doc)?);
+                Ok(())
+            })?;
+        }
+        self.cache.forget_before(cutoff);
+        for (num, id) in cut {
+            self.pending.insert(id, PendingTrace { num, ..Default::default() });
+        }
+        self.commit_inner(false, Some(&Dropped { cutoff, traces }))?;
+        Ok(report)
+    }
+
+    /// A drop stopped between its two commits: the traces index has it, the span index still has the old spans.
+    /// Finish it: delete those spans and commit the span index with the number of the traces index's commit. (The
+    /// other way, to take the drop back, would need every dropped summary and score in the commit record.)
+    fn finish_drop(&mut self, cutoff: i64, seq: u64) -> Result<()> {
+        self.retire_before.fetch_max(cutoff, Relaxed);
+        self.index.delete_query(time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end"))?;
+        let mut prepared = self.index.prepare_commit()?;
+        prepared.set_payload(&payload(seq, self.text_bytes, self.spans));
+        self.last_opstamp = prepared.commit()?;
+        self.reader.reload()?;
+        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        (self.applied_seq, self.committed_seq) = (seq, seq);
+        let mut wal = self.wal.lock().unwrap();
+        wal.used_up_to(seq); // the drop's record may not be in the log (no log, or lost with the machine)
+        wal.committed(seq)
+    }
+
+    /// The retention timer (`Options::retention`). If the last commit holds a span that is too old, puts a drop in
+    /// the queue the way `Store::drop_before` does: behind the writes that are already there, with a log record of
+    /// its own. So the drop keeps its place among the writes, also when they are applied again after a crash.
+    fn retention_tick(&mut self) -> Result<()> {
+        let Some(keep) = self.opts.retention else { return Ok(()) };
+        let cutoff = whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX)));
+        self.retire_before.fetch_max(cutoff, Relaxed);
+        let old = time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end");
+        if self.reader.searcher().search(&old, &Count)? == 0 {
+            return Ok(());
+        }
+        let record = match self.opts.durability {
+            Durability::None => None,
+            _ => Some(Wal::encode(&OpRef::DropBefore(cutoff))?),
+        };
+        // The locks in the order of the callers (`Store::submit`).
+        let mut wal = self.wal.lock().unwrap();
+        let tx = self.tx.lock().unwrap();
+        if let Some(tx) = tx.as_ref() {
+            let seq = wal.append(record)?;
+            let _ = tx.send(Msg::Drop { seq, cutoff, ack: None });
+        }
+        Ok(())
     }
 
     /// The scores as the last commit holds them, for these score keys and for every score of these traces.
@@ -453,8 +763,9 @@ impl Writer {
         s.search(&BooleanQuery::union(q), &DocSetCollector)?.into_iter().map(|a| Ok(fs.score_from_doc(&s.doc(a)?))).collect()
     }
 
-    /// `traces_only`: commit the traces index alone (`repair`).
-    fn commit_inner(&mut self, traces_only: bool) -> Result<u64> {
+    /// `traces_only`: commit the traces index alone (`repair`). `dropped`: the commit is a drop (`drop_old`): the
+    /// touched traces are the cut ones, and their spans before the cutoff no longer count.
+    fn commit_inner(&mut self, traces_only: bool, dropped: Option<&Dropped>) -> Result<u64> {
         self.update_merge_policy();
         let touched: Vec<String> = self.pending.keys().cloned().collect();
         self.number(touched.iter().map(String::as_str))?; // traces marked by `repair` have no number yet
@@ -486,7 +797,9 @@ impl Writer {
             if !old.is_empty() || p.stale {
                 self.traces.delete_term(Term::from_field_text(self.fields.tr_id, trace_id)); // the summary of the last commit
             }
-            let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !p.replaced.contains(&x.span_id)).collect();
+            // No change of the saved sums for the spans a drop removes: their rows go whole.
+            let gone = |x: &SpanFact| p.replaced.contains(&x.span_id) || dropped.is_some_and(|d| x.started_at < d.cutoff);
+            let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !gone(x)).collect();
             all.extend(p.facts.iter().cloned());
             if !all.is_empty() {
                 let sm = summarize(&all);
@@ -499,8 +812,10 @@ impl Writer {
             }
         }
         if !sessions.is_empty() {
-            // The summaries of touched traces in the last commit are replaced: leave them out by number.
-            let skip: HashSet<u64> = pending.values().map(|p| p.num).collect();
+            // The summaries of touched traces in the last commit are replaced, and those of dropped traces are
+            // gone: leave them out by number.
+            let nums: HashSet<u64> = pending.values().map(|p| p.num).collect();
+            let skip = |n: u64| nums.contains(&n) || dropped.is_some_and(|d| d.traces.contains(n));
             for (id, row) in session::rebuild(&self.treader.searcher(), &self.fields, &sessions, &skip, parts)? {
                 self.traces.delete_term(Term::from_field_text(self.fields.ss_id, &id));
                 if let Some(doc) = row {
@@ -514,10 +829,13 @@ impl Writer {
         // it back (`repair`).
         let undo = if traces_only {
             Undo::default() // after it, the traces index holds the same commit as the spans
+        } else if let Some(d) = dropped {
+            Undo { drop_before: Some(d.cutoff), ..Default::default() } // `repair` finishes it from the cutoff alone
         } else {
             let score_keys = std::mem::take(&mut self.score_keys);
             let old_scores = self.scores_now(&score_keys, &deleted)?;
-            Undo { traces: touched, rows: rows.iter().map(|(k, _)| k.term()).collect(), score_keys, old_scores, sessions: sessions.into_iter().collect() }
+            let rows = rows.iter().map(|(k, _)| k.term()).collect();
+            Undo { traces: touched, rows, score_keys, old_scores, sessions: sessions.into_iter().collect(), drop_before: None }
         };
         self.traces.delete_term(Term::from_field_u64(self.fields.doc_type, DOC_COMMIT));
         let mut record = TantivyDocument::default();
@@ -525,11 +843,11 @@ impl Writer {
         record.add_text(self.fields.cm_undo, serde_json::to_string(&undo).map_err(std::io::Error::other)?);
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
-        let payload = serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq }).unwrap();
+        let payload = payload(seq, self.text_bytes, self.spans);
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
-        if testing::ABORT_BETWEEN_COMMITS.load(std::sync::atomic::Ordering::Relaxed) {
+        if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) {
             std::process::abort();
         }
         if !traces_only {
@@ -598,8 +916,19 @@ impl Writer {
         };
         let failed = |shared: &Shared| shared.failed.lock().unwrap().clone().map(|m| refuse(format!("the store's writer failed earlier: {m}")));
         let mut deadline: Option<Instant> = None;
+        // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
+        let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
         loop {
-            let msg = match deadline {
+            // Looked at before every message too: under steady load the wait below never times out.
+            if next_drop.is_some_and(|t| Instant::now() >= t) {
+                if shared.failed.lock().unwrap().is_none() {
+                    if let Err(e) = self.retention_tick() {
+                        fail(&shared, &e);
+                    }
+                }
+                next_drop = Some(Instant::now() + Duration::from_millis(testing::RETENTION_PERIOD_MS.load(Relaxed)));
+            }
+            let msg = match [deadline, next_drop].into_iter().flatten().min() {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -635,12 +964,23 @@ impl Writer {
                         deadline = None;
                     }
                 }
-                None => {
-                    // the commit timer
+                // the commit timer (the retention timer is at the top of the loop)
+                None if deadline.is_some_and(|d| Instant::now() >= d) => {
                     if let Err(e) = self.commit() {
                         fail(&shared, &e);
                     }
                     deadline = None;
+                }
+                None => {}
+                Some(Msg::Drop { seq, cutoff, ack }) => {
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => self.drop_old(cutoff, seq).inspect_err(|e| fail(&shared, e)),
+                    };
+                    deadline = None; // it committed what was waiting
+                    if let Some(ack) = ack {
+                        let _ = ack.send(res);
+                    }
                 }
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
@@ -678,6 +1018,18 @@ impl Writer {
         let _ = self.index.wait_merging_threads();
         let _ = self.traces.wait_merging_threads();
     }
+}
+
+/// The payload of a commit that holds every log record up to `seq`.
+fn payload(seq: u64, text_bytes: u64, spans: u64) -> String {
+    serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes, spans }).unwrap()
+}
+
+/// `Writer::text_bytes` and `Writer::spans` as the last commit of the span index holds them. (0, 0): a new store, or
+/// one of a build that did not keep them.
+fn span_sizes(index: &Index) -> (u64, u64) {
+    let info = index.load_metas().ok().and_then(|m| m.payload).and_then(|p| serde_json::from_str::<CommitInfo>(&p).ok());
+    info.map_or((0, 0), |c| (c.text_bytes, c.spans))
 }
 
 fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<IndexWriter> {
@@ -1062,12 +1414,16 @@ pub struct Store {
 struct Front {
     /// Held while a record gets its number and enters the queue, so the queue is in record order.
     wal: Arc<Mutex<Wal>>,
-    tx: Mutex<Option<mpsc::Sender<Msg>>>,
+    tx: Queue,
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
     durability: Durability,
     max_queued_bytes: usize,
 }
+
+/// The callers' end of the queue to the writer thread. The thread ends when this is empty and the queue is too, so
+/// the thread itself holds only this, never a sender of its own.
+type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
 
 fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
@@ -1124,12 +1480,19 @@ impl Store {
         let front = {
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
+            let tx: Queue = Arc::new(Mutex::new(None));
+            let (text_bytes, spans_sized) = span_sizes(&index);
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
             remove_unfinished(&tindex, &tpath)?;
             remove_unfinished(&index, &path)?;
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
-            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8), newest_time(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()))));
+            // Summaries are small, and their segments also hold scores, session rows and saved sums, which have
+            // no trace time: the traces index writes a segment with many dead documents again, also after a drop.
+            let never = Arc::new(AtomicI64::new(i64::MIN));
+            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never)));
+            // With retention on, the segments with spans that are too old are on their way out from the start.
+            let too_old = opts.retention.map_or(i64::MIN, |keep| whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX))));
             let mut w = Writer {
                 index: spans,
                 traces,
@@ -1138,12 +1501,14 @@ impl Store {
                 treader: treader.clone(),
                 snap: snap.clone(),
                 wal: wal.clone(),
+                tx: tx.clone(),
                 pending: HashMap::new(),
                 cache: FactCache::default(),
-                text_bytes: 0,
-                spans: 0,
+                text_bytes,
+                spans: spans_sized,
                 merge_limit_docs: 0,
-                span_time: newest_time(index.clone(), f::STARTED_AT),
+                span_times: segment_times(index.clone(), f::STARTED_AT),
+                retire_before: Arc::new(AtomicI64::new(too_old)),
                 span_segments: committed_of(index.clone()),
                 applied_seq: span_seq,
                 committed_seq: span_seq,
@@ -1162,14 +1527,21 @@ impl Store {
             // format version goes on disk (new store), and what the log holds beyond the last commit is applied
             // again (after a crash).
             if trace_seq > span_seq {
-                w.repair()?;
+                w.repair(trace_seq)?;
             }
             let replayed = !replay.is_empty();
             for (seq, op) in replay {
+                if seq <= w.committed_seq {
+                    continue; // the record of a drop that `repair` finished
+                }
                 let op = match op {
                     Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace)?.1,
                     Op::Scores(scores) => Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?),
                     Op::DeleteTrace(id) => Prepared::DeleteTrace(id),
+                    Op::DropBefore(cutoff) => {
+                        w.drop_old(cutoff, seq)?;
+                        continue;
+                    }
                 };
                 w.apply(op)?;
                 w.applied_seq = seq;
@@ -1178,13 +1550,14 @@ impl Store {
                 w.commit()?;
             }
             *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
-            let (tx, rx) = mpsc::channel();
+            let (sender, rx) = mpsc::channel();
+            *tx.lock().unwrap() = Some(sender);
             let shared = Arc::new(Shared::default());
             let for_thread = shared.clone();
             let thread = std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread))?;
             Some(Front {
                 wal,
-                tx: Mutex::new(Some(tx)),
+                tx,
                 shared,
                 thread: Mutex::new(Some(thread)),
                 durability: opts.durability,
@@ -1365,6 +1738,35 @@ impl Store {
         self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, Prepared::DeleteTrace(trace_id.to_string()))
     }
 
+    /// Retention: removes every span that started before `cutoff_ms`, rounded DOWN to a whole hour (the saved sums
+    /// are per hour, so whole rows go and the sums stay exact). Returns what went, with the cutoff used.
+    ///
+    /// - A trace with all its spans before the cutoff goes whole: its spans, its summary and its scores.
+    /// - A trace with spans on both sides keeps the spans from the cutoff on. Its summary is made again from those
+    ///   (so its start, its root and its sums can change), and it keeps its scores.
+    /// - Session rows and saved sums are exact after it.
+    ///
+    /// It commits: first everything written so far, then the drop as a commit of its own, and returns when the
+    /// drop is durable and searchable. Segments that hold old spans only go as whole files, with no merge; the one
+    /// segment that crosses the cutoff keeps its old spans as dead documents until it is wholly old (merge.rs: if
+    /// that is more than 7 days away, it is written again when a third of it is dead). A crash at any point leaves
+    /// the store before the drop or after it, never between. `Options::retention` calls this on a timer.
+    pub fn drop_before(&self, cutoff_ms: i64) -> Result<DropReport> {
+        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
+        let cutoff = whole_hour(cutoff_ms);
+        let record = self.record(&OpRef::DropBefore(cutoff))?;
+        let (ack, answer) = mpsc::sync_channel(1);
+        {
+            // Under the log's lock, like a write: the drop is behind everything accepted before this call.
+            let mut wal = f.wal.lock().unwrap();
+            let tx = f.tx.lock().unwrap();
+            let tx = tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?;
+            let seq = wal.append(record)?;
+            tx.send(Msg::Drop { seq, cutoff, ack: Some(ack) }).map_err(|_| refuse("the store's writer has stopped".into()))?;
+        }
+        answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
+    }
+
     /// Makes everything written so far durable and searchable. Returns the commit's operation stamp.
     pub fn commit(&self) -> Result<u64> {
         self.ask(Msg::Flush)
@@ -1494,4 +1896,68 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool) -> Result<(us
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(trace: &str, id: &str, at: i64) -> Span {
+        Span::new(trace, id, "tool_call", at)
+    }
+
+    /// A drop that is in the log but in no commit (the store stopped before it ran: a crash, or a close while the
+    /// retention timer's drop was waiting) is done when the log is applied again, in its place among the writes:
+    /// the spans written before it go, a span written after it stays. And `whole_hour`.
+    #[test]
+    fn a_drop_in_the_log_is_applied_again_in_its_place() -> Result<()> {
+        assert_eq!([whole_hour(HOUR_MS + 5), whole_hour(HOUR_MS), whole_hour(-1), whole_hour(i64::MIN + 1), whole_hour(i64::MAX)], [
+            HOUR_MS,
+            HOUR_MS,
+            -HOUR_MS,
+            i64::MIN,
+            i64::MAX - i64::MAX % HOUR_MS
+        ]);
+        let dir = std::env::temp_dir().join(format!("magpie-store-test-{}", std::process::id()));
+        let copy = dir.with_extension("copy");
+        for d in [&dir, &copy] {
+            let _ = fs::remove_dir_all(d);
+        }
+        let opts = Options { commit_interval: None, durability: Durability::Os, ..Default::default() };
+        let st = Store::open(&dir, opts.clone())?;
+        st.write(vec![span("committed", "a", 5), span("cut", "a", 6)])?;
+        st.commit()?;
+        st.write(vec![span("logged", "a", 7), span("cut", "b", HOUR_MS + 1)])?;
+        {
+            // The record of a drop, with no message to the writer thread: as if the store stopped before it ran.
+            let f = st.front.as_ref().unwrap();
+            f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::DropBefore(HOUR_MS))?))?;
+        }
+        st.write(vec![span("late", "a", 8)])?; // an old span, written after the drop
+        // A crash: the files as they are now. Nothing commits here (no timer), and the log is written when `write` returns.
+        for sub in ["", "wal", TRACES_DIR] {
+            fs::create_dir_all(copy.join(sub))?;
+            for e in fs::read_dir(dir.join(sub))? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().to_string();
+                // Not the lock files, and not a file the writer thread is just writing (it is in no commit).
+                if e.file_type().is_ok_and(|t| t.is_file()) && !name.contains("lock") && !name.ends_with(".tmp") {
+                    match fs::copy(e.path(), copy.join(sub).join(&name)) {
+                        Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
+                        r => drop(r?),
+                    }
+                }
+            }
+        }
+        drop(st);
+        let st = Store::open(&copy, opts)?;
+        let ids = |t: &str| -> Result<Vec<String>> { Ok(st.get_trace(t)?.into_iter().map(|s| s.span_id).collect()) };
+        assert_eq!((ids("committed")?, ids("logged")?, ids("cut")?, ids("late")?), (vec![], vec![], vec!["b".to_string()], vec!["a".to_string()]));
+        assert_eq!((st.span_count(), st.trace_count()), (2, 2));
+        st.close()?;
+        for d in [&dir, &copy] {
+            fs::remove_dir_all(d)?;
+        }
+        Ok(())
+    }
 }

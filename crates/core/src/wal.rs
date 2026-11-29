@@ -22,6 +22,8 @@ pub(crate) enum Op {
     Spans { replace: bool, spans: Vec<Span> },
     Scores(Vec<Score>),
     DeleteTrace(String),
+    /// `Store::drop_before`: every span that started before this time (ms, a whole hour) goes.
+    DropBefore(i64),
 }
 
 /// Borrowed form of `Op`, to write a record without cloning the spans. Must serialize exactly like `Op`.
@@ -30,6 +32,7 @@ pub(crate) enum OpRef<'a> {
     Spans { replace: bool, spans: &'a [Span] },
     Scores(&'a [Score]),
     DeleteTrace(&'a str),
+    DropBefore(i64),
 }
 
 /// One disk flush for all callers that arrive together.
@@ -200,6 +203,11 @@ impl Wal {
         Ok(seq)
     }
 
+    /// Record numbers up to `seq` are in a commit: the next record gets a higher one.
+    pub fn used_up_to(&mut self, seq: u64) {
+        self.next_seq = self.next_seq.max(seq + 1);
+    }
+
     /// Does a caller have to wait for a disk flush after `append`?
     pub fn sync(&self) -> bool {
         self.sync
@@ -273,6 +281,8 @@ mod tests {
         let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc))).unwrap();
         let Op::Scores(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not scores") };
         assert_eq!(back, vec![sc]);
+        let buf = Wal::encode(&OpRef::DropBefore(-7_200_000)).unwrap();
+        assert!(matches!(serde_json::from_slice(&buf[HEADER..]).unwrap(), Op::DropBefore(-7_200_000)));
 
         let e = serde_json::from_str::<Span>(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "inputToken": 5}"#).unwrap_err();
         assert!(e.to_string().contains("unknown field `inputToken`"), "{e}");

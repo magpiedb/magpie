@@ -1,4 +1,4 @@
-//! Model-based (differential) test. A random stream of `write`, `upsert`, `delete_trace`, `write_scores`,
+//! Model-based (differential) test. A random stream of `write`, `upsert`, `delete_trace`, `write_scores`, `drop_before`,
 //! `commit`, close/drop/reopen, crashes (directory copies, torn log records) and read-only opens goes into a
 //! real Store and into a naive in-memory reference that implements the documented semantics from scratch (it never calls the crate's private code). After every
 //! commit, every trace, every score list and many random queries are compared exactly.
@@ -7,6 +7,8 @@
 //! - live spans: `write` appends (duplicates stay), `upsert` removes every live span with the same
 //!   (trace_id, span_id) and appends, `delete_trace` removes the trace's spans and scores. A commit makes the
 //!   current state visible. Accepted writes survive close, drop and (with a write log) crashes.
+//! - `drop_before` (retention) rounds its cutoff down to a whole hour and removes every span that started before
+//!   it; a trace that had spans and has none left loses its scores. It commits, so it survives a crash with no log.
 //! - trace summaries are computed from the live spans at query time (trace.rs `summarize` rules): root = the span
 //!   with no parent, earliest (ties: smallest span id), else the earliest span; started_at = earliest start;
 //!   ended_at = latest end; user/session from the root, else from the earliest span that has one; saturating sums.
@@ -33,7 +35,7 @@
 //! Run: `cargo test --release -p magpiedb --test model`. One seed: `MODEL_SEED=17 cargo test ...`.
 //! Bugs this test found are kept as small regression tests at the end of the file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -130,8 +132,10 @@ const EXTREME_TIMES: &[i64] = &[i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX];
 struct Cfg {
     /// Tokens near u64::MAX, cost 1.8e10, timestamps at the i64 limits.
     big_numbers: bool,
+    /// Percent of the operations that are a `drop_before`.
+    drop_pct: u64,
 }
-const SAFE: Cfg = Cfg { big_numbers: false };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0 };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -499,6 +503,22 @@ impl State {
         self.spans.retain(|x| x.trace_id != t);
         self.scores.retain(|k, _| k.0 != t);
     }
+    /// `Store::drop_before`: what the store must report (it also counts the segments that went whole).
+    fn drop_before(&mut self, cutoff: i64) -> DropReport {
+        let cutoff = cutoff.checked_sub(cutoff.rem_euclid(3_600_000)).unwrap_or(i64::MIN);
+        let before = self.spans.len();
+        let old: BTreeSet<String> = self.spans.iter().filter(|s| s.started_at < cutoff).map(|s| s.trace_id.clone()).collect();
+        self.spans.retain(|s| s.started_at >= cutoff);
+        let cut: BTreeSet<&String> = old.iter().filter(|t| self.spans.iter().any(|s| s.trace_id == **t)).collect();
+        self.scores.retain(|k, _| !old.contains(&k.0) || cut.contains(&k.0));
+        DropReport {
+            cutoff,
+            spans_dropped: (before - self.spans.len()) as u64,
+            traces_dropped: (old.len() - cut.len()) as u64,
+            traces_cut: cut.len() as u64,
+            segments_removed: 0,
+        }
+    }
     fn write_scores(&mut self, v: &[Score]) {
         for s in v {
             let mut s = s.clone();
@@ -850,6 +870,19 @@ impl Gen {
         match self.r.below(4) {
             0 | 1 if !s.spans.is_empty() => self.r.pick(&s.spans).started_at.saturating_add(self.r.range(-1, 1)),
             2 if self.cfg.big_numbers => *self.r.pick(EXTREME_TIMES),
+            _ => *self.r.pick(BASE_TIMES) + self.r.range(-3, 10),
+        }
+    }
+
+    /// A cutoff for `drop_before`: on and off the hour lines around the data, so that traces go whole, are cut,
+    /// and stay.
+    fn cutoff(&mut self, s: &State) -> i64 {
+        const H: i64 = 3_600_000;
+        match self.r.below(10) {
+            0..=4 => *self.r.pick(&[-86_400_000, -7_200_000, -H, 0, H, 2 * H]) + self.r.range(0, H - 1), // rounds down to the line
+            5 | 6 if !s.spans.is_empty() => self.r.pick(&s.spans).started_at.saturating_add(self.r.range(-1, H)),
+            7 => *self.r.pick(&[i64::MIN, i64::MIN + 1, -1, i64::MAX]),
+            8 => 1_700_000_000_000 + self.r.range(-H, 2 * H),
             _ => *self.r.pick(BASE_TIMES) + self.r.range(-3, 10),
         }
     }
@@ -1806,6 +1839,16 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
     check_find(st, m, &TraceQuery { sort: Sort::Oldest, limit: usize::MAX, ..Default::default() })?;
     check_find(st, m, &TraceQuery { sort: Sort::Newest, limit: 3, ..Default::default() })?;
     check_all_sessions(st, m)?;
+    // Saved sums: with no filter, every whole hour is read from its saved rows.
+    let per_hour = AggregateQuery {
+        filter: Filter::default(),
+        group_by: GroupBy::Time { bucket_ms: 3_600_000 },
+        metrics: vec![Metric::ErrorCount],
+        percentiles: vec![],
+        sort: None,
+        limit: None,
+    };
+    check_agg(st, m, &per_hour).map_err(|e| format!("spans and errors per hour (saved sums)\n{e}"))?;
     for q in qs {
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
     }
@@ -2060,8 +2103,15 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         // hist[i]: the last commit plus the first i writes since
         let mut hist = vec![m.vis.clone()];
         for _ in 0..1 + g.r.below(8) {
-            hist.extend(apply_random_op(&mut g, &st, &mut m.cur));
+            let op = apply_random_op(&mut g, &st, &mut m.cur);
+            hist.extend(op.between);
             hist.push(m.cur.clone());
+            if op.committed {
+                // A drop commits what was written before it, and itself: the history starts again here.
+                m.vis = m.cur.clone();
+                hist = vec![m.vis.clone()];
+                verify(&ctx(c, "after drop_before"), &st, &m.vis, &g.tids, &[]);
+            }
         }
         match g.r.below(8) {
             // Close or drop with uncommitted work: both commit it.
@@ -2102,6 +2152,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 assert!(matches!(ro.upsert(vec![sp]), Err(Error::ReadOnly)));
                 assert!(matches!(ro.write_scores(vec![Score::new("x", "n", 1.0, 0)]), Err(Error::ReadOnly)));
                 assert!(matches!(ro.delete_trace("x"), Err(Error::ReadOnly)));
+                assert!(matches!(ro.drop_before(0), Err(Error::ReadOnly)));
                 assert!(matches!(ro.commit(), Err(Error::ReadOnly)));
                 ro.close().unwrap();
                 // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
@@ -2140,8 +2191,35 @@ fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
     v.iter().map(|s| (s.trace_id.as_str(), s.span_id.as_str(), s.parent_span_id.as_deref(), s.started_at)).collect()
 }
 
-/// One random write call (two for delete + write again). Returns the state between the two calls, if any.
-fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Option<State> {
+/// What the drops of all cases did: calls, spans dropped, traces dropped, traces cut, segments removed whole.
+static DROPS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+fn print_drops(test: &str) {
+    let [calls, spans, traces, cut, segments] = [0, 1, 2, 3, 4].map(|i| DROPS[i].load(Ordering::Relaxed));
+    eprintln!("{test}: drop_before so far, all tests of this run: {calls} calls, {spans} spans dropped, {traces} traces dropped, {cut} traces cut, {segments} segments removed whole");
+}
+
+/// What `apply_random_op` did.
+struct Applied {
+    /// The state between the two calls of a delete + write again.
+    between: Option<State>,
+    /// The call committed (`drop_before`).
+    committed: bool,
+}
+
+/// One random write call (two for delete + write again), or a `drop_before`.
+fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
+    if g.cfg.drop_pct > 0 && g.r.chance(g.cfg.drop_pct) {
+        let c = g.cutoff(cur);
+        log!("R {c}");
+        let got = st.drop_before(c).unwrap_or_else(|e| panic!("drop_before({c}) failed: {e}"));
+        let want = cur.drop_before(c);
+        assert_eq!(DropReport { segments_removed: 0, ..got.clone() }, want, "drop_before({c}) reported {got:?}");
+        for (n, v) in DROPS.iter().zip([1, got.spans_dropped, got.traces_dropped, got.traces_cut, got.segments_removed]) {
+            n.fetch_add(v as usize, Ordering::Relaxed);
+        }
+        return Applied { between: None, committed: true };
+    }
     let mut between = None;
     let ti = g.r.below(g.tids.len() as u64) as usize;
     let tid = g.tids[ti].clone();
@@ -2253,7 +2331,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Option<State> {
             }
         }
     }
-    between
+    Applied { between, committed: false }
 }
 
 fn seeds(default: std::ops::Range<u64>) -> Vec<u64> {
@@ -2280,15 +2358,25 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 #[test]
 fn model_small() {
     par(seeds(0..32), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, ..SAFE };
+        // Two seeds of three have drops.
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 } };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
+    print_drops("model_small");
 }
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, ..SAFE }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4 }, 12, 20, 40));
+    print_drops("model_long");
+}
+
+/// Retention: one operation in five is a `drop_before`.
+#[test]
+fn model_retention() {
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20 }, 3 + seed as usize % 6, 10, 20));
+    print_drops("model_retention");
 }
 
 // ---------------------------------------------------------------- targeted checks
