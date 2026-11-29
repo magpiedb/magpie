@@ -245,6 +245,37 @@ class StoreTest(unittest.TestCase):
             for field in ["traceId", "kind", "sessionId", "name"]:
                 self.assertEqual(sum(r["count"] for r in s.aggregate({"groupBy": {"field": field}})), 7, field)
 
+    def test_aggregate_time_series_per_value_tags_attributes_percentiles_of_cost_and_tokens(self):
+        with filled() as s:
+            # sort and limit pick the series: u1 has the highest cost over all buckets, and comes with every bucket it is in
+            q = {"groupBy": {"time": {"bucketMs": 1000}}, "thenBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 1}
+            self.assertEqual(s.aggregate(q), [
+                {"key": 1000, "key2": "u1", "count": 3, "sums": [1500000]},
+                {"key": 3000, "key2": "u1", "count": 2, "sums": [0]},
+            ])
+            self.assertEqual(s.aggregate({"groupBy": {"attribute": "retries"}}), [{"key": None, "count": 6, "sums": []}, {"key": 2, "count": 1, "sums": []}])
+            self.assertEqual(
+                s.aggregate({"filter": {"kind": "model_generation"}, "percentiles": [{"p": 50, "of": "costNanos"}, {"p": 100, "of": "totalTokens"}]}),
+                [{"key": None, "count": 2, "sums": [], "percentiles": [100000, 150]}],
+            )
+        big = 2**64 - 1
+        with Store.open(new_dir(), **QUIET) as t:
+            def span(span_id, tags, attributes):
+                return {"traceId": "t", "spanId": span_id, "kind": "k", "startedAt": 1, "tags": tags, "attributes": attributes}
+            t.write([span("a", ["x", "y"], {"n": big, "ok": True}), span("b", ["x", "x"], {"n": 1.5, "ok": False}), span("c", [], None)])
+            t.commit()
+            # a span with two tags is in two groups (4 in all for 3 spans); a tag given twice counts once
+            self.assertEqual(t.aggregate({"groupBy": {"field": "tag"}}), [
+                {"key": None, "count": 1, "sums": []},
+                {"key": "x", "count": 2, "sums": []},
+                {"key": "y", "count": 1, "sums": []},
+            ])
+            # the key keeps its type: bool, float, and an int above 2^53 stays exact (Node has to refuse that one)
+            rows = t.aggregate({"groupBy": {"attribute": "ok"}})
+            self.assertEqual([(r["key"], type(r["key"])) for r in rows], [(None, type(None)), (False, bool), (True, bool)])
+            rows = t.aggregate({"groupBy": {"attribute": "n"}})
+            self.assertEqual([(r["key"], type(r["key"]), r["count"]) for r in rows], [(None, type(None), 1), (1.5, float, 1), (big, int, 1)])
+
     def test_ints_above_2_to_the_53_stay_exact(self):
         # Node has to refuse these sums (a JavaScript number is a float). A Python int holds them exactly.
         big = 2**53 + 1

@@ -236,6 +236,41 @@ test('aggregate: all, field, time; every metric; exact sums', async () => {
   await s.close()
 })
 
+test('aggregate: a time series per value (thenBy), tags, attributes, percentiles of cost and tokens', async () => {
+  const s = await filled()
+  // sort and limit pick the series: u1 has the highest cost over all buckets, and comes with every bucket it is in
+  assert.deepEqual(await s.aggregate({ groupBy: { time: { bucketMs: 1000 } }, thenBy: { field: 'userId' }, metrics: ['costNanos'], sort: { by: { sum: 0 } }, limit: 1 }), [
+    { key: 1000, key2: 'u1', count: 3, sums: [1500000] },
+    { key: 3000, key2: 'u1', count: 2, sums: [0] },
+  ])
+  assert.deepEqual(await s.aggregate({ groupBy: { attribute: 'retries' } }), [{ key: null, count: 6, sums: [] }, { key: 2, count: 1, sums: [] }])
+  assert.deepEqual(await s.aggregate({ filter: { kind: 'model_generation' }, percentiles: [{ p: 50, of: 'costNanos' }, { p: 100, of: 'totalTokens' }] }), [
+    { key: null, count: 2, sums: [], percentiles: [100000, 150] },
+  ])
+  await s.close()
+
+  const t = await Store.open(newDir(), quiet)
+  const span = (spanId, tags, attributes) => ({ traceId: 't', spanId, kind: 'k', startedAt: 1, tags, attributes })
+  await t.write([span('a', ['x', 'y'], { n: 2 ** 53 + 2, ok: true }), span('b', ['x', 'x'], { n: 1.5, ok: false }), span('c', [], null)])
+  await t.commit()
+  // a span with two tags is in two groups (4 in all for 3 spans); a tag given twice counts once
+  assert.deepEqual(await t.aggregate({ groupBy: { field: 'tag' } }), [
+    { key: null, count: 1, sums: [] },
+    { key: 'x', count: 2, sums: [] },
+    { key: 'y', count: 1, sums: [] },
+  ])
+  // the key keeps its type
+  assert.deepEqual(await t.aggregate({ groupBy: { attribute: 'ok' } }), [
+    { key: null, count: 1, sums: [] },
+    { key: false, count: 1, sums: [] },
+    { key: true, count: 1, sums: [] },
+  ])
+  assert.deepEqual(await t.aggregate({ filter: { not: { tag: 'y' } }, groupBy: { attribute: 'n' } }), [{ key: null, count: 1, sums: [] }, { key: 1.5, count: 1, sums: [] }])
+  // a whole-number key above 2^53 would come back rounded: refused
+  await assert.rejects(t.aggregate({ groupBy: { attribute: 'n' } }), /9007199254740994 is larger than 2\^53/)
+  await t.close()
+})
+
 test('read-only open sees commits and refuses writes; a second writer is refused', async () => {
   const dir = newDir()
   const w = await Store.open(dir, quiet)

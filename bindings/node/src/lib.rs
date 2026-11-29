@@ -108,6 +108,14 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             let q: mc::AggregateQuery = parse(arg)?;
             let rows = s.aggregate_query(&q).map_err(e)?;
             rows.iter().flat_map(|r| r.sums.iter().copied().chain(r.percentiles.iter().flatten().copied())).try_for_each(exact)?;
+            // a group key that is a whole number (an attribute value)
+            for key in rows.iter().flat_map(|r| [Some(&r.key), r.key2.as_ref()]).flatten() {
+                match key {
+                    mc::GroupKey::Num(mc::Num::Int(i)) => exact(i.unsigned_abs())?,
+                    mc::GroupKey::Num(mc::Num::UInt(u)) => exact(*u)?,
+                    _ => {}
+                }
+            }
             out(rows)
         }
         "spanCount" => out(s.span_count()),

@@ -325,10 +325,21 @@ export interface SessionTraces {
   traces: TraceRef[]
 }
 
-export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name'
+/**
+ * tag: one group per tag. A span with two tags is in both groups, so the counts of the groups add up to more than
+ * the spans; a tag given twice on one span counts once; a span with no tag has the key null.
+ */
+export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name' | 'tag'
 
-/** all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch. */
-export type GroupBy = 'all' | { field: StrField } | { time: { bucketMs: number } }
+/**
+ * all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch (a
+ * bucket of a day is a UTC day); only buckets with a span are returned.
+ * attribute: one group per value at this attribute path, read as in the attributes filter ('user.plan'). The key
+ * keeps its type (text, number, true or false; 1.0 is 1). A span with a list there is in the group of each value;
+ * a span with no value there (no such path, null, an object) has the key null. Attributes have no column: a path
+ * with very many values is slow.
+ */
+export type GroupBy = 'all' | { field: StrField } | { attribute: string } | { time: { bucketMs: number } }
 
 /**
  * A sum per group. costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
@@ -337,8 +348,9 @@ export type GroupBy = 'all' | { field: StrField } | { time: { bucketMs: number }
 export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos' | 'durationMs' | 'errorCount'
 
 /**
- * A percentile of span duration (ms) per group; spans that have not ended do not count.
- * Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n durations (p 0 = shortest, p 100 = longest).
+ * A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with no
+ * value do not count: for the duration, spans that have not ended; for the cost, spans with no cost.
+ * Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
  * approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
  */
 export interface Percentile {
@@ -346,12 +358,17 @@ export interface Percentile {
   p: number
   /** Default false. */
   approx?: boolean | null
+  /** Default 'durationMs'. 'errorCount' is an error. */
+  of?: 'durationMs' | 'costNanos' | 'totalTokens' | 'inputTokens' | 'outputTokens' | null
 }
 
 /** count: the row's count. sum: its sums[i]. percentile: its percentiles[i]. */
 export type GroupSortBy = 'count' | { sum: number } | { percentile: number }
 
-/** Ties: key ascending. Rows with no value (a percentile of a group where no span has ended) come last. */
+/**
+ * Ties: key ascending. Rows with no value (a percentile of a group where no span has a value) come last.
+ * With thenBy the sort is of the series, not of the rows: see AggregateQuery.thenBy.
+ */
 export interface GroupSort {
   by: GroupSortBy
   /** Default 'desc'. */
@@ -362,22 +379,38 @@ export interface AggregateQuery {
   filter?: Filter | null
   /** Default 'all'. */
   groupBy?: GroupBy | null
+  /**
+   * A second key, for a time series per value. groupBy must be a time bucket; thenBy is a field or an attribute.
+   * One row per bucket and value: `key` is the bucket, `key2` the value. Cost per model per hour:
+   * `{ groupBy: { time: { bucketMs: 3600000 } }, thenBy: { field: 'model' }, metrics: ['costNanos'] }`.
+   *
+   * A series is one value over all buckets. `sort` and `limit` are about the series, not single rows: the series
+   * are put in order by their count, sum or percentile over all matching spans (default: by key), the first
+   * `limit` series are kept, and every bucket of a kept series is returned. Rows come by bucket (oldest first),
+   * and inside a bucket in the order of the series.
+   */
+  thenBy?: { field: StrField } | { attribute: string } | null
   metrics?: Metric[] | null
   percentiles?: Percentile[] | null
   /** Default: rows by key. */
   sort?: GroupSort | null
-  /** Keep the first `limit` rows after sort (top-N). Default: every row. */
+  /** Keep the first `limit` rows after sort (top-N). With thenBy: the first `limit` series. Default: every row. */
   limit?: number | null
 }
 
+/** The value; for an attribute also a number, true or false. null: groupBy 'all', or spans with no value. Rows by key: null, then text, then true and false, then numbers. */
+export type GroupKey = string | number | boolean | null
+
 export interface GroupRow {
-  /** groupBy 'all': null. field: the value, or null for spans with no value. time: the bucket start. */
-  key: string | number | null
+  /** groupBy 'all': null. field or attribute: the value, or null for spans with no value. time: the bucket start. */
+  key: GroupKey
+  /** The value of thenBy (`key` is then the time bucket). Absent when the query has no thenBy. */
+  key2?: GroupKey
   /** Number of spans in the group. */
   count: number
   /** One exact integer sum per requested metric, in the requested order. */
   sums: number[]
-  /** One duration (ms) per requested percentile, in the requested order; null when no span of the group has ended. Absent when the query asks for none. */
+  /** One value per requested percentile, in the requested order (ms for a duration); null when no span of the group has a value. Absent when the query asks for none. */
   percentiles?: (number | null)[]
 }
 

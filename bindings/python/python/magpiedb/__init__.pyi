@@ -356,10 +356,15 @@ class SessionTraces(TypedDict):
     session: SessionRef
     traces: List[TraceRef]
 
-StrField = Literal["traceId", "kind", "model", "userId", "sessionId", "name"]
+#: tag: one group per tag. A span with two tags is in both groups, so the counts of the groups add up to more than
+#: the spans; a tag given twice on one span counts once; a span with no tag has the key None.
+StrField = Literal["traceId", "kind", "model", "userId", "sessionId", "name", "tag"]
 
 class _ByField(TypedDict):
     field: StrField
+
+class _ByAttribute(TypedDict):
+    attribute: str
 
 class _Bucket(TypedDict):
     bucketMs: int
@@ -367,23 +372,31 @@ class _Bucket(TypedDict):
 class _ByTime(TypedDict):
     time: _Bucket
 
-#: all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch.
-GroupBy = Union[Literal["all"], _ByField, _ByTime]
+#: all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch (a
+#: bucket of a day is a UTC day); only buckets with a span are returned.
+#: attribute: one group per value at this attribute path, read as in the attributes filter ("user.plan"). The key
+#: keeps its type (str, int or float, bool; 1.0 is 1). A span with a list there is in the group of each value; a
+#: span with no value there (no such path, None, a dict) has the key None. Attributes have no column: a path with
+#: very many values is slow.
+GroupBy = Union[Literal["all"], _ByField, _ByAttribute, _ByTime]
 
 #: costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
 #: errorCount: failed spans (status 'error' or an error message).
 Metric = Literal["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs", "errorCount"]
 
 class Percentile(TypedDict, total=False):
-    """A percentile of span duration (ms) per group; spans that have not ended do not count.
+    """A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with
+    no value do not count: for the duration, spans that have not ended; for the cost, spans with no cost.
 
-    Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n durations (p 0 = shortest, p 100 = longest).
+    Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
     approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
     """
     #: 0 to 100, at most 4 decimals. Required.
     p: float
     #: Default False.
     approx: Optional[bool]
+    #: Default "durationMs". "errorCount" is an error.
+    of: Optional[Literal["durationMs", "costNanos", "totalTokens", "inputTokens", "outputTokens"]]
 
 class _SumIndex(TypedDict):
     sum: int
@@ -395,7 +408,8 @@ class _PercentileIndex(TypedDict):
 GroupSortBy = Union[Literal["count"], _SumIndex, _PercentileIndex]
 
 class GroupSort(TypedDict, total=False):
-    """Ties: key ascending. Rows with no value (a percentile of a group where no span has ended) come last."""
+    """Ties: key ascending. Rows with no value (a percentile of a group where no span has a value) come last.
+    With thenBy the sort is of the series, not of the rows: see AggregateQuery.thenBy."""
     #: Required.
     by: GroupSortBy
     #: Default 'desc'.
@@ -405,22 +419,38 @@ class AggregateQuery(TypedDict, total=False):
     filter: Optional[Filter]
     #: Default 'all'.
     groupBy: Optional[GroupBy]
+    #: A second key, for a time series per value. groupBy must be a time bucket; thenBy is a field or an attribute.
+    #: One row per bucket and value: `key` is the bucket, `key2` the value. Cost per model per hour:
+    #: {"groupBy": {"time": {"bucketMs": 3600000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}.
+    #:
+    #: A series is one value over all buckets. `sort` and `limit` are about the series, not single rows: the series
+    #: are put in order by their count, sum or percentile over all matching spans (default: by key), the first
+    #: `limit` series are kept, and every bucket of a kept series is returned. Rows come by bucket (oldest first),
+    #: and inside a bucket in the order of the series.
+    thenBy: Optional[Union[_ByField, _ByAttribute]]
     metrics: Optional[List[Metric]]
     percentiles: Optional[List[Percentile]]
     #: Default: rows by key.
     sort: Optional[GroupSort]
-    #: Keep the first `limit` rows after sort (top-N). Default: every row.
+    #: Keep the first `limit` rows after sort (top-N). With thenBy: the first `limit` series. Default: every row.
     limit: Optional[int]
 
+#: The value; for an attribute also an int, a float or a bool. None: groupBy 'all', or spans with no value. Rows by
+#: key: None, then text, then True and False, then numbers.
+GroupKey = Union[str, int, float, bool, None]
+
 class GroupRow(TypedDict, total=False):
-    #: groupBy 'all': None. field: the value, or None for spans with no value. time: the bucket start. Always set.
-    key: Union[str, int, None]
+    #: groupBy 'all': None. field or attribute: the value, or None for spans with no value. time: the bucket start.
+    #: Always set.
+    key: GroupKey
+    #: The value of thenBy (`key` is then the time bucket). Absent when the query has no thenBy.
+    key2: GroupKey
     #: Number of spans in the group. Always set.
     count: int
     #: One exact integer sum per requested metric, in the requested order. Always set.
     sums: List[int]
-    #: One duration (ms) per requested percentile, in the requested order; None when no span of the group has ended.
-    #: Absent when the query asks for none.
+    #: One value per requested percentile, in the requested order (ms for a duration); None when no span of the
+    #: group has a value. Absent when the query asks for none.
     percentiles: List[Optional[int]]
 
 #: What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine.
