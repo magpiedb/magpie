@@ -6,7 +6,7 @@ Rules and verified facts for any AI agent (or person) that works in this repo. R
 
 Magpie is a trace store for AI agents: full-text search over prompts, whole-trace queries, and sums, in one engine. Rust core on Tantivy. It is a product in progress, not a scratch repo.
 
-Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main doors are OpenTelemetry (`magpie-server`) and the library (Rust, Node, later Python). Framework adapters such as `bindings/mastra` are thin and optional. Learn from other products (Langfuse, LangSmith, Datadog, Braintrust, Mastra) through public docs and open code only; never copy private company code or details into this repo.
+Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main doors are OpenTelemetry (`magpie-server`) and the library (Rust, Node, later Python). Framework adapters such as `bindings/mastra` are thin and optional. Never publish anything with the Mastra name: `bindings/mastra/package.json` stays `"private": true`, and no release workflow publishes it (Anurag, 2026-11-29). Learn from other products (Langfuse, LangSmith, Datadog, Braintrust, Mastra) through public docs and open code only; never copy private company code or details into this repo.
 
 - Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
