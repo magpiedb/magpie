@@ -64,6 +64,18 @@ class Store:
     def drop_before(self, cutoff_ms):
         return self._call("drop_before", cutoff_ms)
 
+    def delete_traces(self, what):
+        return self._call("delete_traces", what)
+
+    def delete_user(self, user_id):
+        return self._call("delete_traces", {"userId": user_id})
+
+    def delete_session(self, session_id):
+        return self._call("delete_traces", {"sessionId": session_id})
+
+    def purge_deleted(self):
+        return self._call("purge_deleted")
+
     def commit(self):
         return self._call("commit")
 

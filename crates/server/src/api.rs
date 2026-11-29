@@ -11,14 +11,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use magpiedb::{
-    AggregateQuery, Error, ExportQuery, Filter, Score, ScoreExportQuery, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery,
-    TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
+    AggregateQuery, DeleteReport, DeleteTraces, Error, ExportQuery, Filter, PurgeReport, Score, ScoreExportQuery, SearchQuery, SessionList, SessionQuery, SessionTraces, Span,
+    SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{tenant_of, Failure, Server, TENANT_HEADER};
+use crate::{tenant_of, write_failure, Failure, Server, TENANT_HEADER};
 
 /// The most spans or traces one query returns. (Left out, `limit` is `magpiedb::DEFAULT_LIMIT`.)
 const MAX_LIMIT: usize = 10_000;
@@ -38,6 +38,8 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/scores", post(write_scores))
         .route("/v1/sessions/find", post(find_sessions))
         .route("/v1/sessions/{id}", get(get_session))
+        .route("/v1/traces/delete", post(delete_traces))
+        .route("/v1/purge", post(purge_deleted))
 }
 
 pub(crate) struct ApiError(StatusCode, String);
@@ -223,6 +225,20 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
         .collect::<Result<Vec<_>, _>>()?;
     let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
     Ok(Json(serde_json::json!({ "written": n })))
+}
+
+/// Deletes whole traces for privacy (`Store::delete_traces`). The body is which traces: `{"userId": ..}`,
+/// `{"sessionId": ..}`, `{"traceIds": [..]}` or `{"filter": traceFilter}`. The answer comes after the commit: from
+/// then on no query gives the data. A tenant with no store has nothing to delete: `404`, and no folder is made.
+async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
+    let what: DeleteTraces = serde_json::from_slice(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
+    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
+}
+
+/// Takes the bytes of deleted data off the disk (`Store::purge_deleted`). Answers when it is done: on a large
+/// store that can take minutes, so give the client a long timeout.
+async fn purge_deleted(State(srv): State<Server>, h: HeaderMap) -> Reply<PurgeReport> {
+    Ok(Json(srv.blocking(tenant(&h)?, false, |s| s.purge_deleted()).await?.map_err(write_failure)?))
 }
 
 #[cfg(test)]

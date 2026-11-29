@@ -141,6 +141,47 @@ test('dropBefore removes old spans by whole hours; retentionMs does it on a time
   await assert.rejects(Store.open(newDir(), { retentionMs: -1 }), /invalid value: integer `-1`/)
 })
 
+test('deleteTraces removes whole traces by user, session, ids and filter; purgeDeleted takes the bytes off the disk', async () => {
+  const dir = newDir()
+  const s = await Store.open(dir, { ...quiet, compression: 'lz4' })
+  const secret = 'qzjxkvwpyhgfdmtbnrslcaeiouxqpwzmkjvhgfbdy'
+  await s.write(spans())
+  await s.write([{ traceId: 't2', spanId: 'x2', parentSpanId: 'r2', kind: 'tool_call', userId: 'u1', startedAt: 2200, input: secret }])
+  await s.write([{ traceId: 't4', spanId: 'r4', kind: 'agent_run', userId: 'u3', startedAt: 4000, input: 'this one stays' }])
+  await s.writeScores([{ traceId: 't1', name: 'q', value: 1, at: 1 }, { traceId: 't2', name: 'q', value: 1, at: 1 }, { traceId: 'ghost', name: 'q', value: 1, at: 1 }])
+  // No commit before it: the delete commits. u1 has t1 and t3, and one span in t2 (of u2): all three go whole.
+  const r = await s.deleteUser('u1')
+  assert.deepEqual([r.tracesDeleted, r.spansDeleted, r.scoresDeleted, r.segmentsTouched], [3, 8, 2, 1])
+  assert.ok(r.segmentsWithDeleted >= 1)
+  assert.deepEqual([await s.spanCount(), await s.traceCount(), await s.count({ userId: 'u1' }), await s.count({ userId: 'u2' }), await s.count({ text: { words: secret } })], [1, 1, 0, 0, 0])
+  assert.deepEqual([await s.getTrace('t1'), await s.getScores('t2'), (await s.findSessions({})).count, (await s.aggregate({})).map((x) => x.count)], [[], [], 0, [1]])
+  // The text is hidden but still in a file, until the purge.
+  const holds = (f) => {
+    try { return fs.statSync(f).isFile() && fs.readFileSync(f).includes(secret) } catch { return false } // a file that a merge just removed
+  }
+  const inFiles = () => fs.readdirSync(dir, { recursive: true }).some((f) => holds(path.join(dir, f)))
+  assert.equal(inFiles(), true)
+  const p = await s.purgeDeleted()
+  assert.deepEqual([p.segmentsWithDeleted, p.docsRemoved >= 8, p.bytesBefore > 0 && p.bytesAfter > 0], [0, true, true])
+  assert.equal(inFiles(), false)
+  assert.equal(await s.count({ text: { words: 'stays' } }), 1)
+  // A span that comes after the delete stays. Then the other three ways to name traces.
+  await s.write(spans())
+  assert.deepEqual(await s.deleteSession('s1').then((x) => [x.tracesDeleted, x.spansDeleted]), [1, 3])
+  assert.deepEqual(await s.deleteTraces({ traceIds: ['t2', 'ghost', 'nope'] }).then((x) => [x.tracesDeleted, x.spansDeleted, x.scoresDeleted]), [1, 2, 1])
+  assert.deepEqual(await s.deleteTraces({ filter: { or: [{ hasError: true }, { anySpan: [{ text: { words: 'lookup' } }] }] } }).then((x) => [x.tracesDeleted, x.spansDeleted]), [1, 2])
+  assert.deepEqual([await s.spanCount(), await s.traceCount()], [1, 1])
+  await assert.rejects(s.deleteTraces({ filter: {} }), /no condition/)
+  await assert.rejects(s.deleteUser(''), /empty/)
+  await assert.rejects(s.deleteTraces({ user: 'u1' }), /deleteTraces: unknown variant `user`/)
+  await assert.rejects(s.deleteTraces({ filter: { usrId: 'u1' } }), /unknown field `usrId`/)
+  await s.close()
+  const ro = await Store.open(dir, { readOnly: true })
+  await assert.rejects(ro.deleteUser('u1'), /read-only/)
+  await assert.rejects(ro.purgeDeleted(), /read-only/)
+  await ro.close()
+})
+
 test('deleteTrace removes spans, scores and summary', async () => {
   const s = await filled()
   await s.writeScores([{ traceId: 't2', name: 'q', value: 1, at: 1 }])

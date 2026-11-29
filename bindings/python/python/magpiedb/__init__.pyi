@@ -551,6 +551,52 @@ class DropReport(TypedDict):
     #: Span segments that held old spans only: they went as whole files, with no merge.
     segmentsRemoved: int
 
+class _DeleteUser(TypedDict):
+    #: Every trace that has a span with this `userId`. A trace with spans of two users goes whole.
+    userId: str
+
+class _DeleteSession(TypedDict):
+    #: Every trace that has a span with this `sessionId`.
+    sessionId: str
+
+class _DeleteIds(TypedDict):
+    #: These traces. Scores of a listed trace go also when the trace has no span.
+    traceIds: Sequence[str]
+
+class _DeleteFilter(TypedDict):
+    #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error.
+    filter: TraceFilter
+
+#: Which traces `Store.delete_traces` removes: exactly one of the four.
+DeleteTraces = Union[_DeleteUser, _DeleteSession, _DeleteIds, _DeleteFilter]
+
+class DeleteReport(TypedDict):
+    """What `Store.delete_traces` did. When the call returns, the delete is committed."""
+
+    tracesDeleted: int
+    spansDeleted: int
+    scoresDeleted: int
+    #: Span segments that held a deleted span.
+    segmentsTouched: int
+    #: Segments that hold deleted documents after this delete. Their bytes are still in the files of the store;
+    #: `purge_deleted` brings this to 0.
+    segmentsWithDeleted: int
+
+class PurgeReport(TypedDict):
+    """What `Store.purge_deleted` did."""
+
+    #: Segments written again without their deleted documents.
+    segmentsRewritten: int
+    #: Live documents written again: the cost.
+    docsRewritten: int
+    #: Deleted documents that left the files.
+    docsRemoved: int
+    #: Segments that hold deleted documents when the call ends. 0 unless other writes ran during the call.
+    segmentsWithDeleted: int
+    #: Bytes of all files of the store before and after.
+    bytesBefore: int
+    bytesAfter: int
+
 class MagpieError(Exception):
     """An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write."""
 
@@ -573,6 +619,20 @@ class Store:
         """Retention: removes every span with `startedAt` before `cutoff_ms`, rounded DOWN to a whole hour. A trace
         with no span left goes with its summary and its scores; a trace that keeps spans gets its summary made again
         from them. Commits (first what was written so far, then the drop) and returns when the drop is durable."""
+    def delete_traces(self, what: DeleteTraces) -> DeleteReport:
+        """Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
+        scores. Commits (first what was written so far, then the delete). When it returns, no query gives the deleted
+        data. A span written after the call stays: it starts the trace again. The bytes of the deleted spans stay in
+        the files of the store until `purge_deleted`."""
+    def delete_user(self, user_id: str) -> DeleteReport:
+        """All data of one user: `delete_traces({"userId": user_id})`."""
+    def delete_session(self, session_id: str) -> DeleteReport:
+        """One session: `delete_traces({"sessionId": session_id})`."""
+    def purge_deleted(self) -> PurgeReport:
+        """Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits
+        for it. Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in
+        the answer, no file of the store holds a document that was deleted before the call. The cost is the live
+        documents of those segments (`docsRewritten`). One call serves many deletes."""
     def commit(self) -> int:
         """Makes everything written so far durable and searchable. Returns the commit's operation stamp."""
     def search(self, query: SearchQuery) -> List[SpanRef]:

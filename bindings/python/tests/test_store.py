@@ -111,6 +111,54 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(ids([{"name": "quality", "label": "fail", "source": "human"}]), ["t2"])
             self.assertEqual(ids([{"name": "quality"}, {"name": "hallucination"}]), ["t1"])
 
+    def test_delete_traces_by_user_session_ids_and_filter_and_purge_deleted_takes_the_bytes_off_the_disk(self):
+        d, secret = new_dir(), "qzjxkvwpyhgfdmtbnrslcaeiouxqpwzmkjvhgfbdy"
+
+        def in_files():
+            for folder, _, names in os.walk(d):
+                for name in names:
+                    try:
+                        with open(os.path.join(folder, name), "rb") as f:
+                            if secret.encode() in f.read():
+                                return True
+                    except FileNotFoundError:  # a file that a merge just removed
+                        pass
+            return False
+
+        with Store.open(d, compression="lz4", **QUIET) as s:
+            s.write(spans())
+            s.write([{"traceId": "t2", "spanId": "x2", "parentSpanId": "r2", "kind": "tool_call", "userId": "u1", "startedAt": 2200, "input": secret}])
+            s.write([{"traceId": "t4", "spanId": "r4", "kind": "agent_run", "userId": "u3", "startedAt": 4000, "input": "this one stays"}])
+            s.write_scores([{"traceId": t, "name": "q", "value": 1, "at": 1} for t in ("t1", "t2", "ghost")])
+            # No commit before it: the delete commits. u1 has t1 and t3, and one span in t2 (of u2): all three go whole.
+            r = s.delete_user("u1")
+            self.assertEqual((r["tracesDeleted"], r["spansDeleted"], r["scoresDeleted"], r["segmentsTouched"]), (3, 8, 2, 1))
+            self.assertGreaterEqual(r["segmentsWithDeleted"], 1)
+            self.assertEqual((s.span_count(), s.trace_count(), s.count({"userId": "u1"}), s.count({"userId": "u2"}), s.count({"text": {"words": secret}})), (1, 1, 0, 0, 0))
+            self.assertEqual((s.get_trace("t1"), s.get_scores("t2"), s.find_sessions({})["count"], [x["count"] for x in s.aggregate({})]), ([], [], 0, [1]))
+            # The text is hidden but still in a file, until the purge.
+            self.assertTrue(in_files())
+            p = s.purge_deleted()
+            self.assertEqual((p["segmentsWithDeleted"], p["docsRemoved"] >= 8, p["bytesBefore"] > 0 and p["bytesAfter"] > 0), (0, True, True))
+            self.assertFalse(in_files())
+            self.assertEqual(s.count({"text": {"words": "stays"}}), 1)
+            # A span that comes after the delete stays. Then the other three ways to name traces.
+            s.write(spans())
+            r = s.delete_session("s1")
+            self.assertEqual((r["tracesDeleted"], r["spansDeleted"]), (1, 3))
+            r = s.delete_traces({"traceIds": ["t2", "ghost", "nope"]})
+            self.assertEqual((r["tracesDeleted"], r["spansDeleted"], r["scoresDeleted"]), (1, 2, 1))
+            r = s.delete_traces({"filter": {"or": [{"hasError": True}, {"anySpan": [{"text": {"words": "lookup"}}]}]}})
+            self.assertEqual((r["tracesDeleted"], r["spansDeleted"]), (1, 2))
+            self.assertEqual((s.span_count(), s.trace_count()), (1, 1))
+            for bad, why in (({"filter": {}}, "no condition"), ({"userId": ""}, "empty"), ({"user": "u1"}, "delete_traces: unknown variant `user`"), ({"filter": {"usrId": "u1"}}, "unknown field `usrId`")):
+                with self.assertRaisesRegex(MagpieError, why):
+                    s.delete_traces(bad)
+        with Store.open(d, read_only=True) as ro:
+            for call in (lambda: ro.delete_user("u1"), ro.purge_deleted):
+                with self.assertRaisesRegex(MagpieError, "read-only"):
+                    call()
+
     def test_drop_before_removes_old_spans_by_whole_hours_and_retention_ms_does_it_on_a_timer(self):
         H = 3_600_000
         with Store.open(new_dir(), **QUIET) as s:

@@ -133,6 +133,8 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "writeScores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
         "deleteTrace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
         "dropBefore" => out(s.drop_before(parse::<i64>(arg).map_err(|e| format!("dropBefore: the cutoff must be a whole number of milliseconds: {e}"))?).map_err(e)?),
+        "deleteTraces" => out(s.delete_traces(&parse::<mc::DeleteTraces>(arg).map_err(|e| format!("deleteTraces: {e}"))?).map_err(e)?),
+        "purgeDeleted" => out(s.purge_deleted().map_err(e)?),
         "commit" => out(s.commit().map_err(e)?),
         "search" => out(s.search_query(&parse(arg)?).map_err(e)?.spans),
         "searchPage" => out(s.search_query(&parse(arg)?).map_err(e)?),

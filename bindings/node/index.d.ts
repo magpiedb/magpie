@@ -518,6 +518,45 @@ export interface DropReport {
   segmentsRemoved: number
 }
 
+/**
+ * Which traces `deleteTraces` removes. Exactly one of:
+ * - `{ userId }`: every trace that has a span with this `userId`. A trace with spans of two users goes whole.
+ * - `{ sessionId }`: every trace that has a span with this `sessionId`.
+ * - `{ traceIds }`: these traces. Scores of a listed trace go also when the trace has no span.
+ * - `{ filter }`: every trace that `findTraces` gives for this filter. A filter with no condition is an error: it
+ *   matches every trace.
+ */
+export type DeleteTraces = { userId: string } | { sessionId: string } | { traceIds: string[] } | { filter: TraceFilter }
+
+/** What `deleteTraces` did. When the promise resolves, the delete is committed. */
+export interface DeleteReport {
+  tracesDeleted: number
+  spansDeleted: number
+  scoresDeleted: number
+  /** Span segments that held a deleted span. */
+  segmentsTouched: number
+  /**
+   * Segments that hold deleted documents after this delete. Their bytes are still in the files of the store;
+   * `purgeDeleted` brings this to 0.
+   */
+  segmentsWithDeleted: number
+}
+
+/** What `purgeDeleted` did. */
+export interface PurgeReport {
+  /** Segments written again without their deleted documents. */
+  segmentsRewritten: number
+  /** Live documents written again: the cost. */
+  docsRewritten: number
+  /** Deleted documents that left the files. */
+  docsRemoved: number
+  /** Segments that hold deleted documents when the call ends. 0 unless other writes ran during the call. */
+  segmentsWithDeleted: number
+  /** Bytes of all files of the store before and after. */
+  bytesBefore: number
+  bytesAfter: number
+}
+
 /** A trace store in one directory. One writer per directory; any number of read-only stores. */
 export declare class Store {
   private constructor()
@@ -537,6 +576,24 @@ export declare class Store {
    * Commits (first what was written so far, then the drop) and resolves when the drop is durable.
    */
   dropBefore(cutoffMs: number): Promise<DropReport>
+  /**
+   * Deletes whole traces for privacy: every trace that `what` matches, with all its spans, its summary and its
+   * scores. Commits (first what was written so far, then the delete). When the promise resolves, no query gives
+   * the deleted data. A span written after the call stays: it starts the trace again. The bytes of the deleted
+   * spans stay in the files of the store until `purgeDeleted`.
+   */
+  deleteTraces(what: DeleteTraces): Promise<DeleteReport>
+  /** All data of one user: `deleteTraces({ userId })`. */
+  deleteUser(userId: string): Promise<DeleteReport>
+  /** One session: `deleteTraces({ sessionId })`. */
+  deleteSession(sessionId: string): Promise<DeleteReport>
+  /**
+   * Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits for
+   * it. Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in the
+   * answer, no file of the store holds a document that was deleted before the call. The cost is the live
+   * documents of those segments (`docsRewritten`). One call serves many deletes.
+   */
+  purgeDeleted(): Promise<PurgeReport>
   /** Makes everything written so far durable and searchable. Returns the commit's operation stamp. */
   commit(): Promise<number>
   /** Matching spans, sorted by time: the rows of `searchPage`. */

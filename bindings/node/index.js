@@ -30,6 +30,10 @@ class Store {
   writeScores(scores) { return this.#call('writeScores', scores) }
   async deleteTrace(traceId) { await this.#call('deleteTrace', traceId) }
   dropBefore(cutoffMs) { return this.#call('dropBefore', cutoffMs) }
+  deleteTraces(what) { return this.#call('deleteTraces', what) }
+  deleteUser(userId) { return this.#call('deleteTraces', { userId }) }
+  deleteSession(sessionId) { return this.#call('deleteTraces', { sessionId }) }
+  purgeDeleted() { return this.#call('purgeDeleted') }
   commit() { return this.#call('commit') }
   search(query) { return this.#call('search', query) }
   searchPage(query) { return this.#call('searchPage', query) }
