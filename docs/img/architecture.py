@@ -89,7 +89,7 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 29 Nov 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 30 Nov 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
@@ -124,15 +124,15 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Keep data for N days. Delete one user's data. Search inside a word. OR / NOT filters. Sums of scores. Hide private data. "
+          "Keep data for N days. Delete one user's data. Search inside a word. Numbers per hour and per model. Export. Sums of scores. Hide private data. "
           "Import from other trace tools. Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
 
 
 def engine():
-    p = Pic(1250, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 29 Nov 2026.")
-    p.frame(40, 120, 470, 890, "Write path")
+    p = Pic(1310, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 30 Nov 2026.")
+    p.frame(40, 120, 470, 950, "Write path")
     steps = [
         ("write / upsert / scores", "The app or the server gives spans. upsert replaces a span that was sent before."),
         ("Write log", "Saved on disk first. After a crash, no accepted write is lost."),
@@ -145,7 +145,7 @@ def engine():
         p.box(64, y, 422, 135, title, body, "built", size=18)
         if i:
             p.arrow(275, y - 30, 275, y - 1)
-    p.frame(565, 120, 470, 890, "On disk: one folder")
+    p.frame(565, 120, 470, 950, "On disk: one folder")
     p.box(589, 180, 422, 240, "Span index", "One document per span.\n- All words of input and output, with their positions, so phrases work.\n"
           "- Columns for time, kind, model, user, session, tokens, cost, errors.\n- The full span, compressed.", "built", size=18)
     p.box(589, 445, 422, 250, "traces/ index", "Small rows that the writer keeps exact:\n- one summary per trace\n- one row per session\n- scores\n"
@@ -154,11 +154,11 @@ def engine():
     p.box(589, 885, 422, 100, "Readers", "A read-only process sees both indexes at one commit.", "built", size=18)
     p.arrow(510, 560, 564, 560)
     p.arrow(1035, 560, 1089, 560)
-    p.frame(1090, 120, 470, 890, "Read path")
+    p.frame(1090, 120, 470, 950, "Read path")
     reads = [
-        ("search / count", "Words, phrases and filters on spans."),
+        ("search / count", "Words and phrases in every script. Filters with AND, OR, NOT."),
         ("get_trace", "Every span of one trace: the tree."),
-        ("find_traces", "A tool failed AND model X ran in another span. The join uses trace numbers, not id text."),
+        ("find_traces", "A tool failed AND model X ran in another span. Also by the cost, time and tokens of a trace. Joins compare trace numbers, not id text."),
         ("find_sessions", "One row per conversation, with its totals."),
         ("aggregate", "Tokens, cost, errors, p95 time, per model, user or hour. Whole hours come from saved sums."),
         ("Lists", "The newest files first, then stop. A cursor for the next page. Short previews."),
@@ -168,10 +168,10 @@ def engine():
         h = 76 + 26 * len(wrap(body, 382, 18))
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
-    p.box(40, 1050, 1520, 115, "Next in the engine (planned)",
-          "Retention: drop old traces by time. Deletes by user, session or filter. Search inside a word. OR / NOT filters and filters on trace totals. "
+    p.box(40, 1110, 1520, 115, "Next in the engine (planned)",
+          "Retention: drop old traces by time. Deletes by user, session or filter. Search inside a word. A time series grouped by a field. A light list of the spans of a big trace. "
           "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Export as plain files.", "planned")
-    p.legend(1216)
+    p.legend(1276)
     p.save("engine.svg")
 
 
