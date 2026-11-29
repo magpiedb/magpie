@@ -43,6 +43,9 @@ Mistakes already made here (do not repeat):
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
+- Two merge rules gave the same counts in a measurement. The cause was a third thing (the merge limit after a reopen). When two variants give the same numbers, check that the switch works before you write about them.
+- A smoke test said "the segment is not written again" and still passed with the rule turned off: its segments were too small to count as finished. Plant the bug to see the test fail.
+- Two branches each added tests at the end of one file. Git put the last lines they share (`Ok(())` and `}`) after the conflict block, and "keep both sides" left the first test open. After a conflict, run `cargo check --workspace --all-targets` before the long test script.
 
 ## Rule 2: timed runs need a quiet machine
 
@@ -91,6 +94,7 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
 cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
+cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -148,6 +152,12 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Both indexes merge with our own rule (`merge.rs`, `CappedMerges`), never Tantivy's `LogMergePolicy`: its merges have no size limit (one `traces/` segment once held 86% of the summaries, F21, D23) and it ignores time. Our rule merges only neighbours in time, so no two segments cover the same time (D35). Lists that stop early (D36) and cheap retention depend on that. Before you change the rule, run `magpie-scale segments` on a 10 M store: "segments that cover one moment" must stay 1.0. Three versions were needed (F29): a merge rule is not done until that report and a back-to-back timed run say so.
 - Tantivy gives a merge rule only the segments that no running merge holds. Without the others, the segments on both sides of a running merge look like neighbours. Our rule reads all committed segments (`committed_of`) and treats the missing ones as walls.
 - Lists sorted by time (`top_by_time` in `query.rs`) visit segments from the best time on and stop early (D36). They trust the time range in each segment's column header, and they skip a segment whose time column is empty: every span, summary and session row must carry its time field.
+- A drop (`Store::drop_before`, D40) is a commit of its own, and its commit record holds only the cutoff. Never put other work in that commit: `repair` finishes a half-done drop from the cutoff alone (`finish_drop`).
+- Everything made from spans must be handled in `Writer::drop_inner`, and in the two references: `State::drop_before` in `tests/model.rs` and `Op::Drop` in `stress/src/main.rs`.
+- The drop finds its traces as "summaries that start before the cutoff". That holds only while a summary's start is its earliest live span. The cutoff is a whole hour because the saved sums are per hour: if the row size changes, the cutoff rule changes too.
+- The retention timer sends the drop through the callers' queue. The writer thread must never hold a sender of its own: the thread ends when the queue closes.
+- The merge limit comes from the span sizes in the commit payload (D42), never from the spans written since the open. A store drops only while it is open: the server opens every tenant store once per hour for this.
+- A segment that crosses the retention cutoff keeps its dead documents (D41). The cutoff for that rule (`retire_before`) is in memory only.
 - Never drop an `IndexWriter` without `wait_merging_threads` if the folder can be opened again in this process: Tantivy frees the lock at once and still runs queued tasks (the end of a merge writes `meta.json` and deletes files). The writer thread waits on `close` and on drop (F24).
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.

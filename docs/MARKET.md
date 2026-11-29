@@ -32,7 +32,7 @@ The four research reports with every link are in `docs/market/`:
 | Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | partly: 50 MB spans pass (F9, F17), traces up to 3,000 spans in the scale test. A 30,000-span trace: not tested. `get_trace` returns every span in full: no light list |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
 | Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions. No sums of scores, no filter on totals |
-| Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | no (ANU-37, ANU-38) |
+| Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | partly: "keep N days" is built (F33); deletes by user or filter are not (ANU-38) |
 | Export and lock-in | 6 | 28 hours to pull 29 M rows by API | all rows of a filter as plain files | no |
 | Cost of hosted plans | 4 (weak) | | | not a proven theme |
 
@@ -108,7 +108,7 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
-| Retention the customer sets | 5 yes, 4 by plan only | delete data older than N days per tenant, on a timer; say how late it can be | no | ANU-37 |
+| Retention the customer sets | 5 yes, 4 by plan only | delete data older than N days per tenant, on a timer; say how late it can be | yes (F33): `drop_before` and the retention option in Rust, Node and Python; `--retention` in the server, one value for all tenants. A span is gone at most 1 h 10 min after it got too old (about 2 h 10 min for a tenant with no requests). No value per tenant | ANU-37 |
 | Delete one trace, and many ids in one call | 7 (1,000 ids per call in two) | by trace id, with its spans and scores | partly: in the library; no server call, one id at a time | ANU-38 |
 | Delete all data of one user in one call | 0 (3 in two steps) | within a stated time, with a way to check it is gone | no | ANU-38 |
 | A stated delete time | 2: "within 15 minutes", "within 6 hours" | a number in the docs, and a test | no | ANU-38 |
@@ -136,7 +136,7 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 
 These are store features that most products have, or that the strongest complaints name, and that Magpie lacks or has not proven.
 
-1. **Keep N days** (ANU-37). 9 of 10 have retention in some form.
+1. **Keep N days**: built (D40, F33, ANU-37). Old data goes as whole files. 9 of 10 have retention in some form.
 2. **Deletes**: many trace ids in one call, all data of a user or a session, by filter, with a count and a stated time (ANU-38). No product has "delete a user" as one call.
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
 4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).

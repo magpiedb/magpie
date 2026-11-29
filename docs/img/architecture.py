@@ -124,7 +124,7 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Keep data for N days. Delete one user's data. Search inside a word. Numbers per hour and per model. Export. Sums of scores. Hide private data. "
+          "Delete one user's data. Search inside a word. Numbers per hour and per model. Export. Sums of scores. Hide private data. "
           "Import from other trace tools. Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
@@ -150,8 +150,8 @@ def engine():
           "- Columns for time, kind, model, user, session, tokens, cost, errors.\n- The full span, compressed.", "built", size=18)
     p.box(589, 445, 422, 250, "traces/ index", "Small rows that the writer keeps exact:\n- one summary per trace\n- one row per session\n- scores\n"
           "- saved sums per hour, kind and model\n- one commit record, for the repair", "built", size=18)
-    p.box(589, 715, 422, 145, "Merges", "Small files are joined in the background, only neighbours in time, up to a size cap. So each file covers one stretch of time.", "built", size=18)
-    p.box(589, 885, 422, 100, "Readers", "A read-only process sees both indexes at one commit.", "built", size=18)
+    p.box(589, 715, 422, 200, "Merges and retention", "Small files are joined in the background, only neighbours in time, up to a size cap. So each file covers one stretch of time, and data older than N days goes as whole files.", "built", size=18)
+    p.box(589, 940, 422, 100, "Readers", "A read-only process sees both indexes at one commit.", "built", size=18)
     p.arrow(510, 560, 564, 560)
     p.arrow(1035, 560, 1089, 560)
     p.frame(1090, 120, 470, 950, "Read path")
@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1110, 1520, 115, "Next in the engine (planned)",
-          "Retention: drop old traces by time. Deletes by user, session or filter. Search inside a word. A time series grouped by a field. A light list of the spans of a big trace. "
+          "Deletes by user, session or filter. Search inside a word. A time series grouped by a field. A light list of the spans of a big trace. "
           "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Export as plain files.", "planned")
     p.legend(1276)
     p.save("engine.svg")

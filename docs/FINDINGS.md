@@ -1540,3 +1540,49 @@ Tantivy's own query parser does the same for a word that its tokenizer splits (`
 **What changes for a user of older builds.** A words query with a sign and no space (`refund,policy`, `a/b`, `can't`) now needs its words next to each other. With a space it is as before.
 
 **Limits.** A part of several words costs a phrase read (positions), not only a word lookup; the time of such queries was not measured. One character of a Thai or Korean run is still not found (F30).
+
+## F33. Retention: old data goes as whole files
+
+**Status: MEASURED for counts** (`results/retention-10m-*.json`, `results/stress-crash-anu37-*.json`; one laptop; made-up data in time order). **Times: NOT MEASURED** (the machine was busy and on battery; the times inside those files are not results). Date: 2026-11-30. Ticket ANU-37. Decisions D40, D41, D42.
+
+**What a user gets.** "Keep 30 days": the store drops older data by itself.
+- `Store::drop_before(cutoff)` removes every span that started before the cutoff. The cutoff is rounded down to a whole hour.
+- `Options::retention` (Node `retentionMs`, Python `retention_ms`, server `--retention 30d`) calls it when the store opens and then every 10 minutes.
+- A span is gone at most 1 hour and 10 minutes after it got too old, while the store is open. The server opens every tenant's store once per hour for this, so about 2 hours and 10 minutes for a tenant with no requests.
+- Dropped spans are out of every answer at once: lists, counts, sums, sessions.
+
+**How.** A drop is a commit of its own (D40). Traces with no span left lose their summaries and their scores. Traces that cross the cutoff keep their newer spans, and their summaries are made again from those. Session rows and the saved sums stay exact (the cutoff is a whole hour because the saved sums are per hour). The file format did not change: a new write-log record and three new optional fields.
+
+**10 M spans of 1 KB over 30 days: 865,471 traces, 12 span segments, 175 files, 8,873,122,374 bytes.** Every run passed its end checks: no span older than the cutoff, the span count, the count from the saved sums, the span counts of all summaries, and the trace ids of the spans against the summaries.
+
+| | The older half in one drop | 29 drops, one per day |
+|---|---|---|
+| Spans dropped | 4,992,912 | 9,666,094 |
+| Traces dropped / cut | 432,132 / 10 | 836,394 / 289 |
+| Span segments | 12 to 8 | 12 to 4 |
+| Segments that went as whole files | 4 | 8 |
+| Documents written again by merges | 0 | 0 |
+| Dead span documents left on disk | 681,107 | 1,033,565 |
+| Files | 175 to 124 | 175 to 68 |
+| Bytes | 8,873,122,374 to 5,057,286,777 | to 1,227,168,930 |
+| The same run with the rule "write again when a third is dead" | 398,177 written again | 5,714,599 written again |
+
+Files: `results/retention-10m-half.json`, `-daily.json`, `-half-rewrite-dead.json`, `-daily-rewrite-dead.json`.
+
+**Two merge rules (D41).** A segment that crosses the cutoff has dead documents at its old end. With one drop per day, the rule "write a segment again when a third of it is dead" wrote 5,714,599 documents again to drop 9,666,094. The rule we use writes none: such a segment keeps its dead documents if all of it gets old within 7 days, and then it goes as a whole file. The price here: at most 1,033,565 dead documents on disk.
+
+**A bug found on the way: a wrong merge limit after a reopen (D42).** The merge limit came from the spans written since the store opened. With none written, the span size was taken as 1 byte and the limit was the largest one. The first commit after an open then merged 8 finished segments: 8,312,726 of 10 M spans written again (`results/retention-10m-first-day-before-the-limit-fix.json`; with the fix 0, `retention-10m-first-day.json`). Each commit now keeps the text bytes and the count of the last 1 to 2 million spans. This bug was in every store that was opened again and then got a commit, not only with retention.
+
+**Tests.**
+- The model test drops at random points and compares with a reference; the crash test drops too (20 kills each at `disk` and `os`: 0 acknowledged writes lost, `results/stress-crash-anu37-*.json`).
+- A stop between the two commits of a drop: `open` finishes the drop (smoke test `crash_between_the_two_commits_of_a_drop`).
+- 11 planted bugs (a summary of a cut trace not made again; saved sums stay; the log replay skips the drop; `open` does not finish a half-done drop; the writer's cache keeps dropped spans; scores stay; session rows not made again; the cutoff not on an hour; the crossing segment written again; earlier writes not committed first; the span size counted from the open): each failed a test.
+
+**Limits.**
+- Counts only. The time of a drop, and any change of the load speed from the merge-limit fix, are not measured (ANU-63).
+- Data in time order. With data imported in no time order, no segment can go whole (F28).
+- The bytes of dropped spans stay in the one segment that crosses the cutoff until that segment goes. A store with little traffic has no fixed limit on that time below 7 days. Deletes for privacy (ANU-38) need a forced rewrite.
+- One value for all tenants of a server. A store drops only while it is open. The machine clock decides: a wrong clock drops data early.
+- A trace that was dropped whole loses its scores. A late span starts it again without them.
+- An older build must not open a store that stopped between the two commits of a drop.
+- A first drop of very many traces holds their ids in memory (only when the store has scores). Not measured.
