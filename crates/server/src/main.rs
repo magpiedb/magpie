@@ -2,13 +2,17 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use magpie_core::{Durability, Options, Store};
+use magpie_server::tenants::Tenants;
 use magpie_server::{genai, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: magpie-server --dir <store directory>
+const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-dir <directory>
+  [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
+  [--tenant-idle-secs 300]       tenants: a store not used this long closes
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
   [--grpc-addr 127.0.0.1:4317]   OTLP/gRPC
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
@@ -16,6 +20,10 @@ const USAGE: &str = "usage: magpie-server --dir <store directory>
 
 struct Args {
     dir: PathBuf,
+    /// One store per tenant in this folder, instead of `dir`.
+    tenants: bool,
+    max_open: usize,
+    idle: Duration,
     http: SocketAddr,
     grpc: SocketAddr,
     durability: Durability,
@@ -26,6 +34,9 @@ fn parse_args() -> Result<Args, String> {
     let mut dir = None;
     let mut a = Args {
         dir: PathBuf::new(),
+        tenants: false,
+        max_open: 100,
+        idle: Duration::from_secs(300),
         http: "127.0.0.1:4318".parse().unwrap(),
         grpc: "127.0.0.1:4317".parse().unwrap(),
         durability: Durability::Disk,
@@ -46,7 +57,14 @@ fn parse_args() -> Result<Args, String> {
         };
         let bad = |e: &dyn std::fmt::Display| format!("{flag} {value:?}: {e}");
         match flag.as_str() {
+            "--dir" | "--tenants-dir" if dir.is_some() => return Err("give one of --dir and --tenants-dir".into()),
             "--dir" => dir = Some(PathBuf::from(&value)),
+            "--tenants-dir" => {
+                dir = Some(PathBuf::from(&value));
+                a.tenants = true;
+            }
+            "--max-open-tenants" => a.max_open = value.parse().map_err(|e| bad(&e))?,
+            "--tenant-idle-secs" => a.idle = Duration::from_secs(value.parse().map_err(|e| bad(&e))?),
             "--http-addr" => a.http = value.parse().map_err(|e| bad(&e))?,
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
@@ -61,7 +79,7 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    a.dir = dir.ok_or("--dir is required")?;
+    a.dir = dir.ok_or("--dir or --tenants-dir is required")?;
     Ok(a)
 }
 
@@ -88,14 +106,43 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let store = match Store::open(&a.dir, Options { durability: a.durability, ..Options::default() }) {
-        Ok(s) => Arc::new(s),
-        Err(e) => {
-            eprintln!("magpie-server: cannot open store {}: {e}", a.dir.display());
-            return ExitCode::FAILURE;
+    // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
+    // `max_open` of them may take writes at once (README "Tenants").
+    let (srv, store, tenants) = if a.tenants {
+        let opts = Options { durability: a.durability, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        match Tenants::new(&a.dir, opts, a.max_open) {
+            Ok(t) => {
+                let t = Arc::new(t);
+                (Server::with_tenants(t.clone(), a.max_body), None, Some(t))
+            }
+            Err(e) => {
+                eprintln!("magpie-server: cannot use {} for tenants: {e}", a.dir.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        match Store::open(&a.dir, Options { durability: a.durability, ..Options::default() }) {
+            Ok(s) => {
+                let s = Arc::new(s);
+                (Server::new(s.clone(), a.max_body), Some(s), None)
+            }
+            Err(e) => {
+                eprintln!("magpie-server: cannot open store {}: {e}", a.dir.display());
+                return ExitCode::FAILURE;
+            }
         }
     };
-    let srv = Server::new(store.clone(), a.max_body);
+    if let Some(t) = &tenants {
+        // Close stores that were idle for `idle`, checked four times per `idle`.
+        let (t, idle) = (t.clone(), a.idle);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep((idle / 4).max(Duration::from_secs(1))).await;
+                let t = t.clone();
+                let _ = tokio::task::spawn_blocking(move || t.sweep(idle)).await;
+            }
+        });
+    }
     let (http, grpc) = match (TcpListener::bind(a.http).await, TcpListener::bind(a.grpc).await) {
         (Ok(h), Ok(g)) => (h, g),
         (Err(e), _) | (_, Err(e)) => {
@@ -103,10 +150,12 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let what = match &store {
+        Some(s) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
+        None => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
+    };
     eprintln!(
-        "magpie-server: store {}, {} spans. OTLP/HTTP and query API on http://{}, OTLP/gRPC on {}. GenAI mapping v{} ({}).",
-        a.dir.display(),
-        store.span_count(),
+        "magpie-server: {what}. OTLP/HTTP and query API on http://{}, OTLP/gRPC on {}. GenAI mapping v{} ({}).",
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),
         genai::MAPPING_VERSION,
@@ -149,16 +198,23 @@ async fn main() -> ExitCode {
         eprintln!("magpie-server: {e}");
         ok = false;
     }
-    let closed = match Arc::try_unwrap(store) {
-        Ok(s) => tokio::task::spawn_blocking(move || s.close()).await.expect("close"),
-        Err(s) => s.commit().map(drop), // a request is still running; dropping the last handle stops the writer
-    };
-    match closed {
-        Ok(()) => eprintln!("magpie-server: store closed"),
-        Err(e) => {
-            eprintln!("magpie-server: closing the store failed: {e}");
-            ok = false;
+    if let Some(store) = store {
+        let closed = match Arc::try_unwrap(store) {
+            Ok(s) => tokio::task::spawn_blocking(move || s.close()).await.expect("close"),
+            Err(s) => s.commit().map(drop), // a request is still running; dropping the last handle stops the writer
+        };
+        match closed {
+            Ok(()) => eprintln!("magpie-server: store closed"),
+            Err(e) => {
+                eprintln!("magpie-server: closing the store failed: {e}");
+                ok = false;
+            }
         }
+    }
+    if let Some(t) = tenants {
+        let all = tokio::task::spawn_blocking(move || t.close_all()).await.expect("close");
+        eprintln!("magpie-server: tenant stores closed{}", if all { "" } else { ", with errors (above)" });
+        ok &= all;
     }
     if ok {
         ExitCode::SUCCESS

@@ -1,0 +1,123 @@
+//! Many tenants (customers) in one server: one store per tenant, in `<root>/<tenant id>` (ANU-34). A request names
+//! its tenant in the `x-magpie-tenant` header. The store opens when a request needs it and closes when it has been
+//! idle, or when the limit of open stores is reached and it is the one used longest ago.
+//!
+//! Why a limit: an open store holds 21 threads and about 7 to 12 MB of memory (bench/tenants), and macOS allows
+//! 6,144 threads per process. Tenants are apart by construction: each has its own folder, files and writer.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use magpie_core::{Options, Store};
+
+use crate::Failure;
+
+/// The request header that names the tenant. Set it in a proxy that authenticates the caller; the server trusts it.
+pub const TENANT_HEADER: &str = "x-magpie-tenant";
+
+/// The longest tenant id.
+const MAX_ID: usize = 64;
+
+pub struct Tenants {
+    root: PathBuf,
+    opts: Options,
+    max_open: usize,
+    /// Open stores and when a request last asked for each.
+    // ponytail: one lock, held while a store opens or closes (ms, or longer when a close waits for a merge);
+    // per-tenant slots if that shows in request times.
+    open: Mutex<HashMap<String, (Arc<Store>, Instant)>>,
+}
+
+/// A tenant id names a folder (and later an S3 prefix): 1 to 64 of `a-z 0-9 _ -`. Lower case only: on a file system
+/// that ignores case (macOS by default), `Acme` and `acme` would be one folder, so two tenants would share a store.
+pub fn check_id(id: &str) -> Result<(), String> {
+    let ok = (1..=MAX_ID).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("tenant id {id:?}: 1 to {MAX_ID} characters of a-z, 0-9, _ and -"))
+    }
+}
+
+fn unavailable(m: String) -> Failure {
+    (StatusCode::SERVICE_UNAVAILABLE, m)
+}
+
+impl Tenants {
+    /// `root`: one folder per tenant goes here. `opts`: for every tenant's store. `max_open`: stores open at once.
+    pub fn new(root: impl Into<PathBuf>, opts: Options, max_open: usize) -> std::io::Result<Tenants> {
+        let root = root.into();
+        std::fs::create_dir_all(&root)?;
+        Ok(Tenants { root, opts, max_open: max_open.max(1), open: Mutex::new(HashMap::new()) })
+    }
+
+    /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
+    /// tenant with no store is a 404, and no folder is made (reads).
+    pub(crate) fn get(&self, id: &str, create: bool) -> Result<Arc<Store>, Failure> {
+        check_id(id).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
+        let mut open = self.open.lock().unwrap();
+        if let Some((s, used)) = open.get_mut(id) {
+            *used = Instant::now();
+            return Ok(s.clone());
+        }
+        let dir = self.root.join(id);
+        if !create && !dir.exists() {
+            return Err((StatusCode::NOT_FOUND, format!("tenant {id:?} has no data")));
+        }
+        if open.len() >= self.max_open {
+            // Under the lock no request can take a new handle: a count of 1 means no request holds the store.
+            let lru = open.iter().filter(|(_, (s, _))| Arc::strong_count(s) == 1).min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone());
+            let Some(k) = lru else {
+                return Err(unavailable(format!("{} tenant stores are open and all in use; try again", self.max_open)));
+            };
+            let (s, _) = open.remove(&k).expect("found above");
+            close(&k, s);
+        }
+        let s = Arc::new(Store::open(&dir, self.opts.clone()).map_err(|e| unavailable(format!("cannot open the store of tenant {id:?}: {e}")))?);
+        open.insert(id.to_string(), (s.clone(), Instant::now()));
+        Ok(s)
+    }
+
+    /// Closes the stores that no request asked for in `idle` and that no request holds. Returns how many it closed.
+    pub fn sweep(&self, idle: Duration) -> usize {
+        let mut open = self.open.lock().unwrap();
+        let old: Vec<String> =
+            open.iter().filter(|(_, (s, used))| used.elapsed() >= idle && Arc::strong_count(s) == 1).map(|(k, _)| k.clone()).collect();
+        for k in &old {
+            let (s, _) = open.remove(k).expect("listed above");
+            close(k, s);
+        }
+        old.len()
+    }
+
+    /// Closes every store (at shutdown). A store that a request still holds is committed; it stops when the request
+    /// drops it. Returns false if a commit or close failed.
+    pub fn close_all(&self) -> bool {
+        let mut ok = true;
+        for (k, (s, _)) in self.open.lock().unwrap().drain() {
+            ok &= match Arc::try_unwrap(s) {
+                Ok(s) => s.close().inspect_err(|e| eprintln!("magpie-server: closing the store of tenant {k:?}: {e}")).is_ok(),
+                Err(s) => s.commit().inspect_err(|e| eprintln!("magpie-server: committing the store of tenant {k:?}: {e}")).is_ok(),
+            };
+        }
+        ok
+    }
+
+    pub fn open_count(&self) -> usize {
+        self.open.lock().unwrap().len()
+    }
+}
+
+/// Closes a store that no request holds. A failed close is logged: its writes stay in the write log (durability
+/// `os` or `disk`) and come back at the next open.
+/// (Callers check that no request holds it. If one did, the store would stop when that request drops it.)
+fn close(id: &str, s: Arc<Store>) {
+    if let Ok(s) = Arc::try_unwrap(s) {
+        if let Err(e) = s.close() {
+            eprintln!("magpie-server: closing the store of tenant {id:?}: {e}");
+        }
+    }
+}

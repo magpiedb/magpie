@@ -1,6 +1,6 @@
 # magpie-server
 
-One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store. It also serves a JSON query API.
+One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store, or to one store per tenant (section "Tenants"). It also serves a JSON query API.
 
 Why: a store has one writer. When many app instances send traces, this server is that one writer.
 
@@ -13,7 +13,10 @@ target/release/magpie-server --dir ./traces
 
 | flag | default | meaning |
 |---|---|---|
-| `--dir` | (required) | The store directory. Made if it does not exist. |
+| `--dir` | (one of the two) | The store directory. Made if it does not exist. |
+| `--tenants-dir` | (one of the two) | One store per tenant, in `<dir>/<tenant id>`. See "Tenants". |
+| `--max-open-tenants` | `100` | Tenants: stores open at once. |
+| `--tenant-idle-secs` | `300` | Tenants: a store that no request used for this long is closed. |
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`) and the query API. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
@@ -90,6 +93,18 @@ Example:
 curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpan": [{"text": {"words": "refund"}}], "limit": 10}'
 ```
 
+## Tenants
+
+For a company that keeps the traces of many customers (ANU-34). With `--tenants-dir`, each tenant has its own store, in its own folder: no query can see another tenant's spans, a tenant can be deleted by deleting its folder, and the same trace id in two tenants is two traces.
+
+- Every request names its tenant in the header `x-magpie-tenant` (gRPC: the metadata key `x-magpie-tenant`): OTLP exports, queries and scores. Without it: `400`. A server with `--dir` refuses the header (`400`), so a caller never thinks its data is apart when it is not.
+- The server trusts the header. Put it behind a proxy or an OpenTelemetry Collector that authenticates the caller and sets the header (the Collector's `headers_setter` extension). The tenant is not read from the spans' resource attributes: those come from the client, and one export could then mix tenants.
+- A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only: on a file system that ignores case (macOS by default), `Acme` and `acme` would be one folder.
+- A write (OTLP export, `POST /v1/scores`) makes the tenant's store if it has none. A query of a tenant with no store is a `404`, and no folder is made.
+- A tenant's store opens at its first request and closes after `--tenant-idle-secs` without requests. When `--max-open-tenants` stores are open, the one used longest ago closes first; if every open store is in use by a request, the request gets `503` (OTLP clients retry). A close commits; with durability `os` or `disk`, what a failed close did not commit is replayed from the write log at the next open.
+- Why a limit: an open store holds 21 threads and about 7 MB of memory with no data, 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process (`sysctl kern.num_taskthreads`): the 293rd open store failed, and the next commit of an open store failed too. Each tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone gets 256 MB each). By magpie-core's rule (`Options::max_queued_bytes`: 2 to 3 times the queue plus the heap) a store that takes writes then holds about 100 to 130 MB at most; not measured.
+- Shutdown closes every tenant store.
+
 ## Mapping: OpenTelemetry span -> Magpie span
 
 `src/genai.rs`, `MAPPING_VERSION = 1`. It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 1` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
@@ -120,7 +135,8 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Limits
 
 - No TLS, no authentication, no rate limit. Use it on a private network.
-- One store, one directory. A second writer on the same directory is refused.
+- One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder.
+- Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
 - `cost` and `tags` are not set: OpenTelemetry has no standard names for them.
 - The GenAI conventions are still in development. When they change, the mapping changes, and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
@@ -131,7 +147,7 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), tenants (tests/tenants.rs)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test
 ```
 

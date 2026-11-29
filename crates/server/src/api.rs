@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Server;
+use crate::{tenant_of, Failure, Server, TENANT_HEADER};
 
 /// The most spans or traces one query returns. (Left out, `limit` is `magpie_core::DEFAULT_LIMIT`.)
 const MAX_LIMIT: usize = 10_000;
@@ -47,6 +47,16 @@ impl From<Error> for ApiError {
         };
         ApiError(code, e.to_string())
     }
+}
+
+impl From<Failure> for ApiError {
+    fn from((code, m): Failure) -> ApiError {
+        ApiError(code, m)
+    }
+}
+
+fn tenant(h: &HeaderMap) -> Result<Option<String>, ApiError> {
+    Ok(tenant_of(h.get(TENANT_HEADER).map(|v| v.as_bytes()))?)
 }
 
 fn bad(m: String) -> ApiError {
@@ -91,45 +101,45 @@ struct Spans<T> {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn search(State(srv): State<Server>, body: Bytes) -> Reply<Spans<SpanRef>> {
+async fn search(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Spans<SpanRef>> {
     let q: SearchQuery = parse(&body)?;
     check_limit(q.limit)?;
-    let spans = srv.blocking(move |s| s.search(&q.filter, q.sort, q.limit)).await?;
+    let spans = srv.blocking(tenant(&h)?, false, move |s| s.search(&q.filter, q.sort, q.limit)).await??;
     Ok(Json(Spans { spans }))
 }
 
-async fn count(State(srv): State<Server>, body: Bytes) -> Reply<Value> {
+async fn count(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let filter = parse::<CountIn>(&body)?.filter.unwrap_or_default();
-    let n = srv.blocking(move |s| s.count(&filter)).await?;
+    let n = srv.blocking(tenant(&h)?, false, move |s| s.count(&filter)).await??;
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
-async fn find_traces(State(srv): State<Server>, body: Bytes) -> Reply<TraceList> {
+async fn find_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<TraceList> {
     let q: TraceQuery = parse(&body)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.blocking(move |s| s.find_traces(&q)).await?))
+    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.find_traces(&q)).await??))
 }
 
-async fn aggregate(State(srv): State<Server>, body: Bytes) -> Reply<Value> {
+async fn aggregate(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let q: AggregateQuery = parse(&body)?;
-    let rows = srv.blocking(move |s| s.aggregate_query(&q)).await?;
+    let rows = srv.blocking(tenant(&h)?, false, move |s| s.aggregate_query(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
-async fn get_trace(State(srv): State<Server>, Path(id): Path<String>) -> Reply<Spans<Span>> {
-    let spans = srv.blocking(move |s| s.get_trace(&id)).await?;
+async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Spans<Span>> {
+    let spans = srv.blocking(tenant(&h)?, false, move |s| s.get_trace(&id)).await??;
     if spans.is_empty() {
         return Err(ApiError(StatusCode::NOT_FOUND, "no spans with this trace id".into()));
     }
     Ok(Json(Spans { spans }))
 }
 
-async fn get_scores(State(srv): State<Server>, Path(id): Path<String>) -> Reply<Value> {
-    let scores = srv.blocking(move |s| s.get_scores(&id)).await?;
+async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
+    let scores = srv.blocking(tenant(&h)?, false, move |s| s.get_scores(&id)).await??;
     Ok(Json(serde_json::json!({ "scores": scores })))
 }
 
-async fn write_scores(State(srv): State<Server>, body: Bytes) -> Reply<Value> {
+async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores
@@ -142,6 +152,6 @@ async fn write_scores(State(srv): State<Server>, body: Bytes) -> Reply<Value> {
             serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {e}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let n = srv.blocking(move |s| s.write_scores(scores)).await?;
+    let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
     Ok(Json(serde_json::json!({ "written": n })))
 }

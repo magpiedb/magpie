@@ -1,8 +1,10 @@
 //! magpie-server: one process that takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them to one
-//! Magpie store, and serves a JSON query API. The store allows one writer; this is that writer. See README.md.
+//! Magpie store, or to one store per tenant (`tenants.rs`), and serves a JSON query API. A store allows one writer;
+//! this is that writer. See README.md.
 
 mod api;
 pub mod genai;
+pub mod tenants;
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -15,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use magpie_core::{Error, Store};
+use tenants::{Tenants, TENANT_HEADER};
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{TraceService, TraceServiceServer};
 use opentelemetry_proto::tonic::collector::trace::v1::{ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse};
 use prost::Message;
@@ -28,16 +31,34 @@ const INGEST_SLOTS: usize = 16;
 const MAX_REASONS: usize = 5;
 
 #[derive(Clone)]
+enum Stores {
+    One(Arc<Store>),
+    Tenants(Arc<Tenants>),
+}
+
+#[derive(Clone)]
 pub struct Server {
-    store: Arc<Store>,
+    stores: Stores,
     max_body: usize,
     slots: Arc<Semaphore>,
 }
 
+/// The tenant a request names in the `x-magpie-tenant` header, if any.
+fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
+    value
+        .map(|v| std::str::from_utf8(v).map(str::to_owned).map_err(|_| (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is not UTF-8"))))
+        .transpose()
+}
+
 impl Server {
-    /// `max_body`: the largest request body in bytes, before and after gzip decoding.
+    /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { store, max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)) }
+        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)) }
+    }
+
+    /// One store per tenant: every request must name its tenant (`x-magpie-tenant`).
+    pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
+        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)) }
     }
 
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
@@ -57,10 +78,22 @@ impl Server {
             .max_decoding_message_size(self.max_body)
     }
 
-    /// Runs `f` on a thread that may block (store calls wait for the disk and for the writer thread).
-    async fn blocking<T: Send + 'static>(&self, f: impl FnOnce(&Store) -> T + Send + 'static) -> T {
-        let store = self.store.clone();
-        match tokio::task::spawn_blocking(move || f(&store)).await {
+    /// Runs `f` on the request's store, on a thread that may block (store calls wait for the disk and for the
+    /// writer thread; a tenant's store may have to open). `create`: a write, which makes a new tenant's store.
+    async fn blocking<T: Send + 'static>(&self, tenant: Option<String>, create: bool, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, Failure> {
+        let stores = self.stores.clone();
+        let run = move || {
+            let store = match (&stores, tenant) {
+                (Stores::One(s), None) => s.clone(),
+                (Stores::One(_), Some(_)) => {
+                    return Err((StatusCode::BAD_REQUEST, format!("this server has one store and no tenants: leave out {TENANT_HEADER}")))
+                }
+                (Stores::Tenants(_), None) => return Err((StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is required: the tenant of the request"))),
+                (Stores::Tenants(t), Some(id)) => t.get(&id, create)?,
+            };
+            Ok(f(&store))
+        };
+        match tokio::task::spawn_blocking(run).await {
             Ok(v) => v,
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
@@ -95,7 +128,7 @@ fn ingest(store: &Store, req: ExportTraceServiceRequest) -> Result<(i64, String)
     Ok((refused, message))
 }
 
-type Failure = (StatusCode, String);
+pub(crate) type Failure = (StatusCode, String);
 
 /// Store errors on the write path. Io and index errors may pass (disk full, writer restarting): the client
 /// should retry, which OTLP clients do on 503 / UNAVAILABLE.
@@ -122,12 +155,16 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         "gzip" => true,
         other => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("content-encoding {other:?} is not supported; use gzip"))),
     };
+    let tenant = match tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes())) {
+        Ok(t) => t,
+        Err(f) => return otlp_error(json, f),
+    };
     let Ok(_slot) = srv.slots.clone().acquire_owned().await else {
         return otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".into()));
     };
     let max = srv.max_body;
     let res = srv
-        .blocking(move |store| {
+        .blocking(tenant, true, move |store| {
             let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
             let req = if json {
                 serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {e}")))?
@@ -136,7 +173,8 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
             };
             ingest(store, req).map_err(write_failure)
         })
-        .await;
+        .await
+        .and_then(|r| r);
     match res {
         Err(f) => otlp_error(json, f),
         Ok((refused, message)) => {
@@ -200,12 +238,14 @@ fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
 #[tonic::async_trait]
 impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
+        let status = |(code, m): Failure| match code {
+            StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
+            _ => tonic::Status::unavailable(m),
+        };
+        let tenant = tenant_of(req.metadata().get(TENANT_HEADER).map(|v| v.as_bytes())).map_err(status)?;
         let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
         let req = req.into_inner();
-        let (refused, message) = self.blocking(move |store| ingest(store, req)).await.map_err(|e| match write_failure(e) {
-            (StatusCode::BAD_REQUEST, m) => tonic::Status::invalid_argument(m),
-            (_, m) => tonic::Status::unavailable(m),
-        })?;
+        let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req).map_err(write_failure)).await.and_then(|r| r).map_err(status)?;
         let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
     }
