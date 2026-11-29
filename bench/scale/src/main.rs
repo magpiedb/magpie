@@ -2,6 +2,7 @@
 //! `magpie-scale run [flags]`, `magpie-scale gen-only [flags]`. See README.md.
 
 mod gen;
+mod pages;
 mod queries;
 mod verify;
 
@@ -548,9 +549,28 @@ fn cmd_run(cli: Cli) -> i32 {
     if ok { 0 } else { 1 }
 }
 
+/// `pages` on a kept store (pages.rs). Writes only to `--out`, never to results/ by default.
+fn cmd_pages(cli: Cli) -> i32 {
+    let st = match Store::open(cli.dir(), Options { read_only: true, ..Options::default() }) {
+        Ok(s) => s,
+        Err(e) => return fail(&format!("open {}: {e}", cli.dir().display())),
+    };
+    match pages::run(&st) {
+        Ok(v) => {
+            let text = serde_json::to_string_pretty(&v).unwrap();
+            println!("{text}");
+            if let Some(out) = &cli.out {
+                let _ = std::fs::write(out, text);
+            }
+            0
+        }
+        Err(e) => fail(&format!("pages: {e}")),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]";
+    let usage = "usage: magpie-scale <run|gen-only|pages> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -565,6 +585,7 @@ fn main() {
     std::process::exit(match cmd.as_str() {
         "run" => cmd_run(cli),
         "gen-only" => cmd_gen_only(cli),
+        "pages" => cmd_pages(cli),
         _ => {
             eprintln!("{usage}");
             2

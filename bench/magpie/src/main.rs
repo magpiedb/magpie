@@ -525,10 +525,6 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
     let store = Store::open(dir, opts(variant, true))?;
     assert_eq!(store.span_count(), n("spans"), "span count in store != truth-extra (upserts must replace, not add)");
     let mut q = serde_json::Map::new();
-    let client = |mut v: Value| {
-        v["client_side"] = true.into();
-        v
-    };
 
     let sub = ps("SUBSTRING");
     let words = store.count(&Filter { text: Some(Text::words(&sub)), ..Default::default() }).unwrap();
@@ -581,44 +577,31 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
 
     q.insert("Q16b".into(), not_supported("no sums over scores (ANU-45): find_traces filters by score, aggregate sums spans only".into()));
 
-    // Q17. No cursor in find_traces (ANU-40): the next page is find_traces(filter.to = cursor time + 1 ms); the rows
-    // at or before the cursor (same time, id <= cursor id) are dropped here, with a larger limit if too many drop.
+    // Q17: find_traces with the engine cursor: page k + 1 starts after the cursor of page k (no offset).
     let size = p("PAGE_SIZE").as_u64().unwrap() as usize;
-    let page = |cur: Option<&(i64, String)>| -> Vec<(i64, String)> {
-        let mut limit = size + 1;
-        loop {
-            let filter = TraceFilter { to: cur.map(|c| c.0 + 1), ..Default::default() };
-            let l = store.find_traces(&TraceQuery { filter, limit, ..Default::default() }).unwrap();
-            let full = l.traces.len() == limit;
-            let rows: Vec<(i64, String)> = l.traces.into_iter().map(|t| (t.started_at, t.trace_id))
-                .filter(|(ts, id)| cur.map_or(true, |(ct, cid)| ts < ct || id > cid)).take(size).collect();
-            if rows.len() == size || !full {
-                return rows;
-            }
-            limit *= 2;
-        }
+    let page = |cursor: Option<&String>| -> (Vec<String>, Option<String>) {
+        let l = store.find_traces(&TraceQuery { limit: size, cursor: cursor.cloned(), ..Default::default() }).unwrap();
+        (ids(l.traces), l.next_cursor)
     };
     let pages: Vec<usize> = p("PAGES").as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
-    // one walk, not timed, for the cursors: cursor of page k = last row of page k - 1
-    let mut cursors: BTreeMap<usize, Option<(i64, String)>> = BTreeMap::new();
+    // one walk, not timed, for the cursors: cursor of page k = next_cursor of page k - 1; none after the last page
+    let mut cursors: BTreeMap<usize, Option<String>> = BTreeMap::new();
     let (mut cur, mut walked) = (None, 0);
     for k in 1..=*pages.iter().max().unwrap() {
         if pages.contains(&k) {
             cursors.insert(k, cur.clone());
         }
-        let rows = page(cur.as_ref());
         walked = k;
-        match rows.last() {
-            Some(last) => cur = Some(last.clone()),
+        match page(cur.as_ref()).1 {
+            Some(c) => cur = Some(c),
             None => break, // pages after k have no cursor: empty, not fetched
         }
     }
     let want17: Vec<Vec<String>> = pages.iter().map(|k| strs(&t["q17_pages"][k.to_string()])).collect();
-    q.insert("Q17".into(), client(bench(
-        || pages.iter().map(|k| cursors.get(k).map_or(vec![], |c| page(c.as_ref()).into_iter().map(|r| r.1).collect())).collect::<Vec<_>>(),
+    q.insert("Q17".into(), bench(
+        || pages.iter().map(|k| cursors.get(k).map_or(vec![], |c| page(c.as_ref()).0)).collect::<Vec<_>>(),
         |got| eq(got, &want17, format!(
-            "pages {pages:?} of {size}, each from its cursor; cursors from one walk of {walked} pages (not timed). Client side: no cursor in find_traces (ANU-40), the page after a cursor = find_traces(filter.to = cursor time + 1 ms, limit {}+) and the harness drops the rows at or before the cursor",
-            size + 1)))));
+            "pages {pages:?} of {size}, each one find_traces call from its cursor (TraceQuery::cursor, no offset); cursors from one walk of {walked} pages (not timed)"))));
 
     let want18: Vec<(String, u64)> = t["q18_top10"].as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap().to_string(), r[1].as_u64().unwrap())).collect();
     // Q18: one aggregate call with top-N (sort by the cost sum, limit 10). Users with no cost are not in the truth.
