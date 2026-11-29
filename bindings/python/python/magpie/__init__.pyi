@@ -221,8 +221,9 @@ class TraceQuery(TypedDict, total=False):
     #: start moves during the walk can come twice or not at all. Another sort, or a cursor of the other list, is an
     #: error.
     cursor: Optional[str]
-    #: Give each trace the first `previewChars` characters of its root span's input, and of the output of the span
-    #: that ended last among those with an output (ties: earlier start, then smaller span id).
+    #: Give each trace the first `previewChars` characters of its root span's input and output. A root with no input:
+    #: the input of the earliest span that has one (start, then span id). A root with no output: the output of the
+    #: span that ended last among those that have one (ties: earlier start, then smaller span id).
     previewChars: Optional[int]
 
 class _TraceRefRequired(TypedDict):
@@ -272,6 +273,8 @@ class SessionQuery(TypedDict, total=False):
     sort: Optional[Sort]
     #: 0 = only the count. Default 50.
     limit: Optional[int]
+    #: The `nextCursor` of the page before: this page starts right after it. The rule while writes go on: `TraceQuery.cursor`.
+    cursor: Optional[str]
 
 class SessionRef(TypedDict):
     """One session: the traces with this `sessionId` (a trace's session is its root span's, or else its earliest
@@ -293,18 +296,21 @@ class SessionRef(TypedDict):
     costNanos: int
     firstTraceId: str
     lastTraceId: str
-    #: The first 200 characters (code points) of the root span input of the first trace.
+    #: The first 200 characters (code points) of the input of the first trace (the rule of `TraceQuery.previewChars`).
     firstInput: str
-    #: The first 200 characters of the root span output of the last trace.
+    #: The first 200 characters of the output of the last trace (the same rule).
     lastOutput: str
 
 class SessionList(TypedDict):
-    #: All matching sessions, not only the returned ones.
+    #: All matching sessions, not only the returned ones (and not only those after the cursor).
     count: int
     sessions: List[SessionRef]
+    #: Give it back as `cursor` for the next page. None: no session after this page (at the time of the call).
+    nextCursor: Optional[str]
 
 class SessionTraces(TypedDict):
-    """A session and all its traces, oldest first (start, then traceId)."""
+    """A session and all its traces, oldest first (start, then traceId). For a very large session, page `find_traces`
+    with `filter.sessionId`."""
 
     session: SessionRef
     traces: List[TraceRef]
@@ -440,7 +446,7 @@ class Store:
         """Every score of one trace, by time, then name."""
     def find_traces(self, query: TraceQuery) -> TraceList: ...
     def find_sessions(self, query: SessionQuery) -> SessionList:
-        """Sessions with their sums and previews, newest first by default."""
+        """One page of sessions with their sums and previews, newest first by default."""
     def get_session(self, session_id: str) -> Optional[SessionTraces]:
         """One session and its traces, oldest first. None: no trace has this session id."""
     def aggregate(self, query: AggregateQuery) -> List[GroupRow]:

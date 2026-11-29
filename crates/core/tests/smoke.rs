@@ -732,7 +732,8 @@ fn drop_then_open_again_at_once() -> Result<()> {
 }
 
 /// Session rows: `""` is no session; a trace with no root span stands in its earliest span (as its summary does);
-/// previews are cut at `SESSION_PREVIEW_CHARS` characters, not bytes; moving and deleting traces keep the rows exact.
+/// previews are cut at `SESSION_PREVIEW_CHARS` characters, not bytes, and come from another span when the root has
+/// no text; moving and deleting traces keep the rows exact; pages go by cursor.
 #[test]
 fn session_rows() -> Result<()> {
     let dir = dir("sessions");
@@ -771,6 +772,24 @@ fn session_rows() -> Result<()> {
     assert_eq!(n(SessionFilter { user_id: Some("u2".into()), ..Default::default() })?, 0);
     assert_eq!(n(SessionFilter { from: Some(30), to: Some(31), ..Default::default() })?, 1);
     assert_eq!(n(SessionFilter { from: Some(31), ..Default::default() })?, 0);
+    // A root with no text (an OpenTelemetry root often has none): the first input and the last output of the trace.
+    st.write(vec![
+        mk("bare", "r", None, 50, "bare", "", ""),
+        mk("bare", "llm2", Some("r"), 52, "bare", "second prompt", "second answer"),
+        mk("bare", "llm1", Some("r"), 51, "bare", "first prompt", "first answer"),
+    ])?;
+    st.commit()?;
+    let bare = st.get_session("bare")?.expect("session bare").session;
+    assert_eq!((bare.first_input.as_str(), bare.last_output.as_str()), ("first prompt", "second answer"));
+    let t = st.find_traces(&TraceQuery { limit: 1, preview_chars: Some(5), ..Default::default() })?; // newest first: bare
+    assert_eq!((t.traces[0].input_preview.as_deref(), t.traces[0].output_preview.as_deref()), (Some("first"), Some("secon")));
+    // Pages: newest first, one session per page; a cursor of the trace list is refused.
+    let page = |cursor: Option<String>| st.find_sessions(&SessionQuery { limit: 1, cursor, ..Default::default() });
+    let p1 = page(None)?;
+    assert_eq!((p1.count, p1.sessions[0].session_id.as_str(), p1.next_cursor.is_some()), (2, "bare", true));
+    let p2 = page(p1.next_cursor)?;
+    assert_eq!((p2.count, p2.sessions[0].session_id.as_str(), p2.next_cursor), (2, "other", None));
+    assert!(t.next_cursor.is_some() && page(t.next_cursor).is_err() && page(Some("x".into())).is_err());
     st.close()?;
     std::fs::remove_dir_all(&dir)?;
     Ok(())

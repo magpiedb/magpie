@@ -426,8 +426,21 @@ fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec
             by.entry(s).or_default().push((t, sp));
         }
     }
-    let root = |(t, sp): &(TraceRef, &[Span])| sp.iter().find(|s| s.span_id == t.root_span_id).unwrap().clone();
-    let cut = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
+    // The previews of a trace (magpie-core `Store::trace_texts`): the root's input and output; a root with no input
+    // gives the input of the earliest span that has one; a root with no output gives the output of the span that
+    // ended last among those that have one (ties: earlier start, then smaller span id).
+    let texts = |(t, sp): &(TraceRef, &[Span])| -> (String, String) {
+        let cut = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
+        let root = sp.iter().find(|s| s.span_id == t.root_span_id).unwrap();
+        let first = sp.iter().filter(|s| !s.input.is_empty()).min_by_key(|s| (s.started_at, s.span_id.clone()));
+        let last = sp
+            .iter()
+            .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
+            .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+        let input = if root.input.is_empty() { first.map_or("", |s| &s.input) } else { &root.input };
+        let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
+        (cut(input), cut(output))
+    };
     let mut out: Vec<SessionRef> = by
         .into_iter()
         .map(|(id, mut v)| {
@@ -447,8 +460,8 @@ fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec
                 cost_nanos: sum(&|t| t.cost_nanos),
                 first_trace_id: v[0].0.trace_id.clone(),
                 last_trace_id: last.0.trace_id.clone(),
-                first_input: cut(&root(&v[0]).input),
-                last_output: cut(&root(last).output),
+                first_input: texts(&v[0]).0,
+                last_output: texts(last).1,
             }
         })
         .collect();

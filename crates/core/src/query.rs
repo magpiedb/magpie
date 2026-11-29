@@ -215,9 +215,11 @@ pub struct TraceQuery {
     /// span written again with another start) can be returned twice or not at all. `count` is always of all
     /// matching traces. Given with another `sort`, or from the other list, a cursor is an error.
     pub cursor: Option<String>,
-    /// Give each trace the first `preview_chars` characters (Unicode scalar values) of: the input of its root span
-    /// (`TraceRef::root_span_id`), and the output of the span that ended last among its spans with a non-empty
-    /// output (ties: the earlier start, then the smaller span id). Read from the stored spans.
+    /// Give each trace the first `preview_chars` characters (Unicode scalar values) of its input and output: those
+    /// of its root span (`TraceRef::root_span_id`). If the root has no input, the input of the earliest span that
+    /// has one (start, then span id); if it has no output, the output of the span that ended last among those
+    /// that have one (ties: the earlier start, then the smaller span id). Read from the stored spans. Session rows
+    /// use the same rule (session.rs).
     pub preview_chars: Option<usize>,
 }
 
@@ -578,15 +580,7 @@ impl Store {
             1 => must.pop().unwrap(),
             _ => Box::new(BooleanQuery::intersection(must)),
         };
-        // Count of all matches and the page, in one pass over the matches.
-        let c = TopByTime::new(&s, f::TR_STARTED_AT, f::TRACE_ID, None, tq.sort, tq.limit, after);
-        let (count, top) = if c.limit == 0 {
-            (self.run(&s, &*q, &Count, true)? as u64, vec![])
-        } else {
-            let (n, top) = self.run(&s, &*q, &(Count, c.clone()), true)?;
-            (n as u64, c.finish(&s, top)?)
-        };
-        let (top, next_cursor) = c.page(top, LIST_TRACES, tq.limit);
+        let (count, top, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
         let mut traces = top
             .into_iter()
@@ -599,21 +593,54 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
-            self.trace_previews(&spans, &mut traces, n)?;
+            let mut texts = self.trace_texts(&spans, &traces.iter().map(|t| t.trace_id.as_str()).collect::<Vec<_>>(), n)?;
+            for t in &mut traces {
+                let (input, output) = texts.remove(&t.trace_id).unwrap_or_default(); // never absent: summary and spans are of one commit
+                (t.input_preview, t.output_preview) = (Some(input), Some(output));
+            }
         }
         Ok(TraceList { count, traces, next_cursor })
     }
 
-    /// Sets the previews of `traces` (`TraceQuery::preview_chars`). Picks the two spans of each trace from columns,
-    /// then reads only those from the doc store (one span when the root is also the span that ended last). Span id
-    /// strings are read only to break ties: reading one costs about as much as the rest of a span's columns.
-    fn trace_previews(&self, s: &Searcher, traces: &mut [TraceRef], n: usize) -> Result<()> {
-        let fs = &self.fields;
-        let mut ids: Vec<&str> = traces.iter().map(|t| t.trace_id.as_str()).collect();
-        ids.sort_unstable();
-        // The spans of these traces: (address, is root, start, end, span id ordinal in its segment).
+    /// The previews of traces: trace id -> the first `n` characters of its (input, output). One rule for trace lists
+    /// (`TraceQuery::preview_chars`) and for session rows:
+    /// - input: of the root span. If that is empty, of the earliest span that has one (start, then span id).
+    /// - output: of the root span. If that is empty, of the span that ended last among those that have one (ties:
+    ///   the earlier start, then the smaller span id).
+    ///
+    /// The root is the summary's (trace.rs `summarize`): the earliest span with no parent, else the earliest span;
+    /// ties: the smaller span id. `s` is the span index. A trace with no span in it has no entry.
+    ///
+    /// The spans of each trace are picked from columns; the doc store is read for the root only when the root has
+    /// both texts. Span id strings are read only to break ties: reading one costs about as much as the rest of a
+    /// span's columns.
+    // ponytail: when no span of a trace has an input (or an output), every span of it is read from the doc store to
+    // learn that. A "has input / has output" column on spans if it shows.
+    pub(crate) fn trace_texts(&self, s: &Searcher, ids: &[&str], n: usize) -> Result<HashMap<String, (String, String)>> {
+        // (address, is root, start, end, span id ordinal in its segment)
         type Row = (DocAddress, bool, i64, Option<i64>, Option<u64>);
-        let mut of: HashMap<String, Vec<Row>> = HashMap::new();
+        /// The first text that is not empty, in the order of `spans`; rows that tie (`same`) go by span id.
+        fn first_text(
+            spans: &[Row],
+            same: impl Fn(&Row, &Row) -> bool,
+            by_id: impl Fn(&[&Row]) -> Result<Vec<DocAddress>>,
+            mut text: impl FnMut(DocAddress) -> Result<Option<String>>,
+        ) -> Result<String> {
+            for run in spans.chunk_by(|a, b| same(a, b)) {
+                let order = if run.len() == 1 { vec![run[0].0] } else { by_id(&run.iter().collect::<Vec<_>>())? };
+                for a in order {
+                    if let Some(t) = text(a)? {
+                        return Ok(t);
+                    }
+                }
+            }
+            Ok(String::new())
+        }
+        let fs = &self.fields;
+        let mut ids: Vec<&str> = ids.to_vec();
+        ids.sort_unstable(); // the term dictionary is read front to back
+        ids.dedup();
+        let mut of: HashMap<&str, Vec<Row>> = HashMap::new();
         let mut span_ids: HashMap<SegmentOrdinal, StrColumn> = HashMap::new();
         for (ord, seg) in s.segment_readers().iter().enumerate() {
             let ord = ord as SegmentOrdinal;
@@ -635,7 +662,7 @@ impl Store {
                         };
                         let sid = span_ids[&ord].term_ords(doc).next();
                         let row = (DocAddress::new(ord, doc), root.first(doc).unwrap_or(false), start.first(doc).unwrap_or(0), end.first(doc), sid);
-                        of.entry((*id).to_string()).or_default().push(row);
+                        of.entry(*id).or_default().push(row);
                     }
                     doc = postings.advance();
                 }
@@ -656,8 +683,8 @@ impl Store {
             named.sort();
             Ok(named.into_iter().map(|x| x.1).collect())
         };
-        for t in traces {
-            let mut spans = of.remove(&t.trace_id).unwrap_or_default(); // never empty: summary and spans are of one commit
+        let mut out = HashMap::with_capacity(of.len());
+        for (id, mut spans) in of {
             let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
             // The preview of a stored text; None if the text is empty.
             let mut text = |a: DocAddress, field: Field| -> Result<Option<String>> {
@@ -668,33 +695,33 @@ impl Store {
                 let t = text_of(d, field);
                 Ok((!t.is_empty()).then(|| preview(t, n)))
             };
-            // The root as in the summary (trace.rs `summarize`): the earliest span with no parent, else the earliest;
-            // ties: the smaller span id.
             let roots: Vec<&Row> = spans.iter().filter(|x| x.1).collect();
             let pool: Vec<&Row> = if roots.is_empty() { spans.iter().collect() } else { roots };
             let first = pool.iter().map(|x| x.2).min();
             let tied: Vec<&Row> = pool.into_iter().filter(|x| Some(x.2) == first).collect();
-            t.input_preview = Some(match tied.as_slice() {
-                [] => String::new(),
-                [one] => text(one.0, fs.input)?.unwrap_or_default(),
-                many => text(by_id(many)?[0], fs.input)?.unwrap_or_default(),
-            });
-            // Spans that ended, latest end first, then earlier start, then smaller span id.
-            spans.retain(|x| x.3.is_some());
-            spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)));
-            let mut out = None;
-            'runs: for run in spans.chunk_by(|a, b| (a.3, a.2) == (b.3, b.2)) {
-                let order = if run.len() == 1 { vec![run[0].0] } else { by_id(&run.iter().collect::<Vec<_>>())? };
-                for a in order {
-                    out = text(a, fs.output)?;
-                    if out.is_some() {
-                        break 'runs;
-                    }
+            let root = match tied.as_slice() {
+                [one] => one.0,
+                many => by_id(many)?[0], // not empty: a trace is in `of` only with a span
+            };
+            let input = match text(root, fs.input)? {
+                Some(t) => t,
+                None => {
+                    spans.sort_by_key(|x| x.2);
+                    first_text(&spans, |a, b| a.2 == b.2, &by_id, |a| text(a, fs.input))?
                 }
-            }
-            t.output_preview = Some(out.unwrap_or_default());
+            };
+            let output = match text(root, fs.output)? {
+                Some(t) => t,
+                None => {
+                    // Spans that ended, latest end first, then earlier start, then smaller span id.
+                    spans.retain(|x| x.3.is_some());
+                    spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)));
+                    first_text(&spans, |a, b| (a.3, a.2) == (b.3, b.2), &by_id, |a| text(a, fs.output))?
+                }
+            };
+            out.insert(id.to_string(), (input, output));
         }
-        Ok(())
+        Ok(out)
     }
 
     /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
@@ -1070,16 +1097,17 @@ pub(crate) struct Hit {
     pub addr: DocAddress,
 }
 
-/// The `Pos::list` of each list: a cursor of one is refused by the other.
+/// The `Pos::list` of each list: a cursor of one is refused by the others.
 const LIST_SPANS: &str = "spans";
-const LIST_TRACES: &str = "traces";
+pub(crate) const LIST_TRACES: &str = "traces";
+pub(crate) const LIST_SESSIONS: &str = "sessions";
 
 /// What a cursor holds: a position in a sorted list, after the first `n` rows with the key (time, id, id2). Rows
 /// with one key are copies of one span (`write` twice); `n` counts those already returned, so a page may end
 /// between them. Encoded as base64url of JSON: callers must not read it.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Pos {
+pub(crate) struct Pos {
     list: String,
     sort: Sort,
     time: i64,
@@ -1094,7 +1122,7 @@ impl Pos {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("a cursor is plain JSON"))
     }
 
-    fn decode(c: &str, list: &str, sort: Sort) -> Result<Pos> {
+    pub(crate) fn decode(c: &str, list: &str, sort: Sort) -> Result<Pos> {
         use base64::Engine;
         let bad = || Error::InvalidQuery("cursor is not valid: give back the nextCursor of a page unchanged".into());
         let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(c).map_err(|_| bad())?;
@@ -1136,16 +1164,29 @@ impl Store {
         }
     }
 
-    /// Count of all matches and the first `limit` by (time, id ascending), in one pass over the matches.
-    pub(crate) fn count_and_top(&self, s: &Searcher, q: &dyn Query, time_field: &'static str, id_field: &'static str, sort: Sort, limit: usize) -> Result<(u64, Vec<Hit>)> {
-        let c = TopByTime::new(s, time_field, id_field, None, sort, limit, None);
-        if c.limit == 0 {
-            return Ok((self.run(s, q, &Count, true)? as u64, vec![]));
-        }
-        let (n, top) = self.run(s, q, &(Count, c.clone()), true)?;
-        let mut hits = c.finish(s, top)?;
-        hits.truncate(limit); // `TopByTime` collects one more, to know if a next page exists
-        Ok((n as u64, hits))
+    /// Count of all matches and one page of them by (time, id ascending), in one pass over the matches: the rows
+    /// right after `after` (the decoded cursor; None: the first page) and the cursor of the next page of `list`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn count_and_page(
+        &self,
+        s: &Searcher,
+        q: &dyn Query,
+        time_field: &'static str,
+        id_field: &'static str,
+        list: &'static str,
+        sort: Sort,
+        limit: usize,
+        after: Option<Pos>,
+    ) -> Result<(u64, Vec<Hit>, Option<String>)> {
+        let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after);
+        let (count, top) = if c.limit == 0 {
+            (self.run(s, q, &Count, true)? as u64, vec![])
+        } else {
+            let (n, top) = self.run(s, q, &(Count, c.clone()), true)?;
+            (n as u64, c.finish(s, top)?)
+        };
+        let (top, next) = c.page(top, list, limit);
+        Ok((count, top, next))
     }
 }
 

@@ -170,8 +170,9 @@ export interface TraceQuery {
    */
   cursor?: string | null
   /**
-   * Give each trace the first `previewChars` characters of its root span's input, and of the output of the span
-   * that ended last among those with an output (ties: earlier start, then smaller span id).
+   * Give each trace the first `previewChars` characters of its root span's input and output. A root with no input:
+   * the input of the earliest span that has one (start, then span id). A root with no output: the output of the
+   * span that ended last among those that have one (ties: earlier start, then smaller span id).
    */
   previewChars?: number | null
 }
@@ -221,6 +222,8 @@ export interface SessionQuery {
   sort?: Sort | null
   /** 0 = only the count. Default 50. */
   limit?: number | null
+  /** The `nextCursor` of the page before: this page starts right after it. The rule while writes go on: `TraceQuery.cursor`. */
+  cursor?: string | null
 }
 
 /**
@@ -244,19 +247,21 @@ export interface SessionRef {
   costNanos: number
   firstTraceId: string
   lastTraceId: string
-  /** The first 200 characters (Unicode code points) of the root span input of the first trace. */
+  /** The first 200 characters (Unicode code points) of the input of the first trace (the rule of `TraceQuery.previewChars`). */
   firstInput: string
-  /** The first 200 characters of the root span output of the last trace. */
+  /** The first 200 characters of the output of the last trace (the same rule). */
   lastOutput: string
 }
 
 export interface SessionList {
-  /** All matching sessions, not only the returned ones. */
+  /** All matching sessions, not only the returned ones (and not only those after the cursor). */
   count: number
   sessions: SessionRef[]
+  /** Give it back as `cursor` for the next page. null: no session after this page (at the time of the call). */
+  nextCursor: string | null
 }
 
-/** A session and all its traces, oldest first (start, then traceId). */
+/** A session and all its traces, oldest first (start, then traceId). For a very large session, page `findTraces` with `filter.sessionId`. */
 export interface SessionTraces {
   session: SessionRef
   traces: TraceRef[]
@@ -373,7 +378,7 @@ export declare class Store {
   /** Every score of one trace, by time, then name. */
   getScores(traceId: string): Promise<StoredScore[]>
   findTraces(query: TraceQuery): Promise<TraceList>
-  /** Sessions with their sums and previews, newest first by default. */
+  /** One page of sessions with their sums and previews, newest first by default. */
   findSessions(query: SessionQuery): Promise<SessionList>
   /** One session and its traces, oldest first. null: no trace has this session id. */
   getSession(sessionId: string): Promise<SessionTraces | null>

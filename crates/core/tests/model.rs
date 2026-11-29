@@ -355,19 +355,26 @@ fn preview(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// The documented trace previews (`TraceQuery::preview_chars`): the root's input; the output of the span that
-/// ended last among those with a non-empty output (ties: earlier start, then smaller span id).
-fn trace_previews(t: &mut TraceRef, spans: &[&Span], n: usize) {
+/// The documented previews of a trace (`TraceQuery::preview_chars`, session rows): the root's input and output. If
+/// the root has no input: that of the earliest span that has one (start, then span id). If it has no output: that of
+/// the span that ended last among those that have one (ties: earlier start, then smaller span id).
+fn trace_texts(spans: &[&Span], n: usize) -> (String, String) {
     let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&Span> {
         spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
     };
     let root = earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap();
+    let input = if root.input.is_empty() { earliest(&|s| !s.input.is_empty()).map_or("", |s| &s.input) } else { &root.input };
     let last = spans
         .iter()
         .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
         .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
-    t.input_preview = Some(preview(&root.input, n));
-    t.output_preview = Some(last.map_or(String::new(), |s| preview(&s.output, n)));
+    let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
+    (preview(input, n), preview(output, n))
+}
+
+fn trace_previews(t: &mut TraceRef, spans: &[&Span], n: usize) {
+    let (input, output) = trace_texts(spans, n);
+    (t.input_preview, t.output_preview) = (Some(input), Some(output));
 }
 
 /// A search row as the store gives it.
@@ -528,9 +535,8 @@ impl State {
                 groups.entry(s).or_default().push(t);
             }
         }
-        // The root span of a trace: the summary's. All live versions of one span are equal (the generator's rule).
-        let root = |t: &TraceRef| by[t.trace_id.as_str()].iter().copied().find(|s| s.span_id == t.root_span_id).unwrap();
-        let preview = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
+        // All live versions of one span are equal (the generator's rule).
+        let texts = |t: &TraceRef| trace_texts(&by[t.trace_id.as_str()], SESSION_PREVIEW_CHARS);
         groups
             .into_iter()
             .map(|(id, mut traces)| {
@@ -551,14 +557,15 @@ impl State {
                     cost_nanos: sum(&|t| t.cost_nanos),
                     first_trace_id: first.trace_id.clone(),
                     last_trace_id: last.trace_id.clone(),
-                    first_input: preview(&root(first).input),
-                    last_output: preview(&root(last).output),
+                    first_input: texts(first).0,
+                    last_output: texts(last).1,
                 };
                 (id, SessionTraces { session, traces })
             })
             .collect()
     }
 
+    /// Every matching session, in order: all the pages of `q`.
     fn find_sessions(&self, q: &SessionQuery) -> SessionList {
         let f = &q.filter;
         let mut v: Vec<SessionRef> = self
@@ -575,9 +582,7 @@ impl State {
             Sort::Newest => b.started_at.cmp(&a.started_at).then(a.session_id.cmp(&b.session_id)),
             Sort::Oldest => a.started_at.cmp(&b.started_at).then(a.session_id.cmp(&b.session_id)),
         });
-        let count = v.len() as u64;
-        v.truncate(q.limit);
-        SessionList { count, sessions: v }
+        SessionList { count: v.len() as u64, sessions: v, next_cursor: None }
     }
 
     /// Rows by key, before `sort` and `limit`; approximate percentiles hold the exact value. None = the store must
@@ -1227,7 +1232,7 @@ impl Gen {
             from: self.r.chance(30).then(|| self.query_time(s)),
             to: self.r.chance(30).then(|| self.query_time(s)),
         };
-        SessionQuery { filter, sort: self.sort(), limit: self.limit() }
+        SessionQuery { filter, sort: self.sort(), limit: self.limit(), cursor: None }
     }
 
     fn queries(&mut self, s: &State, n: usize) -> Vec<Q> {
@@ -1407,14 +1412,29 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
     Ok(())
 }
 
+/// Every page of `q`, each from the cursor of the page before (`q.limit` is the page size; 0: only the count).
 fn check_sessions(st: &Store, m: &State, q: &SessionQuery) -> Result<(), String> {
-    let got = st.find_sessions(q).map_err(|e| format!("find_sessions failed: {e}"))?;
     let want = m.find_sessions(q);
-    if got != want {
-        let i = got.sessions.iter().zip(&want.sessions).position(|(a, b)| a != b);
+    let mut got: Vec<SessionRef> = Vec::new();
+    let mut q = q.clone();
+    for page in 1.. {
+        let p = st.find_sessions(&q).map_err(|e| format!("find_sessions page {page} failed: {e}"))?;
+        // A page with a cursor is full; the last page has none (no empty page after it).
+        if p.count != want.count || p.sessions.len() != q.limit && p.next_cursor.is_some() || p.sessions.is_empty() && page > 1 {
+            return diff(&format!("find_sessions page {page} of {} (count {})", q.limit, want.count), &p, &"a full page, or the last");
+        }
+        got.extend(p.sessions);
+        match p.next_cursor {
+            Some(c) if page <= want.sessions.len() => q.cursor = Some(c),
+            Some(_) => return diff("find_sessions pages do not end", &got.len(), &want.sessions.len()),
+            None => break,
+        }
+    }
+    if q.limit > 0 && got != want.sessions {
+        let i = got.iter().zip(&want.sessions).position(|(a, b)| a != b);
         return diff(
-            &format!("find_sessions (count {} vs {}, len {} vs {}, first diff at {i:?})", got.count, want.count, got.sessions.len(), want.sessions.len()),
-            &i.map_or(&got.sessions as &dyn std::fmt::Debug, |i| &got.sessions[i]),
+            &format!("find_sessions pages of {} (len {} vs {}, first diff at {i:?})", q.limit, got.len(), want.sessions.len()),
+            &i.map_or(&got as &dyn std::fmt::Debug, |i| &got[i]),
             &i.map_or(&want.sessions as &dyn std::fmt::Debug, |i| &want.sessions[i]),
         );
     }

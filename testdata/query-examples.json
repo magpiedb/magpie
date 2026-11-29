@@ -147,10 +147,10 @@
        {"traceId": "t1", "spanId": null, "name": "quality", "value": 0.4, "label": null, "source": null, "comment": null, "at": 3}]},
     {"name": "findSessions: every session, newest first, with sums and previews (t2 and t3 have no session)", "call": "findSessions", "arg": {},
      "answer": {"count": 1, "sessions": [
-       {"sessionId": "s1", "userId": "u1", "startedAt": 1000, "endedAt": 5000, "traceCount": 1, "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000, "firstTraceId": "t1", "lastTraceId": "t1", "firstInput": "please refund my order", "lastOutput": "refund policy applies"}]}},
-    {"name": "findSessions: by user", "call": "findSessions", "arg": {"filter": {"userId": "u2"}}, "answer": {"count": 0, "sessions": []}},
-    {"name": "findSessions: session start in [from, to), limit 0 is only the count", "call": "findSessions", "arg": {"filter": {"from": 1000, "to": 1001}, "limit": 0}, "answer": {"count": 1, "sessions": []}},
-    {"name": "findSessions: null is not set", "call": "findSessions", "arg": {"filter": {"userId": null, "from": 1001, "to": null}, "sort": null, "limit": null}, "answer": {"count": 0, "sessions": []}},
+       {"sessionId": "s1", "userId": "u1", "startedAt": 1000, "endedAt": 5000, "traceCount": 1, "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000, "firstTraceId": "t1", "lastTraceId": "t1", "firstInput": "please refund my order", "lastOutput": "refund policy applies"}], "nextCursor": null}},
+    {"name": "findSessions: by user", "call": "findSessions", "arg": {"filter": {"userId": "u2"}}, "answer": {"count": 0, "sessions": [], "nextCursor": null}},
+    {"name": "findSessions: session start in [from, to), limit 0 is only the count", "call": "findSessions", "arg": {"filter": {"from": 1000, "to": 1001}, "limit": 0}, "answer": {"count": 1, "sessions": [], "nextCursor": null}},
+    {"name": "findSessions: null is not set", "call": "findSessions", "arg": {"filter": {"userId": null, "from": 1001, "to": null}, "sort": null, "limit": null, "cursor": null}, "answer": {"count": 0, "sessions": [], "nextCursor": null}},
     {"name": "getSession: the row and its traces, oldest first", "call": "getSession", "arg": "s1",
      "answer": {"session": {"sessionId": "s1", "userId": "u1", "startedAt": 1000, "endedAt": 5000, "traceCount": 1, "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000, "firstTraceId": "t1", "lastTraceId": "t1", "firstInput": "please refund my order", "lastOutput": "refund policy applies"},
        "traces": [{"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
@@ -179,6 +179,7 @@
     {"name": "error: unknown field in sort", "call": "aggregate", "arg": {"sort": {"by": "count", "limit": 3}}, "error": "unknown field `limit`"},
     {"name": "error: a cursor that is not one", "call": "searchPage", "arg": {"cursor": "page-2"}, "error": "invalid query: cursor is not valid"},
     {"name": "error: a cursor of the span list given to findTraces", "call": "findTraces", "arg": {"cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is from the list of spans, not of traces"},
+    {"name": "error: a cursor of the span list given to findSessions", "call": "findSessions", "arg": {"cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is from the list of spans, not of sessions"},
     {"name": "error: a cursor given with another sort", "call": "search", "arg": {"sort": "oldest", "cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is for sort newest, the query has sort oldest"},
     {"name": "error: negative previewChars", "call": "findTraces", "arg": {"previewChars": -1}, "error": "invalid value: integer `-1`"}
   ]

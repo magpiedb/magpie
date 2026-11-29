@@ -276,11 +276,9 @@ pub(crate) mod f {
     pub const SS_INPUT_TOKENS: &str = "ss_input_tokens";
     pub const SS_OUTPUT_TOKENS: &str = "ss_output_tokens";
     pub const SS_COST_NANOS: &str = "ss_cost_nanos";
-    /// The first trace and its root span (the input preview), the last trace and its root span (the output preview).
+    /// The first trace (the input preview) and the last trace (the output preview).
     pub const SS_FIRST_TRACE: &str = "ss_first_trace";
-    pub const SS_FIRST_SPAN: &str = "ss_first_span";
     pub const SS_LAST_TRACE: &str = "ss_last_trace";
-    pub const SS_LAST_SPAN: &str = "ss_last_span";
 }
 
 /// Resolved fields, so hot paths do not look names up.
@@ -351,8 +349,8 @@ pub(crate) struct Fields {
     pub ss_ended_at: Field,
     /// Traces, spans, failed spans, input tokens, output tokens, cost.
     pub ss_counts: [Field; 6],
-    /// First trace, its root span, last trace, its root span.
-    pub ss_ends: [Field; 4],
+    /// First trace, last trace.
+    pub ss_ends: [Field; 2],
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -432,7 +430,7 @@ pub(crate) fn schema() -> Schema {
     for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
         b.add_u64_field(name, FAST);
     }
-    for name in [f::SS_ID, f::SS_USER, f::SS_FIRST_TRACE, f::SS_FIRST_SPAN, f::SS_LAST_TRACE, f::SS_LAST_SPAN] {
+    for name in [f::SS_ID, f::SS_USER, f::SS_FIRST_TRACE, f::SS_LAST_TRACE] {
         b.add_text_field(name, column.clone());
     }
     b.add_i64_field(f::SS_STARTED_AT, INDEXED | FAST);
@@ -527,7 +525,7 @@ impl Fields {
                 g(f::SS_OUTPUT_TOKENS)?,
                 g(f::SS_COST_NANOS)?,
             ],
-            ss_ends: [g(f::SS_FIRST_TRACE)?, g(f::SS_FIRST_SPAN)?, g(f::SS_LAST_TRACE)?, g(f::SS_LAST_SPAN)?],
+            ss_ends: [g(f::SS_FIRST_TRACE)?, g(f::SS_LAST_TRACE)?],
         })
     }
 

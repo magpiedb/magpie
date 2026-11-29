@@ -16,10 +16,10 @@
 //! - `started_at`: the start of the first trace. `ended_at`: the latest end of a trace (None while no span ended).
 //! - `user_id`: the user of the earliest trace that has one.
 //! - Sums over the traces, saturating at the 64-bit maximum like the trace sums.
-//! - Previews: the first `SESSION_PREVIEW_CHARS` characters (Unicode scalar values) of the root span input of the
-//!   first trace, and of the root span output of the last trace. The root span is the summary's: the span with no
-//!   parent, or else the earliest span. Read from the span index when a session is returned, at the same commit as
-//!   the row.
+//! - Previews: the first `SESSION_PREVIEW_CHARS` characters (Unicode scalar values) of the input of the first trace
+//!   and of the output of the last trace, by the rule of trace lists (`Store::trace_texts`: the root span's text,
+//!   or else that of another span of the trace). Read from the span index when a session is returned, at the same
+//!   commit as the row.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -27,11 +27,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use tantivy::collector::DocSetCollector;
 use tantivy::columnar::{Column, StrColumn};
-use tantivy::query::{BooleanQuery, TermSetQuery};
-use tantivy::schema::{IndexRecordOption, Value as _};
-use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term, TERMINATED};
+use tantivy::query::BooleanQuery;
+use tantivy::schema::IndexRecordOption;
+use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::query::{default_limit, limit_or_default, term, time_range, TraceColumns};
+use crate::query::{default_limit, limit_or_default, term, time_range, Pos, TraceColumns, LIST_SESSIONS, LIST_TRACES};
 use crate::span::{f, Fields, DOC_SESSION};
 use crate::trace::Summary;
 use crate::{Result, Sort, Store, TraceRef};
@@ -64,6 +64,9 @@ pub struct SessionQuery {
     /// 0 = only the count. JSON: `DEFAULT_LIMIT` when left out or `null`.
     #[serde(default = "default_limit", deserialize_with = "limit_or_default")]
     pub limit: usize,
+    /// The `next_cursor` of the page before: this page starts right after it. None: the first page. The rule while
+    /// writes go on is that of `TraceQuery::cursor`; the sort key of a session is (its start, its id).
+    pub cursor: Option<String>,
 }
 
 /// One session row (rules: session.rs).
@@ -84,20 +87,24 @@ pub struct SessionRef {
     pub cost_nanos: u64,
     pub first_trace_id: String,
     pub last_trace_id: String,
-    /// The first `SESSION_PREVIEW_CHARS` characters of the root span input of the first trace.
+    /// The first `SESSION_PREVIEW_CHARS` characters of the input of the first trace (`TraceQuery::preview_chars`).
     pub first_input: String,
-    /// The same of the root span output of the last trace.
+    /// The same of the output of the last trace.
     pub last_output: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionList {
-    /// All matching sessions, not only the returned ones.
+    /// All matching sessions, not only the returned ones (and not only those after the cursor).
     pub count: u64,
     pub sessions: Vec<SessionRef>,
+    /// Give it back as `cursor` for the next page. None: no session after this page (at the time of the query).
+    pub next_cursor: Option<String>,
 }
 
-/// A session and all its traces, oldest first (start, then trace id).
+/// A session and all its traces, oldest first (start, then trace id). For a session with very many traces, page
+/// through `find_traces` with `filter.session_id` instead.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionTraces {
     pub session: SessionRef,
@@ -107,7 +114,6 @@ pub struct SessionTraces {
 /// What one trace gives its session row.
 pub(crate) struct Part {
     trace_id: String,
-    root_span_id: String,
     user: Option<String>,
     started_at: i64,
     ended_at: Option<i64>,
@@ -119,7 +125,6 @@ impl Part {
     pub fn of(trace_id: &str, s: &Summary) -> Part {
         Part {
             trace_id: trace_id.to_string(),
-            root_span_id: s.root_span_id.clone(),
             user: s.user.clone(),
             started_at: s.started_at,
             ended_at: s.ended_at,
@@ -128,15 +133,15 @@ impl Part {
     }
 }
 
-/// A session row being built. `(start, trace id, value)` of the first trace, the last trace and the earliest trace
-/// with a user.
+/// A session row being built. `(start, trace id)` of the first trace and of the last trace; `(start, trace id, user)`
+/// of the earliest trace with a user.
 #[derive(Default)]
 struct Row {
     traces: u64,
     sums: [u64; 5],
     ended_at: Option<i64>,
-    first: Option<(i64, String, String)>,
-    last: Option<(i64, String, String)>,
+    first: Option<(i64, String)>,
+    last: Option<(i64, String)>,
     user: Option<(i64, String, String)>,
 }
 
@@ -148,12 +153,12 @@ impl Row {
         }
         self.ended_at = self.ended_at.max(ended_at);
     }
-    fn first(&mut self, c: (i64, String, String)) {
+    fn first(&mut self, c: (i64, String)) {
         if self.first.as_ref().is_none_or(|f| (c.0, &c.1) < (f.0, &f.1)) {
             self.first = Some(c);
         }
     }
-    fn last(&mut self, c: (i64, String, String)) {
+    fn last(&mut self, c: (i64, String)) {
         if self.last.as_ref().is_none_or(|l| (Reverse(c.0), &c.1) < (Reverse(l.0), &l.1)) {
             self.last = Some(c);
         }
@@ -168,8 +173,8 @@ impl Row {
         if let Some(u) = p.user {
             self.user((p.started_at, p.trace_id.clone(), u));
         }
-        self.first((p.started_at, p.trace_id.clone(), p.root_span_id.clone()));
-        self.last((p.started_at, p.trace_id, p.root_span_id));
+        self.first((p.started_at, p.trace_id.clone()));
+        self.last((p.started_at, p.trace_id));
     }
 
     fn doc(self, fs: &Fields, session: &str) -> Option<TantivyDocument> {
@@ -187,7 +192,7 @@ impl Row {
         for (field, v) in fs.ss_counts.iter().zip([self.traces].into_iter().chain(self.sums)) {
             d.add_u64(*field, v);
         }
-        for (field, v) in fs.ss_ends.iter().zip([first.1, first.2, last.1, last.2]) {
+        for (field, v) in fs.ss_ends.iter().zip([first.1, last.1]) {
             d.add_text(*field, v);
         }
         Some(d)
@@ -210,7 +215,6 @@ struct SummaryColumns {
     /// Spans, failed spans, input tokens, output tokens, cost.
     sums: Vec<Column<u64>>,
     ids: StrColumn,
-    roots: Option<StrColumn>,
     users: Option<StrColumn>,
 }
 
@@ -224,13 +228,12 @@ impl SummaryColumns {
             end: ff.i64(f::TR_ENDED_AT)?,
             sums: sums.iter().map(|n| ff.u64(n)).collect::<tantivy::Result<_>>()?,
             ids: ff.str(f::TRACE_ID)?.expect("the schema has a trace id column"),
-            roots: ff.str(f::TR_ROOT_SPAN_ID)?,
             users: ff.str(f::TR_USER)?,
         })
     }
 
     /// Adds these summaries of one segment to `row`, except those whose trace number is in `skip`. Reads numbers per
-    /// summary; the trace id, root and user strings only of the segment's first trace, last trace and first with a user.
+    /// summary; the trace id and user strings only of the segment's first trace, last trace and first with a user.
     fn add(&self, seg: &SegmentReader, mut postings: tantivy::postings::SegmentPostings, skip: &HashSet<u64>, row: &mut Row) -> Result<()> {
         // Ordinals are in string order inside a segment: (start, ordinal) decides as (start, trace id) would.
         let (mut first, mut last, mut user): (Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>, Option<(i64, u64, DocId)>) = (None, None, None);
@@ -257,10 +260,10 @@ impl SummaryColumns {
         }
         let str_at = |col: Option<&StrColumn>, d: DocId| -> Result<String> { Ok(text(col, d)?.unwrap_or_default()) };
         if let Some((t, _, d)) = first {
-            row.first((t, str_at(Some(&self.ids), d)?, str_at(self.roots.as_ref(), d)?));
+            row.first((t, str_at(Some(&self.ids), d)?));
         }
         if let Some((t, _, d)) = last {
-            row.last((t, str_at(Some(&self.ids), d)?, str_at(self.roots.as_ref(), d)?));
+            row.last((t, str_at(Some(&self.ids), d)?));
         }
         if let Some((t, _, d)) = user {
             row.user((t, str_at(Some(&self.ids), d)?, str_at(self.users.as_ref(), d)?));
@@ -313,6 +316,7 @@ struct RowColumns {
     started_at: Column<i64>,
     ended_at: Column<i64>,
     counts: Vec<Column<u64>>,
+    /// First trace, last trace.
     ends: Vec<Option<StrColumn>>,
 }
 
@@ -325,27 +329,25 @@ impl RowColumns {
             started_at: ff.i64(f::SS_STARTED_AT)?,
             ended_at: ff.i64(f::SS_ENDED_AT)?,
             counts: counts.iter().map(|n| ff.u64(n)).collect::<tantivy::Result<_>>()?,
-            ends: [f::SS_FIRST_TRACE, f::SS_FIRST_SPAN, f::SS_LAST_TRACE, f::SS_LAST_SPAN].iter().map(|n| ff.str(n)).collect::<tantivy::Result<_>>()?,
+            ends: [f::SS_FIRST_TRACE, f::SS_LAST_TRACE].iter().map(|n| ff.str(n)).collect::<tantivy::Result<_>>()?,
         })
     }
 }
 
-fn preview(s: &str) -> String {
-    s.chars().take(SESSION_PREVIEW_CHARS).collect()
-}
-
 impl Store {
-    /// Sessions, newest first by default, with their sums and previews. Reads one session row per matching session,
-    /// and the root spans of the returned ones for the previews.
+    /// One page of sessions, newest first by default, with their sums and previews. Reads one session row per
+    /// matching session, and spans of the returned ones for the previews.
     pub fn find_sessions(&self, q: &SessionQuery) -> Result<SessionList> {
         let fs = &self.fields;
+        let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SESSIONS, q.sort)).transpose()?;
         let (spans, ts) = self.both(); // rows and previews at one commit
         let mut must = vec![self.of_type(DOC_SESSION)];
         must.extend(q.filter.user_id.as_deref().map(|u| term(fs.ss_user, u)));
         must.extend(time_range(fs.ss_started_at, q.filter.from, q.filter.to));
-        let (count, top) = self.count_and_top(&ts, &BooleanQuery::intersection(must), f::SS_STARTED_AT, f::SS_ID, q.sort, q.limit)?;
+        let (count, top, next_cursor) =
+            self.count_and_page(&ts, &BooleanQuery::intersection(must), f::SS_STARTED_AT, f::SS_ID, LIST_SESSIONS, q.sort, q.limit, after)?;
         let sessions = self.session_refs(&spans, &ts, top.into_iter().map(|h| (h.id, h.addr)).collect())?;
-        Ok(SessionList { count, sessions })
+        Ok(SessionList { count, sessions, next_cursor })
     }
 
     /// One session and its traces (oldest first: start, then trace id), all at one commit. None: no trace has this
@@ -356,7 +358,7 @@ impl Store {
         let q = BooleanQuery::intersection(vec![self.of_type(DOC_SESSION), term(fs.ss_id, session_id)]);
         let Some(addr) = ts.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
         let session = self.session_refs(&spans, &ts, vec![(session_id.to_string(), addr)])?.pop().expect("one row asked for");
-        let (_, hits) = self.count_and_top(&ts, &*term(fs.tr_session, session_id), f::TR_STARTED_AT, f::TRACE_ID, Sort::Oldest, usize::MAX)?;
+        let (_, hits, _) = self.count_and_page(&ts, &*term(fs.tr_session, session_id), f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Oldest, usize::MAX, None)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new();
         let traces = hits
             .into_iter()
@@ -375,7 +377,6 @@ impl Store {
     fn session_refs(&self, spans: &Searcher, ts: &Searcher, rows: Vec<(String, DocAddress)>) -> Result<Vec<SessionRef>> {
         let mut cols: HashMap<SegmentOrdinal, RowColumns> = HashMap::new();
         let mut out = Vec::with_capacity(rows.len());
-        let mut ends: Vec<[String; 4]> = Vec::with_capacity(rows.len());
         for (session_id, addr) in rows {
             let c = match cols.entry(addr.segment_ord) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -383,10 +384,6 @@ impl Store {
             };
             let d = addr.doc_id;
             let n = |i: usize| c.counts[i].first(d).unwrap_or(0);
-            let mut e: [String; 4] = Default::default();
-            for (v, col) in e.iter_mut().zip(&c.ends) {
-                *v = text(col.as_ref(), d)?.unwrap_or_default();
-            }
             out.push(SessionRef {
                 session_id,
                 user_id: text(c.user.as_ref(), d)?,
@@ -398,43 +395,17 @@ impl Store {
                 input_tokens: n(3),
                 output_tokens: n(4),
                 cost_nanos: n(5),
-                first_trace_id: e[0].clone(),
-                last_trace_id: e[2].clone(),
+                first_trace_id: text(c.ends[0].as_ref(), d)?.unwrap_or_default(),
+                last_trace_id: text(c.ends[1].as_ref(), d)?.unwrap_or_default(),
                 first_input: String::new(),
                 last_output: String::new(),
             });
-            ends.push(e);
         }
-        let wanted: HashSet<(&str, &str)> = ends.iter().flat_map(|e| [(e[0].as_str(), e[1].as_str()), (e[2].as_str(), e[3].as_str())]).collect();
-        let texts = self.root_texts(spans, &wanted)?;
-        for (r, e) in out.iter_mut().zip(&ends) {
-            r.first_input = texts.get(&(e[0].clone(), e[1].clone())).map_or_else(String::new, |t| t.0.clone());
-            r.last_output = texts.get(&(e[2].clone(), e[3].clone())).map_or_else(String::new, |t| t.1.clone());
-        }
-        Ok(out)
-    }
-
-    /// (trace id, span id) -> previews of that span's (input, output). One query for all of them.
-    fn root_texts(&self, s: &Searcher, wanted: &HashSet<(&str, &str)>) -> Result<HashMap<(String, String), (String, String)>> {
-        let fs = &self.fields;
-        let mut out = HashMap::new();
-        if wanted.is_empty() {
-            return Ok(out);
-        }
-        let q = BooleanQuery::intersection(vec![
-            Box::new(TermSetQuery::new(wanted.iter().map(|(t, _)| Term::from_field_text(fs.trace_id, t)))),
-            Box::new(TermSetQuery::new(wanted.iter().map(|(_, sp)| Term::from_field_text(fs.span_id, sp)))),
-        ]);
-        let mut addrs: Vec<DocAddress> = s.search(&q, &DocSetCollector)?.into_iter().collect();
-        addrs.sort(); // doc store order: neighbours share a compressed block
-        for a in addrs {
-            let d: TantivyDocument = s.doc(a)?;
-            let get = |field| d.get_first(field).and_then(|v| v.as_str()).unwrap_or_default();
-            let key = (get(fs.trace_id), get(fs.span_id));
-            // Two stored versions of one span (written twice with `write`) are the same span: the first one found.
-            if wanted.contains(&key) && !out.contains_key(&(key.0.to_string(), key.1.to_string())) {
-                out.insert((key.0.to_string(), key.1.to_string()), (preview(get(fs.input)), preview(get(fs.output))));
-            }
+        let ids: Vec<&str> = out.iter().flat_map(|r| [r.first_trace_id.as_str(), r.last_trace_id.as_str()]).collect();
+        let texts = self.trace_texts(spans, &ids, SESSION_PREVIEW_CHARS)?;
+        for r in &mut out {
+            r.first_input = texts.get(&r.first_trace_id).map_or_else(String::new, |t| t.0.clone());
+            r.last_output = texts.get(&r.last_trace_id).map_or_else(String::new, |t| t.1.clone());
         }
         Ok(out)
     }
