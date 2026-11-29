@@ -1,0 +1,98 @@
+{
+  "before": {
+    "bytes": 8859644441,
+    "dead_span_docs": 0,
+    "dead_traces_index_docs": 40,
+    "files": 175,
+    "span_segments": 12,
+    "spans": 10000000,
+    "traces": 865471,
+    "traces_index_segments": 15
+  },
+  "bytes": {
+    "after_the_delete_and_its_merges": 8861030368,
+    "after_the_purge": 8859801747,
+    "before": 8859644441
+  },
+  "checks": {
+    "count_from_saved_sums": 9999201,
+    "deleted_docs_left_in_both_indexes": 0,
+    "most_span_segments_over_one_moment_after": 2,
+    "most_span_segments_over_one_moment_before": 2,
+    "span_count": 9999201,
+    "span_counts_of_all_summaries": 9999201,
+    "spans_before_minus_deleted": 9999201,
+    "spans_of_the_user_after_the_delete": 0,
+    "spans_of_the_user_after_the_purge": 0,
+    "spans_of_the_user_before": 799,
+    "summaries": 865412,
+    "trace_count": 865412,
+    "trace_ids_among_the_spans": 865412,
+    "traces_with_a_span_of_the_user_after": 0,
+    "traces_with_a_span_of_the_user_before": 59
+  },
+  "delete": {
+    "after_the_merges": {
+      "bytes": 8861030368,
+      "dead_span_docs": 799,
+      "dead_traces_index_docs": 323,
+      "files": 203,
+      "span_segments": 12,
+      "spans": 9999201,
+      "traces": 865412,
+      "traces_index_segments": 16
+    },
+    "at_the_commit": {
+      "bytes": 8861030368,
+      "dead_span_docs": 799,
+      "dead_traces_index_docs": 323,
+      "files": 203,
+      "span_segments": 12,
+      "spans": 9999201,
+      "traces": 865412,
+      "traces_index_segments": 16
+    },
+    "delete_ms": 544.609,
+    "most_memory_mb": 23.220558166503906,
+    "report": {
+      "scoresDeleted": 0,
+      "segmentsTouched": 11,
+      "segmentsWithDeleted": 26,
+      "spansDeleted": 799,
+      "tracesDeleted": 59
+    },
+    "span_docs_written_again_by_the_merge_rule": 0,
+    "span_segments_written_by_the_merge_rule": 0,
+    "wait_for_merges_ms": 2.155042
+  },
+  "pass": true,
+  "power": "Battery Power",
+  "purge": {
+    "after": {
+      "bytes": 8859801747,
+      "dead_span_docs": 0,
+      "dead_traces_index_docs": 0,
+      "files": 183,
+      "span_segments": 12,
+      "spans": 9999201,
+      "traces": 865412,
+      "traces_index_segments": 17
+    },
+    "most_memory_mb": 178.42382049560547,
+    "purge_ms": 174408.63158299998,
+    "report": {
+      "bytesAfter": 8859801747,
+      "bytesBefore": 8861030368,
+      "docsRemoved": 1123,
+      "docsRewritten": 11068902,
+      "segmentsRewritten": 27,
+      "segmentsWithDeleted": 0
+    },
+    "span_docs_written": 9981363,
+    "span_segments_written": 11,
+    "traces_index_docs_written": 1087540,
+    "traces_index_segments_written": 17
+  },
+  "store": "bench/scale/work/anu38-copy2",
+  "user": "user_4000"
+}

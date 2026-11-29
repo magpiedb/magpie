@@ -147,16 +147,18 @@ impl Store {
     /// waits until that is done. A segment with none is not touched. Call it after the deletes of a privacy
     /// request; one call serves many deletes.
     ///
-    /// It commits first, so every write-log file with a record from before this call is removed. When it returns
-    /// with `segments_with_deleted` 0, no file of the store holds a document that was deleted before the call: not
-    /// its text, not its ids, not its words in the dictionaries. Three limits: (1) the files are unlinked, not
+    /// It commits first, so no write-log file holds a span that was deleted before this call (a log file goes at
+    /// the first commit that holds all its records). When it returns with `segments_with_deleted` 0, no file of
+    /// the store holds a document that was deleted before the call: not its text, not its ids, not its words in
+    /// the dictionaries. Three limits: (1) the files are unlinked, not
     /// overwritten: what the file system and the drive do with freed blocks is theirs; (2) a read-only store in
     /// another process, and a query that is running, hold the old files open until they move on (about 0.5 s);
     /// (3) copies outside the store folder (backups, files uploaded to S3) are not touched.
     ///
-    /// The cost is the live documents of those segments (`docs_rewritten`): a user with traces all over the time
-    /// range has a deleted span in every segment, so the whole store is written again. Writes and queries go on
-    /// meanwhile.
+    /// The cost is the live documents of those segments (`docs_rewritten`), however few were deleted: a user with
+    /// traces all over the time range has a deleted span in every segment, so the whole store is written again
+    /// (on 10 M spans: 9.98 M spans written again to remove 799, ANU-38). So delete everything of a privacy request
+    /// first, then purge once. Writes and queries go on meanwhile.
     pub fn purge_deleted(&self) -> Result<PurgeReport> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
