@@ -10,12 +10,9 @@ use crate::gen::*;
 
 pub const NAMES: [&str; 15] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q13", "Q14", "Q18", "Q19"];
 
-/// Checks the engine cannot answer today (bench/SPEC.md): reported, not run.
-fn not_supported(q: usize, t: &Truth) -> Option<String> {
-    match q {
-        11 => Some(format!("no session list (ANU-39); {} sessions in the range", t.q13_sessions)),
-        _ => None,
-    }
+/// Checks the engine cannot answer today (bench/SPEC.md): reported, not run. None since ANU-39 gave a session list.
+fn not_supported(_q: usize, _t: &Truth) -> Option<String> {
+    None
 }
 
 /// Answers built in the harness from several engine calls (SPEC: say so). None since ANU-41 gave aggregate
@@ -85,6 +82,33 @@ pub fn exec(st: &Store, t: &Truth, q: usize, tick: usize) -> Result<String, Stri
         8 => trace_check("Q9 traces", traces(st, vec![words(COMMON)], None)?, t.q9_traces, &t.q9_newest50),
         9 => trace_check("Q10 traces", traces(st, vec![], None)?, t.traces, &t.q10_newest50),
         10 => by_model(st, "Q11", Some(Q11_FROM), Some(Q11_TO), &t.q11_by_model),
+        11 => {
+            // the newest 50 sessions that started in [AGG_FROM, END_MS), with the count: one find_sessions call
+            let q = SessionQuery { filter: SessionFilter { from: Some(AGG_FROM), to: Some(END_MS), ..Default::default() }, limit: 50, ..Default::default() };
+            let l = st.find_sessions(&q).map_err(e)?;
+            num("Q13 sessions", l.count, t.q13_sessions)?;
+            let got: Vec<Session> = l
+                .sessions
+                .into_iter()
+                .map(|s| Session {
+                    id: s.session_id,
+                    start: s.started_at,
+                    traces: s.trace_count,
+                    first_input: preview(&s.first_input),
+                    last_output: preview(&s.last_output),
+                    tokens: s.input_tokens + s.output_tokens,
+                    cost_nanos: s.cost_nanos,
+                    errors: s.error_count,
+                    ..Default::default()
+                })
+                .collect();
+            let key = |v: &[Session]| v.iter().map(|s| (s.id.clone(), s.start, s.traces, s.first_input.clone(), s.last_output.clone(), s.tokens, s.cost_nanos, s.errors)).collect::<Vec<_>>();
+            if key(&got) != key(&t.q13_newest50) {
+                let i = got.iter().zip(&t.q13_newest50).position(|(a, b)| key(std::slice::from_ref(a)) != key(std::slice::from_ref(b)));
+                return Err(format!("Q13: {} rows, want {}; first difference at {i:?}", got.len(), t.q13_newest50.len()));
+            }
+            Ok(format!("{} sessions, newest 50, one find_sessions (previews cut to {PREVIEW_CHARS} characters here)", l.count))
+        }
         12 => {
             // per model: n and the exact p50/p95/p99 of the duration (nearest rank), one aggregate call
             let q = AggregateQuery {

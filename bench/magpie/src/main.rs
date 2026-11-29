@@ -12,8 +12,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use magpie_core::{
-    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, Options, Order, Percentile, ScoreFilter, Score, Sort, Span, StrField, Store, Text,
-    TraceFilter, TraceQuery, TraceRef,
+    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, Options, Order, Percentile, ScoreFilter, Score, SessionFilter, SessionQuery,
+    Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -534,8 +534,21 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpie_cor
         json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("MISMATCH the word search for {sub:?} finds {words} spans, want {}", n("q12_word_spans")) })
     });
 
-    q.insert("Q13".into(), not_supported(format!(
-        "no session list (ANU-39). aggregate can group spans by session but has no min(start), so the newest 50 sessions would need find_traces for each of the {} sessions in the range, and get_trace for the previews", n("q13_sessions"))));
+    // Q13: one find_sessions call (ANU-39). The engine's previews are SESSION_PREVIEW_CHARS long; the truth has the
+    // first PREVIEW_CHARS of them.
+    let chars = p("PREVIEW_CHARS").as_u64().unwrap() as usize;
+    assert!(chars <= SESSION_PREVIEW_CHARS, "truth previews ({chars}) are longer than the engine's ({SESSION_PREVIEW_CHARS})");
+    let cut = |s: &str| s.chars().take(chars).collect::<String>();
+    let q13 = SessionQuery { filter: SessionFilter { from: Some(from), to: Some(to), ..Default::default() }, limit: 50, ..Default::default() };
+    let want13 = (n("q13_sessions"), t["q13_newest50"].as_array().unwrap().clone());
+    q.insert("Q13".into(), bench(
+        || {
+            let l = store.find_sessions(&q13).unwrap();
+            let rows = l.sessions.into_iter().map(|s| json!([s.session_id, s.started_at, s.trace_count, cut(&s.first_input), cut(&s.last_output),
+                s.input_tokens + s.output_tokens, s.cost_nanos, s.error_count])).collect::<Vec<_>>();
+            (l.count, rows)
+        },
+        |got| eq(got, &want13, format!("count={}; one find_sessions (from, to, limit 50); previews cut to {chars} characters here", got.0))));
 
     // Q14: one aggregate call, exact percentiles (nearest rank), grouped by model.
     let mut want14: Vec<(String, u64, u64, u64, u64)> = t["q14_duration_ms"].as_object().unwrap().iter()
