@@ -1,4 +1,4 @@
-// Extra data and truth for the checks Q12..Q20 (bench/SPEC.md, ANU-47), made from a profile made by gen.mjs.
+// Extra data and truth for the checks Q12..Q21 (bench/SPEC.md, ANU-47, ANU-60), made from a profile made by gen.mjs.
 // usage: node bench/extra.mjs <profile> [dataDir]   (run after: node bench/gen.mjs <profile>)
 // Reads data/<profile>/spans.ndjson and truth.json and never changes them. Writes data/<profile>/extra.ndjson (what a
 // harness loads after the base load) and data/<profile>/truth-extra.json. Deterministic; own random seed, so the base
@@ -93,7 +93,13 @@ const newest = (a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
 const top50 = (rows, map = r => r[1]) => [...rows].sort(newest).slice(0, 50).map(map);
 
 const stats = { lines: 0, span_lines: 0, late_span_lines: 0, score_lines: 0, score_overwrites: 0, enriched_traces: 0, enriched_users: new Set(), bytes: 0 };
-const q12 = [], q14 = {}, q15 = [], q17 = [], q18 = new Map(), q19 = new Map(), q20 = [], sessions = new Map(), scores = [], late = [];
+const q12 = [], q14 = {}, q15 = [], q17 = [], q18 = new Map(), q19 = new Map(), q20 = [], q21 = new Map(), sessions = new Map(), scores = [], late = [];
+// Q21: the model_generation spans of [FROM, TO), per hour and model. Every span counts; only enriched spans have a cost.
+const cell21 = s => {
+  if (s.spanType !== 'model_generation' || s.startedAt < FROM || s.startedAt >= TO) return null;
+  const h = Math.floor(s.startedAt / HOUR) * HOUR, k = `${h}/${s.model}`;
+  return q21.get(k) ?? q21.set(k, { h, model: s.model, n: 0, cost: 0, d: [] }).get(k);
+};
 let spans = 0, q12_word_spans = 0;
 
 for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
@@ -112,6 +118,8 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
       if (wordRe.test(s.input) || wordRe.test(s.output)) q12_word_spans++;
     }
     if (s.spanType === 'model_generation' && s.startedAt >= FROM) (q14[s.model] ??= []).push(s.endedAt - s.startedAt);
+    const c21 = cell21(s);
+    if (c21) { c21.n++; c21.d.push(s.endedAt - s.startedAt); }
     common ||= `${s.input}\n${s.output}`.includes(COMMON);
   }
   // Random draws per trace, always in this order: score, then (enriched traces only) environment, tags, late errors.
@@ -143,6 +151,8 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
     cost += costNanos(s);
     errors += error !== null ? 1 : 0;
     if (s.spanType === 'model_generation' && s.startedAt >= FROM) q18.set(s.userId, (q18.get(s.userId) ?? 0) + costNanos(s));
+    const c21 = cell21(s);
+    if (c21) c21.cost += costNanos(s);
     if (environment === ENV && s.spanType === 'model_generation' && s.startedAt >= FROM && s.startedAt < TO) {
       const h = Math.floor(s.startedAt / HOUR) * HOUR;
       const r = q19.get(h) ?? [h, 0, 0, 0, 0];
@@ -210,9 +220,12 @@ const truth = {
   q19_hours: [...q19.values()].sort((a, b) => a[0] - b[0]), // [hour start, spans, errors, tokens, costNanos]
   q20_traces: q20rows.length, q20_newest50: top50(q20rows),
   q20_parts: { failed: q20.filter(r => r[3]).length, cost_at_least: q20.filter(r => r[2] >= COST_MIN).length, with_model: q20.filter(r => r[4]).length },
+  // [hour start, model, spans, costNanos, p95 of the duration]; the rank ceil(95 n / 100) in whole numbers
+  q21_hours: [...q21.values()].sort((a, b) => a.h - b.h || (a.model < b.model ? -1 : 1))
+    .map(c => [c.h, c.model, c.n, c.cost, c.d.sort((a, b) => a - b)[Math.floor((c.n * 95 + 99) / 100) - 1]]),
 };
-for (const v of [...sessions.values()].map(s => s.cost).concat(truth.q18_top10.map(r => r[1]), truth.q19_hours.map(r => r[4]), costs))
+for (const v of [...sessions.values()].map(s => s.cost).concat(truth.q18_top10.map(r => r[1]), truth.q19_hours.map(r => r[4]), truth.q21_hours.map(r => r[3]), costs))
   if (!Number.isSafeInteger(v)) throw new Error('a cost sum is not exact in a JS number');
 fs.writeFileSync(path.join(dir, 'truth-extra.json'), JSON.stringify(truth, null, 1));
 console.log(JSON.stringify({ profile, substring: SUB, q12: truth.q12_spans, q13: truth.q13_sessions, q15: truth.q15_traces, q16a: truth.q16a_traces, q20: truth.q20_traces,
-  q18_top: truth.q18_top10[0], q19_hours: truth.q19_hours.length, extra: stats }));
+  q18_top: truth.q18_top10[0], q19_hours: truth.q19_hours.length, q21_rows: truth.q21_hours.length, extra: stats }));

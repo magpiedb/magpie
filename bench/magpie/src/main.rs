@@ -3,7 +3,7 @@
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
 //   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
-//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q20, added to the result of query)
+//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q21, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
@@ -515,7 +515,7 @@ fn not_supported(why: String) -> Value {
     json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}") })
 }
 
-/// The checks Q12..Q20 on the store after `extra`, added to the result file that `query` wrote.
+/// The checks Q12..Q21 on the store after `extra`, added to the result file that `query` wrote.
 fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::Result<()> {
     let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
     let ext: Value = serde_json::from_slice(&fs::read(dir.with_extension("extra.json"))?).unwrap();
@@ -662,6 +662,41 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         },
         |got| eq(got, &(n("q20_traces"), strs(&t["q20_newest50"])), format!("count={}; find_traces, filter: or [has_error, cost_nanos min] and not any_span [model]", got.0))));
 
+    // Q21: a time series per model, one aggregate call each: time buckets of an hour, then the model (`then_by`).
+    // a: count and cost (a filter on kind and time, whole hours, model: the saved sums answer it).
+    // b: the same rows with the p95 of the duration (a percentile reads every matching span).
+    match t["q21_hours"].as_array() {
+        None => {
+            let old = json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "MISMATCH truth-extra.json has no q21_hours: run node bench/extra.mjs <profile> again" });
+            q.insert("Q21a".into(), old.clone());
+            q.insert("Q21b".into(), old);
+        }
+        Some(rows) => {
+            let want21b: Vec<(i64, String, u64, u64, u64)> = rows.iter()
+                .map(|r| (r[0].as_i64().unwrap(), r[1].as_str().unwrap().to_string(), r[2].as_u64().unwrap(), r[3].as_u64().unwrap(), r[4].as_u64().unwrap())).collect();
+            let want21a: Vec<(i64, String, u64, u64)> = want21b.iter().map(|r| (r.0, r.1.clone(), r.2, r.3)).collect();
+            let q21a = AggregateQuery {
+                filter: Filter { kind: Some("model_generation".into()), from: Some(from), to: Some(to), ..Default::default() },
+                group_by: GroupBy::Time { bucket_ms: p("HOUR_MS").as_i64().unwrap() },
+                then_by: Some(GroupBy::Field(StrField::Model)),
+                metrics: vec![Metric::CostNanos],
+                ..Default::default()
+            };
+            let q21b = AggregateQuery { percentiles: vec![Percentile { p: 95.0, ..Default::default() }], ..q21a.clone() };
+            let cell = |r: &magpiedb::GroupRow| match (&r.key, &r.key2) {
+                (GroupKey::Time(h), Some(GroupKey::Str(m))) => Some((*h, m.clone(), r.count, r.sums[0])),
+                _ => None,
+            };
+            q.insert("Q21a".into(), bench(
+                || store.aggregate_query(&q21a).unwrap().iter().filter_map(cell).collect::<Vec<_>>(),
+                |got| eq(got, &want21a, format!("{} rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos (kind + time filter: from the saved sums)", got.len()))));
+            q.insert("Q21b".into(), bench(
+                || store.aggregate_query(&q21b).unwrap().iter()
+                    .filter_map(|r| cell(r).zip(r.percentiles[0]).map(|((h, m, n, cost), p95)| (h, m, n, cost, p95))).collect::<Vec<_>>(),
+                |got| eq(got, &want21b, format!("{} rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos, exact p95 of duration (reads the spans)", got.len()))));
+        }
+    }
+
     let mut result: Value = serde_json::from_slice(&fs::read(out)?).unwrap();
     for (k, v) in &q {
         result["queries"][k] = v.clone();
@@ -669,7 +704,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     result["extra"] = json!({
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
-        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q20 in a new read-only process after that.",
+        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q21 in a new read-only process after that.",
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;

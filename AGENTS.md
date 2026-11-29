@@ -85,7 +85,7 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the fo
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
-node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q20 (run.sh makes them if missing); base files never change (D28)
+node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q21 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
@@ -109,7 +109,7 @@ target/release/magpie-server keygen --tenant acme --rights read,write >> keys.js
 
 S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
-`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q20 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
+`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q21 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
 `bench/gen.mjs` takes its words from `/usr/share/dict/words`. The data is the same on every run on one machine, but not across systems with another word list (macOS and Linux differ). The answers in `truth.json` always match the data made with them. All files in `results/` are from the macOS word list. On Debian or Ubuntu: `apt-get install wamerican`.
 

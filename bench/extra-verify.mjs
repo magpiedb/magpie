@@ -1,6 +1,6 @@
 // Checks data/<profile>/truth-extra.json the slow, obvious way, without the code of extra.mjs: loads spans.ndjson and
 // then extra.ndjson as SPEC says a harness must (a span or score line replaces the one with the same key, in file order),
-// then answers Q12..Q20 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
+// then answers Q12..Q21 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -109,6 +109,20 @@ const q20 = tr.filter(t => !withModel(t) && (failed(t) || cost(t) >= P.COST_MIN)
 got.q20_traces = q20.length;
 got.q20_newest50 = newest(q20.map(t => [t.start, t.id])).slice(0, 50);
 got.q20_parts = { failed: tr.filter(failed).length, cost_at_least: tr.filter(t => cost(t) >= P.COST_MIN).length, with_model: tr.filter(withModel).length };
+
+// Q21: per hour and model, the spans, their cost, and the p95 of their durations (nearest rank: ceil(95 n / 100)).
+const h21 = new Map();
+for (const s of all) {
+  if (s.type !== 'model_generation' || s.start < P.FROM || s.start >= P.TO) continue;
+  const h = s.start - (s.start % P.HOUR_MS), k = JSON.stringify([h, s.model]);
+  const r = h21.get(k) ?? h21.set(k, { h, model: s.model, cost: 0, d: [] }).get(k);
+  r.cost += s.cost;
+  r.d.push(s.end - s.start);
+}
+got.q21_hours = [...h21.values()].sort((a, b) => a.h - b.h || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0)).map(r => {
+  const v = r.d.sort((a, b) => a - b);
+  return [r.h, r.model, v.length, r.cost, v[Math.max(1, Math.ceil(v.length * 95 / 100)) - 1]];
+});
 
 let bad = 0;
 for (const [k, v] of Object.entries(got)) {
