@@ -21,7 +21,14 @@ $B run --spans 3925153 --span-bytes 25000 --name braintrust-25k --keep
 $B run --spans 100000000 --span-bytes 1000 --name 100m-1k --keep
 $B run --name braintrust-25k --spans 3925153 --span-bytes 25000 --query-only   # same flags + --seed as the ingest
 $B run --spans 20000 --span-bytes 5000 --verify            # brute-force check of the generator truth (<= 200 MB raw)
+$B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: trace pages 1, 10, 100, 1000 from their cursors; previews
 ```
+
+`pages` opens a kept store read-only. It walks the trace list (pages of 50) once for the cursors and checks that no
+trace comes twice, then fetches pages 1, 10, 100 and 1,000 from their cursors 15 times each (median; each must equal
+the page of the walk). Then 20 span pages (the newest spans with COMMON) and 20 trace pages, each without previews,
+with 200-character previews (spans not read before), and with previews again (doc store blocks cached); one row per
+page is compared with the stored text. It prints JSON and writes only to `--out`, never to `results/` by default.
 
 Flags (defaults): `--spans` 100000, `--span-bytes` 1000 (mean input+output per span), `--spans-per-trace` 12 (mean, 2..3K),
 `--users` 1000000, `--store` bench/scale/work/NAME, `--name` SPANSxBYTES, `--threads` 8, `--cluster`, `--heap-mb` 1024,
@@ -45,7 +52,8 @@ computed on the side: the generator's random stream is the same as before (old t
   Q19 per hour for `prod` model_generation spans (errors are always 0: model calls never fail in this data).
 - Magpie answers Q18 and Q19 (`client_side`: the top 10 and the join by hour are done in the harness); Q13 and Q14
   are reported `not supported` (ANU-39, ANU-41). Q12, Q15, Q16, Q17 are not run: no substring rule, attributes or
-  scores in this data, and the cursor walk would be 1,000 pages over every trace.
+  scores in this data, and the cursor walk would be 1,000 pages over every trace (`pages` above does that walk on a
+  kept store, with its own checks).
 
 ## Safety
 
