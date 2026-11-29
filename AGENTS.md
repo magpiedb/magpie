@@ -109,7 +109,7 @@ target/release/magpie-server keygen --tenant acme --rights read,write >> keys.js
 
 S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
-`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q20 after the extra load. `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
+`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q20 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
 `bench/gen.mjs` takes its words from `/usr/share/dict/words`. The data is the same on every run on one machine, but not across systems with another word list (macOS and Linux differ). The answers in `truth.json` always match the data made with them. All files in `results/` are from the macOS word list. On Debian or Ubuntu: `apt-get install wamerican`.
 
