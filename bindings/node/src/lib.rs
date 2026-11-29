@@ -77,6 +77,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "upsert" => out(s.upsert(items::<mc::Span>(arg, "span")?).map_err(e)?),
         "writeScores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
         "deleteTrace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
+        "dropBefore" => out(s.drop_before(parse::<i64>(arg).map_err(|e| format!("dropBefore: the cutoff must be a whole number of milliseconds: {e}"))?).map_err(e)?),
         "commit" => out(s.commit().map_err(e)?),
         "search" => out(s.search_query(&parse(arg)?).map_err(e)?.spans),
         "searchPage" => out(s.search_query(&parse(arg)?).map_err(e)?),
@@ -178,6 +179,8 @@ struct OptionsJs {
     final_segment_bytes: Option<u64>,
     trace_cache_spans: Option<usize>,
     read_only: Option<bool>,
+    /// Milliseconds. Absent or `null`: keep everything.
+    retention_ms: Option<u64>,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -210,6 +213,7 @@ impl OptionsJs {
             final_segment_bytes: self.final_segment_bytes.unwrap_or(d.final_segment_bytes),
             trace_cache_spans: self.trace_cache_spans.unwrap_or(d.trace_cache_spans),
             read_only: self.read_only.unwrap_or(d.read_only),
+            retention: self.retention_ms.map(Duration::from_millis),
         })
     }
 }

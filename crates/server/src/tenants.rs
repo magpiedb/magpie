@@ -76,9 +76,22 @@ impl Tenants {
             let (s, _) = open.remove(&k).expect("found above");
             close(&k, s);
         }
+        // Each tenant's store gets its own `Options` here. Today they are all the same; a value per tenant (its own
+        // retention) is a change of this line.
         let s = Arc::new(Store::open(&dir, self.opts.clone()).map_err(|e| unavailable(format!("cannot open the store of tenant {id:?}: {e}")))?);
         open.insert(id.to_string(), (s.clone(), Instant::now()));
         Ok(s)
+    }
+
+    /// Opens the store of every tenant that has one, as a read does. For retention: a store drops its old spans
+    /// when it opens and while it is open (`Options::retention`), and a tenant with no requests has no open store.
+    /// At most `max_open` are open at once, as always; `sweep` closes them when they are idle. Returns how many
+    /// stores it asked for.
+    pub fn open_all(&self) -> usize {
+        let Ok(dirs) = std::fs::read_dir(&self.root) else { return 0 };
+        let ids: Vec<String> = dirs.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect();
+        // A folder that is no tenant (a bad name) or a store that does not open now is left for the next time.
+        ids.iter().filter(|id| self.get(id, false).is_ok()).count()
     }
 
     /// Closes the stores that no request asked for in `idle` and that no request holds. Returns how many it closed.

@@ -22,6 +22,7 @@ target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file key
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`) and the query API. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
+| `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
@@ -113,6 +114,17 @@ Example:
 ```sh
 curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpan": [{"text": {"words": "refund"}}], "limit": 10}'
 ```
+
+## Retention
+
+`--retention 30d` (ANU-37). Every store then drops the spans that started more than 30 days ago (`Options::retention` and `Store::drop_before` in magpiedb). There is no route for it: the server does it on a timer.
+
+- What goes: every span with a start before the cutoff. A trace with no span left goes with its summary and its scores. A trace with spans on both sides of the cutoff keeps the later spans, and its summary is made again from them. Session rows and sums stay exact.
+- The cutoff is `now - retention` by the server's clock, rounded DOWN to a whole hour. A store looks when it opens and then every 10 minutes. So a span is gone at most 1 hour and 10 minutes after it got too old, plus the time the drop takes.
+- Tenants: a store drops only while it is open, and the store of a tenant with no requests is closed. So the server opens every tenant's store once per hour (at start, then every hour; `--max-open-tenants` still holds, and `--tenant-idle-secs` closes them again). For such a tenant a span is gone at most about 2 hours and 10 minutes after it got too old. Not measured: how long that hourly round takes with many thousands of tenants.
+- One value for all stores today. Each tenant's store is opened with its own options (`Tenants::get` in `src/tenants.rs`), so a retention per tenant is a small change there; where the value comes from (the key file, a config file) is not decided.
+- Old data goes as whole files, with no rewrite. The one file per store that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. If that is more than 7 days away (a store with little traffic), the file is written again without them when a third of it is old. So there is no fixed time by which the bytes of a dropped span have left the disk.
+- Without the flag nothing is dropped. A server started again without the flag keeps what is there.
 
 ## Tenants
 

@@ -33,6 +33,20 @@ const INGEST_SLOTS: usize = 16;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
 
+/// The time span of a flag: a whole number above 0 and `s`, `m`, `h` or `d` (`90m`, `12h`, `30d`).
+pub fn duration(s: &str) -> Result<std::time::Duration, String> {
+    let bad = || format!("{s:?} is not a time span: a whole number above 0 and s, m, h or d (30d, 12h)");
+    let unit: u64 = match s.chars().last() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        Some('d') => 86_400,
+        _ => return Err(bad()),
+    };
+    let n: u64 = s[..s.len() - 1].parse().map_err(|_| bad())?;
+    n.checked_mul(unit).filter(|secs| *secs > 0).map(std::time::Duration::from_secs).ok_or_else(bad)
+}
+
 #[derive(Clone)]
 enum Stores {
     One(Arc<Store>),

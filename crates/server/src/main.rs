@@ -22,12 +22,15 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
   [--grpc-addr 127.0.0.1:4317]   OTLP/gRPC
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
+  [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
+/// Retention: how often the stores of tenants with no requests are opened, so they drop their old spans too.
+const RETENTION_VISIT: Duration = Duration::from_secs(3600);
 
 enum AuthMode {
     None,
@@ -44,6 +47,8 @@ struct Args {
     http: SocketAddr,
     grpc: SocketAddr,
     durability: Durability,
+    /// Keep spans this long (`Options::retention`), in every store. None: keep everything.
+    retention: Option<Duration>,
     max_body: usize,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
@@ -97,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
         http: "127.0.0.1:4318".parse().unwrap(),
         grpc: "127.0.0.1:4317".parse().unwrap(),
         durability: Durability::Disk,
+        retention: None,
         max_body: 16 << 20,
         auth: AuthMode::None,
         keys_file: None,
@@ -125,6 +131,7 @@ fn parse_args() -> Result<Args, String> {
                     _ => return Err(bad(&"must be none, os or disk")),
                 }
             }
+            "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--auth" => {
                 a.auth = match value.as_str() {
                     "keys" => AuthMode::Keys,
@@ -214,7 +221,7 @@ async fn main() -> ExitCode {
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
                 let t = Arc::new(t);
@@ -226,7 +233,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        match Store::open(&a.dir, Options { durability: a.durability, ..Options::default() }) {
+        match Store::open(&a.dir, Options { durability: a.durability, retention: a.retention, ..Options::default() }) {
             Ok(s) => {
                 let s = Arc::new(s);
                 (Server::new(s.clone(), a.max_body), Some(s), None)
@@ -264,6 +271,18 @@ async fn main() -> ExitCode {
                 tokio::time::sleep((idle / 4).max(Duration::from_secs(1))).await;
                 let t = t.clone();
                 let _ = tokio::task::spawn_blocking(move || t.sweep(idle)).await;
+            }
+        });
+    }
+    if let (Some(t), Some(_)) = (&tenants, a.retention) {
+        // A store drops its old spans while it is open. A tenant with no requests has no open store: open each
+        // one now and then (the idle sweep above closes it again).
+        let t = t.clone();
+        tokio::spawn(async move {
+            loop {
+                let all = t.clone();
+                let _ = tokio::task::spawn_blocking(move || all.open_all()).await;
+                tokio::time::sleep(RETENTION_VISIT).await;
             }
         });
     }

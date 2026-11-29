@@ -233,3 +233,53 @@ async fn grpc_names_the_tenant_in_metadata() {
     assert_eq!(e.post("globex", "/v1/count", json!({})).await.0, StatusCode::NOT_FOUND);
     e.finish();
 }
+
+/// `--retention`: every tenant store gets the retention, also the store of a tenant with no requests (`open_all`,
+/// which the server calls every hour). And the flag's time spans.
+#[tokio::test]
+async fn retention_reaches_tenants_with_no_requests() {
+    let hours = |n: u64| Duration::from_secs(n * 3600);
+    assert_eq!([magpie_server::duration("30d"), magpie_server::duration("12h"), magpie_server::duration("90m"), magpie_server::duration("45s")], [
+        Ok(hours(720)),
+        Ok(hours(12)),
+        Ok(Duration::from_secs(5400)),
+        Ok(Duration::from_secs(45)),
+    ]);
+    for bad in ["", "30", "d", "0d", "-1h", "1.5h", "30 d", "1w", "99999999999999999999d", "18446744073709551615d"] {
+        assert!(magpie_server::duration(bad).is_err(), "{bad:?}");
+    }
+
+    let dir = std::env::temp_dir().join(format!("magpie-server-tenants-retention-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    // Two tenants written some time ago by a server with no retention: a span from 3 hours ago and one from now.
+    for id in ["acme", "zeta"] {
+        let st = Store::open(dir.join(id), opts.clone()).unwrap();
+        st.write([("old", now - 3 * 3_600_000 - 1), ("new", now)].map(|(t, at)| magpiedb::Span::new(t, "r", "agent_run", at))).unwrap();
+        st.close().unwrap();
+    }
+    std::fs::create_dir(dir.join("Not A Tenant")).unwrap();
+    let tenants = Arc::new(Tenants::new(&dir, Options { retention: Some(hours(2)), ..opts }, 1).unwrap());
+    assert_eq!(tenants.open_count(), 0);
+    let srv = Server::with_tenants(tenants.clone(), 16 << 20);
+    let e = Env { app: srv.http(), srv, tenants, dir };
+    // One store open at a time here: the first one closes when the second opens. If its drop was not done by then,
+    // the next round does it: the server asks every hour, this test until the old spans are gone.
+    let t = std::time::Instant::now();
+    loop {
+        assert_eq!(e.tenants.open_all(), 2);
+        let mut left = Vec::new();
+        for id in ["acme", "zeta"] {
+            let (status, r) = e.post(id, "/v1/count", json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{id}: {r}");
+            left.push(r["count"].as_u64().unwrap());
+        }
+        if left == [1, 1] {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "old spans are still there: {left:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    e.finish();
+}

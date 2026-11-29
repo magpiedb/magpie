@@ -110,6 +110,50 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(ids([{"name": "quality", "label": "fail", "source": "human"}]), ["t2"])
             self.assertEqual(ids([{"name": "quality"}, {"name": "hallucination"}]), ["t1"])
 
+    def test_drop_before_removes_old_spans_by_whole_hours_and_retention_ms_does_it_on_a_timer(self):
+        H = 3_600_000
+        with Store.open(new_dir(), **QUIET) as s:
+            # old: both spans in hour 0. cut: one span in hour 0, one in hour 1. kept: hour 2.
+            s.write([
+                {"traceId": "old", "spanId": "r", "kind": "agent_run", "startedAt": 5, "sessionId": "s1", "inputTokens": 1},
+                {"traceId": "old", "spanId": "c", "parentSpanId": "r", "kind": "tool_call", "startedAt": H - 1},
+                {"traceId": "cut", "spanId": "r", "kind": "agent_run", "startedAt": 10, "sessionId": "s1", "inputTokens": 2},
+                {"traceId": "cut", "spanId": "c", "parentSpanId": "r", "kind": "tool_call", "startedAt": H, "inputTokens": 4},
+                {"traceId": "kept", "spanId": "r", "kind": "agent_run", "startedAt": 2 * H, "sessionId": "s1", "inputTokens": 8},
+            ])
+            s.write_scores([{"traceId": "old", "name": "q", "value": 1, "at": 1}, {"traceId": "cut", "name": "q", "value": 1, "at": 1}])
+            # No commit before it: the drop commits. The cutoff goes down to the hour line at 1 h.
+            self.assertEqual(s.drop_before(2 * H - 1), {"cutoff": H, "spansDropped": 3, "tracesDropped": 1, "tracesCut": 1, "segmentsRemoved": 0})
+            self.assertEqual((s.span_count(), s.trace_count()), (2, 2))
+            self.assertEqual((s.get_trace("old"), s.get_scores("old")), ([], []))
+            self.assertEqual(len(s.get_scores("cut")), 1)
+            traces = s.find_traces({"sort": "oldest"})["traces"]
+            self.assertEqual(
+                [(t["traceId"], t["rootSpanId"], t["startedAt"], t["spanCount"], t["inputTokens"]) for t in traces],
+                [("cut", "c", H, 1, 4), ("kept", "r", 2 * H, 1, 8)],
+            )
+            self.assertEqual([(x["sessionId"], x["traceCount"], x["firstTraceId"]) for x in s.find_sessions({})["sessions"]], [("s1", 1, "kept")])
+            rows = s.aggregate({"groupBy": {"time": {"bucketMs": H}}, "metrics": ["inputTokens"]})
+            self.assertEqual([(r["key"], r["count"], r["sums"]) for r in rows], [(H, 1, [4]), (2 * H, 1, [8])])
+            for bad in (1.5, "yesterday"):
+                with self.assertRaisesRegex(MagpieError, "whole number of milliseconds"):
+                    s.drop_before(bad)
+        # The timer: with 2 h of retention, a span from 3 h ago goes when the store opens; a span from now stays.
+        d, now = new_dir(), int(time.time() * 1000)
+        with Store.open(d, **QUIET) as w:
+            w.write([
+                {"traceId": "a", "spanId": "r", "kind": "agent_run", "startedAt": now - 3 * H - 1},
+                {"traceId": "b", "spanId": "r", "kind": "agent_run", "startedAt": now},
+            ])
+        with Store.open(d, retention_ms=2 * H, **QUIET) as r:
+            deadline = time.monotonic() + 10
+            while r.span_count() != 1:
+                self.assertLess(time.monotonic(), deadline, "the old span is still there after 10 s")
+                time.sleep(0.02)
+            self.assertEqual([t["traceId"] for t in r.find_traces({})["traces"]], ["b"])
+        with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
+            Store.open(new_dir(), retention_ms=-1)
+
     def test_delete_trace_removes_spans_scores_and_summary(self):
         with filled() as s:
             s.write_scores([{"traceId": "t2", "name": "q", "value": 1, "at": 1}])

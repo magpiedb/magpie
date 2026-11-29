@@ -409,6 +409,25 @@ export interface Options {
   traceCacheSpans?: number
   /** Open without a writer. Many read-only processes can open one store. Default false. */
   readOnly?: boolean
+  /**
+   * Keep spans this many milliseconds: the writer calls `dropBefore(now - retentionMs)` when the store opens and
+   * then every 10 minutes. The cutoff is a whole hour, so a span is gone at most 1 hour and 10 minutes after it got
+   * too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
+   */
+  retentionMs?: number
+}
+
+/** What `dropBefore` did. */
+export interface DropReport {
+  /** The cutoff used (ms): the given time, rounded down to a whole hour. */
+  cutoff: number
+  spansDropped: number
+  /** Traces that lost all their spans: their summaries and their scores are gone too. */
+  tracesDropped: number
+  /** Traces that keep the spans from the cutoff on: their summaries were made again from those. */
+  tracesCut: number
+  /** Span segments that held old spans only: they went as whole files, with no merge. */
+  segmentsRemoved: number
 }
 
 /** A trace store in one directory. One writer per directory; any number of read-only stores. */
@@ -424,6 +443,12 @@ export declare class Store {
   writeScores(scores: Score[]): Promise<number>
   /** Removes a trace: its spans, scores and summary. Takes effect at the next commit. */
   deleteTrace(traceId: string): Promise<void>
+  /**
+   * Retention: removes every span with `startedAt` before `cutoffMs`, rounded DOWN to a whole hour. A trace with no
+   * span left goes with its summary and its scores; a trace that keeps spans gets its summary made again from them.
+   * Commits (first what was written so far, then the drop) and resolves when the drop is durable.
+   */
+  dropBefore(cutoffMs: number): Promise<DropReport>
   /** Makes everything written so far durable and searchable. Returns the commit's operation stamp. */
   commit(): Promise<number>
   /** Matching spans, sorted by time: the rows of `searchPage`. */

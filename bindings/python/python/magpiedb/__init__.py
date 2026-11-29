@@ -48,6 +48,9 @@ class Store:
     def delete_trace(self, trace_id):
         self._call("delete_trace", trace_id)
 
+    def drop_before(self, cutoff_ms):
+        return self._call("drop_before", cutoff_ms)
+
     def commit(self):
         return self._call("commit")
 

@@ -97,6 +97,47 @@ test('scores: write, replace, getScores, findTraces anyScore', async () => {
   await s.close()
 })
 
+test('dropBefore removes old spans by whole hours; retentionMs does it on a timer', async () => {
+  const H = 3_600_000
+  const s = await Store.open(newDir(), quiet)
+  // old: both spans in hour 0. cut: one span in hour 0, one in hour 1. kept: hour 2.
+  await s.write([
+    { traceId: 'old', spanId: 'r', kind: 'agent_run', startedAt: 5, sessionId: 's1', inputTokens: 1 },
+    { traceId: 'old', spanId: 'c', parentSpanId: 'r', kind: 'tool_call', startedAt: H - 1 },
+    { traceId: 'cut', spanId: 'r', kind: 'agent_run', startedAt: 10, sessionId: 's1', inputTokens: 2 },
+    { traceId: 'cut', spanId: 'c', parentSpanId: 'r', kind: 'tool_call', startedAt: H, inputTokens: 4 },
+    { traceId: 'kept', spanId: 'r', kind: 'agent_run', startedAt: 2 * H, sessionId: 's1', inputTokens: 8 },
+  ])
+  await s.writeScores([{ traceId: 'old', name: 'q', value: 1, at: 1 }, { traceId: 'cut', name: 'q', value: 1, at: 1 }])
+  // No commit before it: the drop commits. The cutoff goes down to the hour line at 1 h.
+  assert.deepEqual(await s.dropBefore(2 * H - 1), { cutoff: H, spansDropped: 3, tracesDropped: 1, tracesCut: 1, segmentsRemoved: 0 })
+  assert.deepEqual([await s.spanCount(), await s.traceCount()], [2, 2])
+  assert.deepEqual([await s.getTrace('old'), await s.getScores('old')], [[], []])
+  assert.equal((await s.getScores('cut')).length, 1)
+  const { traces } = await s.findTraces({ sort: 'oldest' })
+  assert.deepEqual(traces.map((t) => [t.traceId, t.rootSpanId, t.startedAt, t.spanCount, t.inputTokens]), [['cut', 'c', H, 1, 4], ['kept', 'r', 2 * H, 1, 8]])
+  assert.deepEqual((await s.findSessions({})).sessions.map((x) => [x.sessionId, x.traceCount, x.firstTraceId]), [['s1', 1, 'kept']])
+  assert.deepEqual((await s.aggregate({ groupBy: { time: { bucketMs: H } }, metrics: ['inputTokens'] })).map((r) => [r.key, r.count, r.sums]), [[H, 1, [4]], [2 * H, 1, [8]]])
+  await assert.rejects(s.dropBefore(1.5), /whole number of milliseconds/)
+  await assert.rejects(s.dropBefore('yesterday'), /whole number of milliseconds/)
+  await s.close()
+
+  // The timer: with 2 h of retention, a span from 3 h ago goes when the store opens; a span from now stays.
+  const dir = newDir()
+  const now = Date.now()
+  const w = await Store.open(dir, quiet)
+  await w.write([{ traceId: 'a', spanId: 'r', kind: 'agent_run', startedAt: now - 3 * H - 1 }, { traceId: 'b', spanId: 'r', kind: 'agent_run', startedAt: now }])
+  await w.close()
+  const r = await Store.open(dir, { ...quiet, retentionMs: 2 * H })
+  for (let i = 0; (await r.spanCount()) !== 1; i++) {
+    assert.ok(i < 500, 'the old span is still there after 10 s')
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  assert.deepEqual((await r.findTraces({})).traces.map((t) => t.traceId), ['b'])
+  await r.close()
+  await assert.rejects(Store.open(newDir(), { retentionMs: -1 }), /invalid value: integer `-1`/)
+})
+
 test('deleteTrace removes spans, scores and summary', async () => {
   const s = await filled()
   await s.writeScores([{ traceId: 't2', name: 'q', value: 1, at: 1 }])

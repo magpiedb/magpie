@@ -455,6 +455,23 @@ class Options(TypedDict, total=False):
     trace_cache_spans: int
     #: Open without a writer. Many read-only processes can open one store. Default False.
     read_only: bool
+    #: Keep spans this many milliseconds: the writer calls `drop_before(now - retention_ms)` when the store opens and
+    #: then every 10 minutes. The cutoff is a whole hour, so a span is gone at most 1 hour and 10 minutes after it got
+    #: too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
+    retention_ms: Optional[int]
+
+class DropReport(TypedDict):
+    """What `Store.drop_before` did."""
+
+    #: The cutoff used (ms): the given time, rounded down to a whole hour.
+    cutoff: int
+    spansDropped: int
+    #: Traces that lost all their spans: their summaries and their scores are gone too.
+    tracesDropped: int
+    #: Traces that keep the spans from the cutoff on: their summaries were made again from those.
+    tracesCut: int
+    #: Span segments that held old spans only: they went as whole files, with no merge.
+    segmentsRemoved: int
 
 class MagpieError(Exception):
     """An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write."""
@@ -474,6 +491,10 @@ class Store:
         """Adds scores. A score replaces the one with the same trace, span, name and source."""
     def delete_trace(self, trace_id: str) -> None:
         """Removes a trace: its spans, scores and summary. Takes effect at the next commit."""
+    def drop_before(self, cutoff_ms: int) -> DropReport:
+        """Retention: removes every span with `startedAt` before `cutoff_ms`, rounded DOWN to a whole hour. A trace
+        with no span left goes with its summary and its scores; a trace that keeps spans gets its summary made again
+        from them. Commits (first what was written so far, then the drop) and returns when the drop is durable."""
     def commit(self) -> int:
         """Makes everything written so far durable and searchable. Returns the commit's operation stamp."""
     def search(self, query: SearchQuery) -> List[SpanRef]:

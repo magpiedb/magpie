@@ -29,6 +29,7 @@ class Store {
   upsert(spans) { return this.#call('upsert', spans) }
   writeScores(scores) { return this.#call('writeScores', scores) }
   async deleteTrace(traceId) { await this.#call('deleteTrace', traceId) }
+  dropBefore(cutoffMs) { return this.#call('dropBefore', cutoffMs) }
   commit() { return this.#call('commit') }
   search(query) { return this.#call('search', query) }
   searchPage(query) { return this.#call('searchPage', query) }
