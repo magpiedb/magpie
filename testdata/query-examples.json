@@ -65,10 +65,10 @@
     {"name": "count: tag, service, environment", "call": "count", "arg": {"tag": "beta", "service": "api", "environment": "prod"}, "answer": 1},
     {"name": "count: root spans", "call": "count", "arg": {"rootOnly": true}, "answer": 3},
     {"name": "count: text, kind and time together", "call": "count", "arg": {"text": {"words": "refund"}, "kind": "tool_call", "from": 3000}, "answer": 1},
-    {"name": "count: a Thai word. Thai has no spaces between words: a run of Thai is indexed as pairs of characters, and a query too", "call": "count", "arg": {"text": {"words": "เสรีภาพ"}}, "answer": 1},
+    {"name": "count: a Thai word. Thai has no spaces between words: a run of Thai is indexed as pairs of characters, and a query too", "call": "count", "arg": {"text": {"words": "สิทธิ"}}, "answer": 1},
     {"name": "search: a Thai phrase, over a space", "call": "search", "arg": {"filter": {"text": {"phrase": "ดำรงชีวิต เสรีภาพ"}}},
      "answer": [{"traceId": "t1", "spanId": "tl1", "startedAt": 1700}]},
-    {"name": "count: a mixed prompt (JSON text of tl1): an English word, a Thai word and the word after the JSON escape in `\\nReply`, in any order", "call": "count", "arg": {"text": {"words": "reply เสรีภาพ Translate"}}, "answer": 1},
+    {"name": "count: a mixed prompt (JSON text of tl1): an English word, a Thai word and the word after the JSON escape in `\\nReply`, in any order", "call": "count", "arg": {"text": {"words": "reply สิทธิ Translate"}}, "answer": 1},
     {"name": "count: the same Thai words in the other order are not a phrase of the text", "call": "count", "arg": {"text": {"phrase": "เสรีภาพ ดำรงชีวิต"}}, "answer": 0},
 
     {"name": "findTraces: every trace, newest first, with summaries", "call": "findTraces", "arg": {},

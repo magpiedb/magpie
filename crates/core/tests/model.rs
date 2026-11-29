@@ -2324,6 +2324,8 @@ fn tokenizer_mirror() {
         Text::words("ไทยภาษา"), // every pair but `ยภ` is in the text
         Text::words("ที่ไทย"),   // every pair is in the text, not in this order: found as words
         Text::phrase("ที่ไทย"),
+        Text::phrase("ที่นี่"),  // the pair `ี่` is in this phrase two times
+        Text::phrase("นี่ที่"),
         Text::words("ท"),       // one char of a run: not a word
         Text::phrase("ខ្មែរភាសា"),
         Text::words("한국어"),

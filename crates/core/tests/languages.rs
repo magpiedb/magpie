@@ -270,7 +270,8 @@ fn mixed_prompt() {
     let none: [&str; 0] = [];
     // words: English, Thai, both; the word after the JSON escape
     assert_eq!(hits(&st, Text::words("translate")), ["prompt"]);
-    assert_eq!(hits(&st, Text::words("เสรีภาพ")), ["prompt"]);
+    assert_eq!(hits(&st, Text::words("เสรีภาพ")), ["prompt"]); // between two spaces in the text
+    assert_eq!(hits(&st, Text::words("ดำรงชีวิต")), ["prompt"]); // inside a run
     assert_eq!(hits(&st, Text::words("reply")), ["prompt"]);
     assert_eq!(hits(&st, Text::words("JSON เสรีภาพ Translate")), ["prompt"]);
     assert_eq!(hits(&st, Text::words("สิทธิ")), ["article-1", "prompt"]);
