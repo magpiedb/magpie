@@ -95,6 +95,7 @@ cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see benc
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
 cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
 cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
+CONTAINS_STORE=<store> CONTAINS_NEEDLES=a,b cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture   # what a `contains` search reads: words that match, span list bytes (CONTAINS_TEXTS="a b|c d" for texts of several pieces; CONTAINS_TIMES=1 adds times)
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -180,6 +181,11 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
 - The tokenizer (`tokenizer.rs`, D37) has three kinds of characters: Han and kana (one word each), pair scripts (`is_pair`: Thai, Lao, Khmer, Burmese, Korean syllables; pairs of characters that overlap), and all others (runs of letters, digits and the marks after them). `tests/model.rs` has a copy of the rules; `bench/real/convert.mjs` has a short copy for its needles (Latin words between spaces). Change them together, and bump `SCHEMA_VERSION`.
 - A words query is split at white space, and each part is a phrase of its own (D39): `e-mail` is `e` next to `mail`, a run of Thai or Chinese characters is that run. The rule is in `Store::build` (`query.rs`) and in `matches` of `tests/model.rs`: change them together.
+- `contains` and `prefix` (`contains.rs`, D48) are Tantivy's `RegexQuery` (one piece) and `RegexPhraseQuery` (several) on patterns made from the tokenizer's words. They walk the term dictionary of every segment: the cost is per segment. Do not add an n-gram field for this without a new decision.
+- Several pieces may match at most 16,384 words per segment (`MAX_WORDS`). The error comes from Tantivy while the query runs; `From<TantivyError>` in `lib.rs` maps it to `InvalidQuery` by the start of its message. If the Tantivy version changes, the test `inside_a_word_limit` must still pass.
+- The rule of `contains` is in `contains::query` and in `phrase_in` of `tests/model.rs`: change them together.
+- A planted bug that the model test catches can be caught by luck. After any change of the generator, plant the bugs again. Each rule needs a kind of its own that is made often (`INSIDE_KINDS`, test `inside_text_kinds`).
+- `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.

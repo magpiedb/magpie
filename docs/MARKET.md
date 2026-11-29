@@ -57,7 +57,7 @@ The four research reports with every link are in `docs/market/`:
 |---|---|---|---|---|
 | Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | partly: `get_trace` returns full spans only | ANU-57 |
 | Word search over inputs and outputs | 5 yes, 3 substring only | words and phrases, newest first, in a time range, with other filters | yes | |
-| Substring search | 4 | a second search mode | no | ANU-42 |
+| Substring search | 4 | a second search mode | yes (D48, F38): `contains` and `prefix`, read from the word list of each segment, no extra index; not byte-exact; a limit of 16,384 matching words for a text of several pieces. Times not measured | ANU-42 |
 | Search in metadata and errors | 3 of 11 (F22) | index those texts too | no | ANU-43 |
 | No cut of the indexed text | LangSmith keeps 2,000 tokens per field, Datadog 20,500 characters | index all text, with a test | yes (F15, F16) | |
 | Filters by metadata, tag, user, session, time, errors, score | 10 | fast, with cursor pages; "root span has X" and "any span has X" | yes; the root span: `root` (D38) | |
@@ -141,7 +141,7 @@ These are store features that most products have, or that the strongest complain
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
 4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
-6. **Substring search**, or a clear "words only" with the reason (ANU-42). 4 of 10 have it.
+6. **Substring search**: built (D48, F38, ANU-42): `{"contains": ...}` and `{"prefix": ...}`. Open: times; the word limit on real text. 4 of 10 have it.
 7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. Times not measured. 13 complaints.
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). A run of Thai or Chinese typed with no space is found as that run (F32, ANU-62). Open: one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
 9. **Import in time order** (ANU-32). Without it nobody can try Magpie on the data they have, and unsorted data breaks cheap retention (F28).

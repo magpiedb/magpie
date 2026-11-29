@@ -1731,3 +1731,55 @@ After every kill the store equals the reference: no trace is half deleted, and t
 - Copies outside the store folder (S3, backups) are not purged.
 - An older build cannot open a store with a `Delete` record in its log, and cannot finish a half-done delete.
 - "Never accept this user again" is not built.
+
+## F38. Search inside a word: `contains` and `prefix`
+
+**Status: BUILT, answers checked, counts measured** (`crates/core/tests/languages.rs`, the model test, `results/contains-counts-small.jsonl`, `results/contains-counts-real-swe-smith.jsonl`). **Times: NOT MEASURED.** Date: 2026-11-30. Ticket ANU-42. Decision D48. One machine.
+
+**What was wrong.** Text search found whole words only: `refund` did not find `refunded` or `nonrefundable`. Most trace tools search as a substring (`ILIKE '%x%'`), and their users expect it. The benchmark's Q12 asks for it.
+
+**What a user gets.** Two more text modes next to `words` and `phrase`, in every place a span filter goes:
+- `{"text": {"contains": "und"}}` finds `refund`, `funding`, `REFUNDED`: the piece is anywhere inside a word.
+- `{"text": {"contains": "fund pol"}}` finds `refund policy`: with a space or a sign in the text, the first piece is the end of a word, the last piece is the start of a word, the pieces between are whole words, all next to each other.
+- `{"text": {"prefix": "refund"}}` finds `refunded` (not `nonrefundable`): whole words, and the last one may go on.
+- One Thai or Korean character is found inside a run (the limit of F30 for `words`).
+
+**How (D48).** No new index field and no change of the file format. Every segment has a list of its different words (the term dictionary). The store walks that list with a pattern (Tantivy's `RegexQuery` for one piece, `RegexPhraseQuery` for several) and joins the span lists of the words that match. So the cost follows the number of different words, not the amount of text. ClickHouse's new text index does the same ("a dictionary scan"); Elasticsearch and Postgres keep an extra index of 3-character pieces; Langfuse refuses substring searches on big data because they are "slow full-content scans" (public docs, read 2026-11-30, links in the ticket).
+
+**Counts** (the counting tool: `CONTAINS_STORE=<store> CONTAINS_NEEDLES=a,b cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture`). "Walk letters" is the number of letters that one walk of every word list reads.
+
+| | `small` (made-up text) | `real-swe-smith` (real coding-agent text) |
+|---|---|---|
+| Spans | 809,982 | 341,370 |
+| Segments | 5 | 4 |
+| Different words, input / output | 60,016 / 69,847 | 206,871 / 192,293 |
+| Walk letters for one `contains` | 1,786,718 | 2,399,364 |
+
+| Store | Piece | Words that have it | Span list bytes read |
+|---|---|---|---|
+| `small` | `aggish` (the Q12 needle) | 30 | 6,143 |
+| `small` | `ograph` | 1,956 | 534,004 |
+| `small` | `tion` | 13,902 | 5,137,884 |
+| `small` | `a` | 392,737 | 142,021,884 |
+| real | `zqrare` | 4 | 73 |
+| real | `kwargs` | 554 | 67,586 |
+| real | `config` | 1,656 | 179,099 |
+| real | `tion` | 13,928 | 1,940,164 |
+| real | `e` | 234,126 | 35,550,951 |
+
+**What the counts say.**
+1. The walk does not follow the amount of text: on `small`, a segment of 37,639 spans and one of 727,000 spans both have about 60,000 different words.
+2. The walk is paid once per segment: many small segments cost more than a few big ones.
+3. A short piece is paid for in span lists, not in the walk: `a` reads 142 MB of span lists on `small`.
+4. On real text the word list is bigger: 206,871 different words in 341,370 spans.
+
+**Q12** of the benchmark is a real check now: on `dev` 17 spans, on `small` 2,658, equal to the truth files.
+
+**Limits.**
+- Not a byte-exact `ILIKE`: signs and spaces are not in the index, so `a-b`, `a b` and `a,b` are the same.
+- **A text of several pieces may match at most 16,384 different words in one segment** (Tantivy's limit for this kind of query); over that the query is refused with a clear error, never a wrong answer. The count is over all pieces together. On the real text, 16,184 words of one word list end with `e` and 7,988 start with `a`: `e a` is refused there. This limit is close on real data and depends on how segments are merged. One piece alone has no limit.
+- A one-letter piece reads most span lists. There is no minimum length.
+- Words of 256 bytes or more, and the `error` text, are not searched.
+- Times: not measured (ANU-63). Before the limit is raised, a text just under it must be timed.
+
+**Tests.** The model test's reference does `contains` the plain way on its own words; its generator makes 18 kinds of such queries (pieces from the start, the middle and the end of words, across two words, across a sign, Han, Thai and Korean pieces, near misses) and a test counts that each kind is made often and that both answers (found, not found) are common. `languages.rs` has cases for Thai, Korean, Chinese, German, Hindi, Greek, Turkish, Russian and the JSON prompt. 23 new shared examples. 11 planted bugs each failed a test. Two of them passed the model test at first: the near misses were made too rarely; and after a change of the generator, a bug that had been caught was no longer caught (the earlier catch was luck). Each rule has a kind of its own now.

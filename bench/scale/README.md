@@ -85,7 +85,8 @@ computed on the side: the generator's random stream is the same as before (old t
   Q21a (a time series per model): spans and cost per hour and model over the last 7 days, about 1,000 rows.
 - Magpie answers all six with one engine call each: Q13 `find_sessions`, Q14, Q18, Q19 and Q21a `aggregate_query`, Q20
   `find_traces`. Q12, Q15,
-  Q16 are not run: no substring rule, attributes or scores in this data. Q17 is not in `run`: the cursor walk is
+  Q16 are not run here: no substring needle, attributes or scores in this data (the store can answer Q12 since
+  ANU-42; `bench/magpie` runs it). Q17 is not in `run`: the cursor walk is
   1,000 pages over every trace; `pages` above does that walk on a kept store, with its own checks.
 
 ## Safety
