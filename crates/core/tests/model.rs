@@ -18,7 +18,9 @@
 //! - filter trees (`and`, `or`, `not`) are evaluated as written, node by node: on one span for a span filter, on
 //!   one trace for a trace filter. `root` is evaluated on the root span of the summary; the ranges of totals on
 //!   the summary's numbers (a trace with no ended span has no duration and is in no duration range).
-//! - text: the tokenizer.rs rules (runs of alphanumeric chars and the marks that follow them; Han/Hiragana/Katakana
+//! - text: a phrase query is one part; in a words query each part between white space is a phrase of its own (one
+//!   word: that word), in input or in output, and every part must be found.
+//! - words: the tokenizer.rs rules (runs of alphanumeric chars and the marks that follow them; Han/Hiragana/Katakana
 //!   chars one word each; Thai, Khmer and Hangul runs as pairs of chars; ß = ss, ς = σ, İ = i; words of 256 bytes
 //!   or more, measured after these three and before lowercasing, dropped but keep their position; char-wise
 //!   lowercase).
@@ -337,13 +339,14 @@ fn valid_trace(tf: &TraceFilter) -> bool {
 fn matches(f: &Filter, s: &Span) -> bool {
     if let Some(t) = &f.text {
         let (raw, phrase) = text_of(t);
-        let q = tokens(raw);
         let (di, d_o) = (tokens(&s.input), tokens(&s.output));
-        let ok = if phrase && q.len() > 1 {
-            phrase_in(&di, &q) || phrase_in(&d_o, &q)
-        } else {
-            q.iter().all(|(_, w)| di.iter().chain(&d_o).any(|(_, d)| d == w))
-        };
+        // a phrase is one part; words: each part between spaces is a phrase of its own
+        let parts: Vec<&str> = if phrase { vec![raw] } else { raw.split_whitespace().collect() };
+        let ok = parts.into_iter().map(tokens).all(|q| match &q[..] {
+            [] => true,
+            [(_, w)] => di.iter().chain(&d_o).any(|(_, d)| d == w),
+            _ => phrase_in(&di, &q) || phrase_in(&d_o, &q),
+        });
         if !ok {
             return false;
         }
@@ -1147,7 +1150,12 @@ impl Gen {
             11 => Text::phrase(format!("{} {}", self.r.pick(&longs), self.r.pick(WORDS))),
             12 => Text::words(self.r.pick(&longs).clone()), // a lone 256+ byte word has no searchable words
             13 => Text::words(*self.r.pick(&["", "!!!", "  --  ", "🙂", "、。"])), // no searchable words
-            _ => Text::words("alpha"),
+            // parts of several words: each is a phrase of its own; their pieces are in the texts in other places too
+            14 => Text::words(*self.r.pick(&[
+                "policy-refund", "refund/denied", "refund_policy denied", "denied alpha,beta", "足不", "存内 错误", "京東", "東京 abc東",
+                "ไทยภาษา", "ที่นี่ ไทย", "국어한", "한국어 ok", "can't", "t'can", "y_x 3.14", "emoji🙂ok",
+            ])),
+            _ => Text::words(format!("{}{}{}", self.r.pick(WORDS), self.r.pick(&["-", "/", "_", ",", "🙂", "、", "\\"]), self.r.pick(WORDS))),
         }
     }
 
@@ -2539,7 +2547,10 @@ fn tokenizer_mirror() {
         Text::phrase("ไทยที่"),
         Text::phrase("ทยไ"),
         Text::words("ไทยภาษา"), // every pair but `ยภ` is in the text
-        Text::words("ที่ไทย"),   // every pair is in the text, not in this order: found as words
+        Text::words("ที่ไทย"),   // every pair is in the text, not in this order: no space, so it is a phrase: not found
+        Text::words("ที่ ไทย"),  // with a space: two runs, in any order: found
+        Text::words("足不"),    // both characters are in the text, not in this order: not found
+        Text::words("不足 内存"), // two runs in the other order: found
         Text::phrase("ที่ไทย"),
         Text::phrase("ที่นี่"),  // the pair `ี่` is in this phrase two times
         Text::phrase("นี่ที่"),

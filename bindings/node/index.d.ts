@@ -56,7 +56,11 @@ export interface Score {
 
 export type StoredScore = Required<Score>
 
-/** Words: every word must occur (in input or output). Phrase: the words next to each other, in order. */
+/**
+ * Words: every part between spaces must occur (in input or output). A part of several words (`e-mail`,
+ * `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
+ * Phrase: the words next to each other, in order.
+ */
 export type Text = { words: string } | { phrase: string }
 
 /**

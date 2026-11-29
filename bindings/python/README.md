@@ -61,7 +61,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 
 Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the `magpiedb` JSON shape (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`): the same as in the Node package and in the `magpie-server` query API. `testdata/query-examples.json` has examples with their answers, and the Node, server and Python tests all run them. Shapes that are not plain values:
 
-- text: `{"words": "refund policy"}` (every word) or `{"phrase": "refund policy"}` (the words in this order)
+- text: `{"words": "refund policy"}` (every word, in any order) or `{"phrase": "refund policy"}` (the words in this order). In `words`, a space makes two words free of each other; characters with no space between them are found together, in their order: `e-mail`, `user@example.com`, an id with dashes, a run of Thai or Chinese characters
 - sort: `"newest"` (default) or `"oldest"`
 - groupBy: `"all"`, `{"field": "model"}` (also `traceId`, `kind`, `userId`, `sessionId`, `name`), `{"time": {"bucketMs": 3600000}}`
 - metrics: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`

@@ -51,10 +51,16 @@ fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(Strin
 
 /// Text to find in span `input` or `output`. Text is split into words the same way it was indexed (lowercase).
 /// JSON: `{"words": "refund policy"}` or `{"phrase": "refund policy"}`.
+///
+/// In `Words`, a space is what makes two words free of each other. Characters with no space between them are found
+/// together, in their order: `e-mail` is `e` next to `mail`, `user@example.com` is that address, and a run of
+/// Thai, Korean or Chinese characters is that run (their text is indexed as pairs of characters or one character
+/// at a time: without this, a word would hit every text that has its pieces in other places).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Text {
-    /// Every word must occur in the span (each in input or in output).
+    /// Every part between spaces must occur in the span (each in input or in output). A part of several words
+    /// (`e-mail`, `内存不足`) is a phrase.
     Words(String),
     /// The words must occur next to each other, in this order, in input or in output.
     Phrase(String),
@@ -1032,28 +1038,29 @@ impl Store {
         let fs = &self.fields;
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         if let Some(text) = &fl.text {
-            let (raw, phrase) = match text {
-                Text::Words(t) => (t, false),
-                Text::Phrase(t) => (t, true),
+            // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
+            let (raw, parts): (&str, Vec<&str>) = match text {
+                Text::Words(t) => (t, t.split_whitespace().collect()),
+                Text::Phrase(t) => (t, vec![t]),
             };
-            let words = self.tokenize(raw)?; // (position, word): dropped long words leave a gap in positions
-            if words.is_empty() {
-                return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
-            }
-            let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
-                Box::new(BooleanQuery::union(vec![make(fs.input), make(fs.output)]))
-            };
-            if phrase && words.len() > 1 {
-                let first = words[0].0;
-                must.push(in_either(&|fld| {
-                    Box::new(PhraseQuery::new_with_offset(
-                        words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect(),
-                    ))
-                }));
-            } else {
-                for (_, w) in &words {
-                    must.push(in_either(&|fld| term(fld, w)));
+            let before = must.len();
+            for part in parts {
+                let words = self.tokenize(part)?; // (position, word): dropped long words leave a gap in positions
+                let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
+                    Box::new(BooleanQuery::union(vec![make(fs.input), make(fs.output)]))
+                };
+                match &words[..] {
+                    [] => {}
+                    [(_, w)] => must.push(in_either(&|fld| term(fld, w))),
+                    [(first, _), ..] => must.push(in_either(&|fld| {
+                        Box::new(PhraseQuery::new_with_offset(
+                            words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect(),
+                        ))
+                    })),
                 }
+            }
+            if must.len() == before {
+                return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
             }
         }
         for (field, v) in [

@@ -1,20 +1,22 @@
 //! Text search in many scripts: one real sentence per language, and what a search finds in it.
 //!
 //! For each language: words that must be found, phrases that must be found, strings that must not be found.
-//! Two more lists say what the store cannot do, so that a change of the rules shows here and not as a surprise:
-//! `limits` (a reader of the language would expect a hit, the store has none) and `wrong` (a hit as words for a
-//! string that is not in the text).
+//! One more list says what the store cannot do, so that a change of the rules shows here and not as a surprise:
+//! `limits` (a reader of the language would expect a hit, the store has none).
 //!
-//! The rules are in `src/tokenizer.rs`. What a user can search:
+//! The rules are in `src/tokenizer.rs` and in `Text` (`src/query.rs`). What a user can search:
+//! - In a words query, a space makes two words free of each other; characters with no space between them are
+//!   found together, in their order. So a run of Thai, Korean or Chinese characters as "words" is that run, and
+//!   not its pieces in any place: `สิทธรรม`, `利权`, `間人`, `동하다` are in `absent` (their pieces are in the texts).
 //! - Scripts with spaces (Latin, Cyrillic, Greek, Arabic, Hebrew, Hindi and the other Indic scripts): a word as it
 //!   is written, in any case. Not a part of a word, not another form of it (no stems, no word without its
 //!   accents or marks, no word without a joined particle such as the Arabic `ال`).
-//! - Thai, Lao, Khmer, Burmese, Korean: any run of two or more characters. As words, every pair of the run must be
-//!   in the text (so a wrong hit is possible when all pairs are there but not in one place). As a phrase, the run
-//!   itself must be there. One character alone is found only where it stands alone.
-//! - Chinese and Japanese: one word per character. As words, each character must be in the text, in any order.
-//!   As a phrase, the exact run.
-//! - Tibetan and Vietnamese: one word per syllable. A word of two syllables is two words: search it as a phrase.
+//! - Thai, Lao, Khmer, Burmese, Korean: any run of two or more characters. One character alone is found only
+//!   where it stands alone.
+//! - Chinese and Japanese: one word per character; a run of characters is found as that run.
+//! - Tibetan: one word per syllable; the mark between syllables is not a space, so a word of two syllables is found
+//!   as written. Vietnamese: one word per syllable, with spaces between them: search a word of two syllables as a
+//!   phrase.
 //!
 //! The sentences are from the Universal Declaration of Human Rights: Article 1 (Tibetan: Article 3; Turkish: the
 //! title and Article 1; German: Article 1 and Article 14 (1); the mixed prompt: Thai Article 3). The translations
@@ -40,8 +42,6 @@ struct Lang {
     absent: &'static [&'static str],
     /// Not found, though a reader of the language would expect it. What the store does not do.
     limits: &'static [&'static str],
-    /// Not in the text, but found as words (never as a phrase). The price of pairs and of one word per character.
-    wrong: &'static [&'static str],
 }
 
 const LANGS: &[Lang] = &[
@@ -50,9 +50,8 @@ const LANGS: &[Lang] = &[
         text: "มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักด[เกียรติศักดิ์]และสิทธิ ต่างมีเหตุผลและมโนธรรม และควรปฏิบัติต่อกันด้วยเจตนารมณ์แห่งภราดรภาพ",
         words: &["มนุษย์", "สิทธิ", "เหตุผล", "อิสระ", "ภราดรภาพ"],
         phrases: &["เกิดมามีอิสระ", "มโนธรรม และควรปฏิบัติ"],
-        absent: &["ภาษาไทย", "เสรีภาพ", "กฎหมาย"],
+        absent: &["ภาษาไทย", "เสรีภาพ", "กฎหมาย", "สิทธรรม"],
         limits: &["ศ"],
-        wrong: &["สิทธรรม"],
     },
     Lang {
         id: "lao", // Lao: no spaces between words: pairs of characters
@@ -61,7 +60,6 @@ const LANGS: &[Lang] = &[
         phrases: &["ເກີດມາມີສິດເສລີພາບ ແລະ ສະເໝີໜ້າກັນ", "ຮູ້ດີຮູ້ຊົ່ວ"],
         absent: &["ພາສາລາວ", "ກົດໝາຍ"],
         limits: &["ໜ"],
-        wrong: &[],
     },
     Lang {
         id: "khm", // Khmer: no spaces between words: pairs of characters
@@ -70,7 +68,6 @@ const LANGS: &[Lang] = &[
         phrases: &["កើតមកមានសេរីភាព និងសមភាព", "មនុស្ស\u{200B}ទាំងអស់"],
         absent: &["ភាសាខ្មែរ", "ច្បាប់"],
         limits: &[],
-        wrong: &[],
     },
     Lang {
         id: "mya", // Burmese: no spaces between words: pairs of characters
@@ -79,34 +76,30 @@ const LANGS: &[Lang] = &[
         phrases: &["တူညီလွတ်လပ်သော အခွင့်အရေးများဖြင့်"],
         absent: &["မြန်မာစာ", "ဥပဒေ"],
         limits: &[],
-        wrong: &[],
     },
     Lang {
         id: "cmn_hans", // Chinese: one word per character
         text: "人人生而自由，在尊严和权利上一律平等。他们赋有理性和良心，并应以兄弟关系的精神相对待。",
         words: &["尊严", "权利", "兄弟", "们"],
         phrases: &["生而自由", "理性和良心"],
-        absent: &["法律", "东京"],
+        absent: &["法律", "东京", "利权"],
         limits: &["權利"],
-        wrong: &["利权"],
     },
     Lang {
         id: "jpn", // Japanese: one word per character
         text: "すべての人間は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。人間は、理性と良心とを授けられており、互いに同胞の精神をもって行動しなければならない。",
         words: &["人間", "権利", "同胞", "すべて"],
         phrases: &["尊厳と権利", "生まれながらにして自由"],
-        absent: &["東京", "法律"],
+        absent: &["東京", "法律", "間人"],
         limits: &["スベテ"],
-        wrong: &["間人"],
     },
     Lang {
         id: "kor", // Korean: a noun and its particle are one written word: pairs of syllables
         text: "모든 인간은 태어날 때부터 자유로우며 그 존엄과 권리에 있어 동등하다. 인간은 천부적으로 이성과 양심을 부여받았으며 서로 형제애의 정신으로 행동하여야 한다.",
         words: &["인간", "권리", "형제애", "모든", "그"],
         phrases: &["존엄과 권리", "인간은 천부적으로"],
-        absent: &["한국어", "자유는", "법률"],
+        absent: &["한국어", "자유는", "법률", "동하다"],
         limits: &["때"],
-        wrong: &["동하다"],
     },
     Lang {
         id: "arb", // Arabic: words between spaces, as written
@@ -115,7 +108,6 @@ const LANGS: &[Lang] = &[
         phrases: &["جميع الناس", "في الكرامة والحقوق"],
         absent: &["السلام", "القانون"],
         limits: &["ناس", "الحقوق", "أحرارا"],
-        wrong: &[],
     },
     Lang {
         id: "heb", // Hebrew: words between spaces, as written
@@ -124,7 +116,6 @@ const LANGS: &[Lang] = &[
         phrases: &["בני חורין", "כל בני אדם נולדו"],
         absent: &["שלום", "חוק"],
         limits: &["תבונה", "שווים"],
-        wrong: &[],
     },
     Lang {
         id: "hin", // Hindi: words between spaces; the marks inside a word stay in it
@@ -133,7 +124,6 @@ const LANGS: &[Lang] = &[
         phrases: &["जन्मजात स्वतन्त्रता और समानता", "गौरव और अधिकारों"],
         absent: &["हिन्दी", "कानून", "मनुष", "स्वतन", "बुद", "धि"],
         limits: &["मनुष्य", "स्वतंत्रता"],
-        wrong: &[],
     },
     Lang {
         id: "rus", // Russian: words between spaces, any case
@@ -142,7 +132,6 @@ const LANGS: &[Lang] = &[
         phrases: &["друг друга", "ВСЕ ЛЮДИ рождаются"],
         absent: &["свобода", "закон"],
         limits: &["право", "своём"],
-        wrong: &[],
     },
     Lang {
         id: "ell_monotonic", // Greek: words between spaces, any case; one sigma
@@ -151,7 +140,6 @@ const LANGS: &[Lang] = &[
         phrases: &["μεταξύ τους", "ΜΕΤΑΞΎ ΤΟΥΣ", "ελεύθεροι και ίσοι"],
         absent: &["ελευθερία", "νόμος"],
         limits: &["ΑΝΘΡΩΠΟΙ", "ανθρωποι"],
-        wrong: &[],
     },
     Lang {
         id: "tur", // Turkish: words between spaces; i and İ are one letter, ı is another
@@ -160,7 +148,6 @@ const LANGS: &[Lang] = &[
         phrases: &["insan hakları", "eşit doğarlar", "KARDEŞLİK ZİHNİYETİ İLE"],
         absent: &["ınsan", "akil", "hukuk"],
         limits: &["AKIL", "HAKLARI", "BAKIMINDAN"],
-        wrong: &[],
     },
     Lang {
         id: "deu_1996", // German: words between spaces; ß is ss
@@ -169,16 +156,14 @@ const LANGS: &[Lang] = &[
         phrases: &["Geist der Brüderlichkeit", "zu suchen und zu geniessen"],
         absent: &["wurde", "Bruder", "Gesetz", "genie"],
         limits: &["wuerde", "Laendern", "Rechte"],
-        wrong: &[],
     },
     Lang {
         id: "bod", // Tibetan: a mark between syllables: one word per syllable
         text: "སྐྱེ་བོ་རེ་རེར་སྲོག་འཚོ་བ་དང༌། རང་དབང་ལ་སྤྱོད་པ། ལུས་པོ་བདེ་སྐུང་བཅས་ཀྱི་ཐོབ་ཐང་ཡོད༎",
         words: &["ཐོབ་ཐང", "རང་དབང", "སྲོག"],
         phrases: &["ཐོབ་ཐང་ཡོད", "རང་དབང་ལ་སྤྱོད་པ"],
-        absent: &["བོད་ཡིག", "ཁྲིམས", "སྐྱ"],
+        absent: &["བོད་ཡིག", "ཁྲིམས", "སྐྱ", "དབང་རང"],
         limits: &[],
-        wrong: &["དབང་རང"],
     },
     Lang {
         id: "vie", // Vietnamese: the source text has each tone mark as a character of its own
@@ -187,7 +172,6 @@ const LANGS: &[Lang] = &[
         phrases: &["tư\u{0323} do va\u{0300} bi\u{0300}nh đă\u{0309}ng", "ly\u{0301} tri\u{0301} va\u{0300} lương tâm"],
         absent: &["nguoi", "ngươ", "quyê", "luật"],
         limits: &["người", "ngu\u{031B}o\u{031B}\u{0300}i"],
-        wrong: &[],
     },
 ];
 
@@ -247,10 +231,6 @@ fn every_language() {
             assert_eq!(hits(&st, Text::words(*q)), none, "{}: words {q:?} must not be found", l.id);
             assert_eq!(hits(&st, Text::phrase(*q)), none, "{}: phrase {q:?} must not be found", l.id);
         }
-        for q in l.wrong {
-            assert_eq!(hits(&st, Text::words(*q)), [l.id], "{}: words {q:?} is a known wrong hit", l.id);
-            assert_eq!(hits(&st, Text::phrase(*q)), none, "{}: phrase {q:?} must not be found", l.id);
-        }
     }
     // Chinese and Japanese share Han characters: a word of both languages finds both sentences
     assert_eq!(hits(&st, Text::words("自由")), ["cmn_hans", "jpn"]);
@@ -261,6 +241,58 @@ fn every_language() {
 }
 
 /// A prompt as an agent sends it: JSON text with English, Thai, a JSON escape (`\n` as two characters) and an emoji.
+/// A words query: a space makes two words free of each other; characters with no space between them are found
+/// together, in their order (`Text` in `src/query.rs`). The second text of each pair has the same pieces in other
+/// places: with "every piece is somewhere in the text" it would be a hit.
+#[test]
+fn no_space_means_together() {
+    let (_dir, st) = store(
+        "together",
+        &[
+            ("mail", "send an e-mail to user@example.com about order 123e4567-e89b"),
+            ("mail-pieces", "mail e; example user com; e89b 123e4567"),
+            ("han", "错误: 内存不足"),
+            ("han-pieces", "足不存内"),
+            ("thai", "สิทธิ และ ธรรม"),
+            ("korean", "한국어를 배운다"),
+            ("korean-pieces", "어를 국어 한국"),
+            ("json", r#"{"content":"see\nRefund-policy, v2"}"#),
+        ],
+    );
+    let none: [&str; 0] = [];
+    let words = |q: &str| hits(&st, Text::words(q));
+    // Latin: a sign between two words and no space
+    assert_eq!(words("e-mail"), ["mail"]);
+    assert_eq!(words("E-Mail"), ["mail"]);
+    assert_eq!(words("mail e"), ["mail", "mail-pieces"]); // with a space: free, in any order
+    assert_eq!(words("user@example.com"), ["mail"]);
+    assert_eq!(words("123e4567-e89b"), ["mail"]);
+    assert_eq!(words("e89b-123e4567"), ["mail-pieces"]); // the order of the other text
+    assert_eq!(words("com@user"), none); // in no text in this order
+    assert_eq!(words("e89b 123e4567 user"), ["mail", "mail-pieces"]);
+    assert_eq!(words("user@example.com e-mail order"), ["mail"]); // three parts, in any order
+    // Chinese: a run is that run
+    assert_eq!(words("内存不足"), ["han"]);
+    assert_eq!(words("不足 内存"), ["han"]); // two runs, in any order
+    assert_eq!(words("足不"), ["han-pieces"]);
+    assert_eq!(words("足 不 存 内"), ["han", "han-pieces"]);
+    // Thai: `สิทธรรม` has only pairs that are in the text (`สิทธิ`, `ธรรม`), but the text does not have that run
+    assert_eq!(words("สิทธรรม"), none);
+    assert_eq!(words("ธรรม สิทธิ"), ["thai"]);
+    // Korean
+    assert_eq!(words("한국어"), ["korean"]);
+    assert_eq!(words("국어 한국"), ["korean", "korean-pieces"]);
+    // a word after a JSON escape is found without the escape letter, also as a piece of a part
+    assert_eq!(words("refund-policy"), ["json"]);
+    assert_eq!(words("policy-refund"), none);
+    // a part with no word in it is left out; a text with no word at all is refused
+    assert_eq!(words("-- e-mail !!"), ["mail"]);
+    assert!(matches!(st.search(&Filter { text: Some(Text::words("-- !!")), ..Default::default() }, Sort::Oldest, 10), Err(Error::InvalidQuery(_))));
+    // a phrase query does not change: its spaces are part of the phrase
+    assert_eq!(hits(&st, Text::phrase("e mail to user")), ["mail"]);
+    assert_eq!(hits(&st, Text::phrase("mail e")), ["mail-pieces"]);
+}
+
 #[test]
 fn mixed_prompt() {
     let prompt = r#"{"role":"user","content":"Translate to English:\nคนทุกคนมีสิทธิในการดำรงชีวิต เสรีภาพ และความมั่นคงแห่งตัวตน 🙏\nReply as JSON."}"#;

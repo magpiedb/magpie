@@ -47,7 +47,7 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 
 Names are the camelCase names of the `magpiedb` fields (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`). The shapes are the `magpiedb` JSON shapes, the same as in the `magpie-server` query API; `testdata/query-examples.json` has examples with their answers, and both test suites run them. Shapes that are not plain values:
 
-- text: `{ words: 'refund policy' }` (every word) or `{ phrase: 'refund policy' }` (the words in this order)
+- text: `{ words: 'refund policy' }` (every word, in any order) or `{ phrase: 'refund policy' }` (the words in this order). In `words`, a space makes two words free of each other; characters with no space between them are found together, in their order: `e-mail`, `user@example.com`, an id with dashes, a run of Thai or Chinese characters
 - sort: `'newest'` (default) or `'oldest'`
 - groupBy: `'all'`, `{ field: 'model' }` (also `traceId`, `kind`, `userId`, `sessionId`, `name`), `{ time: { bucketMs: 3600000 } }`
 - metrics (exact sums): `'inputTokens'`, `'outputTokens'`, `'totalTokens'`, `'costNanos'`, `'durationMs'`, `'errorCount'` (failed spans)

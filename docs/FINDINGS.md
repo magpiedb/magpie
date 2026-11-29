@@ -1441,13 +1441,13 @@ The new test file run on the old code (commit 36839bf): 46 wrong answers in 10 o
 
 **What others do** (public docs and source, links in the ticket). Lucene's standard tokenizer makes a run of Thai one token, so a word inside a sentence is not found; its Thai and ICU tokenizers use word lists (0.5 to 4 MB per language). Tantivy's default has the same fault we had. ClickHouse's default text index splits at ASCII separators only. Langfuse has an open issue for wrong Thai search (#17824); its proposed fix scans the text.
 
-**What a user can and cannot search.**
+**What a user can and cannot search** (with the words rule of F32).
 
 | Script | Can | Cannot |
 |---|---|---|
-| Thai, Lao, Khmer, Burmese | any run of 2 or more characters; a phrase finds it exactly | one character inside a run; as words, a wrong hit when all pairs are in the text but not together |
-| Korean | a noun without its particle (`인간` in `인간은`) | a one-syllable word joined to a particle (`때` in `때부터`); the same kind of wrong hit |
-| Chinese, Japanese | any character; an exact run as a phrase | as words, the characters match in any order |
+| Thai, Lao, Khmer, Burmese | any run of 2 or more characters | one character inside a run |
+| Korean | a noun without its particle (`인간` in `인간은`) | a one-syllable word joined to a particle (`때` in `때부터`) |
+| Chinese, Japanese | any character; any run of characters | `權利` does not find `权利` (two forms of one character) |
 | Hindi and other Indic scripts | whole words (a half word no longer matches) | other forms of a word |
 | Arabic, Hebrew | words as written | a word without its joined particle; with or without vowel marks |
 | Greek, Russian | any case | Greek capitals without accents; other forms of a word |
@@ -1468,10 +1468,10 @@ The new test file run on the old code (commit 36839bf): 46 wrong answers in 10 o
 
 Files: `results/languages-thwiki-old.json`, `-new.json`, `results/languages-kowiki-old.json`, `-new.json`.
 
-**Tests.** `crates/core/tests/languages.rs`: one real sentence per language for 16 languages (from the Universal Declaration of Human Rights; the source link is in the file), a mixed prompt, and a test for marks. For each language: words that must be found, phrases that must be found, strings that must not be found, and two lists that pin what the store cannot do (`limits`, `wrong`). The model test has its own copy of the rules. Four planted bugs (Thai as one token; a mark ends a word; no final sigma rule; a zero width space ends a run) each failed 3 to 5 tests.
+**Tests.** `crates/core/tests/languages.rs`: one real sentence per language for 16 languages (from the Universal Declaration of Human Rights; the source link is in the file), a mixed prompt, and a test for marks. For each language: words that must be found, phrases that must be found, strings that must not be found, and a list that pins what the store cannot do (`limits`). The model test has its own copy of the rules. Four planted bugs (Thai as one token; a mark ends a word; no final sigma rule; a zero width space ends a run) each failed 3 to 5 tests.
 
 **Limits.**
-- As words, a run matches when all its pairs are in the text, also when they are not together. In a long Thai text most common pairs are there, so a short Thai word as "words" can hit texts that do not have it. A phrase query has no such hits. The fix (a run in a words query is a phrase) is ANU-62.
+- With pairs alone, a run as "words" matched when all its pairs were in the text, also when they were not together (`สิทธรรม` hit a text with `สิทธิ` and `ธรรม`; in a long Thai text most common pairs are there). F32 ends that: characters with no space between them are found together.
 - No word forms (stems), no text without its accents, text in two Unicode normal forms (NFC and NFD) does not find each other, Arabic and Hebrew marks and joined particles stay as written, the Turkish capital `I` is `i`.
 - Load and query times on Thai or Korean text were not measured. Thai has 6.1 times the tokens, so expect slower loads of Thai text and bigger phrase reads.
 
@@ -1516,3 +1516,26 @@ Lists still stop at the newest segments (D36) with every shape.
 - A `root` join reads the trace number of every span with no parent, also for a narrow filter. A `not` alone reads one column for every trace.
 - No size limit on a tree. A query with many `or` branches that each need a join runs one span search for each branch.
 - Not built: trees on session filters, ranges on span fields, a benchmark check for a tree (a proposal for Q20 is in the ticket).
+
+## F32. A words query: characters with no space between them are found together
+
+**Status: BUILT, answers checked.** No times were measured. Date: 2026-11-30. Ticket ANU-62. Decision D39.
+
+**What was wrong.** A "words" query asked only that every piece of the query is somewhere in the text. That is right for `refund policy`. It is wrong when the pieces come from one thing that the user typed without a space:
+- Thai and Korean text is indexed as pairs of characters (F30), Chinese and Japanese one character at a time. `สิทธรรม` hit a text that has `สิทธิ` and `ธรรม` in two places. `利权` hit a text with `权利`.
+- English had the same fault: `e-mail` hit every text with an `e` and a `mail` somewhere, `user@example.com` every text with those three words, an id with dashes every text with its parts.
+
+**The rule now (D39).** A space makes two words free of each other. Characters with no space between them are found together, in their order. The query text is split at white space, and each part is searched as a phrase of its own (a part of one word is that word). A phrase query does not change. The file format does not change.
+
+Tantivy's own query parser does the same for a word that its tokenizer splits (`generate_literals_for_str` in `query_parser.rs`), and Lucene has it as an option (`autoGeneratePhraseQueries`).
+
+**Tests.**
+- `no_space_means_together` in `crates/core/tests/languages.rs`: for Latin, Chinese, Thai, Korean and JSON text, a text that has the thing and a text that has only its pieces in other places.
+- The four known wrong hits of F30 (`สิทธรรม`, `利权`, `間人`, `동하다`) and the Tibetan one are now in the "must not be found" lists.
+- The model test's reference has the same rule, and its generator makes words queries with joined parts.
+- `testdata/query-examples.json`: 4 new cases, run by the server, the Node package and the Python package.
+- With the old rule put back, 5 tests fail: 2 in `languages.rs`, 3 in the model test.
+
+**What changes for a user of older builds.** A words query with a sign and no space (`refund,policy`, `a/b`, `can't`) now needs its words next to each other. With a space it is as before.
+
+**Limits.** A part of several words costs a phrase read (positions), not only a word lookup; the time of such queries was not measured. One character of a Thai or Korean run is still not found (F30).
