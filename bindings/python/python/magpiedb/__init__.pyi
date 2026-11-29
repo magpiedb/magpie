@@ -115,6 +115,9 @@ AttributeValue = Union[str, int, float, bool]
 #: `from`: startedAt >= from. `to`: startedAt < to. `tag`: the span has this tag. `hasError`: failed spans, or spans
 #: that did not fail. `rootOnly`: only spans with no parent. `attributes`: exact match on attribute values, as
 #: (path, value) pairs (`[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`) or a dict of path: value.
+#: `and`, `or`, `not` hold filters of the same shape, so a filter is a tree. `and`: every one of them holds. `or`: at
+#: least one holds (an empty list matches no span). `not`: this filter does not hold (`{"not": {"model": "x"}}` also
+#: matches the spans with no model).
 Filter = TypedDict(
     "Filter",
     {
@@ -133,6 +136,9 @@ Filter = TypedDict(
         "to": Optional[int],
         "rootOnly": Optional[bool],
         "attributes": Union[Sequence[Union[Tuple[str, AttributeValue], List[AttributeValue]]], Dict[str, AttributeValue], None],
+        "and": Optional[List["Filter"]],
+        "or": Optional[List["Filter"]],
+        "not": Optional["Filter"],
     },
     total=False,
 )
@@ -169,10 +175,24 @@ class SpanList(TypedDict):
     #: Give it back as `cursor` for the next page. None: no row after this page (at the time of the call).
     nextCursor: Optional[str]
 
+class NumRange(TypedDict, total=False):
+    """A range of one total of a trace: min <= value <= max; each end may be left out. A trace with no value for the
+    total (a duration, while no span has ended) is in no range, not even `{}`. min above max matches no trace."""
+
+    min: Optional[int]
+    max: Optional[int]
+
 #: Conditions on a whole trace. `userId`: the root span's user, or else the user of the earliest span that has one.
 #: `name`: the name of the root span. `hasError`: traces with a failed span, or traces with none. `from` / `to`: the
 #: trace started at or after / before this time (a trace starts when its earliest span starts). `tag`, `service`,
 #: `environment`: a span of the trace has this value.
+#: `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs`: ranges of the
+#: totals of the trace (the keys of `TraceRef`; one dollar is `{"min": 10**9}` nano-dollars; the duration is the end
+#: of the latest span minus the start of the earliest, and a trace with no ended span has none).
+#: `root`: the root span of the trace (`TraceRef.rootSpanId`) meets these conditions. `anySpan`: for each entry, a
+#: span of the trace meets it. `anyScore`: for each entry, a score of the trace meets it.
+#: `and`, `or`, `not` hold filters of the same shape, as in `Filter`: `{"not": {"anySpan": [{"kind": "tool_call"}]}}`
+#: is the traces with no tool call. An empty `or` matches no trace.
 TraceFilter = TypedDict(
     "TraceFilter",
     {
@@ -186,6 +206,19 @@ TraceFilter = TypedDict(
         "tag": Optional[str],
         "service": Optional[str],
         "environment": Optional[str],
+        "spanCount": Optional[NumRange],
+        "errorCount": Optional[NumRange],
+        "inputTokens": Optional[NumRange],
+        "outputTokens": Optional[NumRange],
+        "totalTokens": Optional[NumRange],
+        "costNanos": Optional[NumRange],
+        "durationMs": Optional[NumRange],
+        "root": Optional[Filter],
+        "anySpan": Optional[List[Filter]],
+        "anyScore": Optional[List["ScoreFilter"]],
+        "and": Optional[List["TraceFilter"]],
+        "or": Optional[List["TraceFilter"]],
+        "not": Optional["TraceFilter"],
     },
     total=False,
 )
@@ -204,10 +237,16 @@ class ScoreFilter(_ScoreFilterRequired, total=False):
     source: Optional[str]
 
 class TraceQuery(TypedDict, total=False):
-    """Traces that match `filter`, that have at least one matching span for each `anySpan` entry, and at least one
-    matching score for each `anyScore` entry. Different entries may match different spans."""
+    """Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
+    `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
+    spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
+    `or` and no `not`."""
 
     filter: Optional[TraceFilter]
+    #: The root span of the trace meets these conditions. The root is `TraceRef.rootSpanId`: the earliest span with no
+    #: parent, or the earliest span when every span has a parent. (`rootOnly` in `anySpan` is another question: some
+    #: span with no parent.)
+    root: Optional[Filter]
     anySpan: Optional[List[Filter]]
     anyScore: Optional[List[ScoreFilter]]
     #: By trace start; ties by trace id ascending.

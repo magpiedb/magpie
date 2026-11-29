@@ -59,7 +59,11 @@ export type StoredScore = Required<Score>
 /** Words: every word must occur (in input or output). Phrase: the words next to each other, in order. */
 export type Text = { words: string } | { phrase: string }
 
-/** Conditions on one span. All set conditions must hold. `{}` matches every span. */
+/**
+ * Conditions on one span. All set conditions must hold. `{}` matches every span.
+ * `and`, `or` and `not` hold filters of the same shape, so a filter is a tree:
+ * `{ kind: 'tool_call', or: [{ name: 'a' }, { name: 'b' }], not: { hasError: true } }`.
+ */
 export interface Filter {
   text?: Text | null
   traceId?: string | null
@@ -86,6 +90,12 @@ export interface Filter {
    * pushes to it still compiles.
    */
   attributes?: Array<[string, string | number | boolean]> | null
+  /** Every one of these filters holds. For two conditions on one field: `{ and: [{ tag: 'a' }, { tag: 'b' }] }`. */
+  and?: Filter[] | null
+  /** At least one of these filters holds. An empty list matches no span. */
+  or?: Filter[] | null
+  /** This filter does not hold. `{ not: { model: 'x' } }` also matches the spans with no model. */
+  not?: Filter | null
 }
 
 /** newest: startedAt descending. oldest: ascending. Ties: spanId, then traceId ascending (spans); traceId ascending (traces). */
@@ -118,7 +128,19 @@ export interface SpanList {
   nextCursor: string | null
 }
 
-/** Conditions on a whole trace. */
+/**
+ * A range of one total of a trace: min <= value <= max; each end may be left out. A trace with no value for the
+ * total (a duration, while no span has ended) is in no range, not even `{}`. min above max matches no trace.
+ */
+export interface NumRange {
+  min?: number | null
+  max?: number | null
+}
+
+/**
+ * Conditions on a whole trace. All set conditions must hold. `and`, `or` and `not` hold filters of the same shape:
+ * `{ or: [{ hasError: true }, { costNanos: { min: 1e9 } }] }` is the traces that failed or cost a dollar.
+ */
 export interface TraceFilter {
   traceId?: string | null
   /** The root span's user, or else the user of the earliest span that has one. */
@@ -136,6 +158,30 @@ export interface TraceFilter {
   tag?: string | null
   service?: string | null
   environment?: string | null
+  /** Ranges of the totals of the trace: the fields of `TraceRef` with these names. */
+  spanCount?: NumRange | null
+  /** Failed spans. */
+  errorCount?: NumRange | null
+  inputTokens?: NumRange | null
+  outputTokens?: NumRange | null
+  /** Input plus output tokens. */
+  totalTokens?: NumRange | null
+  /** Cost in nano-dollars: one dollar is `{ min: 1e9 }`. */
+  costNanos?: NumRange | null
+  /** End of the latest span minus start of the earliest (ms). A trace with no ended span has no duration. */
+  durationMs?: NumRange | null
+  /** The root span of the trace (`TraceRef.rootSpanId`) meets these conditions. */
+  root?: Filter | null
+  /** For each entry, a span of the trace meets it. Different entries may be met by different spans. */
+  anySpan?: Filter[] | null
+  /** For each entry, a score of the trace meets it. */
+  anyScore?: ScoreFilter[] | null
+  /** Every one of these filters holds. */
+  and?: TraceFilter[] | null
+  /** At least one of these filters holds. An empty list matches no trace. */
+  or?: TraceFilter[] | null
+  /** This filter does not hold: `{ not: { anySpan: [{ kind: 'tool_call' }] } }` is the traces with no tool call. */
+  not?: TraceFilter | null
 }
 
 /** A condition on the scores of a trace (on the trace or on one of its spans). */
@@ -150,11 +196,19 @@ export interface ScoreFilter {
 }
 
 /**
- * Traces that match `filter`, that have at least one matching span for each `anySpan` entry, and at least one
- * matching score for each `anyScore` entry. Different entries may match different spans.
+ * Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
+ * `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
+ * spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
+ * `or` and no `not`.
  */
 export interface TraceQuery {
   filter?: TraceFilter | null
+  /**
+   * The root span of the trace meets these conditions. The root is `TraceRef.rootSpanId`: the earliest span with no
+   * parent, or the earliest span when every span has a parent. (`rootOnly` in `anySpan` is another question: some
+   * span with no parent.)
+   */
+  root?: Filter | null
   anySpan?: Filter[] | null
   anyScore?: ScoreFilter[] | null
   /** By trace start; ties by trace id ascending. */

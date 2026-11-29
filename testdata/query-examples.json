@@ -70,6 +70,16 @@
      "answer": [{"traceId": "t1", "spanId": "tl1", "startedAt": 1700}]},
     {"name": "count: a mixed prompt (JSON text of tl1): an English word, a Thai word and the word after the JSON escape in `\\nReply`, in any order", "call": "count", "arg": {"text": {"words": "reply สิทธิ Translate"}}, "answer": 1},
     {"name": "count: the same Thai words in the other order are not a phrase of the text", "call": "count", "arg": {"text": {"phrase": "เสรีภาพ ดำรงชีวิต"}}, "answer": 0},
+    {"name": "count: or: tool calls, and spans of the model gpt-y", "call": "count", "arg": {"or": [{"kind": "tool_call"}, {"model": "gpt-y"}]}, "answer": 3},
+    {"name": "count: not: a span with no model does not have the model gpt-x", "call": "count", "arg": {"not": {"model": "gpt-x"}}, "answer": 6},
+    {"name": "count: or and not next to a field: agent runs (of user u2, or with the word refund) that are not named chat", "call": "count",
+     "arg": {"kind": "agent_run", "or": [{"userId": "u2"}, {"text": {"words": "refund"}}], "not": {"name": "chat"}}, "answer": 2},
+    {"name": "count: nested: (tool call or model call) and not (failed or of the model gpt-y)", "call": "count",
+     "arg": {"and": [{"or": [{"kind": "tool_call"}, {"kind": "model_generation"}]}, {"not": {"or": [{"hasError": true}, {"model": "gpt-y"}]}}]}, "answer": 2},
+    {"name": "count: an empty or matches no span", "call": "count", "arg": {"or": []}, "answer": 0},
+    {"name": "count: null is not set in a tree", "call": "count", "arg": {"and": null, "or": null, "not": null}, "answer": 7},
+    {"name": "search: or", "call": "search", "arg": {"filter": {"or": [{"model": "gpt-x"}, {"model": "gpt-y"}]}, "limit": 5},
+     "answer": [{"traceId": "t2", "spanId": "m2", "startedAt": 2100}, {"traceId": "t1", "spanId": "m1", "startedAt": 1100}]},
 
     {"name": "findTraces: every trace, newest first, with summaries", "call": "findTraces", "arg": {},
      "answer": {"count": 3, "traces": [
@@ -110,6 +120,67 @@
        {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
     {"name": "findTraces: score range, and a score on a span", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "min": 0.3}, {"name": "hallucination"}], "limit": 0},
      "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: or: failed, or 1 to 15 tokens in total", "call": "findTraces",
+     "arg": {"filter": {"or": [{"hasError": true}, {"totalTokens": {"min": 1, "max": 15}}]}},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: not: no span is a tool call", "call": "findTraces",
+     "arg": {"filter": {"not": {"anySpan": [{"kind": "tool_call"}]}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
+    {"name": "findTraces: nested: (of user u1 and not failed) or (cost at least 100000 nano-dollars and no score named hallucination)", "call": "findTraces",
+     "arg": {"filter": {"or": [{"userId": "u1", "not": {"hasError": true}}, {"costNanos": {"min": 100000}, "not": {"anyScore": [{"name": "hallucination"}]}}]}},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
+    {"name": "findTraces: or in a span condition: a span of the model gpt-y, or a failed tool call", "call": "findTraces", "arg": {"anySpan": [{"or": [{"model": "gpt-y"}, {"kind": "tool_call", "hasError": true}]}], "limit": 0}, "answer": {"count": 2, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: or next to a field in a span condition: both on one span (a tool call that failed or has the word refund)", "call": "findTraces",
+     "arg": {"anySpan": [{"kind": "tool_call", "or": [{"hasError": true}, {"text": {"words": "refund"}}]}]},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: not in a span condition: a tool call that did not fail (t1 has a failed one only)", "call": "findTraces",
+     "arg": {"anySpan": [{"kind": "tool_call", "not": {"hasError": true}}]},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0}], "nextCursor": null}},
+    {"name": "findTraces: root: the root span has the word refund (in t2 only a child span has it)", "call": "findTraces",
+     "arg": {"root": {"text": {"words": "refund"}}},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: root with only a name", "call": "findTraces", "arg": {"root": {"name": "chat"}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: root in a tree: the root span is not of user u1", "call": "findTraces",
+     "arg": {"filter": {"not": {"root": {"userId": "u1"}}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
+    {"name": "findTraces: rootOnly in a span condition: some span with no parent", "call": "findTraces", "arg": {"anySpan": [{"rootOnly": true, "userId": "u2"}], "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: root, anySpan and anyScore in the filter mean the same as next to it", "call": "findTraces", "arg": {"filter": {"root": {"kind": "agent_run"}, "anySpan": [{"kind": "tool_call", "hasError": true}], "anyScore": [{"name": "quality", "min": 0.3}]}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: span count at least 3", "call": "findTraces",
+     "arg": {"filter": {"spanCount": {"min": 3}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: error count at most 0", "call": "findTraces", "arg": {"filter": {"errorCount": {"max": 0}}, "limit": 0}, "answer": {"count": 2, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: input tokens from 10 to 99", "call": "findTraces", "arg": {"filter": {"inputTokens": {"min": 10, "max": 99}}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: output tokens at least 50", "call": "findTraces", "arg": {"filter": {"outputTokens": {"min": 50}}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: total tokens (input plus output) from 15 to 150", "call": "findTraces", "arg": {"filter": {"totalTokens": {"min": 15, "max": 150}}, "limit": 0}, "answer": {"count": 2, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: cost above 100000 nano-dollars", "call": "findTraces",
+     "arg": {"filter": {"costNanos": {"min": 100001}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: no cost", "call": "findTraces",
+     "arg": {"filter": {"costNanos": {"max": 0}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0}], "nextCursor": null}},
+    {"name": "findTraces: duration (latest end minus earliest start) of exactly 1000 ms", "call": "findTraces",
+     "arg": {"filter": {"durationMs": {"min": 1000, "max": 1000}}},
+     "answer": {"count": 1, "traces": [
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
+    {"name": "findTraces: duration below 1000 ms (t3: 3200 - 3000; its root has not ended)", "call": "findTraces", "arg": {"filter": {"durationMs": {"max": 999}}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: a range with no ends is every trace that has the total; null ends are not set", "call": "findTraces", "arg": {"filter": {"durationMs": {"min": null, "max": null}}, "limit": 0}, "answer": {"count": 3, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: two ranges", "call": "findTraces", "arg": {"filter": {"spanCount": {"max": 2}, "durationMs": {"min": 500}}, "limit": 0}, "answer": {"count": 1, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: a range with min above max matches no trace", "call": "findTraces", "arg": {"filter": {"totalTokens": {"min": 2, "max": 1}}}, "answer": {"count": 0, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: an empty or matches no trace", "call": "findTraces", "arg": {"filter": {"or": []}}, "answer": {"count": 0, "traces": [], "nextCursor": null}},
 
     {"name": "aggregate: one group, every metric", "call": "aggregate", "arg": {"groupBy": "all", "metrics": ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]},
      "answer": [{"key": null, "count": 7, "sums": [110, 55, 165, 1600000, 6300]}]},
@@ -140,6 +211,10 @@
     {"name": "aggregate: limit without sort keeps the first rows by key; null is not set", "call": "aggregate",
      "arg": {"groupBy": {"field": "kind"}, "percentiles": null, "sort": null, "limit": 2},
      "answer": [{"key": "agent_run", "count": 3, "sums": []}, {"key": "model_generation", "count": 2, "sums": []}]},
+    {"name": "aggregate: not", "call": "aggregate", "arg": {"filter": {"not": {"kind": "agent_run"}}, "groupBy": {"field": "kind"}, "metrics": ["totalTokens"]},
+     "answer": [{"key": "model_generation", "count": 2, "sums": [165]}, {"key": "tool_call", "count": 2, "sums": [0]}]},
+    {"name": "aggregate: or", "call": "aggregate", "arg": {"filter": {"or": [{"model": "gpt-x"}, {"kind": "tool_call"}]}, "metrics": ["inputTokens", "errorCount"]},
+     "answer": [{"key": null, "count": 3, "sums": [100, 1]}]},
 
     {"name": "getTrace: every field of every span", "call": "getTrace", "arg": "t2",
      "answer": [
@@ -187,6 +262,16 @@
     {"name": "error: a cursor of the span list given to findTraces", "call": "findTraces", "arg": {"cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is from the list of spans, not of traces"},
     {"name": "error: a cursor of the span list given to findSessions", "call": "findSessions", "arg": {"cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is from the list of spans, not of sessions"},
     {"name": "error: a cursor given with another sort", "call": "search", "arg": {"sort": "oldest", "cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is for sort newest, the query has sort oldest"},
+    {"name": "error: unknown field in a filter of or", "call": "count", "arg": {"or": [{"kind": "x"}, {"modle": "y"}]}, "error": "unknown field `modle`"},
+    {"name": "error: or that is not a list", "call": "count", "arg": {"or": {"kind": "x"}}, "error": "invalid type: map, expected a sequence"},
+    {"name": "error: not that is not a filter", "call": "count", "arg": {"not": "kind"}, "error": "invalid type: string \"kind\", expected struct Filter"},
+    {"name": "error: a filter of a tree that cannot run", "call": "count", "arg": {"or": [{"kind": "agent_run"}, {"not": {"text": {"words": "!!"}}}]}, "error": "invalid query: text \"!!\" has no searchable words"},
+    {"name": "error: a range of a total in a span filter", "call": "count", "arg": {"totalTokens": {"min": 1}}, "error": "unknown field `totalTokens`"},
+    {"name": "error: a span field in a trace filter of not (it goes in anySpan)", "call": "findTraces", "arg": {"filter": {"not": {"kind": "tool_call"}}}, "error": "unknown field `kind`"},
+    {"name": "error: unknown field in a range", "call": "findTraces", "arg": {"filter": {"costNanos": {"gte": 1}}}, "error": "unknown field `gte`"},
+    {"name": "error: a range that is a number", "call": "findTraces", "arg": {"filter": {"spanCount": 3}}, "error": "invalid type: integer `3`, expected struct NumRange"},
+    {"name": "error: negative end of a range", "call": "findTraces", "arg": {"filter": {"durationMs": {"min": -1}}}, "error": "invalid value: integer `-1`"},
+    {"name": "error: unknown field in root", "call": "findTraces", "arg": {"root": {"spanCount": {"min": 1}}}, "error": "unknown field `spanCount`"},
     {"name": "error: negative previewChars", "call": "findTraces", "arg": {"previewChars": -1}, "error": "invalid value: integer `-1`"}
   ]
 }
