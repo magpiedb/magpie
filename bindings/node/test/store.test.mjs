@@ -156,12 +156,13 @@ test('findTraces: every trace filter field, anySpan joins, sort, limit, summarie
   assert.deepEqual(await ids({ anySpan: [{ kind: 'tool_call', hasError: true }, { model: 'gpt-y' }] }), [])
   assert.deepEqual(await ids({ anySpan: [{ text: { words: 'hello' } }] }), ['t2'])
   assert.deepEqual(await ids({ sort: 'oldest', limit: 2 }), ['t1', 't2'])
-  assert.deepEqual(await s.findTraces({ limit: 0 }), { count: 3, traces: [] })
+  assert.deepEqual(await s.findTraces({ limit: 0 }), { count: 3, traces: [], nextCursor: null })
   const l = await s.findTraces({ filter: { traceId: 't1' }, limit: 1 })
   assert.deepEqual(l, {
     count: 1,
     traces: [{ traceId: 't1', rootSpanId: 'r1', startedAt: 1000, endedAt: 5000, name: 'chat', userId: 'u1', sessionId: 's1',
       spanCount: 3, errorCount: 1, inputTokens: 100, outputTokens: 50, costNanos: 1500000 }],
+    nextCursor: null,
   })
   const [t3] = (await s.findTraces({ filter: { traceId: 't3' }, limit: 1 })).traces
   assert.equal(t3.endedAt, 3200)

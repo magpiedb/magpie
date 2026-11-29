@@ -137,7 +137,8 @@ Filter = TypedDict(
     total=False,
 )
 
-#: newest: startedAt descending. oldest: ascending. Ties: id ascending.
+#: newest: startedAt descending. oldest: ascending. Ties: spanId, then traceId ascending (spans); traceId ascending
+#: (traces).
 Sort = Literal["newest", "oldest"]
 
 class SearchQuery(TypedDict, total=False):
@@ -145,11 +146,28 @@ class SearchQuery(TypedDict, total=False):
     sort: Optional[Sort]
     #: Default 50.
     limit: Optional[int]
+    #: The `nextCursor` of the page before: this page starts right after it. The rule while writes go on:
+    #: `TraceQuery.cursor`.
+    cursor: Optional[str]
+    #: Give each row the first `previewChars` characters of the span's input and output.
+    previewChars: Optional[int]
 
-class SpanRef(TypedDict):
+class _SpanRefRequired(TypedDict):
     traceId: str
     spanId: str
     startedAt: int
+
+class SpanRef(_SpanRefRequired, total=False):
+    #: Only when the query has `previewChars`.
+    inputPreview: str
+    outputPreview: str
+
+class SpanList(TypedDict):
+    """One page of `search_page`."""
+
+    spans: List[SpanRef]
+    #: Give it back as `cursor` for the next page. None: no row after this page (at the time of the call).
+    nextCursor: Optional[str]
 
 #: Conditions on a whole trace. `userId`: the root span's user, or else the user of the earliest span that has one.
 #: `name`: the name of the root span. `hasError`: traces with a failed span, or traces with none. `from` / `to`: the
@@ -196,8 +214,18 @@ class TraceQuery(TypedDict, total=False):
     sort: Optional[Sort]
     #: 0 = only the count. Default 50.
     limit: Optional[int]
+    #: The `nextCursor` of the page before: this page starts right after it (no offset). A cursor is a position in
+    #: the sort order, not a saved result: each page is read as of its own call. A trace whose start does not
+    #: change is returned exactly once, in order, also while writes go on; a new trace that sorts before the
+    #: position (with "newest": newer than page 1) is not returned and does not shift later pages. A trace whose
+    #: start moves during the walk can come twice or not at all. Another sort, or a cursor of the other list, is an
+    #: error.
+    cursor: Optional[str]
+    #: Give each trace the first `previewChars` characters of its root span's input, and of the output of the span
+    #: that ended last among those with an output (ties: earlier start, then smaller span id).
+    previewChars: Optional[int]
 
-class TraceRef(TypedDict):
+class _TraceRefRequired(TypedDict):
     traceId: str
     #: The span with no parent. If the trace has none, its earliest span.
     rootSpanId: str
@@ -214,10 +242,17 @@ class TraceRef(TypedDict):
     outputTokens: int
     costNanos: int
 
+class TraceRef(_TraceRefRequired, total=False):
+    #: Only when the query has `previewChars`.
+    inputPreview: str
+    outputPreview: str
+
 class TraceList(TypedDict):
-    #: All matching traces, not only the returned ones.
+    #: All matching traces, not only the returned ones (and not only those after the cursor).
     count: int
     traces: List[TraceRef]
+    #: Give it back as `cursor` for the next page. None: no trace after this page (at the time of the call).
+    nextCursor: Optional[str]
 
 StrField = Literal["traceId", "kind", "model", "userId", "sessionId", "name"]
 
@@ -340,7 +375,9 @@ class Store:
     def commit(self) -> int:
         """Makes everything written so far durable and searchable. Returns the commit's operation stamp."""
     def search(self, query: SearchQuery) -> List[SpanRef]:
-        """Matching spans, sorted by time."""
+        """Matching spans, sorted by time: the rows of `search_page`."""
+    def search_page(self, query: SearchQuery) -> SpanList:
+        """One page of matching spans and the cursor of the next page."""
     def count(self, filter: Optional[Filter] = None) -> int: ...
     def get_trace(self, trace_id: str) -> List[StoredSpan]:
         """Every span of one trace with all fields, by startedAt, then spanId."""

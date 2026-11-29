@@ -31,6 +31,7 @@ class Store {
   async deleteTrace(traceId) { await this.#call('deleteTrace', traceId) }
   commit() { return this.#call('commit') }
   search(query) { return this.#call('search', query) }
+  searchPage(query) { return this.#call('searchPage', query) }
   count(filter) { return this.#call('count', filter) }
   getTrace(traceId) { return this.#call('getTrace', traceId) }
   getScores(traceId) { return this.#call('getScores', traceId) }

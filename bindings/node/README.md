@@ -32,11 +32,12 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 | `writeScores(scores)` | count. Replaces the score with the same trace, span, name, source. | |
 | `deleteTrace(traceId)` | | |
 | `commit()` | operation stamp. Writes become searchable. | |
-| `search({ filter, sort, limit })` | `[{ traceId, spanId, startedAt }]` | Q2 |
+| `search({ filter, sort, limit, cursor, previewChars })` | `[{ traceId, spanId, startedAt }]` | Q2 |
+| `searchPage({ filter, sort, limit, cursor, previewChars })` | `{ spans, nextCursor }` | |
 | `count(filter)` | number of spans | Q1, Q3, Q8 |
 | `getTrace(traceId)` | every span, every field | Q4 |
 | `getScores(traceId)` | every score of the trace | |
-| `findTraces({ filter, anySpan, anyScore, sort, limit })` | `{ count, traces: [summary] }` | Q5, Q7 |
+| `findTraces({ filter, anySpan, anyScore, sort, limit, cursor, previewChars })` | `{ count, traces: [summary], nextCursor }` | Q5, Q7, Q17 |
 | `aggregate({ filter, groupBy, metrics, percentiles, sort, limit })` | `[{ key, count, sums, percentiles }]` | Q6 |
 | `spanCount()`, `traceCount()`, `segmentCount()`, `diskBytes()` | number | |
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
@@ -52,6 +53,8 @@ Names are the camelCase names of the `magpie-core` fields (`traceId`, `startedAt
 - aggregate sort: `{ by: 'count' }`, `{ by: { sum: 0 } }` (the row's `sums[0]`), `{ by: { percentile: 0 } }`; `order` `'desc'` (default) or `'asc'`. Ties by key; `null` values last. With `limit`: top-N, e.g. the 10 users with the highest cost
 - attributes filter: `[['user.plan', 'pro']]` (pairs of path and value) or `{ 'user.plan': 'pro' }`
 - `limit` (search, findTraces): default 50. `limit` (aggregate): default every row. `groupBy`: default `'all'`
+- pages: give the `nextCursor` of a page as `cursor` to get the next one; `nextCursor` is `null` on the last page. Ties: `spanId`, then `traceId` (spans); `traceId` (traces). A cursor is a position in the sort order (the key of the last row), not a saved result: each page is read as of its own call, and costs about as much as page 1 (no offset). A row whose sort key does not change is returned exactly once, in order, also while writes go on; a new row that sorts before the position (with `newest`: newer than page 1) is not returned and does not shift later pages; a new row that sorts after it comes on a later page. A trace whose start moves during the walk (an earlier span arrives) can come twice or not at all. A cursor given with another `sort`, or to the other list, is an error, and so is a string that is not a cursor.
+- previews: with `previewChars`, every row has `inputPreview` and `outputPreview`: the first `previewChars` characters of each span's `input` and `output` (search); of the root span's `input` and of the `output` of the span that ended last among those with an output (ties: earlier start, then smaller span id) (traces). Read from the stored spans: one stored span per search row, one or two per trace. Without it, the rows have no such keys
 - group key: the value, the bucket start, or `null` (groupBy `'all'`, or spans with no value)
 - options: `durability` (`'none'`, `'os'`, `'disk'`), `commitInterval` (ms, `null` = no timer), `compression` (`'lz4'` or `{ zstd: 3 }`), `readOnly`, and the other `magpie-core` options
 

@@ -78,10 +78,8 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "writeScores" => out(s.write_scores(items::<mc::Score>(arg, "score")?).map_err(e)?),
         "deleteTrace" => out(s.delete_trace(&parse::<String>(arg)?).map_err(e)?),
         "commit" => out(s.commit().map_err(e)?),
-        "search" => {
-            let q: mc::SearchQuery = parse(arg)?;
-            out(s.search(&q.filter, q.sort, q.limit).map_err(e)?)
-        }
+        "search" => out(s.search_query(&parse(arg)?).map_err(e)?.spans),
+        "searchPage" => out(s.search_query(&parse(arg)?).map_err(e)?),
         "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
         "getTrace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "getScores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),

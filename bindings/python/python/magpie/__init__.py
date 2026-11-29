@@ -54,6 +54,9 @@ class Store:
     def search(self, query):
         return self._call("search", query)
 
+    def search_page(self, query):
+        return self._call("search_page", query)
+
     def count(self, filter=None):
         return self._call("count", filter)
 

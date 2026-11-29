@@ -3,11 +3,12 @@
     "The JSON shape of magpie queries and answers, as examples. Every door runs them and must get the same answers:",
     "bindings/node/test/examples.test.mjs (Node package) and crates/server/tests/examples.rs (HTTP API). A new binding runs them too.",
     "Write `spans` and `scores`, commit, then run each example in order. `call` is the Node method; `arg` is its argument.",
-    "HTTP: search -> POST /v1/search arg, answer = .spans; count -> POST /v1/count {filter: arg}, answer = .count;",
+    "HTTP: search -> POST /v1/search arg, answer = .spans; searchPage -> POST /v1/search arg, answer = the whole body; count -> POST /v1/count {filter: arg}, answer = .count;",
     "findTraces -> POST /v1/traces/find arg; aggregate -> POST /v1/aggregate arg, answer = .rows; getTrace -> GET /v1/traces/{arg}, answer = .spans;",
     "getScores -> GET /v1/traces/{arg}/scores, answer = .scores; writeScores -> POST /v1/scores {scores: arg}, answer = .written.",
     "`answer`: the exact answer. `error`: the call fails (HTTP 400) and its message contains this text.",
-    "The answers were worked out by hand from the data; floats are written with a decimal point (1.0) so that Rust compares them as floats."
+    "The answers were worked out by hand from the data; floats are written with a decimal point (1.0) so that Rust compares them as floats.",
+    "Cursors (nextCursor, cursor) are opaque to callers; they are written out here so that each example stands alone, and a page's cursor is the next example's argument."
   ],
   "spans": [
     {"traceId": "t1", "spanId": "r1", "name": "chat", "kind": "agent_run", "userId": "u1", "sessionId": "s1", "service": "api", "environment": "prod", "tags": ["beta"], "startedAt": 1000, "endedAt": 5000, "input": "please refund my order", "output": "refund policy applies"},
@@ -36,6 +37,19 @@
                 {"traceId": "t1", "spanId": "r1", "startedAt": 1000}]},
     {"name": "search: null is not set", "call": "search", "arg": {"filter": {"kind": "agent_run", "model": null, "rootOnly": null, "attributes": null}, "sort": null, "limit": null},
      "answer": [{"traceId": "t3", "spanId": "r3", "startedAt": 3000}, {"traceId": "t2", "spanId": "r2", "startedAt": 2000}, {"traceId": "t1", "spanId": "r1", "startedAt": 1000}]},
+    {"name": "search: previews, the first previewChars characters of input and output", "call": "search", "arg": {"filter": {"traceId": "t1"}, "sort": "oldest", "limit": 2, "previewChars": 6},
+     "answer": [{"traceId": "t1", "spanId": "r1", "startedAt": 1000, "inputPreview": "please", "outputPreview": "refund"},
+                {"traceId": "t1", "spanId": "m1", "startedAt": 1100, "inputPreview": "what i", "outputPreview": "the re"}]},
+    {"name": "searchPage: page 1; nextCursor is the position after its last row", "call": "searchPage", "arg": {"limit": 3},
+     "answer": {"spans": [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}, {"traceId": "t3", "spanId": "r3", "startedAt": 3000}, {"traceId": "t2", "spanId": "m2", "startedAt": 2100}],
+                "nextCursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}},
+    {"name": "searchPage: page 2, from the cursor of page 1", "call": "searchPage", "arg": {"limit": 3, "cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"},
+     "answer": {"spans": [{"traceId": "t2", "spanId": "r2", "startedAt": 2000}, {"traceId": "t1", "spanId": "tl1", "startedAt": 1700}, {"traceId": "t1", "spanId": "m1", "startedAt": 1100}],
+                "nextCursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6InQxIiwibiI6MX0"}},
+    {"name": "searchPage: the last page has no cursor", "call": "searchPage", "arg": {"limit": 3, "cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6InQxIiwibiI6MX0"},
+     "answer": {"spans": [{"traceId": "t1", "spanId": "r1", "startedAt": 1000}], "nextCursor": null}},
+    {"name": "searchPage: a page that ends with the last row has no cursor (no empty page after it)", "call": "searchPage", "arg": {"filter": {"traceId": "t3"}, "limit": 2},
+     "answer": {"spans": [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}, {"traceId": "t3", "spanId": "r3", "startedAt": 3000}], "nextCursor": null}},
 
     {"name": "count: every span", "call": "count", "arg": {}, "answer": 7},
     {"name": "count: null filter", "call": "count", "arg": null, "answer": 7},
@@ -54,24 +68,41 @@
      "answer": {"count": 3, "traces": [
        {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
        {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000},
-       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
-    {"name": "findTraces: limit 0 is only the count", "call": "findTraces", "arg": {"limit": 0}, "answer": {"count": 3, "traces": []}},
-    {"name": "findTraces: null is not set", "call": "findTraces", "arg": {"filter": null, "anySpan": null, "anyScore": null, "sort": null, "limit": 0}, "answer": {"count": 3, "traces": []}},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
+    {"name": "findTraces: limit 0 is only the count", "call": "findTraces", "arg": {"limit": 0}, "answer": {"count": 3, "traces": [], "nextCursor": null}},
+    {"name": "findTraces: page 1 with a cursor; count is of all matching traces", "call": "findTraces", "arg": {"limit": 2},
+     "answer": {"count": 3, "traces": [
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0},
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}],
+       "nextCursor": "eyJsaXN0IjoidHJhY2VzIiwic29ydCI6Im5ld2VzdCIsInRpbWUiOjIwMDAsImlkIjoidDIiLCJpZDIiOiIiLCJuIjoxfQ"}},
+    {"name": "findTraces: the last page, from the cursor of page 1", "call": "findTraces", "arg": {"limit": 2, "cursor": "eyJsaXN0IjoidHJhY2VzIiwic29ydCI6Im5ld2VzdCIsInRpbWUiOjIwMDAsImlkIjoidDIiLCJpZDIiOiIiLCJuIjoxfQ"},
+     "answer": {"count": 3, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}],
+       "nextCursor": null}},
+    {"name": "findTraces: previews: the root span's input; the output of the span that ended last among those with an output (t3: none)", "call": "findTraces",
+     "arg": {"filter": {"userId": "u1"}, "sort": "oldest", "previewChars": 10},
+     "answer": {"count": 2, "traces": [
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000,
+        "inputPreview": "please ref", "outputPreview": "refund pol"},
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0,
+        "inputPreview": "refund", "outputPreview": ""}],
+       "nextCursor": null}},
+    {"name": "findTraces: null is not set", "call": "findTraces", "arg": {"filter": null, "anySpan": null, "anyScore": null, "sort": null, "limit": 0}, "answer": {"count": 3, "traces": [], "nextCursor": null}},
     {"name": "findTraces: trace filter, oldest first", "call": "findTraces", "arg": {"filter": {"userId": "u1"}, "sort": "oldest", "limit": 10},
      "answer": {"count": 2, "traces": [
        {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000},
-       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0}]}},
+       {"traceId": "t3", "rootSpanId": "r3", "startedAt": 3000, "endedAt": 3200, "name": null, "userId": "u1", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 0, "outputTokens": 0, "costNanos": 0}], "nextCursor": null}},
     {"name": "findTraces: two span conditions, met by two different spans of one trace", "call": "findTraces",
      "arg": {"anySpan": [{"kind": "tool_call", "hasError": true}, {"kind": "model_generation", "model": "gpt-x"}], "limit": 10},
      "answer": {"count": 1, "traces": [
-       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
+       {"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}], "nextCursor": null}},
     {"name": "findTraces: span conditions that no single trace meets", "call": "findTraces", "arg": {"anySpan": [{"kind": "tool_call", "hasError": true}, {"model": "gpt-y"}]},
-     "answer": {"count": 0, "traces": []}},
+     "answer": {"count": 0, "traces": [], "nextCursor": null}},
     {"name": "findTraces: score label and source", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "label": "fail", "source": "human"}]},
      "answer": {"count": 1, "traces": [
-       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}]}},
+       {"traceId": "t2", "rootSpanId": "r2", "startedAt": 2000, "endedAt": 3000, "name": null, "userId": "u2", "sessionId": null, "spanCount": 2, "errorCount": 0, "inputTokens": 10, "outputTokens": 5, "costNanos": 100000}], "nextCursor": null}},
     {"name": "findTraces: score range, and a score on a span", "call": "findTraces", "arg": {"anyScore": [{"name": "quality", "min": 0.3}, {"name": "hallucination"}], "limit": 0},
-     "answer": {"count": 1, "traces": []}},
+     "answer": {"count": 1, "traces": [], "nextCursor": null}},
 
     {"name": "aggregate: one group, every metric", "call": "aggregate", "arg": {"groupBy": "all", "metrics": ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]},
      "answer": [{"key": null, "count": 7, "sums": [110, 55, 165, 1600000, 6300]}]},
@@ -132,6 +163,10 @@
     {"name": "error: sort by a sum the query does not ask for", "call": "aggregate", "arg": {"metrics": ["costNanos"], "sort": {"by": {"sum": 1}}},
      "error": "invalid query: sort by {\"sum\":1}: the query has 1 metrics and 0 percentiles"},
     {"name": "error: unknown sort order", "call": "aggregate", "arg": {"sort": {"by": "count", "order": "down"}}, "error": "unknown variant `down`"},
-    {"name": "error: unknown field in sort", "call": "aggregate", "arg": {"sort": {"by": "count", "limit": 3}}, "error": "unknown field `limit`"}
+    {"name": "error: unknown field in sort", "call": "aggregate", "arg": {"sort": {"by": "count", "limit": 3}}, "error": "unknown field `limit`"},
+    {"name": "error: a cursor that is not one", "call": "searchPage", "arg": {"cursor": "page-2"}, "error": "invalid query: cursor is not valid"},
+    {"name": "error: a cursor of the span list given to findTraces", "call": "findTraces", "arg": {"cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is from the list of spans, not of traces"},
+    {"name": "error: a cursor given with another sort", "call": "search", "arg": {"sort": "oldest", "cursor": "eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}, "error": "cursor is for sort newest, the query has sort oldest"},
+    {"name": "error: negative previewChars", "call": "findTraces", "arg": {"previewChars": -1}, "error": "invalid value: integer `-1`"}
   ]
 }

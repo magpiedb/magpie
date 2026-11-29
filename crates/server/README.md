@@ -66,9 +66,9 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
 
 | request | body | response |
 |---|---|---|
-| `POST /v1/search` | `{filter, sort, limit}` | `{"spans": [{traceId, spanId, startedAt}]}` |
+| `POST /v1/search` | `{filter, sort, limit, cursor, previewChars}` | `{"spans": [{traceId, spanId, startedAt}], "nextCursor": c}` |
 | `POST /v1/count` | `{filter}` | `{"count": n}` |
-| `POST /v1/traces/find` | `{filter: traceFilter, anySpan: [filter], anyScore: [scoreFilter], sort, limit}` | `{"count": n, "traces": [trace]}` (`count`: all matches, not only the returned ones) |
+| `POST /v1/traces/find` | `{filter: traceFilter, anySpan: [filter], anyScore: [scoreFilter], sort, limit, cursor, previewChars}` | `{"count": n, "traces": [trace], "nextCursor": c}` (`count`: all matches, not only the returned ones) |
 | `POST /v1/aggregate` | `{filter, groupBy, metrics, percentiles, sort, limit}` | `{"rows": [{key, count, sums, percentiles}]}` |
 | `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
 | `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
@@ -80,7 +80,9 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
   - `attributes`: exact match, `{"path": value}` or `[["path", value]]`. A dot in a key is a path step, so the flat OpenTelemetry key and a nested object match the same path: `{"gen_ai.tool.name": "lookup_order"}`. Resource attributes are under `resource`: `"resource.host.name"`.
 - `traceFilter`: `traceId`, `userId`, `sessionId`, `name` (of the root span), `hasError`, `from`, `to`, `tag`, `service`, `environment`.
 - `scoreFilter`: `name` (required), `min`, `max`, `label`, `source`.
-- `sort`: `"newest"` (default) or `"oldest"`. `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
+- `sort`: `"newest"` (default) or `"oldest"`. Ties: `spanId`, then `traceId` (spans); `traceId` (traces). `limit`: default 50, at most 10000. `limit: 0` with `/v1/traces/find` returns only the count.
+- `cursor`: the `nextCursor` of the page before; `nextCursor` is `null` on the last page. A cursor is a position in the sort order (the key of the last row), not a saved result: each page is read as of its own call, and costs about as much as page 1 (no offset). A row whose sort key does not change is returned exactly once, in order, also while writes go on; a new row that sorts before the position (with `"newest"`: newer than page 1) is not returned and does not shift later pages; a new row that sorts after it comes on a later page. A trace whose start moves during the walk (an earlier span arrives) can come twice or not at all. A cursor given with another `sort`, or to the other list, is an error, and so is a string that is not a cursor.
+- `previewChars`: every row gets `inputPreview` and `outputPreview`: the first `previewChars` characters of each span's `input` and `output` (search); of the root span's `input` and of the `output` of the span that ended last among those with an output (ties: earlier start, then smaller span id) (traces). Read from the stored spans: one stored span per search row, one or two per trace. Without it, rows have no such fields.
 - `groupBy`: `"all"` (default), `{"field": "traceId" | "kind" | "model" | "userId" | "sessionId" | "name"}`, or `{"time": {"bucketMs": 3600000}}`. `metrics` (exact sums): `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`, `"errorCount"` (failed spans). `sums` are in the order of `metrics`.
   - `percentiles` of span duration: `[{"p": 95}, {"p": 99.9, "approx": true}]` (p from 0 to 100, at most 4 decimals). Exact: the nearest-rank rule. `approx`: a sketch, at most 1% off, small memory for any span count. Spans that have not ended do not count; a group where none has ended gets `null`. The row has `percentiles` (in the order asked) only when the query asks for some. A query with percentiles reads every matching span (saved sums hold no durations).
   - `sort`: `{"by": "count" | {"sum": i} | {"percentile": i}, "order": "desc" | "asc"}` (default `"desc"`; `i` indexes the row's `sums` or `percentiles`). Ties by key; `null` values last. `limit`: keep that many rows after the sort (default: all). Top 10 users by cost: `{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).

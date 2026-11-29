@@ -40,7 +40,7 @@ async fn query_examples() {
         let (name, arg) = (&ex["name"], ex["arg"].clone());
         let id = || arg.as_str().unwrap().to_owned();
         let (status, r) = match ex["call"].as_str().unwrap() {
-            "search" => call("POST", "/v1/search".into(), Some(arg.clone())).await,
+            "search" | "searchPage" => call("POST", "/v1/search".into(), Some(arg.clone())).await,
             "count" => call("POST", "/v1/count".into(), Some(json!({"filter": arg}))).await,
             "findTraces" => call("POST", "/v1/traces/find".into(), Some(arg.clone())).await,
             "aggregate" => call("POST", "/v1/aggregate".into(), Some(arg.clone())).await,

@@ -88,7 +88,7 @@ export interface Filter {
   attributes?: Array<[string, string | number | boolean]> | null
 }
 
-/** newest: startedAt descending. oldest: ascending. Ties: id ascending. */
+/** newest: startedAt descending. oldest: ascending. Ties: spanId, then traceId ascending (spans); traceId ascending (traces). */
 export type Sort = 'newest' | 'oldest'
 
 export interface SearchQuery {
@@ -96,12 +96,26 @@ export interface SearchQuery {
   sort?: Sort | null
   /** Default 50. */
   limit?: number | null
+  /** The `nextCursor` of the page before: this page starts right after it. The rule while writes go on: `TraceQuery.cursor`. */
+  cursor?: string | null
+  /** Give each row the first `previewChars` characters of the span's input and output. */
+  previewChars?: number | null
 }
 
 export interface SpanRef {
   traceId: string
   spanId: string
   startedAt: number
+  /** Only when the query has `previewChars`. */
+  inputPreview?: string
+  outputPreview?: string
+}
+
+/** One page of `searchPage`. */
+export interface SpanList {
+  spans: SpanRef[]
+  /** Give it back as `cursor` for the next page. null: no row after this page (at the time of the call). */
+  nextCursor: string | null
 }
 
 /** Conditions on a whole trace. */
@@ -147,6 +161,19 @@ export interface TraceQuery {
   sort?: Sort | null
   /** 0 = only the count. Default 50. */
   limit?: number | null
+  /**
+   * The `nextCursor` of the page before: this page starts right after it (no offset). A cursor is a position in
+   * the sort order, not a saved result: each page is read as of its own call. A trace whose start does not change
+   * is returned exactly once, in order, also while writes go on; a new trace that sorts before the position (with
+   * 'newest': newer than page 1) is not returned and does not shift later pages. A trace whose start moves during
+   * the walk can come twice or not at all. Another sort, or a cursor of the other list, is an error.
+   */
+  cursor?: string | null
+  /**
+   * Give each trace the first `previewChars` characters of its root span's input, and of the output of the span
+   * that ended last among those with an output (ties: earlier start, then smaller span id).
+   */
+  previewChars?: number | null
 }
 
 export interface TraceRef {
@@ -165,12 +192,17 @@ export interface TraceRef {
   inputTokens: number
   outputTokens: number
   costNanos: number
+  /** Only when the query has `previewChars`. */
+  inputPreview?: string
+  outputPreview?: string
 }
 
 export interface TraceList {
-  /** All matching traces, not only the returned ones. */
+  /** All matching traces, not only the returned ones (and not only those after the cursor). */
   count: number
   traces: TraceRef[]
+  /** Give it back as `cursor` for the next page. null: no trace after this page (at the time of the call). */
+  nextCursor: string | null
 }
 
 export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name'
@@ -274,8 +306,10 @@ export declare class Store {
   deleteTrace(traceId: string): Promise<void>
   /** Makes everything written so far durable and searchable. Returns the commit's operation stamp. */
   commit(): Promise<number>
-  /** Matching spans, sorted by time. */
+  /** Matching spans, sorted by time: the rows of `searchPage`. */
   search(query: SearchQuery): Promise<SpanRef[]>
+  /** One page of matching spans and the cursor of the next page. */
+  searchPage(query: SearchQuery): Promise<SpanList>
   count(filter?: Filter): Promise<number>
   /** Every span of one trace with all fields, by startedAt, then spanId. */
   getTrace(traceId: string): Promise<StoredSpan[]>

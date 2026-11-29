@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use magpie_core::{AggregateQuery, Error, Filter, Score, SearchQuery, Span, SpanRef, TraceList, TraceQuery};
+use magpie_core::{AggregateQuery, Error, Filter, Score, SearchQuery, Span, SpanList, TraceList, TraceQuery};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -101,11 +101,10 @@ struct Spans<T> {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn search(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Spans<SpanRef>> {
+async fn search(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SpanList> {
     let q: SearchQuery = parse(&body)?;
     check_limit(q.limit)?;
-    let spans = srv.blocking(tenant(&h)?, false, move |s| s.search(&q.filter, q.sort, q.limit)).await??;
-    Ok(Json(Spans { spans }))
+    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.search_query(&q)).await??))
 }
 
 async fn count(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {

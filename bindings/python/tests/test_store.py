@@ -169,11 +169,12 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(ids({"anySpan": [{"kind": "tool_call", "hasError": True}, {"model": "gpt-y"}]}), [])
             self.assertEqual(ids({"anySpan": [{"text": {"words": "hello"}}]}), ["t2"])
             self.assertEqual(ids({"sort": "oldest", "limit": 2}), ["t1", "t2"])
-            self.assertEqual(s.find_traces({"limit": 0}), {"count": 3, "traces": []})
+            self.assertEqual(s.find_traces({"limit": 0}), {"count": 3, "traces": [], "nextCursor": None})
             self.assertEqual(s.find_traces({"filter": {"traceId": "t1"}, "limit": 1}), {
                 "count": 1,
                 "traces": [{"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1",
                             "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}],
+                "nextCursor": None,
             })
             [t3] = s.find_traces({"filter": {"traceId": "t3"}, "limit": 1})["traces"]
             self.assertEqual(t3["endedAt"], 3200)
