@@ -1306,13 +1306,20 @@ impl SegmentCollector for TopByTimeSeg {
     fn collect(&mut self, doc: DocId, _: Relevance) {
         let t = self.time.first(doc).unwrap_or(0);
         let rank = if self.newest { t } else { !t };
+        // Most documents lose on the time alone: once the heap is full, a time worse than its worst is out, and so
+        // is a time before the cursor. Their id ordinals are not read. (Reading them for every match cost 20% of
+        // the newest-spans list and 23% of the newest-traces list at 10 M spans, F27.)
+        let full = self.heap.len() >= self.limit;
+        if full && self.heap.peek().is_some_and(|worst| rank < worst.0 .0) || self.after.as_ref().is_some_and(|p| rank > p.rank) {
+            return;
+        }
         let o1 = self.ids.first(doc).unwrap_or(0);
         let o2 = self.ids2.as_ref().map_or(0, |c| c.first(doc).unwrap_or(0));
         if self.after.as_ref().is_some_and(|p| !p.keeps(rank, o1, o2)) {
             return;
         }
         let key = (rank, !o1, !o2, doc);
-        if self.heap.len() < self.limit {
+        if !full {
             self.heap.push(Reverse(key));
         } else if key > self.heap.peek().unwrap().0 {
             self.heap.pop();
