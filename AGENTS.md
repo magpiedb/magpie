@@ -33,6 +33,7 @@ Mistakes already made here (do not repeat):
 - Real text has U+2028/U+2029. They are legal inside JSON strings, but Node's `readline` splits lines on them, so a harness reads half a span. `bench/real/convert.mjs` writes them as `\u2028` escapes.
 - `ps` RSS counts file cache from mmap. For memory limits use `phys_footprint` (see `bench/scale/src/main.rs` `rss_now`).
 - A ticket comment said what a profile showed before the profile file was read. The file did not exist (the run ended before the profiler started). Read the output first, then write about it.
+- "A dropped store does not wait for its merges" was taken as harmless. It was not: Tantivy frees a dropped index writer's lock at once but still runs its queued tasks, so a merge ended after the drop and deleted files that the next store in the same process had just opened (F24). A flaky test is a bug report: find the cause before you call it noise.
 - A helper reported a load 30x slower on real data; on a quiet machine it was not slower at all. Times from a busy machine are not even good for comparisons between two runs.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 
@@ -48,6 +49,7 @@ Mistakes already made here (do not repeat):
 ```
 crates/core/        magpie-core: the engine (lib). tests/smoke.rs, tests/model.rs
 bindings/node/      @magpie/node: napi-rs binding of magpie-core. README.md, index.d.ts, test/
+bindings/python/    magpie (Python): pyo3 + maturin binding of magpie-core, one abi3 wheel for CPython 3.9+. README.md, python/magpie/__init__.pyi, tests/
 bindings/mastra/    @magpie/mastra: Mastra observability store (spans, traces) on @magpie/node. README.md: mapping, Mastra test counts, gaps
 crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
 crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
@@ -56,6 +58,7 @@ bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
 bench/magpie/       the 8 queries through magpie-core; also the "live" scenario
 bench/node/run.mjs  the 8 queries through @magpie/node (checks only, writes nothing to results/)
+bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
@@ -71,6 +74,8 @@ docs/               PRODUCT.md, PLAN.md, FINDINGS.md
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpie-core -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q19 (run.sh makes them if missing); base files never change (D28)
+node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|soak|ingest-max|profile>
@@ -79,6 +84,8 @@ cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see benc
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
+(cd bindings/python && uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
+bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks through the Python package; exits 1 on a wrong answer
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server -> HTTP API
@@ -86,7 +93,7 @@ cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm
 
 S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
-`bench/magpie/run.sh` exits with 1 when an answer is wrong.
+`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q19 after the extra load. `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
 `bench/gen.mjs` takes its words from `/usr/share/dict/words`. The data is the same on every run on one machine, but not across systems with another word list (macOS and Linux differ). The answers in `truth.json` always match the data made with them. All files in `results/` are from the macOS word list. On Debian or Ubuntu: `apt-get install wamerican`.
 
@@ -102,12 +109,13 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Both indexes are opened through `IndexDir` (`crates/core/src/dir.rs`), never `Index::open_in_dir` or `MmapDirectory` directly. It flushes the drive once per commit point instead of once per file (macOS `F_FULLFSYNC`); that made commits 3 to 4x faster.
 - A writer deletes leftover segment files of an unfinished commit when it opens (`remove_unfinished`). Without it, a later commit can fail with "file already exists" after a crash.
 - `write` appends and does not look for an old version. `upsert` replaces by trace id + span id.
-- The JSON shape of every query type is in `crates/core/src/query.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server` and the Node tests: run both.
+- The JSON shape of every query type is in `crates/core/src/query.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
 - Writes go: caller -> write log (`wal.rs`) -> queue -> one writer thread -> index. `commit()` waits for that thread. There is no `rollback`.
 - Both indexes merge with our own rule (`merge.rs`, `CappedMerges`), never Tantivy's `LogMergePolicy` alone: its merges have no size limit, and one `traces/` segment once held 86% of the summaries, so trace queries ran on one thread (F21, D23).
+- Never drop an `IndexWriter` without `wait_merging_threads` if the folder can be opened again in this process: Tantivy frees the lock at once and still runs queued tasks (the end of a merge writes `meta.json` and deletes files). The writer thread waits on `close` and on drop (F24).
 - Every new `IndexWriter` must go through `new_index_writer` in `store.rs`. It uses up one operation number to avoid a Tantivy 0.27 bug that brings back deleted documents (FINDINGS F17, bug 6). Do not create an index writer any other way.
 - The write log is JSON. `serde_json` needs the `float_roundtrip` feature or numbers change by one bit on recovery. Do not remove it.
 - With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting. That count is span text plus 512 bytes per span (`FACT_BYTES`), not the 4 KB per span of the write queue: with 4 KB, bulk loads of 1 KB spans committed five times too often (F21, D22).

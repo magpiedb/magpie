@@ -45,7 +45,7 @@ The gap: **no open tool is fast at all three jobs, needs no cluster, and keeps i
 
 **Magpie is for any company, not for one framework** (decision by Anurag, 2026-11-29). The doors in:
 - **OpenTelemetry (OTLP).** The standard way to send traces. Any app or framework that sends OTLP can use `magpie-server` with no code for that framework.
-- **The library.** `magpie-core` (Rust) and `@magpie/node` today, Python later. An app or a platform puts the engine inside its own process.
+- **The library.** `magpie-core` (Rust), `@magpie/node` and the Python package `magpie`. An app or a platform puts the engine inside its own process.
 - **Framework adapters** are thin and optional. `bindings/mastra` is the first one: a check that the engine fits a real framework's storage tests. It is not the main door, and more adapters come only when users ask.
 
 We learn from how other products keep traces (Langfuse, LangSmith, Datadog, Braintrust, Phoenix, Mastra; FINDINGS F6, F11, F13) to check that our data model and queries are the right ones. We build our own engine.
@@ -88,7 +88,7 @@ One engine. Three ways to use it. Same file format everywhere.
 | `@magpie/node` | Node package, prebuilt for macOS and Linux. | A, B |
 | framework adapters | Thin and optional. The first is `@magpie/mastra` (`bindings/mastra`, built 2026-11-29). | users of that framework |
 | `magpie-server` | One binary. Takes OTLP over gRPC and HTTP. Serves a JSON query API. One writer, many readers. | C |
-| `magpie` (Python) | Python package. | later |
+| `magpie` (Python) | Python package (`bindings/python`, built 2026-11-29): every Node call, the same JSON shape. Not on PyPI yet; the name `magpie` is taken there. | A, B |
 | `magpie` CLI | `magpie query`, `magpie stats`, `magpie compact`. For debugging. | everyone |
 
 **Why a server exists at all.** The engine allows one writer per store (D4). In production, many app instances write. They need one process that takes all spans and writes them. That is `magpie-server`. Readers can be many processes that open the same S3 bucket read-only.
@@ -287,9 +287,9 @@ Write log with three durability levels, a writer thread with a commit timer, and
 1. ~~M2: write log, write queue, byte limit.~~ Done.
 2. ~~M2.5: summaries index, joins on numbers, saved sums, real data.~~ Done.
 3. Decisions for Anurag: ~~license and name (ANU-14)~~ Apache-2.0 and Magpie, decided 2026-11-29; the Tantivy bug report (ANU-21).
-4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), a Python package (ANU-33).
+4. M3: publish the Node package (ANU-23), ~~one JSON shape (ANU-26)~~ done 2026-11-29 (D24), ~~a Python package (ANU-33)~~ built 2026-11-29 (D27; not on PyPI yet).
 5. M5: ~~S3 in the core (ANU-25), read-only stores at one commit (ANU-27)~~ done 2026-11-29 (D26; checked for correctness on MinIO, `docs/S3.md`), then real S3 (ANU-24).
-6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: the benchmark checks Q12 to Q19 (ANU-47), tenants (ANU-34), retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
+6. ~~Research: how other products keep and query traces (ANU-31)~~ done (F22). M7, in this order: ~~the benchmark checks Q12 to Q19 (ANU-47)~~ built (F23: Magpie answers 5 of 9, 3 of them with help from the harness), tenants (ANU-34), retention (ANU-37), deletes (ANU-38), sessions (ANU-39), then ANU-40 to ANU-46. Import from other stores (ANU-32).
 7. Optional, when users ask: the rest of the Mastra adapter (ANU-29, ANU-30), adapters for other frameworks.
 
 

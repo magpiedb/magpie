@@ -868,3 +868,49 @@ Sources. Code: langfuse/langfuse `969a060`, Helicone/helicone `9254d10`, comet-m
 **Their numbers (SECOND-HAND, not checked):** Langfuse: 90% of updates come within 10 s; data grew 19x in 2025; v4 table loads "from seconds to tens of milliseconds". Braintrust: 100,000 spans/s; a typical span 50 KB, a trace 10 MB; p90 traces tens of GB.
 
 **Limits.** Public code and docs only, read on one day, each repo at one commit; they change. Closed products: docs only; Datadog's storage is not public. We did not run any of these products. We did not read every query path; "none" means a search of the migrations found nothing. The product counts are from our reading of 11 products, not a survey.
+
+## F23. Benchmark checks Q12 to Q19 (from F22)
+
+**Status: BUILT, no times yet** (`bench/SPEC.md` "Extra data" and "Checks Q12..Q19"; `bench/extra.mjs`, `bench/extra-verify.mjs`; `bench/magpie`; `bench/scale`). Date: 2026-11-29. Ticket ANU-47.
+
+Eight checks that real products run (F22), each with an exact answer.
+
+**The base data did not change.** All files in `results/` (15 engines) were made on it, so a change would make them impossible to compare with new runs (D28). The sha256 of `spans.ndjson` and `truth.json` for dev, small and heavy is the same before and after; `gen.mjs` is not changed. The base data has no session, environment, tags, attributes, cost or scores, so `bench/extra.mjs` writes them to a second file, `data/<profile>/extra.ndjson`, with its own random seed: the spans of every 10th user's traces again (same ids, times, text, tokens) with a session id (user + day), `environment` (prod in 3 of 5 traces), tags and an `env` attribute on the root span, cost from a price table; 3% of those model spans again later with an error; and `quality` scores on 30% of all traces, written 1 minute to 2.8 days late, 20% of them twice. A harness loads it after Q1..Q8 (timed apart) and runs Q12..Q19 in a new process. `bench/extra-verify.mjs` checks `truth-extra.json` by full scans: equal on dev, small and heavy.
+
+At scale (`bench/scale`), the truth for Q13, Q14, Q18 and Q19 comes from the spans the generator already makes, with no new random draws: the 13 old truth fields are the same as with the old binary (300,000 x 1,000 and 20,000 x 5,000), and `--verify` checks the new ones.
+
+| check | what | Magpie today |
+|---|---|---|
+| Q12 | substring inside longer words (`aggish`, picked from the word list) | not supported (ANU-42); the word search for it finds 0, checked |
+| Q13 | newest 50 sessions with totals | not supported (ANU-39) |
+| Q14 | p50/p95/p99 of model call duration per model, 7 days | not supported (ANU-41) |
+| Q15 | traces: root `env=prod` AND tag `beta` AND a word | yes, one `find_traces` call |
+| Q16a | traces with score `quality` < 0.3 | yes, `any_score` |
+| Q16b | average `quality` per day | not supported (ANU-45) |
+| Q17 | trace list pages 1, 10, 100, 1,000 | yes, but the harness builds the cursor from `filter.to` (ANU-40); marked `*` |
+| Q18 | top 10 users by cost, 7 days | yes, but the harness picks the top 10 (ANU-41); marked `*` |
+| Q19 | per hour, prod model calls: count, errors, tokens, cost | yes, but from 2 `aggregate` calls joined by the harness; marked `*` |
+
+On dev all answers that Magpie gives are correct (`RESULTS=/tmp/... bench/magpie/run.sh dev zstd`).
+
+**Limits.** The enriched fields are only on every 10th user's traces (on dev: all users), so on heavy some answers are small (Q15: 22 traces, Q19: 76 hours). At scale, model calls never fail, so the Q19 error counts are 0. The Q12 string depends on the word list (macOS here). Live mode does not run Q12..Q19 (its load writes its own scores). The other 14 engines' harnesses do not have Q12..Q19 yet. No times yet.
+
+## F24. A dropped store could break the next open in the same process
+
+**Status: FIXED** (`crates/core/src/store.rs`, the end of the writer thread; tests: `drop_then_open_again_at_once` in `crates/core/tests/smoke.rs`, the model test). Date: 2026-11-29. Ticket ANU-49.
+
+**Found by** the Python helper (ANU-33): `model_small` failed 2 of 8 runs on a busy machine with `FileDoesNotExist(".../traces/<segment>.term")`. A new check in the model test's crash copy (every segment that a live `meta.json` names must be on disk) turned it into "engine bug: a segment named by the live meta.json is not on disk". The log showed every failure right after `REOPEN after drop`, never after `close`.
+
+**Cause.** In Tantivy 0.27, dropping an `IndexWriter` marks its segment updater as killed (no new tasks) and frees the index's writer lock at once, but tasks that are already queued still run: the end of a merge then writes `meta.json` and deletes the merged segments' files. The store's drop committed and then dropped its two index writers without waiting. A store opened again right away on the same folder read the old `meta.json` and could not open files that the old merge had just deleted; its writer could also run next to the old tasks.
+
+**Fix.** When a store is dropped, its writer thread waits for the merges of both indexes (`wait_merging_threads`), as `close` does.
+
+| run | before the fix | after |
+|---|---|---|
+| model test, seed 24 alone | 1 of 30 and 1 of 32 runs failed | 0 of 120 |
+| `model_small` (32 seeds) | 2 of 8 runs failed | 0 of 8 |
+| `drop_then_open_again_at_once` (new) | 3 of 6 runs failed (the dropped stores' merges still wrote files after the last `close`) | 0 |
+
+**Who it hit:** only a store that is dropped without `close` and opened again in the same process: a Node or Python store collected by the garbage collector, a server that opens a store again. A crash is not affected: the process and its queued tasks are gone. **The cost:** drop now waits for running merges, like `close`.
+
+**Limits.** One machine (macOS). The failure needs a merge that ends in the moment between the drop and the next open, so it is rare and depends on the load.
