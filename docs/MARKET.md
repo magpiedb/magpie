@@ -28,7 +28,7 @@ The four research reports with every link are in `docs/market/`:
 | theme | sources | an example | what Magpie has to prove | Magpie today |
 |---|---|---|---|---|
 | Self-hosting is heavy | 23 | Langfuse needs 6 parts and has "no plans to create a lightweight mode"; upgrades with long data moves | one process, small memory, a stable file format | yes for one process (7 MB per open store, F25). Upgrade path between schema versions: no (a new schema refuses an old store) |
-| Slow search, filters, dashboards | 21 | a 35 s timeout at 63 M rows; advice ">=128gb memory"; text search wrong for Thai | fast lists and sums at that size; search right in every language | yes for speed on synthetic text (100 M spans: the newest 50 spans with a word 1.9 ms, a phrase count 0.6 ms, page 1 of the trace list 1.3 ms, F29). Chinese and Japanese: yes. Thai and other scripts without spaces: not tested (ANU-58) |
+| Slow search, filters, dashboards | 21 | a 35 s timeout at 63 M rows; advice ">=128gb memory"; text search wrong for Thai | fast lists and sums at that size; search right in every language | yes for speed on synthetic text (100 M spans: the newest 50 spans with a word 1.9 ms, a phrase count 0.6 ms, page 1 of the trace list 1.3 ms, F29). Chinese and Japanese: yes. Thai, Lao, Khmer, Burmese, Korean: yes, by pairs of characters; 16 languages have a test sentence (F30). Word forms, text without accents: no |
 | Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | partly: 50 MB spans pass (F9, F17), traces up to 3,000 spans in the scale test. A 30,000-span trace: not tested. `get_trace` returns every span in full: no light list |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
 | Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions. No sums of scores, no filter on totals |
@@ -143,7 +143,7 @@ These are store features that most products have, or that the strongest complain
 5. **Filters**: on the cost, latency and tokens of a trace; OR and NOT (ANU-44). 10 of 10 have filters.
 6. **Substring search**, or a clear "words only" with the reason (ANU-42). 4 of 10 have it.
 7. **Large traces**: prove a 30,000-span trace and a 30 MB span; a light list of the spans of a trace (ANU-57). 13 complaints.
-8. **Every language**: test word search in scripts without spaces beside Chinese and Japanese (Thai, Lao, Khmer) (ANU-58). Named in the complaints.
+8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). Open: a run of Thai or Chinese in a words query must be a phrase (ANU-62); one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
 9. **Import in time order** (ANU-32). Without it nobody can try Magpie on the data they have, and unsorted data breaks cheap retention (F28).
 10. **Export**: all rows of a filter as JSON lines (ANU-59). 9 of 10 export.
 11. **A time series grouped by a field**, and percentiles of cost and tokens (ANU-60). The base of every dashboard.

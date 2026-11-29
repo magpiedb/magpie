@@ -1419,3 +1419,58 @@ The trace list is ten times faster on page 1. A deep page now costs more than pa
 - The early stop needs segments in time order. An import in no time order gets none of it (ANU-32 must write in time order).
 - The count of `find_traces` still visits every segment, so Q13 (sessions in a time range, with their count) did not get faster at 100 M spans (5.41 against 5.28 ms).
 - The 100 M and 25 KB columns of main are from another batch (F27): compare them loosely. The 10 M and `bench/magpie` tables are back to back.
+
+## F30. Search in scripts without spaces, combining marks, three case rules
+
+**Status: PROVEN for answers and for size** (`crates/core/tests/languages.rs`, `results/languages-*.json`). Date: 2026-11-30. Ticket ANU-58. Decision D37. One machine. Query times on such text: not measured.
+
+**What was wrong.** A word ended at every character that Rust's `char::is_alphanumeric` refuses. It refuses 1,163 of the 2,543 combining marks of Unicode 17: the Thai and Lao tone marks, the virama and nukta of the Indic scripts, accents written as a character of their own.
+- Thai has no spaces between words. The Thai test sentence became 12 pieces cut at its tone marks, and 4 of 5 Thai words were not found.
+- Hindi `मनुष्यों` was two words, and a search for the half `मनुष` found it.
+- Korean joins a noun and its particle: `인간` did not find `인간은`.
+- Case: `ΤΟΥΣ` did not find `τους`, `istanbul` did not find `İstanbul`, `geniessen` did not find `genießen`.
+
+The new test file run on the old code (commit 36839bf): 46 wrong answers in 10 of 16 languages.
+
+**What was built (D37).**
+- Thai, Lao, Khmer, Burmese (the scripts that Unicode says need a word list, line-break class SA) and Korean syllables are indexed as pairs of characters that overlap: `ภาษา` is `ภา`, `าษ`, `ษา`. A query is split in the same way. So any run of two or more characters is found, and a phrase query finds it exactly. A zero width space (some writers put it between words) does not end a run.
+- A combining mark stays in its word. The table holds the 874 marks that are left after the variation selectors and the marks for symbols are taken out, in 151 ranges; the test `marks_table` makes it again from the Unicode file `UnicodeData.txt`.
+- Three case rules: `ß` = `ss`, the Greek final `ς` = `σ`, the Turkish `İ` = `i`.
+- Chinese and Japanese stay one word per character.
+- The file format changed: `SCHEMA_VERSION` 6. A store of an older build is refused at open.
+
+**What others do** (public docs and source, links in the ticket). Lucene's standard tokenizer makes a run of Thai one token, so a word inside a sentence is not found; its Thai and ICU tokenizers use word lists (0.5 to 4 MB per language). Tantivy's default has the same fault we had. ClickHouse's default text index splits at ASCII separators only. Langfuse has an open issue for wrong Thai search (#17824); its proposed fix scans the text.
+
+**What a user can and cannot search.**
+
+| Script | Can | Cannot |
+|---|---|---|
+| Thai, Lao, Khmer, Burmese | any run of 2 or more characters; a phrase finds it exactly | one character inside a run; as words, a wrong hit when all pairs are in the text but not together |
+| Korean | a noun without its particle (`인간` in `인간은`) | a one-syllable word joined to a particle (`때` in `때부터`); the same kind of wrong hit |
+| Chinese, Japanese | any character; an exact run as a phrase | as words, the characters match in any order |
+| Hindi and other Indic scripts | whole words (a half word no longer matches) | other forms of a word |
+| Arabic, Hebrew | words as written | a word without its joined particle; with or without vowel marks |
+| Greek, Russian | any case | Greek capitals without accents; other forms of a word |
+| Turkish | `insan` finds `İnsan` | `AKIL` does not find `akıl` |
+| German | `geniessen`, `GENIESSEN`, `genießen` find each other | `wuerde` does not find `würde` |
+
+**Size.** One run each. Text of Wikipedia articles (encyclopedia text, not chat), one article per span. Commands: the header of `bench/real/wiki_text.py`.
+
+| | Thai, old | Thai, new | Korean, old | Korean, new |
+|---|---|---|---|---|
+| Articles | 20,000 | 20,000 | 20,000 | 20,000 |
+| Text | 93.7 MB | 93.7 MB | 24.1 MB | 24.1 MB |
+| Tokens | 4,652,548 | 28,491,478 (6.1x) | 2,527,833 | 4,988,953 (2.0x) |
+| Different words | 956,371 | 82,716 | 436,225 | 146,200 |
+| Word list files (`.term`) | 36.2 MB | 1.2 MB | 6.0 MB | 2.0 MB |
+| Position files (`.pos`) | 7.8 MB | 44.0 MB | 4.0 MB | 7.6 MB |
+| Whole store | 76,028,939 B | 81,025,287 B (+6.6%) | 26,221,314 B | 27,540,851 B (+5.0%) |
+
+Files: `results/languages-thwiki-old.json`, `-new.json`, `results/languages-kowiki-old.json`, `-new.json`.
+
+**Tests.** `crates/core/tests/languages.rs`: one real sentence per language for 16 languages (from the Universal Declaration of Human Rights; the source link is in the file), a mixed prompt, and a test for marks. For each language: words that must be found, phrases that must be found, strings that must not be found, and two lists that pin what the store cannot do (`limits`, `wrong`). The model test has its own copy of the rules. Four planted bugs (Thai as one token; a mark ends a word; no final sigma rule; a zero width space ends a run) each failed 3 to 5 tests.
+
+**Limits.**
+- As words, a run matches when all its pairs are in the text, also when they are not together. In a long Thai text most common pairs are there, so a short Thai word as "words" can hit texts that do not have it. A phrase query has no such hits. The fix (a run in a words query is a phrase) is ANU-62.
+- No word forms (stems), no text without its accents, text in two Unicode normal forms (NFC and NFD) does not find each other, Arabic and Hebrew marks and joined particles stay as written, the Turkish capital `I` is `i`.
+- Load and query times on Thai or Korean text were not measured. Thai has 6.1 times the tokens, so expect slower loads of Thai text and bigger phrase reads.

@@ -41,6 +41,7 @@ Mistakes already made here (do not repeat):
 - A test script step was `run && mv result ...; git checkout old-result`. The step's status was that of `git checkout`, so two failed crash runs showed as PASS. Only the missing result files gave it away. Take the status from the test command itself, and read the result file before you write "pass".
 - Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
+- A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 
 ## Rule 2: timed runs need a quiet machine
 
@@ -145,6 +146,9 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - With `commit_interval: None` the store still commits on its own when `max_queued_bytes` are waiting. That count is span text plus 512 bytes per span (`FACT_BYTES`), not the 4 KB per span of the write queue: with 4 KB, bulk loads of 1 KB spans committed five times too often (F21, D22).
 - Attribute keys are split at dots (`expand_dots`): OTel's flat `gen_ai.tool.name` and a nested `{"gen_ai": {"tool": {"name": ..}}}` both match the path `gen_ai.tool.name`.
 - JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
+- The tokenizer (`tokenizer.rs`, D37) has three kinds of characters: Han and kana (one word each), pair scripts (`is_pair`: Thai, Lao, Khmer, Burmese, Korean syllables; pairs of characters that overlap), and all others (runs of letters, digits and the marks after them). `tests/model.rs` has a copy of the rules; `bench/real/convert.mjs` has a short copy for its needles (Latin words between spaces). Change them together, and bump `SCHEMA_VERSION`.
+- `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
+- A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work

@@ -80,8 +80,10 @@ function plant(s) {
 function clean(s) {
   if (s && /zq/i.test(s)) for (const w of NEEDLE_WORDS) if (s.toLowerCase().includes(w)) throw new Error(`needle ${w} is in the real text: pick other needles`);
 }
-// Same word rules as crates/core/src/tokenizer.rs: runs of letters and digits, each CJK character is one word,
-// words of 256+ bytes are dropped but keep their position, lowercase. Only text with "zq" can hold a needle.
+// The word rules of crates/core/src/tokenizer.rs that matter for the needles (Latin words between spaces): runs of
+// letters and digits, each CJK character is one word, words of 256+ bytes are dropped but keep their position,
+// lowercase. Not copied here: pairs for Thai and Korean, marks, the three case rules (D37). Only text with "zq" can
+// hold a needle.
 const CJK = '\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u{20000}-\\u{2FA1F}';
 const WORD = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{Alphabetic}\\p{N}])+`, 'gu');
 const words = s => (/zq/i.test(s) ? Array.from(s.matchAll(WORD), m => (Buffer.byteLength(m[0]) < 256 ? m[0].toLowerCase() : null)) : []);
