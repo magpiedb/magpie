@@ -47,11 +47,18 @@ async fn query_examples() {
             "getTrace" => call("GET", format!("/v1/traces/{}", id()), None).await,
             "getScores" => call("GET", format!("/v1/traces/{}/scores", id()), None).await,
             "writeScores" => call("POST", "/v1/scores".into(), Some(json!({"scores": arg}))).await,
+            "findSessions" => call("POST", "/v1/sessions/find".into(), Some(arg.clone())).await,
+            "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
             other => panic!("{name}: unknown call {other}"),
         };
         if let Some(want) = ex["error"].as_str() {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {r}");
             assert!(r["error"].as_str().unwrap().contains(want), "{name}: {r} does not contain {want:?}");
+            continue;
+        }
+        // getSession: null (no such session) is a 404 over HTTP
+        if ex["call"] == "getSession" && ex["answer"].is_null() {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{name}: {r}");
             continue;
         }
         assert_eq!(status, StatusCode::OK, "{name}: {r}");

@@ -36,6 +36,8 @@ class Store {
   getTrace(traceId) { return this.#call('getTrace', traceId) }
   getScores(traceId) { return this.#call('getScores', traceId) }
   findTraces(query) { return this.#call('findTraces', query) }
+  findSessions(query) { return this.#call('findSessions', query) }
+  getSession(sessionId) { return this.#call('getSession', sessionId) }
   aggregate(query) { return this.#call('aggregate', query) }
   spanCount() { return this.#call('spanCount') }
   traceCount() { return this.#call('traceCount') }

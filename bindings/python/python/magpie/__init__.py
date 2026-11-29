@@ -69,6 +69,12 @@ class Store:
     def find_traces(self, query):
         return self._call("find_traces", query)
 
+    def find_sessions(self, query):
+        return self._call("find_sessions", query)
+
+    def get_session(self, session_id):
+        return self._call("get_session", session_id)
+
     def aggregate(self, query):
         return self._call("aggregate", query)
 

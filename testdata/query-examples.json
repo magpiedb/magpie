@@ -5,7 +5,8 @@
     "Write `spans` and `scores`, commit, then run each example in order. `call` is the Node method; `arg` is its argument.",
     "HTTP: search -> POST /v1/search arg, answer = .spans; searchPage -> POST /v1/search arg, answer = the whole body; count -> POST /v1/count {filter: arg}, answer = .count;",
     "findTraces -> POST /v1/traces/find arg; aggregate -> POST /v1/aggregate arg, answer = .rows; getTrace -> GET /v1/traces/{arg}, answer = .spans;",
-    "getScores -> GET /v1/traces/{arg}/scores, answer = .scores; writeScores -> POST /v1/scores {scores: arg}, answer = .written.",
+    "getScores -> GET /v1/traces/{arg}/scores, answer = .scores; writeScores -> POST /v1/scores {scores: arg}, answer = .written;",
+    "findSessions -> POST /v1/sessions/find arg; getSession -> GET /v1/sessions/{arg} (answer null: HTTP 404).",
     "`answer`: the exact answer. `error`: the call fails (HTTP 400) and its message contains this text.",
     "The answers were worked out by hand from the data; floats are written with a decimal point (1.0) so that Rust compares them as floats.",
     "Cursors (nextCursor, cursor) are opaque to callers; they are written out here so that each example stands alone, and a page's cursor is the next example's argument."
@@ -144,6 +145,18 @@
      "answer": [
        {"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1.0, "label": null, "source": null, "comment": null, "at": 2},
        {"traceId": "t1", "spanId": null, "name": "quality", "value": 0.4, "label": null, "source": null, "comment": null, "at": 3}]},
+    {"name": "findSessions: every session, newest first, with sums and previews (t2 and t3 have no session)", "call": "findSessions", "arg": {},
+     "answer": {"count": 1, "sessions": [
+       {"sessionId": "s1", "userId": "u1", "startedAt": 1000, "endedAt": 5000, "traceCount": 1, "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000, "firstTraceId": "t1", "lastTraceId": "t1", "firstInput": "please refund my order", "lastOutput": "refund policy applies"}]}},
+    {"name": "findSessions: by user", "call": "findSessions", "arg": {"filter": {"userId": "u2"}}, "answer": {"count": 0, "sessions": []}},
+    {"name": "findSessions: session start in [from, to), limit 0 is only the count", "call": "findSessions", "arg": {"filter": {"from": 1000, "to": 1001}, "limit": 0}, "answer": {"count": 1, "sessions": []}},
+    {"name": "findSessions: null is not set", "call": "findSessions", "arg": {"filter": {"userId": null, "from": 1001, "to": null}, "sort": null, "limit": null}, "answer": {"count": 0, "sessions": []}},
+    {"name": "getSession: the row and its traces, oldest first", "call": "getSession", "arg": "s1",
+     "answer": {"session": {"sessionId": "s1", "userId": "u1", "startedAt": 1000, "endedAt": 5000, "traceCount": 1, "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000, "firstTraceId": "t1", "lastTraceId": "t1", "firstInput": "please refund my order", "lastOutput": "refund policy applies"},
+       "traces": [{"traceId": "t1", "rootSpanId": "r1", "startedAt": 1000, "endedAt": 5000, "name": "chat", "userId": "u1", "sessionId": "s1", "spanCount": 3, "errorCount": 1, "inputTokens": 100, "outputTokens": 50, "costNanos": 1500000}]}},
+    {"name": "getSession: no such session is null (HTTP 404)", "call": "getSession", "arg": "nope", "answer": null},
+    {"name": "error: unknown session filter field", "call": "findSessions", "arg": {"filter": {"sessionId": "s1"}}, "error": "unknown field `sessionId`"},
+    {"name": "error: unknown session query field", "call": "findSessions", "arg": {"offset": 10}, "error": "unknown field `offset`"},
 
     {"name": "error: unknown span filter field", "call": "count", "arg": {"userID": "u1"}, "error": "unknown field `userID`"},
     {"name": "error: unknown field in a span condition", "call": "search", "arg": {"filter": {"kind": "x", "bogus": 1}}, "error": "unknown field `bogus`"},

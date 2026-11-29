@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use magpie_core::{AggregateQuery, Error, Filter, Score, SearchQuery, Span, SpanList, TraceList, TraceQuery};
+use magpie_core::{AggregateQuery, Error, Filter, Score, SearchQuery, SessionList, SessionQuery, SessionTraces, Span, SpanList, TraceList, TraceQuery};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +29,8 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
         .route("/v1/scores", post(write_scores))
+        .route("/v1/sessions/find", post(find_sessions))
+        .route("/v1/sessions/{id}", get(get_session))
 }
 
 pub(crate) struct ApiError(StatusCode, String);
@@ -117,6 +119,17 @@ async fn find_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Re
     let q: TraceQuery = parse(&body)?;
     check_limit(q.limit)?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.find_traces(&q)).await??))
+}
+
+async fn find_sessions(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SessionList> {
+    let q: SessionQuery = parse(&body)?;
+    check_limit(q.limit)?;
+    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.find_sessions(&q)).await??))
+}
+
+async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<SessionTraces> {
+    let v = srv.blocking(tenant(&h)?, false, move |s| s.get_session(&id)).await??;
+    v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))
 }
 
 async fn aggregate(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {

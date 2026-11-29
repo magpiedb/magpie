@@ -254,6 +254,61 @@ class TraceList(TypedDict):
     #: Give it back as `cursor` for the next page. None: no trace after this page (at the time of the call).
     nextCursor: Optional[str]
 
+#: `userId`: the user of the session (of its earliest trace that has one). `from` / `to`: the session started at or
+#: after / before this time (a session starts when its earliest trace starts).
+SessionFilter = TypedDict(
+    "SessionFilter",
+    {
+        "userId": Optional[str],
+        "from": Optional[int],
+        "to": Optional[int],
+    },
+    total=False,
+)
+
+class SessionQuery(TypedDict, total=False):
+    filter: Optional[SessionFilter]
+    #: By session start; ties by session id ascending. Default newest.
+    sort: Optional[Sort]
+    #: 0 = only the count. Default 50.
+    limit: Optional[int]
+
+class SessionRef(TypedDict):
+    """One session: the traces with this `sessionId` (a trace's session is its root span's, or else its earliest
+    span's that has one). First trace: the earliest (start, then traceId). Last trace: the latest (start descending,
+    then traceId ascending)."""
+
+    sessionId: str
+    #: The user of the earliest trace that has one.
+    userId: Optional[str]
+    #: Start of the first trace.
+    startedAt: int
+    #: The latest end of a trace. None while no span has ended.
+    endedAt: Optional[int]
+    traceCount: int
+    spanCount: int
+    errorCount: int
+    inputTokens: int
+    outputTokens: int
+    costNanos: int
+    firstTraceId: str
+    lastTraceId: str
+    #: The first 200 characters (code points) of the root span input of the first trace.
+    firstInput: str
+    #: The first 200 characters of the root span output of the last trace.
+    lastOutput: str
+
+class SessionList(TypedDict):
+    #: All matching sessions, not only the returned ones.
+    count: int
+    sessions: List[SessionRef]
+
+class SessionTraces(TypedDict):
+    """A session and all its traces, oldest first (start, then traceId)."""
+
+    session: SessionRef
+    traces: List[TraceRef]
+
 StrField = Literal["traceId", "kind", "model", "userId", "sessionId", "name"]
 
 class _ByField(TypedDict):
@@ -384,6 +439,10 @@ class Store:
     def get_scores(self, trace_id: str) -> List[StoredScore]:
         """Every score of one trace, by time, then name."""
     def find_traces(self, query: TraceQuery) -> TraceList: ...
+    def find_sessions(self, query: SessionQuery) -> SessionList:
+        """Sessions with their sums and previews, newest first by default."""
+    def get_session(self, session_id: str) -> Optional[SessionTraces]:
+        """One session and its traces, oldest first. None: no trace has this session id."""
     def aggregate(self, query: AggregateQuery) -> List[GroupRow]:
         """Count and exact integer sums per group, over matching spans. Rows sorted by key."""
     def span_count(self) -> int: ...

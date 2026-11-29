@@ -53,6 +53,8 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `get_scores(trace_id)` | every score of the trace | |
 | `find_traces({"filter", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` | Q5, Q7, Q17 |
 | `aggregate({"filter", "groupBy", "metrics"})` | `[{key, count, sums}]` | Q6 |
+| `find_sessions({"filter", "sort", "limit"})` | `{count, sessions: [session]}`, newest first | Q13 |
+| `get_session(session_id)` | `{session, traces: [summary]}` (traces oldest first), or `None` | |
 | `span_count()`, `trace_count()`, `segment_count()`, `disk_bytes()` | int | |
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
 | `close()` | Commits, waits for merges, frees the folder for another writer. A `with` block calls it. | |
@@ -64,7 +66,8 @@ Method names are snake_case. The dicts (spans, scores, queries, answers) have th
 - groupBy: `"all"`, `{"field": "model"}` (also `traceId`, `kind`, `userId`, `sessionId`, `name`), `{"time": {"bucketMs": 3600000}}`
 - metrics: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`
 - attributes filter: `[("user.plan", "pro")]` (pairs of path and value) or `{"user.plan": "pro"}`
-- `limit` (search, find_traces): default 50. `groupBy`: default `"all"`
+- sessions: a trace's session is the `sessionId` of its root span, or else of its earliest span that has one. A session row has `traceCount`, `spanCount`, `errorCount`, tokens and `costNanos` (sums over its traces), `startedAt` (its first trace's start), `endedAt`, `userId` (of its earliest trace that has one), `firstTraceId` and `firstInput` (the first 200 characters of that trace's root span input), `lastTraceId` and `lastOutput` (the same of the latest trace's root span output). First trace: earliest start, ties by `traceId`; last trace: latest start, ties by `traceId` ascending. Session filter: `userId`, `from`, `to` (the session start)
+- `limit` (search, find_traces, find_sessions): default 50. `groupBy`: default `"all"`
 - pages: give the `nextCursor` of a page as `cursor` to get the next one; `nextCursor` is `None` on the last page. Ties: `spanId`, then `traceId` (spans); `traceId` (traces). A cursor is a position in the sort order (the key of the last row), not a saved result: each page is read as of its own call, and costs about as much as page 1 (no offset). A row whose sort key does not change is returned exactly once, in order, also while writes go on; a new row that sorts before the position (with `"newest"`: newer than page 1) is not returned and does not shift later pages; a new row that sorts after it comes on a later page. A trace whose start moves during the walk (an earlier span arrives) can come twice or not at all. A cursor given with another `sort`, or to the other list, is an error, and so is a string that is not a cursor.
 - previews: with `previewChars`, every row has `inputPreview` and `outputPreview`: the first `previewChars` characters of each span's `input` and `output` (search); of the root span's `input` and of the `output` of the span that ended last among those with an output (ties: earlier start, then smaller span id) (traces). Read from the stored spans: one stored span per search row, one or two per trace. Without it, the rows have no such keys
 - group key: the value, the bucket start, or `None` (groupBy `"all"`, or spans with no value)

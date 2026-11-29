@@ -95,6 +95,8 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "get_trace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "get_scores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
         "find_traces" => out(s.find_traces(&parse(arg)?).map_err(e)?),
+        "find_sessions" => out(s.find_sessions(&parse(arg)?).map_err(e)?),
+        "get_session" => out(s.get_session(&parse::<String>(arg)?).map_err(e)?),
         // aggregate_query, not aggregate(filter, group_by, metrics): that one ignores percentiles, sort and limit
         "aggregate" => out(s.aggregate_query(&parse(arg)?).map_err(e)?),
         "span_count" => out(s.span_count()),

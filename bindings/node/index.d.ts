@@ -205,6 +205,63 @@ export interface TraceList {
   nextCursor: string | null
 }
 
+/** Conditions on a session. */
+export interface SessionFilter {
+  /** The user of the session: the user of its earliest trace that has one. */
+  userId?: string | null
+  /** The session started at or after this time. A session starts when its earliest trace starts. */
+  from?: number | null
+  /** The session started before this time. */
+  to?: number | null
+}
+
+export interface SessionQuery {
+  filter?: SessionFilter | null
+  /** By session start; ties by session id ascending. Default newest. */
+  sort?: Sort | null
+  /** 0 = only the count. Default 50. */
+  limit?: number | null
+}
+
+/**
+ * One session: the traces with this `sessionId` (a trace's session is its root span's, or else its earliest span's
+ * that has one). First trace: the earliest (start, then traceId). Last trace: the latest (start descending, then
+ * traceId ascending).
+ */
+export interface SessionRef {
+  sessionId: string
+  /** The user of the earliest trace that has one. */
+  userId: string | null
+  /** Start of the first trace. */
+  startedAt: number
+  /** The latest end of a trace. null while no span has ended. */
+  endedAt: number | null
+  traceCount: number
+  spanCount: number
+  errorCount: number
+  inputTokens: number
+  outputTokens: number
+  costNanos: number
+  firstTraceId: string
+  lastTraceId: string
+  /** The first 200 characters (Unicode code points) of the root span input of the first trace. */
+  firstInput: string
+  /** The first 200 characters of the root span output of the last trace. */
+  lastOutput: string
+}
+
+export interface SessionList {
+  /** All matching sessions, not only the returned ones. */
+  count: number
+  sessions: SessionRef[]
+}
+
+/** A session and all its traces, oldest first (start, then traceId). */
+export interface SessionTraces {
+  session: SessionRef
+  traces: TraceRef[]
+}
+
 export type StrField = 'traceId' | 'kind' | 'model' | 'userId' | 'sessionId' | 'name'
 
 /** all: one group. field: one group per value. time: buckets of startedAt, bucketMs wide, from the Unix epoch. */
@@ -316,6 +373,10 @@ export declare class Store {
   /** Every score of one trace, by time, then name. */
   getScores(traceId: string): Promise<StoredScore[]>
   findTraces(query: TraceQuery): Promise<TraceList>
+  /** Sessions with their sums and previews, newest first by default. */
+  findSessions(query: SessionQuery): Promise<SessionList>
+  /** One session and its traces, oldest first. null: no trace has this session id. */
+  getSession(sessionId: string): Promise<SessionTraces | null>
   /** Count, exact integer sums and duration percentiles per group, over matching spans. Rows by key, or by `sort`, cut to `limit`. */
   aggregate(query: AggregateQuery): Promise<GroupRow[]>
   spanCount(): Promise<number>

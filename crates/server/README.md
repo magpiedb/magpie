@@ -73,6 +73,8 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
 | `GET /v1/traces/:id` | | `{"spans": [span]}`, or `404` when the trace has no spans |
 | `GET /v1/traces/:id/scores` | | `{"scores": [score]}` |
 | `POST /v1/scores` | `{"scores": [score]}` | `{"written": n}` |
+| `POST /v1/sessions/find` | `{filter: {userId, from, to}, sort, limit}` | `{"count": n, "sessions": [session]}`, newest first (ties by session id) |
+| `GET /v1/sessions/:id` | | `{"session": session, "traces": [trace]}` (traces oldest first), or `404` when no trace has this session id |
 | `GET /healthz` | | `ok` |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`.
@@ -87,6 +89,7 @@ All bodies are JSON. They are the magpie-core types in their JSON shape, the sam
   - `percentiles` of span duration: `[{"p": 95}, {"p": 99.9, "approx": true}]` (p from 0 to 100, at most 4 decimals). Exact: the nearest-rank rule. `approx`: a sketch, at most 1% off, small memory for any span count. Spans that have not ended do not count; a group where none has ended gets `null`. The row has `percentiles` (in the order asked) only when the query asks for some. A query with percentiles reads every matching span (saved sums hold no durations).
   - `sort`: `{"by": "count" | {"sum": i} | {"percentile": i}, "order": "desc" | "asc"}` (default `"desc"`; `i` indexes the row's `sums` or `percentiles`). Ties by key; `null` values last. `limit`: keep that many rows after the sort (default: all). Top 10 users by cost: `{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 10}`. `key`: the value (`"gpt-4o"`), the bucket start (`1764000000000`), or `null` (groupBy `"all"`, or spans with no value for the field).
 - `trace`: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, `sessionId`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`.
+- `session`: `sessionId`, `userId`, `startedAt`, `endedAt`, `traceCount`, `spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `costNanos`, `firstTraceId`, `lastTraceId`, `firstInput`, `lastOutput`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one. Sums are over the session's traces; `startedAt` is its first trace's start; `userId` is of its earliest trace that has one. `firstInput`: the first 200 characters of the root span input of the first trace (earliest start, ties by `traceId`); `lastOutput`: the same of the root span output of the last trace (latest start, ties by `traceId` ascending). Session `filter`: `userId`, `from`, `to` (ms, `from <= session start < to`). `limit: 0` returns only the count.
 - `span` and `score`: the magpie-core `Span` and `Score` types (`traceId`, `spanId`, `parentSpanId`, `startedAt`, `endedAt`, `inputTokens`, `status`: `"unset" | "ok" | "error"`, ...). In `POST /v1/scores`, `at` may be left out: it is then the time the server receives the score.
 
 Example:

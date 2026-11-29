@@ -90,6 +90,19 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             }
             out(l)
         }
+        "findSessions" => {
+            let l = s.find_sessions(&parse(arg)?).map_err(e)?;
+            l.sessions.iter().try_for_each(session_exact)?;
+            out(l)
+        }
+        "getSession" => {
+            let v = s.get_session(&parse::<String>(arg)?).map_err(e)?;
+            if let Some(v) = &v {
+                session_exact(&v.session)?;
+                v.traces.iter().flat_map(|t| [t.input_tokens, t.output_tokens, t.cost_nanos]).try_for_each(exact)?;
+            }
+            out(v)
+        }
         "aggregate" => {
             let q: mc::AggregateQuery = parse(arg)?;
             let rows = s.aggregate_query(&q).map_err(e)?;
@@ -120,6 +133,10 @@ fn exact(v: u64) -> Res<()> {
         return Err(format!("{v} is larger than 2^53, so a JavaScript number cannot hold it exactly"));
     }
     Ok(())
+}
+
+fn session_exact(r: &mc::SessionRef) -> Res<()> {
+    [r.input_tokens, r.output_tokens, r.cost_nanos].into_iter().try_for_each(exact)
 }
 
 /// A JSON array -> core values. The error names the item: `span 3: unknown field ...`.
