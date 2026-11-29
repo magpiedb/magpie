@@ -1515,7 +1515,8 @@ Lists still stop at the newest segments (D36) with every shape.
 - No times: the speed of the new shapes, and of the older queries after this change, is not measured here.
 - A `root` join reads the trace number of every span with no parent, also for a narrow filter. A `not` alone reads one column for every trace.
 - No size limit on a tree. A query with many `or` branches that each need a join runs one span search for each branch.
-- Not built: trees on session filters, ranges on span fields, a benchmark check for a tree (a proposal for Q20 is in the ticket).
+- Not built: trees on session filters, ranges on span fields.
+- The benchmark has a check for a tree since this section: Q20 in `bench/SPEC.md` (traces that failed or cost `COST_MIN` or more, and that have no span of one model). Its answer is checked on `dev`, `small` and `heavy`; its time is not measured yet (ANU-63).
 
 ## F32. A words query: characters with no space between them are found together
 

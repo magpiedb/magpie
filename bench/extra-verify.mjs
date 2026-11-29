@@ -1,6 +1,6 @@
 // Checks data/<profile>/truth-extra.json the slow, obvious way, without the code of extra.mjs: loads spans.ndjson and
 // then extra.ndjson as SPEC says a harness must (a span or score line replaces the one with the same key, in file order),
-// then answers Q12..Q19 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
+// then answers Q12..Q20 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -20,12 +20,15 @@ async function* lines(file) {
   if (rest) yield rest;
 }
 // A stored span without its text: the words of the text are looked at once, here (runs of letters and digits).
+// `flat`: a copy of a short piece of a long string. V8's `slice` keeps the whole long string alive, and then the
+// heavy profile (4.8 GB of text) does not fit in Node's heap.
+const flat = s => Buffer.from(s).toString();
 const light = s => {
   const words = (s.input + ' ' + s.output).match(/[a-z0-9]+/g) ?? [];
   return { t: s.traceId, id: s.spanId, root: s.parentSpanId === null, user: s.userId, type: s.spanType, model: s.model, start: s.startedAt,
     end: s.endedAt, tok: s.inputTokens + s.outputTokens, err: s.error !== null && s.error !== undefined,
     sub: words.some(w => w.includes(P.SUBSTRING)), subWord: words.includes(P.SUBSTRING), word: words.includes(P.WORD),
-    inPrev: s.input.slice(0, P.PREVIEW_CHARS), outPrev: s.output.slice(0, P.PREVIEW_CHARS),
+    inPrev: flat(s.input.slice(0, P.PREVIEW_CHARS)), outPrev: flat(s.output.slice(0, P.PREVIEW_CHARS)),
     session: s.sessionId ?? null, env: s.environment ?? null, tags: s.tags ?? [], attrEnv: s.attributes?.env ?? null,
     cost: s.cost == null ? 0 : Math.round(s.cost * 1e9) };
 };
@@ -100,6 +103,12 @@ for (const s of all) {
   h19.set(h, r);
 }
 got.q19_hours = [...h19.values()].sort((a, b) => a[0] - b[0]);
+
+const cost = t => t.sp.reduce((x, s) => x + s.cost, 0), failed = t => t.sp.some(s => s.err), withModel = t => t.sp.some(s => s.model === P.MODEL);
+const q20 = tr.filter(t => !withModel(t) && (failed(t) || cost(t) >= P.COST_MIN));
+got.q20_traces = q20.length;
+got.q20_newest50 = newest(q20.map(t => [t.start, t.id])).slice(0, 50);
+got.q20_parts = { failed: tr.filter(failed).length, cost_at_least: tr.filter(t => cost(t) >= P.COST_MIN).length, with_model: tr.filter(withModel).length };
 
 let bad = 0;
 for (const [k, v] of Object.entries(got)) {

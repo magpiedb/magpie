@@ -1,4 +1,4 @@
-// Extra data and truth for the checks Q12..Q19 (bench/SPEC.md, ANU-47), made from a profile made by gen.mjs.
+// Extra data and truth for the checks Q12..Q20 (bench/SPEC.md, ANU-47), made from a profile made by gen.mjs.
 // usage: node bench/extra.mjs <profile> [dataDir]   (run after: node bench/gen.mjs <profile>)
 // Reads data/<profile>/spans.ndjson and truth.json and never changes them. Writes data/<profile>/extra.ndjson (what a
 // harness loads after the base load) and data/<profile>/truth-extra.json. Deterministic; own random seed, so the base
@@ -30,6 +30,7 @@ const PREVIEW = 100; // characters of a preview (the text is ASCII)
 const ENVS = ['prod', 'prod', 'prod', 'staging', 'dev'];
 const ENV = 'prod', TAG = 'beta', SCORE = 'quality', SCORE_BELOW = 0.3, PAGE = 50, PAGES = [1, 10, 100, 1000];
 const LATE_ERROR = 'RateLimitError: 429 too many requests';
+const MODEL = 'gpt-6-mini'; // Q20: traces with no span of this model
 // nano-dollars per input / output token
 const PRICES = { 'gpt-6-luna': [2500, 10000], 'claude-opus-5-5': [5000, 25000], 'gemini-4-pro': [1250, 10000], 'gpt-6-mini': [250, 2000] };
 const costNanos = s => (s.spanType === 'model_generation' ? s.inputTokens * PRICES[s.model][0] + s.outputTokens * PRICES[s.model][1] : 0);
@@ -92,7 +93,7 @@ const newest = (a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
 const top50 = (rows, map = r => r[1]) => [...rows].sort(newest).slice(0, 50).map(map);
 
 const stats = { lines: 0, span_lines: 0, late_span_lines: 0, score_lines: 0, score_overwrites: 0, enriched_traces: 0, enriched_users: new Set(), bytes: 0 };
-const q12 = [], q14 = {}, q15 = [], q17 = [], q18 = new Map(), q19 = new Map(), sessions = new Map(), scores = [], late = [];
+const q12 = [], q14 = {}, q15 = [], q17 = [], q18 = new Map(), q19 = new Map(), q20 = [], sessions = new Map(), scores = [], late = [];
 let spans = 0, q12_word_spans = 0;
 
 for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
@@ -100,6 +101,9 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
   if (root.parentSpanId !== null) throw new Error(`trace ${root.traceId}: first span is not the root`);
   const start = root.startedAt;
   q17.push([start, root.traceId]);
+  // Q20: [start, traceId, cost, failed, has a span of MODEL]. The cost and the late errors come below (enriched traces).
+  const t20 = [start, root.traceId, 0, tr.some(s => s.error !== null), tr.some(s => s.model === MODEL)];
+  q20.push(t20);
   let common = false;
   for (const s of tr) {
     spans++;
@@ -147,6 +151,8 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
     }
   }
   if (environment === ENV && tags.includes(TAG) && common) q15.push([start, root.traceId]);
+  t20[2] = cost;
+  t20[3] = errors > 0;
   const se = sessions.get(sessionId) ?? { id: sessionId, traces: 0, tokens: 0, cost: 0, errors: 0, first: null, last: null };
   se.traces++; se.tokens += tokens; se.cost += cost; se.errors += errors;
   const me = [start, root.traceId, root.input.slice(0, PREVIEW), root.output.slice(0, PREVIEW)];
@@ -172,9 +178,14 @@ stats.enriched_users = stats.enriched_users.size;
 const pct = (v, p) => v[Math.ceil((p / 100) * v.length) - 1];
 const inRange = [...sessions.values()].filter(s => s.first[0] >= FROM && s.first[0] < TO);
 const q16a = scores.filter(s => (2 * s.k + 1) / 200 < SCORE_BELOW).map(s => [s.start, s.traceId]);
+// Q20: COST_MIN is the middle one of the trace costs that are not 0, so about half of the traces with a cost pass it.
+const costs = q20.map(r => r[2]).filter(c => c > 0).sort((a, b) => a - b);
+const COST_MIN = costs[Math.floor(costs.length / 2)];
+if (!COST_MIN || !q20.some(r => r[4])) throw new Error('Q20 needs traces with a cost and traces of ' + MODEL);
+const q20rows = q20.filter(r => !r[4] && (r[3] || r[2] >= COST_MIN));
 const truth = {
   profile, spans, traces: q17.length,
-  params: { SUBSTRING: SUB, FROM, TO, PREVIEW_CHARS: PREVIEW, ENV, TAG, WORD: COMMON, SCORE, SCORE_BELOW, PAGE_SIZE: PAGE, PAGES, HOUR_MS: HOUR, DAY_MS: DAY, PRICES_NANOS_PER_TOKEN: PRICES },
+  params: { SUBSTRING: SUB, FROM, TO, PREVIEW_CHARS: PREVIEW, ENV, TAG, WORD: COMMON, SCORE, SCORE_BELOW, PAGE_SIZE: PAGE, PAGES, HOUR_MS: HOUR, DAY_MS: DAY, PRICES_NANOS_PER_TOKEN: PRICES, COST_MIN, MODEL },
   extra: stats,
   q12_substring: { chance_per_word: sub.p, words_with_it: sub.n },
   q12_spans: q12.length, q12_newest50: top50(q12), q12_word_spans,
@@ -197,9 +208,11 @@ const truth = {
   q17_pages: Object.fromEntries(PAGES.map(p => [p, [...q17].sort(newest).slice((p - 1) * PAGE, p * PAGE).map(r => r[1])])),
   q18_top10: [...q18].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 10),
   q19_hours: [...q19.values()].sort((a, b) => a[0] - b[0]), // [hour start, spans, errors, tokens, costNanos]
+  q20_traces: q20rows.length, q20_newest50: top50(q20rows),
+  q20_parts: { failed: q20.filter(r => r[3]).length, cost_at_least: q20.filter(r => r[2] >= COST_MIN).length, with_model: q20.filter(r => r[4]).length },
 };
-for (const v of [...sessions.values()].map(s => s.cost).concat(truth.q18_top10.map(r => r[1]), truth.q19_hours.map(r => r[4])))
+for (const v of [...sessions.values()].map(s => s.cost).concat(truth.q18_top10.map(r => r[1]), truth.q19_hours.map(r => r[4]), costs))
   if (!Number.isSafeInteger(v)) throw new Error('a cost sum is not exact in a JS number');
 fs.writeFileSync(path.join(dir, 'truth-extra.json'), JSON.stringify(truth, null, 1));
-console.log(JSON.stringify({ profile, substring: SUB, q12: truth.q12_spans, q13: truth.q13_sessions, q15: truth.q15_traces, q16a: truth.q16a_traces,
+console.log(JSON.stringify({ profile, substring: SUB, q12: truth.q12_spans, q13: truth.q13_sessions, q15: truth.q15_traces, q16a: truth.q16a_traces, q20: truth.q20_traces,
   q18_top: truth.q18_top10[0], q19_hours: truth.q19_hours.length, extra: stats }));

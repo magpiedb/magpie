@@ -1,6 +1,6 @@
 #!/bin/sh
 # usage: bench/magpie/run.sh <dev|small|heavy> [lz4|zstd|zstd-cluster|zstd-t4] [live]  (live: zstd | zstd-cluster)
-# Not live: ingest, Q1..Q8, then the extra load and Q12..Q19 (bench/SPEC.md). Live: the live load and Q1..Q8 only.
+# Not live: ingest, Q1..Q8, then the extra load and Q12..Q20 (bench/SPEC.md). Live: the live load and Q1..Q8 only.
 # RESULTS=<absolute dir> writes the result file there instead of results/ (for runs that are not results).
 set -eu
 cd "$(dirname "$0")"
@@ -8,8 +8,10 @@ P=${1:?profile}
 V=${2:-lz4}
 MODE=${3:-}
 OUT=${RESULTS:-../../results}
-if [ "$MODE" != live ] && [ ! -f "../../data/$P/extra.ndjson" ]; then
-  node ../extra.mjs "$P" "../../data/$P" # the Q12..Q19 extra data: seconds, and the base files do not change (bench/SPEC.md)
+# The extra data for Q12..Q20: made if it is missing, or if its truth file is from before Q20 (extra.ndjson comes out
+# the same, byte for byte). Seconds; the base files do not change (bench/SPEC.md).
+if [ "$MODE" != live ] && { [ ! -f "../../data/$P/extra.ndjson" ] || ! grep -q q20_traces "../../data/$P/truth-extra.json"; }; then
+  node ../extra.mjs "$P" "../../data/$P"
 fi
 # This Mac's default SDK is newer than its linker; use the 26 SDK if present (same as bench/tantivy/run.sh).
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk

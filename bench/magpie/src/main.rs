@@ -3,7 +3,7 @@
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
 //   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
-//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q19, added to the result of query)
+//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q20, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
@@ -12,7 +12,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use magpiedb::{
-    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, Options, Order, Percentile, ScoreFilter, Score, SessionFilter, SessionQuery,
+    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, NumRange, Options, Order, Percentile, ScoreFilter, Score, SessionFilter,
+    SessionQuery,
     Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
 };
 use serde::Deserialize;
@@ -514,7 +515,7 @@ fn not_supported(why: String) -> Value {
     json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}") })
 }
 
-/// The checks Q12..Q19 on the store after `extra`, added to the result file that `query` wrote.
+/// The checks Q12..Q20 on the store after `extra`, added to the result file that `query` wrote.
 fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::Result<()> {
     let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
     let ext: Value = serde_json::from_slice(&fs::read(dir.with_extension("extra.json"))?).unwrap();
@@ -644,6 +645,23 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
             .map(|r| (if let GroupKey::Time(h) = r.key { h } else { i64::MIN }, r.count, r.sums[0], r.sums[1], r.sums[2])).collect::<Vec<_>>(),
         |got| eq(got, &want19, format!("{} hours; one aggregate_query: GroupBy::Time 1 h, ErrorCount, TotalTokens, CostNanos", got.len()))));
 
+    // Q20: one find_traces call with a filter tree: (failed OR a cost of COST_MIN or more) AND NOT (a span of MODEL).
+    let f20 = TraceFilter {
+        or: Some(vec![
+            TraceFilter { has_error: Some(true), ..Default::default() },
+            TraceFilter { cost_nanos: Some(NumRange { min: p("COST_MIN").as_u64(), max: None }), ..Default::default() },
+        ]),
+        not: Some(Box::new(TraceFilter { any_span: vec![Filter { model: Some(ps("MODEL")), ..Default::default() }], ..Default::default() })),
+        ..Default::default()
+    };
+    assert!(f20.or.as_ref().unwrap()[1].cost_nanos.unwrap().min.is_some(), "COST_MIN must be a number");
+    q.insert("Q20".into(), bench(
+        || {
+            let l = store.find_traces(&TraceQuery { filter: f20.clone(), limit: 50, ..Default::default() }).unwrap();
+            (l.count, ids(l.traces))
+        },
+        |got| eq(got, &(n("q20_traces"), strs(&t["q20_newest50"])), format!("count={}; find_traces, filter: or [has_error, cost_nanos min] and not any_span [model]", got.0))));
+
     let mut result: Value = serde_json::from_slice(&fs::read(out)?).unwrap();
     for (k, v) in &q {
         result["queries"][k] = v.clone();
@@ -651,7 +669,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     result["extra"] = json!({
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
-        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q19 in a new read-only process after that.",
+        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q20 in a new read-only process after that.",
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;
