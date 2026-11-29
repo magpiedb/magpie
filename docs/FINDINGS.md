@@ -1474,3 +1474,45 @@ Files: `results/languages-thwiki-old.json`, `-new.json`, `results/languages-kowi
 - As words, a run matches when all its pairs are in the text, also when they are not together. In a long Thai text most common pairs are there, so a short Thai word as "words" can hit texts that do not have it. A phrase query has no such hits. The fix (a run in a words query is a phrase) is ANU-62.
 - No word forms (stems), no text without its accents, text in two Unicode normal forms (NFC and NFD) does not find each other, Arabic and Hebrew marks and joined particles stay as written, the Turkish capital `I` is `i`.
 - Load and query times on Thai or Korean text were not measured. Thai has 6.1 times the tokens, so expect slower loads of Thai text and bigger phrase reads.
+
+## F31. Filters with AND, OR and NOT, the root span, and ranges of trace totals
+
+**Status: BUILT, answers checked.** No times were measured. Date: 2026-11-30. Ticket ANU-44. Decision D38. One machine.
+
+**What a user can ask now.**
+- Spans: a tool call named a or b that did not fail: `{"kind": "tool_call", "or": [{"name": "a"}, {"name": "b"}], "not": {"hasError": true}}`.
+- Traces that failed or cost a dollar: `{"filter": {"or": [{"hasError": true}, {"costNanos": {"min": 1000000000}}]}}`.
+- Traces with no tool call: `{"filter": {"not": {"anySpan": [{"kind": "tool_call"}]}}}`.
+- Traces whose root span is "chat" on the pro plan, and that took 5 s or more: `{"root": {"name": "chat", "attributes": {"user.plan": "pro"}}, "filter": {"durationMs": {"min": 5000}}}`.
+
+**The shape.** A filter is still an object of conditions, and all of them must hold. Three new keys hold more filters of the same shape: `and` (every one holds), `or` (at least one holds; an empty list matches nothing), `not` (it does not hold). Span filters and trace filters both have them. A trace filter also has a range `{min, max}` for each total of the trace (`spanCount`, `errorCount`, `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs`), `root` (the root span meets a span filter), `anySpan` and `anyScore`. Every older query is valid and has the same answer. The file format did not change.
+
+Rules that are easy to get wrong:
+- A span with no value for a field does not have that value: `{"not": {"model": "x"}}` also matches the spans with no model.
+- A trace with no ended span has no duration. It is in no duration range, not even `{}`.
+- `root` is the one span that the summary names (`rootSpanId`), also when a trace has several spans with no parent, or none.
+
+**How others write it** (public docs, read 2026-11-30): Langfuse has a search bar with `level:(ERROR OR WARNING)` and a JSON list of `{column, operator, value}` in the API. LangSmith has a text language (`or(eq(status, "error"), ...)`) with a filter for the root run and one for any run. Datadog has text with `AND`, `OR`, `-`. Braintrust has a SQL `WHERE` with `ANY_SPAN(...)`. The links are in the ticket.
+
+**What each shape costs** (from the code; not timed).
+
+| Shape | Cost |
+|---|---|
+| Trace id, user, session, name, error, tag, service, environment, time range | one index lookup each, as before |
+| `anySpan` with only `kind`, `model`, `name`, `tag`, `service` or `environment` (or `kind` with `model`, `name` or `hasError: true`), or an `or` of those | saved facts on the summary, no join |
+| `root` with only a `name` | one index lookup |
+| A range of a total | one pass over a summary column; a segment whose values are all outside the range is skipped |
+| A trace `not` | reads the summaries that it leaves out; alone, it visits every summary |
+| `anySpan` with `and`, `not`, text, time, attributes, or `or` next to another field | a join: find the spans, then their traces |
+| Any other `root` | a join, and one pass over the trace number of every span with no parent |
+| Sums with a tree on `kind` and `model` only, a time range at most at the top | the saved sums |
+
+Lists still stop at the newest segments (D36) with every shape.
+
+**Tests.** The model test's generator makes trees to depth 3, with `not`, empty `or` and ranges of totals, for lists, counts, pages and sums, and compares with a reference that evaluates the tree as written. `testdata/query-examples.json` has 43 new cases (33 answers worked out by hand, 10 errors); the server, the Node package and the Python package run them. Seven planted bugs each fail the smoke test and the model test. Two of the seven passed at first (an `or` next to another field in a span condition; saved sums with a time range below the top of the tree): the generator made those shapes too rarely. It now makes them often.
+
+**Limits.**
+- No times: the speed of the new shapes, and of the older queries after this change, is not measured here.
+- A `root` join reads the trace number of every span with no parent, also for a narrow filter. A `not` alone reads one column for every trace.
+- No size limit on a tree. A query with many `or` branches that each need a join runs one span search for each branch.
+- Not built: trees on session filters, ranges on span fields, a benchmark check for a tree (a proposal for Q20 is in the ticket).

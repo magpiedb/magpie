@@ -42,6 +42,7 @@ Mistakes already made here (do not repeat):
 - Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
+- The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
 
 ## Rule 2: timed runs need a quiet machine
 
@@ -131,6 +132,13 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - The list collector (`TopByTimeSeg::collect`) must reject a document on its time before it reads an id column: almost every match loses on time alone. Reading the ids first cost 20% of the newest-spans list and the mix (F27).
 - Previews of a trace (trace lists and session rows) come from one function, `Store::trace_texts` (D33): the root span's text, or else another span's. Do not write a second rule; the benchmark's Q13 answers (`bench/SPEC.md`) depend on it.
 - A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.
+- A filter is a tree (D38): `and`, `or`, `not` in `Filter` and `TraceFilter`. `or: Some(vec![])` matches nothing; `None` is not set. If you add a field to `Filter`, also add it to `sums_answer` and `summary_fact` in `query.rs`, to the reference `matches` in `tests/model.rs`, and to the `.d.ts` and `.pyi`.
+- In a span condition of a trace query, only `or` alone can use the saved facts (one per branch). `and` and `not` must hold on ONE span: they are a join. "A span that is not a tool call" is not "no tool call"; the second is `filter.not.anySpan`.
+- A range of a trace total always has a lower end (`total_range`): Tantivy reads a range with no end at all as "every document", which would match traces with no duration and documents that are not summaries.
+- Every query that `resolve` builds for the traces index must match summaries only. `not` takes from `of_type(DOC_TRACE)`, never from `AllQuery`: that index also has scores, saved-sum rows, session rows and the commit record.
+- `root` in a trace query is the span that the summary names, not "a span with no parent". `root_join` needs id strings only for traces that do not have exactly one span with no parent.
+- The saved sums answer a filter tree only when every filter in it has `kind` and `model` only, with a time range at most at the top. A saved row has no time, so a time range lower in the tree must read the spans.
+- serde reads a struct from a JSON list by position: `"not": []` is the empty filter, so it matches nothing. This holds for every query struct.
 - The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).

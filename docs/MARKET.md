@@ -60,8 +60,8 @@ The four research reports with every link are in `docs/market/`:
 | Substring search | 4 | a second search mode | no | ANU-42 |
 | Search in metadata and errors | 3 of 11 (F22) | index those texts too | no | ANU-43 |
 | No cut of the indexed text | LangSmith keeps 2,000 tokens per field, Datadog 20,500 characters | index all text, with a test | yes (F15, F16) | |
-| Filters by metadata, tag, user, session, time, errors, score | 10 | fast, with cursor pages; "root span has X" and "any span has X" | yes | |
-| Filters by cost, latency, tokens of a trace; OR and NOT | 10 have filters; 3 have SQL; 2 have no OR | filters on trace totals; a small filter language | no | ANU-44 |
+| Filters by metadata, tag, user, session, time, errors, score | 10 | fast, with cursor pages; "root span has X" and "any span has X" | yes; the root span: `root` (D38) | |
+| Filters by cost, latency, tokens of a trace; OR and NOT | 10 have filters; 3 have SQL; 2 have no OR | filters on trace totals; AND, OR, NOT as typed JSON | yes (D38, F31): `and`, `or`, `not` on span and trace filters; ranges of span count, error count, tokens, cost, duration. Speed of the new shapes: not measured | ANU-44 |
 | Sessions | 8 yes, 2 partly | one row per session with totals and previews; its traces in time order | yes (D31) | |
 | Users view | 3 | top users by cost in a time range; the traces of one user | yes (0.6 s at 100 M spans, slow: ANU-53) | ANU-53 |
 | Agent graph | 3 | parent ids and span links | partly: parent ids; no span links | |
@@ -140,7 +140,7 @@ These are store features that most products have, or that the strongest complain
 2. **Deletes**: many trace ids in one call, all data of a user or a session, by filter, with a count and a stated time (ANU-38). No product has "delete a user" as one call.
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
 4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).
-5. **Filters**: on the cost, latency and tokens of a trace; OR and NOT (ANU-44). 10 of 10 have filters.
+5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
 6. **Substring search**, or a clear "words only" with the reason (ANU-42). 4 of 10 have it.
 7. **Large traces**: prove a 30,000-span trace and a 30 MB span; a light list of the spans of a trace (ANU-57). 13 complaints.
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). Open: a run of Thai or Chinese in a words query must be a phrase (ANU-62); one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
