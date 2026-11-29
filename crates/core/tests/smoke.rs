@@ -450,3 +450,230 @@ fn files_of_an_unfinished_commit_are_removed() -> Result<()> {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- read-only stores and commit points (ANU-25, ANU-27)
+
+/// A read-only store on two Tantivy folders, as a store on S3 is opened. It reloads only on `refresh`.
+fn on_folders(d: &std::path::Path) -> Result<Store> {
+    let dir = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).map_err(tantivy::TantivyError::from);
+    Store::open_on(dir(d.to_path_buf())?, dir(d.join("traces"))?)
+}
+
+/// (spans, summed summaries, spans in the saved sums, spans in a scan, tokens in the saved sums, tokens in a scan).
+/// A reader at one commit sees one number four times, and one token sum twice.
+fn counts(st: &Store) -> Result<[u64; 6]> {
+    let traces = st.find_traces(&TraceQuery { limit: st.trace_count() as usize + 1000, ..Default::default() })?;
+    let rows = st.aggregate(&Filter::default(), GroupBy::All, &[Metric::TotalTokens])?; // the saved sums (rollup.rs)
+    let scan = st.aggregate(&Filter::default(), GroupBy::Field(StrField::Name), &[Metric::TotalTokens])?; // every span
+    let sum = |g: &[GroupRow]| (g.iter().map(|r| r.count).sum::<u64>(), g.iter().map(|r| r.sums[0]).sum::<u64>());
+    let ((rc, rt), (sc, stok)) = (sum(&rows), sum(&scan));
+    Ok([st.span_count(), traces.traces.iter().map(|t| t.span_count).sum(), rc, sc, rt, stok])
+}
+
+fn one_commit(c: [u64; 6]) -> bool {
+    c[..4].iter().all(|&n| n == c[0]) && c[4] == c[5]
+}
+
+/// A writer commits again and again; read-only stores reload meanwhile. The traces index commits first, so a
+/// reader that reloads each index on its own sees summaries and saved sums one commit ahead of the spans for a
+/// moment (ANU-27). After every reload, both indexes must be at one commit.
+#[test]
+fn read_only_sees_both_indexes_at_one_commit() -> Result<()> {
+    let d = dir("follow");
+    let w = Store::open(&d, Options { commit_interval: None, durability: Durability::None, ..Default::default() })?;
+    w.write(vec![span("t0", "r", None, "agent_run", 0, "start")])?;
+    w.commit()?;
+    let on = on_folders(&d)?; // reloads on `refresh` only: every check sees one snapshot
+    let watched = Store::open(&d, Options { read_only: true, ..Default::default() })?; // reloads on its own
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let commits = 300u64;
+    let token = |mut s: Span| {
+        (s.input_tokens, s.output_tokens) = (1, 2);
+        s
+    };
+    std::thread::scope(|sc| -> Result<()> {
+        let writer = sc.spawn(|| -> Result<()> {
+            for c in 1..=commits {
+                // new spans in new and old traces, a replaced span (its summary is rebuilt), a score
+                let t = format!("t{}", c % 40);
+                w.write(vec![token(span(&t, &format!("s{c}"), Some("r"), "tool_call", c as i64 * 1000, "work")), token(span(&format!("n{c}"), "r", None, "agent_run", c as i64, "new"))])?;
+                w.upsert(vec![token(span(&t, "r", None, "agent_run", 1, &format!("root {c}")))])?;
+                w.write_scores(vec![Score::new(&t, "q", c as f64, c as i64)])?;
+                w.commit()?;
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+        let mut seen = std::collections::HashSet::new();
+        let (mut watched_checks, mut refresh_errors) = (0, 0);
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            // `refresh` may wait and fail while the writer is between its two commits: it keeps its commit then
+            if on.refresh().is_err() {
+                refresh_errors += 1;
+            }
+            let c = counts(&on)?;
+            assert!(one_commit(c), "store on folders, after a reload: {c:?}");
+            seen.insert(c[0]);
+            // The watched store can reload between two calls; a check counts only when the span count did not move
+            // (every commit adds spans, and a store never goes back).
+            let before = watched.span_count();
+            let c = counts(&watched)?;
+            if watched.span_count() == before && c[0] == before {
+                assert!(one_commit(c), "watched store: {c:?}");
+                watched_checks += 1;
+            }
+        }
+        writer.join().unwrap()?;
+        eprintln!("store on folders saw {} commits, {refresh_errors} refreshes failed; watched store: {watched_checks} checks", seen.len());
+        assert!(seen.len() > 20, "the reader saw only {} commits: the test did not test much", seen.len());
+        Ok(())
+    })?;
+    // both reach the last commit
+    on.refresh()?;
+    let want = w.span_count();
+    assert_eq!((on.span_count(), on.trace_count()), (want, w.trace_count()));
+    assert!(one_commit(counts(&on)?));
+    let t = std::time::Instant::now();
+    while watched.span_count() != want && t.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(watched.span_count(), want, "the watched store did not reload on its own");
+    assert!(one_commit(counts(&watched)?));
+    w.close()?;
+    drop((on, watched));
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+fn copy_files(from: &std::path::Path, to: &std::path::Path, files: impl IntoIterator<Item = std::path::PathBuf>) {
+    for f in files {
+        std::fs::create_dir_all(to.join(&f).parent().unwrap()).unwrap();
+        std::fs::copy(from.join(&f), to.join(&f)).unwrap_or_else(|e| panic!("{}: {e}; folder has {:?}", f.display(), std::fs::read_dir(from.join(&f).parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
+    }
+}
+
+type Uploaded = std::sync::Arc<std::sync::Mutex<Vec<(u64, std::path::PathBuf)>>>;
+
+/// A commit hook that "uploads" each commit point: its files, then its two `meta.json`, into `<up>/<n>`. It copies
+/// inside the hook, as an uploader must: a merge can delete the files of a point soon after it.
+fn upload_points(st: &Store, store_dir: &std::path::Path, up: &std::path::Path) -> Result<Uploaded> {
+    let got: Uploaded = Default::default();
+    let (g, src, dst) = (got.clone(), store_dir.to_path_buf(), up.to_path_buf());
+    st.on_commit(move |cp| {
+        let mut g = g.lock().unwrap();
+        let to = dst.join(g.len().to_string());
+        copy_files(&src, &to, cp.files().unwrap());
+        std::fs::write(to.join("traces/meta.json"), &cp.traces_meta).unwrap();
+        std::fs::write(to.join("meta.json"), &cp.spans_meta).unwrap();
+        g.push((cp.wal_seq, to));
+    })?;
+    Ok(got)
+}
+
+fn files_under(d: &std::path::Path, sub: &str) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(d.join(sub)).unwrap().flatten().filter(|e| e.path().is_file() && e.file_name() != "meta.json").map(|e| std::path::Path::new(sub).join(e.file_name())).collect()
+}
+
+/// The reader's folders are a copy that the test moves one index at a time: the traces index one commit ahead of
+/// the spans, as after the first of the writer's two commits. A reload then keeps the commit it has.
+#[test]
+fn read_only_keeps_its_commit_while_the_traces_index_is_ahead() -> Result<()> {
+    let (w_dir, up, r_dir) = (dir("ahead-w"), dir("ahead-up"), dir("ahead-r"));
+    let w = Store::open(&w_dir, Options { commit_interval: None, ..Default::default() })?;
+    let points = upload_points(&w, &w_dir, &up)?;
+    w.write(vec![span("a", "r", None, "agent_run", 1, "one"), span("a", "x", Some("r"), "tool_call", 2, "two")])?;
+    w.commit()?;
+    let first = points.lock().unwrap().last().unwrap().clone();
+    copy_files(&first.1, &r_dir, files_under(&first.1, "").into_iter().chain(files_under(&first.1, "traces")));
+    std::fs::copy(first.1.join("traces/meta.json"), r_dir.join("traces/meta.json"))?;
+    std::fs::copy(first.1.join("meta.json"), r_dir.join("meta.json"))?;
+    let r = on_folders(&r_dir)?;
+    assert_eq!(counts(&r)?, [2, 2, 2, 2, 0, 0]);
+    // commit 2: a replaced span, one more span in trace a, a new trace
+    w.upsert(vec![span("a", "x", Some("r"), "tool_call", 2, "two again"), span("b", "r", None, "agent_run", 3, "three")])?;
+    w.write(vec![span("a", "y", Some("r"), "tool_call", 4, "four")])?;
+    w.commit()?;
+    let second = points.lock().unwrap().last().unwrap().clone();
+    assert!(second.0 > first.0);
+    // the traces index of commit 2 arrives first
+    copy_files(&second.1, &r_dir, files_under(&second.1, "traces"));
+    std::fs::copy(second.1.join("traces/meta.json"), r_dir.join("traces/meta.json"))?;
+    testing::READ_WAIT_MS.store(300, std::sync::atomic::Ordering::Relaxed);
+    let res = r.refresh();
+    let opened = on_folders(&r_dir).map(|_| ());
+    let path_opened = Store::open(&r_dir, Options { read_only: true, ..Default::default() }).map(|_| ());
+    testing::READ_WAIT_MS.store(10_000, std::sync::atomic::Ordering::Relaxed);
+    assert!(res.is_err(), "refresh did not report that the indexes are apart");
+    assert!(opened.is_err() && path_opened.is_err(), "a new reader opened two indexes at different commits");
+    assert_eq!(counts(&r)?, [2, 2, 2, 2, 0, 0], "the reader moved to a mixed state");
+    // then the span index
+    copy_files(&second.1, &r_dir, files_under(&second.1, ""));
+    std::fs::copy(second.1.join("meta.json"), r_dir.join("meta.json"))?;
+    r.refresh()?;
+    assert_eq!(counts(&r)?, [4, 4, 4, 4, 0, 0]);
+    assert_eq!(r.get_trace("a")?.len(), 3);
+    assert_eq!(r.count(&words("again"))?, 1);
+    w.close()?;
+    drop(r);
+    for d in [&w_dir, &up, &r_dir] {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// Every commit point the hook gives names the files of one commit: a copy of only those files and the two
+/// `meta.json` opens as exactly that commit.
+#[test]
+fn commit_points_open_as_their_commit() -> Result<()> {
+    let d = dir("points");
+    let up = dir("points-up");
+    // small segments that merge often: points after merges too
+    let w = Store::open(&d, Options { commit_interval: None, final_segment_bytes: 1, ..Default::default() })?;
+    let got = upload_points(&w, &d, &up)?;
+    assert_eq!(got.lock().unwrap().len(), 1, "on_commit gives the current point at once");
+    let mut want = std::collections::HashMap::new(); // wal_seq -> (spans, traces, matches of "word")
+    let last = |want: &mut std::collections::HashMap<u64, (u64, u64, u64)>| -> Result<()> {
+        let seq = got.lock().unwrap().last().unwrap().0;
+        want.insert(seq, (w.span_count(), w.trace_count(), w.count(&words("word"))?));
+        Ok(())
+    };
+    last(&mut want)?;
+    for c in 0..40 {
+        w.write((0..5).map(|i| span(&format!("t{}", (c * 5 + i) % 17), &format!("s{c}-{i}"), Some("r"), "tool_call", c * 10 + i, if i % 2 == 0 { "word" } else { "other" })))?;
+        if c % 7 == 3 {
+            w.delete_trace(&format!("t{}", c % 17))?;
+        }
+        w.commit()?;
+        last(&mut want)?;
+    }
+    w.close()?;
+    let got = got.lock().unwrap().clone();
+    assert!(got.len() >= 41, "one point per commit at least: {}", got.len());
+    assert!(got.windows(2).all(|p| p[0].0 <= p[1].0), "points come in commit order");
+    let merged = got.windows(2).filter(|p| p[0].0 == p[1].0).count();
+    eprintln!("{} commit points, {merged} of them after a merge (same commit, other files)", got.len());
+    for (seq, folder) in &got {
+        let r = on_folders(folder)?;
+        let n = (r.span_count(), r.trace_count(), r.count(&words("word"))?);
+        assert_eq!(Some(&n), want.get(seq), "point at wal_seq {seq} ({})", folder.display());
+        assert!(one_commit(counts(&r)?), "point {seq}: {:?}", counts(&r)?);
+        assert_eq!(r.disk_bytes()?, walk(folder), "disk_bytes of a store on folders: its files and both meta.json");
+    }
+    std::fs::remove_dir_all(&d)?;
+    std::fs::remove_dir_all(&up)?;
+    Ok(())
+}
+
+/// Bytes of all files under a folder, except Tantivy's lock files.
+fn walk(d: &std::path::Path) -> u64 {
+    let mut n = 0;
+    for e in std::fs::read_dir(d).unwrap().flatten() {
+        let m = e.metadata().unwrap();
+        if m.is_dir() {
+            n += walk(&e.path());
+        } else if !e.file_name().to_string_lossy().contains("lock") {
+            n += m.len();
+        }
+    }
+    n
+}

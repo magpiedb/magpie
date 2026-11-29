@@ -32,7 +32,7 @@ pub use query::{
 };
 pub use score::Score;
 pub use span::{Span, Status};
-pub use store::{Compression, Durability, Options, Store};
+pub use store::{CommitPoint, Compression, Durability, Options, Store};
 #[doc(hidden)]
 pub use store::testing;
 

@@ -1470,6 +1470,31 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 assert!(matches!(ro.delete_trace("x"), Err(Error::ReadOnly)));
                 assert!(matches!(ro.commit(), Err(Error::ReadOnly)));
                 ro.close().unwrap();
+                // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
+                // merge may delete them right after), opens on two folders as exactly this commit.
+                let up = TempDir::new("point");
+                let (to, src) = (up.0.clone(), dir.0.clone());
+                let copied = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let once = copied.clone();
+                st.on_commit(move |cp| {
+                    if once.swap(true, Ordering::Relaxed) {
+                        return; // only the point of now; later commits are not checked here
+                    }
+                    for f in cp.files().unwrap() {
+                        std::fs::create_dir_all(to.join(&f).parent().unwrap()).unwrap();
+                        std::fs::copy(src.join(&f), to.join(&f)).unwrap();
+                    }
+                    std::fs::write(to.join("traces/meta.json"), &cp.traces_meta).unwrap();
+                    std::fs::write(to.join("meta.json"), &cp.spans_meta).unwrap();
+                })
+                .unwrap();
+                assert!(copied.load(Ordering::Relaxed), "{}", ctx(c, "on_commit gave no point at once"));
+                let folder = |p: PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
+                let on = Store::open_on(folder(up.0.clone()), folder(up.0.join("traces"))).unwrap();
+                verify(&ctx(c, "commit point on folders"), &on, &m.vis, &g.tids, &qs);
+                assert!(matches!(on.write(vec![Span::new("x", "y", "tool_call", 0)]), Err(Error::ReadOnly)));
+                on.refresh().unwrap();
+                verify(&ctx(c, "commit point on folders, refreshed"), &on, &m.vis, &g.tids, &[]);
             }
             _ => {}
         }

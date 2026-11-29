@@ -677,6 +677,7 @@ fn crash(a: &[String]) -> R<()> {
     let mut r = rng(seed);
     let (mut fails, mut iters) = (vec![], vec![]);
     let (mut max_open_ms, mut max_verify_ms, mut inflight_landed, mut acked_total, mut lost_total, mut lost_kills) = (0f64, 0f64, 0u32, 0u64, 0u64, 0u32);
+    let mut between = 0u32;
     let mut model = Model::default();
     let mut pos = (1u64, 0usize); // the next operation: operation j of group k
     let mut cur: (u64, Vec<Op>) = (1, crash_ops(1));
@@ -728,7 +729,11 @@ fn crash(a: &[String]) -> R<()> {
         let (ack_pos, acked_n) = *ack.lock().unwrap();
         acked_total += acked_n;
         // before the writer opens and replays the log: do the spans in the last commit agree with the summaries?
-        let pre = Store::open(&dir, Options { read_only: true, ..base_opts() }).ok().map(|ro| {
+        // A kill between the two commits leaves the traces index a commit ahead. A read-only store does not open
+        // two indexes at different commits (it waits for the writer, ANU-27), so that case is read from meta.json.
+        let apart = commit_seqs(&dir).is_some_and(|(s, t)| s != t);
+        between += apart as u32;
+        let pre = if apart { None } else { Store::open(&dir, Options { read_only: true, ..base_opts() }).ok() }.map(|ro| {
             let sum: u64 = ro.find_traces(&TraceQuery { limit: ro.trace_count() as usize + 10, ..Default::default() }).map(|l| l.traces.iter().map(|t| t.span_count).sum()).unwrap_or(0);
             (ro.span_count(), sum)
         });
@@ -808,7 +813,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         }
         iters.push(json!({"i": i, "kill_after_ms": delay, "acked_writes": acked_n, "in_flight_write_landed": found.map(|f| f.0 > ack_pos),
-            "acked_ops_lost": lost, "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
+            "acked_ops_lost": lost, "between_the_two_commits": apart, "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
         if found.is_some() {
             st.commit()?;
             if let Ok(ro) = Store::open(&dir, Options { read_only: true, ..base_opts() }) {
@@ -840,9 +845,20 @@ fn crash(a: &[String]) -> R<()> {
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
+        "kills_between_the_two_commits": between,
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)
+}
+
+/// The write-log numbers in the commit payloads of the span index and of the traces index (their `meta.json`).
+fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
+    let seq = |p: PathBuf| -> Option<u64> {
+        let m: Value = serde_json::from_slice(&fs::read(p).ok()?).ok()?;
+        let payload: Value = serde_json::from_str(m["payload"].as_str()?).ok()?;
+        payload["wal_seq"].as_u64()
+    };
+    Some((seq(dir.join("meta.json"))?, seq(dir.join("traces/meta.json"))?))
 }
 
 fn child_crash(a: &[String]) -> R<()> {

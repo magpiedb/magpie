@@ -12,28 +12,41 @@
 //! on stable storage before `meta.json` names it, and a commit is on stable storage when it returns.
 //!
 //! On other systems a plain `fsync` already flushes the drive, so this behaves like Tantivy's folder there.
+//!
+//! Also here: `Pinned`, the read-only view of a folder that a read-only store opens its indexes on.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tantivy::directory::error::{DeleteError, LockError, OpenDirectoryError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
     AntiCallToken, Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, TerminatingWrite, WatchCallback, WatchHandle, WritePtr,
 };
 
+use crate::store::Commits;
+
+const META: &str = "meta.json";
+
 #[derive(Clone, Debug)]
 pub(crate) struct IndexDir {
     /// Reads, deletes, locks and change watching stay Tantivy's.
     inner: MmapDirectory,
     root: PathBuf,
+    /// Told of every `meta.json` this folder writes (`Store::on_commit`), with the index: 0 spans, 1 traces.
+    commits: Option<(Arc<Commits>, usize)>,
 }
 
 impl IndexDir {
     pub fn open(root: &Path) -> Result<IndexDir, OpenDirectoryError> {
-        Ok(IndexDir { inner: MmapDirectory::open(root)?, root: root.to_path_buf() })
+        Ok(IndexDir { inner: MmapDirectory::open(root)?, root: root.to_path_buf(), commits: None })
+    }
+
+    pub fn telling(mut self, commits: &Arc<Commits>, index: usize) -> IndexDir {
+        self.commits = Some((commits.clone(), index));
+        self
     }
 }
 
@@ -121,6 +134,11 @@ impl Directory for IndexDir {
         if !quick {
             self.sync_directory()?; // the new name is on stable storage too
         }
+        if path == Path::new(META) {
+            if let Some((c, i)) = &self.commits {
+                c.note(*i, data); // a commit, or a merge that changed the segment list
+            }
+        }
         Ok(())
     }
 
@@ -129,6 +147,77 @@ impl Directory for IndexDir {
         self.inner.sync_directory()
     }
 
+    fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
+        self.inner.acquire_lock(lock)
+    }
+
+    fn watch(&self, watch_callback: WatchCallback) -> tantivy::Result<WatchHandle> {
+        self.inner.watch(watch_callback)
+    }
+}
+
+/// A read-only view of an index folder that shows a chosen `meta.json`. A reader on it opens exactly that commit,
+/// whatever the folder holds by then: how a read-only store takes both indexes at one commit (ANU-27).
+#[derive(Clone, Debug)]
+pub(crate) struct Pinned {
+    pub inner: Box<dyn Directory>,
+    meta: Arc<Mutex<Option<Arc<Vec<u8>>>>>,
+}
+
+impl Pinned {
+    pub fn new(inner: Box<dyn Directory>) -> Pinned {
+        Pinned { inner, meta: Arc::default() }
+    }
+
+    pub fn pin(&self, meta: &[u8]) {
+        *self.meta.lock().unwrap() = Some(Arc::new(meta.to_vec()));
+    }
+
+    /// The newest `meta.json` in the folder.
+    pub fn newest(&self) -> Result<Vec<u8>, OpenReadError> {
+        self.inner.atomic_read(Path::new(META))
+    }
+}
+
+fn read_only() -> io::Error {
+    io::Error::other("a read-only store does not write")
+}
+
+impl Directory for Pinned {
+    fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+        self.inner.get_file_handle(path)
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        Err(DeleteError::IoError { io_error: Arc::new(read_only()), filepath: path.to_path_buf() })
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+        self.inner.exists(path)
+    }
+
+    fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        Err(OpenWriteError::wrap_io_error(read_only(), path.to_path_buf()))
+    }
+
+    fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+        if path == Path::new(META) {
+            if let Some(m) = &*self.meta.lock().unwrap() {
+                return Ok(m.to_vec());
+            }
+        }
+        self.inner.atomic_read(path)
+    }
+
+    fn atomic_write(&self, _: &Path, _: &[u8]) -> io::Result<()> {
+        Err(read_only())
+    }
+
+    fn sync_directory(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Readers take the meta lock while they open segments, so that the writer does not delete their files then.
     fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
         self.inner.acquire_lock(lock)
     }

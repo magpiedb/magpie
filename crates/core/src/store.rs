@@ -5,12 +5,16 @@
 //! never leaves a deleted document in a span segment. That matters: a merge copies the compressed text of a
 //! segment with no deleted documents as it is, but must decompress and compress again all the text of a segment
 //! that has one (FINDINGS F18).
+//!
+//! A read-only store follows the writer's commits with both indexes at one commit (`Follow`). It can be opened on
+//! any two Tantivy folders (`Store::open_on`), for example folders that read S3 by range (docs/S3.md).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,9 +24,11 @@ use tantivy::query::{BooleanQuery, Query, TermQuery, TermSetQuery};
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::schema::Value;
+use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
+use tantivy::index::{IndexMeta, SegmentComponent};
 use tantivy::{Executor, Index, IndexReader, IndexSettings, IndexSortByField, IndexWriter, Order, ReloadPolicy, Searcher, TantivyDocument, Term};
 
-use crate::dir::IndexDir;
+use crate::dir::{IndexDir, Pinned};
 use crate::merge::{Cap, CappedMerges};
 use crate::rollup::{self, Delta, RowKey, Totals};
 use crate::span::{schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_TRACE, SCHEMA_VERSION};
@@ -180,9 +186,10 @@ const TRACES_HEAP_BYTES: usize = 64 << 20;
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
 const FACT_BYTES: usize = 512;
 
-/// Both indexes at one commit. The writer puts a new pair here after it reloaded both, so a query that reads both
-/// (a join, a sum with rows and spans) never mixes two commits. None in a read-only store (ANU-27).
-type Snapshot = Arc<Mutex<Option<(Searcher, Searcher)>>>;
+/// Both indexes at one commit. The writer puts a new pair here after it reloaded both, and a read-only store after
+/// it loaded both at one commit (`Follow`), so a query that reads both (a join, a sum with rows and spans) never
+/// mixes two commits (ANU-27).
+type Snapshot = Arc<Mutex<(Searcher, Searcher)>>;
 
 /// Saved-sum rows the writer remembers between commits.
 const ROW_CACHE: usize = 100_000;
@@ -201,10 +208,13 @@ struct Undo {
     old_scores: Vec<Score>,
 }
 
-/// For tests only: abort the process between the two commits of a store commit.
+/// For tests only.
 #[doc(hidden)]
 pub mod testing {
+    /// Abort the process between the two commits of a store commit.
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// How long a read-only store waits for both indexes to reach one commit, in ms (`Follow`).
+    pub static READ_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10_000);
 }
 
 /// A write, ready for the index: validated, documents built.
@@ -498,7 +508,7 @@ impl Writer {
             self.reader.reload()?;
         }
         self.treader.reload()?;
-        *self.snap.lock().unwrap() = Some((self.reader.searcher(), self.treader.searcher()));
+        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         self.committed_seq = seq;
         self.dirty = false;
         self.uncommitted_bytes = 0;
@@ -673,35 +683,50 @@ fn remove_unfinished(index: &Index, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Opens one of the two indexes of a store. Returns it and the write-log number of its last commit (None: no commit
-/// of ours yet).
-fn open_index(dir: &Path) -> Result<(Index, Option<u64>)> {
-    let index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?)?;
-    let meta = index.load_metas()?;
-    let seq = match &meta.payload {
-        Some(p) => {
-            let info: CommitInfo = serde_json::from_str(p).map_err(|_| refuse(format!("{}: not a magpie store", dir.display())))?;
-            if info.format != "magpie" || info.schema_version != SCHEMA_VERSION {
-                return Err(refuse(format!(
-                    "{}: format {} schema {}, this build reads magpie schema {SCHEMA_VERSION}",
-                    dir.display(),
-                    info.format,
-                    info.schema_version
-                )));
-            }
-            Some(info.wal_seq)
-        }
-        None if meta.segments.is_empty() => None,
-        None => return Err(refuse(format!("{}: a Tantivy index, but not a magpie store", dir.display()))),
-    };
-    if serde_json::to_value(index.schema()).ok() != serde_json::to_value(schema()).ok() {
-        return Err(refuse(format!("{}: the schema on disk is not the schema of this build", dir.display())));
+/// The write-log number in a commit payload. Refuses another format or schema version.
+fn payload_seq(payload: &str, what: &str) -> Result<u64> {
+    let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
+    if info.format != "magpie" || info.schema_version != SCHEMA_VERSION {
+        return Err(refuse(format!("{what}: format {} schema {}, this build reads magpie schema {SCHEMA_VERSION}", info.format, info.schema_version)));
     }
+    Ok(info.wal_seq)
+}
+
+/// The write-log number of the commit in a `meta.json`. None: no commit of ours yet (a new index).
+fn commit_seq(meta: &[u8], what: &str) -> Result<Option<u64>> {
+    #[derive(Deserialize)]
+    struct Meta {
+        payload: Option<String>,
+    }
+    let m: Meta = serde_json::from_slice(meta).map_err(|e| refuse(format!("{what}: meta.json cannot be read: {e}")))?;
+    m.payload.map(|p| payload_seq(&p, what)).transpose()
+}
+
+fn check_schema(index: &Index, what: &str) -> Result<()> {
+    if serde_json::to_value(index.schema()).ok() != serde_json::to_value(schema()).ok() {
+        return Err(refuse(format!("{what}: the schema on disk is not the schema of this build")));
+    }
+    Ok(())
+}
+
+/// Opens one of the two indexes of a store for its writer (`i`: 0 spans, 1 traces). Returns it and the
+/// write-log number of its last commit (None: no commit of ours yet).
+fn open_index(dir: &Path, commits: &Arc<Commits>, i: usize) -> Result<(Index, Option<u64>)> {
+    let index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
+    let meta = index.load_metas()?;
+    let what = dir.display().to_string();
+    let seq = match &meta.payload {
+        Some(p) => Some(payload_seq(p, &what)?),
+        None if meta.segments.is_empty() => None,
+        None => return Err(refuse(format!("{what}: a Tantivy index, but not a magpie store"))),
+    };
+    check_schema(&index, &what)?;
+    commits.note(i, &index.directory().atomic_read(Path::new("meta.json")).map_err(tantivy::TantivyError::from)?);
     Ok((index, seq))
 }
 
 /// Called only when the folder has no index yet (no meta.json).
-fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool) -> Result<Index> {
+fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize) -> Result<Index> {
     fs::create_dir_all(dir)?;
     let settings = IndexSettings {
         docstore_compression: match opts.compression {
@@ -711,7 +736,251 @@ fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool) -> Result<Index
         sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
         ..IndexSettings::default()
     };
-    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?)?)
+    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?)
+}
+
+/// The files of a commit's segments. A segment's delete file only if it has deletes (Tantivy lists one always).
+fn live_files(meta: &IndexMeta) -> Vec<PathBuf> {
+    let none: HashSet<PathBuf> = meta.segments.iter().filter(|s| !s.has_deletes()).map(|s| s.relative_path(SegmentComponent::Delete)).collect();
+    let mut files: Vec<PathBuf> = meta.list_segment_files().into_iter().filter(|f| !none.contains(f)).collect();
+    files.sort();
+    files
+}
+
+/// Both indexes at one commit: what a reader needs to open the store as of that commit, and what an uploader copies
+/// (docs/S3.md). Given by `Store::on_commit`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitPoint {
+    /// The last write-log record that the commit holds. Both `meta.json` carry it.
+    pub wal_seq: u64,
+    /// Tantivy's `meta.json` of the span index (the store folder), as written.
+    pub spans_meta: Vec<u8>,
+    /// Tantivy's `meta.json` of the traces index (`traces/`), as written.
+    pub traces_meta: Vec<u8>,
+}
+
+impl CommitPoint {
+    /// The segment files the two `meta.json` name, relative to the store folder (`traces/...` for the second
+    /// index). A file never changes once a `meta.json` names it; a new state gets new file names.
+    pub fn files(&self) -> Result<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        for (meta, sub) in [(&self.spans_meta, Path::new("")), (&self.traces_meta, Path::new(TRACES_DIR))] {
+            let ram = RamDirectory::create();
+            ram.atomic_write(Path::new("meta.json"), meta)?;
+            out.extend(live_files(&Index::open(ram)?.load_metas()?).into_iter().map(|f| sub.join(f)));
+        }
+        Ok(out)
+    }
+}
+
+type Hook = Box<dyn Fn(&CommitPoint) + Send + Sync>;
+
+/// The last `meta.json` that each index of a writer wrote, the last pair at one commit, and the hook
+/// (`Store::on_commit`). Both folders tell it of each `meta.json` they write (`IndexDir::telling`): at a commit,
+/// and when a merge changes the segment list (same commit, other files).
+#[derive(Default)]
+pub(crate) struct Commits(Mutex<CommitsInner>);
+
+#[derive(Default)]
+struct CommitsInner {
+    metas: [Option<(u64, Vec<u8>)>; 2],
+    last: Option<CommitPoint>,
+    hook: Option<Hook>,
+}
+
+impl std::fmt::Debug for Commits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Commits")
+    }
+}
+
+impl Commits {
+    /// Index `i` (0 spans, 1 traces) wrote this `meta.json`. The traces index commits first: the pair is at one
+    /// commit again when the spans' `meta.json` of that commit comes.
+    pub(crate) fn note(&self, i: usize, meta: &[u8]) {
+        let Ok(Some(seq)) = commit_seq(meta, "") else { return }; // a new index: no commit yet
+        let mut c = self.0.lock().unwrap();
+        c.metas[i] = Some((seq, meta.to_vec()));
+        if let [Some((a, spans)), Some((b, traces))] = &c.metas {
+            if a == b {
+                let point = CommitPoint { wal_seq: *a, spans_meta: spans.clone(), traces_meta: traces.clone() };
+                if let Some(h) = &c.hook {
+                    h(&point); // under the lock: calls come one at a time, in order
+                }
+                c.last = Some(point);
+            }
+        }
+    }
+}
+
+/// Threads that read the ends of new files at once (`prefetch_tails`).
+const PREFETCH_THREADS: usize = 128;
+
+/// Reads the last byte of every file, all at once. A folder that fetches blocks over the network then fetches the
+/// last block of each file in parallel. It holds the footers that Tantivy reads when it opens a segment, one file
+/// after another: at 100 ms per request, the open took 10.8 s without this and 0.8 s with it (FINDINGS F20).
+fn prefetch_tails(files: &[(&Pinned, &PathBuf)]) {
+    if files.is_empty() {
+        return;
+    }
+    std::thread::scope(|s| {
+        for chunk in files.chunks(files.len().div_ceil(PREFETCH_THREADS)) {
+            s.spawn(move || {
+                for (dir, f) in chunk {
+                    // Best effort: an error comes back when Tantivy reads the file.
+                    if let Ok(h) = dir.get_file_handle(f) {
+                        let n = h.len();
+                        if n > 0 {
+                            let _ = h.read_bytes(n - 1..n);
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// How a read-only store follows the writer's commits. The traces index commits first, so for a moment it can be a
+/// commit ahead of the spans: its summaries and saved sums then count spans that the span index does not show yet.
+/// So a reload reads the newest `meta.json` of both and uses them only when they name the same write-log record;
+/// until then it keeps the pair it has (ANU-27). On S3 the pair comes from one manifest (docs/S3.md).
+struct Follow {
+    /// Spans, traces.
+    dirs: [Pinned; 2],
+    indexes: [Index; 2],
+    readers: [IndexReader; 2],
+    snap: Snapshot,
+    /// The two `meta.json` of the snapshot, and the files they name.
+    at: Mutex<([Vec<u8>; 2], [Vec<PathBuf>; 2])>,
+    /// Read the end of every new file in parallel before Tantivy opens it (`prefetch_tails`).
+    prefetch: bool,
+    what: String,
+}
+
+fn read_wait() -> Duration {
+    Duration::from_millis(testing::READ_WAIT_MS.load(Relaxed))
+}
+
+impl Follow {
+    /// The newest `meta.json` of both indexes, if they are at one commit.
+    fn newest(dirs: &[Pinned; 2], what: &str) -> Result<Option<[Vec<u8>; 2]>> {
+        // Spans first: the traces index commits first, so it is then at the same commit or ahead.
+        let spans = dirs[0].newest().map_err(tantivy::TantivyError::from)?;
+        let traces = dirs[1].newest().map_err(tantivy::TantivyError::from)?;
+        match (commit_seq(&spans, what)?, commit_seq(&traces, what)?) {
+            (Some(a), Some(b)) if a == b => Ok(Some([spans, traces])),
+            (Some(_), Some(_)) => Ok(None),
+            _ => Err(refuse(format!("{what}: the store has no commit yet"))),
+        }
+    }
+
+    fn apart(what: &str) -> Error {
+        refuse(format!(
+            "{what}: the two indexes stayed at different commits for {:?}: a writer is between its two commits, or stopped there (opening the writer repairs it)",
+            read_wait()
+        ))
+    }
+
+    /// Opens both indexes at the newest commit that both hold. Waits up to `read_wait()` for one.
+    fn open(spans: Box<dyn Directory>, traces: Box<dyn Directory>, what: String, prefetch: bool) -> Result<Follow> {
+        let dirs = [Pinned::new(spans), Pinned::new(traces)];
+        let deadline = Instant::now() + read_wait();
+        let mut indexes: Option<[Index; 2]> = None;
+        loop {
+            let err = match Self::newest(&dirs, &what)? {
+                None => Self::apart(&what),
+                Some(metas) => {
+                    for (d, m) in dirs.iter().zip(&metas) {
+                        d.pin(m);
+                    }
+                    let ix = match &indexes {
+                        Some(ix) => ix.clone(),
+                        None => {
+                            let ix = [Index::open(dirs[0].clone())?, Index::open(dirs[1].clone())?];
+                            for i in &ix {
+                                check_schema(i, &what)?;
+                                i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
+                            }
+                            indexes = Some(ix.clone());
+                            ix
+                        }
+                    };
+                    let files = [live_files(&ix[0].load_metas()?), live_files(&ix[1].load_metas()?)];
+                    if prefetch {
+                        prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
+                    }
+                    let opened = (|| -> Result<[IndexReader; 2]> {
+                        let r = |i: &Index| i.reader_builder().reload_policy(ReloadPolicy::Manual).try_into();
+                        Ok([r(&ix[0])?, r(&ix[1])?])
+                    })();
+                    match opened {
+                        Ok(readers) => {
+                            let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
+                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what });
+                        }
+                        Err(e) => e, // a merge of the writer may have deleted a file of this commit already: again
+                    }
+                }
+            };
+            if Instant::now() >= deadline {
+                return Err(err);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Files of `files` that `had` does not name.
+    fn new_files<'a>(dirs: &'a [Pinned; 2], files: &'a [Vec<PathBuf>; 2], had: &[Vec<PathBuf>; 2]) -> Vec<(&'a Pinned, &'a PathBuf)> {
+        (0..2).flat_map(|i| files[i].iter().filter(move |f| had[i].binary_search(f).is_err()).map(move |f| (&dirs[i], f))).collect()
+    }
+
+    /// Moves both indexes to the newest commit that both hold. Waits up to `read_wait()` while they are apart; then
+    /// fails and keeps the commit it has.
+    fn reload(&self) -> Result<()> {
+        let mut at = self.at.lock().unwrap(); // one reload at a time: the two folder watches, `refresh`
+        let deadline = Instant::now() + read_wait();
+        loop {
+            let err = match Self::newest(&self.dirs, &self.what)? {
+                None => Self::apart(&self.what),
+                Some(metas) if metas == at.0 => return Ok(()),
+                Some(metas) => match self.load(&metas, &at.1) {
+                    Ok(files) => {
+                        *at = (metas, files);
+                        return Ok(());
+                    }
+                    Err(e) => e, // a merge may have deleted a file of this commit already: again
+                },
+            };
+            if Instant::now() >= deadline {
+                return Err(err);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Opens both indexes at these `meta.json` and makes them the snapshot. Returns the files they name.
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<[Vec<PathBuf>; 2]> {
+        for (d, m) in self.dirs.iter().zip(metas) {
+            d.pin(m);
+        }
+        let files = [live_files(&self.indexes[0].load_metas()?), live_files(&self.indexes[1].load_metas()?)];
+        if self.prefetch {
+            prefetch_tails(&Self::new_files(&self.dirs, &files, had));
+        }
+        for r in &self.readers {
+            r.reload()?;
+        }
+        // Only now: until both reloaded, queries keep the old pair.
+        *self.snap.lock().unwrap() = (self.readers[0].searcher(), self.readers[1].searcher());
+        Ok(files)
+    }
+
+    /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest).
+    fn bytes(&self) -> u64 {
+        let at = self.at.lock().unwrap();
+        let metas: u64 = at.0.iter().map(|m| m.len() as u64).sum();
+        metas + (0..2).flat_map(|i| at.1[i].iter().map(move |f| (i, f))).filter_map(|(i, f)| self.dirs[i].get_file_handle(f).ok()).map(|h| h.len() as u64).sum::<u64>()
+    }
 }
 
 /// A trace store in one directory. One writer per directory (enforced by a lock file); any number of readers.
@@ -724,12 +993,17 @@ pub struct Store {
     pub(crate) fields: Fields,
     /// None for a read-only store.
     front: Option<Front>,
-    pub(crate) reader: IndexReader,
-    pub(crate) treader: IndexReader,
+    /// A writer store: the last commit point and the hook (`on_commit`).
+    commits: Option<Arc<Commits>>,
+    /// A read-only store: how it follows the writer's commits.
+    follow: Option<Arc<Follow>>,
+    /// A read-only store on a path: the watches of both `meta.json`, which reload it.
+    _watches: Vec<WatchHandle>,
     snap: Snapshot,
     /// Threads for queries that visit many documents in many segments.
     pub(crate) executor: Executor,
-    path: PathBuf,
+    /// None: opened on folders (`open_on`).
+    path: Option<PathBuf>,
 }
 
 /// The caller's side of the writer: the log, the queue to the writer thread, and the thread itself.
@@ -747,30 +1021,41 @@ fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
 }
 
+/// Threads for queries that visit many documents in many segments.
+fn search_executor() -> Result<Executor> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    Ok(Executor::multi_thread(threads, "magpie-search-")?)
+}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
         let tpath = path.join(TRACES_DIR);
+        if opts.read_only {
+            if !path.join("meta.json").exists() {
+                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
+            }
+            if !tpath.join("meta.json").exists() {
+                return Err(refuse(format!("{}: the traces index is missing", path.display())));
+            }
+            let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
+            return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
+        }
+        let commits = Arc::new(Commits::default());
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
         let (index, span_seq) = if path.join("meta.json").exists() {
-            open_index(&path)?
+            open_index(&path, &commits, 0)?
         } else {
-            if opts.read_only {
-                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
-            }
-            (create_index(&path, &opts, opts.cluster_by_trace)?, None)
+            (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0)?, None)
         };
         let (tindex, trace_seq) = if tpath.join("meta.json").exists() {
-            open_index(&tpath)?
-        } else if span_seq.is_none() && !opts.read_only {
-            (create_index(&tpath, &opts, false)?, None)
+            open_index(&tpath, &commits, 1)?
+        } else if span_seq.is_none() {
+            (create_index(&tpath, &opts, false, &commits, 1)?, None)
         } else {
             return Err(refuse(format!("{}: the traces index is missing", path.display())));
         };
-        if opts.read_only && span_seq.is_none() {
-            return Err(refuse(format!("{}: the store has no commit yet", path.display())));
-        }
         let fresh = span_seq.is_none();
         let (span_seq, trace_seq) = (span_seq.unwrap_or(0), trace_seq.unwrap_or(0));
         // The traces index commits first, so it is never behind.
@@ -781,15 +1066,10 @@ impl Store {
             i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
         }
         let fields = Fields::new(&index.schema())?;
-        let policy = if opts.read_only { ReloadPolicy::OnCommitWithDelay } else { ReloadPolicy::Manual };
-        let reader: IndexReader = index.reader_builder().reload_policy(policy).try_into()?;
-        let treader: IndexReader = tindex.reader_builder().reload_policy(policy).try_into()?;
-        let snap: Snapshot = Arc::new(Mutex::new(None));
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-        let executor = Executor::multi_thread(threads, "magpie-search-")?;
-        let front = if opts.read_only {
-            None
-        } else {
+        let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let treader: IndexReader = tindex.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
+        let front = {
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
@@ -842,7 +1122,7 @@ impl Store {
             if fresh || replayed {
                 w.commit()?;
             }
-            *snap.lock().unwrap() = Some((reader.searcher(), treader.searcher()));
+            *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
             let (tx, rx) = mpsc::channel();
             let shared = Arc::new(Shared::default());
             let for_thread = shared.clone();
@@ -856,7 +1136,72 @@ impl Store {
                 max_queued_bytes: opts.max_queued_bytes,
             })
         };
-        Ok(Store { index, tindex, fields, front, reader, treader, snap, executor, path })
+        Ok(Store {
+            index,
+            tindex,
+            fields,
+            front,
+            commits: Some(commits),
+            follow: None,
+            _watches: vec![],
+            snap,
+            executor: search_executor()?,
+            path: Some(path),
+        })
+    }
+
+    /// Opens a store read-only on two Tantivy folders: its span index (the store folder) and its traces index
+    /// (`traces/`). For a store on S3, folders that read files by range (docs/S3.md). Such a store does not watch
+    /// its folders: `refresh` moves it to the newest commit. Before Tantivy opens the segments of a commit, the end
+    /// of each of their files is read, all files at once. Waits up to 10 s if the two indexes are at different
+    /// commits (a writer between its two commits), then fails.
+    pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
+        Store::read_only(Box::new(spans), Box::new(traces), None)
+    }
+
+    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<PathBuf>) -> Result<Store> {
+        let what = path.as_ref().map_or("the store".to_string(), |p| p.display().to_string());
+        let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
+        let mut watches = vec![];
+        if path.is_some() {
+            for d in &follow.dirs {
+                let f: Weak<Follow> = Arc::downgrade(&follow);
+                // Errors are dropped: the store keeps the commit it has, and the next change tries again.
+                watches.push(d.inner.watch(WatchCallback::new(move || {
+                    if let Some(f) = f.upgrade() {
+                        let _ = f.reload();
+                    }
+                }))?);
+            }
+        }
+        Ok(Store {
+            index: follow.indexes[0].clone(),
+            tindex: follow.indexes[1].clone(),
+            fields: Fields::new(&follow.indexes[0].schema())?,
+            front: None,
+            commits: None,
+            snap: follow.snap.clone(),
+            follow: Some(follow),
+            _watches: watches,
+            executor: search_executor()?,
+            path,
+        })
+    }
+
+    /// Calls `f` with the store's current commit point, then with every new one: after each commit, and when a
+    /// merge rewrites one index's `meta.json` (same commit, other files). An uploader copies the files of each
+    /// point, then the point itself (docs/S3.md). `f` runs on the writer's threads, inside the commit: keep it
+    /// short (open the files, hand them to another thread), do not call the store from it, and do not panic. Open
+    /// the files in `f`: a merge may delete them soon after. Replaces an earlier hook. Writer stores only.
+    pub fn on_commit(&self, f: impl Fn(&CommitPoint) + Send + Sync + 'static) -> Result<()> {
+        let c = self.commits.as_ref().ok_or(Error::ReadOnly)?;
+        let mut c = c.0.lock().unwrap();
+        if let Some(p) = &c.last {
+            f(p);
+        }
+        c.hook = Some(Box::new(f));
+        Ok(())
     }
 
     /// Puts one write in the log and in the queue to the writer thread.
@@ -990,13 +1335,15 @@ impl Store {
         }
     }
 
-    /// Picks up commits made by the writer process (read-only stores also do this on their own).
+    /// Read-only: moves to the newest commit that both indexes hold. A read-only store on a path also does this on
+    /// its own, within about 0.5 s of a commit. While the traces index is a commit ahead (the writer is between its
+    /// two commits), waits up to 10 s; then fails and keeps the commit it has. A writer store sees each commit when
+    /// it made it: nothing to do.
     pub fn refresh(&self) -> Result<()> {
-        if self.front.is_none() {
-            self.treader.reload()?;
-            self.reader.reload()?;
+        match &self.follow {
+            Some(f) => f.reload(),
+            None => Ok(()),
         }
-        Ok(()) // a writer store sees each commit when its writer made it
     }
 
     pub fn span_count(&self) -> u64 {
@@ -1012,10 +1359,13 @@ impl Store {
         self.searcher().segment_readers().len()
     }
 
-    /// Bytes of all files of the store.
+    /// Bytes of all files of the store. On folders (`open_on`): of the files of the commit it shows.
     pub fn disk_bytes(&self) -> Result<u64> {
+        let Some(path) = &self.path else {
+            return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()));
+        };
         let mut n = 0;
-        for dir in [self.path.clone(), self.path.join(TRACES_DIR)] {
+        for dir in [path.clone(), path.join(TRACES_DIR)] {
             for e in fs::read_dir(dir)? {
                 // A merge may delete a file between the listing and the size call: skip it.
                 if let Ok(m) = e?.metadata() {
@@ -1033,10 +1383,7 @@ impl Store {
 
     /// (span index, traces index) at the same commit.
     pub(crate) fn both(&self) -> (Searcher, Searcher) {
-        match &*self.snap.lock().unwrap() {
-            Some(pair) => pair.clone(),
-            None => (self.reader.searcher(), self.treader.searcher()), // read-only: see ANU-27
-        }
+        self.snap.lock().unwrap().clone()
     }
 
     /// The span index.
