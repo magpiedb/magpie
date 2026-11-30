@@ -43,6 +43,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/sessions/{id}/scores", get(get_session_scores))
         .route("/v1/traces/delete", post(delete_traces))
         .route("/v1/purge", post(purge_deleted))
+        .route("/v1/storage", get(storage))
 }
 
 pub(crate) struct ApiError(StatusCode, String);
@@ -118,40 +119,40 @@ type Reply<T> = Result<Json<T>, ApiError>;
 async fn search(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SpanList> {
     let q: SearchQuery = parse(&body)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.search_query(&q)).await??))
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??))
 }
 
 async fn count(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let filter = parse::<CountIn>(&body)?.filter.unwrap_or_default();
-    let n = srv.blocking(tenant(&h)?, false, move |s| s.count(&filter)).await??;
+    let n = srv.query(tenant(&h)?, move |s| s.count(&filter)).await??;
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
 async fn find_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<TraceList> {
     let q: TraceQuery = parse(&body)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.find_traces(&q)).await??))
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??))
 }
 
 async fn find_sessions(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SessionList> {
     let q: SessionQuery = parse(&body)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.find_sessions(&q)).await??))
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??))
 }
 
 async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<SessionTraces> {
-    let v = srv.blocking(tenant(&h)?, false, move |s| s.get_session(&id)).await??;
+    let v = srv.query(tenant(&h)?, move |s| s.get_session(&id)).await??;
     v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))
 }
 
 async fn aggregate(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let q: AggregateQuery = parse(&body)?;
-    let rows = srv.blocking(tenant(&h)?, false, move |s| s.aggregate_query(&q)).await??;
+    let rows = srv.query(tenant(&h)?, move |s| s.aggregate_query(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
 async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Spans<Span>> {
-    let spans = srv.blocking(tenant(&h)?, false, move |s| s.get_trace(&id)).await??;
+    let spans = srv.query(tenant(&h)?, move |s| s.get_trace(&id)).await??;
     if spans.is_empty() {
         return Err(ApiError(StatusCode::NOT_FOUND, "no spans with this trace id".into()));
     }
@@ -159,20 +160,20 @@ async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Strin
 }
 
 async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
-    let scores = srv.blocking(tenant(&h)?, false, move |s| s.get_scores(&id)).await??;
+    let scores = srv.query(tenant(&h)?, move |s| s.get_scores(&id)).await??;
     Ok(Json(serde_json::json!({ "scores": scores })))
 }
 
 /// The scores on a session itself (`Score::session_id`). No 404: a session can have scores and no trace.
 async fn get_session_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
-    let scores = srv.blocking(tenant(&h)?, false, move |s| s.get_session_scores(&id)).await??;
+    let scores = srv.query(tenant(&h)?, move |s| s.get_session_scores(&id)).await??;
     Ok(Json(serde_json::json!({ "scores": scores })))
 }
 
 /// Sums of the scores with one name: count, average, percentiles and counts per label, per group.
 async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
     let q: ScoreAggregateQuery = parse(&body)?;
-    let rows = srv.blocking(tenant(&h)?, false, move |s| s.aggregate_scores(&q)).await??;
+    let rows = srv.query(tenant(&h)?, move |s| s.aggregate_scores(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
@@ -187,22 +188,22 @@ async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
         }
     }
     check_limit(q.limit)?;
-    Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.trace_spans(&q)).await??))
+    Ok(Json(srv.query(tenant(&h)?, move |s| s.trace_spans(&q)).await??))
 }
 
 async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): Path<(String, String)>) -> Reply<Span> {
-    let v = srv.blocking(tenant(&h)?, false, move |s| s.get_span(&id, &span_id)).await??;
+    let v = srv.query(tenant(&h)?, move |s| s.get_span(&id, &span_id)).await??;
     v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no span with this trace id and span id".into()))
 }
 
 async fn export(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
     let q: ExportQuery = parse(&body)?;
-    Ok(json_lines(srv.blocking(tenant(&h)?, false, move |s| s.export(&q)).await??))
+    Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export(&q)).await??))
 }
 
 async fn export_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
     let q: ScoreExportQuery = parse(&body)?;
-    Ok(json_lines(srv.blocking(tenant(&h)?, false, move |s| s.export_scores(&q)).await??))
+    Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export_scores(&q)).await??))
 }
 
 /// An export as a response body that is sent while it is made (chunked). The export runs on a thread that may
@@ -226,7 +227,13 @@ fn json_lines(chunks: impl Iterator<Item = Result<String, Error>> + Send + 'stat
     ([(header::CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))).into_response()
 }
 
+/// Where the store is. With `--s3`: the newest manifest, what was uploaded or fetched, and "fenced" (README "S3").
+async fn storage(State(srv): State<Server>) -> Json<Value> {
+    Json(srv.storage())
+}
+
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+    srv.no_writes()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores
@@ -247,6 +254,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
 /// `{"sessionId": ..}`, `{"traceIds": [..]}` or `{"filter": traceFilter}`. The answer comes after the commit: from
 /// then on no query gives the data. A tenant with no store has nothing to delete: `404`, and no folder is made.
 async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
+    srv.no_writes()?;
     let what: DeleteTraces = serde_json::from_slice(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
 }
@@ -254,6 +262,7 @@ async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> 
 /// Takes the bytes of deleted data off the disk (`Store::purge_deleted`). Answers when it is done: on a large
 /// store that can take minutes, so give the client a long timeout.
 async fn purge_deleted(State(srv): State<Server>, h: HeaderMap) -> Reply<PurgeReport> {
+    srv.no_writes()?;
     Ok(Json(srv.blocking(tenant(&h)?, false, |s| s.purge_deleted()).await?.map_err(write_failure)?))
 }
 

@@ -60,6 +60,17 @@ enum Stores {
     Tenants(Arc<Tenants>),
 }
 
+/// Where the one store of the server is (`--s3`, README "S3").
+#[derive(Clone)]
+enum Storage {
+    /// On local disk only.
+    Local,
+    /// On local disk, and uploaded to a bucket. Fenced: another writer took the store, so writes are refused.
+    S3Writer(Arc<magpie_s3::Status>),
+    /// In a bucket, read-only, through a block cache.
+    S3Reader(Arc<magpie_s3::Reader>),
+}
+
 #[derive(Clone)]
 pub struct Server {
     stores: Stores,
@@ -67,6 +78,7 @@ pub struct Server {
     slots: Arc<Semaphore>,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
+    storage: Storage,
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -79,13 +91,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None }
+        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None }
+        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local }
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -93,6 +105,38 @@ impl Server {
     pub fn with_keys(mut self, keys: Arc<Keys>) -> Server {
         self.keys = Some(keys);
         self
+    }
+
+    /// The one store is uploaded to a bucket by `uploader`. When it says "fenced", writes are refused.
+    pub fn with_s3_writer(mut self, uploader: Arc<magpie_s3::Status>) -> Server {
+        self.storage = Storage::S3Writer(uploader);
+        self
+    }
+
+    /// The one store is `reader.store()`: read-only, in a bucket. Writes are refused, and a query that meets a
+    /// deleted file runs once more on the newest manifest.
+    pub fn with_s3_reader(mut self, reader: Arc<magpie_s3::Reader>) -> Server {
+        self.storage = Storage::S3Reader(reader);
+        self
+    }
+
+    /// Why this server takes no writes now, if it does not.
+    fn no_writes(&self) -> Result<(), Failure> {
+        match &self.storage {
+            Storage::Local => Ok(()),
+            // 503: an OTLP client tries again, and a load balancer can send it to the new writer.
+            Storage::S3Writer(up) => up.fenced().map_or(Ok(()), |m| Err((StatusCode::SERVICE_UNAVAILABLE, m))),
+            Storage::S3Reader(_) => Err((StatusCode::METHOD_NOT_ALLOWED, "this server is read-only: it reads the store from a bucket. Send writes to the writer server.".into())),
+        }
+    }
+
+    /// `GET /v1/storage`: where the store is, and what the uploader or the reader did so far.
+    fn storage(&self) -> serde_json::Value {
+        match &self.storage {
+            Storage::Local => serde_json::json!({"mode": "local"}),
+            Storage::S3Writer(up) => up.json(),
+            Storage::S3Reader(r) => r.json(),
+        }
     }
 
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
@@ -118,6 +162,20 @@ impl Server {
         TraceServiceServer::new(self.clone())
             .accept_compressed(CompressionEncoding::Gzip)
             .max_decoding_message_size(self.max_body)
+    }
+
+    /// Runs a query on the request's store (`blocking`). On a store in a bucket, a query that meets a file that the
+    /// writer's cleanup deleted runs once more on the newest manifest (`magpie_s3::Reader::query`).
+    async fn query<T: Send + 'static>(&self, tenant: Option<String>, f: impl Fn(&Store) -> Result<T, Error> + Send + 'static) -> Result<Result<T, Error>, Failure> {
+        let reader = match &self.storage {
+            Storage::S3Reader(r) => Some(r.clone()),
+            _ => None,
+        };
+        self.blocking(tenant, false, move |store| match &reader {
+            Some(r) => r.query(store, f),
+            None => f(store),
+        })
+        .await
     }
 
     /// Runs `f` on the request's store, on a thread that may block (store calls wait for the disk and for the
@@ -179,7 +237,7 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         "gzip" => true,
         other => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("content-encoding {other:?} is not supported; use gzip"))),
     };
-    let tenant = match tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes())) {
+    let tenant = match srv.no_writes().and_then(|()| tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes()))) {
         Ok(t) => t,
         Err(f) => return otlp_error(json, f),
     };
@@ -266,10 +324,12 @@ impl TraceService for Server {
             StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
             StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
             StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
+            StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
             _ => tonic::Status::unavailable(m),
         };
         let md = req.metadata();
         let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;
+        self.no_writes().map_err(status)?; // after the key check: only a caller with a key learns why
         let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
         let req = req.into_inner();
         let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req).map_err(write_failure)).await.and_then(|r| r).map_err(status)?;

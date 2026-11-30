@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-dir <directory>
+                     | --s3 <s3://bucket/prefix> --read-only --cache-dir <directory>
   [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
@@ -26,6 +27,22 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--prices <json file>]         a price table: the cost of a span that comes with tokens and no cost is computed
                                  from it when the span is written (README: Cost); default: no cost is computed
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+  [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
+                                 uploaded; an empty --dir starts from the bucket. Keys and region: the usual
+                                 AWS_ variables. Not with --tenants-dir
+  [--s3-endpoint <url>]          another S3 service (MinIO); default: AWS_ENDPOINT_URL if set, or else AWS
+  [--s3-upload-interval 10s]     at most one upload per this time (ms, s, m, h or d): what is lost when the
+                                 writer's disk is lost
+  [--s3-lease 60s]               a new writer does not start while the bucket's newest manifest is younger
+  [--s3-take-over]               start although another writer may hold the store; that writer then stops
+                                 accepting writes
+  [--s3-gc-grace 30m]            an object that the store no longer needs is deleted after this time
+  [--s3-gc-interval 10m]         how often old objects are deleted
+  [--read-only --cache-dir <directory>]  with --s3 and no --dir: answer queries from the bucket; refuse writes
+  [--cache-mb 1024]              read-only: the most megabytes in --cache-dir; the block used longest ago goes
+  [--cache-block-kb 256]         read-only: the bucket is read in blocks of this size
+  [--s3-refresh 5s]              read-only: how often the newest manifest is looked for (at most half of the
+                                 writer's --s3-gc-grace)
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)
    or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
@@ -69,6 +86,25 @@ struct Args {
     auth: AuthMode,
     keys_file: Option<PathBuf>,
     tls: Option<(PathBuf, PathBuf)>,
+    /// `s3://bucket/prefix`: the store is in a bucket too (a writer), or only there (`read_only`).
+    s3: Option<String>,
+    s3_endpoint: Option<String>,
+    writer: magpie_s3::WriterOptions,
+    read_only: bool,
+    cache_dir: Option<PathBuf>,
+    cache: magpie_s3::ReaderOptions,
+    refresh: Duration,
+}
+
+/// Flags that take no value.
+const SWITCHES: [&str; 2] = ["--read-only", "--s3-take-over"];
+
+/// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
+fn span(s: &str) -> Result<Duration, String> {
+    match s.strip_suffix("ms") {
+        Some(n) => n.parse().ok().filter(|n| *n > 0).map(Duration::from_millis).ok_or_else(|| format!("{s:?} is not a time span: a whole number above 0 and ms, s, m, h or d")),
+        None => magpie_server::duration(s),
+    }
 }
 
 /// `(flag, value)` pairs, from `--flag value` or `--flag=value`. `-h`/`--help` prints the usage and exits.
@@ -82,6 +118,7 @@ fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, St
         }
         out.push(match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
+            None if SWITCHES.contains(&arg.as_str()) => (arg, "true".to_owned()),
             None => {
                 let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 (arg, v)
@@ -308,6 +345,13 @@ fn parse_args() -> Result<Args, String> {
         auth: AuthMode::None,
         keys_file: None,
         tls: None,
+        s3: None,
+        s3_endpoint: None,
+        writer: magpie_s3::WriterOptions::default(),
+        read_only: false,
+        cache_dir: None,
+        cache: magpie_s3::ReaderOptions::default(),
+        refresh: Duration::from_secs(5),
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(1))? {
@@ -337,8 +381,35 @@ fn parse_args() -> Result<Args, String> {
             "--keys-file" => a.keys_file = Some(PathBuf::from(&value)),
             "--tls-cert" => cert = Some(PathBuf::from(&value)),
             "--tls-key" => key = Some(PathBuf::from(&value)),
+            "--s3" => a.s3 = Some(value),
+            "--s3-endpoint" => a.s3_endpoint = Some(value),
+            "--s3-upload-interval" => a.writer.upload_interval = span(&value).map_err(|e| bad(&e))?,
+            "--s3-lease" => a.writer.lease = span(&value).map_err(|e| bad(&e))?,
+            "--s3-take-over" => a.writer.take_over = value == "true",
+            "--s3-gc-grace" => a.writer.gc_grace = span(&value).map_err(|e| bad(&e))?,
+            "--s3-gc-interval" => a.writer.gc_interval = span(&value).map_err(|e| bad(&e))?,
+            "--read-only" => a.read_only = value == "true",
+            "--cache-dir" => a.cache_dir = Some(PathBuf::from(&value)),
+            "--cache-mb" => a.cache.cache_bytes = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
+            "--cache-block-kb" => a.cache.block_bytes = value.parse::<u64>().ok().filter(|k| *k > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 10,
+            "--s3-refresh" => a.refresh = span(&value).map_err(|e| bad(&e))?,
             _ => return Err(format!("unknown flag {flag}")),
         }
+    }
+    match (&a.s3, a.read_only) {
+        (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
+        (None, false) if a.cache_dir.is_some() => return Err("--cache-dir is for --s3 with --read-only".into()),
+        (Some(_), _) if a.tenants => return Err("--s3 works with one store (--dir), not with --tenants-dir".into()),
+        (Some(_), true) if dir.is_some() => return Err("--read-only reads the store from the bucket: give --cache-dir, not --dir".into()),
+        (Some(_), true) if a.cache_dir.is_none() => return Err("--read-only needs --cache-dir <directory>".into()),
+        (Some(_), true) if a.retention.is_some() => return Err("--retention is for the writer: a read-only server drops nothing".into()),
+        (Some(_), false) if a.cache_dir.is_some() => return Err("--cache-dir is for --read-only; a writer keeps its store in --dir".into()),
+        // While writes wait for the next upload, no other manifest is made: a longer wait would let the lease end.
+        (Some(_), false) if a.writer.upload_interval > a.writer.lease / 2 => return Err("--s3-upload-interval must be at most half of --s3-lease".into()),
+        _ => {}
+    }
+    if a.read_only {
+        dir = a.cache_dir.clone();
     }
     a.dir = dir.ok_or("--dir or --tenants-dir is required")?;
     match (&a.auth, &a.keys_file) {
@@ -358,6 +429,37 @@ fn parse_args() -> Result<Args, String> {
         _ => return Err("give both --tls-cert and --tls-key".into()),
     };
     Ok(a)
+}
+
+/// How the one store of the server is in a bucket.
+enum S3 {
+    No,
+    Writer(magpie_s3::Uploader),
+    Reader(Arc<magpie_s3::Reader>),
+}
+
+type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3::ReaderOptions);
+
+/// Opens the one store of the server. With `--s3`: a writer first checks its folder against the bucket, downloads
+/// the store if the folder is empty and takes the store (`magpie_s3::prepare`); a read-only server opens the store
+/// in the bucket, with `dir` as its cache. Blocks on requests to the bucket.
+fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), String> {
+    let local = |opts| Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()));
+    let Some((url, endpoint, read_only, writer, cache)) = s3 else { return Ok((local(opts)?, S3::No)) };
+    let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
+    if read_only {
+        let reader = magpie_s3::Reader::open(&bucket, dir, cache).map_err(|e| format!("cannot open the store in the bucket: {e}"))?;
+        let store = reader.store().map_err(|e| format!("cannot open the store in {url}: {e}"))?;
+        return Ok((store, S3::Reader(reader)));
+    }
+    let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| format!("cannot start as the writer of {url}: {e}"))?;
+    if let Some(n) = prepared.restored {
+        eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
+    }
+    eprintln!("magpie-server: this server is the writer of {url} (writer epoch {})", prepared.writer_epoch());
+    let store = local(opts)?;
+    let uploader = prepared.attach(&store).map_err(|e| e.to_string())?;
+    Ok((store, S3::Writer(uploader)))
 }
 
 async fn shutdown_signal() {
@@ -432,6 +534,7 @@ async fn main() -> ExitCode {
     let priced = prices.as_ref().map_or("no price table".to_string(), |p| format!("price table: {} model names", p.len()));
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
+    let (mut uploader, mut reader) = (None, None);
     let (srv, store, tenants) = if a.tenants {
         let opts = Options { durability: a.durability, retention: a.retention, prices, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
@@ -445,13 +548,29 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        match Store::open(&a.dir, Options { durability: a.durability, retention: a.retention, prices, ..Options::default() }) {
-            Ok(s) => {
+        let opts = Options { durability: a.durability, retention: a.retention, prices, ..Options::default() };
+        let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), a.cache.clone())));
+        // The requests to the bucket block: not on the threads that serve.
+        let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");
+        match opened {
+            Ok((s, how)) => {
                 let s = Arc::new(s);
-                (Server::new(s.clone(), a.max_body), Some(s), None)
+                let srv = Server::new(s.clone(), a.max_body);
+                match how {
+                    S3::No => (srv, Some(s), None),
+                    S3::Writer(up) => {
+                        let srv = srv.with_s3_writer(up.status());
+                        uploader = Some(up);
+                        (srv, Some(s), None)
+                    }
+                    S3::Reader(r) => {
+                        reader = Some((r.clone(), s.clone()));
+                        (srv.with_s3_reader(r), Some(s), None)
+                    }
+                }
             }
             Err(e) => {
-                eprintln!("magpie-server: cannot open store {}: {e}", a.dir.display());
+                eprintln!("magpie-server: {e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -498,6 +617,19 @@ async fn main() -> ExitCode {
             }
         });
     }
+    // Read-only on a bucket: look for a newer manifest now and then. (A query that meets a deleted file also does.)
+    let refresher = reader.take().map(|(r, store)| {
+        let every = a.refresh;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let (r, store) = (r.clone(), store.clone());
+                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || r.refresh(&store).map_err(|e| e.to_string())).await {
+                    eprintln!("magpie-server: the newest manifest could not be loaded (the store stays as it is; tried again in {every:?}): {e}");
+                }
+            }
+        })
+    });
     let (http, grpc) = match (TcpListener::bind(a.http).await, TcpListener::bind(a.grpc).await) {
         (Ok(h), Ok(g)) => (h, g),
         (Err(e), _) | (_, Err(e)) => {
@@ -505,9 +637,11 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let what = match &store {
-        Some(s) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
-        None => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
+    let what = match (&store, &a.s3) {
+        (Some(s), Some(url)) if a.read_only => format!("read-only store {url} (cache in {}), {} spans", a.dir.display(), s.span_count()),
+        (Some(s), Some(url)) => format!("store {}, uploaded to {url}, {} spans", a.dir.display(), s.span_count()),
+        (Some(s), None) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
+        (None, _) => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
     };
     let auth = match (&a.auth, &keys) {
         (_, Some(k)) => format!("API keys: {} in {}", k.len(), a.keys_file.as_ref().expect("keys").display()),
@@ -574,6 +708,10 @@ async fn main() -> ExitCode {
     };
     let (h, g, ()) = tokio::join!(http_run, grpc_run, signal);
     drop(srv);
+    if let Some(r) = refresher {
+        r.abort();
+        let _ = r.await; // it holds the store
+    }
 
     let mut ok = true;
     for e in [h.err(), g.err()].into_iter().flatten() {
@@ -587,8 +725,20 @@ async fn main() -> ExitCode {
         };
         match closed {
             Ok(()) => eprintln!("magpie-server: store closed"),
+            Err(magpiedb::Error::ReadOnly) => {} // a request still holds a read-only store: nothing to commit
             Err(e) => {
                 eprintln!("magpie-server: closing the store failed: {e}");
+                ok = false;
+            }
+        }
+    }
+    if let Some(up) = uploader {
+        // The store is closed: its last commit goes to the bucket now.
+        let status = up.status();
+        match tokio::task::spawn_blocking(move || up.finish().map_err(|e| e.to_string())).await.expect("upload") {
+            Ok(()) => eprintln!("magpie-server: the last commit is in the bucket (manifest {})", status.manifest.load(std::sync::atomic::Ordering::Relaxed)),
+            Err(e) => {
+                eprintln!("magpie-server: the last commit is on the local disk, but NOT in the bucket: {e}");
                 ok = false;
             }
         }

@@ -1299,6 +1299,7 @@ dependencies = [
  "futures",
  "magpiedb",
  "object_store",
+ "serde",
  "serde_json",
  "tantivy",
  "tokio",
@@ -1320,6 +1321,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
+ "magpie-s3",
  "magpiedb",
  "opentelemetry-proto",
  "prost",

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Plants one bug at a time in the S3 code of the servers and runs the S3 tests: a test must fail for each bug.
+# A bug that passes means the tests are too weak.
+#
+#   MINIO_BIN=<path to minio> crates/server/tests/s3-planted.sh <out.jsonl>     (from the repo root)
+#
+# Writes one JSON line per bug: the bug, the exit status of the tests, the tests that failed. The last line is the
+# control: the same build with no bug planted, which must pass. The bugs are switches in crates/s3 (`plant("..")`),
+# compiled only with the feature `planted-bugs`. At the end the normal server is built again.
+set -u
+out=${1:?usage: s3-planted.sh <out.jsonl>}
+: "${MINIO_BIN:?set MINIO_BIN to the minio binary}"
+log=$(mktemp)
+: > "$out"
+run() { # name, what
+  MAGPIE_S3_PLANT=$1 S3_CRASH_KILLS=${S3_CRASH_KILLS:-20} cargo test --release -p magpie-server --features planted-bugs --test s3 > "$log" 2>&1
+  status=$?
+  failed=$(sed -n 's/^test \([a-z_]*\) \.\.\. FAILED$/"\1"/p' "$log" | paste -sd, -)
+  passed=$(grep -c '^test [a-z_]* \.\.\. ok' "$log")
+  printf '{"bug": "%s", "what": "%s", "exit": %s, "failed": [%s], "passed": %s}\n' "$1" "$2" "$status" "$failed" "$passed" >> "$out"
+  tail -n 1 "$out"
+}
+run manifest-first        "the manifest is written before its files"
+run no-if-none-match      "a manifest is written with no If-None-Match: a writer overwrites the manifest of another"
+run gc-no-grace           "the cleanup ignores the grace time: it keeps only the files of the newest manifest"
+run restore-older         "an empty folder is filled from the manifest before the newest one"
+run no-retry              "the reader does not load the newest manifest and run again after a 404"
+run no-lease-check        "the lease is never checked: a second writer starts at once"
+run skip-del              "the uploader skips the delete files (.del)"
+run cache-no-evict        "the block cache never deletes a block"
+run no-renew              "an idle writer does not renew its lease"
+run fenced-accepts-writes "a fenced writer goes on accepting writes"
+run no-folder-check       "a folder with a store is not checked against the bucket"
+run no-older-check        "a folder that is older than the bucket becomes the writer"
+run ""                    "control: the same build with no bug planted (must pass: exit 0)"
+rm -f "$log"
+cargo build --release -p magpie-server > /dev/null 2>&1 # the normal build again

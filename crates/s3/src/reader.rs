@@ -1,0 +1,443 @@
+//! The reader side: a read-only store that reads the bucket by range, through a cache of blocks on local disk.
+//!
+//! `Reader::open`, then `Reader::store` (`Store::open_on`). `Reader::refresh` moves the store to the newest
+//! manifest. Every file is cut into blocks. A read takes its blocks from the cache dir and fetches each run of
+//! missing blocks with one ranged GET. The cache has a byte limit; the block used longest ago goes first.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, RwLock};
+
+use magpiedb::Store;
+use object_store::ObjectStoreExt;
+use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
+use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
+use tantivy::HasLen;
+
+use crate::{plant, Bucket, FileAt, Manifest, Res};
+
+#[derive(Clone, Debug)]
+pub struct ReaderOptions {
+    /// The most bytes of blocks in the cache dir.
+    pub cache_bytes: u64,
+    /// The size of a block. 256 KB holds the end of a file that Tantivy reads at open (docs/S3.md, section 4).
+    pub block_bytes: u64,
+}
+
+impl Default for ReaderOptions {
+    fn default() -> Self {
+        ReaderOptions { cache_bytes: 1 << 30, block_bytes: 256 << 10 }
+    }
+}
+
+/// The file in a cache dir that says whose blocks it holds.
+const CACHE_NOTE: &str = "cache.json";
+
+/// The blocks in the cache dir, and which one was used longest ago.
+// ponytail: one lock for the list and for the write of a block file (256 KB to local disk). Per-file locks if
+// many search threads fill the cache at once and it shows.
+struct Cache {
+    dir: PathBuf,
+    limit: u64,
+    bytes: u64,
+    clock: u64,
+    /// Block file name -> (bytes, last use).
+    blocks: HashMap<String, (u64, u64)>,
+    /// Last use -> block file name.
+    by_use: BTreeMap<u64, String>,
+    evicted: u64,
+}
+
+impl Cache {
+    /// The blocks that an earlier process left in `dir`, or an empty cache.
+    fn open(dir: &Path, limit: u64) -> io::Result<Cache> {
+        let mut c = Cache { dir: dir.into(), limit, bytes: 0, clock: 0, blocks: HashMap::new(), by_use: BTreeMap::new(), evicted: 0 };
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == CACHE_NOTE {
+                continue;
+            }
+            if name.contains(".tmp") {
+                let _ = std::fs::remove_file(e.path()); // a block that was being written when the process stopped
+                continue;
+            }
+            c.add(name, e.metadata()?.len());
+        }
+        c.evict(0);
+        Ok(c)
+    }
+
+    fn add(&mut self, name: String, size: u64) {
+        self.clock += 1;
+        self.bytes += size;
+        self.by_use.insert(self.clock, name.clone());
+        self.blocks.insert(name, (size, self.clock));
+    }
+
+    /// True: the block is in the cache (and is now the newest in use).
+    fn touch(&mut self, name: &str) -> bool {
+        let Some((_, used)) = self.blocks.get_mut(name) else { return false };
+        self.clock += 1;
+        let old = std::mem::replace(used, self.clock);
+        let key = self.by_use.remove(&old).expect("a block is in both lists");
+        self.by_use.insert(self.clock, key);
+        true
+    }
+
+    /// Deletes the blocks used longest ago until `more` bytes fit under the limit.
+    fn evict(&mut self, more: u64) {
+        while self.bytes + more > self.limit && !plant("cache-no-evict") {
+            let Some((_, name)) = self.by_use.pop_first() else { break };
+            let (size, _) = self.blocks.remove(&name).expect("a block is in both lists");
+            let _ = std::fs::remove_file(self.dir.join(&name));
+            self.bytes -= size;
+            self.evicted += 1;
+        }
+    }
+
+    /// Makes room, then writes the block. The dir never holds more than the limit (or one block, if the limit is
+    /// smaller than a block).
+    fn put(&mut self, name: &str, data: &[u8], tmp: u64) -> io::Result<()> {
+        if self.touch(name) {
+            return Ok(()); // another thread fetched the same block
+        }
+        self.evict(data.len() as u64);
+        // Temporary file, then rename: another thread may read the block right now.
+        let tmp = self.dir.join(format!("{name}.tmp{tmp}"));
+        std::fs::write(&tmp, data)?;
+        std::fs::rename(&tmp, self.dir.join(name))?;
+        self.add(name.to_string(), data.len() as u64);
+        Ok(())
+    }
+}
+
+/// The manifest that the two folders show.
+#[derive(Default)]
+struct Current {
+    n: u64,
+    wal_seq: u64,
+    writer_epoch: u64,
+    spans_meta: Vec<u8>,
+    traces_meta: Vec<u8>,
+    bytes: u64,
+}
+
+/// A store in a bucket, as its two Tantivy folders see it: the manifest they show, and the block cache.
+pub struct Reader {
+    bucket: Arc<Bucket>,
+    block: u64,
+    cache: Mutex<Cache>,
+    /// Where the files of the manifest shown are, and those of the one before it. A file never changes.
+    files: RwLock<[HashMap<String, FileAt>; 2]>,
+    current: RwLock<Current>,
+    /// One refresh at a time.
+    refreshing: Mutex<()>,
+    requests: AtomicU64,
+    fetched: AtomicU64,
+    not_found: AtomicU64,
+    refreshes: AtomicU64,
+    retries: AtomicU64,
+    /// The manifest that the store shows to queries, and its last write: set when the store has loaded it. (For a
+    /// moment after a newer manifest is read, the folders show it and the store does not yet.)
+    shown: AtomicU64,
+    shown_seq: AtomicU64,
+    /// Blocks that a read took from the cache dir, and blocks it had to fetch.
+    hits: AtomicU64,
+    misses: AtomicU64,
+    tmp: AtomicU64,
+}
+
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Reader({})", self.bucket.url)
+    }
+}
+
+impl Reader {
+    /// `cache_dir`: empty, or the cache dir of an earlier reader of the same store with the same block size
+    /// (its blocks are used again: a file in the bucket never changes).
+    pub fn open(bucket: &Arc<Bucket>, cache_dir: &Path, opts: ReaderOptions) -> Res<Arc<Reader>> {
+        if opts.block_bytes == 0 {
+            return Err("the block size must be above 0".into());
+        }
+        std::fs::create_dir_all(cache_dir)?;
+        let note = serde_json::json!({"url": bucket.url, "blockBytes": opts.block_bytes});
+        match std::fs::read(cache_dir.join(CACHE_NOTE)) {
+            Ok(b) if serde_json::from_slice::<serde_json::Value>(&b).ok().as_ref() == Some(&note) => {}
+            Ok(b) => return Err(format!("{}: is the cache of {}, not of {note}. Give another --cache-dir, or delete it.", cache_dir.display(), String::from_utf8_lossy(&b)).into()),
+            Err(_) if std::fs::read_dir(cache_dir)?.next().is_none() => std::fs::write(cache_dir.join(CACHE_NOTE), note.to_string())?,
+            Err(_) => return Err(format!("{}: not empty and not a cache dir of magpie. Give an empty --cache-dir.", cache_dir.display()).into()),
+        }
+        let r = Arc::new(Reader {
+            bucket: bucket.clone(),
+            block: opts.block_bytes,
+            cache: Mutex::new(Cache::open(cache_dir, opts.cache_bytes)?),
+            files: RwLock::default(),
+            current: RwLock::default(),
+            refreshing: Mutex::new(()),
+            requests: AtomicU64::new(0),
+            fetched: AtomicU64::new(0),
+            not_found: AtomicU64::new(0),
+            refreshes: AtomicU64::new(0),
+            retries: AtomicU64::new(0),
+            shown: AtomicU64::new(0),
+            shown_seq: AtomicU64::new(0),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+            tmp: AtomicU64::new(0),
+        });
+        if !r.update()? {
+            return Err(format!("{}: no manifest. Has a writer uploaded the store yet?", bucket.url).into());
+        }
+        Ok(r)
+    }
+
+    /// Loads the newest manifest if it is newer than the one shown: one LIST, and one GET if so.
+    fn update(&self) -> Res<bool> {
+        self.requests.fetch_add(1, Relaxed);
+        let Some(&(n, _)) = self.bucket.manifests()?.last() else { return Ok(false) };
+        if n <= self.current.read().unwrap().n {
+            return Ok(false);
+        }
+        self.requests.fetch_add(1, Relaxed);
+        self.show(self.bucket.manifest(n)?);
+        Ok(true)
+    }
+
+    fn show(&self, m: Manifest) {
+        let bytes = m.bytes();
+        {
+            // The files of the manifest before stay: a query that started on it may still open one.
+            let mut files = self.files.write().unwrap();
+            let before = std::mem::replace(&mut files[0], m.files.into_iter().collect());
+            files[1] = before;
+        }
+        *self.current.write().unwrap() = Current { n: m.n, wal_seq: m.wal_seq, writer_epoch: m.writer_epoch, spans_meta: m.spans_meta.into_bytes(), traces_meta: m.traces_meta.into_bytes(), bytes };
+    }
+
+    /// The store, read-only, at the manifest shown. Before Tantivy opens the segments, the core reads the end of
+    /// every file at once: the last block of every file is fetched in parallel.
+    pub fn store(self: &Arc<Self>) -> Res<Store> {
+        let open = || Store::open_on(S3Dir { r: self.clone(), sub: "" }, S3Dir { r: self.clone(), sub: "traces/" });
+        let before = self.not_found();
+        let store = match open() {
+            // The writer's cleanup deleted a file between the manifest and the open: the newest manifest, once more.
+            Err(_) if self.not_found() != before && self.update()? => open()?,
+            res => res?,
+        };
+        self.loaded();
+        Ok(store)
+    }
+
+    /// The store has loaded the manifest that the folders show.
+    fn loaded(&self) {
+        let c = self.current.read().unwrap();
+        self.shown.store(c.n, Relaxed);
+        self.shown_seq.store(c.wal_seq, Relaxed);
+    }
+
+    /// Moves `store` (from `Reader::store`) to the newest manifest. True: there was a newer one.
+    pub fn refresh(&self, store: &Store) -> Res<bool> {
+        let _one = self.refreshing.lock().unwrap();
+        let moved = self.update()?;
+        // Also when nothing is new: a refresh that failed before (the store kept its commit) is tried again.
+        store.refresh()?;
+        self.loaded();
+        self.refreshes.fetch_add(1, Relaxed);
+        Ok(moved)
+    }
+
+    /// Runs a query on `store` (from `Reader::store`). If a GET answered "no such object" while it ran (the writer's
+    /// cleanup deleted a file that the query read), the newest manifest is loaded and the query runs once more.
+    /// Also when the query gave an answer: an answer made while a file was missing is not trusted.
+    pub fn query<T>(&self, store: &Store, f: impl Fn(&Store) -> magpiedb::Result<T>) -> magpiedb::Result<T> {
+        let before = self.not_found();
+        let res = f(store);
+        if self.not_found() == before || plant("no-retry") {
+            return res;
+        }
+        self.retries.fetch_add(1, Relaxed);
+        if let Err(e) = self.refresh(store) {
+            return Err(magpiedb::Error::Io(io::Error::other(format!("a file of the store was deleted in the bucket, and the newest manifest could not be loaded: {e}"))));
+        }
+        f(store)
+    }
+
+    /// How many GETs answered "no such object" so far: the cleanup of the writer deleted a file that this reader
+    /// still read. A query that failed while this went up must refresh and run once more.
+    pub fn not_found(&self) -> u64 {
+        self.not_found.load(Relaxed)
+    }
+
+    /// The number of the manifest shown.
+    pub fn manifest(&self) -> u64 {
+        self.current.read().unwrap().n
+    }
+
+    /// Bytes of the files of the manifest shown, and of its two `meta.json`.
+    pub fn manifest_bytes(&self) -> u64 {
+        self.current.read().unwrap().bytes
+    }
+
+    /// (requests, bytes fetched) so far.
+    pub fn counters(&self) -> (u64, u64) {
+        (self.requests.load(Relaxed), self.fetched.load(Relaxed))
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        let c = self.current.read().unwrap();
+        let cache = self.cache.lock().unwrap();
+        serde_json::json!({
+            "mode": "s3-reader", "url": self.bucket.url, "manifest": self.shown.load(Relaxed), "walSeq": self.shown_seq.load(Relaxed), "writerEpoch": c.writer_epoch,
+            "refreshes": self.refreshes.load(Relaxed), "requests": self.requests.load(Relaxed), "fetchedBytes": self.fetched.load(Relaxed),
+            "notFound": self.not_found.load(Relaxed), "retries": self.retries.load(Relaxed),
+            "cache": {"bytes": cache.bytes, "limitBytes": cache.limit, "blocks": cache.blocks.len(), "evicted": cache.evicted, "blockBytes": self.block,
+                      "hits": self.hits.load(Relaxed), "misses": self.misses.load(Relaxed)},
+        })
+    }
+
+    fn at(&self, name: &str) -> Option<FileAt> {
+        let files = self.files.read().unwrap();
+        files[0].get(name).or_else(|| files[1].get(name)).cloned()
+    }
+
+    fn get(&self, key: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
+        self.requests.fetch_add(1, Relaxed);
+        match self.bucket.block(self.bucket.s3().get_range(&self.bucket.key(key), range)) {
+            Ok(b) => {
+                self.fetched.fetch_add(b.len() as u64, Relaxed);
+                Ok(b.to_vec())
+            }
+            Err(object_store::Error::NotFound { .. }) => {
+                self.not_found.fetch_add(1, Relaxed);
+                Err(io::Error::new(io::ErrorKind::NotFound, format!("{}: {key} is not in the bucket any more (the cleanup of the writer deleted it; this reader did not refresh for longer than the writer's grace time)", self.bucket.url)))
+            }
+            Err(e) => Err(io::Error::other(e)),
+        }
+    }
+}
+
+/// One index of a store in a bucket, read-only (`sub`: "" for the spans, "traces/" for the traces index).
+/// `meta.json` comes from the manifest shown, so both folders always show one commit point.
+#[derive(Clone, Debug)]
+struct S3Dir {
+    r: Arc<Reader>,
+    sub: &'static str,
+}
+
+#[derive(Debug)]
+struct S3File {
+    r: Arc<Reader>,
+    key: String,
+    /// The name of the file's blocks in the cache dir, without the block number.
+    cached: String,
+    len: u64,
+}
+
+impl HasLen for S3File {
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+}
+
+impl FileHandle for S3File {
+    fn read_bytes(&self, r: Range<usize>) -> io::Result<OwnedBytes> {
+        if r.is_empty() {
+            return Ok(OwnedBytes::empty());
+        }
+        let bs = self.r.block;
+        let first = r.start as u64 / bs;
+        let last = (r.end as u64 - 1) / bs;
+        let name = |b: u64| format!("{}@{b}", self.cached);
+        let dir = self.r.cache.lock().unwrap().dir.clone();
+        let mut blocks: Vec<Option<Vec<u8>>> = (first..=last)
+            .map(|b| {
+                // The read is outside the lock. A block that is evicted just now reads as missing, and is fetched.
+                let hit = self.r.cache.lock().unwrap().touch(&name(b));
+                hit.then(|| std::fs::read(dir.join(name(b))).ok()).flatten()
+            })
+            .collect();
+        let hits = blocks.iter().filter(|b| b.is_some()).count() as u64;
+        self.r.hits.fetch_add(hits, Relaxed);
+        self.r.misses.fetch_add(blocks.len() as u64 - hits, Relaxed);
+        let mut i = 0;
+        while i < blocks.len() {
+            if blocks[i].is_some() {
+                i += 1;
+                continue;
+            }
+            let mut j = i;
+            while j < blocks.len() && blocks[j].is_none() {
+                j += 1;
+            }
+            let from = (first + i as u64) * bs;
+            let to = ((first + j as u64) * bs).min(self.len);
+            let data = self.r.get(&self.key, from..to)?;
+            if data.len() as u64 != to - from {
+                return Err(io::Error::other(format!("{}: asked for {from}..{to}, got {} bytes", self.key, data.len())));
+            }
+            for (k, chunk) in data.chunks(bs as usize).enumerate() {
+                // A cache that cannot take the block (disk full) does not fail the read.
+                let _ = self.r.cache.lock().unwrap().put(&name(first + (i + k) as u64), chunk, self.r.tmp.fetch_add(1, Relaxed));
+                blocks[i + k] = Some(chunk.to_vec());
+            }
+            i = j;
+        }
+        let mut out = Vec::with_capacity(r.len());
+        for (k, b) in blocks.iter().enumerate() {
+            let b = b.as_ref().expect("every block is read or fetched");
+            let off = (first + k as u64) * bs;
+            let s = (r.start as u64).saturating_sub(off) as usize;
+            let e = ((r.end as u64 - off) as usize).min(b.len());
+            out.extend_from_slice(&b[s..e]);
+        }
+        Ok(OwnedBytes::new(out))
+    }
+}
+
+fn read_only_err() -> io::Error {
+    io::Error::other("a store in a bucket is read-only here")
+}
+
+impl Directory for S3Dir {
+    fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+        let name = format!("{}{}", self.sub, path.display());
+        let at = self.r.at(&name).ok_or_else(|| OpenReadError::FileDoesNotExist(path.into()))?;
+        // The key, not the name: two writers can each have a delete file with one name.
+        let cached = at.key.strip_prefix("seg/").unwrap_or(&at.key).replace('/', "_");
+        Ok(Arc::new(S3File { r: self.r.clone(), key: at.key, cached, len: at.size }))
+    }
+    fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+        if path != Path::new("meta.json") {
+            return Err(OpenReadError::FileDoesNotExist(path.into())); // .managed.json: only a writer keeps one
+        }
+        let c = self.r.current.read().unwrap();
+        Ok(if self.sub.is_empty() { c.spans_meta.clone() } else { c.traces_meta.clone() })
+    }
+    fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+        Ok(path == Path::new("meta.json") || self.r.at(&format!("{}{}", self.sub, path.display())).is_some())
+    }
+    fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        Err(DeleteError::IoError { io_error: Arc::new(read_only_err()), filepath: path.into() })
+    }
+    fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        Err(OpenWriteError::wrap_io_error(read_only_err(), path.into()))
+    }
+    fn atomic_write(&self, _: &Path, _: &[u8]) -> io::Result<()> {
+        Err(read_only_err())
+    }
+    fn sync_directory(&self) -> io::Result<()> {
+        Ok(())
+    }
+    /// Readers take the meta lock while they reload. Nobody writes through this folder, so any lock is free.
+    fn acquire_lock(&self, _: &Lock) -> Result<DirectoryLock, LockError> {
+        Ok(DirectoryLock::from(Box::new(())))
+    }
+    fn watch(&self, _: WatchCallback) -> tantivy::Result<WatchHandle> {
+        Ok(WatchHandle::empty())
+    }
+}
