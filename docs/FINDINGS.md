@@ -2121,3 +2121,27 @@ Estimates of the whole store if each different chunk is stored and indexed once 
 **Corrections.** (1) The brief said the made-up text has few repeats: 72% of it repeats inside its trace. (2) In `real-swe-smith` a model call holds only the new messages, so this data set shows fewer repeats than real instrumentation gives. (3) Word positions and counts cost 10 to 21 points of raw; a words-only index would save them and lose fast phrase search: not done.
 
 **Limits.** One machine. The rivals were not run again: their numbers are from the old runs (ANU-70), and none was run on the two real data sets. The "with pieces" numbers are estimates. A list with previews of 50 spans from 50 blocks, `export`, and a 10 M run were not timed with the new settings.
+
+## F47. Real traces as instrumentation records them (LMCache agentic traces)
+
+**Status: MEASURED** for bytes and counts (`results/disk-repeats-real-lmcache.json`, `results/disk-repeats-real-lmcache-new.json`, `results/disk-parts-real-lmcache*.json`; how to make the data again: `bench/real/README.md`). **No times.** Date: 2026-12-01. Ticket ANU-72. One machine. The rivals were not run on this data.
+
+**Why.** In `real-swe-smith` a model call holds only the new messages, and F46 had to build the "full history" form with a tool. `sammshen/lmcache-agentic-traces` (CC BY 4.0, not gated; found by the research of `docs/market/7-agent-trace-data.md`) has one row per model call with the whole message list that was sent: 767 sessions and 24,880 calls (counted; the card says 787 and 24,881) from OpenHands on SWE-bench, Inspect AI on GAIA, and WildClaw; 4 models. `bench/real/convert.mjs lmcache` makes two data sets from the same rows, with the same spans: `real-lmcache` (as recorded, 2.53 GB) and `real-lmcache-new` (only the new messages of each call, 0.18 GB). All 8 checks pass on both, with today's settings and with zstd 9 and 1 MB blocks. `bench/real/check-lmcache.mjs` compares both data sets with the raw rows and failed on each of 4 planted bugs.
+
+| | As recorded | New messages only |
+|---|---|---|
+| Raw bytes | 2,525,562,750 | 178,414,275 |
+| Text that is a repeat, chunks of about 1 KB | 95.7% (94.1% from an earlier span of the trace, 1.6% only from another trace) | 49.5% (25.4%, 23.9%) |
+| Text that is a repeat, lines | 98.2% | 75.0% |
+| Store against raw, today (zstd 3, 16 KB blocks) | 0.495 | 0.506 |
+| Store against raw, zstd 9, 1 MB blocks | 0.270 | 0.378 |
+| Store bytes, today | 1,249,183,116 | 90,235,625 |
+| Store bytes, zstd 9, 1 MB blocks | 680,842,531 | 67,373,979 |
+
+**What it says.**
+1. **Recording the whole history costs 14.2 times the raw bytes, and 13.8 times the disk today** (10.1 times with zstd 9 and 1 MB blocks), for the same 767 runs. A user who turns on full prompt capture pays that.
+2. **The what-if of F46 was right**: it gave 93.4% repeated chunks for swe-smith with the full history; real recorded data gives 95.7%.
+3. **With big blocks the stored text is almost free: 3.0% of raw** (25.5% today): the packer sees the repeats inside a 1 MB block. **The word positions are then 79% of the store** (21.4% of raw with both settings; 353.6 M positions). Settings cannot go lower: the index holds every copy of a word.
+4. If each different chunk were indexed once, the positions would be 14.8 M, 4.2% of today's (`results/disk-repeats-real-lmcache.json`). That is the room that ANU-72 goes after. The size of a whole store with pieces on this data is not estimated here; step 1 of ANU-72 measures it.
+
+**Limits.** The data set selects long runs (at least 5 turns and 10,000 tokens), so its repeat share is higher than in a mix of real traffic. These are benchmark runs, not production: 87% of the sessions are SWE-bench coding tasks; at most 50 calls per session. 2,548 of 24,880 calls have no output text (the reply is not a field: it is taken from the next call's input), and no trace has its final answer. Dates, users and the length of a call are made up; the gaps between calls are real. The text form of a message (`role: text`) is ours; a tracer that stores JSON writes more bytes. The two data sets hold the same runs: they are not two independent measurements. 94 sessions are GAIA tasks, and GAIA itself is gated on Hugging Face: nothing of the data is in the repo or passed on.

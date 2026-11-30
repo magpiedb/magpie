@@ -43,6 +43,7 @@ Mistakes already made here (do not repeat):
 - A helper reported a test that failed 1 time in 40 and guessed the cause. The guess was close but not the cause. Make the error print its reason, catch one failure, then widen the race with a switch until the old code fails often (F43).
 - Our ClickHouse test made its text index without word positions, and we called its phrase time (86 ms) a result. The option that keeps positions was in the version we ran. Before you compare with another engine, read its docs for the index option that fits the query, and write the setting in the result file.
 - A brief said the made-up text has few repeats. It was 72% repeats. Measure the data before you explain a size with it.
+- A data set's card gave wrong counts (LMCache: 787 sessions on the card, 767 in the files). Count the rows before you write a number.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
@@ -68,7 +69,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 crates/s3/          magpie-s3: the library `magpie_s3` (writer with uploads, lease and cleanup; reader with a block cache) that `magpie-server --s3` uses, and the old prototype commands. docs/S3.md; F44
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
-bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
+bench/real/         makes data/real-swe-smith, data/real-wildchat, and data/real-lmcache + data/real-lmcache-new (LMCache agentic traces: each model call with its whole message list, and the same runs with new messages only) from public data sets (real text)
 bench/magpie/       the 8 queries through the Rust crate; also the "live" scenario
 bench/node/run.mjs  the 8 queries through the Node package (checks only, writes nothing to results/)
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
@@ -92,6 +93,8 @@ node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q21 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
+node bench/real/convert.mjs lmcache data/raw/lmcache/train-0000{0,1,2,3,4}-of-00005.parquet   # 2.53 GB + 0.18 GB; give the files in order; download steps and sha256 in bench/real/README.md
+node --max-old-space-size=8192 bench/real/check-lmcache.mjs data/raw/lmcache/train-0000{0,1,2,3,4}-of-00005.parquet   # both data sets against the raw rows; exit 1 on a difference
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|bigtrace|export|soak|ingest-max|profile>
 #   crash takes --durability none|os|disk and --n <kills>
@@ -244,6 +247,9 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - `INDEXED` on a number field turns fieldnorms on: 1 byte per document per field.
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
 - The `heavy` text repeats inside a trace (72% at 1 KB chunks). In `real-swe-smith` a model call holds only the new messages.
+- `real-lmcache` is the data set where a model call holds its whole message list as recorded (96% of its text is a repeat); `real-lmcache-new` is the same runs with new messages only. The same spans are in both: results on them are not two independent measurements. The data set selects long runs, so do not read its repeat share as the average trace (F47).
+- In the LMCache data the reply text is not a field: it is the assistant message in a later call's input. 2,548 of 24,880 calls have no output, and every root span output is empty. Its dates are made up and its file is not in time order.
+- `convert.mjs` writes one or more data sets per run through `sink`/`emit`. After a change there, run the two old modes and compare the md5 of their four files with the ones on disk.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
