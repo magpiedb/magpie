@@ -41,6 +41,7 @@ Mistakes already made here (do not repeat):
 - A test script step was `run && mv result ...; git checkout old-result`. The step's status was that of `git checkout`, so two failed crash runs showed as PASS. Only the missing result files gave it away. Take the status from the test command itself, and read the result file before you write "pass".
 - Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
 - A helper reported a test that failed 1 time in 40 and guessed the cause. The guess was close but not the cause. Make the error print its reason, catch one failure, then widen the race with a switch until the old code fails often (F43).
+- Our ClickHouse test made its text index without word positions, and we called its phrase time (86 ms) a result. The option that keeps positions was in the version we ran. Before you compare with another engine, read its docs for the index option that fits the query, and write the setting in the result file.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
@@ -78,7 +79,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the four research reports behind MARKET.md; img/: the two system design pictures and the script that draws them
+docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)

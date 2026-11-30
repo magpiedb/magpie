@@ -10,6 +10,10 @@ The four research reports with every link are in `docs/market/`:
 | `2-evals.md` | scores, datasets, experiments, judges, human review: 36 features x 15 products, and the data model of each |
 | `3-prompts-rules-selfhost.md` | prompt tools, rules that companies need, self-hosting, prices and limits |
 | `4-usage-and-complaints.md` | how much each product is used; 97 public complaints in 8 themes |
+| `5-databases-1-agent-trace-stores.md` | the databases we compete with, part 1: stores made for agent traces (NightsWatchDB, IMBH, Zenith and others), and the closed stores of trace products (read 2026-11-30) |
+| `5-databases-2-general.md` | part 2: general databases used for traces (ClickHouse, chDB, Postgres, DuckDB, SQLite, Elasticsearch and others) |
+| `5-databases-3-search-on-s3.md` | part 3: search and observability engines with data on S3 (Quickwit, ParadeDB, GreptimeDB, OpenObserve, LanceDB, Tempo), and how each keeps data on S3 |
+| `5-databases-thread.csv` | 28 stores that people named in a public thread on X about where to keep agent traces (a list from Anurag; its counts are of that thread, not market share) |
 
 **The 10 products:** Langfuse, LangSmith, Braintrust, Datadog LLM Observability, Arize Phoenix, Opik, Helicone, Laminar, Weave, MLflow. "7 of 10" below means 7 of these. The evals report also reads 5 eval tools (Promptfoo, DeepEval, Ragas, OpenAI Evals, Inspect AI).
 
@@ -166,7 +170,95 @@ These are store features that most products have, or that the strongest complain
 - Annotation queues and assignments.
 - Sending alerts; single sign-on; compliance papers; hosted plans.
 
-## 5. Limits
+## 5. The databases we compete with
+
+**Status: our own runs for every number in the first table** (`results/TABLES.md`, heavy data set; FINDINGS F2 to F6, F14). **SECOND-HAND for everything else** (public pages and public source code read on 2026-11-30 by three research agents; no product was run for this section). Ticket ANU-68. Reports: `docs/market/5-databases-*.md`.
+
+Magpie is a database. Its direct competitors are the stores that teams put under a trace tool, not the trace tools of sections 1 to 4.
+
+### What we ran ourselves
+
+Heavy data set (4.8 GB of made-up text), warm median in ms, every answer checked. Lower is better. Disk is the size of the store against the raw data.
+
+| Store | Find a word (Q1) | Find a phrase (Q3) | Sums per model (Q6) | Question on a whole trace (Q7) | Load, spans per s | Disk | Verdict |
+|---|---|---|---|---|---|---|---|
+| **Magpie** (zstd) | 0.01 | 0.03 | 0.11 | 0.47 | 2,914 | 0.72 | |
+| ClickHouse 26.10, text index | 5.13 | 85.9 | 8.74 | 31.1 | 902 | **0.39** | faster in all four; **we lose on disk**; the phrase time is **not a fair test** (see below) |
+| Quickwit 0.9.3 | 1.67 | 0.96 | 0.90 | 17.3 | 1,048 | **0.41** | faster in all four; **we lose on disk** |
+| OpenObserve 1.2.0 | 68.8 | 284 | 204 | 4,548 | 827 | **0.33** | faster in all four; **we lose on disk** |
+| ParadeDB 0.27.1 | 0.78 | 1.18 | 2.07 | 11.3 | 652 | 1.02 | faster in all four, less disk |
+| Elasticsearch 9.5.7 | 3.66 | 2.07 | 3.93 | 19.1 | 376 | 1.03 | faster in all four, less disk |
+| LanceDB 0.41 | 0.47 | 0.33 | 5.58 | 10.9 | 1,510 | 0.74 | faster in all four; disk about equal |
+| GreptimeDB 1.3.1 | 919 | 930 | 2.46 | 18.4 | 1,195 | 1.50 | faster in all four, less disk |
+| DuckDB, FTS extension | 18.0 | 323 | 2.51 | 9.19 | 546 | 1.51 | faster in all four. Without an index DuckDB loads 48,806 spans per s: **we lose on load** against a store with no text index |
+| SQLite FTS5 | 0.01 | **0.01** | 11.3 | 196 | 930 | 1.44 | a tie on a word, **we lose on a phrase**; faster on sums and whole traces |
+| Apache Doris 4.1.5 | 18.5 | 12.9 | 11.0 | 57.1 | 185 | 1.56 | faster in all four, less disk |
+| Postgres, GIN | 0.29 | wrong answer | 2.73 | 16.5 | 339 | 0.88 | faster in three; Postgres gave a wrong phrase count (F6) |
+
+**What these numbers do not show.**
+- **The phrase test against ClickHouse was not fair.** Our harness made the text index without word positions (`bench/clickhouse/bench.mjs`: `text(tokenizer = splitByNonAlpha)`). ClickHouse has an experimental option that keeps positions (`support_phrase_search = 1`, with `allow_experimental_text_index_phrase_search`; [docs](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes)). Until we run it again with that option, we make no claim about phrase search against ClickHouse.
+- Magpie runs inside the test process. The servers pay a network trip of 0.2 to 2 ms per query: a time of 0.01 ms against 1.7 ms is mostly that (F4).
+- The other stores ran with their default settings. Their own experts did not tune them.
+- One laptop, made-up English text, one query at a time. The Magpie numbers are from older code (before F30 to F43).
+- No query from S3 was run for any store.
+
+### What they have and Magpie does not
+
+| | ClickHouse | Quickwit | ParadeDB | Elasticsearch | DuckDB, SQLite, chDB | Magpie |
+|---|---|---|---|---|---|---|
+| SQL | yes | not found | yes | not checked | yes | **no** (JSON queries) |
+| Many servers that work together | yes | yes | paid version | yes | no | **no** (one writer) |
+| Copies of the data on other machines | yes | not found | paid version | yes | no | **no** |
+| A paid cloud service | yes | not found (Datadog owns it since 2025) | yes | yes | not checked | **no** |
+| Years in production | many | some | few | many | many | **none** |
+| Runs inside the app | chDB | no | no | no | yes | yes |
+| Data on S3 | not checked | yes | no | not checked | not checked | **prototype** (ANU-67, ANU-24) |
+
+Sources for this table: the reports of parts 2 and 3. A cell is what the public docs say, not a test. "Not found": the pages read do not show it. "Not checked": the reports do not cover it.
+
+### Stores made for agent traces (none was run by us)
+
+Six small open stores for agent traces were found. Five of them are less than a year old.
+
+| Store | What it is | Status | Phrase search | Question over two steps of one trace | SQL | Delete a trace | S3 | Login |
+|---|---|---|---|---|---|---|---|---|
+| [NightsWatchDB](https://github.com/eKuG/NightsWatchDB) | Rust server, Parquet and its own index | early (made 2026-11-25); its docs say not ready for production | yes | not found | no | no | planned | no |
+| [IMBH](https://github.com/moriyoshi/imbh) | Rust library inside the app; Tantivy and DataFusion; traces, logs, metrics | released | no (words only) | no in its typed search | yes | by age only | not found | not found |
+| [Zenith](https://github.com/Polarityinc/zenith) | Rust server; Tantivy, Arrow, object storage | alpha; 141 stars | yes | not found | yes | not found | yes, by design | yes |
+| [WispTraceDB](https://github.com/GuhaneshT/WispTraceDB) | Go library inside the app | early | not found | not found | no | yes | not found | the app's job |
+| [Farfield](https://github.com/Farfield-Dev/farfield) | Go server; object storage first | alpha | yes | not found | not found | not found | yes | no |
+| [Pitot](https://github.com/labstack/pitot) | Go server; Parquet and DuckDB; all of observability | alpha; 164 stars | not found | not tested | yes | not found | not found | yes |
+| **Magpie** | Rust library inside the app, or a server; Tantivy | private, not released | yes | yes | no | yes | prototype | yes |
+
+"Not found" means that the pages and the code that were read do not show it; it is not proof that it is missing. Stars and dates: GitHub, 2026-11-30. None of these stores was run, so nothing here says which one is faster or safer.
+
+- **Two ideas of theirs to test in Magpie.** NightsWatchDB stores a repeated piece of text once (agent traces repeat the system prompt in every call): that goes at our disk loss. IMBH and Zenith have SQL.
+- **The closed stores** (LangSmith's SmithDB, Braintrust's Brainstore, Pydantic Logfire's store) keep data on object storage and run on many servers. No customer can run them alone. Their numbers are their own, on their own data: SmithDB 400 ms median for text search ([post](https://www.langchain.com/blog/introducing-smithdb)), Brainstore 240 ms ([post](https://www.braintrust.dev/blog/brainstore)). Their posts say why a general database was not enough for traces (very large nested payloads; many small requests to object storage): the market's own words for why a trace store is needed.
+- **Not a store:** Quail is an engine that runs AI functions in SQL over tables that live elsewhere. TracePress is an analysis layer.
+- **Not everyone uses ClickHouse.** Langfuse and Opik document ClickHouse (ClickHouse bought Langfuse in 2026-01); Phoenix documents SQLite and Postgres; Laminar adds Quickwit for text search; LangSmith and Braintrust built their own stores.
+- **Grafana Tempo** asks about the shape of a trace (parent, child), but its documented search of a text attribute scans the blocks, with no word index, and its distributor cuts an attribute at 2,048 bytes by default ([configuration](https://grafana.com/docs/tempo/latest/configuration/)).
+
+### What their users complain about
+
+Selected public reports (issue lists, forums; 10 each for ClickHouse, Elasticsearch, Quickwit and ParadeDB, 3 to 6 for the others). Many are from the projects' own people: a guide, not a count of customers. The themes that repeat: slow trace queries and the machines needed to run the store; search that does not act as expected; memory; upgrades and recovery; for the S3 engines, slow or missing object storage, old files and caches.
+
+### What this changes for us
+
+1. **Disk is our measured loss** against ClickHouse, Quickwit and OpenObserve (0.72 against 0.33 to 0.41). ANU-69.
+2. **Run again before any claim** (ANU-70): ClickHouse with word positions; chDB; SQLite with tuned indexes; current DuckDB; and NightsWatchDB, IMBH and Zenith on our data with checked answers. On current Magpie code.
+3. **"Runs inside your app" and "data on S3" are not ours alone** (chDB, DuckDB, SQLite, LanceDB, IMBH, WispTraceDB). What no store in these tables shows together: phrase search with an index, questions over the steps of one trace, sums, deletes for privacy, and one small program.
+4. **S3**: say "prototype" until real S3 is tested. Our plan matches what the others do (a wait before old files are deleted: 30 minutes in our design, 32 minutes in Quickwit, 1 hour in Tempo, 2 hours in Loki). Our gap: the write log is on the writer's disk, so the writes since the last upload are lost with that disk; Tempo and GreptimeDB can keep the log in Kafka.
+5. **The field is filling.** Six small stores for agent traces, five of them from 2026.
+
+### Ideas for our own page (from theirs)
+
+- One short promise and one way to start at the top (SQLite, DuckDB).
+- A small install and one real trace question with its answer (chDB, Quail). We have it in `docs/QUICKSTART.md`.
+- One picture: "6 parts to run" against "1 program".
+- Numbers next to their data, machine and limits, each with a link to its result file (the SmithDB and Brainstore posts show numbers; we add the proof).
+- A plain table of what is built and what is not: SQL, copies, S3 (IMBH names its limits on its first page).
+
+## 6. Limits
 
 - Public docs on one day; products change. A cell rests on one read of one page unless the report says it was checked twice. "Not found" means the pages read do not show it.
 - No product was run. Nothing here says that Magpie is faster or better than a product: that needs our own runs on the same data (ANU-54).
