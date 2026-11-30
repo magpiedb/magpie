@@ -71,6 +71,9 @@ pub fn run(st: &Store) -> Result<Value, String> {
     // with previews again (doc store blocks cached).
     let (mut s_plain, mut s_cold, mut s_warm, mut t_plain, mut t_cold, mut t_warm) = (vec![], vec![], vec![], vec![], vec![], vec![]);
     let (mut chars, mut checked) = (0usize, 0usize);
+    // Stored spans that the first read of each page with previews read (counts, `testing::PREVIEW_READS`).
+    let (mut s_read, mut t_read) = (0u64, 0u64);
+    let stored_spans_read = || testing::PREVIEW_READS.get()[0];
     let mut sq = SearchQuery { filter: Filter { text: Some(Text::words(COMMON)), ..Default::default() }, limit: PAGE, ..Default::default() };
     let mut tcur = None;
     for _ in 0..PREVIEW_PAGES {
@@ -78,9 +81,11 @@ pub fn run(st: &Store) -> Result<Value, String> {
         let plain = st.search_query(&sq).map_err(e)?;
         s_plain.push(ms(t0));
         let with = SearchQuery { preview_chars: Some(PREVIEW), ..sq.clone() };
+        let before = stored_spans_read();
         let t0 = Instant::now();
         let p = st.search_query(&with).map_err(e)?;
         s_cold.push(ms(t0));
+        s_read += stored_spans_read() - before;
         let t0 = Instant::now();
         let again = st.search_query(&with).map_err(e)?;
         s_warm.push(ms(t0));
@@ -104,9 +109,11 @@ pub fn run(st: &Store) -> Result<Value, String> {
         let t0 = Instant::now();
         let plain = st.find_traces(&tq(tcur.clone(), None)).map_err(e)?;
         t_plain.push(ms(t0));
+        let before = stored_spans_read();
         let t0 = Instant::now();
         let l = st.find_traces(&tq(tcur.clone(), Some(PREVIEW))).map_err(e)?;
         t_cold.push(ms(t0));
+        t_read += stored_spans_read() - before;
         let t0 = Instant::now();
         let again = st.find_traces(&tq(tcur.clone(), Some(PREVIEW))).map_err(e)?;
         t_warm.push(ms(t0));
@@ -135,8 +142,8 @@ pub fn run(st: &Store) -> Result<Value, String> {
         "trace_pages": {"page_size": PAGE, "runs": RUNS, "pages": pages, "walked_traces": seen.len()},
         "previews": {
             "chars": PREVIEW, "page_size": PAGE, "preview_chars_read": chars, "rows_checked_against_stored_text": checked,
-            "span_pages": {"plain": row(&s_plain), "previews_first_read": row(&s_cold), "previews_again": row(&s_warm)},
-            "trace_pages": {"plain": row(&t_plain), "previews_first_read": row(&t_cold), "previews_again": row(&t_warm)},
+            "span_pages": {"plain": row(&s_plain), "previews_first_read": row(&s_cold), "previews_again": row(&s_warm), "stored_spans_read_by_the_first_reads": s_read},
+            "trace_pages": {"plain": row(&t_plain), "previews_first_read": row(&t_cold), "previews_again": row(&t_warm), "stored_spans_read_by_the_first_reads": t_read},
         },
     }))
 }

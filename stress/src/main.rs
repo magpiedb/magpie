@@ -402,6 +402,27 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
             s.error = Some("boom".into());
         }
     }
+    // The traces of the crash test (`c`, and `r` for the drops): texts that the previews in the summaries must
+    // follow (ANU-71). One root in three has no text, so another span gives the previews of its trace, and a
+    // drop or an end version changes which. One text in five is longer than a summary keeps, with characters of
+    // 2, 3 and 4 bytes at the cut.
+    if p == "c" || p == "r" {
+        let long = |text: &str| -> String {
+            let mut out: Vec<char> = text.chars().collect();
+            out.resize(KEPT_PREVIEW_CHARS - 2, 'x');
+            out.into_iter().chain("é🦜漢ü tail".chars()).collect()
+        };
+        if i == 0 && t % 3 == 0 {
+            (s.input, s.output) = (String::new(), String::new());
+        } else {
+            if h % 5 == 0 {
+                s.input = long(&s.input);
+            }
+            if ended && (h >> 3) % 5 == 0 {
+                s.output = long(&s.output);
+            }
+        }
+    }
     s
 }
 const HOUR: i64 = 3_600_000;
@@ -468,6 +489,28 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         output_preview: None,
     }
 }
+/// The first `n` characters of the input and of the output of a trace (the rule of magpiedb trace.rs `Running`): the
+/// root's input and output; a root with no input gives the input of the earliest span that has one; a root with
+/// no output gives the output of the span that ended last among those that have one (ties: earlier start, then
+/// smaller span id).
+fn expect_texts(sp: &[Span], n: usize) -> (String, String) {
+    let cut = |s: &str| s.chars().take(n).collect::<String>();
+    let key = |s: &&Span| (s.started_at, s.span_id.clone());
+    let root = sp.iter().filter(|s| s.parent_span_id.is_none()).min_by_key(key).or_else(|| sp.iter().min_by_key(key)).unwrap();
+    let first = sp.iter().filter(|s| !s.input.is_empty()).min_by_key(key);
+    let last = sp
+        .iter()
+        .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
+        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+    let input = if root.input.is_empty() { first.map_or("", |s| &s.input) } else { &root.input };
+    let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
+    (cut(input), cut(output))
+}
+/// The summary with the previews that a summary keeps: what `find_traces` gives with `preview_chars: KEPT_PREVIEW_CHARS`.
+fn expect_row(id: &str, sp: &[Span]) -> TraceRef {
+    let (input, output) = expect_texts(sp, KEPT_PREVIEW_CHARS);
+    TraceRef { input_preview: Some(input), output_preview: Some(output), ..expect_ref(id, sp) }
+}
 /// The session rows that these traces must give (magpiedb session.rs rules), oldest first (start, session id).
 fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec<SessionRef> {
     let mut by: std::collections::BTreeMap<String, Vec<(TraceRef, &[Span])>> = Default::default();
@@ -477,21 +520,7 @@ fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec
             by.entry(s).or_default().push((t, sp));
         }
     }
-    // The previews of a trace (magpiedb `Store::trace_texts`): the root's input and output; a root with no input
-    // gives the input of the earliest span that has one; a root with no output gives the output of the span that
-    // ended last among those that have one (ties: earlier start, then smaller span id).
-    let texts = |(t, sp): &(TraceRef, &[Span])| -> (String, String) {
-        let cut = |s: &str| s.chars().take(SESSION_PREVIEW_CHARS).collect::<String>();
-        let root = sp.iter().find(|s| s.span_id == t.root_span_id).unwrap();
-        let first = sp.iter().filter(|s| !s.input.is_empty()).min_by_key(|s| (s.started_at, s.span_id.clone()));
-        let last = sp
-            .iter()
-            .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
-            .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
-        let input = if root.input.is_empty() { first.map_or("", |s| &s.input) } else { &root.input };
-        let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
-        (cut(input), cut(output))
-    };
+    let texts = |(_, sp): &(TraceRef, &[Span])| expect_texts(sp, SESSION_PREVIEW_CHARS);
     let mut out: Vec<SessionRef> = by
         .into_iter()
         .map(|(id, mut v)| {
@@ -543,14 +572,20 @@ fn one_ref(st: &Store, id: &str) -> Result<(u64, Option<TraceRef>), String> {
         .map_err(|e| e.to_string())?;
     Ok((l.count, l.traces.into_iter().next()))
 }
+/// The row of one trace, with the previews that its summary keeps.
+fn one_row(st: &Store, id: &str) -> Result<(u64, Option<TraceRef>), String> {
+    let l = st.find_traces(&TraceQuery { filter: TraceFilter { trace_id: Some(id.into()), ..Default::default() }, limit: 2, preview_chars: Some(KEPT_PREVIEW_CHARS), ..Default::default() })
+        .map_err(|e| e.to_string())?;
+    Ok((l.count, l.traces.into_iter().next()))
+}
 /// find_traces(trace_id) must equal the summary computed from get_trace of the same trace.
 fn check_summary(st: &Store, id: &str) -> Option<String> {
     let sp = match st.get_trace(id) {
         Ok(v) if !v.is_empty() => v,
         x => return Some(format!("get_trace({id}) = {:?}", x.map(|v| v.len()))),
     };
-    let want = expect_ref(id, &sp);
-    match one_ref(st, id) {
+    let want = expect_row(id, &sp);
+    match one_row(st, id) {
         Ok((1, Some(got))) if got == want => None,
         Ok((c, got)) => Some(format!("summary of {id}: count {c}, got {got:?}, from spans {want:?}")),
         Err(e) => Some(format!("find_traces({id}): {e}")),
@@ -579,7 +614,9 @@ fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), to
     if st.span_count() != total_spans {
         f.push(format!("span_count {} != {total_spans} distinct spans written (duplicate or lost versions)", st.span_count()));
     }
-    let list = match st.find_traces(&TraceQuery { limit: ids.len() + 10, ..Default::default() }) {
+    // Every summary with its previews: the list reads them from the summaries, and no stored span.
+    let read = testing::PREVIEW_READS.get()[0];
+    let list = match st.find_traces(&TraceQuery { limit: ids.len() + 10, preview_chars: Some(KEPT_PREVIEW_CHARS), ..Default::default() }) {
         Ok(l) => l,
         Err(e) => {
             f.push(format!("find_traces(all): {e}"));
@@ -588,6 +625,9 @@ fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), to
     };
     if list.count != ids.len() as u64 || list.traces.len() != ids.len() {
         f.push(format!("find_traces(all): count {} returned {}, expected {}", list.count, list.traces.len(), ids.len()));
+    }
+    if testing::PREVIEW_READS.get()[0] != read {
+        f.push(format!("find_traces(all) with previews read {} stored spans", testing::PREVIEW_READS.get()[0] - read));
     }
     let map: std::collections::HashMap<&str, &TraceRef> = list.traces.iter().map(|t| (t.trace_id.as_str(), t)).collect();
     let step = (ids.len() / deep_max.max(1)).max(1);
@@ -605,7 +645,7 @@ fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), to
                 for (k, id) in part.iter().enumerate() {
                     let i = c * chunk + k;
                     let e = expect(i);
-                    let want = expect_ref(id, &e.spans);
+                    let want = expect_row(id, &e.spans);
                     match map.get(id.as_str()) {
                         None => bad(format!("summary of {id} missing from find_traces(all)")),
                         Some(got) if **got != want => bad(format!("summary of {id}: got {got:?} expected {want:?}")),
@@ -626,7 +666,7 @@ fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), to
                         Ok(v) if v == e.scores => {}
                         x => bad(format!("scores of {id}: {x:?}, expected {:?}", e.scores)),
                     }
-                    match one_ref(st, id) {
+                    match one_row(st, id) {
                         Ok((1, Some(got))) if got == want => {}
                         x => bad(format!("find_traces(trace_id={id}): {x:?}, expected {want:?}")),
                     }

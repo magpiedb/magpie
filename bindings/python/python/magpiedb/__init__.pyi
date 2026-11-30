@@ -230,7 +230,7 @@ class SearchQuery(TypedDict, total=False):
     #: The `nextCursor` of the page before: this page starts right after it. The rule while writes go on:
     #: `TraceQuery.cursor`.
     cursor: Optional[str]
-    #: Give each row the first `previewChars` characters of the span's input and output.
+    #: Give each row the first `previewChars` characters of the span's input and output (each row reads its stored span).
     previewChars: Optional[int]
 
 class _SpanRefRequired(TypedDict):
@@ -409,7 +409,8 @@ class TraceQuery(TypedDict, total=False):
     cursor: Optional[str]
     #: Give each trace the first `previewChars` characters of its root span's input and output. A root with no input:
     #: the input of the earliest span that has one (start, then span id). A root with no output: the output of the
-    #: span that ended last among those that have one (ties: earlier start, then smaller span id).
+    #: span that ended last among those that have one (ties: earlier start, then smaller span id). Up to 200 characters
+    #: come from the trace's summary (no stored span is read); with more, the stored span of each longer text is read.
     previewChars: Optional[int]
 
 class _TraceRefRequired(TypedDict):
@@ -727,6 +728,7 @@ class Options(TypedDict, total=False):
     compression: Compression
     #: Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read
     #: of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 16384.
+    #: Trace summaries (with the previews), scores and session rows are in a second index that always has small blocks.
     docstore_block_bytes: int
     #: Keep every segment sorted by trace. Chosen when the store is created. Default False.
     cluster_by_trace: bool

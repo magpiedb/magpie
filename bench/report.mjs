@@ -8,7 +8,7 @@ const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith
 const med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
 const fmt = n => (n >= 100 ? Math.round(n).toLocaleString('en-US') : n >= 10 ? n.toFixed(1) : n.toFixed(2));
 const QS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
-const QX = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b']; // after the extra load (SPEC)
+const QX = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23']; // after the extra load (SPEC)
 const cell = (x, missing) => {
   if (!x) return missing;
   if (!x.ok) return /not supported/i.test(x.note ?? '') ? 'n/a' : 'FAIL';
@@ -25,9 +25,9 @@ for (const profile of [...new Set(all.map(r => r.profile))].sort()) {
     const cells = QS.map(q => cell(r.queries?.[q], 'n/a'));
     console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${(r.disk_bytes / r.raw_bytes).toFixed(2)} | ${cells.join(' | ')} |`);
   }
-  const rx = rs.filter(r => QX.some(q => r.queries?.[q])); // engines that ran the checks Q12..Q21
+  const rx = rs.filter(r => QX.some(q => r.queries?.[q])); // engines that ran the checks Q12..Q23
   if (!rx.length) continue;
-  console.log(`\n### ${profile}, Q12 to Q21 (warm median ms; * = the harness builds the answer from several engine calls, see the note; FAIL = wrong answer; n/a = cannot answer; - = not run)\n`);
+  console.log(`\n### ${profile}, Q12 to Q23 (warm median ms; * = the harness builds the answer from several engine calls, see the note; FAIL = wrong answer; n/a = cannot answer; - = not run)\n`);
   console.log(`| engine | extra load s | ${QX.join(' | ')} |`);
   console.log(`|---|---|${QX.map(() => '---').join('|')}|`);
   for (const r of rx) {

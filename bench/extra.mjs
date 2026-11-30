@@ -1,4 +1,4 @@
-// Extra data and truth for the checks Q12..Q21 (bench/SPEC.md, ANU-47, ANU-60), made from a profile made by gen.mjs.
+// Extra data and truth for the checks Q12..Q23 (bench/SPEC.md, ANU-47, ANU-60, ANU-71), made from a profile made by gen.mjs.
 // usage: node bench/extra.mjs <profile> [dataDir]   (run after: node bench/gen.mjs <profile>)
 // Reads data/<profile>/spans.ndjson and truth.json and never changes them. Writes data/<profile>/extra.ndjson (what a
 // harness loads after the base load) and data/<profile>/truth-extra.json. Deterministic; own random seed, so the base
@@ -67,6 +67,21 @@ function pickSubstring() {
 const sub = pickSubstring();
 const SUB = sub.s;
 const wordRe = new RegExp(`(^|[^a-z0-9])${SUB}([^a-z0-9]|$)`);
+// Q22, Q23: pages of 50 rows with previews (ANU-71). No random draw here: extra.ndjson stays the same file, byte for byte.
+const commonRe = new RegExp(`(^|[^a-z0-9])${COMMON}([^a-z0-9]|$)`);
+const flat = s => Buffer.from(s).toString(); // a copy: a slice of a long string keeps the whole string in memory
+// The newest 50 rows [time, id, id2, input preview, output preview]: time descending, then id, then id2 ascending.
+const newest2 = (a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+class Top50 {
+  rows = [];
+  add(time, id, id2, input, output) {
+    this.rows.push([time, id, id2, flat(input.slice(0, PREVIEW)), flat(output.slice(0, PREVIEW))]);
+    if (this.rows.length >= 200) this.cut();
+  }
+  cut() { this.rows = this.rows.sort(newest2).slice(0, 50); return this.rows; }
+}
+const q22 = new Top50(), q23 = new Top50();
+let q22_spans = 0;
 
 async function* lines(file) {
   let rest = '';
@@ -107,6 +122,7 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
   if (root.parentSpanId !== null) throw new Error(`trace ${root.traceId}: first span is not the root`);
   const start = root.startedAt;
   q17.push([start, root.traceId]);
+  q23.add(start, root.traceId, '', root.input, root.output);
   // Q20: [start, traceId, cost, failed, has a span of MODEL]. The cost and the late errors come below (enriched traces).
   const t20 = [start, root.traceId, 0, tr.some(s => s.error !== null), tr.some(s => s.model === MODEL)];
   q20.push(t20);
@@ -121,6 +137,8 @@ for await (const tr of traces(path.join(dir, 'spans.ndjson'))) {
     const c21 = cell21(s);
     if (c21) { c21.n++; c21.d.push(s.endedAt - s.startedAt); }
     common ||= `${s.input}\n${s.output}`.includes(COMMON);
+    // The texts and the start of a span are the same in its extra line, so the base span gives the row.
+    if (commonRe.test(s.input) || commonRe.test(s.output)) { q22_spans++; q22.add(s.startedAt, s.spanId, s.traceId, s.input, s.output); }
   }
   // Random draws per trace, always in this order: score, then (enriched traces only) environment, tags, late errors.
   if (rnd() < 0.3) {
@@ -223,6 +241,10 @@ const truth = {
   // [hour start, model, spans, costNanos, p95 of the duration]; the rank ceil(95 n / 100) in whole numbers
   q21_hours: [...q21.values()].sort((a, b) => a.h - b.h || (a.model < b.model ? -1 : 1))
     .map(c => [c.h, c.model, c.n, c.cost, c.d.sort((a, b) => a - b)[Math.floor((c.n * 95 + 99) / 100) - 1]]),
+  // The spans with the word WORD: the count, and the 50 newest as [spanId, input preview, output preview]
+  q22_spans, q22_newest50: q22.cut().map(r => [r[1], r[3], r[4]]),
+  // The 50 newest traces as [traceId, input preview of the root span, output preview of the root span]
+  q23_newest50: q23.cut().map(r => [r[1], r[3], r[4]]),
 };
 for (const v of [...sessions.values()].map(s => s.cost).concat(truth.q18_top10.map(r => r[1]), truth.q19_hours.map(r => r[4]), truth.q21_hours.map(r => r[3]), costs))
   if (!Number.isSafeInteger(v)) throw new Error('a cost sum is not exact in a JS number');

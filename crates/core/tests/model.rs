@@ -598,17 +598,29 @@ fn preview(s: &str, n: usize) -> String {
 /// the root has no input: that of the earliest span that has one (start, then span id). If it has no output: that of
 /// the span that ended last among those that have one (ties: earlier start, then smaller span id).
 fn trace_texts(spans: &[&Span], n: usize) -> (String, String) {
-    let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&Span> {
+    let (input, output) = text_sources(spans);
+    (preview(input.map_or("", |s| &s.input), n), preview(output.map_or("", |s| &s.output), n))
+}
+
+/// The root of a trace: the earliest span with no parent, or else the earliest span (ties: the smaller span id).
+fn root_of<'a>(spans: &[&'a Span]) -> &'a Span {
+    let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&'a Span> {
         spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
     };
-    let root = earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap();
-    let input = if root.input.is_empty() { earliest(&|s| !s.input.is_empty()).map_or("", |s| &s.input) } else { &root.input };
+    earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap()
+}
+
+/// The span that gives the input preview of a trace, and the span that gives its output preview (the rule of
+/// `trace_texts`). None: no span has such a text.
+fn text_sources<'a>(spans: &[&'a Span]) -> (Option<&'a Span>, Option<&'a Span>) {
+    let root = root_of(spans);
+    let first = spans.iter().copied().filter(|s| !s.input.is_empty()).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
     let last = spans
         .iter()
+        .copied()
         .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
         .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
-    let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
-    (preview(input, n), preview(output, n))
+    (if root.input.is_empty() { first } else { Some(root) }, if root.output.is_empty() { last } else { Some(root) })
 }
 
 fn trace_previews(t: &mut TraceRef, spans: &[&Span], n: usize) {
@@ -1344,6 +1356,11 @@ struct Gen {
     n: u64,
     /// A trace that only ever gets scores.
     orphan: String,
+    /// Put before the session id of every score on a session. Writers that run at the same time each get their own
+    /// (`concurrent_case`): two of them with a score of the same key on one session would leave the one that came
+    /// last, and the order of two threads is not known. (It happened for the first time with the texts of ANU-71:
+    /// the random numbers moved, and seed 5 made two such scores.)
+    score_sessions: String,
     /// How many contains and prefix queries of each kind this generator made.
     inside: [usize; 18],
 }
@@ -1360,7 +1377,7 @@ impl Gen {
             })
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), inside: [0; 18] }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18] }
     }
 
     fn val(&mut self, vocab: &[&str]) -> String {
@@ -1415,9 +1432,31 @@ impl Gen {
         }
     }
 
+    /// A text of about the length that a summary keeps of a preview (`KEPT_PREVIEW_CHARS`: one character less, that
+    /// length, one or two more), or much longer. At the cut, most characters have 2, 3 or 4 bytes: a cut at a byte
+    /// count, or in the middle of a character, gives another text.
+    fn long_text(&mut self) -> String {
+        let chars = KEPT_PREVIEW_CHARS - 1 + *self.r.pick(&[0usize, 1, 2, 3, 60, 400]);
+        let mut t: Vec<char> = Vec::new();
+        while t.len() < chars {
+            t.extend(self.r.pick(WORDS).chars());
+            t.extend(self.r.pick(SEPS).chars());
+        }
+        t.truncate(chars);
+        for (i, wide) in [(KEPT_PREVIEW_CHARS - 2, 'é'), (KEPT_PREVIEW_CHARS - 1, '🦜'), (KEPT_PREVIEW_CHARS, '漢'), (KEPT_PREVIEW_CHARS + 1, 'ü')] {
+            if i < t.len() && self.r.chance(70) {
+                t[i] = wide;
+            }
+        }
+        t.into_iter().collect()
+    }
+
     fn text(&mut self) -> String {
         if self.r.chance(10) {
             return String::new();
+        }
+        if self.r.chance(12) {
+            return self.long_text();
         }
         let longs = long_words();
         let mut parts: Vec<String> = Vec::new();
@@ -1679,7 +1718,8 @@ impl Gen {
         let sum = summarize(&live[0].trace_id, &refs);
         let first = |f: &dyn Fn(&Span) -> bool| live.iter().filter(|s| f(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id))).unwrap_or(&live[0]).clone();
         let first_token = |s: &Span| s.time_to_first_token_ms.map(|t| s.started_at as i128 + t as i128);
-        match self.r.below(6) {
+        match self.r.below(8) {
+            6 | 7 => self.aim_text(live),
             0 => {
                 let mut s = first(&|s| s.span_id == sum.root_span_id);
                 if self.r.chance(50) {
@@ -1716,6 +1756,41 @@ impl Gen {
                 let mut s = first(&|s| s.session_id.is_some());
                 s.session_id = self.opt(SESSIONS, 50);
                 s
+            }
+        }
+    }
+
+    /// A changed version of a span that gives its trace a preview, so that the preview must follow (ANU-71): the
+    /// span of the input or of the output gets another text, or none (then another span gives the preview, or no
+    /// span does); the span of the output has no end any more; the root gets other texts.
+    fn aim_text(&mut self, live: &[Span]) -> Span {
+        let refs: Vec<&Span> = live.iter().collect();
+        let (input, output) = text_sources(&refs);
+        let (mut i, mut o, mut root) = (input.unwrap_or(&live[0]).clone(), output.unwrap_or(&live[0]).clone(), root_of(&refs).clone());
+        match self.r.below(7) {
+            0 | 1 => {
+                i.input = String::new();
+                i
+            }
+            2 => {
+                i.input = self.long_text();
+                i
+            }
+            3 => {
+                o.output = String::new();
+                o
+            }
+            4 => {
+                o.output = self.long_text();
+                o
+            }
+            5 => {
+                o.ended_at = None;
+                o
+            }
+            _ => {
+                (root.input, root.output) = (self.text(), self.text());
+                root
             }
         }
     }
@@ -1767,7 +1842,7 @@ impl Gen {
                 _ if !live.is_empty() => self.r.pick(&live).clone(),
                 _ => self.r.pick(SESSIONS).to_string(),
             };
-            (s.trace_id, s.span_id, s.session_id) = (String::new(), self.r.chance(20).then(String::new), Some(session));
+            (s.trace_id, s.span_id, s.session_id) = (String::new(), self.r.chance(20).then(String::new), Some(format!("{}{session}", self.score_sessions)));
         }
         // A twin of a score that is there: the same target, name and source. With another author or another eval id
         // it is a score of its own next to the first; with the same ones it replaces the first.
@@ -2393,7 +2468,8 @@ impl Gen {
     }
 
     fn preview_chars(&mut self) -> Option<usize> {
-        *self.r.pick(&[None, Some(0), Some(1), Some(3), Some(1000)])
+        // Also at the length that a summary keeps (no stored span is read up to it), and next to it.
+        *self.r.pick(&[None, Some(0), Some(1), Some(3), Some(1000), Some(KEPT_PREVIEW_CHARS - 1), Some(KEPT_PREVIEW_CHARS), Some(KEPT_PREVIEW_CHARS + 1)])
     }
 
     fn session_query(&mut self, s: &State) -> SessionQuery {
@@ -3014,7 +3090,17 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
     // Every summary, in both orders.
     check_find(st, m, &TraceQuery { sort: Sort::Oldest, limit: usize::MAX, ..Default::default() })?;
     check_find(st, m, &TraceQuery { sort: Sort::Newest, limit: 3, ..Default::default() })?;
+    // The previews of every trace as its summary keeps them, and of every session row (`check_all_sessions`): the
+    // texts of the rule, worked out from the live spans (`trace_texts`). No stored span is read for them. Then with
+    // one character more: those are read from the stored spans that the summaries name.
+    let read = testing::PREVIEW_READS.get()[0];
+    let every = |n: usize| TraceQuery { sort: Sort::Oldest, limit: usize::MAX, preview_chars: Some(n), ..Default::default() };
+    check_find(st, m, &every(KEPT_PREVIEW_CHARS)).map_err(|e| format!("the previews that the summaries keep\n{e}"))?;
     check_all_sessions(st, m)?;
+    if testing::PREVIEW_READS.get()[0] != read {
+        return diff("stored spans read for the previews of the trace list and the session rows", &(testing::PREVIEW_READS.get()[0] - read), &0);
+    }
+    check_find(st, m, &every(KEPT_PREVIEW_CHARS + 1)).map_err(|e| format!("the previews with one character more than the summaries keep\n{e}"))?;
     // Saved sums: with no filter, every whole hour is read from its saved rows.
     let per_hour = AggregateQuery {
         filter: Filter::default(),
@@ -3428,6 +3514,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             if op.committed {
                 // A drop or a delete commits what was written before it, and itself: the history starts again here.
                 count_moves(&opts, &m.vis, &m.cur);
+                count_previews(&m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 hist = vec![m.vis.clone()];
                 verify(&ctx(c, "after a call that commits (drop_before, delete_traces)"), &st, &m.vis, &g.tids, &[]);
@@ -3445,6 +3532,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
                 count_moves(&opts, &m.vis, &m.cur);
+                count_previews(&m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 verify(&ctx(c, "reopened with uncommitted writes"), &st, &m.vis, &g.tids, &[]);
             }
@@ -3454,6 +3542,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         log!("C");
         st.commit().unwrap();
         count_moves(&opts, &m.vis, &m.cur);
+        count_previews(&m.vis, &m.cur);
         m.vis = m.cur.clone();
         let qs = g.queries(&m.vis, n_queries);
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
@@ -3585,6 +3674,68 @@ fn count_moves(opts: &Options, vis: &State, cur: &State) {
             n.fetch_add(usize::from(h), Ordering::Relaxed);
         }
     }
+}
+
+/// What the commits of all cases did to the previews of traces (ANU-71). The first three count traces after a
+/// commit; the others count what a commit changed in a trace that was there before it. A generator that can make a
+/// shape is not proof that it does: `model_small` fails when one of them is rare.
+static PREVIEW_MOVES: [AtomicUsize; 12] = [const { AtomicUsize::new(0) }; 12];
+const PREVIEW_MOVE_NAMES: [&str; 12] = [
+    "a preview text longer than a summary keeps",
+    "a preview text of the kept length, or one character more or less",
+    "characters of several bytes on both sides of the cut",
+    "a root came later (the trace had no span without a parent)",
+    "the root was written again and is still the root",
+    "the text of the root changed",
+    "the root has no input, and another span gives it than before",
+    "the root has no output, and another span gives it than before",
+    "a span of an earlier commit, not written again, starts to give a preview",
+    "a trace with a preview went whole",
+    "a trace lost a span id, is still there, and a preview changed",
+    "the first input or the last output of a session row changed",
+];
+
+fn count_previews(vis: &State, cur: &State) {
+    const KEPT: usize = KEPT_PREVIEW_CHARS;
+    let hit = |i: usize, yes: bool| {
+        PREVIEW_MOVES[i].fetch_add(usize::from(yes), Ordering::Relaxed);
+    };
+    let (before, after) = (vis.by_trace(), cur.by_trace());
+    let id = |s: Option<&Span>| s.map(|s| s.span_id.clone());
+    for (tid, new) in &after {
+        let (i, o) = text_sources(new);
+        let texts: Vec<&String> = [i.map(|s| &s.input), o.map(|s| &s.output)].into_iter().flatten().collect();
+        hit(0, texts.iter().any(|t| t.chars().count() > KEPT));
+        hit(1, texts.iter().any(|t| t.chars().count().abs_diff(KEPT) <= 1));
+        hit(2, texts.iter().any(|t| t.chars().skip(KEPT - 1).take(2).filter(|c| c.len_utf8() > 1).count() == 2));
+        let Some(old) = before.get(tid) else { continue };
+        let (r0, r1) = (root_of(old), root_of(new));
+        let no_parent = |v: &[&Span]| v.iter().any(|s| s.parent_span_id.is_none());
+        hit(3, !no_parent(old) && no_parent(new));
+        hit(4, r0.span_id == r1.span_id && r0 != r1);
+        hit(5, r0.span_id == r1.span_id && (r0.input != r1.input || r0.output != r1.output));
+        let (i0, o0) = text_sources(old);
+        hit(6, r1.input.is_empty() && i.is_some() && id(i) != id(i0));
+        hit(7, r1.output.is_empty() && o.is_some() && id(o) != id(o0));
+        let as_before = |s: &Span| old.iter().any(|x| *x == s);
+        hit(8, i.is_some_and(|s| as_before(s) && id(i) != id(i0)) || o.is_some_and(|s| as_before(s) && id(o) != id(o0)));
+        let lost = old.iter().any(|s| !new.iter().any(|x| x.span_id == s.span_id));
+        hit(10, lost && trace_texts(old, KEPT) != trace_texts(new, KEPT));
+    }
+    for (tid, old) in &before {
+        hit(9, !after.contains_key(tid) && trace_texts(old, 1) != (String::new(), String::new()));
+    }
+    let (s0, s1) = (vis.sessions(), cur.sessions());
+    for (sid, new) in &s1 {
+        hit(11, s0.get(sid).is_some_and(|old| (&old.session.first_input, &old.session.last_output) != (&new.session.first_input, &new.session.last_output)));
+    }
+}
+
+fn print_previews(test: &str) -> [usize; 12] {
+    let n: [usize; 12] = std::array::from_fn(|i| PREVIEW_MOVES[i].load(Ordering::Relaxed));
+    let list: Vec<String> = PREVIEW_MOVE_NAMES.iter().zip(n).map(|(name, n)| format!("{name}: {n}")).collect();
+    eprintln!("{test}: previews at the commits so far, all tests of this run: {}", list.join("; "));
+    n
 }
 
 fn print_moves(test: &str) -> [usize; 13] {
@@ -3755,6 +3906,8 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
                 let live = cur.live(&g.tids[ti]);
                 if g.cfg.big_traces && !live.is_empty() && g.r.chance(40) {
                     batch.push(g.aim(&live));
+                } else if !live.is_empty() && g.r.chance(12) {
+                    batch.push(g.aim_text(&live));
                 } else if !live.is_empty() && g.r.chance(70) {
                     let mut s = g.r.pick(&live).clone();
                     g.mutate(&mut s, &live);
@@ -3876,6 +4029,8 @@ fn model_small() {
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
     print_drops("model_small");
     print_moves("model_small");
+    let previews = print_previews("model_small");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || previews.iter().all(|n| *n >= 10), "the generator makes too few of a shape of previews: {previews:?}");
     // A generator that can make a shape is not proof that it does: count them. (Other tests of this file that run at
     // the same time add to the counts; `--test model model_small` alone gives the numbers of this test.)
     let all = SHAPES[0].1.load(Ordering::Relaxed);
@@ -4453,6 +4608,7 @@ fn concurrent_case(seed: u64) {
                     let mut g = Gen::new(seed * 31 + w, SAFE, 3);
                     g.tids = g.tids.iter().map(|t| format!("w{w}-{t}")).collect();
                     g.orphan = format!("w{w}-orphan");
+                    g.score_sessions = format!("w{w}-");
                     let mut m = State { priced, ..Default::default() };
                     for _ in 0..ops {
                         apply_random_op(&mut g, st, &mut m);

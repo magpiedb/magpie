@@ -1,6 +1,6 @@
 # Benchmark contract
 
-Every engine gets the same data, the same queries (Q1..Q8, and Q12..Q21 after the extra load), the same checks. A number without a passed check is not a result.
+Every engine gets the same data, the same queries (Q1..Q8, and Q12..Q23 after the extra load), the same checks. A number without a passed check is not a result.
 
 ## Data
 
@@ -19,7 +19,7 @@ One line = one span:
 - `input` and `output` are plain text, lowercase a-z words and a little punctuation.
 - Needle words (`truth.needles`) never occur in the normal vocabulary.
 
-`node bench/extra.mjs <profile>` (after `gen.mjs`) writes `data/<profile>/extra.ndjson` and `data/<profile>/truth-extra.json` for Q12..Q21. It reads the base files and never changes them: `spans.ndjson` and `truth.json` stay byte for byte the files that every result in `results/` was made from. `node bench/extra-verify.mjs <profile>` checks `truth-extra.json` by brute force (loads both files as below, answers by full scans).
+`node bench/extra.mjs <profile>` (after `gen.mjs`) writes `data/<profile>/extra.ndjson` and `data/<profile>/truth-extra.json` for Q12..Q23. It reads the base files and never changes them: `spans.ndjson` and `truth.json` stay byte for byte the files that every result in `results/` was made from. `node bench/extra-verify.mjs <profile>` checks `truth-extra.json` by brute force (loads both files as below, answers by full scans).
 
 ## Queries
 
@@ -37,7 +37,7 @@ Parameters are in `truth.params` and `truth.needles`. Do not hardcode them.
 | Q7 | traces that have a `tool_call` span with `error` not null AND a `model_generation` span with `model = Q7_MODEL`: the count, and the 50 newest `traceId` (by root `startedAt`) | `q7_traces`, `q7_newest50` |
 | Q8 | count of spans that contain word `COMMON` AND `spanType = 'tool_call'` AND `startedAt >= AGG_FROM` | `q8_spans` |
 
-## Extra data (for Q12..Q21)
+## Extra data (for Q12..Q23)
 
 The base data has no sessions, environment, tags, attributes, cost or scores. `extra.ndjson` adds them; it has its own random seed.
 
@@ -61,11 +61,11 @@ How a harness loads it:
 
 1. Ingest `spans.ndjson` and run Q1..Q8 as before. The extra load does not change their answers (no text, time, model, token or trace changes), but run them before it, so that their times compare with earlier runs.
 2. Load `extra.ndjson` in file order. A span line replaces the stored span with the same `traceId` and `spanId` (all fields; the span count does not change). A score line replaces the stored score with the same `traceId` and `name`. Time it like an ingest, from the first byte read until the data is durable and indexed: `extra.extra_seconds` in the result file, not part of `ingest_seconds`.
-3. Run Q12..Q21 in a new process.
+3. Run Q12..Q23 in a new process.
 
 `truth-extra.json` has the parameters (`params`), the line counts (`extra`) and the answers.
 
-## Checks Q12..Q21
+## Checks Q12..Q23
 
 Parameters are in `truth-extra.json` `params`. "Newest" as above; for traces, by trace start (the start of its earliest span). "Contains word W" as above. Costs are compared as integer nano-dollars: the sum of `round(cost x 10^9)`. An engine that adds dollars as floats must round each value first.
 
@@ -83,6 +83,8 @@ Parameters are in `truth-extra.json` `params`. "Newest" as above; for traces, by
 | Q20 | traces that failed (a span has `error` not null) or whose cost (the sum over their spans) is `>= COST_MIN`, and that have no span of model `MODEL`: the count, and the 50 newest `traceId` | `q20_traces`, `q20_newest50`. `q20_parts` has the size of each part alone (failed, cost, with the model), for a harness that looks for its mistake |
 | Q21a | a time series per model: `model_generation` spans with `FROM <= startedAt < TO` (7 days), per hour (as Q19) and per `model`: spans, cost | the first four columns of `q21_hours` `[[hour start, model, spans, costNanos, p95], ...]`: the pairs of hour and model with a span, by hour ascending, then `model` ascending |
 | Q21b | the same rows, and for each the p95 of `endedAt - startedAt` of its spans | `q21_hours` |
+| Q22 | a page of 50 search results with previews: the 50 newest spans that contain word `WORD`, each `[spanId, input preview, output preview]` | `q22_newest50`. Also given: `q22_spans`, the count of the spans with the word |
+| Q23 | a page of 50 traces with previews: the 50 newest traces, each `[traceId, input preview, output preview]` | `q23_newest50` |
 
 Details:
 - Scores and spans count in their last version (the replace rule above).
@@ -91,7 +93,8 @@ Details:
 - Q21: every `model_generation` span of the 7 days counts, from every user; only the enriched spans have a cost, the others add 0. The p95 by the rule of Q14, with the rank ceil(95 x n / 100) in whole numbers. One engine call for each of Q21a and Q21b: the cost and the p95 come in the same call. Two calls joined in the harness are `client_side`.
 - Q17: page k+1 is fetched with the cursor that page k gives (the position after its last trace), not with an offset. Walk the list once, from page 1 until page 1000 or the end, to get the cursors. One timed run = fetching the 4 pages `PAGES`, each from its cursor. A page that has no cursor because the list ended before it is `[]` and is not fetched.
 - Q20: `COST_MIN` is the middle one of the trace costs that are not 0 (made by `extra.mjs`). A trace with no cost has the cost 0. Only traces of the users with extra data have a cost, so the cost part alone is about 5% of the traces of `small` and `heavy`; most traces of the answer come from the failed part.
-- A timed run returns the whole answer of a check: for Q12 the count and the 50 ids, for Q13 the whole list, for Q16b all 7 days, for Q21 every row.
+- Q22 and Q23 (ANU-71): a preview is the first `PREVIEW_CHARS` characters of a text (ASCII: characters = bytes). Q22: of the `input` and of the `output` of each span; ties on the start by `spanId` ascending, then `traceId` ascending. Q23: of the `input` and of the `output` of the root span of each trace; ties by `traceId` ascending. One timed run is one page: the 50 rows with their previews, in one engine call where the engine has one. The two checks are apart because the two pages can cost very different amounts: a page of spans reads 50 stored spans, which can sit in 50 different blocks of the stored text; a page of traces can come from one kept row per trace. The extra load does not change the text or the start of a span, so `extra.mjs` takes these rows from the base spans, with no random draw: `extra.ndjson` is the same file as before these checks, byte for byte.
+- A timed run returns the whole answer of a check: for Q12 the count and the 50 ids, for Q13 the whole list, for Q16b all 7 days, for Q21 every row, for Q22 and Q23 the 50 rows with their previews.
 
 ## Protocol
 
@@ -100,7 +103,7 @@ Each harness lives in `bench/<engine>/` and has one entry: `bench/<engine>/run.s
 1. **Ingest** from the ndjson file into an empty store. Timed from first byte read until the data is durable AND every index is built (include optimize, merge, index build). Report `ingest_seconds` and `disk_bytes` (the store's real size on disk).
 2. **Query** in a NEW process (or after a server restart): for each query, run it 8 times. Run 1 is `cold_ms`. Runs 2 to 8 are `warm_ms` (keep all 7 values). Time the full round trip that a client sees, results decoded in the client.
 3. **Check** each result against `truth.json`. Set `ok: false` and say why if it does not match. Never drop a failed query from the output.
-4. **Extra load** and Q12..Q21, as in "Extra data": load `extra.ndjson` into the same store (timed), then query, run and check in a NEW process like steps 2 and 3, against `truth-extra.json`.
+4. **Extra load** and Q12..Q23, as in "Extra data": load `extra.ndjson` into the same store (timed), then query, run and check in a NEW process like steps 2 and 3, against `truth-extra.json`.
 5. Write `results/<engine>-<variant>-<profile>.json`:
 
 ```json
@@ -119,4 +122,4 @@ Each harness lives in `bench/<engine>/` and has one entry: `bench/<engine>/run.s
 - Docker Desktop has 8.3 GB RAM. Name containers `tracestore-<engine>`. Stop them when you finish.
 - A harness that cannot answer a query marks it `"ok": false, "note": "not supported: ..."`. That is a finding, not a failure.
 - The harness may combine and sort the results of a few engine calls (for example: two aggregates joined by hour, the top 10 of the user sums). Then set `"client_side": true` and say in `note` what the harness does; the report marks the time with `*`. It must not read the spans themselves to compute an answer (for example every duration for Q14): that is `not supported`.
-- Q12..Q21 go in the same `queries` object (keys `Q12` .. `Q20`, with `Q16a` and `Q16b`, and `Q21a` and `Q21b`), and the extra load in `"extra": {"extra_seconds": 0, ...}`.
+- Q12..Q23 go in the same `queries` object (keys `Q12` .. `Q23`, with `Q16a` and `Q16b`, and `Q21a` and `Q21b`), and the extra load in `"extra": {"extra_seconds": 0, ...}`.

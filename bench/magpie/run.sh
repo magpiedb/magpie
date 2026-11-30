@@ -1,6 +1,6 @@
 #!/bin/sh
 # usage: bench/magpie/run.sh <dev|small|heavy> [lz4|zstd|zstd-cluster|zstd-t4] [live]  (live: zstd | zstd-cluster)
-# Not live: ingest, Q1..Q8, then the extra load and Q12..Q21 (bench/SPEC.md). Live, and the real-* profiles: Q1..Q8 only.
+# Not live: ingest, Q1..Q8, then the extra load and Q12..Q23 (bench/SPEC.md). Live, and the real-* profiles: Q1..Q8 only.
 # RESULTS=<absolute dir> writes the result file there instead of results/ (for runs that are not results).
 set -eu
 cd "$(dirname "$0")"
@@ -12,9 +12,9 @@ OUT=${RESULTS:-../../results}
 EXTRA=1
 case "$P" in real-*) EXTRA=0 ;; esac
 [ "$MODE" = live ] && EXTRA=0
-# The extra data of Q12..Q21: seconds, and the base files do not change (bench/SPEC.md). Made again when the truth is
-# from before Q21: extra.ndjson comes out the same, byte for byte.
-if [ $EXTRA = 1 ] && { [ ! -f "../../data/$P/extra.ndjson" ] || ! grep -q '"q21_hours"' "../../data/$P/truth-extra.json"; }; then
+# The extra data of Q12..Q23: seconds, and the base files do not change (bench/SPEC.md). Made again when the truth is
+# from before Q22: extra.ndjson comes out the same, byte for byte.
+if [ $EXTRA = 1 ] && { [ ! -f "../../data/$P/extra.ndjson" ] || ! grep -q '"q22_newest50"' "../../data/$P/truth-extra.json"; }; then
   node ../extra.mjs "$P" "../../data/$P"
 fi
 # This Mac's default SDK is newer than its linker; use the 26 SDK if present (same as bench/tantivy/run.sh).

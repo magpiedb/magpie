@@ -1,12 +1,13 @@
 //! Where the bytes of a store go, and what other doc store settings would make of them (ANU-69).
 //!
-//! Four ignored tests that measure a store that is already on disk. They print bytes and counts, never times.
+//! Five ignored tests that measure a store that is already on disk. They print bytes and counts, never times.
 //!
 //! ```sh
 //! DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_TRIES=3:16384,9:262144 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture
 //! DISK_STORE=<a COPY of a store> cargo test --release -p magpiedb --lib disk::merge_one -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORD=<word> [DISK_BLOCKS=16384,262144,1048576] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture
 //! ```
 
 use std::collections::{BTreeMap, HashMap};
@@ -327,6 +328,157 @@ fn recompress() {
         "store": dir, "disk_bytes_now": disk, "store_files_bytes_now": store_now,
         "stored_docs_before_compression": {"spans": docs_bytes[0], "traces": docs_bytes[1]},
         "tries": rows, "reads": reads,
+    }));
+}
+
+/// The blocks of the live documents of one segment, by Tantivy's rule (as `Blocks`): for each document, in order,
+/// the number of its block; and the bytes of each block before compression.
+fn blocks_of(doc_bytes: &[usize], block_bytes: usize) -> (Vec<usize>, Vec<u64>) {
+    let (mut of, mut sizes) = (Vec::with_capacity(doc_bytes.len()), Vec::new());
+    let (mut bytes, mut docs) = (0usize, 0usize);
+    for b in doc_bytes {
+        of.push(sizes.len());
+        (bytes, docs) = (bytes + b, docs + 1);
+        if bytes + docs * 8 > block_bytes {
+            sizes.push((bytes + docs * 4 + 4) as u64);
+            (bytes, docs) = (0, 0);
+        }
+    }
+    if docs > 0 {
+        sizes.push((bytes + docs * 4 + 4) as u64);
+    }
+    (of, sizes)
+}
+
+/// What a read of these stored documents of one index unpacks, for each block size: the blocks that hold them
+/// (each once), and their bytes before compression.
+fn unpacked(s: &Searcher, rows: &[tantivy::DocAddress], block_sizes: &[usize]) -> Vec<Value> {
+    let mut by_segment: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for a in rows {
+        by_segment.entry(a.segment_ord).or_default().push(a.doc_id);
+    }
+    by_segment.values_mut().for_each(|d| {
+        d.sort_unstable();
+        d.dedup();
+    });
+    let docs: usize = by_segment.values().map(Vec::len).sum();
+    // Per block size: (blocks, their bytes). And the bytes of the documents themselves.
+    let mut totals = vec![(0u64, 0u64); block_sizes.len()];
+    let mut own = 0u64;
+    for (ord, wanted) in &by_segment {
+        let seg = s.segment_reader(*ord);
+        let store = seg.get_store_reader(2).unwrap();
+        // The live documents in order, and the place of each wanted one among them.
+        let (mut sizes, mut places) = (Vec::new(), Vec::new());
+        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+            if wanted.binary_search(&doc).is_ok() {
+                places.push(sizes.len());
+            }
+            sizes.push(store.get_document_bytes(doc).unwrap().len());
+        }
+        own += places.iter().map(|p| sizes[*p] as u64).sum::<u64>();
+        for (total, block_bytes) in totals.iter_mut().zip(block_sizes) {
+            let (of, bytes) = blocks_of(&sizes, *block_bytes);
+            let mut blocks: Vec<usize> = places.iter().map(|p| of[*p]).collect();
+            blocks.dedup(); // in order already
+            total.0 += blocks.len() as u64;
+            total.1 += blocks.iter().map(|b| bytes[*b]).sum::<u64>();
+        }
+    }
+    block_sizes
+        .iter()
+        .zip(totals)
+        .map(|(b, t)| json!({"block_bytes": b, "stored_documents_read": docs, "blocks_unpacked": t.0, "bytes_unpacked": t.1, "bytes_of_the_documents": own}))
+        .collect()
+}
+
+/// `DISK_STORE=<store> DISK_WORD=<a word of the spans> [DISK_BLOCKS=<bytes>,...] [DISK_OUT=<file>]`: what a page of
+/// 50 rows with previews reads and unpacks (ANU-71). Three pages: the 50 newest spans with the word, the 50 newest
+/// traces, the 50 newest sessions. For each: the stored documents that the page reads now, and for the last two
+/// also what it read before (the stored span that gives each preview; a list read at least those). The blocks are
+/// counted by Tantivy's block rule on the documents of this store, for each block size of `DISK_BLOCKS`: the store
+/// as it would be with that size. The traces index always has blocks of 16,384 bytes. No times.
+#[test]
+#[ignore]
+fn page() {
+    use crate::{Filter, SearchQuery, SessionQuery, Text, TraceFilter, TraceQuery};
+    use tantivy::collector::DocSetCollector;
+    use tantivy::query::{BooleanQuery, Query, TermQuery};
+    use tantivy::schema::IndexRecordOption;
+    use tantivy::{DocAddress, Term};
+
+    let (dir, st) = open();
+    let word = env("DISK_WORD");
+    let sizes: Vec<usize> = std::env::var("DISK_BLOCKS").unwrap_or_else(|_| "16384,262144,1048576".into()).split(',').map(|b| b.parse().unwrap()).collect();
+    let (spans, ts) = st.both();
+    let fs = st.fields;
+    let n = crate::KEPT_PREVIEW_CHARS;
+    // The address of a span: the first one with these ids.
+    let span_at = |trace: &str, span: &str| -> DocAddress {
+        let term = |field, v: &str| -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(field, v), IndexRecordOption::Basic)) };
+        let q = BooleanQuery::intersection(vec![term(fs.trace_id, trace), term(fs.span_id, span)]);
+        spans.search(&q, &DocSetCollector).unwrap().into_iter().min().expect("the span of a row is in the store")
+    };
+    // The summaries of these traces, and the stored spans that give their previews (`which`: 0 the input, 1 the
+    // output, 2 both).
+    let of_traces = |traces: &[(String, usize)]| -> (Vec<DocAddress>, Vec<DocAddress>) {
+        let ids: Vec<&str> = traces.iter().map(|t| t.0.as_str()).collect();
+        let addrs = st.summary_addrs(&ts, &ids).unwrap();
+        let mut sources = Vec::new();
+        for (id, which) in traces {
+            let d: TantivyDocument = ts.doc(addrs[id]).unwrap();
+            let root = st.find_traces(&TraceQuery { filter: TraceFilter { trace_id: Some(id.clone()), ..Default::default() }, limit: 1, ..Default::default() }).unwrap().traces[0].root_span_id.clone();
+            for w in (0..2).filter(|w| *which == 2 || which == w) {
+                if d.get_first(fs.tr_texts[w]).and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()) {
+                    let from = d.get_first(fs.tr_from[w]).and_then(|v| v.as_str()).unwrap_or(&root).to_string();
+                    sources.push(span_at(id, &from));
+                }
+            }
+        }
+        (ids.iter().map(|id| addrs[*id]).collect(), sources)
+    };
+    let reads = || crate::testing::PREVIEW_READS.get();
+
+    // 1. A page of spans.
+    let before = reads();
+    let page = st.search_query(&SearchQuery { filter: Filter { text: Some(Text::words(&word)), ..Default::default() }, limit: 50, preview_chars: Some(n), ..Default::default() }).unwrap();
+    let span_reads = reads()[0] - before[0];
+    let rows: Vec<DocAddress> = page.spans.iter().map(|r| span_at(&r.trace_id, &r.span_id)).collect();
+    let span_page = json!({"rows": page.spans.len(), "stored_spans_read_by_the_call": span_reads, "span_index": unpacked(&spans, &rows, &sizes)});
+
+    // 2. A page of traces.
+    let before = reads();
+    let page = st.find_traces(&TraceQuery { limit: 50, preview_chars: Some(n), ..Default::default() }).unwrap();
+    let read = reads();
+    let (summaries, sources) = of_traces(&page.traces.iter().map(|t| (t.trace_id.clone(), 2)).collect::<Vec<_>>());
+    let trace_page = json!({
+        "rows": page.traces.len(), "stored_spans_read_by_the_call": read[0] - before[0], "summaries_read_by_the_call": read[1] - before[1],
+        "now_the_summaries_in_the_traces_index": unpacked(&ts, &summaries, &[16_384]),
+        "before_the_spans_that_give_the_previews_in_the_span_index": unpacked(&spans, &sources, &sizes),
+    });
+
+    // 3. A page of sessions: the input of the first trace and the output of the last trace of each.
+    let before = reads();
+    let page = st.find_sessions(&SessionQuery { limit: 50, ..Default::default() }).unwrap();
+    let read = reads();
+    let mut ends: Vec<(String, usize)> = Vec::new();
+    for s in &page.sessions {
+        if s.first_trace_id == s.last_trace_id {
+            ends.push((s.first_trace_id.clone(), 2));
+        } else {
+            ends.extend([(s.first_trace_id.clone(), 0), (s.last_trace_id.clone(), 1)]);
+        }
+    }
+    let (summaries, sources) = of_traces(&ends);
+    let session_page = json!({
+        "rows": page.sessions.len(), "stored_spans_read_by_the_call": read[0] - before[0], "summaries_read_by_the_call": read[1] - before[1],
+        "now_the_summaries_in_the_traces_index": unpacked(&ts, &summaries, &[16_384]),
+        "before_the_spans_that_give_the_previews_in_the_span_index": unpacked(&spans, &sources, &sizes),
+    });
+    out(&json!({
+        "what": "What a page of 50 rows with previews of 200 characters reads (crates/core/src/disk.rs, test `page`, ANU-71). No times. `stored_spans_read_by_the_call` and `summaries_read_by_the_call`: counted in the store call (testing::PREVIEW_READS). `blocks_unpacked` and `bytes_unpacked`: the doc store blocks that hold the documents of the page, each once, and their bytes before compression, by Tantivy's block rule on the live documents of this store with each block size (the store as a load with that size writes it, but for the blocks at the ends of merged segments); what the page unpacks when no block is in the cache. A trace page and a session page read summaries now (the traces index: blocks of 16,384 bytes whatever the span index has); before ANU-71 they read at least the stored span that gives each preview.",
+        "store": dir, "word": word, "preview_chars": n,
+        "span_page": span_page, "trace_page": trace_page, "session_page": session_page,
     }));
 }
 

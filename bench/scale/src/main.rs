@@ -61,6 +61,9 @@ struct Cli {
     user: String,
     /// `scores`: how many traces get a score.
     scores: u64,
+    /// `run`: how the stored spans are packed (`Options::compression` zstd level, `Options::docstore_block_bytes`).
+    zstd_level: i32,
+    block_bytes: usize,
 }
 
 impl Cli {
@@ -70,6 +73,7 @@ impl Cli {
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
+            zstd_level: 3, block_bytes: Options::default().docstore_block_bytes,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -100,6 +104,8 @@ impl Cli {
                 "--rewrite-dead" => c.rewrite_dead = true,
                 "--user" => c.user = val(&mut it)?,
                 "--scores" => c.scores = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
+                "--zstd-level" => c.zstd_level = val(&mut it)?.parse().map_err(bad(a))?,
+                "--block-bytes" => c.block_bytes = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -127,7 +133,7 @@ impl Cli {
     }
     fn json(&self) -> Value {
         json!({"spans": self.spans, "span_bytes": self.span_bytes, "spans_per_trace": self.spans_per_trace, "users": self.users,
-            "store": self.dir(), "name": self.name(), "threads": self.threads, "cluster": self.cluster, "durability": self.durability, "heap_mb": self.heap_mb,
+            "store": self.dir(), "name": self.name(), "threads": self.threads, "cluster": self.cluster, "zstd_level": self.zstd_level, "docstore_block_bytes": self.block_bytes, "durability": self.durability, "heap_mb": self.heap_mb,
             "commit_mb": self.commit_mb, "max_rss_gb": self.max_rss_gb, "min_free_disk_gb": self.min_free_gb, "keep": self.keep,
             "query_only": self.query_only, "out": self.out(), "interleave": self.interleave, "seed": self.seed,
             "verify": self.verify, "disk_factor": self.disk_factor, "conc_secs": self.conc_secs, "conc_threads": self.conc_threads})
@@ -437,6 +443,8 @@ fn cmd_run(cli: Cli) -> i32 {
         let t_ing = Instant::now();
         let opts = Options { writer_heap_bytes: (cli.heap_mb * MB) as usize, indexing_threads: cli.threads, cluster_by_trace: cli.cluster,
             commit_interval: None, // the harness commits every --commit-mb
+            compression: magpiedb::Compression::Zstd(cli.zstd_level),
+            docstore_block_bytes: cli.block_bytes,
             durability: match cli.durability.as_str() { "os" => magpiedb::Durability::Os, "disk" => magpiedb::Durability::Disk, _ => magpiedb::Durability::None },
             ..Options::default() };
         let store = match Store::open(&dir, opts) {

@@ -1,6 +1,6 @@
 // Checks data/<profile>/truth-extra.json the slow, obvious way, without the code of extra.mjs: loads spans.ndjson and
 // then extra.ndjson as SPEC says a harness must (a span or score line replaces the one with the same key, in file order),
-// then answers Q12..Q21 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
+// then answers Q12..Q23 by full scans. usage: node bench/extra-verify.mjs <profile> [dataDir]. Exit 1 on a difference.
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -123,6 +123,13 @@ got.q21_hours = [...h21.values()].sort((a, b) => a.h - b.h || (a.model < b.model
   const v = r.d.sort((a, b) => a - b);
   return [r.h, r.model, v.length, r.cost, v[Math.max(1, Math.ceil(v.length * 95 / 100)) - 1]];
 });
+
+// Q22: the spans with the word WORD, the 50 newest (start descending, then spanId, then traceId) with their previews.
+const q22 = all.filter(s => s.word);
+got.q22_spans = q22.length;
+got.q22_newest50 = q22.sort((a, b) => b.start - a.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.t < b.t ? -1 : 1)).slice(0, 50).map(s => [s.id, s.inPrev, s.outPrev]);
+// Q23: the 50 newest traces with the previews of their root spans.
+got.q23_newest50 = [...tr].sort((a, b) => cmp([a.start, a.id], [b.start, b.id])).slice(0, 50).map(t => [t.id, t.root.inPrev, t.root.outPrev]);
 
 let bad = 0;
 for (const [k, v] of Object.entries(got)) {

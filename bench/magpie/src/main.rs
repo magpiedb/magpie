@@ -3,7 +3,7 @@
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
 //   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
-//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q21, added to the result of query)
+//   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q23, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
 //   | zstd<level>-b<block bytes> (doc store settings, for example zstd9-b262144)
 //   magpie-bench repeats <spans.ndjson> <out.json> [full-history]   (how much of the text is a repeat: repeats.rs)
@@ -17,7 +17,7 @@ use std::time::Instant;
 use magpiedb::{
     AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, NumRange, Options, Order, Percentile, ScoreAggregateQuery, ScoreFilter, ScoreGroupBy, Score, SessionFilter,
     SessionQuery,
-    Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
+    SearchQuery, Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -554,7 +554,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     Ok(())
 }
 
-/// The checks Q12..Q21 on the store after `extra`, added to the result file that `query` wrote.
+/// The checks Q12..Q23 on the store after `extra`, added to the result file that `query` wrote.
 fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::Result<()> {
     let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
     let ext: Value = serde_json::from_slice(&fs::read(dir.with_extension("extra.json"))?).unwrap();
@@ -776,6 +776,50 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         }
     }
 
+    // Q22, Q23: a page of 50 rows with previews (ANU-71), one store call each. What one call read is counted in the
+    // note: stored spans (the span index: a read unpacks a doc store block) and summaries (the traces index).
+    let rows = |v: &Value| -> Vec<(String, String, String)> {
+        v.as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap().to_string(), r[1].as_str().unwrap().to_string(), r[2].as_str().unwrap().to_string())).collect()
+    };
+    let read_by = |call: &dyn Fn()| -> [u64; 2] {
+        let before = magpiedb::testing::PREVIEW_READS.get();
+        call();
+        let after = magpiedb::testing::PREVIEW_READS.get();
+        [after[0] - before[0], after[1] - before[1]]
+    };
+    let old = |k: &str| json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("MISMATCH truth-extra.json has no {k}: run node bench/extra.mjs <profile> again") });
+    let word = ps("WORD");
+    let with_word = Filter { text: Some(Text::words(&word)), ..Default::default() };
+    let q22 = SearchQuery { filter: with_word.clone(), sort: Sort::Newest, limit: 50, cursor: None, preview_chars: Some(chars) };
+    q.insert("Q22".into(), if t["q22_newest50"].is_array() && store.count(&with_word).unwrap() == n("q22_spans") {
+        let want22 = rows(&t["q22_newest50"]);
+        let read = read_by(&|| drop(store.search_query(&q22).unwrap()));
+        bench(
+            || store.search_query(&q22).unwrap().spans.into_iter().map(|s| (s.span_id, s.input_preview.unwrap_or_default(), s.output_preview.unwrap_or_default())).collect::<Vec<_>>(),
+            |got| eq(got, &want22, format!(
+                "{} rows; a page of 50 search results with previews: one search_query (the word {word:?}, Newest, limit 50, previewChars {chars}). One call read {} stored spans and {} summaries. Checked too: count = {}",
+                got.len(), read[0], read[1], n("q22_spans"))))
+    } else {
+        old("q22_newest50 with the count of the store")
+    });
+    let q23 = TraceQuery { limit: 50, preview_chars: Some(chars), ..Default::default() };
+    q.insert("Q23".into(), if t["q23_newest50"].is_array() {
+        let want23 = rows(&t["q23_newest50"]);
+        let read = read_by(&|| drop(store.find_traces(&q23).unwrap()));
+        bench(
+            || store.find_traces(&q23).unwrap().traces.into_iter().map(|r| (r.trace_id, r.input_preview.unwrap_or_default(), r.output_preview.unwrap_or_default())).collect::<Vec<_>>(),
+            |got| eq(got, &want23, format!(
+                "{} rows; a page of 50 traces with previews: one find_traces (Newest, limit 50, previewChars {chars}). One call read {} stored spans and {} summaries",
+                got.len(), read[0], read[1])))
+    } else {
+        old("q23_newest50")
+    });
+    // Q13 again, only to count what one call reads (not timed here).
+    let read13 = read_by(&|| drop(store.find_sessions(&q13).unwrap()));
+    if let Some(note) = q.get_mut("Q13").and_then(|v| v.get_mut("note")) {
+        *note = json!(format!("{}. One call read {} stored spans and {} summaries", note.as_str().unwrap_or(""), read13[0], read13[1]));
+    }
+
     let mut result: Value = serde_json::from_slice(&fs::read(out)?).unwrap();
     for (k, v) in &q {
         result["queries"][k] = v.clone();
@@ -783,7 +827,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     result["extra"] = json!({
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
-        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q21 in a new read-only process after that.",
+        "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;
