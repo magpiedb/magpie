@@ -569,6 +569,8 @@ pub mod testing {
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
+        /// The writer thread of a store that this thread opens panics at its first write.
+        pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -628,6 +630,8 @@ struct Writer {
     cache: FactCache,
     /// A trace with at least this many spans is a big one (`Facts`): `BIG_TRACE_SPANS`, or what a test set.
     big_from: usize,
+    /// `testing::PANIC_IN_WRITER`.
+    panic_in_apply: bool,
     /// Text bytes and count of the spans written lately (the last `SIZE_WINDOW_SPANS` to twice that many, kept in
     /// each commit): the average span size sets the merge limit.
     text_bytes: u64,
@@ -727,6 +731,9 @@ impl Writer {
     }
 
     fn apply(&mut self, op: Prepared) -> Result<()> {
+        if self.panic_in_apply {
+            panic!("testing::PANIC_IN_WRITER");
+        }
         self.dirty = true;
         match op {
             Prepared::Spans { replace, items } => {
@@ -1231,6 +1238,21 @@ impl Writer {
             shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
         };
         let failed = |shared: &Shared| shared.failed.lock().unwrap().clone().map(|m| refuse(format!("the store's writer failed earlier: {m}")));
+        // If this thread ends by a panic, a caller that waits for room in the queue would wait for ever: nobody
+        // else takes spans out of it. Say that the writer failed and wake the callers. (Found with a planted bug
+        // that made `Facts::take` panic: a model test then hung in `Store::submit`. ANU-64.)
+        struct Panicked(Arc<Shared>);
+        impl Drop for Panicked {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    self.0.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| "the writer thread panicked".into());
+                    // With the lock of the callers' wait, so that none misses the call between its look and its wait.
+                    let _queued = self.0.queued.lock().unwrap_or_else(|e| e.into_inner());
+                    self.0.space.notify_all();
+                }
+            }
+        }
+        let _panicked = Panicked(shared.clone());
         let mut deadline: Option<Instant> = None;
         // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
         let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
@@ -1851,6 +1873,7 @@ impl Store {
                 pending: HashMap::new(),
                 cache: FactCache::default(),
                 big_from: testing::BIG_TRACE_SPANS.get(),
+                panic_in_apply: testing::PANIC_IN_WRITER.get(),
                 text_bytes,
                 spans: spans_sized,
                 merge_limit_docs: 0,
@@ -2018,6 +2041,10 @@ impl Store {
         {
             let mut queued = f.shared.queued.lock().unwrap();
             while *queued > 0 && *queued + bytes > f.max_queued_bytes {
+                // The writer thread makes the room. If it ended by a panic, no room comes (`Writer::run`).
+                if let Some(m) = f.shared.failed.lock().unwrap().clone() {
+                    return Err(refuse(format!("the store's writer failed earlier: {m}")));
+                }
                 queued = f.shared.space.wait(queued).unwrap();
             }
             *queued += bytes;
@@ -2476,5 +2503,26 @@ mod tests {
             }
         }
         assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");
+    }
+    /// A writer thread that ends by a panic must not leave a caller waiting for room in the queue. The queue holds
+    /// one write here: the first write goes in and the writer panics on it, so the room of the second never comes.
+    /// Before ANU-64 the second write waited for ever.
+    #[test]
+    fn a_writer_that_panics_fails_the_callers() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("magpie-writer-panic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        testing::PANIC_IN_WRITER.set(true);
+        let st = Store::open(&dir, Options { commit_interval: None, durability: Durability::None, max_queued_bytes: 1, ..Default::default() });
+        testing::PANIC_IN_WRITER.set(false);
+        let st = Arc::new(st?);
+        st.write([span("t", "a", 1)])?;
+        let (tx, rx) = mpsc::channel();
+        let second = st.clone();
+        std::thread::spawn(move || tx.send(second.write([span("t", "b", 2)])));
+        let got = rx.recv_timeout(Duration::from_secs(30)).expect("the second write still waits for room in the queue");
+        assert!(matches!(&got, Err(e) if e.to_string().contains("the writer thread panicked")), "{got:?}");
+        assert!(st.commit().is_err());
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }
