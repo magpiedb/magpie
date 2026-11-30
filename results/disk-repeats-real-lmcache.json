@@ -1,0 +1,125 @@
+{
+  "all_text_after_zstd": [
+    {
+      "block_bytes": 16384,
+      "bytes": 633923154,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 262144,
+      "bytes": 216021576,
+      "zstd_level": 9
+    }
+  ],
+  "chunk": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 21234139,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 12346210,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 105278723,
+    "different_pieces": 123901,
+    "pieces": 2232513,
+    "repeat_bytes": {
+      "all": 2334279865,
+      "earlier_in_the_same_span": 248794,
+      "in_an_earlier_span_of_the_trace": 2294382303,
+      "only_in_another_trace": 39648768
+    },
+    "repeat_share_of_text": {
+      "all": 0.9568,
+      "earlier_in_the_same_span": 0.0001,
+      "in_an_earlier_span_of_the_trace": 0.9405,
+      "only_in_another_trace": 0.0163
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 14810361,
+      "span_list_entries": 7722718
+    }
+  },
+  "chunk_rule": "gear hash h = (h << 1) + GEAR[byte], GEAR = 256 numbers of splitmix64 from 1; a cut where the top 10 bits of h are zero; pieces of 256 to 8,192 bytes",
+  "file": "data/real-lmcache/spans.ndjson",
+  "file_bytes": 2525562750,
+  "full_history": false,
+  "line": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 11860254,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 8351322,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 44356049,
+    "different_pieces": 525182,
+    "pieces": 48503664,
+    "repeat_bytes": {
+      "all": 2395202539,
+      "earlier_in_the_same_span": 4136574,
+      "in_an_earlier_span_of_the_trace": 2348839018,
+      "only_in_another_trace": 42226947
+    },
+    "repeat_share_of_text": {
+      "all": 0.9818,
+      "earlier_in_the_same_span": 0.0017,
+      "in_an_earlier_span_of_the_trace": 0.9628,
+      "only_in_another_trace": 0.0173
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 6456613,
+      "span_list_entries": 5012472
+    }
+  },
+  "message": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 633073380,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 215086940,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 2431628423,
+    "different_pieces": 82510,
+    "pieces": 92706,
+    "repeat_bytes": {
+      "all": 7930165,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 1532834,
+      "only_in_another_trace": 6397331
+    },
+    "repeat_share_of_text": {
+      "all": 0.0033,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.0006,
+      "only_in_another_trace": 0.0026
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 352508999,
+      "span_list_entries": 52255044
+    }
+  },
+  "spans": 48034,
+  "text_bytes": 2439558588,
+  "traces": 767,
+  "what": "How much of the text (input and output) of a data set is a repeat (bench/magpie/src/repeats.rs). No store, no times. A piece is a repeat when the same bytes were a piece before. `bytes_if_each_piece_is_stored_once` is the text that is left when every different piece is kept once: an UPPER BOUND of what 'store repeated text once' can save in the stored spans (it does not count the list of pieces that each span then needs: 8 to 16 bytes per piece). `after_zstd`: the bytes in blocks that are compressed alone, as the doc store does it. `words`: counted with a short copy of the store's word rules (letters and digits; a character from U+2E80 on is one word), so they are close to the store's counts, not equal.",
+  "words_of_all_text": {
+    "positions": 353600029,
+    "span_list_entries": 52719111
+  }
+}
