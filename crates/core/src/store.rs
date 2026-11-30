@@ -265,7 +265,8 @@ pub struct DropReport {
     /// The cutoff used (ms): the given time, rounded down to a whole hour.
     pub cutoff: i64,
     pub spans_dropped: u64,
-    /// Traces that lost all their spans: their summaries and their scores are gone too.
+    /// Traces that lost all their spans: their summaries and their scores are gone too. So are the scores on a
+    /// session that lost its last trace.
     pub traces_dropped: u64,
     /// Traces that keep the spans from the cutoff on: their summaries were made again from those.
     pub traces_cut: u64,
@@ -717,7 +718,8 @@ impl Writer {
             let mut ids: Vec<Term> = Vec::new();
             for seg in ts.segment_readers() {
                 let ff = seg.fast_fields();
-                let (num, id) = (ff.u64(f::TRACE_NUM)?, ff.str(f::TRACE_ID)?.expect("the schema has a trace id column"));
+                // No trace id in the segment: it has no summary (only scores on sessions, rows, the commit record).
+                let (num, Some(id)) = (ff.u64(f::TRACE_NUM)?, ff.str(f::TRACE_ID)?) else { continue };
                 each_live(&*old_traces, seg, |doc| {
                     if num.first(doc).is_some_and(|n| !cut.contains_key(&n)) {
                         ids.extend(column_text(&id, doc)?.map(|t| Term::from_field_text(fs.trace_id, &t)));
@@ -880,8 +882,13 @@ impl Writer {
             let skip = |n: u64| nums.contains(&n) || dropped.is_some_and(|d| d.traces.contains(n)) || erased.is_some_and(|d| d.contains(n));
             for (id, row) in session::rebuild(&self.treader.searcher(), &self.fields, &sessions, &skip, parts)? {
                 self.traces.delete_term(Term::from_field_text(self.fields.ss_id, &id));
-                if let Some(doc) = row {
-                    self.traces.add_document(doc)?;
+                match row {
+                    Some(doc) => drop(self.traces.add_document(doc)?),
+                    // The drop took the last trace of the session: the scores on the session go with it, as the
+                    // scores of a dropped trace do. (A delete does the same in `delete_inner`. In any other commit
+                    // a session with no trace left keeps its scores: its traces moved, or one `delete_trace` ran.)
+                    None if dropped.is_some() => drop(self.traces.delete_term(Term::from_field_text(self.fields.sc_session, &id))),
+                    None => {}
                 }
             }
         }
@@ -1840,12 +1847,14 @@ impl Store {
         Ok(n)
     }
 
-    /// Adds scores. A score replaces the stored score with the same trace, span, name and source.
+    /// Adds scores. A score replaces the stored score with the same target (trace, span or session), name, source,
+    /// author and eval id. A batch with one invalid score is refused whole (`Score`: the rules of the types).
     pub fn write_scores(&self, scores: impl IntoIterator<Item = Score>) -> Result<usize> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
         }
-        let scores: Vec<Score> = scores.into_iter().collect();
+        // Normalized before the log record is made: the record then holds what the index holds (and no NaN).
+        let scores: Vec<Score> = scores.into_iter().map(Score::normalized).collect::<Result<_>>()?;
         let docs = scores.iter().cloned().map(|s| self.fields.score_to_doc(s)).collect::<Result<Vec<_>>>()?;
         let n = docs.len();
         if n > 0 {
@@ -1854,7 +1863,8 @@ impl Store {
         Ok(n)
     }
 
-    /// Removes a trace: its spans, its scores and its summary. Takes effect at the next commit. To delete for
+    /// Removes a trace: its spans, its scores and its summary. Takes effect at the next commit. The scores on its
+    /// session stay, also when it was the last trace of the session (`delete_traces` takes them). To delete for
     /// privacy (many traces, a user, a session, an answer that says what went, the bytes off the disk), use
     /// `delete_traces` and `purge_deleted`.
     pub fn delete_trace(&self, trace_id: &str) -> Result<()> {
@@ -1865,6 +1875,8 @@ impl Store {
     /// are per hour, so whole rows go and the sums stay exact). Returns what went, with the cutoff used.
     ///
     /// - A trace with all its spans before the cutoff goes whole: its spans, its summary and its scores.
+    /// - A session that has no trace left after the drop loses the scores on it (`Score::session_id`). A score on
+    ///   a session that never had a trace stays: nothing says how old it is.
     /// - A trace with spans on both sides keeps the spans from the cutoff on. Its summary is made again from those
     ///   (so its start, its root and its sums can change), and it keeps its scores.
     /// - Session rows and saved sums are exact after it.

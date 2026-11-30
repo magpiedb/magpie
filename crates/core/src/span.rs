@@ -417,6 +417,11 @@ pub(crate) mod f {
     /// The first trace (the input preview) and the last trace (the output preview).
     pub const SS_FIRST_TRACE: &str = "ss_first_trace";
     pub const SS_LAST_TRACE: &str = "ss_last_trace";
+    // score, added with schema 8 (score.rs): the session it is on, its type, who gave it, the eval that made it
+    pub const SC_SESSION: &str = "sc_session";
+    pub const SC_TYPE: &str = "sc_type";
+    pub const SC_AUTHOR: &str = "sc_author";
+    pub const SC_EVAL: &str = "sc_eval";
 }
 
 /// Resolved fields, so hot paths do not look names up.
@@ -503,6 +508,10 @@ pub(crate) struct Fields {
     pub ss_counts: [Field; 6],
     /// First trace, last trace.
     pub ss_ends: [Field; 2],
+    pub sc_session: Field,
+    pub sc_type: Field,
+    pub sc_author: Field,
+    pub sc_eval: Field,
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -584,7 +593,7 @@ pub(crate) fn schema() -> Schema {
     b.add_text_field(f::SC_NAME, exact.clone());
     b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
     b.add_text_field(f::SC_LABEL, exact.clone());
-    b.add_text_field(f::SC_SOURCE, exact);
+    b.add_text_field(f::SC_SOURCE, exact.clone());
     b.add_text_field(f::SC_COMMENT, stored.clone());
     b.add_i64_field(f::SC_AT, FAST | STORED);
     b.add_text_field(f::CM_UNDO, stored);
@@ -601,12 +610,16 @@ pub(crate) fn schema() -> Schema {
     for name in [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS] {
         b.add_u64_field(name, FAST);
     }
+    for name in [f::SC_SESSION, f::SC_TYPE, f::SC_AUTHOR, f::SC_EVAL] {
+        b.add_text_field(name, exact.clone());
+    }
     b.build()
 }
 
 /// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`). 6: the tokenizer (pairs, marks, case rules).
 /// 7: cached and reasoning tokens, time to first token, input and output cost, on spans, summaries, saved sums and session rows.
-pub(crate) const SCHEMA_VERSION: u32 = 7;
+/// 8: scores on a session, score types, author and eval id (`sc_session`, `sc_type`, `sc_author`, `sc_eval`).
+pub(crate) const SCHEMA_VERSION: u32 = 8;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -719,6 +732,10 @@ impl Fields {
                 g(f::SS_COST_NANOS)?,
             ],
             ss_ends: [g(f::SS_FIRST_TRACE)?, g(f::SS_LAST_TRACE)?],
+            sc_session: g(f::SC_SESSION)?,
+            sc_type: g(f::SC_TYPE)?,
+            sc_author: g(f::SC_AUTHOR)?,
+            sc_eval: g(f::SC_EVAL)?,
         })
     }
 

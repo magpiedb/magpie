@@ -261,7 +261,8 @@ pub struct TraceFilter {
     pub not: Option<Box<TraceFilter>>,
 }
 
-/// A condition on the scores of a trace (on the trace itself or on one of its spans).
+/// Conditions on a score. All set conditions must hold. In a trace query (`any_score`): on the scores of a trace
+/// (on the trace itself or on one of its spans). In `Store::aggregate_scores`: on the scores that are summed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScoreFilter {
@@ -272,6 +273,14 @@ pub struct ScoreFilter {
     pub max: Option<f64>,
     pub label: Option<String>,
     pub source: Option<String>,
+    /// `Score::author_id`.
+    pub author_id: Option<String>,
+    /// `Score::eval_id`.
+    pub eval_id: Option<String>,
+    /// at >= from (ms): the time of the score, not of its trace.
+    pub from: Option<i64>,
+    /// at < to (ms).
+    pub to: Option<i64>,
 }
 
 /// Traces that match `filter`, whose root span matches `root`, and that have, for each entry of `any_span`, at
@@ -530,7 +539,7 @@ pub struct Percentile {
 
 impl Percentile {
     /// p in ten-thousandths of a percent, so that ranks are exact integers (in floats, 99.9 * 1000 / 100 > 999).
-    fn p_e4(&self) -> Result<u32> {
+    pub(crate) fn p_e4(&self) -> Result<u32> {
         let x = self.p * 10_000.0;
         let r = x.round();
         if !(0.0..=1_000_000.0).contains(&r) || (x - r).abs() > 1e-6 {
@@ -734,14 +743,26 @@ impl Store {
 
     /// Every score of one trace (on the trace and on its spans), ordered by time, then name.
     pub fn get_scores(&self, trace_id: &str) -> Result<Vec<Score>> {
+        self.scores_of(term(self.fields.trace_id, trace_id))
+    }
+
+    /// Every score on one session, ordered by time, then name. Only the scores on the session itself
+    /// (`Score::session_id`): the scores of its traces are in `get_scores`. A session can have scores before it has
+    /// a trace.
+    pub fn get_session_scores(&self, session_id: &str) -> Result<Vec<Score>> {
+        self.scores_of(term(self.fields.sc_session, session_id))
+    }
+
+    fn scores_of(&self, target: Box<dyn Query>) -> Result<Vec<Score>> {
         let s = self.tsearcher();
-        let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), self.of_type(DOC_SCORE)]);
+        let q = BooleanQuery::intersection(vec![target, self.of_type(DOC_SCORE)]);
         let mut scores = s
             .search(&q, &DocSetCollector)?
             .into_iter()
             .map(|a| Ok(self.fields.score_from_doc(&s.doc::<TantivyDocument>(a)?)))
             .collect::<Result<Vec<_>>>()?;
-        scores.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source).cmp(&(b.at, &b.name, &b.span_id, &b.source)));
+        let key = |s: &Score| (s.at, s.name.clone(), s.span_id.clone(), s.source.clone(), s.author_id.clone(), s.eval_id.clone());
+        scores.sort_by_key(key);
         Ok(scores)
     }
 
@@ -888,20 +909,26 @@ impl Store {
         Ok(())
     }
 
-    /// "The trace has a score that meets `cond`", for each condition: always a join (scores are few).
+    /// "The trace has a score that meets `cond`", for each condition: always a join (scores are few). A score on a
+    /// session has no trace: it meets no condition of a trace.
     fn plan_scores(&self, conds: &[ScoreFilter], out: &mut Vec<Plan>) {
+        out.extend(conds.iter().map(|sc| Plan::Scores(self.score_query(sc))));
+    }
+
+    /// The scores that meet `sc`: a query on the traces index (only scores have a score name).
+    pub(crate) fn score_query(&self, sc: &ScoreFilter) -> Box<dyn Query> {
         let fs = &self.fields;
-        for sc in conds {
-            let mut c = vec![term(fs.sc_name, &sc.name)];
-            c.extend(sc.label.as_deref().map(|v| term(fs.sc_label, v)));
-            c.extend(sc.source.as_deref().map(|v| term(fs.sc_source, v)));
-            if sc.min.is_some() || sc.max.is_some() {
-                // + 0.0 turns -0.0 into 0.0, as the writer does
-                let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
-                c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
-            }
-            out.push(Plan::Scores(Box::new(BooleanQuery::intersection(c))));
+        let mut c = vec![term(fs.sc_name, &sc.name)];
+        for (field, v) in [(fs.sc_label, &sc.label), (fs.sc_source, &sc.source), (fs.sc_author, &sc.author_id), (fs.sc_eval, &sc.eval_id)] {
+            c.extend(v.as_deref().map(|v| term(field, v)));
         }
+        if sc.min.is_some() || sc.max.is_some() {
+            // + 0.0 turns -0.0 into 0.0, as the writer does
+            let b = |v: Option<f64>| v.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_f64(fs.sc_value, v + 0.0)));
+            c.push(Box::new(RangeQuery::new(b(sc.min), b(sc.max))));
+        }
+        c.extend(time_range(fs.sc_at, sc.from, sc.to));
+        Box::new(BooleanQuery::intersection(c))
     }
 
     /// Runs the joins of a plan and gives the query on the traces index; it matches summaries only. None: no trace
@@ -2030,15 +2057,15 @@ impl TopByTime {
 }
 
 /// Distinct values of a string column over all matching docs (the cross-span "join" of find_traces).
-struct DistinctStr(&'static str);
-struct DistinctStrSeg(StrColumn, Vec<u64>);
+pub(crate) struct DistinctStr(pub(crate) &'static str);
+/// None: no document of the segment has a value (a segment of the traces index with no trace id: session scores).
+pub(crate) struct DistinctStrSeg(Option<StrColumn>, Vec<u64>);
 
 impl Collector for DistinctStr {
     type Fruit = HashSet<String>;
     type Child = DistinctStrSeg;
     fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<DistinctStrSeg> {
-        let col = seg.fast_fields().str(self.0)?.unwrap_or_else(|| panic!("{} has no fast column", self.0));
-        Ok(DistinctStrSeg(col, Vec::new()))
+        Ok(DistinctStrSeg(seg.fast_fields().str(self.0)?, Vec::new()))
     }
     fn requires_scoring(&self) -> bool {
         false
@@ -2051,17 +2078,19 @@ impl Collector for DistinctStr {
 impl SegmentCollector for DistinctStrSeg {
     type Fruit = Vec<String>;
     fn collect(&mut self, doc: DocId, _: Relevance) {
-        self.1.extend(self.0.term_ords(doc));
+        if let Some(col) = &self.0 {
+            self.1.extend(col.term_ords(doc));
+        }
     }
     fn harvest(mut self) -> Vec<String> {
         // Ordinals are per segment: turn them into strings before segments are merged.
         self.1.sort_unstable();
         self.1.dedup();
-        ords_to_strings(&self.0, &self.1)
+        self.0.map_or_else(Vec::new, |col| ords_to_strings(&col, &self.1))
     }
 }
 
-fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
+pub(crate) fn ords_to_strings(col: &StrColumn, sorted_ords: &[u64]) -> Vec<String> {
     let mut out = Vec::with_capacity(sorted_ords.len());
     let found = col
         .dictionary()
@@ -2574,7 +2603,7 @@ fn merge_groups(out: &mut Groups, more: impl IntoIterator<Item = ((GroupKey, Opt
 }
 
 /// The key of an attribute term: its value bytes (`[type][value]`). None: not a string, a number or a boolean.
-fn attr_key(value: &[u8]) -> Option<GroupKey> {
+pub(crate) fn attr_key(value: &[u8]) -> Option<GroupKey> {
     let v = ValueBytes::wrap(value);
     Some(match Type::from_code(*value.first()?)? {
         Type::Str => GroupKey::Str(v.as_str()?.to_string()),

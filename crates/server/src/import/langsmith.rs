@@ -155,14 +155,10 @@ pub(super) fn map(run: &Value) -> Result<(Span, Vec<Score>), String> {
             let Some(avg) = number(stat.get("avg")).filter(|a| a.is_finite()) else { continue };
             let n = stat.get("n").and_then(Value::as_u64).unwrap_or(1);
             scores.push(Score {
-                trace_id: trace_id.clone(),
                 span_id: parent.is_some().then(|| id.clone()),
-                name,
-                value: avg,
-                label: None,
                 source: Some("langsmith".into()),
                 comment: (n > 1).then(|| format!("the average of {n} feedback values")),
-                at: ended_at.unwrap_or(started_at),
+                ..Score::new(trace_id.clone(), name, avg, ended_at.unwrap_or(started_at))
             });
         }
     }

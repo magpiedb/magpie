@@ -50,6 +50,16 @@
 //!   largest cost, it gets none. This is done once, at write time: an export loaded into a store with a table of
 //!   three times the prices gives the same answers.
 //! - `error_text` is `text` on the error message alone.
+//! - scores: one per target (a trace, a span of it, or a session), name, source, author and eval id; a later one with
+//!   the same key replaces. A label with no value is a category with the value 0. The scores on a session go with a
+//!   `delete_traces` that names the session or takes its last trace, and with a `drop_before` that takes its last
+//!   trace; `delete_trace` leaves them, and so does a trace that moves to another session.
+//! - sums of scores (`aggregate_scores`): every group is computed from the live scores and the live traces as they
+//!   are at the commit. The key of the trace comes from its live spans (every model, tag, environment and service
+//!   of a span; the user, session and name of the summary; the attributes of the root span); a score with no live
+//!   trace has no key, and does not count with a trace filter. A score on a span counts once. The average is the
+//!   sum as a real number (one big whole number, not the store's method), rounded once, divided by the count of the
+//!   scores that are not a category.
 //! - the light list of a trace (`trace_spans`) is `get_trace` without the text; `get_span` is one span of it.
 //! - `export` is the live spans, each as often as it is live, oldest first; `export_scores` is the scores. On a
 //!   third of the commits the lines go into an empty store with `write` and `write_scores`, and that store is
@@ -616,7 +626,8 @@ fn span_ref(s: &Span, n: Option<usize>) -> SpanRef {
 
 // ---------------------------------------------------------------- reference: store
 
-type ScoreKey = (String, String, String, String);
+/// Trace, span, name, source, session, author, eval id.
+type ScoreKey = [String; 7];
 
 /// The documented write-time normalization: `Some("")` is "not set" (so an empty parent makes a root and an
 /// empty error message is no failure), empty tags are dropped.
@@ -639,8 +650,146 @@ fn written(s: &Span, table: bool) -> Span {
 }
 
 fn score_key(s: &Score) -> ScoreKey {
-    // `s` is normalized: "" never occurs, so None and Some("") cannot collide.
-    (s.trace_id.clone(), s.span_id.clone().unwrap_or_default(), s.name.clone(), s.source.clone().unwrap_or_default())
+    // `s` is normalized: "" never occurs in an optional field, so None and Some("") cannot collide. A score on a
+    // session has the trace id "".
+    let o = |v: &Option<String>| v.clone().unwrap_or_default();
+    [s.trace_id.clone(), o(&s.span_id), s.name.clone(), o(&s.source), o(&s.session_id), o(&s.author_id), o(&s.eval_id)]
+}
+
+/// The score meets every condition of the filter.
+fn score_meets(c: &ScoreFilter, s: &Score) -> bool {
+    let eq = |want: &Option<String>, have: &Option<String>| want.as_ref().is_none_or(|w| have.as_ref() == Some(w));
+    s.name == c.name
+        && c.min.is_none_or(|m| s.value >= m)
+        && c.max.is_none_or(|m| s.value <= m)
+        && eq(&c.label, &s.label)
+        && eq(&c.source, &s.source)
+        && eq(&c.author_id, &s.author_id)
+        && eq(&c.eval_id, &s.eval_id)
+        && c.from.is_none_or(|t| s.at >= t)
+        && c.to.is_none_or(|t| s.at < t)
+}
+
+/// The sum of numbers as a real number, rounded once to the nearest number (ties to even). Every value goes into
+/// one big whole number of units of 2^-1074, one pile for the numbers above zero and one for those below. (The
+/// store keeps parts that do not overlap, score_agg.rs: another method.)
+fn exact_sum(values: &[f64]) -> f64 {
+    // 2,098 bits hold any number; the rest holds the carries of many numbers
+    const LIMBS: usize = 40;
+    let mut piles = [[0u64; LIMBS]; 2];
+    for v in values {
+        let bits = v.to_bits();
+        let (exp, frac) = ((bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
+        assert!(exp < 0x7ff, "not a finite number: {v}");
+        // the value is m * 2^(shift - 1074)
+        let (m, shift) = if exp == 0 { (frac, 0) } else { (frac | 1 << 52, exp - 1) };
+        let pile = &mut piles[(bits >> 63) as usize];
+        let (mut i, mut x) = ((shift / 64) as usize, (m as u128) << (shift % 64));
+        while x != 0 {
+            let sum = pile[i] as u128 + (x & u64::MAX as u128);
+            pile[i] = sum as u64;
+            x = (x >> 64) + (sum >> 64);
+            i += 1;
+        }
+    }
+    let below = piles[0].iter().rev().lt(piles[1].iter().rev());
+    let (big, small) = if below { (&piles[1], &piles[0]) } else { (&piles[0], &piles[1]) };
+    let mut mag = [0u64; LIMBS];
+    let mut borrow = false;
+    for i in 0..LIMBS {
+        let (d, b1) = big[i].overflowing_sub(small[i]);
+        let (d, b2) = d.overflowing_sub(borrow as u64);
+        (mag[i], borrow) = (d, b1 || b2);
+    }
+    let bit = |i: u64| mag[(i / 64) as usize] >> (i % 64) & 1;
+    let Some(top) = (0..LIMBS).rev().find(|i| mag[*i] != 0) else { return 0.0 };
+    let h = top as u64 * 64 + 63 - mag[top].leading_zeros() as u64;
+    let sign = (below as u64) << 63;
+    if h < 53 {
+        return f64::from_bits(sign | mag[0]); // it fits: a number with the smallest exponent (or below it)
+    }
+    // the 53 bits from the top, rounded by the bits below them
+    let mut s = h - 52;
+    let mut t = (0..53).fold(0u64, |t, j| t | bit(s + j) << j);
+    let rest = (0..s - 1).any(|i| bit(i) == 1);
+    if bit(s - 1) == 1 && (rest || t & 1 == 1) {
+        t += 1;
+        if t == 1 << 53 {
+            (t, s) = (t >> 1, s + 1);
+        }
+    }
+    assert!(s + 1 < 0x7ff, "the sum does not fit a number");
+    f64::from_bits(sign | (s + 1) << 52 | t & ((1 << 52) - 1))
+}
+
+/// The values of a trace field or of an attribute of the root span, for a trace (its summary `t`, its live spans).
+/// Each value once. Empty: the trace has none.
+fn trace_keys(g: &ScoreGroupBy, t: &TraceRef, spans: &[&Span]) -> Vec<GroupKey> {
+    let each = |of: &dyn Fn(&Span) -> Vec<String>| -> Vec<GroupKey> {
+        let all: BTreeSet<String> = spans.iter().flat_map(|s| of(s)).collect();
+        all.into_iter().map(GroupKey::Str).collect()
+    };
+    let one = |v: &Option<String>| v.iter().cloned().map(GroupKey::Str).collect();
+    match g {
+        ScoreGroupBy::TraceField(TraceField::Model) => each(&|s| s.model.iter().cloned().collect()),
+        ScoreGroupBy::TraceField(TraceField::Tag) => each(&|s| s.tags.clone()),
+        ScoreGroupBy::TraceField(TraceField::Environment) => each(&|s| s.environment.iter().cloned().collect()),
+        ScoreGroupBy::TraceField(TraceField::Service) => each(&|s| s.service.iter().cloned().collect()),
+        ScoreGroupBy::TraceField(TraceField::UserId) => one(&t.user_id),
+        ScoreGroupBy::TraceField(TraceField::SessionId) => one(&t.session_id),
+        ScoreGroupBy::TraceField(TraceField::Name) => one(&t.name),
+        // The root span that the summary names. (All live versions of one span are equal: the generator's rule.)
+        ScoreGroupBy::RootAttribute(path) => {
+            let root = spans.iter().find(|s| s.span_id == t.root_span_id).expect("the root is a live span");
+            group_keys(&GroupBy::Attribute(path.clone()), root).into_iter().filter(|k| *k != GroupKey::Missing).collect()
+        }
+        ScoreGroupBy::All | ScoreGroupBy::Time { .. } => vec![],
+    }
+}
+
+/// What the scores of a group add up to.
+#[derive(Default)]
+struct ScoreSums {
+    count: u64,
+    /// The values of the scores that are not a category.
+    values: Vec<f64>,
+    labels: BTreeMap<String, u64>,
+}
+
+impl ScoreSums {
+    fn avg(&self) -> Option<f64> {
+        (!self.values.is_empty()).then(|| exact_sum(&self.values) / self.values.len() as f64)
+    }
+}
+
+/// The sum of scores can be run (the store must refuse the others).
+fn score_agg_valid(q: &ScoreAggregateQuery) -> bool {
+    let bucket = |g: &ScoreGroupBy| !matches!(g, ScoreGroupBy::Time { bucket_ms } if *bucket_ms <= 0);
+    let keys = match (&q.group_by, &q.then_by) {
+        (g, None) => bucket(g),
+        // a second key: only a field of the trace or an attribute of its root, under time buckets
+        (g @ ScoreGroupBy::Time { .. }, Some(ScoreGroupBy::TraceField(_) | ScoreGroupBy::RootAttribute(_))) => bucket(g),
+        _ => false,
+    };
+    !q.score.name.is_empty() && keys && q.percentiles.iter().all(|p| pct_fraction(*p).is_some()) && q.traces.as_ref().is_none_or(valid_trace)
+}
+
+/// The documented order of `sort` for sums of scores (items come in by key; ties stay so; no average: last), then
+/// the cut at `limit`. `v`: the count and the average of an item.
+fn order_scores<T>(mut items: Vec<T>, v: impl Fn(&T) -> (u64, Option<f64>), sort: Option<ScoreSort>, limit: Option<usize>) -> Vec<T> {
+    if let Some(ScoreSort { by, order }) = sort {
+        let way = |o: std::cmp::Ordering| if order == Order::Desc { o.reverse() } else { o };
+        match by {
+            ScoreSortBy::Count => items.sort_by(|a, b| way(v(a).0.cmp(&v(b).0))),
+            ScoreSortBy::Avg => {
+                let (mut with, without): (Vec<T>, Vec<T>) = items.into_iter().partition(|x| v(x).1.is_some());
+                with.sort_by(|a, b| way(v(a).1.unwrap().total_cmp(&v(b).1.unwrap())));
+                items = with.into_iter().chain(without).collect();
+            }
+        }
+    }
+    items.truncate(limit.unwrap_or(usize::MAX));
+    items
 }
 
 #[derive(Clone, Default)]
@@ -664,16 +813,20 @@ impl State {
     }
     fn delete(&mut self, t: &str) {
         self.spans.retain(|x| x.trace_id != t);
-        self.scores.retain(|k, _| k.0 != t);
+        self.scores.retain(|k, _| k[0] != t); // a score on a session stays, also when its session has no trace left
     }
     /// `Store::drop_before`: what the store must report (it also counts the segments that went whole).
     fn drop_before(&mut self, cutoff: i64) -> DropReport {
         let cutoff = cutoff.checked_sub(cutoff.rem_euclid(3_600_000)).unwrap_or(i64::MIN);
         let before = self.spans.len();
+        let had = self.session_ids();
         let old: BTreeSet<String> = self.spans.iter().filter(|s| s.started_at < cutoff).map(|s| s.trace_id.clone()).collect();
         self.spans.retain(|s| s.started_at >= cutoff);
         let cut: BTreeSet<&String> = old.iter().filter(|t| self.spans.iter().any(|s| s.trace_id == **t)).collect();
-        self.scores.retain(|k, _| !old.contains(&k.0) || cut.contains(&k.0));
+        self.scores.retain(|k, _| !old.contains(&k[0]) || cut.contains(&k[0]));
+        // A session that lost its last trace loses the scores on it.
+        let left = self.session_ids();
+        self.scores.retain(|k, _| !had.contains(&k[4]) || left.contains(&k[4]));
         DropReport {
             cutoff,
             spans_dropped: (before - self.spans.len()) as u64,
@@ -701,17 +854,37 @@ impl State {
             _ => BTreeSet::new(),
         };
         let (spans, scores) = (self.spans.len(), self.scores.len());
+        let had = self.session_ids();
         self.spans.retain(|s| !gone.contains(&s.trace_id));
-        self.scores.retain(|k, _| !gone.contains(&k.0) && !listed.contains(&k.0));
+        // The scores on a session go when the delete names the session, and when it took the session's last trace.
+        let left = self.session_ids();
+        let named = match what {
+            DeleteTraces::SessionId(x) => Some(x),
+            _ => None,
+        };
+        self.scores.retain(|k, _| {
+            let of_trace = !k[0].is_empty() && (gone.contains(&k[0]) || listed.contains(&k[0]));
+            let of_session = !k[4].is_empty() && (named == Some(&k[4]) || had.contains(&k[4]) && !left.contains(&k[4]));
+            !of_trace && !of_session
+        });
         (gone.len() as u64, (spans - self.spans.len()) as u64, (scores - self.scores.len()) as u64)
+    }
+    /// The sessions that have a trace (session.rs: the session of a trace is the one of its summary).
+    fn session_ids(&self) -> BTreeSet<String> {
+        self.by_trace().iter().filter_map(|(tid, spans)| summarize(tid, spans).session_id).collect()
     }
     fn write_scores(&mut self, v: &[Score]) {
         for s in v {
             let mut s = s.clone();
-            for o in [&mut s.span_id, &mut s.label, &mut s.source, &mut s.comment] {
+            for o in [&mut s.span_id, &mut s.session_id, &mut s.label, &mut s.source, &mut s.comment, &mut s.author_id, &mut s.eval_id] {
                 if o.as_deref() == Some("") {
                     *o = None;
                 }
+            }
+            // No value: a category with the value 0. (A valid score has no value only when it has a label and is not
+            // said to be a number or a boolean.)
+            if s.value.is_nan() {
+                (s.value, s.score_type) = (0.0, Some(ScoreType::Category));
             }
             s.value += 0.0; // -0.0 is 0.0
             self.scores.insert(score_key(&s), s);
@@ -746,9 +919,102 @@ impl State {
     }
 
     fn get_scores(&self, t: &str) -> Vec<Score> {
-        let mut v: Vec<Score> = self.scores.values().filter(|s| s.trace_id == t).cloned().collect();
-        v.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source).cmp(&(b.at, &b.name, &b.span_id, &b.source)));
+        Self::in_order(self.scores.values().filter(|s| s.trace_id == t).cloned().collect())
+    }
+
+    /// The scores on a session itself, not those of its traces.
+    fn get_session_scores(&self, session: &str) -> Vec<Score> {
+        Self::in_order(self.scores.values().filter(|s| s.session_id.as_deref() == Some(session)).cloned().collect())
+    }
+
+    fn in_order(mut v: Vec<Score>) -> Vec<Score> {
+        v.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source, &a.author_id, &a.eval_id).cmp(&(b.at, &b.name, &b.span_id, &b.source, &b.author_id, &b.eval_id)));
         v
+    }
+
+    /// The groups of the matching scores, by (key, key2). Assumes `score_agg_valid(q)`.
+    ///
+    /// Every score with the name that meets the score filter counts once per key: a score on a span once, as a score
+    /// on its trace. With a trace filter only the scores of a live trace that meets it. The keys of the trace come
+    /// from the live spans, as they are now; a score with no live trace (on a session, or before its trace), and a
+    /// trace with no value, are in the group with no key.
+    fn score_groups(&self, q: &ScoreAggregateQuery) -> BTreeMap<(GroupKey, Option<GroupKey>), ScoreSums> {
+        let by_trace = self.by_trace();
+        let (time, by) = match (&q.group_by, &q.then_by) {
+            (ScoreGroupBy::All, _) => (None, None),
+            (ScoreGroupBy::Time { bucket_ms }, then) => (Some(*bucket_ms), then.as_ref()),
+            (g, _) => (None, Some(g)),
+        };
+        let mut out: BTreeMap<(GroupKey, Option<GroupKey>), ScoreSums> = BTreeMap::new();
+        for s in self.scores.values().filter(|s| score_meets(&q.score, s)) {
+            let trace = by_trace.get_key_value(s.trace_id.as_str()).map(|(tid, spans)| (summarize(tid, spans), spans));
+            if let Some(tf) = &q.traces {
+                if !trace.as_ref().is_some_and(|(t, spans)| self.trace_matches(tf, t, spans)) {
+                    continue;
+                }
+            }
+            let mut of_trace = match (&trace, by) {
+                (Some((t, spans)), Some(g)) => trace_keys(g, t, spans),
+                _ => vec![],
+            };
+            if of_trace.is_empty() {
+                of_trace.push(GroupKey::Missing);
+            }
+            let bucket = time.map(|b| GroupKey::Time((s.at.div_euclid(b) as i128 * b as i128).max(i64::MIN as i128) as i64));
+            let keys: Vec<(GroupKey, Option<GroupKey>)> = match (bucket, by) {
+                (None, None) => vec![(GroupKey::All, None)],
+                (Some(b), None) => vec![(b, None)],
+                (None, Some(_)) => of_trace.into_iter().map(|k| (k, None)).collect(),
+                (Some(b), Some(_)) => of_trace.into_iter().map(|k| (b.clone(), Some(k))).collect(),
+            };
+            for key in keys {
+                let g = out.entry(key).or_default();
+                g.count += 1;
+                if s.score_type != Some(ScoreType::Category) {
+                    g.values.push(s.value);
+                }
+                if let Some(l) = &s.label {
+                    *g.labels.entry(l.clone()).or_default() += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// The answer of `Store::aggregate_scores`. None = the store must return an error.
+    fn aggregate_scores(&self, q: &ScoreAggregateQuery) -> Option<Vec<ScoreRow>> {
+        if !score_agg_valid(q) {
+            return None;
+        }
+        let ps: Vec<(u128, u128)> = q.percentiles.iter().map(|p| pct_fraction(*p).unwrap()).collect();
+        let groups = self.score_groups(q);
+        let rows: Vec<ScoreRow> = groups
+            .iter()
+            .map(|((key, key2), g)| {
+                let mut v = g.values.clone();
+                v.sort_by(f64::total_cmp);
+                let n = v.len() as u128;
+                // nearest rank: ceil(p / 100 * n), at least 1
+                let percentiles = ps.iter().map(|&(num, den)| (n > 0).then(|| v[((num * n).div_ceil(den * 100).max(1) - 1) as usize])).collect();
+                ScoreRow { key: key.clone(), key2: key2.clone(), count: g.count, avg: g.avg(), percentiles, labels: g.labels.clone() }
+            })
+            .collect();
+        if q.then_by.is_none() {
+            return Some(order_scores(rows, |r| (r.count, r.avg), q.sort, q.limit));
+        }
+        // Two keys: the series (one value of the second key over all buckets) in the order of their own count or
+        // average, cut at `limit`; the rows by bucket, then by the place of their series.
+        let mut series: BTreeMap<GroupKey, ScoreSums> = BTreeMap::new();
+        for ((_, key2), g) in &groups {
+            let s = series.entry(key2.clone().expect("two keys")).or_default();
+            s.count += g.count;
+            s.values.extend(&g.values);
+        }
+        let series: Vec<GroupKey> = order_scores(series.into_iter().collect(), |(_, g)| (g.count, g.avg()), q.sort, q.limit).into_iter().map(|(k, _)| k).collect();
+        let place = |r: &ScoreRow| series.iter().position(|k| Some(k) == r.key2.as_ref());
+        let mut rows: Vec<ScoreRow> = rows.into_iter().filter(|r| place(r).is_some()).collect();
+        rows.sort_by(|a, b| a.key.cmp(&b.key).then(place(a).cmp(&place(b))));
+        Some(rows)
     }
 
     /// The trace (its summary `t`, its live spans) meets the trace filter. Assumes `valid_trace(tf)`.
@@ -789,16 +1055,7 @@ impl State {
 
     /// For each condition, a score of the trace meets it.
     fn scores_match(&self, conds: &[ScoreFilter], tid: &str) -> bool {
-        conds.iter().all(|c| {
-            self.scores.values().any(|s| {
-                s.trace_id == tid
-                    && s.name == c.name
-                    && c.min.is_none_or(|m| s.value >= m)
-                    && c.max.is_none_or(|m| s.value <= m)
-                    && c.label.as_ref().is_none_or(|l| s.label.as_ref() == Some(l))
-                    && c.source.as_ref().is_none_or(|l| s.source.as_ref() == Some(l))
-            })
-        })
+        conds.iter().all(|c| self.scores.values().any(|s| s.trace_id == tid && score_meets(c, s)))
     }
 
     fn find_traces(&self, tq: &TraceQuery) -> Option<TraceList> {
@@ -1415,7 +1672,8 @@ impl Gen {
         let tid = if self.r.chance(10) { self.orphan.clone() } else { self.tids[ti].clone() };
         let live = cur.live(&tid);
         let mut values = SCORE_VALUES.to_vec();
-        values.push(-0.0);
+        // -1e300 cancels 1e300, and 0.1, 0.7, 0.3 are not exact in binary: a plain sum of these depends on the order
+        values.extend([-0.0, -1e300, 0.1, 0.7, 0.3]);
         let mut s = Score::new(tid, *self.r.pick(SCORE_NAMES), *self.r.pick(&values), self.r.range(-5, 20));
         s.span_id = match self.r.below(11) {
             0..=4 => None,
@@ -1426,6 +1684,52 @@ impl Gen {
         s.label = self.r.chance(40).then(|| self.r.pick(&["pass", "fail", ""]).to_string());
         s.source = self.r.chance(60).then(|| self.r.pick(&["human", "eval:v2", ""]).to_string());
         s.comment = self.r.chance(30).then(|| self.r.pick(&["changed my mind 🙂", "", "a\u{1f}b"]).to_string());
+        // Who gave it and which eval made it: both tell two scores with one name apart.
+        s.author_id = self.r.chance(25).then(|| self.r.pick(&["ann", "bob", ""]).to_string());
+        s.eval_id = self.r.chance(25).then(|| self.r.pick(&["run-1", "run-2", ""]).to_string());
+        // Sometimes a time of a trace: far from the small times, and at the limits.
+        if self.r.chance(25) {
+            s.at = self.time(ti);
+        }
+        // Types. A category has a label; with no value at all a score with a label is a category.
+        match self.r.below(12) {
+            0..=2 => (s.score_type, s.value) = (Some(ScoreType::Boolean), *self.r.pick(&[0.0, 1.0, 1.0, -0.0])),
+            3 | 4 => {
+                (s.score_type, s.label) = (Some(ScoreType::Category), Some(self.r.pick(&["pass", "fail", "toxic"]).to_string()));
+                if self.r.chance(50) {
+                    s.value = f64::NAN;
+                }
+            }
+            5 => (s.score_type, s.label, s.value) = (None, Some(self.r.pick(&["pass", "fail"]).to_string()), f64::NAN),
+            6 => s.score_type = Some(ScoreType::Number),
+            _ => {}
+        }
+        // On a session: one that has a trace (mostly), one of the names, or one that never gets a trace. More of them
+        // in a run with many deletes: the deletes must often meet a session with scores.
+        if self.r.chance(if self.cfg.delete_pct > 10 { 40 } else { 15 }) {
+            let live: Vec<String> = cur.session_ids().into_iter().collect();
+            let session = match self.r.below(10) {
+                0 => "ghost-session".to_string(),
+                1 | 2 => self.r.pick(SESSIONS).to_string(),
+                _ if !live.is_empty() => self.r.pick(&live).clone(),
+                _ => self.r.pick(SESSIONS).to_string(),
+            };
+            (s.trace_id, s.span_id, s.session_id) = (String::new(), self.r.chance(20).then(String::new), Some(session));
+        }
+        // A twin of a score that is there: the same target, name and source. With another author or another eval id
+        // it is a score of its own next to the first; with the same ones it replaces the first.
+        let there: Vec<&Score> = cur.scores.values().collect();
+        if !there.is_empty() && self.r.chance(25) {
+            let old = (*self.r.pick(&there)).clone();
+            (s.trace_id, s.span_id, s.session_id, s.name, s.source, s.author_id, s.eval_id) = (old.trace_id, old.span_id, old.session_id, old.name, old.source, old.author_id, old.eval_id);
+            let kind = self.r.below(3) as usize;
+            match kind {
+                0 => s.author_id = Some(self.r.pick(&["ann", "bob", "eve"]).to_string()),
+                1 => s.eval_id = Some(self.r.pick(&["run-1", "run-2", "run-3"]).to_string()),
+                _ => {}
+            }
+            TWINS[kind].fetch_add(1, Ordering::Relaxed);
+        }
         s
     }
 
@@ -1462,7 +1766,15 @@ impl Gen {
 
     fn invalid_score(&mut self) -> Score {
         let mut s = Score::new(self.tids[0].clone(), "helpful", 1.0, 0);
-        match self.r.below(9) {
+        match self.r.below(16) {
+            // the rules of the types and of the targets
+            9 => (s.score_type, s.value) = (Some(ScoreType::Boolean), *self.r.pick(&[0.5, 2.0, -1.0])),
+            10 => s.score_type = Some(ScoreType::Category), // no label
+            11 => s.session_id = Some("s1".into()),          // on a trace and on a session
+            12 => (s.trace_id, s.session_id, s.span_id) = (String::new(), Some("s1".into()), Some("x".into())),
+            13 => (s.value, s.label, s.score_type) = (f64::NAN, Some("pass".into()), Some(*self.r.pick(&[ScoreType::Number, ScoreType::Boolean]))),
+            14 => s.author_id = Some("a\u{1f}".into()),
+            15 => s.eval_id = Some("\u{1f}run".into()),
             0 => s.trace_id.clear(),
             1 => s.name.clear(),
             5 => s.trace_id.push('\u{1f}'), // the key separator is refused in every key part
@@ -1902,7 +2214,83 @@ impl Gen {
             max: self.r.chance(30).then(|| *self.r.pick(&bounds)),
             label: self.r.chance(20).then(|| self.r.pick(&["pass", "fail", ""]).to_string()),
             source: self.r.chance(25).then(|| self.r.pick(&["human", "eval:v2"]).to_string()),
+            author_id: self.r.chance(12).then(|| self.r.pick(&["ann", "bob", "nope"]).to_string()),
+            eval_id: self.r.chance(12).then(|| self.r.pick(&["run-1", "run-2", "nope"]).to_string()),
+            from: self.r.chance(12).then(|| self.r.range(-6, 21)),
+            to: self.r.chance(12).then(|| self.r.range(-6, 21)),
         }
+    }
+
+    /// A score name and an attribute path of the root span of a trace that has a score with that name: a sum of
+    /// those scores by that path has a group with a value. None: no scored trace has a root with attributes.
+    fn root_pair(&mut self, s: &State) -> Option<(String, String)> {
+        let by = s.by_trace();
+        let mut all: Vec<(String, String)> = Vec::new();
+        for sc in s.scores.values() {
+            let Some(spans) = by.get(sc.trace_id.as_str()) else { continue };
+            let root = summarize(&sc.trace_id, spans).root_span_id;
+            let mut paths = Vec::new();
+            if let Some(a) = spans.iter().find(|x| x.span_id == root).and_then(|x| x.attributes.as_ref()) {
+                leaves(a, &mut Vec::new(), &mut paths);
+            }
+            all.extend(paths.into_iter().map(|(path, _)| (sc.name.clone(), path)));
+        }
+        (!all.is_empty()).then(|| self.r.pick(&all).clone())
+    }
+
+    /// A sum of scores: mostly with rows (a name alone, a wide trace filter), sometimes not valid.
+    fn score_aggregate_query(&mut self, s: &State) -> ScoreAggregateQuery {
+        const BUCKETS: &[i64] = &[1, 7, 1000, 3_600_000, 86_400_000, i64::MAX];
+        let fields = [TraceField::Model, TraceField::UserId, TraceField::SessionId, TraceField::Name, TraceField::Tag, TraceField::Environment, TraceField::Service];
+        let mut score = match self.r.below(20) {
+            0 => ScoreFilter { name: String::new(), ..Default::default() }, // no name: an error
+            1..=5 => self.score_filter(),
+            _ => ScoreFilter { name: self.r.pick(SCORE_NAMES).to_string(), ..Default::default() },
+        };
+        // A root attribute: mostly a path that the root of a scored trace has, with the name of that score. Else a
+        // path that some span has, or none has.
+        let mut name = None;
+        let mut trace_key = |g: &mut Gen| match g.r.below(10) {
+            0..=5 => ScoreGroupBy::TraceField(*g.r.pick(&fields)),
+            _ => match g.root_pair(s) {
+                Some((of, path)) if g.r.chance(80) => {
+                    name = Some(of);
+                    ScoreGroupBy::RootAttribute(path)
+                }
+                _ => ScoreGroupBy::RootAttribute(g.attr_filter(s).0),
+            },
+        };
+        let bucket = |g: &mut Gen| ScoreGroupBy::Time { bucket_ms: *g.r.pick(BUCKETS) };
+        let (group_by, then_by) = match self.r.below(40) {
+            0..=4 => (ScoreGroupBy::All, None),
+            5..=11 => (bucket(self), None),
+            12..=23 => (trace_key(self), None),
+            24..=36 => (bucket(self), Some(trace_key(self))),
+            // not valid: a bad bucket, no time bucket in front, or a second key that is not of the trace
+            37 => (ScoreGroupBy::Time { bucket_ms: *self.r.pick(&[0, -5]) }, None),
+            38 => (if self.r.chance(50) { ScoreGroupBy::All } else { trace_key(self) }, Some(trace_key(self))),
+            _ => (ScoreGroupBy::Time { bucket_ms: *self.r.pick(&[1000, 0]) }, Some(if self.r.chance(50) { ScoreGroupBy::All } else { ScoreGroupBy::Time { bucket_ms: 1000 } })),
+        };
+        if let (Some(name), false) = (name, score.name.is_empty()) {
+            score.name = name;
+        }
+        // The trace side: often one condition that many traces meet.
+        let traces = match self.r.below(20) {
+            0..=11 => None,
+            12 | 13 => Some(TraceFilter { environment: Some(self.r.pick(ENVS).to_string()), ..Default::default() }),
+            14 => Some(TraceFilter { root: Some(Filter { attributes: vec![self.attr_filter(s)], ..Default::default() }), ..Default::default() }),
+            15 => Some(TraceFilter { not: Some(Box::new(self.trace_leaf(s, true))), ..Default::default() }),
+            16 | 17 => Some(self.trace_leaf(s, true)),
+            _ => Some(self.trace_filter(s, 2)),
+        };
+        const PS: &[f64] = &[0.0, 0.1, 25.0, 33.3333, 50.0, 90.0, 99.9, 100.0, -1.0, 100.5, 12.34567];
+        let percentiles = if self.r.chance(50) { vec![] } else { (0..self.r.range(1, 3)).map(|_| *self.r.pick(PS)).collect() };
+        let sort = self.r.chance(50).then(|| ScoreSort {
+            by: if self.r.chance(50) { ScoreSortBy::Count } else { ScoreSortBy::Avg },
+            order: if self.r.chance(50) { Order::Desc } else { Order::Asc },
+        });
+        let limit = self.r.chance(40).then(|| *self.r.pick(&[0, 1, 2, 3, 1000]));
+        ScoreAggregateQuery { score, traces, group_by, then_by, percentiles, sort, limit }
     }
 
     fn trace_query(&mut self, s: &State) -> TraceQuery {
@@ -1966,7 +2354,8 @@ impl Gen {
 
     fn queries(&mut self, s: &State, n: usize) -> Vec<Q> {
         (0..n)
-            .map(|_| match self.r.below(13) {
+            .map(|_| match self.r.below(16) {
+                13..=15 => Q::ScoreAgg(self.score_aggregate_query(s)),
                 12 => Q::Sessions(self.session_query(s)),
                 0 => Q::Count(self.span_filter(s)),
                 1 | 2 => Q::Search(self.span_filter(s), self.sort(), self.limit()),
@@ -2107,6 +2496,7 @@ enum Q {
     SearchPages(SearchQuery),
     FindPages(TraceQuery),
     Sessions(SessionQuery),
+    ScoreAgg(ScoreAggregateQuery),
 }
 
 fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Result<(), String> {
@@ -2210,9 +2600,94 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
             }
         }
         Q::Sessions(q) => check_sessions(st, m, q)?,
+        Q::ScoreAgg(q) => check_score_agg(st, m, q, true)?,
     }
     Ok(())
 }
+
+/// The sum of scores of the store against the reference: every row, exactly, in the documented order. `count`: the
+/// query is one of the generator's (`SCORE_SHAPES`).
+fn check_score_agg(st: &Store, m: &State, q: &ScoreAggregateQuery, count: bool) -> Result<(), String> {
+    let got = st.aggregate_scores(q);
+    let Some(want) = m.aggregate_scores(q) else {
+        return if got.is_err() { Ok(()) } else { diff("aggregate_scores should fail", &got, &"Err") };
+    };
+    let got = got.map_err(|e| format!("aggregate_scores failed: {e}"))?;
+    if count {
+        count_score_shape(q, &want, m);
+    }
+    if got != want {
+        let i = got.iter().zip(&want).position(|(a, b)| a != b);
+        return diff(
+            &format!("aggregate_scores (rows {} vs {}, first diff at {i:?})", got.len(), want.len()),
+            &i.map_or(&got as &dyn std::fmt::Debug, |i| &got[i]),
+            &i.map_or(&want as &dyn std::fmt::Debug, |i| &want[i]),
+        );
+    }
+    Ok(())
+}
+
+/// How often the checked sums of scores had each shape (valid queries of the generator), and how often the answer
+/// had rows: `(name, queries, queries with rows)`. From "an answer with" on: what the answer held, so both numbers
+/// are the answers that held it.
+static SCORE_SHAPES: [(&str, AtomicUsize, AtomicUsize); 16] = [
+    ("sums of scores", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("one key: time buckets", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("one key: a trace field", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("one key: a root attribute", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("two keys, sort and limit", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("a trace filter", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("percentiles", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("sort by the average", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("a score filter beyond the name", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with a value of a trace field", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with a value of a root attribute", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with a score that has no trace (the key is null)", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with counts per label", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with a group of categories only (no average)", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("an answer with a trace in two groups (two models, two tags)", AtomicUsize::new(0), AtomicUsize::new(0)),
+];
+
+fn count_score_shape(q: &ScoreAggregateQuery, want: &[ScoreRow], m: &State) {
+    let key = q.then_by.as_ref().unwrap_or(&q.group_by);
+    let (field, attr) = (matches!(key, ScoreGroupBy::TraceField(_)), matches!(key, ScoreGroupBy::RootAttribute(_)));
+    let two = q.then_by.is_some();
+    let rows = !want.is_empty();
+    let name_only = serde_json::to_value(&q.score).unwrap() == serde_json::to_value(ScoreFilter { name: q.score.name.clone(), ..Default::default() }).unwrap();
+    // the key that comes from the trace, in each row
+    let of_trace = |r: &ScoreRow| if two { r.key2.clone() } else { Some(r.key.clone()) };
+    let value = want.iter().any(|r| of_trace(r).is_some_and(|k| k != GroupKey::Missing));
+    // More scores in the groups than scores that match: a trace was in two groups (seen in a query with no limit).
+    let all: u64 = want.iter().map(|r| r.count).sum();
+    let one = ScoreAggregateQuery { group_by: ScoreGroupBy::All, then_by: None, sort: None, limit: None, percentiles: vec![], ..q.clone() };
+    let twice = (field || attr) && q.limit.is_none() && m.aggregate_scores(&one).is_some_and(|r| r.iter().map(|r| r.count).sum::<u64>() < all);
+    let is = [
+        (true, rows),
+        (!two && matches!(q.group_by, ScoreGroupBy::Time { .. }), rows),
+        (!two && field, rows),
+        (!two && attr, rows),
+        (two, rows),
+        (two && q.sort.is_some() && q.limit.is_some(), rows),
+        (q.traces.is_some(), rows),
+        (!q.percentiles.is_empty(), rows),
+        (matches!(q.sort, Some(ScoreSort { by: ScoreSortBy::Avg, .. })), rows),
+        (!name_only, rows),
+        (field && value, true),
+        (attr && value, true),
+        ((field || attr) && want.iter().any(|r| of_trace(r) == Some(GroupKey::Missing)), true),
+        (want.iter().any(|r| !r.labels.is_empty()), true),
+        (want.iter().any(|r| r.avg.is_none()), true),
+        (twice, true),
+    ];
+    for ((_, n, with_rows), (yes, rows)) in SCORE_SHAPES.iter().zip(is) {
+        if yes {
+            n.fetch_add(1, Ordering::Relaxed);
+            with_rows.fetch_add(usize::from(rows), Ordering::Relaxed);
+        }
+    }
+}
+
 
 /// Every page of `q`, each from the cursor of the page before (`q.limit` is the page size; 0: only the count).
 fn check_sessions(st: &Store, m: &State, q: &SessionQuery) -> Result<(), String> {
@@ -2461,6 +2936,22 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         check_light(st, t, &want)?;
         let one = TraceFilter { trace_id: Some(t.to_string()), ..Default::default() };
         check_find(st, m, &TraceQuery { filter: one, limit: 5, ..Default::default() })?;
+    }
+    // The scores on each session: of the sessions that have a trace, of the names, of one that never has a trace.
+    let sessions = m.session_ids();
+    for id in sessions.iter().map(String::as_str).chain(SESSIONS.iter().copied()).chain(["ghost-session", "nope", ""]) {
+        let got = st.get_session_scores(id).map_err(|e| format!("get_session_scores({id:?}) failed: {e}"))?;
+        if got != m.get_session_scores(id) {
+            return diff(&format!("get_session_scores({id:?})"), &got, &m.get_session_scores(id));
+        }
+    }
+    // Sums of every score name: all of them with the middle value, and per model in buckets of 7 ms.
+    for name in SCORE_NAMES {
+        let score = ScoreFilter { name: name.to_string(), ..Default::default() };
+        let all = ScoreAggregateQuery { score: score.clone(), percentiles: vec![50.0], ..Default::default() };
+        check_score_agg(st, m, &all, false).map_err(|e| format!("every score {name:?}\n{e}"))?;
+        let per_model = ScoreAggregateQuery { score, group_by: ScoreGroupBy::Time { bucket_ms: 7 }, then_by: Some(ScoreGroupBy::TraceField(TraceField::Model)), ..Default::default() };
+        check_score_agg(st, m, &per_model, false).map_err(|e| format!("score {name:?} per model in buckets of 7 ms\n{e}"))?;
     }
     // Counts last: the checks above say which trace is wrong.
     let by = m.by_trace();
@@ -2983,11 +3474,38 @@ fn print_deletes(test: &str) {
     eprintln!("{test}: purge_deleted so far: {calls} calls, {segments} segments written again, {docs} deleted documents removed");
 }
 
+/// Scores made as a twin of a score that is there (the same target, name and source): with another author; with
+/// another eval id; with the same key (a replace).
+static TWINS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+/// Scores on a session, all cases: written; removed by a delete that names their session; removed by a delete that
+/// took the last trace of their session and does not name it; removed by a drop; and, of the second number, those
+/// whose session had no trace when the delete came (only its name says that they go).
+static SESSION_SCORES: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+fn on_sessions(m: &State) -> usize {
+    m.scores.keys().filter(|k| !k[4].is_empty()).count()
+}
+
+fn print_session_scores(test: &str) -> [usize; 5] {
+    let n = [0, 1, 2, 3, 4].map(|i| SESSION_SCORES[i].load(Ordering::Relaxed));
+    eprintln!("{test}: scores on a session so far, all tests of this run: {} written, {} removed by a delete of their session ({} of them on a session with no trace), {} by a delete that took the last trace of their session, {} by a drop that did", n[0], n[1], n[4], n[2], n[3]);
+    let t = [0, 1, 2].map(|i| TWINS[i].load(Ordering::Relaxed));
+    eprintln!("{test}: twins of a score so far: {} with another author, {} with another eval id, {} with the same key (a replace)", t[0], t[1], t[2]);
+    n
+}
+
 /// A `delete_traces` of a random kind, sometimes with a `purge_deleted` after it.
 fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
     let (kind, what) = match g.r.below(10) {
         0..=2 => (0, DeleteTraces::UserId(g.val(USERS))),
-        3 | 4 => (1, DeleteTraces::SessionId(g.val(SESSIONS))),
+        3 | 4 => {
+            // The session: one of the names, or one that has a score on it (it may have no trace: then only the
+            // name of the session says that its scores go).
+            let scored: Vec<String> = cur.scores.keys().filter(|k| !k[4].is_empty()).map(|k| k[4].clone()).collect();
+            let id = if !scored.is_empty() && g.r.chance(50) { g.r.pick(&scored).clone() } else { g.val(SESSIONS) };
+            (1, DeleteTraces::SessionId(id))
+        }
         5 | 6 => (2, DeleteTraces::TraceIds((0..g.r.below(4)).map(|_| if g.r.chance(10) { g.orphan.clone() } else { g.some_tid() }).collect())),
         _ => (3, DeleteTraces::Filter(g.trace_filter(cur, 2))),
     };
@@ -3006,7 +3524,13 @@ fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
         return Applied { between: None, committed: false };
     }
     let got = got.unwrap_or_else(|e| panic!("delete_traces({what:?}) failed: {e}"));
+    let before = on_sessions(cur);
+    let no_trace = matches!(&what, DeleteTraces::SessionId(id) if !cur.session_ids().contains(id));
     let want = cur.delete_traces(&what);
+    SESSION_SCORES[if kind == 1 { 1 } else { 2 }].fetch_add(before - on_sessions(cur), Ordering::Relaxed);
+    if no_trace {
+        SESSION_SCORES[4].fetch_add(before - on_sessions(cur), Ordering::Relaxed);
+    }
     assert_eq!((got.traces_deleted, got.spans_deleted, got.scores_deleted), want, "delete_traces({what:?}) reported {got:?}");
     for (i, n) in [(2, u64::from(want.0 > 0)), (3, want.0), (4, want.1), (5, want.2), (6, cur.by_trace().len() as u64)] {
         count(i, n);
@@ -3040,7 +3564,9 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
         let c = g.cutoff(cur);
         log!("R {c}");
         let got = st.drop_before(c).unwrap_or_else(|e| panic!("drop_before({c}) failed: {e}"));
+        let before = on_sessions(cur);
         let want = cur.drop_before(c);
+        SESSION_SCORES[3].fetch_add(before - on_sessions(cur), Ordering::Relaxed);
         assert_eq!(DropReport { segments_removed: 0, ..got.clone() }, want, "drop_before({c}) reported {got:?}");
         for (n, v) in DROPS.iter().zip([1, got.spans_dropped, got.traces_dropped, got.traces_cut, got.segments_removed]) {
             n.fetch_add(v as usize, Ordering::Relaxed);
@@ -3129,9 +3655,10 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
                 }
             }
         }
-        // scores, replaced by (trace, span, name, source)
+        // scores, replaced by (target, name, source, author, eval id)
         70..=91 => {
             let batch: Vec<Score> = (0..1 + g.r.below(3)).map(|_| g.score(cur)).collect();
+            SESSION_SCORES[0].fetch_add(batch.iter().filter(|s| s.session_id.is_some()).count(), Ordering::Relaxed);
             log!("S {}", serde_json::to_string(&batch).unwrap());
             assert_eq!(st.write_scores(batch.clone()).unwrap(), batch.len());
             cur.write_scores(&batch);
@@ -3203,7 +3730,17 @@ fn model_small() {
         let every_seed = std::env::var_os("MODEL_SEED").is_none();
         assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few aggregates of the shape {name:?}: {with_rows} with rows of {all}");
     }
+    let all = SCORE_SHAPES[0].1.load(Ordering::Relaxed);
+    for (name, n, with_rows) in &SCORE_SHAPES {
+        let (n, with_rows) = (n.load(Ordering::Relaxed), with_rows.load(Ordering::Relaxed));
+        eprintln!("checked sums of scores, {name}: {n} ({with_rows} with rows)");
+        let every_seed = std::env::var_os("MODEL_SEED").is_none();
+        assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few sums of scores of the shape {name:?}: {with_rows} with rows of {all}");
+    }
     print_deletes("model_small");
+    print_session_scores("model_small");
+    let twins = [0, 1, 2].map(|i| TWINS[i].load(Ordering::Relaxed));
+    assert!(std::env::var_os("MODEL_SEED").is_some() || twins.iter().all(|n| *n >= 20), "the generator makes too few twins of a score (other author, other eval id, a replace): {twins:?}");
     let [priced, priced_big, errs, errs_hit] = [&PRICED[0], &PRICED[1], &ERROR_TEXT[0], &ERROR_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
     eprintln!("costs computed from the price table by the reference: {priced} ({priced_big} above 2^51 nano-dollars)");
     eprintln!("count and search with an error_text: {errs} ({errs_hit} matched a span)");
@@ -3228,6 +3765,8 @@ fn model_long() {
 fn model_retention() {
     par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3 }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
+    let n = print_session_scores("model_retention");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || n[3] >= 3, "too few scores on a session went with a drop: {n:?}");
 }
 
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
@@ -3235,6 +3774,8 @@ fn model_retention() {
 fn model_deletes() {
     par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16 }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
+    let n = print_session_scores("model_deletes");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (n[1] >= 3 && n[2] >= 3 && n[4] >= 3), "too few scores on a session went with a delete: {n:?}");
 }
 
 /// The generator must make every kind of contains and prefix query often. The kinds that are cut from the texts

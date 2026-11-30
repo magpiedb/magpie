@@ -35,7 +35,7 @@ pub enum DeleteTraces {
     /// Every trace that has a span with this `user_id`. (`TraceFilter::user_id` is less: the one user that the
     /// summary names.) A trace with spans of two users goes whole, with the spans of the other user.
     UserId(String),
-    /// Every trace that has a span with this `session_id`.
+    /// Every trace that has a span with this `session_id`, and every score on the session (`Score::session_id`).
     SessionId(String),
     /// These traces. Scores of a listed trace go also when the trace has no span.
     TraceIds(Vec<String>),
@@ -98,6 +98,8 @@ impl Store {
     /// scores. Returns what went.
     ///
     /// - Whole traces only. A trace that matches goes with every span, also spans of another user or session.
+    /// - Scores on a session (`Score::session_id`) go when the delete names the session, and when it takes the
+    ///   last trace of their session: a session with no trace left has no row, so nothing would list them.
     /// - It commits: first everything written so far, then the delete as a commit of its own. When the call
     ///   returns, no query gives the deleted data: no list, count, sum, session row, `get_trace`, `get_scores` or
     ///   text search, on this store and (within about 0.5 s) on read-only stores. Saved sums and session rows are
@@ -143,7 +145,7 @@ impl Store {
         self.delete_traces(&DeleteTraces::UserId(user_id.to_string()))
     }
 
-    /// Deletes one session: `delete_traces` with `DeleteTraces::SessionId`.
+    /// Deletes one session: `delete_traces` with `DeleteTraces::SessionId`. The scores on the session go too.
     pub fn delete_session(&self, session_id: &str) -> Result<DeleteReport> {
         self.delete_traces(&DeleteTraces::SessionId(session_id.to_string()))
     }
@@ -271,9 +273,11 @@ impl Writer {
                 report.scores_deleted += self.delete_scores(&ts, chunk.iter().map(|t| Term::from_field_text(fs.trace_id, t)).collect())?;
             }
         }
-        if nums.len == 0 && report.scores_deleted == 0 {
-            report.segments_with_deleted = self.dead_segments()?.len() as u64;
-            return Ok(report);
+        // Sessions that lose the scores on them (`Score::session_id`): the named session, and every session that has
+        // no trace left after this delete.
+        let mut emptied: BTreeSet<String> = BTreeSet::new();
+        if let DeleteTraces::SessionId(id) = what {
+            emptied.insert(id.clone());
         }
         let gone = ByNum::new(nums.clone(), true);
         // What the spans take from the saved sums: one pass over the columns of the spans that go.
@@ -324,19 +328,31 @@ impl Writer {
                 let chunk: BTreeSet<String> = left.by_ref().take(SESSION_CHUNK).collect();
                 for (id, row) in session::rebuild(&ts, &fs, &chunk, &skip, HashMap::new())? {
                     self.traces.delete_term(Term::from_field_text(fs.ss_id, &id));
-                    if let Some(doc) = row {
-                        self.traces.add_document(doc)?;
+                    match row {
+                        Some(doc) => drop(self.traces.add_document(doc)?),
+                        None => drop(emptied.insert(id)),
                     }
                 }
             }
             self.cache.forget_nums(&nums);
+        }
+        if has_scores {
+            let emptied: Vec<String> = emptied.into_iter().collect();
+            for chunk in emptied.chunks(SCORE_DELETE_IDS) {
+                report.scores_deleted += self.delete_scores(&ts, chunk.iter().map(|s| Term::from_field_text(fs.sc_session, s)).collect())?;
+            }
+        }
+        if nums.len == 0 && report.scores_deleted == 0 {
+            report.segments_with_deleted = self.dead_segments()?.len() as u64;
+            return Ok(report);
         }
         self.commit_inner(false, Some(Alone::Delete(&nums, taken)))?;
         report.segments_with_deleted = self.dead_segments()?.len() as u64;
         Ok(report)
     }
 
-    /// Deletes the scores of these traces (terms of the trace id field). Returns how many there were.
+    /// Deletes the scores of these traces (terms of the trace id field) or on these sessions (terms of the score's
+    /// session field). Returns how many there were.
     fn delete_scores(&mut self, ts: &Searcher, traces: Vec<Term>) -> Result<u64> {
         let scores = BooleanQuery::intersection(vec![
             Box::new(TermSetQuery::new(traces)) as Box<dyn Query>,

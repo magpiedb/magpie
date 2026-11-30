@@ -24,6 +24,7 @@ mod prices;
 mod query;
 mod rollup;
 mod score;
+mod score_agg;
 mod session;
 mod span;
 mod store;
@@ -37,7 +38,8 @@ pub use query::{
     SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
 pub use prices::Prices;
-pub use score::Score;
+pub use score::{Score, ScoreType};
+pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, ScoreSortBy, TraceField};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
 pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Options, PurgeReport, SegmentInfo, Store};
