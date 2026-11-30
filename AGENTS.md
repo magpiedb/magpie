@@ -42,6 +42,7 @@ Mistakes already made here (do not repeat):
 - Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
 - A helper reported a test that failed 1 time in 40 and guessed the cause. The guess was close but not the cause. Make the error print its reason, catch one failure, then widen the race with a switch until the old code fails often (F43).
 - Our ClickHouse test made its text index without word positions, and we called its phrase time (86 ms) a result. The option that keeps positions was in the version we ran. Before you compare with another engine, read its docs for the index option that fits the query, and write the setting in the result file.
+- A brief said the made-up text has few repeats. It was 72% repeats. Measure the data before you explain a size with it.
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
@@ -105,6 +106,11 @@ target/release/magpie-server import --dir <new store> --format magpie|otlp|langs
 cargo run --release -p magpie-stress -- bigtrace-work --tag NAME   # counts of the writer's work per batch of one big trace -> results/bigtrace-work-NAME.json (no times)
 cargo run --release -p magpie-stress -- crash --durability disk --n 20 --big-from 2 --tag x-big-disk   # the crash test with every trace taken as a big one
 CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture       # memory of the cache for one trace of 100,000 spans (list: the old layout)
+DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture   # bytes of a store by kind of file, index and field
+DISK_STORE=<store> DISK_TRIES=8:1000000,3:16384 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture   # the stored spans at other levels and block sizes, and what a read unpacks
+DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture   # what word positions cost
+target/release/magpie-bench repeats <spans.ndjson> <out.json> [full-history]   # how much of the text is a repeat (messages, lines, chunks)
+bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with other doc store settings, for example zstd9-b1048576
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -232,6 +238,12 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - A panic of the writer thread marks the store as failed and wakes the callers (D68). Never let a caller wait on something only the writer thread can give without a look at `Shared::failed`.
 - The memory reading at the end of a `magpie-stress` run (`footprint_mb`) moved from 53 to 79 MB for the same run. Do not compare runs with it: the peak follows the pace of the run (merges).
 - The cache of span facts holds about 450 bytes per span (`cache_memory` test), not 200.
+- The doc store settings are not part of the file format (D69). A writer applies `compression` and `docstore_block_bytes` at each open. A merge with no deletes copies whole blocks, so old data keeps its block size.
+- The reader's block cache is bounded in bytes (`doc_cache_blocks`, D70). If the default block size changes, read that function.
+- A read of one stored span unpacks its whole block. A list with previews reads one stored span per row: with 1 MB blocks it was 17 to 25 times slower (F46). Before the block size grows, previews must come from somewhere else.
+- `INDEXED` on a number field turns fieldnorms on: 1 byte per document per field.
+- Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
+- The `heavy` text repeats inside a trace (72% at 1 KB chunks). In `real-swe-smith` a model call holds only the new messages.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).

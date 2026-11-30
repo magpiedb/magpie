@@ -2051,3 +2051,73 @@ The whole run by `upsert`: 4,999,950,000 â†’ 5,079,700 looked at; 149,850,000 â†
 - A trace with more spans than the cache holds (`trace_cache_spans`, 500,000 by default) is read back from the index at each commit, as before.
 - An `upsert` of the root with a later start makes the summary again from all spans, as before.
 - OPEN, older than this change: a 30,000-span trace that does not fit a small cache ended at 421 to 515 MB of process memory. Not explained.
+
+## F46. Disk space: where the bytes go, what settings give, what they cost, and what repeats would give
+
+**Status: MEASURED** for bytes (`results/disk-parts-*.json`, `results/disk-settings-*.json`, `results/disk-index-options-*.json`, `results/disk-repeats-*.json`) and for times (`results/anu69-timed/`: 5 settings x 4 data sets and the live scenario, two rounds back to back, AC power, a quiet machine, every answer checked). **ESTIMATES**, and marked so, for the sizes "with pieces". Date: 2026-12-01. Ticket ANU-69. Decisions D69, D70. One machine.
+
+**What was wrong.** In our own comparison on the `heavy` data set, Magpie needs 0.722 of the raw size; OpenObserve 0.33, ClickHouse with a text index 0.39, Quickwit 0.41 (`docs/MARKET.md` section 5). Disk is money for a user. The goal is to be the smallest, not to get close.
+
+**1. Where the bytes go** (share of raw, today's settings: zstd level 3, blocks of 16,384 bytes).
+
+| Part | heavy | small | real-swe-smith | real-wildchat |
+|---|---|---|---|---|
+| The stored spans (to give the text back) | 42.1% | 23.2% | 18.7% | 31.8% |
+| The lists "word -> spans" | 11.7% | 15.1% | 7.4% | 14.2% |
+| The place of each word (for phrases) | 18.0% | 8.8% | 14.9% | 17.2% |
+| Word lists, columns, the traces index, the rest | 0.4% | 7.1% | 2.7% | 9.9% |
+| **Total** | **0.722** | **0.542** | **0.437** | **0.732** |
+
+**2. Settings** (the stored spans packed in other ways; 23 settings tried, all in `results/disk-settings-*.json`; the ones below are also real loads that passed every check).
+
+| Setting | heavy | small | real-swe-smith | real-wildchat |
+|---|---|---|---|---|
+| zstd 3, 16 KB blocks (today) | 0.722 | 0.542 | 0.437 | 0.732 |
+| zstd 3, 256 KB blocks | 0.496 | 0.481 | 0.356 | 0.669 |
+| zstd 9, 256 KB blocks | 0.487 | 0.470 | 0.346 | 0.653 |
+| zstd 3, 1 MB blocks | 0.426 | 0.467 | 0.343 | 0.649 |
+| zstd 8, 1,000,000 bytes (what Quickwit 0.9.3 sets) | 0.419 | 0.457 | 0.333 | 0.632 |
+| **zstd 9, 1 MB blocks** | **0.418** | **0.457** | **0.332** | **0.631** |
+| zstd 9, 4 MB blocks | 0.395 | 0.447 | 0.325 | 0.616 |
+
+The block size is the lever; the level adds about 1 point. With Quickwit's two settings Magpie is at 0.419 on `heavy`, where Quickwit is at 0.413: 98% of the gap to Quickwit was these two settings. **Settings alone do not go under OpenObserve's 0.33**: the word index alone is 30% of raw on `heavy`.
+
+**3. What the settings cost in time** (warm median in ms, the two rounds; `results/anu69-timed/`).
+
+| | zstd 3, 16 KB (today) | zstd 3, 256 KB | zstd 9, 1 MB |
+|---|---|---|---|
+| Load, spans per s: heavy | 2,687 / 2,830 | 2,867 / 2,890 | 2,724 / 2,809 |
+| Load: small | 52,196 / 53,086 | 51,477 / 51,730 | 50,409 / 51,223 |
+| Load: real-swe-smith | 29,496 / 29,729 | 31,468 / 31,647 | 30,828 / 31,300 |
+| Live writes, upserts per s (small) | 20,114 / 19,435 | 20,048 / 20,368 | 18,243 / 19,771 |
+| Find a word (Q1), heavy | 0.006 / 0.006 | 0.005 / 0.005 | 0.006 / 0.005 |
+| Find a phrase (Q3), heavy | 0.027 / 0.027 | 0.025 / 0.024 | 0.025 / 0.024 |
+| Question on a whole trace (Q7), heavy | 0.485 / 0.490 | 0.480 / 0.472 | 0.475 / 0.475 |
+| **Fetch one trace (Q4)**: heavy | 0.064 / 0.066 | 0.068 / 0.069 | **0.342 / 0.340** |
+| Fetch one trace: small | 0.011 / 0.011 | 0.098 / 0.097 | **0.296 / 0.295** |
+| Fetch one trace: real-wildchat | 0.005 / 0.005 | 0.005 / 0.005 | **0.471 / 0.467** |
+| **A list of 50 with previews (Q13)**: heavy | 0.774 / 0.757 | 0.737 / 0.741 | **13.2 / 13.5** |
+| A list of 50 with previews: small | 1.12 / 1.06 | 8.72 / 8.68 | **26.6 / 27.1** |
+| Peak memory of the load (heavy), MB | 1,211 / 1,205 | 956 / 946 | 896 / 879 |
+
+- Load speed, live writes, searches, questions on whole traces and sums do not change (inside the spread of two rounds).
+- A fetch of one trace is 5 to 90 times slower with 1 MB blocks, and still under half a millisecond.
+- **A list with previews is 17 to 25 times slower with 1 MB blocks** (1 ms to 13 to 27 ms): each row reads its preview from a stored span, so each row unpacks a whole block. This is the cost that matters: the list of traces is the most used page of a trace tool.
+
+**4. What repeats would give** (`magpie-bench repeats`; chunks of about 1 KB cut by content).
+
+| Share of the text that is a repeat | heavy | real-swe-smith | real-wildchat | swe-smith with the full history in each model call (a what-if that the tool builds) |
+|---|---|---|---|---|
+| Whole messages | 1.6% | 24.2% | 17.9% | 1.2% |
+| Chunks of about 1 KB | 72.2% | 53.3% | 23.0% | 93.4% |
+
+Estimates of the whole store if each different chunk is stored and indexed once (from the counts above, with zstd 9 and 256 KB blocks; not built): `heavy` about 0.21, `real-swe-smith` about 0.24, `real-wildchat` 0.63 (no gain: chat data with no history), full history about 0.04 (against about 0.41 today, also an estimate).
+
+**What we take from it.**
+1. The default stays (zstd 3, 16 KB) until previews no longer read the stored spans (ANU-71). After that, zstd 9 with 1 MB blocks is the candidate default: a tie with Quickwit on `heavy` with no slower list.
+2. Under 0.33 needs the design change: store and index a repeated piece once, with phrases that cross pieces and deletes that remove the text (ANU-72). It is the only measured way there that keeps phrase search.
+3. Both settings are reachable now: `Options::docstore_block_bytes` and `Options::compression` (Rust), `docstoreBlockBytes` (Node), `docstore_block_bytes` (Python). A writer applies them at each open, for the files it writes; old files stay readable (D69).
+
+**Corrections.** (1) The brief said the made-up text has few repeats: 72% of it repeats inside its trace. (2) In `real-swe-smith` a model call holds only the new messages, so this data set shows fewer repeats than real instrumentation gives. (3) Word positions and counts cost 10 to 21 points of raw; a words-only index would save them and lose fast phrase search: not done.
+
+**Limits.** One machine. The rivals were not run again: their numbers are from the old runs (ANU-70), and none was run on the two real data sets. The "with pieces" numbers are estimates. A list with previews of 50 spans from 50 blocks, `export`, and a 10 M run were not timed with the new settings.
