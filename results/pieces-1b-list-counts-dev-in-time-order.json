@@ -1,0 +1,203 @@
+{
+  "what": "Counts from `magpie-bench pieces-time` (the times are left out): for the list of the 50 newest spans of each needle, the segments whose matches the list read (today, with pieces), and the segments that step 1 and step 2 of the pieces search read. Sums over the needles of a group. A needle with under 50 spans reads every segment, today and with pieces.",
+  "runs": {
+    "window": {
+      "data": "dev",
+      "mode": "Mode { join: Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3 }",
+      "segments": 11,
+      "needles": 343,
+      "runs_with_a_wrong_answer": 0,
+      "by_group": {
+        "letters inside a word": {
+          "needles": 7,
+          "segments_of_the_index_times_needles": 77,
+          "segments_read_for_the_list_today": 39,
+          "segments_read_for_the_list_with_pieces": 44,
+          "segments_read_by_step_1": 49,
+          "segments_read_by_step_2": 44,
+          "steps_with_pieces": 312445
+        },
+        "phrase: every match inside a piece or inline": {
+          "needles": 98,
+          "segments_of_the_index_times_needles": 1078,
+          "segments_read_for_the_list_today": 1078,
+          "segments_read_for_the_list_with_pieces": 1078,
+          "segments_read_by_step_1": 1078,
+          "segments_read_by_step_2": 1078,
+          "steps_with_pieces": 5471
+        },
+        "phrase: found only over a border in some span": {
+          "needles": 79,
+          "segments_of_the_index_times_needles": 869,
+          "segments_read_for_the_list_today": 869,
+          "segments_read_for_the_list_with_pieces": 869,
+          "segments_read_by_step_1": 869,
+          "segments_read_by_step_2": 869,
+          "steps_with_pieces": 15132
+        },
+        "phrase: not in the data": {
+          "needles": 40,
+          "segments_of_the_index_times_needles": 440,
+          "segments_read_for_the_list_today": 440,
+          "segments_read_for_the_list_with_pieces": 440,
+          "segments_read_by_step_1": 440,
+          "segments_read_by_step_2": 440,
+          "steps_with_pieces": 1684
+        },
+        "phrase: over a cut, one word changed (new in step 1b)": {
+          "needles": 39,
+          "segments_of_the_index_times_needles": 429,
+          "segments_read_for_the_list_today": 429,
+          "segments_read_for_the_list_with_pieces": 429,
+          "segments_read_by_step_1": 429,
+          "segments_read_by_step_2": 429,
+          "steps_with_pieces": 1901
+        },
+        "two words": {
+          "needles": 15,
+          "segments_of_the_index_times_needles": 165,
+          "segments_read_for_the_list_today": 165,
+          "segments_read_for_the_list_with_pieces": 165,
+          "segments_read_by_step_1": 275,
+          "segments_read_by_step_2": 238,
+          "steps_with_pieces": 11756
+        },
+        "word: common (0.1% to 50%)": {
+          "needles": 55,
+          "segments_of_the_index_times_needles": 605,
+          "segments_read_for_the_list_today": 525,
+          "segments_read_for_the_list_with_pieces": 512,
+          "segments_read_by_step_1": 525,
+          "segments_read_by_step_2": 512,
+          "steps_with_pieces": 4022
+        },
+        "word: in most spans (50% or more)": {
+          "needles": 3,
+          "segments_of_the_index_times_needles": 33,
+          "segments_read_for_the_list_today": 7,
+          "segments_read_for_the_list_with_pieces": 6,
+          "segments_read_by_step_1": 9,
+          "segments_read_by_step_2": 6,
+          "steps_with_pieces": 2498
+        },
+        "word: not in the data": {
+          "needles": 5,
+          "segments_of_the_index_times_needles": 55,
+          "segments_read_for_the_list_today": 55,
+          "segments_read_for_the_list_with_pieces": 55,
+          "segments_read_by_step_1": 55,
+          "segments_read_by_step_2": 55,
+          "steps_with_pieces": 0
+        },
+        "word: rare (under 0.1% of spans)": {
+          "needles": 2,
+          "segments_of_the_index_times_needles": 22,
+          "segments_read_for_the_list_today": 22,
+          "segments_read_for_the_list_with_pieces": 22,
+          "segments_read_by_step_1": 22,
+          "segments_read_by_step_2": 22,
+          "steps_with_pieces": 6
+        }
+      }
+    },
+    "no-window": {
+      "data": "dev",
+      "mode": "Mode { join: Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: false, scan_over: 3 }",
+      "segments": 11,
+      "needles": 343,
+      "runs_with_a_wrong_answer": 0,
+      "by_group": {
+        "letters inside a word": {
+          "needles": 7,
+          "segments_of_the_index_times_needles": 77,
+          "segments_read_for_the_list_today": 39,
+          "segments_read_for_the_list_with_pieces": 44,
+          "segments_read_by_step_1": 77,
+          "segments_read_by_step_2": 44,
+          "steps_with_pieces": 504558
+        },
+        "phrase: every match inside a piece or inline": {
+          "needles": 98,
+          "segments_of_the_index_times_needles": 1078,
+          "segments_read_for_the_list_today": 1078,
+          "segments_read_for_the_list_with_pieces": 1078,
+          "segments_read_by_step_1": 1078,
+          "segments_read_by_step_2": 1078,
+          "steps_with_pieces": 4905
+        },
+        "phrase: found only over a border in some span": {
+          "needles": 79,
+          "segments_of_the_index_times_needles": 869,
+          "segments_read_for_the_list_today": 869,
+          "segments_read_for_the_list_with_pieces": 869,
+          "segments_read_by_step_1": 869,
+          "segments_read_by_step_2": 869,
+          "steps_with_pieces": 14130
+        },
+        "phrase: not in the data": {
+          "needles": 40,
+          "segments_of_the_index_times_needles": 440,
+          "segments_read_for_the_list_today": 440,
+          "segments_read_for_the_list_with_pieces": 440,
+          "segments_read_by_step_1": 440,
+          "segments_read_by_step_2": 440,
+          "steps_with_pieces": 1285
+        },
+        "phrase: over a cut, one word changed (new in step 1b)": {
+          "needles": 39,
+          "segments_of_the_index_times_needles": 429,
+          "segments_read_for_the_list_today": 429,
+          "segments_read_for_the_list_with_pieces": 429,
+          "segments_read_by_step_1": 429,
+          "segments_read_by_step_2": 429,
+          "steps_with_pieces": 1333
+        },
+        "two words": {
+          "needles": 15,
+          "segments_of_the_index_times_needles": 165,
+          "segments_read_for_the_list_today": 165,
+          "segments_read_for_the_list_with_pieces": 165,
+          "segments_read_by_step_1": 330,
+          "segments_read_by_step_2": 238,
+          "steps_with_pieces": 16418
+        },
+        "word: common (0.1% to 50%)": {
+          "needles": 55,
+          "segments_of_the_index_times_needles": 605,
+          "segments_read_for_the_list_today": 525,
+          "segments_read_for_the_list_with_pieces": 512,
+          "segments_read_by_step_1": 605,
+          "segments_read_by_step_2": 512,
+          "steps_with_pieces": 7370
+        },
+        "word: in most spans (50% or more)": {
+          "needles": 3,
+          "segments_of_the_index_times_needles": 33,
+          "segments_read_for_the_list_today": 7,
+          "segments_read_for_the_list_with_pieces": 6,
+          "segments_read_by_step_1": 33,
+          "segments_read_by_step_2": 6,
+          "steps_with_pieces": 7236
+        },
+        "word: not in the data": {
+          "needles": 5,
+          "segments_of_the_index_times_needles": 55,
+          "segments_read_for_the_list_today": 55,
+          "segments_read_for_the_list_with_pieces": 55,
+          "segments_read_by_step_1": 55,
+          "segments_read_by_step_2": 55,
+          "steps_with_pieces": 0
+        },
+        "word: rare (under 0.1% of spans)": {
+          "needles": 2,
+          "segments_of_the_index_times_needles": 22,
+          "segments_read_for_the_list_today": 22,
+          "segments_read_for_the_list_with_pieces": 22,
+          "segments_read_by_step_1": 22,
+          "segments_read_by_step_2": 22,
+          "steps_with_pieces": 6
+        }
+      }
+    }
+  }
+}

@@ -152,15 +152,17 @@ pub struct Mode {
     pub lazy: bool,
     /// Step 1 reads only the segments that overlap in time with the segment that step 2 is asked for.
     pub window: bool,
-    /// `Join::Auto` scans when `pieces found * scan_over` is more than the spans of the segments.
+    /// `Join::Auto` scans when the entries that step 2 by piece would read (the pieces found, times the spans that
+    /// name a piece on average) are more than `scan_over` times the spans of the segments. A scan reads about 3
+    /// values for each span: one list entry and its first recipe values.
     pub scan_over: u64,
 }
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 1 };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3 };
     /// What this step proposes.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 1 };
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3 };
 }
 
 /// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
@@ -254,6 +256,8 @@ pub struct Ctx {
     /// The first and the last piece number that the spans of each segment name (the ends of its word list of
     /// piece terms). None: no span of the segment has a recipe.
     piece_terms: Vec<Option<(u64, u64)>>,
+    /// Of each segment: its spans, its piece terms, and the entries of the lists of its piece terms.
+    counts: Vec<[u64; 3]>,
 }
 
 impl Ctx {
@@ -273,7 +277,16 @@ impl Ctx {
                 (terms.num_terms() > 0).then(|| (at(0), at(terms.num_terms() as u64 - 1)))
             })
             .collect();
-        Arc::new(Ctx { f: *f, times, piece_terms })
+        let counts = s
+            .segment_readers()
+            .iter()
+            .map(|r| {
+                let inv = r.inverted_index(f.r_piece).unwrap();
+                let spans = r.inverted_index(f.doc_type).unwrap().doc_freq(&Term::from_field_u64(f.doc_type, 0)).unwrap() as u64;
+                [spans, inv.terms().num_terms() as u64, inv.total_num_tokens()]
+            })
+            .collect();
+        Arc::new(Ctx { f: *f, times, piece_terms, counts })
     }
 }
 
@@ -675,7 +688,7 @@ impl Step1<'_> {
         hits
     }
 
-    /// The pieces before and after the pieces at a border, only in their traces, in the segments of the search.
+    /// The pieces before and after the pieces at a border, only in their traces, in the segments `self.segs`.
     /// A piece that lies wholly inside the phrase (8 positions or more, C2) asks for the piece on its other side
     /// again.
     fn borders(&mut self, part: &Part, hits: &mut Hits, w: &mut Work) {
@@ -883,9 +896,10 @@ struct JoinWeight {
     inside: Box<dyn Weight>,
     /// The words of the part, the rarest first, by the segments of the first call.
     order: OnceLock<Vec<usize>>,
-    /// Step 1 of each segment (`Step1::one`), made when a search first asks for the segment.
+    /// Step 1 of each segment (`Step1::one`, and `Step1::borders` for its pieces at a border), made when a search
+    /// first asks for the segment.
     per_seg: Vec<OnceLock<Hits>>,
-    /// What step 1 found in a set of segments, with the pieces before and after the borders.
+    /// What step 1 found in a set of segments, ready for step 2.
     memo: Mutex<HashMap<Vec<SegmentOrdinal>, Arc<Found>>>,
 }
 
@@ -921,6 +935,22 @@ impl JoinWeight {
         (0..times.len()).filter(|i| times[*i].0 <= hi && times[*i].1 >= lo).map(|i| i as SegmentOrdinal).collect()
     }
 
+    /// The segments that can hold a piece of the same trace and hour as a piece of segment `ord`: the pieces
+    /// before and after a piece at a border are there.
+    fn near(&self, ord: SegmentOrdinal) -> Vec<SegmentOrdinal> {
+        let times = &self.q.ctx.times;
+        if !self.q.mode.window {
+            return (0..times.len() as SegmentOrdinal).collect();
+        }
+        let (lo, hi) = times[ord as usize];
+        let (lo, hi) = (lo.div_euclid(HOUR_MS) * HOUR_MS, (hi.div_euclid(HOUR_MS) + 1) * HOUR_MS);
+        (0..times.len()).filter(|i| times[*i].0 < hi && times[*i].1 >= lo).map(|i| i as SegmentOrdinal).collect()
+    }
+
+    fn step1<'a>(&'a self, segs: &'a [SegmentOrdinal]) -> Step1<'a> {
+        Step1 { s: &self.s, f: &self.q.ctx.f, mode: self.q.mode, segs, counting: self.q.stats.is_some(), cols: HashMap::new() }
+    }
+
     fn found(&self, ord: SegmentOrdinal, w: &mut Work) -> tantivy::Result<Arc<Found>> {
         let segs = self.window(ord);
         if let Some(f) = self.memo.lock().unwrap().get(&segs) {
@@ -929,28 +959,33 @@ impl JoinWeight {
         let (f, mode) = (&self.q.ctx.f, self.q.mode);
         assert!(mode.join != Join::Trace || mode.two_columns, "step 2 by trace needs the trace of each piece");
         let part = &self.q.part;
-        let mut step1 = Step1 { s: &self.s, f, mode, segs: &segs, counting: self.q.stats.is_some(), cols: HashMap::new() };
         let hits = if mode.anchor || part.len == 1 {
-            let order = self.order.get_or_init(|| if part.len > 1 { step1.order(part, w) } else { vec![0] });
+            let order = self.order.get_or_init(|| if part.len > 1 { self.step1(&segs).order(part, w) } else { vec![0] });
             let mut all = Hits::default();
             for &o in &segs {
-                all.add(self.per_seg[o as usize].get_or_init(|| step1.one(o, part, order, &*self.inside, w)));
-            }
-            if part.len > 1 {
-                step1.borders(part, &mut all, w);
+                // Each segment once for a search: its pieces with the part inside, its pieces at a border, and for
+                // those the pieces before and after, which are in the segments of the same hours.
+                all.add(self.per_seg[o as usize].get_or_init(|| {
+                    let near = self.near(o);
+                    let mut step1 = self.step1(&near);
+                    let mut hits = step1.one(o, part, order, &*self.inside, w);
+                    if part.len > 1 {
+                        step1.borders(part, &mut hits, w);
+                    }
+                    hits
+                }));
             }
             all
         } else {
-            step1.all_at_once(part, w)
+            self.step1(&segs).all_at_once(part, w)
         };
         let pieces = (hits.inside.len() + hits.left.len()) as u64;
         let join = match mode.join {
             Join::Auto if pieces == 0 => Join::Piece,
             Join::Auto => {
-                // Scan when the pieces are many against the spans. The spans of a segment: the list of the type.
-                let docs: u64 = segs.iter().map(|o| self.s.segment_reader(*o).max_doc() as u64).sum();
-                let many = pieces * mode.scan_over;
-                if many > docs || (many * 64 > docs && many > self.spans(&segs, w)?) {
+                // Scan when the lists of the pieces would be longer than a pass over the spans.
+                let [spans, terms, entries] = segs.iter().fold([0u64; 3], |a, o| [0, 1, 2].map(|k| a[k] + self.q.ctx.counts[*o as usize][k]));
+                if pieces as f64 * (entries as f64 / terms.max(1) as f64) > (mode.scan_over * spans) as f64 {
                     Join::Scan
                 } else {
                     Join::Piece
@@ -979,17 +1014,6 @@ impl JoinWeight {
         let found = Arc::new(Found { hits, by_trace: join == Join::Trace, by: OnceLock::new(), sure, maybe, sure_set, maybe_set, join });
         self.memo.lock().unwrap().insert(segs, found.clone());
         Ok(found)
-    }
-
-    /// The spans of these segments.
-    fn spans(&self, segs: &[SegmentOrdinal], w: &mut Work) -> tantivy::Result<u64> {
-        let all = Term::from_field_u64(self.q.ctx.f.doc_type, 0);
-        let mut n = 0;
-        for o in segs {
-            w.lookups += 1;
-            n += self.s.segment_reader(*o).inverted_index(self.q.ctx.f.doc_type)?.doc_freq(&all)? as u64;
-        }
-        Ok(n)
     }
 
     /// Do the recipes of span `doc` hold what step 1 found in its trace?

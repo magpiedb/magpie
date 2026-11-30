@@ -7,9 +7,10 @@
 // Counts and bytes only. No clock.
 //
 //   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [full-history] [target=1024]
-//                       [no-known-end] [sizes-only] [name=<data set>] [run-bits=8] [span-time] [keep]
+//                       [no-known-end] [sizes-only] [name=<data set>] [run-bits=8] [span-time] [keep] [no-count]
 //                       [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]     (the last four: for tests)
 //   magpie-bench pieces-count <work dir> <out.json>     the counted queries again, on the indexes of a run with `keep`
+//                             (when <out.json> is a result file of `pieces`, only its `queries` are replaced)
 //   magpie-bench pieces-time  <work dir> <out.json>     the same queries with a clock (pieces/time.rs)
 //
 // `pieces` leaves three files next to its indexes (`needles.json`, `answers.bin`, `ids.bin`): the needles and
@@ -24,7 +25,8 @@
 // `sizes-only`: only the pieces index and its bytes (for other piece sizes and rules).
 // `full-history`: as `magpie-bench repeats`: the input of each model call is the whole context before it.
 // `run-bits=N`: another coding of the recipe values (see `runs`). `span-time`: a piece holds the start time of the
-// span that made it, not the start of its hour. `keep`: the work folder is not deleted at the end.
+// span that made it, not the start of its hour. `keep`: the work folder is not deleted at the end. `no-count`: the
+// counted queries are not run (with `keep`: only the indexes, for `pieces-time`).
 // `retime=<ms>`: span number n starts at n * ms (the file's times are in no order: this puts the segments in time
 // order, as live traffic does). `commit-anywhere`: a commit can come between two spans of one trace.
 use std::cell::RefCell;
@@ -84,6 +86,8 @@ pub struct Opt {
     pub commit_anywhere: bool,
     /// Keep the work folder (for `pieces-count` and `pieces-time`).
     pub keep: bool,
+    /// Do not run the counted queries (to build the indexes for `pieces-time` only).
+    pub no_count: bool,
 }
 
 // ---------- small tools ----------
@@ -1011,10 +1015,10 @@ pub struct Counts {
 }
 
 pub fn main(args: &[String]) {
-    let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
+    let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [no-count] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
     let [file, work, out] = [0, 1, 2].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
     let name = Path::new(&file).parent().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().to_string());
-    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false };
+    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false };
     for a in &args[3..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("zstd", v) => opt.zstd = v.parse().unwrap(),
@@ -1032,6 +1036,7 @@ pub fn main(args: &[String]) {
             ("group-kb", v) => opt.group_bytes = v.parse::<u64>().unwrap() << 10,
             ("commit-anywhere", _) => opt.commit_anywhere = true,
             ("keep", _) => opt.keep = true,
+            ("no-count", _) => opt.no_count = true,
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
     }
@@ -1169,6 +1174,8 @@ fn run(opt: Opt) {
         eprintln!("the traces index, and the needles with the answers of the scan");
         index::write_traces(&opt.work.join("traces"), &spans);
         Side::write(&opt, &needles, &truth, &spans);
+    }
+    if !opt.sizes_only && !opt.no_count {
         eprintln!("queries: {} needles", needles.len());
         let q = query::run(&opt.work);
         let mut stop: Vec<Value> = Vec::new();
@@ -1279,7 +1286,9 @@ impl Side {
             answers.extend((want.len() as u32).to_le_bytes());
             want.iter().for_each(|s| answers.extend(s.to_le_bytes()));
         }
-        let head = json!({"data": opt.name, "file": opt.file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "spans": spans.span_id.len(), "needles": rows});
+        // The whole path: `pieces-count` reads truth.json next to the data file, from any folder.
+        let file = fs::canonicalize(&opt.file).map_or(opt.file.clone(), |p| p.to_string_lossy().to_string());
+        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "spans": spans.span_id.len(), "needles": rows});
         fs::write(opt.work.join("needles.json"), serde_json::to_vec(&head).unwrap()).unwrap();
         fs::write(opt.work.join("answers.bin"), answers).unwrap();
         // The span of each number: the hash of its two ids.
@@ -1332,7 +1341,14 @@ pub fn count_main(args: &[String]) {
     let q = query::run(Path::new(&work));
     query::table(&q);
     let wrong = q["answers"]["needle_runs_with_a_wrong_answer"].as_u64().unwrap();
-    fs::write(&out, serde_json::to_string_pretty(&json!({"what": "magpie-bench pieces-count: the counted queries of `magpie-bench pieces`, run again on its indexes. No times.", "queries": q})).unwrap() + "\n").unwrap();
+    // A result file of `pieces` keeps its bytes and checks: only the queries are new.
+    let mut report = match fs::read(&out).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+        Some(old) if old["pieces_index"].is_object() => old,
+        _ => json!({"what": "magpie-bench pieces-count: the counted queries of `magpie-bench pieces`, run again on its indexes. No times."}),
+    };
+    report["queries_run_again_by"] = json!("magpie-bench pieces-count, on the indexes of the run");
+    report["queries"] = q.clone();
+    fs::write(&out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
     if wrong > 0 {
         eprintln!("STOP: {wrong} needle runs with a wrong answer");
         std::process::exit(1);

@@ -24,7 +24,7 @@ pub const CONFIGS: [(&str, &str, Mode); 8] = [
     ("trace", "(a), (b), and a recipe test that stops at the first value that decides it", Mode { join: Join::Trace, two_columns: true, window: false, ..Mode::NEW }),
     ("piece", "(b); step 1 reads one column value for each piece (its number); step 2 by piece: the list `piece -> spans` (r_piece) of each piece that matches", Mode { join: Join::Piece, window: false, ..Mode::NEW }),
     ("scan", "as `piece`, but step 2 by scan: every span of each segment, its recipe tested until a value decides", Mode { join: Join::Scan, window: false, ..Mode::NEW }),
-    ("new", "the proposal: step 2 by piece, or by scan when the pieces that match are more than the spans; step 1 only in the segments that overlap in time", Mode::NEW),
+    ("new", "the proposal: step 2 by piece, or by scan when the lists of the pieces that match would be longer than 3 values for each span; step 1 only in the segments that overlap in time", Mode::NEW),
 ];
 
 fn ratio(a: u64, b: u64) -> Value {
