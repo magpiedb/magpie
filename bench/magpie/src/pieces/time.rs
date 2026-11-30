@@ -224,6 +224,7 @@ pub fn main(args: &[String]) {
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema), Idx::open(&work.join("today"), &schema));
     let traces = Index::open_in_dir(work.join("traces")).unwrap().reader().unwrap().searcher();
     let (ps, ts) = (&pieces.searcher, &today.searcher);
+    let ctx = join::Ctx::new(ps, &f);
     let ids = |hits: Vec<(i64, String, String)>| -> Vec<String> { hits.into_iter().take(50).map(|h| h.1).collect() };
 
     const OPS: [&str; 4] = ["count", "spans", "traces", "traces_short_way"];
@@ -239,7 +240,7 @@ pub fn main(args: &[String]) {
             continue;
         }
         done += 1;
-        let (tq, pq) = (|| join::today_query(&f, needle), || join::pieces_query(&f, needle, mode, None));
+        let (tq, pq) = (|| join::today_query(&f, needle), || join::pieces_query(&ctx, needle, mode, None));
         let n = want.spans.len() as u64;
         let mut ops: Vec<(&str, (f64, f64, bool), (f64, f64, bool))> = vec![
             ("count", timed(runs, || ts.search(&*tq(), &Count).unwrap() as u64 == n), timed(runs, || ps.search(&*pq(), &Count).unwrap() as u64 == n)),
@@ -257,7 +258,7 @@ pub fn main(args: &[String]) {
         }
         // Not timed: what the list of spans read, counted (segments of the list, of step 1, of step 2).
         let stats = Arc::new(Mutex::new(Work::default()));
-        let visited = newest(ps, &*join::pieces_query(&f, needle, mode, Some(&stats)), "span_id", Some("trace_id"), 51, false).2;
+        let visited = newest(ps, &*join::pieces_query(&ctx, needle, mode, Some(&stats)), "span_id", Some("trace_id"), 51, false).2;
         let (visited_today, w) = (newest(ts, &*tq(), "span_id", Some("trace_id"), 51, false).2, *stats.lock().unwrap());
         let mut row = json!({
             "needle": shown(side.hide, &needle.why, &needle.text), "kind": needle.kind, "why": needle.why, "group": want.group, "phrase_of_10_positions_or_more": long,

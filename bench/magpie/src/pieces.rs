@@ -1104,8 +1104,7 @@ fn run(opt: Opt) {
         let text_bytes = (span.input.len() + span.output.len()) as u64;
         (since_commit, since_group) = (since_commit + text_bytes, since_group + text_bytes);
         let hour = span.started_at.div_euclid(HOUR_MS);
-        // The span as the pieces index holds it: a long text is taken out and becomes a recipe.
-        let mut short = span.clone();
+        // In the pieces index a long text is taken out of the span and becomes a recipe (`F::span`).
         let mut recipes: [(Vec<u64>, String); 2] = Default::default();
         for (which, text) in [&span.input, &span.output].into_iter().enumerate() {
             if text.is_empty() {
@@ -1148,11 +1147,6 @@ fn run(opt: Opt) {
                 runs.reverse();
             }
             recipes[which] = (runs, text[cut.end..].to_string());
-            if which == 0 {
-                short.input.clear();
-            } else {
-                short.output.clear();
-            }
         }
         truth.end_span(seq);
         assert!(spans.by_id.insert(hash64((&span.trace_id, &span.span_id)), seq).is_none(), "two spans with one id, or a hash that is not unique");
@@ -1161,7 +1155,7 @@ fn run(opt: Opt) {
         let written = |i: usize| -> Vec<u64> { if plant("recipe-order") { recipes[i].0.iter().rev().copied().collect() } else { recipes[i].0.clone() } };
         spans.recipe.push(hash64((&written(0), &written(1))));
         spans.text.push((hash64(&span.input), hash64(&span.output)));
-        pieces.add(f.span(&docs, short, trace_num, &recipes));
+        pieces.add(f.span(&docs, span.clone(), trace_num, &recipes));
         if let Some(t) = &mut today {
             t.add(f.span(&docs, span, trace_num, &Default::default()));
         }

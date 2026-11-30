@@ -246,13 +246,45 @@ pub fn today_query(f: &F, needle: &Needle) -> Box<dyn Query> {
     all_of(needle.parts.iter().map(|p| any_of(vec![text_query(f.input, p), text_query(f.output, p)])).collect())
 }
 
+/// What a store would keep for each segment of a reader, made once and not for each query.
+pub struct Ctx {
+    pub f: F,
+    /// The time range of each segment (from the header of its time column).
+    times: Vec<(i64, i64)>,
+    /// The first and the last piece number that the spans of each segment name (the ends of its word list of
+    /// piece terms). None: no span of the segment has a recipe.
+    piece_terms: Vec<Option<(u64, u64)>>,
+}
+
+impl Ctx {
+    pub fn new(s: &Searcher, f: &F) -> Arc<Ctx> {
+        let times = s.segment_readers().iter().map(|r| r.fast_fields().i64("started_at").map(|c| (c.min_value(), c.max_value())).unwrap()).collect();
+        let piece_terms = s
+            .segment_readers()
+            .iter()
+            .map(|r| {
+                let inv = r.inverted_index(f.r_piece).unwrap();
+                let terms = inv.terms();
+                let at = |ord: u64| -> u64 {
+                    let mut b = Vec::new();
+                    terms.ord_to_term(ord, &mut b).unwrap();
+                    u64::from_be_bytes(b[..8].try_into().expect("a number term has 8 bytes"))
+                };
+                (terms.num_terms() > 0).then(|| (at(0), at(terms.num_terms() as u64 - 1)))
+            })
+            .collect();
+        Arc::new(Ctx { f: *f, times, piece_terms })
+    }
+}
+
 /// A needle on the pieces index: each part in an inline text of the span, or in a text kept as pieces.
-pub fn pieces_query(f: &F, needle: &Needle, mode: Mode, stats: Option<&Arc<Mutex<Work>>>) -> Box<dyn Query> {
+pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&Arc<Mutex<Work>>>) -> Box<dyn Query> {
+    let f = &ctx.f;
     all_of(
         needle
             .parts
             .iter()
-            .map(|p| any_of(vec![text_query(f.input, p), text_query(f.output, p), Box::new(PieceJoin { part: p.clone(), f: *f, mode, stats: stats.cloned() })]))
+            .map(|p| any_of(vec![text_query(f.input, p), text_query(f.output, p), Box::new(PieceJoin { part: p.clone(), ctx: ctx.clone(), mode, stats: stats.cloned() })]))
             .collect(),
     )
 }
@@ -358,22 +390,23 @@ struct Step1<'a> {
     segs: &'a [SegmentOrdinal],
     /// Count the work of Tantivy's queries too (a second walk of their lists).
     counting: bool,
-    /// (p_num, p_len, trace_num) of the segments that were asked.
-    cols: HashMap<SegmentOrdinal, [Column<u64>; 3]>,
+    /// The columns of pieces that were asked, by segment and column (`P_NUM`, `P_LEN`, `TRACE`).
+    cols: HashMap<(SegmentOrdinal, usize), Column<u64>>,
 }
 
+const P_NUM: usize = 0;
+const P_LEN: usize = 1;
+const TRACE: usize = 2;
+
 impl Step1<'_> {
-    fn cols(&mut self, ord: SegmentOrdinal) -> &[Column<u64>; 3] {
+    fn col(&mut self, ord: SegmentOrdinal, which: usize) -> &Column<u64> {
         let s = self.s;
-        self.cols.entry(ord).or_insert_with(|| {
-            let ff = s.segment_reader(ord).fast_fields();
-            ["p_num", "p_len", "trace_num"].map(|name| ff.u64(name).unwrap())
-        })
+        self.cols.entry((ord, which)).or_insert_with(|| s.segment_reader(ord).fast_fields().u64(["p_num", "p_len", "trace_num"][which]).unwrap())
     }
 
     /// The trace of a piece. Counted by the caller.
     fn trace(&mut self, a: DocAddress) -> u64 {
-        self.cols(a.segment_ord)[2].first(a.doc_id).expect("a piece has its trace")
+        self.col(a.segment_ord, TRACE).first(a.doc_id).expect("a piece has its trace")
     }
 
     fn docs(&self, q: &dyn Query, w: &mut Work) -> Vec<DocAddress> {
@@ -400,8 +433,8 @@ impl Step1<'_> {
         (w.pieces_found, w.piece_columns) = (w.pieces_found + docs.len() as u64, w.piece_columns + docs.len() as u64 * if two { 2 } else { 1 });
         docs.into_iter()
             .map(|a| {
-                let c = self.cols(a.segment_ord);
-                hit(if traces { c[2].first(a.doc_id).unwrap() } else { 0 }, c[0].first(a.doc_id).expect("only a piece has p_text"))
+                let trace = if traces { self.trace(a) } else { 0 };
+                hit(trace, self.col(a.segment_ord, P_NUM).first(a.doc_id).expect("only a piece has p_text"))
             })
             .collect()
     }
@@ -583,7 +616,7 @@ impl Step1<'_> {
         let inv = s.segment_reader(ord).inverted_index(pt).unwrap();
         w.lookups += 1;
         let Some(mut p) = inv.read_postings(&self.t(&part.words[ai].1), IndexRecordOption::WithFreqsAndPositions).unwrap() else { return hits };
-        let [p_num, p_len, trace_num] = self.cols(ord).clone();
+        let p_len = self.col(ord, P_LEN).clone();
         // The lists of the other words, opened when the first piece at a border asks.
         let mut others: Vec<Option<Option<SegmentPostings>>> = part.words.iter().map(|_| None).collect();
         let (mut at, mut other_at) = (Vec::new(), Vec::new());
@@ -623,8 +656,8 @@ impl Step1<'_> {
                 }
                 // Its number, and its trace: the pieces on its other sides are asked for in that trace only.
                 w.piece_columns += 2;
-                let trace = trace_num.first(doc).unwrap();
-                let key = hit(if self.mode.two_columns || self.counting { trace } else { 0 }, p_num.first(doc).unwrap());
+                let trace = self.trace(DocAddress::new(ord, doc));
+                let key = hit(if self.mode.two_columns || self.counting { trace } else { 0 }, self.col(ord, P_NUM).first(doc).unwrap());
                 if k_in > 0 {
                     hits.need_before.push((k_in, trace));
                 }
@@ -700,7 +733,7 @@ impl Step1<'_> {
         let mut by: BTreeMap<(u32, u32), Vec<DocAddress>> = BTreeMap::new();
         for a in docs {
             w.piece_columns += 1;
-            let n = self.cols(a.segment_ord)[1].first(a.doc_id).unwrap() as u32;
+            let n = self.col(a.segment_ord, P_LEN).first(a.doc_id).unwrap() as u32;
             if let Some(s) = start(n).filter(|_| n >= MIN_WORDS) {
                 by.entry((s, n)).or_default().push(a);
             }
@@ -760,7 +793,7 @@ fn holds(runs: &[(u32, u32)], th: &TraceHits) -> bool {
 #[derive(Clone)]
 pub struct PieceJoin {
     pub part: Part,
-    pub f: F,
+    pub ctx: Arc<Ctx>,
     pub mode: Mode,
     /// Where the counted work goes. With it, the lists of Tantivy's queries are walked a second time to count.
     pub stats: Option<Arc<Mutex<Work>>>,
@@ -775,16 +808,10 @@ impl fmt::Debug for PieceJoin {
 impl Query for PieceJoin {
     fn weight(&self, es: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
         let s = es.searcher().expect("a search gives its searcher").clone();
-        // The time range of each segment, from the header of its time column.
-        let times = if self.mode.window {
-            s.segment_readers().iter().map(|r| r.fast_fields().i64("started_at").map(|c| (c.min_value(), c.max_value()))).collect::<tantivy::Result<Vec<_>>>()?
-        } else {
-            Vec::new()
-        };
         // (I): the query of today, on the text of the pieces.
-        let inside = text_query(self.f.p_text, &self.part).weight(EnableScoring::disabled_from_searcher(&s))?;
+        let inside = text_query(self.ctx.f.p_text, &self.part).weight(EnableScoring::disabled_from_searcher(&s))?;
         let per_seg = s.segment_readers().iter().map(|_| OnceLock::new()).collect();
-        Ok(Box::new(JoinWeight { q: self.clone(), s, times, inside, order: OnceLock::new(), per_seg, memo: Mutex::new(HashMap::new()) }))
+        Ok(Box::new(JoinWeight { q: self.clone(), s, inside, order: OnceLock::new(), per_seg, memo: Mutex::new(HashMap::new()) }))
     }
 }
 
@@ -797,10 +824,18 @@ struct Found {
     by: OnceLock<HashMap<u64, TraceHits>>,
     /// The lists "piece -> spans": of the pieces with the part inside (every span of them is an answer), and of
     /// the pieces that end with the start of the part (their spans are then tested).
-    sure: Option<Box<dyn Weight>>,
-    maybe: Option<Box<dyn Weight>>,
+    sure: Vec<u32>,
+    maybe: Vec<u32>,
+    /// The two lists of numbers as one query each, when they are more than `FEW`.
+    sure_set: Option<Box<dyn Weight>>,
+    maybe_set: Option<Box<dyn Weight>>,
     join: Join,
 }
+
+/// Up to this many piece terms are looked up one by one; more go into one query (Tantivy's TermSetQuery: one walk
+/// of the word list, and a bit for each document of the segment).
+// ponytail: a guess, not timed. Time `pieces-time` with other values before a store takes it.
+const FEW: usize = 32;
 
 impl Found {
     /// The pieces with the part inside that are the only such piece of their trace, in a trace with no border
@@ -845,7 +880,6 @@ impl Found {
 struct JoinWeight {
     q: PieceJoin,
     s: Searcher,
-    times: Vec<(i64, i64)>,
     inside: Box<dyn Weight>,
     /// The words of the part, the rarest first, by the segments of the first call.
     order: OnceLock<Vec<usize>>,
@@ -881,9 +915,10 @@ impl JoinWeight {
         if !self.q.mode.window {
             return (0..self.s.segment_readers().len() as SegmentOrdinal).collect();
         }
-        let (lo, hi) = self.times[ord as usize];
+        let times = &self.q.ctx.times;
+        let (lo, hi) = times[ord as usize];
         let lo = if plant("window-without-the-hour") { lo } else { lo.div_euclid(HOUR_MS) * HOUR_MS };
-        (0..self.times.len()).filter(|i| self.times[*i].0 <= hi && self.times[*i].1 >= lo).map(|i| i as SegmentOrdinal).collect()
+        (0..times.len()).filter(|i| times[*i].0 <= hi && times[*i].1 >= lo).map(|i| i as SegmentOrdinal).collect()
     }
 
     fn found(&self, ord: SegmentOrdinal, w: &mut Work) -> tantivy::Result<Arc<Found>> {
@@ -891,7 +926,7 @@ impl JoinWeight {
         if let Some(f) = self.memo.lock().unwrap().get(&segs) {
             return Ok(f.clone());
         }
-        let (f, mode) = (&self.q.f, self.q.mode);
+        let (f, mode) = (&self.q.ctx.f, self.q.mode);
         assert!(mode.join != Join::Trace || mode.two_columns, "step 2 by trace needs the trace of each piece");
         let part = &self.q.part;
         let mut step1 = Step1 { s: &self.s, f, mode, segs: &segs, counting: self.q.stats.is_some(), cols: HashMap::new() };
@@ -923,40 +958,43 @@ impl JoinWeight {
             }
             j => j,
         };
-        let (mut sure, mut maybe) = (None, None);
+        let (mut sure, mut maybe, mut sure_set, mut maybe_set) = (Vec::new(), Vec::new(), None, None);
         if join == Join::Piece {
+            let sorted = |mut v: Vec<u32>| {
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+            sure = sorted(hits.inside.iter().map(|k| num_of(*k)).collect());
+            maybe = sorted(hits.left.iter().map(|x| num_of(x.1)).filter(|k| sure.binary_search(k).is_err()).collect());
             let es = EnableScoring::disabled_from_searcher(&self.s);
-            let set = |keys: Vec<u64>| -> tantivy::Result<Option<Box<dyn Weight>>> {
-                if keys.is_empty() {
+            let set = |nums: &[u32]| -> tantivy::Result<Option<Box<dyn Weight>>> {
+                if nums.len() <= FEW {
                     return Ok(None);
                 }
-                TermSetQuery::new(keys.into_iter().map(|k| Term::from_field_u64(f.r_piece, k))).weight(es).map(Some)
+                TermSetQuery::new(nums.iter().map(|k| Term::from_field_u64(f.r_piece, *k as u64))).weight(es).map(Some)
             };
-            sure = set(hits.inside.iter().map(|k| num_of(*k) as u64).collect())?;
-            if !hits.left.is_empty() {
-                let inside: HashSet<u32> = hits.inside.iter().map(|k| num_of(*k)).collect();
-                maybe = set(hits.left.iter().map(|x| num_of(x.1)).filter(|k| !inside.contains(k)).map(u64::from).collect())?;
-            }
+            (sure_set, maybe_set) = (set(&sure)?, set(&maybe)?);
         }
-        let found = Arc::new(Found { hits, by_trace: join == Join::Trace, by: OnceLock::new(), sure, maybe, join });
+        let found = Arc::new(Found { hits, by_trace: join == Join::Trace, by: OnceLock::new(), sure, maybe, sure_set, maybe_set, join });
         self.memo.lock().unwrap().insert(segs, found.clone());
         Ok(found)
     }
 
     /// The spans of these segments.
     fn spans(&self, segs: &[SegmentOrdinal], w: &mut Work) -> tantivy::Result<u64> {
-        let all = Term::from_field_u64(self.q.f.doc_type, 0);
+        let all = Term::from_field_u64(self.q.ctx.f.doc_type, 0);
         let mut n = 0;
         for o in segs {
             w.lookups += 1;
-            n += self.s.segment_reader(*o).inverted_index(self.q.f.doc_type)?.doc_freq(&all)? as u64;
+            n += self.s.segment_reader(*o).inverted_index(self.q.ctx.f.doc_type)?.doc_freq(&all)? as u64;
         }
         Ok(n)
     }
 
     /// Do the recipes of span `doc` hold what step 1 found in its trace?
     fn test(&self, cols: &[Column<u64>; 2], doc: DocId, th: &TraceHits, runs: &mut Vec<(u32, u32)>, w: &mut Work) -> bool {
-        let (bits, lazy) = (self.q.f.run_bits, self.q.mode.lazy);
+        let (bits, lazy) = (self.q.ctx.f.run_bits, self.q.mode.lazy);
         w.spans_tested += 1;
         let mut hit = false;
         let mut all: Vec<(u32, u32)> = Vec::new();
@@ -1007,7 +1045,7 @@ impl JoinWeight {
     }
 
     fn step2(&self, ord: SegmentOrdinal, reader: &SegmentReader, found: &Found, boost: Score, w: &mut Work) -> tantivy::Result<Box<dyn Scorer>> {
-        let (f, mode) = (&self.q.f, self.q.mode);
+        let (f, mode) = (&self.q.ctx.f, self.q.mode);
         let counting = self.q.stats.is_some();
         let ff = reader.fast_fields();
         let recipes = || -> tantivy::Result<[Column<u64>; 2]> { Ok([ff.u64("r_in")?, ff.u64("r_out")?]) };
@@ -1015,52 +1053,61 @@ impl JoinWeight {
         let mut out: Vec<DocId> = Vec::new();
         match found.join {
             Join::Piece => {
+                // A piece term can be in this segment only when its number is between the first and the last
+                // piece term of the segment.
+                let Some((lo, hi)) = self.q.ctx.piece_terms[ord as usize] else { return Ok(Box::new(EmptyScorer)) };
+                let here = |nums: &[u32]| -> std::ops::Range<usize> { nums.partition_point(|n| (*n as u64) < lo)..nums.partition_point(|n| *n as u64 <= hi) };
+                let (sure, maybe) = (&found.sure[here(&found.sure)], &found.maybe[here(&found.maybe)]);
+                let inv = reader.inverted_index(f.r_piece)?;
                 if counting {
-                    // One look-up for each piece term in each segment whose word list of piece terms spans its
-                    // number (the first and the last word of that list say so).
-                    let inv = reader.inverted_index(f.r_piece)?;
-                    let terms = inv.terms();
-                    let mut range = None;
-                    if terms.num_terms() > 0 {
-                        let at = |ord: u64| -> tantivy::Result<u64> {
-                            let mut b = Vec::new();
-                            terms.ord_to_term(ord, &mut b)?;
-                            Ok(u64::from_be_bytes(b[..8].try_into().expect("a number term has 8 bytes")))
-                        };
-                        range = Some(at(0)?..=at(terms.num_terms() as u64 - 1)?);
-                    }
+                    // One look-up for each of them.
                     let single = found.single();
-                    let keys: BTreeSet<u32> = found.hits.inside.iter().copied().chain(found.hits.left.iter().map(|x| x.1)).map(num_of).collect();
-                    for key in keys.into_iter().filter(|k| range.as_ref().is_some_and(|r| r.contains(&(*k as u64)))) {
+                    for key in sure.iter().chain(maybe) {
                         (w.piece_terms, w.lookups) = (w.piece_terms + 1, w.lookups + 1);
-                        if let Some(info) = inv.get_term_info(&Term::from_field_u64(f.r_piece, key as u64))? {
+                        if let Some(info) = inv.get_term_info(&Term::from_field_u64(f.r_piece, *key as u64))? {
                             w.piece_term_entries += info.doc_freq as u64;
-                            if single.contains(&key) {
+                            if single.contains(key) {
                                 w.count_skips += info.doc_freq as u64;
                             }
                         }
                     }
                 }
-                let Some(maybe) = &found.maybe else {
-                    // A word: the spans of the lists are the answer.
-                    return match &found.sure {
-                        Some(sure) => sure.scorer(reader, boost),
-                        None => Ok(Box::new(EmptyScorer)),
-                    };
+                // The spans of the lists of `nums`, in the order of their numbers.
+                let spans_of = |nums: &[u32], set: &Option<Box<dyn Weight>>| -> tantivy::Result<Vec<DocId>> {
+                    let mut docs: Vec<DocId> = Vec::new();
+                    match set {
+                        _ if nums.is_empty() => {}
+                        Some(set) => set.for_each_no_score(reader, &mut |d| docs.extend_from_slice(d))?,
+                        None => {
+                            for num in nums {
+                                if let Some(mut p) = inv.read_postings(&Term::from_field_u64(f.r_piece, *num as u64), IndexRecordOption::Basic)? {
+                                    while p.doc() != TERMINATED {
+                                        docs.push(p.doc());
+                                        p.advance();
+                                    }
+                                }
+                            }
+                            docs.sort_unstable();
+                            docs.dedup();
+                        }
+                    }
+                    Ok(docs)
                 };
+                if maybe.is_empty() {
+                    // A word, or a phrase with no border here: the spans of the lists are the answer.
+                    return match &found.sure_set {
+                        _ if sure.is_empty() => Ok(Box::new(EmptyScorer)),
+                        Some(set) => set.scorer(reader, boost),
+                        None => Ok(Box::new(ConstScorer::new(Docs { docs: spans_of(sure, &None)?, at: 0 }, boost))),
+                    };
+                }
                 // A phrase with a border: the spans that have a piece that ends with its start are tested.
                 let (th, cols) = (found.by().get(&0), recipes()?);
-                let mut sure: Vec<DocId> = Vec::new();
-                if let Some(weight) = &found.sure {
-                    weight.for_each_no_score(reader, &mut |docs| sure.extend_from_slice(docs))?;
-                }
-                let mut cand = maybe.scorer(reader, boost)?;
-                while cand.doc() != TERMINATED {
-                    let doc = cand.doc();
+                let sure = spans_of(sure, &found.sure_set)?;
+                for doc in spans_of(maybe, &found.maybe_set)? {
                     if sure.binary_search(&doc).is_err() && (plant("piece-join-no-test") || th.is_some_and(|th| self.test(&cols, doc, th, &mut runs, w))) {
                         out.push(doc);
                     }
-                    cand.advance();
                 }
                 out.extend(sure);
                 out.sort_unstable();
@@ -1109,7 +1156,6 @@ impl JoinWeight {
             }
             Join::Auto => unreachable!("`found` has chosen"),
         }
-        let _ = ord;
         Ok(Box::new(ConstScorer::new(Docs { docs: out, at: 0 }, boost)))
     }
 }

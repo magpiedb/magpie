@@ -65,6 +65,7 @@ pub fn run(work: &Path) -> Value {
     let (psegs, tsegs) = (pieces.segs(&side.by_id), today.segs(&side.by_id));
     let all = |idx: &Idx| -> Vec<SegmentOrdinal> { (0..idx.searcher.segment_readers().len() as SegmentOrdinal).collect() };
     let (all_p, all_t) = (all(&pieces), all(&today));
+    let ctx = join::Ctx::new(&pieces.searcher, &f);
     let mut rows = Vec::new();
     let mut differences = Vec::new();
     let (mut wrong_p, mut wrong_t) = (0u64, 0u64);
@@ -115,7 +116,7 @@ pub fn run(work: &Path) -> Value {
         let mut new = Work::default();
         for (ci, (name, _, mode)) in CONFIGS.iter().enumerate() {
             let stats = Arc::new(Mutex::new(Work::default()));
-            let got = seqs(&pieces, &psegs, &*join::pieces_query(&f, needle, *mode, Some(&stats)));
+            let got = seqs(&pieces, &psegs, &*join::pieces_query(&ctx, needle, *mode, Some(&stats)));
             let mut w = *stats.lock().unwrap();
             w.add(&inline);
             let ok = diff(&got, format!("pieces, {name}"));
