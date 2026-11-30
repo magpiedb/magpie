@@ -36,7 +36,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 62.0,
+      "footprint_mb": 62.3,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -88,7 +88,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 64.7,
+      "footprint_mb": 59.3,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -140,7 +140,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 55.5,
+      "footprint_mb": 62.9,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 5050,
@@ -192,7 +192,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 68.6,
+      "footprint_mb": 57.1,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 34384,
@@ -244,7 +244,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 63.0,
+      "footprint_mb": 65.5,
       "last_commit": {
         "apply_deletes_asked": 25,
         "apply_facts_looked_at": 7875,
@@ -296,7 +296,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 66.9,
+      "footprint_mb": 60.8,
       "last_commit": {
         "apply_deletes_asked": 250,
         "apply_facts_looked_at": 43584,
@@ -348,7 +348,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 60.2,
+      "footprint_mb": 89.1,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -400,7 +400,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 99.1,
+      "footprint_mb": 87.7,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -452,7 +452,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 59.7,
+      "footprint_mb": 87.8,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 5050,
@@ -504,7 +504,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 100.4,
+      "footprint_mb": 86.2,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 34384,
@@ -556,7 +556,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 29
       },
-      "footprint_mb": 89.3,
+      "footprint_mb": 92.1,
       "last_commit": {
         "apply_deletes_asked": 25,
         "apply_facts_looked_at": 7875,
@@ -608,7 +608,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 98.3,
+      "footprint_mb": 93.6,
       "last_commit": {
         "apply_deletes_asked": 250,
         "apply_facts_looked_at": 43584,
@@ -660,7 +660,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 142.6,
+      "footprint_mb": 187.5,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -712,7 +712,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 189.0,
+      "footprint_mb": 171.4,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 0,
@@ -764,7 +764,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 142.6,
+      "footprint_mb": 173.5,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 5050,
@@ -816,7 +816,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 190.3,
+      "footprint_mb": 171.0,
       "last_commit": {
         "apply_deletes_asked": 0,
         "apply_facts_looked_at": 34384,
@@ -868,7 +868,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 149.6,
+      "footprint_mb": 187.8,
       "last_commit": {
         "apply_deletes_asked": 25,
         "apply_facts_looked_at": 7875,
@@ -920,7 +920,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 185.6,
+      "footprint_mb": 187.2,
       "last_commit": {
         "apply_deletes_asked": 250,
         "apply_facts_looked_at": 43584,
@@ -972,7 +972,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 81.9,
+      "footprint_mb": 66.0,
       "last_commit": {
         "apply_deletes_asked": 100,
         "apply_facts_looked_at": 4950,
@@ -1024,7 +1024,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 78.0,
+      "footprint_mb": 64.0,
       "last_commit": {
         "apply_deletes_asked": 1,
         "apply_facts_looked_at": 5151,
@@ -1076,7 +1076,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 619.9,
+      "footprint_mb": 90.7,
       "last_commit": {
         "apply_deletes_asked": 100,
         "apply_facts_looked_at": 4950,
@@ -1128,7 +1128,7 @@
         "commit_summaries_read_for_session_rows": 0,
         "commit_summary_terms_written": 30
       },
-      "footprint_mb": 98.8,
+      "footprint_mb": 89.1,
       "last_commit": {
         "apply_deletes_asked": 1,
         "apply_facts_looked_at": 5151,
