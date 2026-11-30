@@ -17,6 +17,8 @@
 //!
 //! A deleted document is in no answer from the commit on, but its bytes stay in its segment file until a merge
 //! writes that segment again. `Store::purge_deleted` writes again, now, every segment that holds a deleted document.
+//! It joins neighbours in time in one merge where the merge rule would join them after it, so every live document
+//! is written at most once (`CappedMerges::purge_plan`).
 
 use tantivy::query::{BitSetDocSet, ConstScorer, Explanation, Scorer};
 use tantivy::{BitSet, FutureResult};
@@ -62,8 +64,11 @@ pub struct DeleteReport {
 #[serde(rename_all = "camelCase")]
 pub struct PurgeReport {
     /// Segments written again without their deleted documents (a segment with no live document only goes).
+    /// Neighbours in time are written into one new segment where they fit together, so fewer segments come out.
+    /// Such a group can hold a segment with no deleted document: it is counted here too.
     pub segments_rewritten: u64,
-    /// Live documents written again: the cost.
+    /// Live documents written again: the cost. Each is written once. The live documents of a neighbour with no
+    /// deleted document, written again in a group, are counted here too.
     pub docs_rewritten: u64,
     /// Deleted documents that left the files.
     pub docs_removed: u64,
@@ -75,12 +80,13 @@ pub struct PurgeReport {
     pub bytes_after: u64,
 }
 
-/// One segment that a purge writes again.
+/// One merge of a purge: the segments that it writes again, into one new segment.
 pub(super) struct Rewrite {
-    id: SegmentId,
+    ids: Vec<SegmentId>,
+    /// Live and deleted documents of those segments.
     docs: u64,
     dead: u64,
-    /// The segment that replaces it (None: it had no live document).
+    /// The segment that replaces them (None: they had no live document).
     done: FutureResult<Option<tantivy::SegmentMeta>>,
 }
 
@@ -144,7 +150,9 @@ impl Store {
 
     /// Takes the bytes of deleted documents off the disk: writes again every segment of both indexes that holds a
     /// deleted document (deleted by `delete_traces`, `delete_trace`, `drop_before`, or replaced by `upsert`), and
-    /// waits until that is done. A segment with none is not touched. Call it after the deletes of a privacy
+    /// waits until that is done. Segments that are neighbours in time go into one new segment where the merge rule
+    /// would join them after the purge, so each live document is written once, not twice. A segment with no
+    /// deleted document is not touched, unless it is such a neighbour. Call it after the deletes of a privacy
     /// request; one call serves many deletes.
     ///
     /// It commits first, so no write-log file holds a span that was deleted before this call (a log file goes at
@@ -164,26 +172,35 @@ impl Store {
             return Err(Error::ReadOnly);
         }
         let mut report = PurgeReport { bytes_before: self.disk_bytes()?, ..Default::default() };
-        // Round 1 starts one merge per segment with deleted documents, right after a commit. Such a merge can lose
-        // against a merge of the merge rule that holds the same segment: then that one made the new segment. If it
-        // began before the commit, it copied documents that the commit deleted, so its segment holds them, as
-        // deleted documents. Round 2 writes those again. A merge that begins after the commit copies no deleted
-        // document, so nothing is left to do after round 2, whoever wins there.
+        // Round 1 starts its merges right after a commit: every segment with deleted documents is in one of them,
+        // alone or with neighbours (`purge_round`). Such a merge can lose against a merge of the merge rule that
+        // holds one of its segments: then nothing of the purge's merge counts, and the rule's merge made a new
+        // segment. If that one began before the commit, it copied documents that the commit deleted, so its segment
+        // holds them, as deleted documents. Round 2 writes again, each alone, what still has deleted documents:
+        // those segments, and the other segments of a group that lost.
+        //
+        // Why nothing is left after round 2. A segment that a merge from before the commit holds is alone in round
+        // 1 (the rule knows that it is held). The call waits for that round: so each such merge has ended, or one
+        // of its segments is gone and it will fail. In round 2 a merge of one segment can then lose only against a
+        // merge that began after the commit, and that one copies no deleted document.
         let mut clean: HashSet<SegmentId> = HashSet::new();
         let mut tried: Vec<SegmentId> = Vec::new();
         for round in 0..2 {
             let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
-            tried = jobs.iter().map(|j| j.id).collect();
+            tried = jobs.iter().flat_map(|j| j.ids.iter().copied()).collect();
             let mut lost = false;
             for job in jobs {
                 match job.done.wait() {
                     Ok(new) => {
-                        report.segments_rewritten += 1;
+                        report.segments_rewritten += job.ids.len() as u64;
                         report.docs_rewritten += job.docs;
                         report.docs_removed += job.dead;
                         clean.extend(new.map(|m| m.id())); // deleted documents in it later are new ones
                     }
-                    Err(_) => lost = true,
+                    Err(_) => {
+                        lost = true;
+                        testing::PURGE_LOST.fetch_add(1, Relaxed);
+                    }
                 }
             }
             if !lost {
@@ -359,9 +376,14 @@ impl Writer {
         Ok(out)
     }
 
-    /// One round of `Store::purge_deleted`: starts a merge of its own for every committed segment that holds
-    /// deleted documents and is not in `clean`. A merge of one segment writes it again without them. The caller
-    /// waits for the merges; this thread goes on with the writes.
+    /// One round of `Store::purge_deleted`: starts merges of its own, so that every committed segment that holds
+    /// deleted documents and is not in `clean` is in one of them. A merge writes its segments again without the
+    /// deleted documents. The caller waits for the merges; this thread goes on with the writes.
+    ///
+    /// The first round asks the merge rule of each index which neighbours to put into one merge
+    /// (`CappedMerges::purge_plan`): a segment written again alone can be small enough for the rule to join it
+    /// with its neighbours right after, and then it is written twice. The second round is for what lost a race
+    /// in the first; each segment alone (`Store::purge_deleted` says why).
     ///
     /// The first round commits first, also with nothing to write. The log files of everything written so far go
     /// with that commit. And the commit record of the commit before becomes a deleted document, which this purge
@@ -374,13 +396,26 @@ impl Writer {
             self.dirty = true;
             self.commit()?;
         }
+        let mut plan = Vec::new();
+        for (w, rule) in [(&mut self.index, &self.span_rule), (&mut self.traces, &self.trace_rule)] {
+            let groups = if first && !testing::PURGE_ALONE.load(Relaxed) {
+                rule.purge_plan()
+            } else {
+                let dead = w.index().searchable_segment_metas()?.into_iter().filter(|m| m.num_deleted_docs() > 0 && !clean.contains(&m.id()));
+                dead.map(|m| vec![m]).collect()
+            };
+            plan.push((w, groups));
+        }
+        let pause = testing::PURGE_PAUSE_MS.load(Relaxed);
+        if pause > 0 {
+            std::thread::sleep(Duration::from_millis(pause));
+        }
         let mut jobs = Vec::new();
-        for w in [&mut self.index, &mut self.traces] {
-            for meta in w.index().searchable_segment_metas()? {
-                if meta.num_deleted_docs() > 0 && !clean.contains(&meta.id()) {
-                    let (docs, dead) = (meta.num_docs() as u64, meta.num_deleted_docs() as u64);
-                    jobs.push(Rewrite { id: meta.id(), docs, dead, done: w.merge(&[meta.id()]) });
-                }
+        for (w, groups) in plan {
+            for group in groups {
+                let ids: Vec<SegmentId> = group.iter().map(|m| m.id()).collect();
+                let (docs, dead) = group.iter().fold((0, 0), |(docs, dead), m| (docs + m.num_docs() as u64, dead + m.num_deleted_docs() as u64));
+                jobs.push(Rewrite { done: w.merge(&ids), ids, docs, dead });
             }
         }
         Ok(jobs)

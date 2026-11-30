@@ -32,7 +32,7 @@ use tantivy::{
 };
 
 use crate::dir::{IndexDir, Pinned};
-use crate::merge::{committed_of, segment_times, Cap, CappedMerges, Committed, TimesOf};
+use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{time_range, NumSet};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
@@ -362,6 +362,13 @@ pub mod testing {
     /// The merge rule we did not choose, to measure it (`magpie-scale retention --rewrite-dead`): a segment that
     /// crosses the retention cutoff is written again when a third of it is dead (merge.rs).
     pub static REWRITE_RETIRING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// `purge_deleted` waits this long (ms) between its plan and the start of its merges. A merge of the merge rule
+    /// that runs then ends first, and the purge's merge of the same segment fails: the lost race, on purpose.
+    pub static PURGE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// How often a merge of `purge_deleted` lost such a race, in this process.
+    pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The purge as it was before ANU-65, to count the difference: every segment is written again alone.
+    pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
 /// A write, ready for the index: validated, documents built.
@@ -418,15 +425,15 @@ struct Writer {
     text_bytes: u64,
     spans: u64,
     merge_limit_docs: usize,
-    /// The oldest and the newest span time of each span segment, for the merge rule (`merge.rs`). Kept across
-    /// rule changes.
-    span_times: TimesOf,
-    /// The cutoff of the last drop, for the same rule: a segment with older spans is not written again.
+    /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
+    /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
+    /// the span size moves (`update_merge_policy`).
+    span_rule: CappedMerges,
+    trace_rule: CappedMerges,
+    /// The cutoff of the last drop, for the span rule: a segment with older spans is not written again.
     // ponytail: in memory only. After a restart with no `Options::retention`, the segment that crosses the cutoff of
     // an earlier `drop_before` call can be written again once. Keep the cutoff in the commit payload if that shows.
     retire_before: Arc<AtomicI64>,
-    /// All committed span segments, for the same rule.
-    span_segments: Committed,
     /// Number of the last write-log record applied, and of the last one committed.
     applied_seq: u64,
     committed_seq: u64,
@@ -466,8 +473,8 @@ impl Writer {
         // Only when it moved by more than a quarter: the policy is swapped under a lock.
         if docs.abs_diff(self.merge_limit_docs) > self.merge_limit_docs / 4 {
             // Segments over `docs` are done; replaced spans leave deleted documents, and a third dead merges again.
-            let rule = CappedMerges::new(Cap::Docs(2 * docs), self.span_times.clone(), self.span_segments.clone(), self.retire_before.clone());
-            self.index.set_merge_policy(Box::new(rule));
+            self.span_rule = self.span_rule.with_cap(Cap::Docs(2 * docs));
+            self.index.set_merge_policy(Box::new(self.span_rule.clone()));
             self.merge_limit_docs = docs;
         }
     }
@@ -1576,9 +1583,11 @@ impl Store {
             // Summaries are small, and their segments also hold scores, session rows and saved sums, which have
             // no trace time: the traces index writes a segment with many dead documents again, also after a drop.
             let never = Arc::new(AtomicI64::new(i64::MIN));
-            traces.set_merge_policy(Box::new(CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never)));
+            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never);
+            traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let too_old = opts.retention.map_or(i64::MIN, |keep| whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX))));
+            let retire_before = Arc::new(AtomicI64::new(too_old));
             let mut w = Writer {
                 index: spans,
                 traces,
@@ -1593,9 +1602,10 @@ impl Store {
                 text_bytes,
                 spans: spans_sized,
                 merge_limit_docs: 0,
-                span_times: segment_times(index.clone(), f::STARTED_AT),
-                retire_before: Arc::new(AtomicI64::new(too_old)),
-                span_segments: committed_of(index.clone()),
+                // The cap comes with `update_merge_policy`, below.
+                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()),
+                trace_rule,
+                retire_before,
                 applied_seq: span_seq,
                 committed_seq: span_seq,
                 last_opstamp: 0,

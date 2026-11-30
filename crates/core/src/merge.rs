@@ -15,7 +15,8 @@
 //! This rule puts the segments in the order of their newest document and merges only neighbours in that order,
 //! the way Lucene's `LogMergePolicy` does with its own order (Quickwit's rule: "a similar size, and a close time
 //! span"). Size levels decide when: 8 neighbours of about one size make one segment of the next level. A cap
-//! limits the result. A segment over half the cap is not merged again, unless a third of it is deleted.
+//! limits the result. A segment over half the cap is finished: it is not merged again, unless a third of it is
+//! deleted (`Seg::open`).
 //!
 //! Retention (`Store::drop_before`) deletes the oldest documents. A segment wholly before the cutoff goes as a
 //! file, with no merge. The one segment that crosses the cutoff keeps dead documents at its old end, and each
@@ -24,8 +25,14 @@
 //! write it again" wrote 5.7 M documents again to drop 9.7 M; without it, none (ANU-37,
 //! `results/retention-10m-daily*.json`). The price: the dead documents of that one segment stay on disk until it
 //! goes.
+//!
+//! `Store::purge_deleted` writes segments again to take deleted documents off the disk. A segment that is written
+//! again alone comes out smaller, and can be under half the cap then: the rule would join it with its neighbours,
+//! and write it a second time. So the purge asks this rule which neighbours to join in the same step
+//! (`CappedMerges::purge_plan`).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -45,7 +52,7 @@ const MERGE_FACTOR: usize = 8;
 /// levels span 1.7 times: too narrow to hold the two segment sizes of one commit.
 const LEVEL_SPAN: f64 = 0.75;
 /// All segments under this size are one level (Tantivy's default `min_layer_size`).
-const MIN_LEVEL_DOCS: u32 = 10_000;
+const MIN_LEVEL_DOCS: usize = 10_000;
 /// `Cap::Share` never goes below this: smaller indexes are searched on one thread anyway (`query.rs`, `run`).
 const MIN_SHARE_DOCS: usize = 50_000;
 
@@ -91,6 +98,7 @@ pub(crate) fn committed_of(index: Index) -> Committed {
     Arc::new(move || index.searchable_segment_metas().unwrap_or_default())
 }
 
+#[derive(Clone)]
 pub(crate) struct CappedMerges {
     cap: Cap,
     times: TimesOf,
@@ -98,6 +106,9 @@ pub(crate) struct CappedMerges {
     /// The cutoff of the last retention drop (ms); `i64::MIN`: none. A segment with a document older than this is
     /// on its way out: it is not written again for its dead documents.
     retire_before: Arc<AtomicI64>,
+    /// The committed segments that no merge held when the rule was last asked: those it was given, minus those it
+    /// put into a merge then. For `purge_plan`. `with_cap` keeps it.
+    free: Arc<Mutex<HashSet<SegmentId>>>,
 }
 
 impl std::fmt::Debug for CappedMerges {
@@ -106,29 +117,155 @@ impl std::fmt::Debug for CappedMerges {
     }
 }
 
+/// A segment as the rule sees it. In `purge_plan` also the result of a merge that the plan holds.
+#[derive(Clone, Debug)]
+struct Seg {
+    /// The segments in it, oldest first.
+    ids: Vec<SegmentId>,
+    /// The time of its newest document (ms). Not known: `i64::MAX`, so it counts as the newest.
+    newest: i64,
+    /// Live documents.
+    docs: usize,
+    /// Live and deleted documents.
+    max_doc: usize,
+    /// A running merge holds it: a wall. It is in no merge, and the segments on its two sides are not neighbours.
+    held: bool,
+    /// Worth writing again alone, to drop its deleted documents (`CappedMerges::seg`).
+    dead: bool,
+}
+
+impl Seg {
+    /// More than a third of its documents are deleted.
+    fn many_dead(&self) -> bool {
+        self.max_doc > 0 && (self.max_doc - self.docs) as f32 / self.max_doc as f32 > DEAD_RATIO
+    }
+
+    /// An open segment can still merge with its neighbours; a finished one is left alone. A segment is finished
+    /// when it is over half the cap.
+    ///
+    /// `count_dead` (the span index, `Cap::Docs`): its deleted documents count too, until a third of it is dead.
+    /// A delete of one user takes a few documents out of every segment, and with live documents alone the finished
+    /// segments of a bulk load, which are just over half the cap, were open again and merged in pairs. On 10 M
+    /// spans a delete of 5% made the rule write 8.2 M of 9.5 M spans again (FINDINGS F37, ANU-65).
+    ///
+    /// Not with `Cap::Share` (the traces index): only live documents count there, as before. That cap is a share
+    /// of the live documents, so a delete moves the line down too. And the traces index replaces summaries at
+    /// every commit: with deleted documents counted, a live load ended with 21 segments and 30,628 deleted
+    /// documents in that index, against 14 and 23,584 (ANU-65, `results/live-small-anu65-*.json`).
+    fn open(&self, cap: usize, count_dead: bool) -> bool {
+        self.docs <= cap / 2 && (!count_dead || self.max_doc <= cap / 2 || self.many_dead())
+    }
+}
+
 impl CappedMerges {
     pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
-        CappedMerges { cap, times, committed, retire_before }
+        CappedMerges { cap, times, committed, retire_before, free: Arc::default() }
     }
 
-    fn cap(&self, segments: &[SegmentMeta]) -> usize {
-        match self.cap {
+    /// The same rule with another cap.
+    pub fn with_cap(&self, cap: Cap) -> CappedMerges {
+        CappedMerges { cap, ..self.clone() }
+    }
+
+    /// The cap in documents, and whether deleted documents count for "finished" (`Seg::open`).
+    fn cap(&self, segments: &[SegmentMeta]) -> (usize, bool) {
+        let n = match self.cap {
             Cap::Docs(n) => n.max(2),
             Cap::Share(parts) => (segments.iter().map(|s| s.num_docs() as usize).sum::<usize>() / parts.max(1)).max(MIN_SHARE_DOCS),
-        }
+        };
+        (n, matches!(self.cap, Cap::Docs(_)))
     }
 
-    /// Is this segment worth writing again alone, to drop its deleted documents?
-    fn dead(&self, s: &SegmentMeta) -> bool {
-        if s.max_doc() == 0 || s.num_deleted_docs() as f32 / s.max_doc() as f32 <= DEAD_RATIO {
-            return false;
-        }
-        // A segment that crosses the retention cutoff: its dead documents are the old ones, and the rest of it
-        // gets old too, soon. It goes as a whole file then (module doc).
+    fn seg(&self, s: &SegmentMeta, held: bool) -> Seg {
+        let times = (self.times)(s);
+        let mut seg = Seg { ids: vec![s.id()], newest: times.map_or(i64::MAX, |t| t.1), docs: s.num_docs() as usize, max_doc: s.max_doc() as usize, held, dead: false };
+        // Is it worth writing again alone, to drop its deleted documents? Not a segment that crosses the retention
+        // cutoff: its dead documents are the old ones, and the rest of it gets old too, soon. It goes as a whole
+        // file then (module doc).
         let cutoff = self.retire_before.load(Relaxed);
-        let retiring = (self.times)(s).is_some_and(|(oldest, newest)| oldest < cutoff && newest.saturating_sub(cutoff) <= RETIRE_WITHIN_MS);
-        !retiring || crate::store::testing::REWRITE_RETIRING.load(Relaxed)
+        let retiring = times.is_some_and(|(oldest, newest)| oldest < cutoff && newest.saturating_sub(cutoff) <= RETIRE_WITHIN_MS);
+        seg.dead = seg.many_dead() && (!retiring || crate::store::testing::REWRITE_RETIRING.load(Relaxed));
+        seg
     }
+
+    /// Oldest first, by the newest document. `held`: the segments that a running merge holds. Tantivy does not
+    /// give them to the rule. Without them, the segments on both sides of a running merge look like neighbours,
+    /// and their merge covers the time of the one in between (seen on 10 M spans: a segment over 43% of the time
+    /// range). They stand in the order as walls.
+    fn order(&self, listed: &[SegmentMeta], held: &[SegmentMeta]) -> Vec<Seg> {
+        let mut order: Vec<Seg> = listed.iter().map(|s| self.seg(s, false)).chain(held.iter().map(|s| self.seg(s, true))).collect();
+        order.sort_by_key(|s| (s.newest, s.ids[0]));
+        order
+    }
+
+    /// The merges of `Store::purge_deleted` in this index: each list is one merge, oldest segment first. Every
+    /// committed segment with a deleted document is in one of them.
+    ///
+    /// A segment that is written again alone has fewer documents after it. If that puts it under half the cap, it
+    /// is open again, and the rule joins it with its neighbours: it is written twice. On 10 M spans, after a
+    /// delete of 5%, the purge wrote 9.5 M documents and the rule then 6.2 M more (ANU-65). So the plan asks the
+    /// rule: "if each of these segments had no deleted document, what would you merge?", again and again until
+    /// the rule has no more merge. Each group of the answer is one merge here. Then every live document is written
+    /// at most once, and the rule finds nothing to join after the purge.
+    ///
+    /// - A group can hold a segment with no deleted document (a neighbour that the rule would join): the purge
+    ///   writes it too. A group with no deleted document at all is not in the plan: that merge is the rule's.
+    /// - A segment that a running merge holds is a wall, as in the rule. If it has deleted documents it is a
+    ///   merge of its own here: the purge and the running merge race, and one of the two is thrown away.
+    pub fn purge_plan(&self) -> Vec<Vec<SegmentMeta>> {
+        let free = self.free.lock().unwrap().clone();
+        let (listed, held): (Vec<SegmentMeta>, Vec<SegmentMeta>) = (self.committed)().into_iter().partition(|s| free.contains(&s.id()));
+        let (cap, count_dead) = self.cap(&listed);
+        let mut order = self.order(&listed, &held);
+        for s in order.iter_mut().filter(|s| !s.held) {
+            (s.max_doc, s.dead) = (s.docs, false); // as it is after the purge
+        }
+        loop {
+            let mut next = merges(&order, cap, count_dead);
+            if next.is_empty() {
+                break;
+            }
+            // From the newest on, so that the places of the older ones stay.
+            next.sort_by_key(|r| std::cmp::Reverse(r.start));
+            for r in next {
+                let docs = order[r.clone()].iter().map(|s| s.docs).sum();
+                let joined = Seg {
+                    ids: order[r.clone()].iter().flat_map(|s| s.ids.iter().copied()).collect(),
+                    newest: order[r.clone()].iter().map(|s| s.newest).max().expect("a merge has a segment"),
+                    docs,
+                    max_doc: docs,
+                    held: false,
+                    dead: false,
+                };
+                order.splice(r, [joined]);
+            }
+        }
+        let mut metas: HashMap<SegmentId, SegmentMeta> = listed.into_iter().chain(held).map(|s| (s.id(), s)).collect();
+        let groups = order.into_iter().map(|s| s.ids.iter().filter_map(|id| metas.remove(id)).collect::<Vec<_>>());
+        groups.filter(|g| g.iter().any(|s| s.num_deleted_docs() > 0)).collect()
+    }
+}
+
+/// The merges of the rule for segments in time order (`CappedMerges::order`): each is a stretch of `order`.
+fn merges(order: &[Seg], cap: usize, count_dead: bool) -> Vec<Range<usize>> {
+    let mut out = vec![];
+    let mut start = 0; // the run of open segments is `order[start..i]`
+    for (i, s) in order.iter().enumerate() {
+        if !s.held {
+            if s.open(cap, count_dead) {
+                continue; // open: a merge with its neighbours also drops its deleted documents
+            }
+            // A finished segment is written again, alone, only to drop its deleted documents.
+            if s.dead {
+                out.push(i..i + 1);
+            }
+        }
+        // A finished segment, or one in a running merge, ends the run: only neighbours merge.
+        merge_run(order, start..i, cap, &mut out);
+        start = i + 1;
+    }
+    merge_run(order, start..order.len(), cap, &mut out);
+    out
 }
 
 /// The merges inside one run of neighbours (oldest first), all at most half the cap. Lucene's rule: take the size
@@ -141,14 +278,15 @@ impl CappedMerges {
 /// look, and was slower at 10 M spans and no faster at 100 M (F29).
 // ponytail: a few small segments with an old time, between two finished ones (a late import of old spans), wait for
 // neighbours that may never come. Give such a run its own rule if `Store::segments` shows them pile up.
-fn merge_run(run: &[&SegmentMeta], cap: usize, dead: &dyn Fn(&SegmentMeta) -> bool, out: &mut Vec<MergeCandidate>) {
+fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<usize>>) {
+    let run = &order[at.clone()];
     if let [one] = run {
-        if dead(one) {
-            out.push(MergeCandidate(vec![one.id()])); // no neighbour will take it: written again alone
+        if one.dead {
+            out.push(at); // no neighbour will take it: written again alone
         }
         return;
     }
-    let levels: Vec<f64> = run.iter().map(|s| (s.num_docs().max(MIN_LEVEL_DOCS) as f64).ln() / (MERGE_FACTOR as f64).ln()).collect();
+    let levels: Vec<f64> = run.iter().map(|s| (s.docs.max(MIN_LEVEL_DOCS) as f64).ln() / (MERGE_FACTOR as f64).ln()).collect();
     let mut start = 0;
     while start < run.len() {
         let top = levels[start..].iter().copied().fold(f64::MIN, f64::max);
@@ -158,15 +296,15 @@ fn merge_run(run: &[&SegmentMeta], cap: usize, dead: &dyn Fn(&SegmentMeta) -> bo
             let rest = &run[i..=upto];
             let most = rest.len().min(MERGE_FACTOR);
             let (mut n, mut sum) = (0, 0);
-            while n < most && sum + rest[n].num_docs() as usize <= cap {
-                sum += rest[n].num_docs() as usize;
+            while n < most && sum + rest[n].docs <= cap {
+                sum += rest[n].docs;
                 n += 1;
             }
             // `n < most`: the cap stopped it (never before two segments: each is at most half the cap).
             if n == most && n < MERGE_FACTOR {
                 break; // too few neighbours yet
             }
-            out.push(MergeCandidate(rest[..n].iter().map(|s| s.id()).collect()));
+            out.push(at.start + i..at.start + i + n);
             i += n;
         }
         start = upto + 1;
@@ -175,36 +313,18 @@ fn merge_run(run: &[&SegmentMeta], cap: usize, dead: &dyn Fn(&SegmentMeta) -> bo
 
 impl MergePolicy for CappedMerges {
     fn compute_merge_candidates(&self, segments: &[SegmentMeta]) -> Vec<MergeCandidate> {
-        let cap = self.cap(segments);
-        // Segments that a running merge holds are not in `segments`. Without them, the segments on both sides of
-        // a running merge look like neighbours, and their merge covers the time of the one in between (seen on
-        // 10 M spans: a segment over 43% of the time range). They stand in the order as walls.
+        let (cap, count_dead) = self.cap(segments);
+        let committed = (self.committed)();
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
-        let held: Vec<SegmentMeta> = (self.committed)().into_iter().filter(|s| !listed.contains(&s.id())).collect();
-        // Oldest first, by the newest document. A segment with no known time counts as the newest.
-        let time = |s: &SegmentMeta| (self.times)(s).map_or(i64::MAX, |t| t.1);
-        let dead = |s: &SegmentMeta| self.dead(s);
-        let mut order: Vec<(i64, SegmentId, Option<&SegmentMeta>)> = segments.iter().map(|s| (time(s), s.id(), Some(s))).collect();
-        order.extend(held.iter().map(|s| (time(s), s.id(), None)));
-        order.sort_by_key(|x| (x.0, x.1));
-        let mut out = vec![];
-        let mut run: Vec<&SegmentMeta> = vec![];
-        for (_, _, s) in order {
-            if let Some(s) = s {
-                if s.num_docs() as usize <= cap / 2 {
-                    run.push(s); // open: a merge with its neighbours also drops its deleted documents
-                    continue;
-                }
-                // A finished segment is written again, alone, only to drop its deleted documents.
-                if dead(s) {
-                    out.push(MergeCandidate(vec![s.id()]));
-                }
-            }
-            // A finished segment, or one in a running merge, ends the run: only neighbours merge.
-            merge_run(&run, cap, &dead, &mut out);
-            run.clear();
+        let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
+        let order = self.order(segments, &held);
+        let out: Vec<MergeCandidate> = merges(&order, cap, count_dead).into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
+        // Tantivy asks twice: for the segments not yet committed, and for the committed ones. This is the second
+        // (every segment given is a committed one): what no merge holds after it is free for `purge_plan`.
+        if !segments.is_empty() && held.len() + segments.len() == committed.len() {
+            let started: HashSet<SegmentId> = out.iter().flat_map(|c| c.0.iter().copied()).collect();
+            *self.free.lock().unwrap() = listed.difference(&started).copied().collect();
         }
-        merge_run(&run, cap, &dead, &mut out);
         out
     }
 }
@@ -358,6 +478,232 @@ mod tests {
         // Without deletes nothing happens: one segment alone is never written again.
         let (_i, m) = metas(&[100_000]);
         assert!(CappedMerges::new(Cap::Docs(100_000), no_time(), none_held(), never()).compute_merge_candidates(&m).is_empty());
+    }
+
+    #[test]
+    fn a_small_delete_does_not_open_finished_segments() {
+        // Four finished segments of 60,000 documents, cap 100,000: none merges.
+        let cap = Cap::Docs(100_000);
+        let (_i, full) = metas(&[60_000; 4]);
+        let rule = |m: &[SegmentMeta]| CappedMerges::new(cap, times_of(m, &[1, 2, 3, 4]), none_held(), never()).compute_merge_candidates(m);
+        assert!(rule(&full).is_empty());
+        // A delete takes 20% out of each (one user's traces): 48,000 live documents, under half the cap. They stay
+        // finished: before ANU-65 they were open again and merged in pairs, and most of the store was written again.
+        let some: Vec<SegmentMeta> = full.iter().cloned().map(|s| s.with_delete_meta(12_000, 1)).collect();
+        assert_eq!(some[0].num_docs(), 48_000);
+        assert!(rule(&some).is_empty(), "{:?}", rule(&some));
+        // With more than a third dead they are open, as before: the merge with a neighbour drops the dead documents.
+        let many: Vec<SegmentMeta> = full.iter().cloned().map(|s| s.with_delete_meta(24_000, 1)).collect();
+        let got = rule(&many);
+        assert_eq!(got.iter().map(|c| docs_of(&many, c)).collect::<Vec<_>>(), [vec![36_000; 2]], "two neighbours of 36,000 live documents fit the cap; the last two wait for a third");
+        // A segment under half the cap with its deleted documents counted was never finished: open as before.
+        let (_i, small) = metas(&[40_000; 4]);
+        let small: Vec<SegmentMeta> = small.into_iter().map(|s| s.with_delete_meta(4_000, 1)).collect();
+        assert!(!rule(&small).is_empty());
+    }
+
+    #[test]
+    fn with_a_share_cap_only_live_documents_count() {
+        // The traces index: the cap is 1/8 of the live documents, and never under 50,000. Four segments of 30,000
+        // documents are finished (over half of 50,000). 20% of each is deleted: 24,000 live, under half the cap.
+        // They are open again, as before ANU-65, and two of them merge. (With a cap in documents they stay
+        // finished: `a_small_delete_does_not_open_finished_segments`.)
+        let (_i, full) = metas(&[30_000; 4]);
+        let rule = |cap: Cap, m: &[SegmentMeta]| CappedMerges::new(cap, times_of(m, &[1, 2, 3, 4]), none_held(), never()).compute_merge_candidates(m);
+        assert!(rule(Cap::Share(8), &full).is_empty());
+        let some: Vec<SegmentMeta> = full.iter().cloned().map(|s| s.with_delete_meta(6_000, 1)).collect();
+        assert_eq!(rule(Cap::Share(8), &some).iter().map(|c| docs_of(&some, c)).collect::<Vec<_>>(), [vec![24_000; 2]]);
+        assert!(rule(Cap::Docs(50_000), &some).is_empty());
+    }
+
+    /// A rule over these segments, with segment i at time i. It was asked once, as after a commit, with the
+    /// segments that no merge holds (`held`: the places of the others). Returns it with what it merged then.
+    fn asked(cap: Cap, all: &[SegmentMeta], held: &[usize]) -> (CappedMerges, Vec<MergeCandidate>) {
+        let times: Vec<i64> = (0..all.len() as i64).collect();
+        let every = all.to_vec();
+        let rule = CappedMerges::new(cap, times_of(all, &times), Arc::new(move || every.clone()), never());
+        let listed: Vec<SegmentMeta> = all.iter().enumerate().filter(|(i, _)| !held.contains(i)).map(|(_, m)| m.clone()).collect();
+        let started = rule.compute_merge_candidates(&listed);
+        (rule, started)
+    }
+
+    /// The plan as places in `all`, in time order.
+    fn plan_of(rule: &CappedMerges, all: &[SegmentMeta]) -> Vec<Vec<usize>> {
+        let mut plan: Vec<Vec<usize>> = rule.purge_plan().iter().map(|g| g.iter().map(|s| all.iter().position(|m| m.id() == s.id()).unwrap()).collect()).collect();
+        plan.sort();
+        plan
+    }
+
+    #[test]
+    fn a_purge_joins_what_the_rule_would_join_after_it() {
+        // The span segments of a bulk load of 10 M spans (`results/segments-10m-1k-f29d.json`): nine finished ones,
+        // just over half the cap, and three small ones at the newest end. One user had 5% of each.
+        let sizes = [1_083_083, 1_076_032, 1_079_761, 1_072_929, 1_079_284, 1_083_962, 1_078_367, 1_079_111, 1_079_445, 180_673, 89_515, 17_838];
+        let cap = 2_100_000;
+        let (index, clean) = metas(&sizes);
+        let all: Vec<SegmentMeta> = clean.into_iter().map(|s| { let dead = s.max_doc() / 20; s.with_delete_meta(dead, 1) }).collect();
+        let (rule, started) = asked(Cap::Docs(cap), &all, &[]);
+        assert!(started.is_empty(), "the delete alone makes no merge");
+        // Each alone, the nine come out under half the cap, and the rule joins them in pairs after the purge: every
+        // document of a pair is written twice.
+        let alone: Vec<SegmentMeta> = all.iter().map(|s| index.new_segment_meta(SegmentId::generate_random(), s.num_docs())).collect();
+        let (_, after) = asked(Cap::Docs(cap), &alone, &[]);
+        assert_eq!(after.iter().map(|c| c.0.len()).collect::<Vec<_>>(), [2, 2, 2, 2]);
+        // The plan joins those pairs in the purge. The ninth has no neighbour of its size, the small ones wait.
+        let plan = plan_of(&rule, &all);
+        assert_eq!(plan, [vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7], vec![8], vec![9], vec![10], vec![11]]);
+        let live = |g: &Vec<usize>| g.iter().map(|&i| all[i].num_docs() as usize).sum::<usize>();
+        assert!(plan.iter().all(|g| live(g) <= cap), "no merge of the purge goes over the cap");
+        // After it the rule has nothing to do.
+        let done: Vec<SegmentMeta> = plan.iter().map(|g| index.new_segment_meta(SegmentId::generate_random(), live(g) as u32)).collect();
+        assert_eq!(done.iter().map(|s| s.num_docs()).sum::<u32>(), all.iter().map(|s| s.num_docs()).sum::<u32>());
+        let (_, after) = asked(Cap::Docs(cap), &done, &[]);
+        assert!(after.is_empty(), "{after:?}");
+    }
+
+    #[test]
+    fn a_purge_keeps_the_walls_and_takes_a_clean_neighbour() {
+        let cap = Cap::Docs(200_000);
+        // Seven finished segments, 10% dead each: 94,500 live, under half the cap when written again. Two of them
+        // fit the cap, and the rule joins two when a third waits behind them. With no merge running the pairs are
+        // 0 with 1, 2 with 3, 4 with 5.
+        let (_i, m) = metas(&[105_000; 7]);
+        let all: Vec<SegmentMeta> = m.into_iter().map(|s| s.with_delete_meta(10_500, 1)).collect();
+        let (rule, _) = asked(cap, &all, &[]);
+        assert_eq!(plan_of(&rule, &all), [vec![0, 1], vec![2, 3], vec![4, 5], vec![6]]);
+        // Segment 3 is in a running merge: a wall. No group has it, and none joins 2 with 4: that merge would
+        // cover the time of 3. It is a merge of its own (the purge races with the running merge).
+        let (rule, _) = asked(cap, &all, &[3]);
+        assert_eq!(plan_of(&rule, &all), [vec![0, 1], vec![2], vec![3], vec![4, 5], vec![6]]);
+
+        // A neighbour with no deleted document goes into a group when the rule would join it after the purge:
+        // segment 0 (94,500 live after it) and the clean segment 1 make a pair, because a third one waits behind
+        // them. Segment 2 is clean and in no group: it is not written.
+        let (_i, m) = metas(&[105_000, 60_000, 60_000]);
+        let all: Vec<SegmentMeta> = m.into_iter().enumerate().map(|(i, s)| if i == 0 { s.with_delete_meta(10_500, 1) } else { s }).collect();
+        let (rule, started) = asked(cap, &all, &[]);
+        assert!(started.is_empty());
+        assert_eq!(plan_of(&rule, &all), [vec![0, 1]]);
+        // Two that the rule would not join after it: the one with deleted documents is written alone.
+        let (rule, _) = asked(cap, &all[..2], &[]);
+        assert_eq!(plan_of(&rule, &all[..2]), [vec![0]]);
+
+        // A merge with no deleted document in it is not the purge's: 8 small clean neighbours that the rule is
+        // about to merge (here it was asked, and the answer is what it holds), next to a finished segment with a
+        // few deleted documents. Only that one is in the plan.
+        let (_i, m) = metas(&[150_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000]);
+        let all: Vec<SegmentMeta> = m.into_iter().enumerate().map(|(i, s)| if i == 0 { s.with_delete_meta(1_000, 1) } else { s }).collect();
+        let (rule, started) = asked(cap, &all, &[]);
+        assert_eq!(started.len(), 1);
+        assert_eq!(plan_of(&rule, &all), [vec![0]]);
+        // The same when the rule was not asked about them (nothing is known to be free): no group, only the
+        // segment with deleted documents.
+        let every = all.clone();
+        let rule = CappedMerges::new(cap, times_of(&all, &[0, 1, 2, 3, 4, 5, 6, 7, 8]), Arc::new(move || every.clone()), never());
+        assert_eq!(plan_of(&rule, &all), [vec![0]]);
+    }
+
+    #[test]
+    fn a_purge_plans_the_second_step_too() {
+        // Seven small segments wait for an eighth. Then a finished one (510,000 documents, 150,000 of them deleted:
+        // not a third) and two clean ones of 430,000 that wait for a third. The rule has nothing to do.
+        let cap = 1_000_000;
+        let mut sizes = vec![10_000; 7];
+        sizes.extend([510_000, 430_000, 430_000]);
+        let (index, m) = metas(&sizes);
+        let all: Vec<SegmentMeta> = m.into_iter().enumerate().map(|(i, s)| if i == 7 { s.with_delete_meta(150_000, 1) } else { s }).collect();
+        let (rule, started) = asked(Cap::Docs(cap), &all, &[]);
+        assert!(started.is_empty());
+        // Written again alone, the finished one has 360,000 documents: it is open, and the last of 8 neighbours.
+        // Step 1: the rule joins the 8 (430,000 documents). Step 2: that new segment is the third of its size, so
+        // the rule joins it with the next one (860,000). A plan of step 1 alone writes 430,000 documents that the
+        // rule writes again right after it.
+        let alone: Vec<SegmentMeta> = all.iter().map(|s| index.new_segment_meta(SegmentId::generate_random(), s.num_docs())).collect();
+        let (_, step1) = asked(Cap::Docs(cap), &alone, &[]);
+        assert_eq!(step1.iter().map(|c| docs_of(&alone, c).iter().sum::<u32>()).collect::<Vec<_>>(), [430_000]);
+        let after1: Vec<SegmentMeta> = [430_000, 430_000, 430_000].iter().map(|&n| index.new_segment_meta(SegmentId::generate_random(), n)).collect();
+        let (_, step2) = asked(Cap::Docs(cap), &after1, &[]);
+        assert_eq!(step2.iter().map(|c| docs_of(&after1, c)).collect::<Vec<_>>(), [vec![430_000; 2]]);
+        // The plan: one merge of the first nine. The last segment is not written.
+        assert_eq!(plan_of(&rule, &all), [(0..9).collect::<Vec<usize>>()]);
+        let done: Vec<SegmentMeta> = [860_000, 430_000].iter().map(|&n| index.new_segment_meta(SegmentId::generate_random(), n)).collect();
+        assert!(asked(Cap::Docs(cap), &done, &[]).1.is_empty(), "after the purge the rule has nothing to join");
+    }
+
+    /// Many made-up lists of segments: sizes over three levels, some with deleted documents, some in a running
+    /// merge. What must hold for every plan is in the asserts.
+    #[test]
+    fn a_purge_plan_holds_its_rules_on_random_segments() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = move |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let (mut groups_seen, mut joined, mut twice, mut with_clean) = (0, 0, 0, 0);
+        for case in 0..3000 {
+            let cap = [100_000, 400_000, 1_600_000][rnd(3) as usize];
+            let n = 2 + rnd(14) as usize;
+            let sizes: Vec<u32> = (0..n).map(|_| match rnd(4) { 0 => 1_000 + rnd(12_000), 1 => 10_000 + rnd(60_000), 2 => cap as u64 / 4 + rnd(cap as u64 / 2), _ => cap as u64 / 2 + rnd(cap as u64 / 8) } as u32).collect();
+            let (index, m) = metas(&sizes);
+            let all: Vec<SegmentMeta> = m.into_iter().map(|s| match rnd(3) { 0 => s, _ => { let dead = (s.max_doc() as u64 * rnd(45) / 100) as u32; s.with_delete_meta(dead, 1) } }).collect();
+            let held: Vec<usize> = (0..n).filter(|_| rnd(6) == 0).collect();
+            let (rule, started) = asked(Cap::Docs(cap), &all, &held);
+            let busy: HashSet<usize> = held.iter().copied().chain(started.iter().flat_map(|c| c.0.iter().map(|id| all.iter().position(|m| m.id() == *id).unwrap()))).collect();
+            let plan = plan_of(&rule, &all);
+            let what = format!("case {case}: cap {cap}, sizes {sizes:?}, dead {:?}, busy {busy:?}, plan {plan:?}", all.iter().map(|s| s.num_deleted_docs()).collect::<Vec<_>>());
+            // Every segment with a deleted document is in the plan, and no segment is in it twice.
+            let mut places: Vec<usize> = plan.iter().flatten().copied().collect();
+            places.sort();
+            assert!(places.windows(2).all(|w| w[0] != w[1]), "{what}");
+            assert!((0..n).all(|i| all[i].num_deleted_docs() == 0 || places.contains(&i)), "{what}");
+            for g in &plan {
+                // Neighbours in time with none left out between them, at least one deleted document, under the cap.
+                assert!(g.windows(2).all(|w| w[1] == w[0] + 1), "{what}");
+                assert!(g.iter().any(|&i| all[i].num_deleted_docs() > 0), "{what}");
+                if g.len() > 1 {
+                    assert!(g.iter().all(|i| !busy.contains(i)), "{what}");
+                    assert!(g.iter().map(|&i| all[i].num_docs() as usize).sum::<usize>() <= cap, "{what}");
+                    joined += 1;
+                    with_clean += g.iter().any(|&i| all[i].num_deleted_docs() == 0) as usize;
+                }
+            }
+            groups_seen += plan.len();
+            // After the purge the rule joins none of the new segments again. The store after it: each group of
+            // the plan is one new segment, the rest is as it was, and the same segments are busy.
+            let mut after: Vec<SegmentMeta> = Vec::new();
+            let (mut new, mut still_busy) = (HashSet::new(), Vec::new());
+            let mut i = 0;
+            while i < n {
+                match plan.iter().find(|g| g[0] == i).filter(|_| !busy.contains(&i)) {
+                    Some(g) => {
+                        let docs: u32 = g.iter().map(|&i| all[i].num_docs()).sum();
+                        if docs > 0 {
+                            after.push(index.new_segment_meta(SegmentId::generate_random(), docs));
+                            new.insert(after.last().unwrap().id());
+                        }
+                        i += g.len();
+                    }
+                    None => {
+                        if busy.contains(&i) {
+                            still_busy.push(after.len());
+                        }
+                        after.push(all[i].clone());
+                        i += 1;
+                    }
+                }
+            }
+            let (_, next) = asked(Cap::Docs(cap), &after, &still_busy);
+            assert!(next.iter().all(|c| c.0.iter().all(|id| !new.contains(id))), "the rule joins a new segment again: {what}, then {:?}", next.iter().map(|c| docs_of(&after, c)).collect::<Vec<_>>());
+            // The same segments, each written again alone: how often the rule then joins one of them again.
+            let alone: Vec<SegmentMeta> = (0..n).map(|i| if busy.contains(&i) || all[i].num_deleted_docs() == 0 { all[i].clone() } else { index.new_segment_meta(all[i].id(), all[i].num_docs().max(1)) }).collect();
+            let rewritten: HashSet<SegmentId> = (0..n).filter(|i| !busy.contains(i) && all[*i].num_deleted_docs() > 0).map(|i| all[i].id()).collect();
+            let (_, next) = asked(Cap::Docs(cap), &alone, &held);
+            twice += next.iter().filter(|c| c.0.iter().any(|id| rewritten.contains(id))).count();
+        }
+        // The cases are not all easy ones: many plans have a group, some groups have a clean neighbour, and with
+        // each segment alone the rule would often have joined them after.
+        eprintln!("purge plans: {groups_seen} merges in 3000 cases, {joined} of them join neighbours ({with_clean} with a clean neighbour); with every segment alone, the rule joins {twice} times after");
+        assert!(joined > 300 && with_clean > 30 && twice > 300, "{joined} {with_clean} {twice}");
     }
 
     #[test]
