@@ -711,16 +711,20 @@ impl Store {
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
         let hits = c.finish(&s, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
-        let mut spans = Vec::with_capacity(hits.len());
-        for h in hits {
-            let mut r = SpanRef { trace_id: h.id2, span_id: h.id, started_at: h.time, input_preview: None, output_preview: None };
-            if let Some(n) = q.preview_chars {
-                let d: TantivyDocument = s.doc(h.addr)?;
+        // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
+        // block one after the other, so each block is unpacked once. (A reader keeps few big blocks,
+        // `doc_cache_blocks`: in page order, rows that take turns between blocks would unpack them again and again.)
+        let mut by_addr: Vec<(DocAddress, usize)> = hits.iter().enumerate().map(|(i, h)| (h.addr, i)).collect();
+        by_addr.sort_unstable();
+        let mut spans: Vec<SpanRef> =
+            hits.into_iter().map(|h| SpanRef { trace_id: h.id2, span_id: h.id, started_at: h.time, input_preview: None, output_preview: None }).collect();
+        if let Some(n) = q.preview_chars {
+            for (addr, i) in by_addr {
+                let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
-                r.input_preview = Some(preview(text_of(&d, self.fields.input), n).to_string());
-                r.output_preview = Some(preview(text_of(&d, self.fields.output), n).to_string());
+                spans[i].input_preview = Some(preview(text_of(&d, self.fields.input), n).to_string());
+                spans[i].output_preview = Some(preview(text_of(&d, self.fields.output), n).to_string());
             }
-            spans.push(r);
         }
         Ok(SpanList { spans, next_cursor })
     }

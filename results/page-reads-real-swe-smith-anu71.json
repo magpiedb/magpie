@@ -1,0 +1,107 @@
+{
+  "preview_chars": 200,
+  "session_page": {
+    "before_the_spans_that_give_the_previews_in_the_span_index": [
+      {
+        "block_bytes": 16384,
+        "blocks_unpacked": 0,
+        "bytes_of_the_documents": 0,
+        "bytes_unpacked": 0,
+        "stored_documents_read": 0
+      },
+      {
+        "block_bytes": 262144,
+        "blocks_unpacked": 0,
+        "bytes_of_the_documents": 0,
+        "bytes_unpacked": 0,
+        "stored_documents_read": 0
+      },
+      {
+        "block_bytes": 1048576,
+        "blocks_unpacked": 0,
+        "bytes_of_the_documents": 0,
+        "bytes_unpacked": 0,
+        "stored_documents_read": 0
+      }
+    ],
+    "now_the_summaries_in_the_traces_index": [
+      {
+        "block_bytes": 16384,
+        "blocks_unpacked": 0,
+        "bytes_of_the_documents": 0,
+        "bytes_unpacked": 0,
+        "stored_documents_read": 0
+      }
+    ],
+    "rows": 0,
+    "stored_spans_read_by_the_call": 0,
+    "summaries_read_by_the_call": 0
+  },
+  "span_page": {
+    "rows": 50,
+    "span_index": [
+      {
+        "block_bytes": 16384,
+        "blocks_unpacked": 34,
+        "bytes_of_the_documents": 140097,
+        "bytes_unpacked": 643111,
+        "stored_documents_read": 50
+      },
+      {
+        "block_bytes": 262144,
+        "blocks_unpacked": 22,
+        "bytes_of_the_documents": 140097,
+        "bytes_unpacked": 5945599,
+        "stored_documents_read": 50
+      },
+      {
+        "block_bytes": 1048576,
+        "blocks_unpacked": 22,
+        "bytes_of_the_documents": 140097,
+        "bytes_unpacked": 23138514,
+        "stored_documents_read": 50
+      }
+    ],
+    "stored_spans_read_by_the_call": 50
+  },
+  "store": "/tmp/anu71/stores/real-swe-smith-zstd",
+  "trace_page": {
+    "before_the_spans_that_give_the_previews_in_the_span_index": [
+      {
+        "block_bytes": 16384,
+        "blocks_unpacked": 50,
+        "bytes_of_the_documents": 140490,
+        "bytes_unpacked": 1158972,
+        "stored_documents_read": 50
+      },
+      {
+        "block_bytes": 262144,
+        "blocks_unpacked": 50,
+        "bytes_of_the_documents": 140490,
+        "bytes_unpacked": 13305608,
+        "stored_documents_read": 50
+      },
+      {
+        "block_bytes": 1048576,
+        "blocks_unpacked": 46,
+        "bytes_of_the_documents": 140490,
+        "bytes_unpacked": 48628031,
+        "stored_documents_read": 50
+      }
+    ],
+    "now_the_summaries_in_the_traces_index": [
+      {
+        "block_bytes": 16384,
+        "blocks_unpacked": 44,
+        "bytes_of_the_documents": 15884,
+        "bytes_unpacked": 717183,
+        "stored_documents_read": 50
+      }
+    ],
+    "rows": 50,
+    "stored_spans_read_by_the_call": 0,
+    "summaries_read_by_the_call": 50
+  },
+  "what": "What a page of 50 rows with previews of 200 characters reads (crates/core/src/disk.rs, test `page`, ANU-71). No times. `stored_spans_read_by_the_call` and `summaries_read_by_the_call`: counted in the store call (testing::PREVIEW_READS). `blocks_unpacked` and `bytes_unpacked`: the doc store blocks that hold the documents of the page, each once, and their bytes before compression, by Tantivy's block rule on the live documents of this store with each block size (the store as a load with that size writes it, but for the blocks at the ends of merged segments); what the page unpacks when no block is in the cache. A trace page and a session page read summaries now (the traces index: blocks of 16,384 bytes whatever the span index has); before ANU-71 they read at least the stored span that gives each preview.",
+  "word": "zqcommonword"
+}
