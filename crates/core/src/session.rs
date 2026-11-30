@@ -8,7 +8,7 @@
 //! row exact. The commit record names the rebuilt sessions, so `repair` rebuilds them again after a crash between
 //! the two commits (store.rs).
 //!
-//! Rules. All of them come from the trace summaries (trace.rs `summarize`):
+//! Rules. All of them come from the trace summaries (trace.rs `Running`):
 //! - The session of a trace: the session of its root span, or else of its earliest span that has one. A trace with
 //!   no session is in no row (`""` is "not set", `Span::normalize`).
 //! - The first trace: the earliest (start, then trace id ascending). The last trace: the latest (start descending,

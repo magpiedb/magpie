@@ -13,3 +13,5 @@ thiserror = "2"
 crc32fast = "1"
 base64 = "0.23"
 libc = "0.2"
+# The table behind std's HashMap, already in the tree (tantivy uses it): `store::Big` keeps places by hash in it.
+hashbrown = { version = "0.17", default-features = false }

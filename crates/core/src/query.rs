@@ -1018,7 +1018,7 @@ impl Store {
 
     /// The summaries of the traces whose root span matches `q` (a query on the span index). None: no trace.
     ///
-    /// The root is the one of the summary (trace.rs `summarize`): the earliest span with no parent; in a trace where
+    /// The root is the one of the summary (trace.rs `Running`): the earliest span with no parent; in a trace where
     /// every span has a parent, the earliest span; ties: the smaller span id.
     /// - A matching span with no parent, in a trace that has no other span with no parent, is the root. Nearly
     ///   every trace is like that; it costs a bit per trace and no id string.
@@ -1049,7 +1049,7 @@ impl Store {
     /// - output: of the root span. If that is empty, of the span that ended last among those that have one (ties:
     ///   the earlier start, then the smaller span id).
     ///
-    /// The root is the summary's (trace.rs `summarize`): the earliest span with no parent, else the earliest span;
+    /// The root is the summary's (trace.rs `Running`): the earliest span with no parent, else the earliest span;
     /// ties: the smaller span id. `s` is the span index. A trace with no span in it has no entry.
     ///
     /// The spans of each trace are picked from columns; the doc store is read for the root only when the root has

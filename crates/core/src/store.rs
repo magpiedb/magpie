@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -18,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use hashbrown::HashTable;
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
@@ -38,7 +40,7 @@ use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
-use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
+use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, Running, SpanFact, Summary};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
 
@@ -89,8 +91,10 @@ pub struct Options {
     /// A segment with more span text than this is not merged again, and no merge makes a segment of more than
     /// twice this size (`merge.rs`). Bigger segments make queries a little faster and merges much more costly.
     pub final_segment_bytes: u64,
-    /// How many spans of recently written traces the writer remembers (about 200 bytes each). A commit rebuilds
-    /// the summary of each trace it touched; for a remembered trace it does not read the index to do so.
+    /// How many spans of recently written traces the writer remembers (about 450 bytes each for spans with short
+    /// ids and names: `tests::cache_memory`). A commit makes the summary of each trace it touched; for a remembered
+    /// trace it does not read the index to do so. A trace with more spans than this is never remembered: each
+    /// commit that touches it reads all its spans back from the index.
     pub trace_cache_spans: usize,
     /// Open without a writer. Many read-only processes can open one store; they see new commits within ~0.5 s.
     pub read_only: bool,
@@ -146,7 +150,7 @@ struct CommitInfo {
 /// Spans of one trace written since the last commit.
 #[derive(Default)]
 struct PendingTrace {
-    facts: Vec<SpanFact>,
+    facts: Facts,
     /// Span ids written with `upsert`: their versions in the index are gone after the commit.
     replaced: HashSet<String>,
     /// The trace was deleted since the last commit: nothing in the index counts.
@@ -159,6 +163,168 @@ struct PendingTrace {
     new: bool,
 }
 
+/// A trace with at least this many spans gets an index of its span ids and a running summary (`Big`). A smaller
+/// trace has neither: a look at each of its spans is cheap, and the two would cost memory for every small trace.
+const BIG_TRACE_SPANS: usize = 256;
+
+/// The spans of one trace: the ones in the last commit (in the cache), or the ones written since (`PendingTrace`).
+///
+/// For a big trace, a batch of spans costs the same whether the trace has 1,000 spans or 100,000: an `upsert`
+/// finds the old version of its span by id, and a commit moves the summary by the spans that went and came. Before,
+/// each `upsert` passed over the spans the trace had and each commit over all of them: for a trace written in small
+/// batches, work in the order of its span count squared (ANU-64).
+#[derive(Default)]
+struct Facts {
+    /// The spans in the order they came. None: a span that went from a big trace (the places of the others stay).
+    slots: Vec<Option<SpanFact>>,
+    /// The spans that are there.
+    len: usize,
+    big: Option<Box<Big>>,
+    /// Start and session of the summary that `summary` made last. For a trace in the cache: as the last commit has it.
+    last: Option<(i64, Option<String>)>,
+}
+
+struct Big {
+    /// The places in `slots` of the spans that are there, by the hash of the span id. The ids are not kept twice:
+    /// a table with its own copy of each id cost 145 to 210 bytes more per span (`tests::cache_memory`).
+    places: HashTable<usize>,
+    hasher: RandomState,
+    /// The running summary of exactly the spans that are there.
+    sum: Running,
+}
+
+fn id_at(slots: &[Option<SpanFact>], place: usize) -> &str {
+    slots[place].as_ref().map_or("", |x| x.span_id.as_str())
+}
+
+impl Facts {
+    /// `big_from`: `Writer::big_from`.
+    fn of(list: impl IntoIterator<Item = SpanFact>, big_from: usize) -> Facts {
+        let mut f = Facts::default();
+        list.into_iter().for_each(|x| f.push(x, big_from));
+        if f.big.is_some() {
+            // The running summary of a big trace, from all its spans: `push` counted the ones up to `big_from`.
+            testing::work(2, f.len.saturating_sub(big_from.max(1)));
+        }
+        f
+    }
+
+    fn push(&mut self, x: SpanFact, big_from: usize) {
+        if let Some(b) = &mut self.big {
+            let Big { places, hasher, sum } = &mut **b;
+            sum.add(&x);
+            let slots = &self.slots;
+            places.insert_unique(hasher.hash_one(x.span_id.as_str()), slots.len(), |p| hasher.hash_one(id_at(slots, *p)));
+        }
+        self.slots.push(Some(x));
+        self.len += 1;
+        if self.big.is_none() && self.len >= big_from.max(1) {
+            testing::work(2, self.len);
+            let hasher = RandomState::new();
+            self.big = Some(Box::new(Big { places: places_of(&self.slots, &hasher), sum: Running::of(self.iter()), hasher }));
+        }
+    }
+
+    /// The spans that `has` or `take` look at to find a span id.
+    fn looks(&self) -> usize {
+        if self.big.is_some() { 1 } else { self.slots.len() }
+    }
+
+    fn has(&self, span_id: &str) -> bool {
+        match &self.big {
+            Some(b) => b.places.find(b.hasher.hash_one(span_id), |p| id_at(&self.slots, *p) == span_id).is_some(),
+            None => self.iter().any(|x| x.span_id == span_id),
+        }
+    }
+
+    /// Takes out every span with this id (several only when `write` gave the same span id twice), in the order
+    /// they came.
+    fn take(&mut self, span_id: &str) -> Vec<SpanFact> {
+        let mut gone = Vec::new();
+        match &mut self.big {
+            None => self.slots.retain_mut(|s| {
+                let hit = s.as_ref().is_some_and(|x| x.span_id == span_id);
+                if hit {
+                    gone.extend(s.take());
+                }
+                !hit
+            }),
+            Some(b) => {
+                let hash = b.hasher.hash_one(span_id);
+                let mut at = Vec::new();
+                while let Ok(e) = b.places.find_entry(hash, |p| id_at(&self.slots, *p) == span_id) {
+                    at.push(e.remove().0);
+                }
+                at.sort_unstable();
+                for place in at {
+                    let x = self.slots[place].take().expect("the table holds only places of spans that are there");
+                    b.sum.remove(&x);
+                    gone.push(x);
+                }
+                // A hole holds the memory of a span. When there is one hole for 8 spans, the holes go: the order
+                // stays, the places are made again. A pass over the trace, once per that many spans that went.
+                let live = self.len - gone.len();
+                if self.slots.len() > live + live / 8 + 16 {
+                    testing::work(1, self.slots.len());
+                    self.slots.retain(Option::is_some);
+                    b.places = places_of(&self.slots, &b.hasher);
+                }
+            }
+        }
+        self.len -= gone.len();
+        gone
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &SpanFact> {
+        self.slots.iter().flatten()
+    }
+
+    /// Keeps the spans that `keep` says, with a pass over all of them.
+    fn retain(&mut self, keep: impl Fn(&SpanFact) -> bool, big_from: usize) {
+        *self = Facts::of(std::mem::take(&mut self.slots).into_iter().flatten().filter(|x| keep(x)), big_from);
+    }
+
+    /// The summary of the spans that are there. None: no span.
+    ///
+    /// A small trace: from all its spans. A big trace: the running summary. If a span that went left it not known
+    /// (`Running::exact`), it is made again from all the spans: the one pass over a whole big trace that is left
+    /// (an `upsert` of the span with the earliest start, with a later start, is a case).
+    fn summary(&mut self) -> Option<Summary> {
+        let sm = match &mut self.big {
+            Some(b) => {
+                if !b.sum.exact() {
+                    testing::work(2, self.len);
+                    b.sum = Running::of(self.slots.iter().flatten());
+                }
+                b.sum.summary()
+            }
+            None => {
+                testing::work(2, self.len);
+                Running::of(self.iter()).summary()
+            }
+        };
+        self.last = sm.as_ref().map(|s| (s.started_at, s.session.clone()));
+        sm
+    }
+
+    /// Bytes it holds, by capacity (for `testing::CACHE_HELD`).
+    fn bytes(&self) -> usize {
+        let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + b.places.capacity() * (size_of::<usize>() + 1) + b.sum.heap_bytes());
+        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big
+    }
+}
+
+/// The table of the places of the spans that are there.
+fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usize> {
+    let mut places = HashTable::with_capacity(slots.len());
+    for (place, x) in slots.iter().enumerate() {
+        if let Some(x) = x {
+            places.insert_unique(hasher.hash_one(x.span_id.as_str()), place, |p| hasher.hash_one(id_at(slots, *p)));
+        }
+    }
+    places
+}
+
 /// The facts of the spans in the index, for recently written traces. Always equal to what the last commit holds.
 #[derive(Default)]
 struct FactCache {
@@ -168,33 +334,33 @@ struct FactCache {
 }
 
 struct Cached {
-    facts: Vec<SpanFact>,
+    facts: Facts,
     num: u64,
     used: u64,
 }
 
 impl FactCache {
-    fn put(&mut self, trace_id: String, facts: Vec<SpanFact>, num: u64) {
+    fn put(&mut self, trace_id: String, facts: Facts, num: u64) {
         self.clock += 1;
-        self.spans += facts.len();
+        self.spans += facts.len;
         if let Some(old) = self.traces.insert(trace_id, Cached { facts, num, used: self.clock }) {
-            self.spans -= old.facts.len();
+            self.spans -= old.facts.len;
         }
     }
-    fn take(&mut self, trace_id: &str) -> Option<Vec<SpanFact>> {
+    fn take(&mut self, trace_id: &str) -> Option<Facts> {
         let c = self.traces.remove(trace_id)?;
-        self.spans -= c.facts.len();
+        self.spans -= c.facts.len;
         Some(c.facts)
     }
     /// Forget every trace with a span that started before `cutoff`: a drop removes it or cuts it.
     fn forget_before(&mut self, cutoff: i64) {
-        self.traces.retain(|_, c| c.facts.iter().all(|x| x.started_at >= cutoff));
-        self.spans = self.traces.values().map(|c| c.facts.len()).sum();
+        self.traces.retain(|_, c| c.facts.last.as_ref().is_some_and(|(start, _)| *start >= cutoff));
+        self.spans = self.traces.values().map(|c| c.facts.len).sum();
     }
     /// Forget every trace with one of these numbers: a delete removed it.
     fn forget_nums(&mut self, nums: &NumSet) {
         self.traces.retain(|_, c| !nums.contains(c.num));
-        self.spans = self.traces.values().map(|c| c.facts.len()).sum();
+        self.spans = self.traces.values().map(|c| c.facts.len).sum();
     }
     /// Forget the traces not used for the longest time, down to 3/4 of the limit.
     // ponytail: sorts all entries on each sweep; a sweep frees 1/4 of the cache, so it is rare. LRU list if it shows.
@@ -379,9 +545,10 @@ pub mod testing {
     pub const WORK_NAMES: [&str; 7] = [
         // `apply`: facts of the trace that an `upsert` compared with its span (in a list), or looked up (in a map).
         "apply_facts_looked_at",
-        // A commit: facts of touched traces it passed over, outside `summarize` (one count per pass).
+        // A commit: facts of touched traces it passed over, outside the summary (one count per pass). Also the pass
+        // that closes the holes of a big trace (`Facts::take`).
         "commit_facts_passed_over",
-        // A commit: facts it gave to `summarize`, which passes over all of them.
+        // A commit: facts it made a summary from, from scratch (a pass over all of them).
         "commit_facts_summarized",
         // A commit: span documents read back from the index, for touched traces that are not in the cache.
         "commit_span_docs_read_from_index",
@@ -397,6 +564,11 @@ pub mod testing {
     }
     pub fn work_now() -> [u64; 7] {
         std::array::from_fn(|i| WORK[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    thread_local! {
+        /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
+        /// set it low, so that small traces go the way of big ones.
+        pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
     }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -454,6 +626,8 @@ struct Writer {
     tx: Queue,
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
+    /// A trace with at least this many spans is a big one (`Facts`): `BIG_TRACE_SPANS`, or what a test set.
+    big_from: usize,
     /// Text bytes and count of the spans written lately (the last `SIZE_WINDOW_SPANS` to twice that many, kept in
     /// each commit): the average span size sets the merge limit.
     text_bytes: u64,
@@ -564,34 +738,38 @@ impl Writer {
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     doc.add_u64(self.fields.trace_num, p.num);
                     if replace {
-                        let before = p.facts.len();
-                        testing::work(0, before);
-                        p.facts.retain(|x| x.span_id != fact.span_id);
+                        // The versions of this span written since the last commit go. In a big trace they are
+                        // found by id, with no look at its other spans (`Facts`).
+                        testing::work(0, p.facts.looks());
+                        let again = !p.facts.take(&fact.span_id).is_empty();
                         // No delete when the span is surely new: not written since the last commit, and its trace
                         // is new (no summary in the index, so no span there: `number`), is remembered without
                         // it, or was deleted in this commit. A delete costs a lookup in every segment at commit
                         // time, and most upserts are the first write of a span. Tantivy also keeps every delete
                         // in memory while a merge runs: an import of 810,000 spans of new traces peaked at 613 MB
                         // with a delete per span and at 232 and 256 MB without (ANU-32, `results/import-small*.json`).
-                        // ponytail: linear scan of the trace's spans per upsert; a set per trace if traces get huge.
                         let in_index = !p.reset
                             && !p.new
                             && self.cache.traces.get(&trace_id).is_none_or(|c| {
-                                let at = c.facts.iter().position(|x| x.span_id == fact.span_id);
-                                testing::work(0, at.map_or(c.facts.len(), |i| i + 1));
-                                at.is_some()
+                                testing::work(0, c.facts.looks());
+                                c.facts.has(&fact.span_id)
                             });
-                        if before != p.facts.len() || in_index {
+                        if again || in_index {
                             testing::work(5, 1);
                             p.replaced.insert(fact.span_id.clone());
                             let key: Vec<Box<dyn Query>> = vec![
                                 Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)),
                                 Box::new(TermQuery::new(Term::from_field_text(self.fields.span_id, &fact.span_id), IndexRecordOption::Basic)),
                             ];
+                            // ponytail: Tantivy runs this query in every segment at commit time. Where the trace
+                            // is, the seek to the span can walk the skip list of the trace's span list (Tantivy's
+                            // `SkipReader::seek`: a step per 128 spans of the trace; read in its source, not
+                            // counted here). A field that holds trace id and span id as one term would end that;
+                            // it changes the file format.
                             self.index.delete_query(Box::new(BooleanQuery::intersection(key)))?;
                         }
                     }
-                    p.facts.push(fact);
+                    p.facts.push(fact, self.big_from);
                     self.index.add_document(doc)?;
                 }
             }
@@ -872,50 +1050,68 @@ impl Writer {
         self.update_merge_policy();
         let touched: Vec<String> = self.pending.keys().cloned().collect();
         self.number(touched.iter().map(String::as_str))?; // traces marked by `repair` have no number yet
-        // Rebuild the summary of every trace touched since the last commit: the spans in the index, minus the
-        // replaced ones, plus the new ones. And move the saved sums by the same spans.
-        let pending = std::mem::take(&mut self.pending);
-        let deleted: Vec<&str> = pending.iter().filter(|(_, p)| p.reset).map(|(id, _)| id.as_str()).collect();
+        // The summary of every trace touched since the last commit: the spans in the index, minus the replaced
+        // ones, plus the new ones. And move the saved sums by the same spans. For a big trace in the cache this is
+        // work for the spans that went and came, not for all its spans (`Facts`).
+        let mut pending = std::mem::take(&mut self.pending);
+        let deleted: Vec<String> = pending.iter().filter(|(_, p)| p.reset).map(|(id, _)| id.clone()).collect();
         // Facts of the spans in the index come from the cache, or else from the index itself.
         let mut ids: Vec<&str> =
             pending.iter().filter(|(id, p)| !p.new && !self.cache.traces.contains_key(*id)).map(|(id, _)| id.as_str()).collect();
         ids.sort_unstable();
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
         testing::work(3, stored.values().map(Vec::len).sum());
-        let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
+        let mut now: Vec<(String, Facts, u64)> = Vec::with_capacity(pending.len());
         let mut deltas: HashMap<RowKey, Delta> = taken;
         // Sessions whose rows change: of every touched trace before (its summary in the last commit equals the one
         // of its committed facts) and after, and those `repair` names. New summaries by session.
         let mut sessions = std::mem::take(&mut self.repaired_sessions);
         let mut parts: HashMap<String, Vec<Part>> = HashMap::new();
-        for (trace_id, p) in &pending {
-            let committed = self.cache.take(trace_id).or_else(|| stored.remove(trace_id)).unwrap_or_default();
-            testing::work(1, 3 * committed.len()); // `session_of`, the replaced spans, the spans that stay
-            sessions.extend(session_of(&committed));
-            for x in committed.iter().filter(|x| p.reset || p.replaced.contains(&x.span_id)) {
-                deltas.entry(RowKey::of(x)).or_default().add(x, -1);
-            }
-            for x in &p.facts {
-                deltas.entry(RowKey::of(x)).or_default().add(x, 1);
-            }
-            let old = if p.reset { vec![] } else { committed };
-            if !old.is_empty() || p.stale {
+        for (trace_id, p) in &mut pending {
+            let mut facts = match self.cache.take(trace_id) {
+                Some(f) => f,
+                None => {
+                    // Not in the cache: its spans come from the index, and its summary in the last commit from them.
+                    let mut f = Facts::of(stored.remove(trace_id).unwrap_or_default(), self.big_from);
+                    f.summary();
+                    f
+                }
+            };
+            sessions.extend(facts.last.take().and_then(|(_, session)| session));
+            if (!p.reset && facts.len > 0) || p.stale {
                 self.traces.delete_term(Term::from_field_text(self.fields.tr_id, trace_id)); // the summary of the last commit
             }
-            // No change of the saved sums for the spans a drop removes: their rows go whole.
-            let gone = |x: &SpanFact| p.replaced.contains(&x.span_id) || dropped.is_some_and(|d| x.started_at < d.cutoff);
-            let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !gone(x)).collect();
-            all.extend(p.facts.iter().cloned());
-            if !all.is_empty() {
-                testing::work(2, all.len());
-                let sm = summarize(&all);
+            if p.reset {
+                testing::work(1, facts.len);
+                for x in facts.iter() {
+                    deltas.entry(RowKey::of(x)).or_default().add(x, -1);
+                }
+                facts = Facts::default();
+            }
+            for id in &p.replaced {
+                testing::work(1, facts.looks());
+                for x in facts.take(id) {
+                    deltas.entry(RowKey::of(&x)).or_default().add(&x, -1);
+                }
+            }
+            if let Some(d) = dropped {
+                // No change of the saved sums for the spans a drop removes: their rows go whole.
+                testing::work(1, facts.len);
+                facts.retain(|x| x.started_at >= d.cutoff, self.big_from);
+            }
+            for x in std::mem::take(&mut p.facts.slots).into_iter().flatten() {
+                testing::work(1, 1);
+                deltas.entry(RowKey::of(&x)).or_default().add(&x, 1);
+                facts.push(x, self.big_from);
+            }
+            if let Some(sm) = facts.summary() {
                 testing::work(6, sm.facts.len());
                 self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &sm))?;
                 if let Some(id) = &sm.session {
                     sessions.insert(id.clone());
                     parts.entry(id.clone()).or_default().push(Part::of(trace_id, &sm));
                 }
-                now.push((trace_id.clone(), all, p.num));
+                now.push((trace_id.clone(), facts, p.num));
             }
         }
         if !sessions.is_empty() {
@@ -947,7 +1143,7 @@ impl Writer {
             Undo { delete: true, ..Default::default() } // `repair` finishes it from the summaries that are left
         } else {
             let score_keys = std::mem::take(&mut self.score_keys);
-            let old_scores = self.scores_now(&score_keys, &deleted)?;
+            let old_scores = self.scores_now(&score_keys, &deleted.iter().map(String::as_str).collect::<Vec<_>>())?;
             let rows = rows.iter().map(|(k, _)| k.term()).collect();
             Undo { traces: touched, rows, score_keys, old_scores, sessions: sessions.into_iter().collect(), drop_before: None, delete: false }
         };
@@ -982,7 +1178,7 @@ impl Writer {
         }
         self.cache.shrink(self.opts.trace_cache_spans);
         if testing::MEASURE_CACHE.load(Relaxed) {
-            let bytes: usize = self.cache.traces.iter().map(|(id, c)| id.capacity() + c.facts.capacity() * size_of::<SpanFact>() + c.facts.iter().map(SpanFact::heap_bytes).sum::<usize>()).sum();
+            let bytes: usize = self.cache.traces.iter().map(|(id, c)| id.capacity() + c.facts.bytes()).sum();
             testing::CACHE_HELD[0].store(self.cache.spans as u64, Relaxed);
             testing::CACHE_HELD[1].store(bytes as u64, Relaxed);
         }
@@ -1654,6 +1850,7 @@ impl Store {
                 tx: tx.clone(),
                 pending: HashMap::new(),
                 cache: FactCache::default(),
+                big_from: testing::BIG_TRACE_SPANS.get(),
                 text_bytes,
                 spans: spans_sized,
                 merge_limit_docs: 0,
@@ -2189,5 +2386,95 @@ mod tests {
             fs::remove_dir_all(d)?;
         }
         Ok(())
+    }
+    /// What the cache holds for one trace of 100,000 spans, as the big-trace test writes them: the bytes by
+    /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
+    /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
+    /// a process of its own:
+    /// `CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn cache_memory() {
+        fn footprint() -> u64 {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+                if libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) == 0 {
+                    return info.ri_phys_footprint;
+                }
+            }
+            0
+        }
+        const N: u64 = 100_000;
+        let fact = |i: u64| {
+            let mut s = Span::new("big", format!("s{i:06}"), if i % 2 == 0 { "tool_call" } else { "model_generation" }, (i / 2) as i64);
+            s.parent_span_id = Some("s000000".into());
+            s.name = format!("step{}", i % 7);
+            (s.user_id, s.session_id) = (Some("user42".into()), Some("sess42".into()));
+            s.model = (i % 2 == 1).then(|| "gpt-x".into());
+            (s.ended_at, s.input_tokens, s.output_tokens) = (Some(i as i64), i % 500, i % 200);
+            SpanFact::of(&s)
+        };
+        let layout = std::env::var("CACHE_LAYOUT").unwrap_or_else(|_| "facts".into());
+        let before = footprint();
+        let (bytes, held): (usize, Box<dyn std::any::Any>) = if layout == "list" {
+            let list: Vec<SpanFact> = (0..N).map(fact).collect();
+            (list.capacity() * size_of::<SpanFact>() + list.iter().map(SpanFact::heap_bytes).sum::<usize>(), Box::new(list))
+        } else {
+            let mut facts = Facts::of((0..N).map(fact), BIG_TRACE_SPANS);
+            assert_eq!((facts.len as u64, facts.summary().map(|s| s.span_count), facts.has("s099999"), facts.has("nope")), (N, Some(N), true, false));
+            (facts.bytes(), Box::new(facts))
+        };
+        let grew = footprint().saturating_sub(before);
+        eprintln!("cache layout {layout}: {N} spans, size_of::<SpanFact>() = {}, {bytes} bytes by capacity ({} per span), the footprint grew by {grew} bytes ({} per span)", size_of::<SpanFact>(), bytes / N as usize, grew / N);
+        drop(held);
+    }
+    /// `Facts` against a plain list: spans come (`push`, also a twin of a span that is there) and go by id (`take`)
+    /// at random. After each step: the same spans in the same order, the same answer of `has`, and the summary of
+    /// the plain list. For a trace that is big from its first span, one that turns big at 6 spans, and a small one.
+    /// The holes of the big ones must be closed often, or the test would not reach that code.
+    #[test]
+    fn facts_are_the_plain_list() {
+        let mut closed = 0;
+        for (seed, big_from) in (1..=60u64).map(|s| (s, [1, 6, BIG_TRACE_SPANS][s as usize % 3])) {
+            let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut below = |n: u64| {
+                r ^= r << 13;
+                r ^= r >> 7;
+                r ^= r << 17;
+                r % n
+            };
+            let (mut facts, mut list) = (Facts::default(), Vec::<SpanFact>::new());
+            for step in 0..400 {
+                let id = format!("s{}", below(40));
+                let slots = facts.slots.len();
+                if below(3) == 0 {
+                    let (gone, stay): (Vec<SpanFact>, Vec<SpanFact>) = std::mem::take(&mut list).into_iter().partition(|x| x.span_id == id);
+                    list = stay;
+                    let took: Vec<i64> = facts.take(&id).iter().map(|x| x.started_at).collect();
+                    assert_eq!(took, gone.iter().map(|x| x.started_at).collect::<Vec<_>>(), "seed {seed} step {step}: take({id})");
+                    closed += usize::from(facts.big.is_some() && facts.slots.len() < slots);
+                } else {
+                    let mut sp = span("t", &id, step); // the start says which twin it is
+                    sp.parent_span_id = (below(3) > 0).then(|| "p".into());
+                    sp.user_id = (below(2) == 0).then(|| format!("u{}", below(3)));
+                    sp.ended_at = (below(2) == 0).then(|| step + below(50) as i64);
+                    sp.input_tokens = below(100);
+                    list.push(SpanFact::of(&sp));
+                    facts.push(SpanFact::of(&sp), big_from);
+                }
+                let ctx = format!("seed {seed} step {step} big from {big_from}");
+                let order = |it: &mut dyn Iterator<Item = &SpanFact>| it.map(|x| (x.span_id.clone(), x.started_at)).collect::<Vec<_>>();
+                assert_eq!(order(&mut facts.iter()), order(&mut list.iter()), "{ctx}");
+                assert_eq!((facts.len, facts.big.is_some()), (list.len(), facts.big.is_some() || list.len() >= big_from), "{ctx}");
+                for i in 0..40 {
+                    let id = format!("s{i}");
+                    assert_eq!(facts.has(&id), list.iter().any(|x| x.span_id == id), "{ctx}: has({id})");
+                }
+                assert_eq!(facts.summary(), Running::of(&list).summary(), "{ctx}");
+                assert_eq!(facts.last, Running::of(&list).summary().map(|s| (s.started_at, s.session)), "{ctx}");
+            }
+        }
+        assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");
     }
 }

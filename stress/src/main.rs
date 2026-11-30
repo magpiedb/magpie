@@ -1693,7 +1693,7 @@ fn bigtrace_work(a: &[String]) -> R<()> {
             "upsert-twice": "as the big-trace test (F35): every 4th span by upsert when it starts and again in the next batch when it ends",
             "upsert-root-moves": "each span once by upsert; from the second batch on, each batch also has the root span again with a later start"},
         "counters": testing::WORK_NAMES,
-        "cache": "cache_spans, cache_bytes: what the cache of span facts held after the last commit (structs, strings and tables by capacity; not what the allocator adds per block). footprint_mb: phys_footprint of the process then (the index writers are in it too).",
+        "cache": "cache_spans, cache_bytes: what the cache of span facts held after the last commit (structs, strings and tables by capacity; not what the allocator adds per block). The lists are counted with the room they have, not with what they use: an upper bound (the test cache_memory of magpiedb gives the memory in use). footprint_mb: phys_footprint of the process then, one reading with the index writers and their merges in it: the same run gave 53 to 79 MB in three tries, so it is not a number to compare runs with.",
         "runs": runs});
     fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
@@ -3050,10 +3050,15 @@ fn main() {
     if has(&a, "--ugly-scores") {
         std::env::set_var("STRESS_UGLY", "1");
     }
-    for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB")] {
+    for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM")] {
         if let Some(v) = sflag(&a, flag) {
             std::env::set_var(var, v);
         }
+    }
+    // `--big-from N`: the stores that the main thread of this process and of its children opens take a trace with N
+    // spans as a big one (256 without it), so that the small traces of a test go the way of big ones (ANU-64).
+    if let Some(n) = std::env::var("STRESS_BIG_FROM").ok().and_then(|v| v.parse::<usize>().ok()) {
+        testing::BIG_TRACE_SPANS.set(n);
     }
     watchdog();
     let r = match a.get(1).map(String::as_str) {
@@ -3078,7 +3083,7 @@ fn main() {
         Some("child-big") => child_big(&a),
         Some("child-ingest") => child_ingest(&a),
         _ => {
-            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1 --big-from 256] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
             std::process::exit(2);
         }
     };

@@ -1360,6 +1360,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
+ "hashbrown",
  "libc",
  "serde",
  "serde_json",

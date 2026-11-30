@@ -13,7 +13,7 @@
 //!   every listed trace (its scores also when it has no span), or every trace that the filter matches (the rule of
 //!   `find_traces`). It commits. An empty id, a filter with no condition and an invalid filter are refused.
 //!   `purge_deleted` changes no answer and leaves no segment with a deleted document.
-//! - trace summaries are computed from the live spans at query time (trace.rs `summarize` rules): root = the span
+//! - trace summaries are computed from the live spans at query time (trace.rs `Running` rules): root = the span
 //!   with no parent, earliest (ties: smallest span id), else the earliest span; started_at = earliest start;
 //!   ended_at = latest end; user/session from the root, else from the earliest span that has one; saturating sums.
 //! - session rows likewise (session.rs rules): the traces with that session; first trace = earliest (start, then
@@ -187,8 +187,11 @@ struct Cfg {
     drop_pct: u64,
     /// Percent of the operations that are a `delete_traces` (some with a `purge_deleted` after).
     delete_pct: u64,
+    /// Traces that grow: four in five of the `delete_trace` operations are an `upsert` in their place, and four in
+    /// ten of the replaced spans are the one that holds a value of the summary (`Gen::aim`).
+    big_traces: bool,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0 };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -1665,6 +1668,56 @@ impl Gen {
             }
         }
         self.events(s);
+    }
+
+    /// A changed version of the span that holds a value of its trace's summary, so that the value goes with the old
+    /// version: the root (it gets a parent, or a later start), the span with the earliest start (a later start), with
+    /// the latest end (no end, or the earliest one), with the earliest first token (none, or a late one), the first
+    /// with a user and with a session (none, or another).
+    fn aim(&mut self, live: &[Span]) -> Span {
+        let refs: Vec<&Span> = live.iter().collect();
+        let sum = summarize(&live[0].trace_id, &refs);
+        let first = |f: &dyn Fn(&Span) -> bool| live.iter().filter(|s| f(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id))).unwrap_or(&live[0]).clone();
+        let first_token = |s: &Span| s.time_to_first_token_ms.map(|t| s.started_at as i128 + t as i128);
+        match self.r.below(6) {
+            0 => {
+                let mut s = first(&|s| s.span_id == sum.root_span_id);
+                if self.r.chance(50) {
+                    s.parent_span_id = Some("ghost".into());
+                } else {
+                    s.started_at = s.started_at.saturating_add(self.r.range(1, 20));
+                    s.ended_at = s.ended_at.map(|e| e.max(s.started_at));
+                }
+                s
+            }
+            1 => {
+                let mut s = first(&|_| true);
+                s.started_at = s.started_at.saturating_add(self.r.range(1, 20));
+                s.ended_at = s.ended_at.map(|e| e.max(s.started_at));
+                s
+            }
+            2 => {
+                let mut s = first(&|s| s.ended_at.is_some() && s.ended_at == sum.ended_at);
+                s.ended_at = if self.r.chance(50) { None } else { Some(s.started_at) };
+                s
+            }
+            3 => {
+                let earliest = live.iter().filter_map(first_token).min();
+                let mut s = first(&|s| earliest.is_some() && first_token(s) == earliest);
+                s.time_to_first_token_ms = if self.r.chance(50) { None } else { Some(90_000_000) };
+                s
+            }
+            4 => {
+                let mut s = first(&|s| s.user_id.is_some());
+                s.user_id = self.opt(USERS, 50);
+                s
+            }
+            _ => {
+                let mut s = first(&|s| s.session_id.is_some());
+                s.session_id = self.opt(SESSIONS, 50);
+                s
+            }
+        }
     }
 
     fn score(&mut self, cur: &State) -> Score {
@@ -3342,9 +3395,16 @@ fn copy_dir(src: &Path, dst: &Path) {
 }
 
 /// One random history. `commits` commits over `n_traces` traces, `n_queries` random queries after each commit.
+/// From how many spans on a trace is a big one for the stores of this seed (store.rs `Facts`): from its first span,
+/// from 6 spans (so it starts small and turns big), or never here (256, the real value).
+fn big_from(seed: u64) -> usize {
+    [1, 6, 256][(seed / 4 % 3) as usize]
+}
+
 fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usize) {
+    testing::BIG_TRACE_SPANS.set(big_from(seed)); // every store that this thread opens from here on
     let opts = opts_for(seed);
-    let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} commit {c} {what}");
+    let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
     let mut m = Model::default();
@@ -3360,6 +3420,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             hist.push(m.cur.clone());
             if op.committed {
                 // A drop or a delete commits what was written before it, and itself: the history starts again here.
+                count_moves(&opts, &m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 hist = vec![m.vis.clone()];
                 verify(&ctx(c, "after a call that commits (drop_before, delete_traces)"), &st, &m.vis, &g.tids, &[]);
@@ -3376,6 +3437,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     drop(st);
                 }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
+                count_moves(&opts, &m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 verify(&ctx(c, "reopened with uncommitted writes"), &st, &m.vis, &g.tids, &[]);
             }
@@ -3384,6 +3446,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
         log!("C");
         st.commit().unwrap();
+        count_moves(&opts, &m.vis, &m.cur);
         m.vis = m.cur.clone();
         let qs = g.queries(&m.vis, n_queries);
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
@@ -3445,6 +3508,83 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     for (total, n) in INSIDE_MADE.iter().zip(g.inside) {
         total.fetch_add(n, Ordering::Relaxed);
     }
+}
+
+/// What the commits of all cases did to traces that were in the store before the commit and kept all their span
+/// ids: a span that the last commit held was replaced by `upsert`, and with it the summary moved in a way that a
+/// summary kept from commit to commit (trace.rs `Running`) must follow. Counted only for stores that keep the trace
+/// in the cache and have no commit timer, and for traces that are big ones there (`big_from`). The last three: a trace lost a span id and is still there (deleted and
+/// written again, or cut by a drop); a trace went whole; a span was replaced twice in one `upsert` call.
+static MOVES: [AtomicUsize; 13] = [const { AtomicUsize::new(0) }; 13];
+const MOVE_NAMES: [&str; 13] = [
+    "a committed span replaced",
+    "the root span replaced",
+    "another span is the root after",
+    "the start of the trace moved later",
+    "the end of the trace moved earlier or went",
+    "the first token of the trace moved later or went",
+    "the user of the trace changed",
+    "the session of the trace changed",
+    "the input tokens of the trace went down",
+    "a replaced span had a twin (the same id written twice by write)",
+    "a trace lost a span id and is still there",
+    "a trace went whole",
+    "a span replaced twice in one upsert call",
+];
+/// The most spans of one trace at a commit, all cases.
+static LARGEST_TRACE: AtomicUsize = AtomicUsize::new(0);
+
+fn count_moves(opts: &Options, vis: &State, cur: &State) {
+    let big_from = testing::BIG_TRACE_SPANS.get();
+    if opts.trace_cache_spans < 50 || opts.commit_interval.is_some() {
+        return;
+    }
+    let (before, after) = (vis.by_trace(), cur.by_trace());
+    for (tid, old) in &before {
+        if old.len() < big_from {
+            continue; // a small trace for this store: its summary is made from all its spans
+        }
+        LARGEST_TRACE.fetch_max(old.len(), Ordering::Relaxed);
+        let Some(new) = after.get(tid) else {
+            MOVES[11].fetch_add(1, Ordering::Relaxed);
+            continue;
+        };
+        let of = |v: &[&Span], id: &str| -> Vec<Span> { v.iter().filter(|s| s.span_id == id).map(|s| (*s).clone()).collect() };
+        let ids: BTreeSet<&str> = old.iter().map(|s| s.span_id.as_str()).collect();
+        if ids.iter().any(|id| of(new, id).is_empty()) {
+            MOVES[10].fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        // `write` of a span id that is there adds a twin behind the old ones; `upsert` leaves one new version.
+        let replaced: Vec<&str> = ids.iter().copied().filter(|id| !of(new, id).starts_with(&of(old, id))).collect();
+        if replaced.is_empty() {
+            continue;
+        }
+        let (a, b) = (summarize(tid, old), summarize(tid, new));
+        let first_token = |t: &TraceRef| t.time_to_first_token_ms.map(|ms| t.started_at as i128 + ms as i128);
+        let hit = [
+            true,
+            replaced.contains(&a.root_span_id.as_str()),
+            a.root_span_id != b.root_span_id,
+            b.started_at > a.started_at,
+            a.ended_at.is_some() && b.ended_at < a.ended_at,
+            first_token(&a).is_some_and(|t| first_token(&b).is_none_or(|u| u > t)),
+            a.user_id != b.user_id,
+            a.session_id != b.session_id,
+            b.input_tokens < a.input_tokens,
+            replaced.iter().any(|id| of(old, id).len() > 1),
+        ];
+        for (n, h) in MOVES.iter().zip(hit) {
+            n.fetch_add(usize::from(h), Ordering::Relaxed);
+        }
+    }
+}
+
+fn print_moves(test: &str) -> [usize; 13] {
+    let n: [usize; 13] = std::array::from_fn(|i| MOVES[i].load(Ordering::Relaxed));
+    let list: Vec<String> = MOVE_NAMES.iter().zip(n).map(|(name, n)| format!("{name}: {n}")).collect();
+    eprintln!("{test}: commits that moved a kept summary so far, all tests of this run: {}; the largest trace at a commit had {} spans", list.join("; "), LARGEST_TRACE.load(Ordering::Relaxed));
+    n
 }
 
 fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
@@ -3579,7 +3719,11 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
     let mut between = None;
     let ti = g.r.below(g.tids.len() as u64) as usize;
     let tid = g.tids[ti].clone();
-    match g.r.below(100) {
+    let mut op = g.r.below(100);
+    if g.cfg.big_traces && (60..70).contains(&op) && g.r.chance(80) {
+        op = 30; // an upsert in place of the delete: the traces grow
+    }
+    match op {
         // write: new spans, and exact duplicates of live spans (a retried write), which stay duplicates
         0..=29 => {
             let mut batch = Vec::new();
@@ -3602,13 +3746,16 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             for _ in 0..1 + g.r.below(4) {
                 let ti = g.r.below(g.tids.len() as u64) as usize;
                 let live = cur.live(&g.tids[ti]);
-                if !live.is_empty() && g.r.chance(70) {
+                if g.cfg.big_traces && !live.is_empty() && g.r.chance(40) {
+                    batch.push(g.aim(&live));
+                } else if !live.is_empty() && g.r.chance(70) {
                     let mut s = g.r.pick(&live).clone();
                     g.mutate(&mut s, &live);
                     batch.push(s.clone());
                     if g.r.chance(20) {
                         g.mutate(&mut s, &live);
                         batch.push(s);
+                        MOVES[12].fetch_add(1, Ordering::Relaxed);
                     }
                 } else {
                     batch.push(g.span(ti, &live));
@@ -3716,11 +3863,12 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 } };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
     print_drops("model_small");
+    print_moves("model_small");
     // A generator that can make a shape is not proof that it does: count them. (Other tests of this file that run at
     // the same time add to the counts; `--test model model_small` alone gives the numbers of this test.)
     let all = SHAPES[0].1.load(Ordering::Relaxed);
@@ -3754,8 +3902,9 @@ fn model_small() {
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4 }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false }, 12, 20, 40));
     print_drops("model_long");
+    print_moves("model_long");
     print_deletes("model_long");
     eprintln!("model_long done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
@@ -3763,17 +3912,33 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3 }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
+    print_moves("model_retention");
     let n = print_session_scores("model_retention");
     assert!(std::env::var_os("MODEL_SEED").is_some() || n[3] >= 3, "too few scores on a session went with a drop: {n:?}");
+}
+
+/// Traces that grow over many commits, in stores that keep them in the cache (no commit timer, so the commits are
+/// where the reference thinks): the summary of such a trace is kept from commit to commit and moved by the spans
+/// that went and came (trace.rs `Running`, ANU-64). The generator must make every move of `MOVE_NAMES` often.
+#[test]
+fn model_big_traces() {
+    // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
+    let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true }, 1 + seed as usize % 3, 20, 8));
+    let n = print_moves("model_big_traces");
+    let largest = LARGEST_TRACE.load(Ordering::Relaxed);
+    // This test alone (2026-11-30): see the line it prints.
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (n.iter().all(|n| *n >= 12) && largest >= 30), "the generator makes too few moves of a kept summary, or its traces are too small: {n:?}, largest trace {largest}");
 }
 
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16 }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
+    print_moves("model_deletes");
     let n = print_session_scores("model_deletes");
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n[1] >= 3 && n[2] >= 3 && n[4] >= 3), "too few scores on a session went with a delete: {n:?}");
 }
