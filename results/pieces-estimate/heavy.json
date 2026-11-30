@@ -1,0 +1,546 @@
+{
+  "what": "ANU-72 counts (/tmp/anu72/cut.mjs). No store, no times. Text under 256 bytes is inline. Rules: a gear hash over 32 bytes, a cut where its top bits are zero, moved to the next border that changes no word, a piece that is not the last has 8 words or more; pieces from target/4 to target*8 bytes. `1k-plain`: only that. The others also (a) keep the end of a text that has no word in it (up to 256 bytes) in the recipe, and (b) start a text piece with a known piece of the same trace and hour when one that the end of an earlier text made fits there. Scopes: a piece is kept once per trace and hour (TH), per trace (T), per hour over all traces (H), per day (D), per store (S). Words: a short copy of the store rules.",
+  "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/heavy/spans.ndjson",
+  "full_history": false,
+  "seconds_not_a_result": 536,
+  "spans": 126502,
+  "traces": 9000,
+  "file_bytes": 4757883053,
+  "text_bytes": 4716866973,
+  "texts": 253004,
+  "positions": 502520096,
+  "entries": 399097663,
+  "inline": {
+    "256": {
+      "texts": 58823,
+      "bytes": 4794221
+    },
+    "512": {
+      "texts": 67823,
+      "bytes": 8394221
+    },
+    "1024": {
+      "texts": 67823,
+      "bytes": 8394221
+    },
+    "4096": {
+      "texts": 83212,
+      "bytes": 61507140
+    }
+  },
+  "texts_with_pieces": 194181,
+  "bytes_in_pieces": 4712072752,
+  "simple_alternative": {
+    "what": "All text in file order (the spans of a trace are together in the file), compressed with zstd. blocks: each block alone, as the doc store does. per_trace: one zstd frame per trace, long-distance matching, window 128 MB.",
+    "blocks": [
+      {
+        "zstd_level": 3,
+        "block_bytes": 16384,
+        "blocks": 89103,
+        "bytes": 1948787670
+      },
+      {
+        "zstd_level": 9,
+        "block_bytes": 1048576,
+        "blocks": 4344,
+        "bytes": 533780273
+      },
+      {
+        "zstd_level": 9,
+        "block_bytes": 4194304,
+        "blocks": 1115,
+        "bytes": 431321801
+      },
+      {
+        "zstd_level": 9,
+        "block_bytes": 16777216,
+        "long_window_log": 24,
+        "blocks": 281,
+        "bytes": 392823605
+      }
+    ],
+    "per_trace_zstd9_long27": {
+      "zstd_level": 9,
+      "block_bytes": null,
+      "long_window_log": 27,
+      "blocks": 9000,
+      "bytes": 459285795
+    },
+    "per_trace_zstd3_long27": {
+      "zstd_level": 3,
+      "block_bytes": null,
+      "long_window_log": 27,
+      "blocks": 9000,
+      "bytes": 483284201
+    }
+  },
+  "rules": [
+    {
+      "rule": "1k-plain",
+      "target_bytes": 1024,
+      "biggest_piece": 8204,
+      "recipes": 194181,
+      "refs": 3832483,
+      "runs": 911829,
+      "end_bytes_kept_in_recipes": 0,
+      "pieces_made_by_the_end_of_a_text": 194181,
+      "pieces_found_by_their_start": 0,
+      "trace_and_hour": {
+        "pieces": 1070906,
+        "bytes": 1310380327,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7219,
+        "positions": 139618052,
+        "span_list_entries": 134428393,
+        "after_zstd": [
+          {
+            "zstd_level": 3,
+            "block_bytes": 16384,
+            "blocks": 75327,
+            "bytes": 597807479
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 4980,
+            "bytes": 431007703
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 1048576,
+            "blocks": 1249,
+            "bytes": 388607596
+          }
+        ]
+      },
+      "trace": {
+        "pieces": 1066516,
+        "bytes": 1304962175,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7231,
+        "positions": 139040931,
+        "span_list_entries": 133872764
+      },
+      "hour": {
+        "pieces": 1070905,
+        "bytes": 1310380324,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7219,
+        "positions": 139618051,
+        "span_list_entries": 134428392
+      },
+      "day": {
+        "pieces": 1066546,
+        "bytes": 1305013938,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.723,
+        "positions": 139046443,
+        "span_list_entries": 133878085
+      },
+      "store": {
+        "pieces": 1066412,
+        "bytes": 1304961520,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7231,
+        "positions": 139040827,
+        "span_list_entries": 133872660
+      }
+    },
+    {
+      "rule": "1k",
+      "target_bytes": 1024,
+      "biggest_piece": 8203,
+      "recipes": 194181,
+      "refs": 4115219,
+      "runs": 932250,
+      "end_bytes_kept_in_recipes": 923,
+      "pieces_made_by_the_end_of_a_text": 136442,
+      "pieces_found_by_their_start": 408552,
+      "trace_and_hour": {
+        "pieces": 1050384,
+        "bytes": 1205030625,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7443,
+        "positions": 128383701,
+        "span_list_entries": 123813929,
+        "after_zstd": [
+          {
+            "zstd_level": 3,
+            "block_bytes": 16384,
+            "blocks": 69597,
+            "bytes": 552020191
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 4581,
+            "bytes": 423807841
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 1048576,
+            "blocks": 1149,
+            "bytes": 383676983
+          }
+        ]
+      },
+      "trace": {
+        "pieces": 1046541,
+        "bytes": 1200686053,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7452,
+        "positions": 127921099,
+        "span_list_entries": 123367613
+      },
+      "hour": {
+        "pieces": 1050383,
+        "bytes": 1205030622,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7443,
+        "positions": 128383700,
+        "span_list_entries": 123813928
+      },
+      "day": {
+        "pieces": 1046568,
+        "bytes": 1200730372,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7452,
+        "positions": 127925817,
+        "span_list_entries": 123372179
+      },
+      "store": {
+        "pieces": 1046436,
+        "bytes": 1200685389,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7452,
+        "positions": 127920994,
+        "span_list_entries": 123367508,
+        "after_zstd": [
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 4565,
+            "bytes": 423133086
+          }
+        ]
+      }
+    },
+    {
+      "rule": "512",
+      "target_bytes": 512,
+      "biggest_piece": 4108,
+      "recipes": 194181,
+      "refs": 7752111,
+      "runs": 938380,
+      "end_bytes_kept_in_recipes": 923,
+      "pieces_made_by_the_end_of_a_text": 136607,
+      "pieces_found_by_their_start": 390087,
+      "trace_and_hour": {
+        "pieces": 1885459,
+        "bytes": 1142129708,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7576,
+        "positions": 121686114,
+        "span_list_entries": 118694457,
+        "after_zstd": [
+          {
+            "zstd_level": 3,
+            "block_bytes": 16384,
+            "blocks": 67685,
+            "bytes": 529762911
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 4349,
+            "bytes": 419927242
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 1048576,
+            "blocks": 1089,
+            "bytes": 380977271
+          }
+        ]
+      },
+      "trace": {
+        "pieces": 1877045,
+        "bytes": 1137027519,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7587,
+        "positions": 121142909,
+        "span_list_entries": 118164767
+      },
+      "hour": {
+        "pieces": 1885453,
+        "bytes": 1142129681,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7576,
+        "positions": 121686108,
+        "span_list_entries": 118694451
+      },
+      "day": {
+        "pieces": 1877085,
+        "bytes": 1137079107,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7587,
+        "positions": 121148388,
+        "span_list_entries": 118170120
+      },
+      "store": {
+        "pieces": 1876797,
+        "bytes": 1137025862,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7587,
+        "positions": 121142661,
+        "span_list_entries": 118164519
+      }
+    },
+    {
+      "rule": "2k",
+      "target_bytes": 2048,
+      "biggest_piece": 16396,
+      "recipes": 194181,
+      "refs": 2283756,
+      "runs": 901518,
+      "end_bytes_kept_in_recipes": 923,
+      "pieces_made_by_the_end_of_a_text": 138799,
+      "pieces_found_by_their_start": 406380,
+      "trace_and_hour": {
+        "pieces": 629314,
+        "bytes": 1321100769,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7196,
+        "positions": 140742986,
+        "span_list_entries": 133882408,
+        "after_zstd": [
+          {
+            "zstd_level": 3,
+            "block_bytes": 16384,
+            "blocks": 73117,
+            "bytes": 594500164
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 5007,
+            "bytes": 430791366
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 1048576,
+            "blocks": 1258,
+            "bytes": 388379713
+          }
+        ]
+      },
+      "trace": {
+        "pieces": 627738,
+        "bytes": 1317990013,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7203,
+        "positions": 140411752,
+        "span_list_entries": 133566226
+      },
+      "hour": {
+        "pieces": 629314,
+        "bytes": 1321100769,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7196,
+        "positions": 140742986,
+        "span_list_entries": 133882408
+      },
+      "day": {
+        "pieces": 627753,
+        "bytes": 1318025029,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7203,
+        "positions": 140415487,
+        "span_list_entries": 133569792
+      },
+      "store": {
+        "pieces": 627699,
+        "bytes": 1317989741,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.7203,
+        "positions": 140411713,
+        "span_list_entries": 133566187
+      }
+    },
+    {
+      "rule": "4k",
+      "target_bytes": 4096,
+      "biggest_piece": 32775,
+      "recipes": 194181,
+      "refs": 1345382,
+      "runs": 810133,
+      "end_bytes_kept_in_recipes": 923,
+      "pieces_made_by_the_end_of_a_text": 146816,
+      "pieces_found_by_their_start": 373030,
+      "trace_and_hour": {
+        "pieces": 413120,
+        "bytes": 1499475402,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.6818,
+        "positions": 159739355,
+        "span_list_entries": 149627972,
+        "after_zstd": [
+          {
+            "zstd_level": 3,
+            "block_bytes": 16384,
+            "blocks": 78126,
+            "bytes": 660256517
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 262144,
+            "blocks": 5660,
+            "bytes": 440920738
+          },
+          {
+            "zstd_level": 9,
+            "block_bytes": 1048576,
+            "blocks": 1427,
+            "bytes": 394940065
+          }
+        ]
+      },
+      "trace": {
+        "pieces": 412565,
+        "bytes": 1497808675,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.6821,
+        "positions": 159561716,
+        "span_list_entries": 149460150
+      },
+      "hour": {
+        "pieces": 413120,
+        "bytes": 1499475402,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.6818,
+        "positions": 159739355,
+        "span_list_entries": 149627972
+      },
+      "day": {
+        "pieces": 412572,
+        "bytes": 1497837916,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.6821,
+        "positions": 159564834,
+        "span_list_entries": 149463103
+      },
+      "store": {
+        "pieces": 412544,
+        "bytes": 1497808546,
+        "share_of_text_in_pieces_that_is_a_repeat": 0.6821,
+        "positions": 159561695,
+        "span_list_entries": 149460129
+      }
+    }
+  ],
+  "fan_out": {
+    "what": "Rule 1k, scope trace and hour. For each word: spans that have it today (one list entry each); different pieces that have it; pieces whose first/last word it is; traces with such a piece; all spans of those traces; and the sum over those pieces of the spans that use them.",
+    "words": [
+      {
+        "word": "aal",
+        "why": "rank 1 of the first spans"
+      },
+      {
+        "word": "abacay",
+        "why": "rank 10 of the first spans"
+      },
+      {
+        "word": "abdicable",
+        "why": "rank 100 of the first spans"
+      },
+      {
+        "word": "accinge",
+        "why": "rank 1000 of the first spans"
+      },
+      {
+        "word": "bewitcher",
+        "why": "rank 10000 of the first spans"
+      },
+      {
+        "word": "zqrareword",
+        "why": "benchmark needle"
+      },
+      {
+        "word": "zqcommonword",
+        "why": "benchmark needle"
+      },
+      {
+        "word": "zqalpha",
+        "why": "benchmark needle"
+      },
+      {
+        "word": "zqbeta",
+        "why": "benchmark needle"
+      },
+      {
+        "word": "zqgamma",
+        "why": "benchmark needle"
+      }
+    ],
+    "spans_today": [
+      126501,
+      111188,
+      70020,
+      35214,
+      6741,
+      39,
+      4812,
+      210,
+      210,
+      210
+    ],
+    "pieces": [
+      886114,
+      205004,
+      49105,
+      13205,
+      1773,
+      10,
+      1256,
+      46,
+      46,
+      46
+    ],
+    "pieces_that_start_with": [
+      24318,
+      1875,
+      400,
+      104,
+      13,
+      0,
+      18,
+      0,
+      0,
+      0
+    ],
+    "pieces_that_end_with": [
+      13104,
+      1506,
+      460,
+      82,
+      22,
+      10,
+      1199,
+      18,
+      0,
+      28
+    ],
+    "traces": [
+      9000,
+      9000,
+      8771,
+      6369,
+      1440,
+      10,
+      1117,
+      46,
+      46,
+      46
+    ],
+    "spans_of_those_traces": [
+      126502,
+      126502,
+      124586,
+      95304,
+      22826,
+      148,
+      17532,
+      757,
+      757,
+      757
+    ],
+    "uses_of_those_pieces": [
+      3483334,
+      800618,
+      191351,
+      51867,
+      7144,
+      39,
+      5039,
+      210,
+      210,
+      210
+    ]
+  }
+}

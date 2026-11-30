@@ -80,7 +80,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
+docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: not built; its sizes are estimates; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)
