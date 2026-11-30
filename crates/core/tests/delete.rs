@@ -231,17 +231,33 @@ fn crash_between_the_two_commits_of_a_delete() -> Result<()> {
     Ok(())
 }
 
-/// A word of 40 letters that no other text holds.
+/// A word of 40 letters that no other text of the test holds: the word of this tag (1, 2, ...). The letters are
+/// q, x, z, j, v and w, and no four letters in a row come twice, in this word or in the word of a lower tag.
+///
+/// LZ4 writes a repeat of four bytes as a pointer to the first place, so a word with such a repeat is not in the
+/// file as it is, and the raw search (`holding`) does not find it. The words came from the process id before: for
+/// 13.6% of the process ids two of the ten words shared four letters, and the test then failed by chance.
 fn unique(tag: u8) -> String {
-    let mut x = 0x9e37_79b9_7f4a_7c15u64 ^ (u64::from(tag) << 32 | u64::from(std::process::id()));
-    (0..40)
-        .map(|_| {
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut used: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut word = Vec::new();
+    for _ in 0..tag {
+        word.clear();
+        let mut tries = 0;
+        while word.len() < 40 {
             x ^= x << 13;
             x ^= x >> 7;
             x ^= x << 17;
-            (b'a' + (x % 26) as u8) as char
-        })
-        .collect()
+            word.push(b"qxzjvw"[(x % 6) as usize]);
+            // The last four letters must be new. Not new: another letter in this place.
+            if word.len() >= 4 && !used.insert(word[word.len() - 4..].to_vec()) {
+                word.pop();
+                tries += 1;
+                assert!(tries < 10_000, "no letter fits after {:?}", String::from_utf8_lossy(&word));
+            }
+        }
+    }
+    String::from_utf8(word).unwrap()
 }
 
 /// Every file under `root`, with its bytes.
@@ -259,9 +275,12 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// The files under `root` that hold these bytes as they are, by file name ending (`store`, `fast`, `log`, ...).
+/// The files under `root` that hold this word of `unique` as it is, by file name ending (`store`, `fast`, `log`, ...).
+/// The search is for the word without its first three and last three letters. LZ4 can write the ends of a word as
+/// a pointer: in `"comment":"wxx..` the bytes `":"w` are a repeat when another value before it starts with `w`.
+/// The 34 letters in the middle have no repeat (`unique`), so they are in the file as they are.
 fn holding(root: &Path, needle: &str) -> BTreeSet<String> {
-    let n = needle.as_bytes();
+    let n = &needle.as_bytes()[3..needle.len() - 3];
     files(root)
         .into_iter()
         .filter(|(_, bytes)| bytes.windows(n.len()).any(|w| w == n))
