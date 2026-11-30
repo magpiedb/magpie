@@ -697,7 +697,8 @@ class DeleteReport(TypedDict):
 class PurgeReport(TypedDict):
     """What `Store.purge_deleted` did."""
 
-    #: Segments written again without their deleted documents.
+    #: Segments written again without their deleted documents. Neighbours in time are written into one new segment
+    #: where they fit, and such a group can hold a segment with no deleted document: it is counted too.
     segmentsRewritten: int
     #: Live documents written again: the cost.
     docsRewritten: int

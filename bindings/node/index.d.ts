@@ -648,7 +648,7 @@ export interface DeleteReport {
 
 /** What `purgeDeleted` did. */
 export interface PurgeReport {
-  /** Segments written again without their deleted documents. */
+  /** Segments written again without their deleted documents. Neighbours in time are written into one new segment where they fit, and such a group can hold a segment with no deleted document: it is counted too. */
   segmentsRewritten: number
   /** Live documents written again: the cost. */
   docsRewritten: number

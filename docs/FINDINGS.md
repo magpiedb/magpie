@@ -1884,3 +1884,43 @@ gunzip -c runs.jsonl.gz | magpie-server import --dir ./traces --format langsmith
 - LangSmith: built from the one sample run in LangSmith's public docs (`crates/server/tests/samples/langsmith-run.json`), which has empty inputs and outputs; a score is the average of a run's feedback; Parquet files are not read. No Langfuse mapping: its docs list the fields of the export and show no sample line.
 - A Collector binary was not run; the OTLP file format is from its README and the sample `examples/trace.json` of opentelemetry-proto.
 - Each span is parsed twice. Times: not measured.
+
+## F41. A delete alone writes nothing again, and a purge writes each live document once
+
+**Status: BUILT, counts measured** (`results/delete-10m-user0-anu65.json`, `-user5-`, `-user4000-`, each with a `-main` file from the code before; `results/retention-10m-half*-anu65*.json`; `results/live-small-anu65-*.json`; `results/segments-10m-1k-anu65.json`; `results/stress-crash-anu65-disk.json`, `-os.json`; `crates/core/tests/purge.rs`). **Times: NOT MEASURED** (ANU-63). Date: 2026-11-30. Ticket ANU-65. Decision D56. One machine, one 10 M store (a copy for each run), made-up text.
+
+**What was wrong (F37).** After a delete of a small share of every segment, the merge rule wrote most of the store again, at once and without being asked. The finished segments of a bulk load are only 0.11 to 0.84% over half the size cap, and the rule counted live documents: a small delete made them "open" again.
+
+**What changed.**
+- **The rule (span index).** A segment is open when its live documents are at most half the cap AND (all its documents are at most half the cap OR more than a third of it is dead). So a finished segment stays finished until a third of it is deleted.
+- **The purge.** It asks the merge rule which neighbours it would join after the purge (`CappedMerges::purge_plan`, the rule's own code run again and again until it has no more merge), and writes each such group once. Before, a segment that came out small was written alone and then written a second time in a merge. A second round (each segment alone) stays for the case that a merge got there first.
+
+**Counts** (span documents; the code before against the new code):
+
+| | Before | New |
+|---|---|---|
+| Delete of a user with 5% of the spans: written again by the rule after the delete | 8,201,035 | 0 |
+| ... written by the purge | 1,298,932 | 9,499,967 |
+| ... written by the rule after the purge | 0 | 0 |
+| Delete of a user with 0.54%: written again by the rule after the delete | 4,289,522 | 0 |
+| ... written by the purge | 5,656,502 | 9,946,024 |
+| Delete of a user with 799 spans: after the delete / the purge | 0 / 9,981,363 | 0 / 9,981,363 |
+| Retention, half of the store in 15 steps, and in one drop: written again by merges | 0 | 0 |
+| A fresh 10 M load: span / traces segments | 12 / 15 | 12 / 15, the same sizes |
+| Live scenario on `small`: span / traces segments at the end | 12 / 14 | 12 / 14 |
+
+- After every purge: 0 dead documents in both indexes, and the same segment list and bytes as with the code before.
+- Segments that cover one moment: 1.001 (spans) and 0.999 (traces) at every point of every delete run; 1.0 after both retention runs.
+- With the fix of the rule alone (no change of the purge), the purge of the 5% delete wrote 15.7 M documents: that is why both changed together.
+
+**What a user gets.** A delete is cheap again: it marks the data and writes nothing more. The costly part (the bytes leave the disk) happens only in `purge_deleted`, when the caller asks for it. **Delete plus purge costs as much as before** (9,499,967 documents for the 5% user in both): one user is in almost every file, so the purge still writes about the whole store (F37).
+
+**Tests.** 5 new tests in `merge.rs`, 2 in `tests/purge.rs` (one forces the lost race with a pause switch and reaches the second round every time). Crash test with deletes and purges, 30 kills each: `disk` 992 accepted writes, `os` 1,763, 0 lost. 10 planted bugs, each failed a test (the old rule; a plan with twice the cap; a plan with no walls; clean documents counted as removed; round 2 skipped; a plan that asks the rule once only; a clean neighbour left out; a held segment not in the plan; a plan that joins every pair that fits; the new rule also in the traces index). One of them passed at first, and got a test of its own (`a_purge_plans_the_second_step_too`).
+
+**A test that failed by chance, fixed.** `the_bytes_are_gone_after_a_purge` failed 2 times in 12 runs: its secret words came from the process id, and LZ4 writes a repeat of four bytes as a pointer, so the raw search of the files did not find such a word. The words are fixed now and have no repeat; 12 of 12 runs pass.
+
+**Limits.**
+- No times. The purge now does bigger merges; its peak memory was 379 MB against 362 MB before (one run each).
+- The traces index keeps the old rule. With the new rule the live scenario ended with 21 traces segments against 14 (two runs each): its cap is a share of the live documents, so a delete moves the line. A delete that is not spread evenly can still open traces segments; they are small; not counted.
+- A segment written alone in round 2 can still be joined by the rule after. Rare; not counted.
+- The live scenario's merge counts move by about 12% between two runs of the same code; no difference between before and new was seen (6,045,465 and 6,791,937 before; 6,565,387 and 7,231,720 new). These live runs are from the code before the last two rebases.

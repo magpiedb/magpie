@@ -137,7 +137,7 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 These are store features that most products have, or that the strongest complaints name, and that Magpie lacks or has not proven.
 
 1. **Keep N days**: built (D40, F33, ANU-37). Old data goes as whole files. 9 of 10 have retention in some form.
-2. **Deletes**: built (D46, D47, F37, ANU-38): many trace ids in one call, all data of a user or a session, by filter, with a count; the bytes go with a purge. Open: the cost of a purge, and the merge rule after a big delete (ANU-65). No product has "delete a user" as one call.
+2. **Deletes**: built (D46, D47, F37, ANU-38): many trace ids in one call, all data of a user or a session, by filter, with a count; the bytes go with a purge. A delete alone writes nothing again (D56, F41). Open: the cost of a purge (about the whole store), and times. No product has "delete a user" as one call.
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
 4. **Data model**: built (D49 to D52, F39, ANU-43): cached and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), cost from a price table, search in errors. Open: text search inside metadata values; times.
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
