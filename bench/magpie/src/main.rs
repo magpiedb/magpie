@@ -163,6 +163,22 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     let heap = o.writer_heap_bytes;
     let t0 = Instant::now();
     let store = Store::open(dir, o)?;
+    // Every segment that a `meta.json` of the store names during the load, with the documents it was written with,
+    // per index (spans, traces). Counts, to see what the merge rule writes (ANU-65): the span documents in them,
+    // minus the upserts, were written by merges of committed segments.
+    let named: std::sync::Arc<std::sync::Mutex<[std::collections::HashMap<String, u64>; 2]>> = Default::default();
+    let for_hook = named.clone();
+    store.on_commit(move |cp| {
+        let mut named = for_hook.lock().unwrap();
+        for (i, meta) in [&cp.spans_meta, &cp.traces_meta].into_iter().enumerate() {
+            let Ok(v) = serde_json::from_slice::<Value>(meta) else { continue };
+            for seg in v["segments"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(docs)) = (seg["segment_id"].as_str(), seg["max_doc"].as_u64()) {
+                    named[i].entry(id.to_string()).or_insert(docs);
+                }
+            }
+        }
+    })?;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
     // read the next whole trace (the file keeps the spans of a trace together)
     let mut peeked: Option<In> = None;
@@ -246,7 +262,15 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     let finals: Vec<Value> = scored.iter().enumerate().map(|(k, t)| json!([t, if k % 2 == 0 { SCORE_NEW } else { SCORE_OLD }])).collect();
     let q = commit_ms.len() / 4;
     let avg = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let segs = ro.segments()?;
+    let named = named.lock().unwrap();
+    let of = |i: usize, index: &str| {
+        let end: Vec<&magpiedb::SegmentInfo> = segs.iter().filter(|s| s.index == index).collect();
+        json!({"segments_named": named[i].len(), "docs_in_them": named[i].values().sum::<u64>(), "segments_at_the_end": end.len(),
+            "docs_at_the_end": end.iter().map(|s| s.docs as u64).sum::<u64>(), "deleted_docs_at_the_end": end.iter().map(|s| s.deleted_docs as u64).sum::<u64>()})
+    };
     let stats = json!({
+        "segment_files": {"spans": of(0, "spans"), "traces": of(1, "traces")},
         "live": true, "ingest_seconds": secs, "ingest_spans_per_sec": ro.span_count() as f64 / secs, "upserts": upserts,
         "upserts_per_sec": upserts as f64 / secs, "spans": ro.span_count(), "traces": ro.trace_count(),
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),

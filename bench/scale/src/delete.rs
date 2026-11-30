@@ -4,7 +4,9 @@
 //! 1. `Store::delete_user(--user)`: traces, spans and scores deleted, span segments touched.
 //! 2. Close and open again (a close waits for the merges that the merge rule started after the delete): documents
 //!    that those merges wrote again, deleted documents still in the files, bytes.
-//! 3. `Store::purge_deleted`: segments and live documents written again, deleted documents removed, bytes.
+//! 3. `Store::purge_deleted`: segments and live documents written again, deleted documents removed, bytes. Then
+//!    close and open again: documents that the merge rule wrote again after the purge returned (ANU-65: a purge
+//!    must leave nothing for the rule to join).
 //!
 //! In the data of this tool, user `user_0` has the most traces (a share of `users ^ -1/3`: 1% with the default
 //! `--users 1000000`, 5% with `--users 8000`), spread over the whole time range: a span of that user is in every
@@ -64,6 +66,14 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
     let mut st = Store::open(dir, opts()).map_err(e)?;
     let before = state(&st, dir)?;
     let depth = |st: &Store| -> Result<Value, String> { Ok(crate::segments::run(st)?["spans"]["depth_max"].clone()) };
+    // Segments that cover one moment, mean over 1,000 moments (1.0: every moment is in one segment), and the sizes.
+    let layout = |st: &Store| -> Result<Value, String> {
+        let v = crate::segments::run(st)?;
+        let docs = |index: &str| -> Vec<Value> { v[index]["list"].as_array().into_iter().flatten().map(|s| s["docs"].clone()).collect() };
+        Ok(json!({"span_segments_that_cover_one_moment": v["spans"]["depth_mean"], "traces_index_segments_that_cover_one_moment": v["traces"]["depth_mean"],
+            "span_segment_docs": docs("spans"), "traces_index_segment_docs": docs("traces")}))
+    };
+    let layout_before = layout(&st)?;
     let depth_before = depth(&st)?;
     let (spans_before, of_user_before) = (st.span_count(), st.count(&of_user).map_err(e)?);
     let traces_of_user = st.find_traces(&TraceQuery { any_span: vec![of_user.clone()], limit: 0, ..Default::default() }).map_err(e)?.count;
@@ -81,7 +91,9 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
     let merges_ms = t.elapsed().as_secs_f64() * 1000.0;
     st = Store::open(dir, opts()).map_err(e)?;
     let after_merges = state(&st, dir)?;
+    let layout_after_delete = layout(&st)?;
     let (rule_segments, rule_docs) = written(&seen, &had[0], 0);
+    let (rule_traces_segments, rule_traces_docs) = written(&seen, &had[1], 1);
     let left_before_purge = st.count(&of_user).map_err(e)?;
 
     // 2. The purge.
@@ -91,11 +103,17 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
     let had: [HashSet<String>; 2] = [0, 1].map(|i| seen.lock().unwrap()[i].keys().cloned().collect());
     let (purge, purge_ms, purge_peak_mb) = measured(|| st.purge_deleted());
     let purge = purge.map_err(e)?;
+    // What the files hold when the call returns, and what merges of the rule write after that.
+    let at_return = state(&st, dir)?;
+    let had_at_return: [HashSet<String>; 2] = [0, 1].map(|i| seen.lock().unwrap()[i].keys().cloned().collect());
     st.close().map_err(e)?;
     st = Store::open(dir, opts()).map_err(e)?;
     let after_purge = state(&st, dir)?;
+    let layout_after_purge = layout(&st)?;
     let (purge_span_segments, purge_span_docs) = written(&seen, &had[0], 0);
     let (purge_traces_segments, purge_traces_docs) = written(&seen, &had[1], 1);
+    let (late_span_segments, late_span_docs) = written(&seen, &had_at_return[0], 0);
+    let (late_traces_segments, late_traces_docs) = written(&seen, &had_at_return[1], 1);
 
     // The answers after it. Saved sums: with no filter the count comes from the rows of whole hours.
     let n = st.span_count();
@@ -156,6 +174,7 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
             "report": report, "delete_ms": delete_ms, "most_memory_mb": delete_peak_mb,
             "at_the_commit": at_commit,
             "span_segments_written_by_the_merge_rule": rule_segments, "span_docs_written_again_by_the_merge_rule": rule_docs,
+            "traces_index_segments_written_after_the_commit": rule_traces_segments, "traces_index_docs_written_after_the_commit": rule_traces_docs,
             "wait_for_merges_ms": merges_ms,
             "after_the_merges": after_merges,
         },
@@ -163,9 +182,13 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
             "report": purge, "purge_ms": purge_ms, "most_memory_mb": purge_peak_mb,
             "span_segments_written": purge_span_segments, "span_docs_written": purge_span_docs,
             "traces_index_segments_written": purge_traces_segments, "traces_index_docs_written": purge_traces_docs,
+            "at_the_return": at_return,
+            "span_segments_written_by_the_merge_rule_after_the_return": late_span_segments, "span_docs_written_again_by_the_merge_rule_after_the_return": late_span_docs,
+            "traces_index_segments_written_after_the_return": late_traces_segments, "traces_index_docs_written_after_the_return": late_traces_docs,
             "after": after_purge,
         },
         "bytes": {"before": before["bytes"], "after_the_delete_and_its_merges": after_merges["bytes"], "after_the_purge": after_purge["bytes"]},
+        "layout": {"before": layout_before, "after_the_delete_and_its_merges": layout_after_delete, "after_the_purge": layout_after_purge},
         "checks": checks, "pass": pass,
     }))
 }
