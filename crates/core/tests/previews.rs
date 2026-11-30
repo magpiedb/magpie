@@ -354,6 +354,26 @@ fn a_root_that_comes_later_and_a_root_that_is_replaced() {
     );
 }
 
+/// A span that starts before the root and has texts: the root's own texts win. (The earliest span with an input gives
+/// the input only when the root has none.)
+#[test]
+fn a_span_that_starts_before_the_root() {
+    let early = sp("t", "early", Some("r"), 1, Some(99), &text("in of the early span ", N + 2), &text("out of the early span ", N + 2));
+    let root = |input: &str, output: &str| sp("t", "r", None, 50, Some(60), input, output);
+    all(
+        "a span before the root",
+        &[
+            Write(vec![early, root("in of the root", "out of the root")]),
+            Commit,
+            // The root loses its texts: now the early span gives both (it ended last, too).
+            Upsert(vec![root("", "")]),
+            Commit,
+            Upsert(vec![root(&text("in of the root again ", N + 2), "")]),
+            Commit,
+        ],
+    );
+}
+
 #[test]
 fn the_output_of_the_span_that_ended_last() {
     let s = |id: &str, at: i64, end: Option<i64>, output: &str| sp("t", id, Some("ghost"), at, end, "", output);

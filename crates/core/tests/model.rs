@@ -2588,7 +2588,13 @@ impl Gen {
         let mut q = AggregateQuery { filter, group_by: g, then_by, metrics, percentiles, sort, limit };
         // Two keys: often the series in the order of a percentile, cut.
         if q.then_by.is_some() && !q.percentiles.is_empty() && self.r.chance(40) {
-            let by = GroupSortBy::Percentile(self.r.below(q.percentiles.len() as u64) as usize);
+            // A percentile of the cost or of the tokens when the query has one, or else any: that shape must be made
+            // often (`SHAPES`: at least 1% of the aggregates of `model_small`). It was 30 of 1,545 before ANU-71; the
+            // new texts moved the random numbers, and it was 18 to 20 of about 1,590. The draw stays, so every
+            // random number after it is the same as before this line changed.
+            let drawn = self.r.below(q.percentiles.len() as u64) as usize;
+            let of_cost_or_tokens = |p: &Percentile| matches!(p.of, Some(Metric::CostNanos | Metric::TotalTokens | Metric::InputTokens | Metric::OutputTokens));
+            let by = GroupSortBy::Percentile(q.percentiles.iter().position(of_cost_or_tokens).unwrap_or(drawn));
             q.sort = Some(GroupSort { by, order: if self.r.chance(50) { Order::Desc } else { Order::Asc } });
             q.limit = Some(*self.r.pick(&[1, 2, 3]));
         }
