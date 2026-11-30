@@ -2015,3 +2015,39 @@ There was a second, quieter effect of the same gap: the plan of round 2 could mi
 - A network that is down for longer than the lease lets another writer start. The first one is fenced when the network is back; its writes of that time stay on its disk only.
 - A first upload of a big store blocks the start. Cleanup lists every object of the prefix each run, and shares one thread with the uploads.
 - Not built: the write log in the bucket; one packed object per segment for a faster open; upload of merged segments only.
+
+## F45. A big trace written in small batches: the work of a batch no longer grows with the trace
+
+**Status: PROVEN by counts** (`results/bigtrace-work-before.json`, `results/bigtrace-work-after.json`, command `cargo run --release -p magpie-stress -- bigtrace-work --tag <name>`; `crates/core/tests/bigtrace_work.rs`; `results/planted-bugs-anu64.jsonl`; `results/stress-crash-anu64-*.json`). **Times: NOT MEASURED** (ANU-63). Date: 2026-11-30. Ticket ANU-64. Decisions D67, D68. One machine, made-up spans, one trace alone in a store.
+
+**What was wrong.** F35: the write of a 100,000-span trace in batches of 100 grew much faster than its span count. The cause, now counted: each `upsert` compared its span with every span that the trace had, and each commit passed over all spans of the trace three times and made the summary from all of them. For a trace of N spans in small batches that is work in the order of N x N. An agent that runs for hours makes such a trace.
+
+**Counts**, one trace of 100,000 spans in batches of 100, a commit per batch. The last batch, before and after:
+
+| | Span facts looked at by `upsert` | Passed over at the commit | Summarized |
+|---|---|---|---|
+| `write` | 0 → 0 | 299,700 → 100 | 100,000 → 0 |
+| `upsert` | 9,994,950 → 5,050 | 299,700 → 100 | 100,000 → 0 |
+| `upsert`, every 4th span twice (as F35) | 12,493,975 → 7,875 | 299,700 → 150 | 100,000 → 0 |
+
+The whole run by `upsert`: 4,999,950,000 → 5,079,700 looked at; 149,850,000 → 100,000 passed over; 50,050,000 → 556 summarized. The first batch is the same before and after. Every run checked the summary of the trace and its session row before it counted.
+
+**How (D67).** A trace with 256 spans or more keeps two things in the writer: the places of its spans by span id (so an `upsert` finds the old version at once), and a running summary that a commit moves by the spans that went and came. Sums are kept in 128 bits; each smallest or largest value is kept with the number of spans that have it; when the only span with such a value goes and no new span takes its place, the summary is made again from all spans. A smaller trace is as before. The file format did not change.
+
+**An older fault, found by a planted bug (D68).** When the writer thread ended by a panic, a caller that waited for room in the queue waited for ever. Now the store is marked as failed and the callers get an error (test `a_writer_that_panics_fails_the_callers`).
+
+**Memory.** The cache holds more per span: 477 bytes against 372 in the count files (100,000 spans), 442 against 417 in the `cache_memory` test (spans with short ids and names). For 100,000 spans that is 44 to 48 MB.
+
+**Tests.**
+- `tests/bigtrace_work.rs` fails on the old code: the last batch cost 33 times the second.
+- Two random tests compare the running summary with the summary made from all spans (9,002 upserts), and the new span list with a plain list.
+- The model test has a new part, `model_big_traces`, with replaces aimed at the root, the earliest start, the latest end, the first token, the user and the session; it fails when a shape is made fewer than 12 times. The model tests take a trace as big from 1, 6 or 256 spans, by seed.
+- 18 planted bugs, each caught. One of them is caught by the unit test and two model tests but not by `model_big_traces` with its 8 queries per commit (with 24 it is).
+- Crash test, 20 kills, four runs (two of them with every trace taken as a big one): 0 accepted writes lost.
+
+**Limits.**
+- **OPEN: the peak memory of the process went up** in the write step of F35 for 100,000 spans: 122 to 125 MB against 98 to 106 MB with the old code (three runs each, a busy machine). The cache explains 2.5 MB of that. The same run with a pause of 300 ms after each commit peaked lower than the old code (173 against 185 MB, small spans). Likely merges that overlap a faster writer; not proven. Measure on a quiet machine.
+- **Not timed**: the write of a big trace, and the ingest of small traces (their summary now goes through the same code at each commit).
+- A trace with more spans than the cache holds (`trace_cache_spans`, 500,000 by default) is read back from the index at each commit, as before.
+- An `upsert` of the root with a later start makes the summary again from all spans, as before.
+- OPEN, older than this change: a 30,000-span trace that does not fit a small cache ended at 421 to 515 MB of process memory. Not explained.

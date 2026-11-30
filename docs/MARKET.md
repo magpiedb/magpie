@@ -146,7 +146,7 @@ These are store features that most products have, or that the strongest complain
 4. **Data model**: built (D49 to D52, F39, ANU-43): cached and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), cost from a price table, search in errors. Open: text search inside metadata values; times.
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
 6. **Substring search**: built (D48, F38, ANU-42): `{"contains": ...}` and `{"prefix": ...}`. Open: times; the word limit on real text. 4 of 10 have it.
-7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. Times not measured. 13 complaints.
+7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. A batch of spans costs the same for a small and a huge trace (D67, F45). Times not measured. 13 complaints.
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). A run of Thai or Chinese typed with no space is found as that run (F32, ANU-62). Open: one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
 9. **Import in time order**: built (D53 to D55, F40, ANU-32): one command, three formats, a memory limit for new data. Open: the memory limit when stored spans are replaced; old data into a live store; times.
 10. **Export**: built (D45, F36, ANU-59): all rows of a filter as JSON lines, as a stream. Times not measured. 9 of 10 export.

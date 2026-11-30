@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Masking of private data at ingest. A join of two test runs by item. Fewer threads per open store. Faster writes into very big traces.", "planned")
+          "Masking of private data at ingest. A join of two test runs by item. Fewer threads per open store. Less disk space.", "planned")
     p.legend(1366)
     p.save("engine.svg")
 
