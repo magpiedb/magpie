@@ -90,7 +90,7 @@ docs/               QUICKSTART.md (every command on it was run: run them again w
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
-node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q21 (run.sh makes them if missing); base files never change (D28)
+node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
 node bench/real/convert.mjs lmcache data/raw/lmcache/train-0000{0,1,2,3,4}-of-00005.parquet   # 2.53 GB + 0.18 GB; give the files in order; download steps and sha256 in bench/real/README.md
@@ -117,6 +117,8 @@ bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with other d
 bench/magpie/pieces.sh <data set> [full-history]     # ANU-72: a throw-away index with pieces: real bytes, checked answers, counted search work -> results/pieces-real-*.json (no times)
 node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md   # the table of those files
 node bench/magpie/pieces-scrub.mjs results/pieces-real-real-*.json results/pieces-variant-real-*.json   # ALWAYS before a commit: the needles of a real data set are real text; this writes them as a hash
+DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture   # what a page of 50 rows with previews reads: stored spans, summaries, MB to unpack
+cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 9 --block-bytes 1048576   # a scale run with other doc store settings
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -131,7 +133,7 @@ target/release/magpie-server keygen --tenant acme --rights read,write >> keys.js
 
 S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` (checked 2026-11-30; without `MINIO_BIN` each test prints SKIPPED, which is not a pass). `crates/server/tests/s3-planted.sh <out>` plants 12 bugs (feature `planted-bugs`; never in a normal build). The prototype commands: `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
-`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q21 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
+`bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q23 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
 `bench/gen.mjs` takes its words from `/usr/share/dict/words`. The data is the same on every run on one machine, but not across systems with another word list (macOS and Linux differ). The answers in `truth.json` always match the data made with them. All files in `results/` are from the macOS word list. On Debian or Ubuntu: `apt-get install wamerican`.
 
@@ -165,7 +167,12 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - A test for deleted spans must delete in the last commit and assert that `Store::segments` shows `deleted_docs > 0`. With an early delete, a merge removes the dead spans and the test proves nothing.
 - A `\u2028` typed in a tool command can arrive as the raw character. Write `\u{2028}` in Rust and JS and `\N{LINE SEPARATOR}` in Python, then scan the changed files for the raw character.
 - `n / 1e9` does not always load back as `n` nano-dollars above 2^51: the export writes the number that does.
-- Previews of a trace (trace lists and session rows) come from one function, `Store::trace_texts` (D33): the root span's text, or else another span's. Do not write a second rule; the benchmark's Q13 answers (`bench/SPEC.md`) depend on it.
+- Previews of a trace (trace lists and session rows) come from the trace summary (D71): the first 200 characters (`KEPT_PREVIEW_CHARS`) of the input and the output. The rule that picks the span is in `trace::Running` only; the copies are `text_sources` in `tests/model.rs`, `expect_texts` in `stress/src/main.rs`, and `sources` in `tests/previews.rs`. Change them together, then plant the bugs of `results/planted-bugs-anu71.jsonl` again. The benchmark's Q13 and Q23 answers (`bench/SPEC.md`) depend on it.
+- The traces index always has doc store blocks of 16,384 bytes and zstd 3 (`doc_store(opts, i)` in `store.rs`, D72). Never give it the span index's block size: a list of traces would unpack big blocks again.
+- `Facts::forget_texts` relies on the new spans being the tail of `slots`.
+- `testing::PREVIEW_READS` is per thread: call the list on the test thread.
+- `model_small` run with only one or two other model tests can fail its 1% shape rule: run it alone or with the whole file.
+- A top-50 helper in `bench/extra.mjs` that compared with the last row pushed gave a wrong truth; `extra-verify.mjs` caught it. Run it after every change of `extra.mjs`.
 - A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.
 - A filter is a tree (D38): `and`, `or`, `not` in `Filter` and `TraceFilter`. `or: Some(vec![])` matches nothing; `None` is not set. If you add a field to `Filter`, also add it to `sums_answer` and `summary_fact` in `query.rs`, to the reference `matches` in `tests/model.rs`, and to the `.d.ts` and `.pyi`.
 - In a span condition of a trace query, only `or` alone can use the saved facts (one per branch). `and` and `not` must hold on ONE span: they are a join. "A span that is not a tool call" is not "no tool call"; the second is `filter.not.anySpan`.

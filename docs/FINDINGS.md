@@ -2192,3 +2192,47 @@ Estimates of the whole store if each different chunk is stored and indexed once 
 **What we take from it.** The design goes on (every stop rule of step 1 holds). The open risk is the time of a word search. So before the store changes, the bench gets the two changes above and a timing mode, and the main session times word and phrase searches with pieces against today on a quiet machine. The stop rule of the design stays: a word or a phrase search more than 3 times slower stops the default.
 
 **Limits.** No time was measured. The write path (finding repeats while writing, upserts, deletes, drops, crash) is not built or tested. The control index of the bench differs from the real store by up to 1.3 points (fewer segments). `real-lmcache` selects long runs (F47). The needles of the real data sets are written as a hash in the result files (`bench/magpie/pieces-scrub.mjs`): a needle is real text.
+
+## F49. Previews from the trace summaries: a list of traces reads no stored span
+
+**Status: BUILT, answers checked, reads and bytes counted** (`crates/core/tests/previews.rs`, the model test, `results/page-reads-*-anu71.json`, `results/disk-parts-*-anu71.json`, `results/planted-bugs-anu71.jsonl`, `results/stress-crash-anu71-disk.json`, `-os.json`). **Times: see F50 when it is there; none here.** Date: 2026-12-01. Ticket ANU-71. Decisions D71 to D73. One machine.
+
+**What was wrong (F46).** Strong packing in big blocks takes the store to a tie with Quickwit, but a list of 50 traces or sessions with previews then got 17 to 25 times slower: each row read its preview from a stored span, and each read unpacked a whole block.
+
+**What changed.**
+- A trace summary keeps the first 200 characters of the input and of the output of its trace. The rule that picks the span (the root, or else another span) is in one place, `trace::Running` (D71, in place of D33).
+- A list of traces that asks for up to 200 characters reads no stored span. With more, it reads the stored span only for a text that is longer than the kept part.
+- A session row keeps no text: the list reads the summaries of the first and the last trace of the session.
+- The traces index keeps small doc store blocks (16,384 bytes, zstd level 3) whatever the span index uses (D72).
+- A page of spans reads its stored spans in the order of the doc store, so each block is unpacked once (D73).
+- The file format changes: schema 9. A store of schema 8 is refused with a clear message; there is no upgrade in place.
+
+**Counted reads, one page of 50 rows with previews.**
+
+| Page | Stored spans read before | After | Summaries read after |
+|---|---|---|---|
+| Traces (`dev`, `small`, `heavy`) | 50 | **0** | 50 |
+| Sessions, `small` | 98 | **0** | 98 |
+| Sessions, `heavy` | 63 | **0** | 63 |
+| Spans (a page of search results) | 50 | 50 | 0 |
+
+MB to unpack when no block is in the cache:
+
+| Page | Data | Before, 16 KB blocks | Before, 1 MB blocks | After, any span block size |
+|---|---|---|---|---|
+| Traces | `small` | 0.87 | 51.3 | 0.82 |
+| Traces | `heavy` | 1.26 | 54.2 | 0.79 |
+| Sessions | `small` | 1.68 | 69.1 | 1.28 |
+| Sessions | `heavy` | 1.62 | 65.3 | 0.39 |
+| Spans | `small` | 0.42 | 20.9 | the same as before |
+| Spans | `heavy` | 4.7 | 18.4 | the same as before |
+
+**What it costs on disk** (default settings): `heavy` +0.04% of raw, `real-swe-smith` +0.02%, `small` +1.56%, `real-wildchat` +3.42%. The cost is about 200 to 260 bytes per trace, so data with many short traces (chat) pays most.
+
+**Tests.** The model test checks after every commit that each kept preview and each session row equals the reference, also with 201 characters, and that the first two read 0 stored spans; it counts 12 preview shapes. 18 planted bugs, all caught; the 17 planted bugs of F45 planted again, all caught. Crash test, 20 kills each with `disk` and `os`: 0 accepted writes lost. Two new benchmark checks: Q22 (a page of 50 search results with previews) and Q23 (a page of 50 traces with previews). The shared examples have cases at 199, 200, 201 and 1,000 characters.
+
+**Limits.**
+- **A page of search results with previews is not fixed**: it still reads one stored span per row, 16 to 23 MB to unpack at 1 MB blocks. Reading the rows of one block together is done; what is left needs a choice (for example 256 KB blocks: 5 to 9 MB).
+- A commit reads one stored span for a trace that the writer does not remember when its preview span is old (after a restart, in a repair, for a trace cut by a drop). With 1 MB blocks each such read unpacks a block.
+- No upgrade from schema 8.
+- Times: not in this section.
