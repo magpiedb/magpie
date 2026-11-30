@@ -707,7 +707,7 @@ Durability = Literal["none", "os", "disk"]
 class _Zstd(TypedDict):
     zstd: int
 
-#: Doc store compression. Chosen when the store is created. zstd level: 1 to 22.
+#: Doc store compression. zstd level: 1 to 22. A writer uses it for the files it writes: old files stay as they are and stay readable.
 Compression = Union[Literal["lz4"], _Zstd]
 
 class Options(TypedDict, total=False):
@@ -725,6 +725,9 @@ class Options(TypedDict, total=False):
     indexing_threads: int
     #: Default {'zstd': 3}.
     compression: Compression
+    #: Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read
+    #: of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 16384.
+    docstore_block_bytes: int
     #: Keep every segment sorted by trace. Chosen when the store is created. Default False.
     cluster_by_trace: bool
     #: A segment with more span text than this is not merged again. Default 1 GiB.

@@ -1,0 +1,125 @@
+{
+  "all_text_after_zstd": [
+    {
+      "block_bytes": 16384,
+      "bytes": 1948787661,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 262144,
+      "bytes": 841043852,
+      "zstd_level": 9
+    }
+  ],
+  "chunk": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 599411573,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 432685197,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 1312668157,
+    "different_pieces": 1115713,
+    "pieces": 3851355,
+    "repeat_bytes": {
+      "all": 3404198816,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 3404198450,
+      "only_in_another_trace": 366
+    },
+    "repeat_share_of_text": {
+      "all": 0.7217,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.7217,
+      "only_in_another_trace": 0.0
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 140571622,
+      "span_list_entries": 135363121
+    }
+  },
+  "chunk_rule": "gear hash h = (h << 1) + GEAR[byte], GEAR = 256 numbers of splitmix64 from 1; a cut where the top 10 bits of h are zero; pieces of 256 to 8,192 bytes",
+  "file": "data/heavy/spans.ndjson",
+  "file_bytes": 4757883053,
+  "full_history": false,
+  "line": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 1068689802,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 502676434,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 2338453108,
+    "different_pieces": 343577,
+    "pieces": 624683,
+    "repeat_bytes": {
+      "all": 2378413865,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 2378413865,
+      "only_in_another_trace": 0
+    },
+    "repeat_share_of_text": {
+      "all": 0.5042,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.5042,
+      "only_in_another_trace": 0.0
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 249116634,
+      "span_list_entries": 227938280
+    }
+  },
+  "message": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 1929343229,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 837436949,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 4640907714,
+    "different_pieces": 244004,
+    "pieces": 253004,
+    "repeat_bytes": {
+      "all": 75959259,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 75959259,
+      "only_in_another_trace": 0
+    },
+    "repeat_share_of_text": {
+      "all": 0.0161,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.0161,
+      "only_in_another_trace": 0.0
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 494427632,
+      "span_list_entries": 391696053
+    }
+  },
+  "spans": 126502,
+  "text_bytes": 4716866973,
+  "traces": 9000,
+  "what": "How much of the text (input and output) of a data set is a repeat (bench/magpie/src/repeats.rs). No store, no times. A piece is a repeat when the same bytes were a piece before. `bytes_if_each_piece_is_stored_once` is the text that is left when every different piece is kept once: an UPPER BOUND of what 'store repeated text once' can save in the stored spans (it does not count the list of pieces that each span then needs: 8 to 16 bytes per piece). `after_zstd`: the bytes in blocks that are compressed alone, as the doc store does it. `words`: counted with a short copy of the store's word rules (letters and digits; a character from U+2E80 on is one word), so they are close to the store's counts, not equal.",
+  "words_of_all_text": {
+    "positions": 502520096,
+    "span_list_entries": 399097663
+  }
+}

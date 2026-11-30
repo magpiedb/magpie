@@ -1,0 +1,125 @@
+{
+  "all_text_after_zstd": [
+    {
+      "block_bytes": 16384,
+      "bytes": 192359580,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 262144,
+      "bytes": 98483695,
+      "zstd_level": 9
+    }
+  ],
+  "chunk": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 96799697,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 57147085,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 476726132,
+    "different_pieces": 659334,
+    "pieces": 1376618,
+    "repeat_bytes": {
+      "all": 544648571,
+      "earlier_in_the_same_span": 2137614,
+      "in_an_earlier_span_of_the_trace": 349699160,
+      "only_in_another_trace": 192811797
+    },
+    "repeat_share_of_text": {
+      "all": 0.5333,
+      "earlier_in_the_same_span": 0.0021,
+      "in_an_earlier_span_of_the_trace": 0.3424,
+      "only_in_another_trace": 0.1888
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 64519178,
+      "span_list_entries": 32878430
+    }
+  },
+  "chunk_rule": "gear hash h = (h << 1) + GEAR[byte], GEAR = 256 numbers of splitmix64 from 1; a cut where the top 10 bits of h are zero; pieces of 256 to 8,192 bytes",
+  "file": "data/real-swe-smith/spans.ndjson",
+  "file_bytes": 1195328057,
+  "full_history": false,
+  "line": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 61302904,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 42137794,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 265459425,
+    "different_pieces": 3195183,
+    "pieces": 21646966,
+    "repeat_bytes": {
+      "all": 755915278,
+      "earlier_in_the_same_span": 21228358,
+      "in_an_earlier_span_of_the_trace": 532579194,
+      "only_in_another_trace": 202107726
+    },
+    "repeat_share_of_text": {
+      "all": 0.7401,
+      "earlier_in_the_same_span": 0.0208,
+      "in_an_earlier_span_of_the_trace": 0.5214,
+      "only_in_another_trace": 0.1979
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 36518008,
+      "span_list_entries": 25387736
+    }
+  },
+  "message": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 141578421,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 71881714,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 774396660,
+    "different_pieces": 475128,
+    "pieces": 682740,
+    "repeat_bytes": {
+      "all": 246978043,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 25368948,
+      "only_in_another_trace": 221609095
+    },
+    "repeat_share_of_text": {
+      "all": 0.2418,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.0248,
+      "only_in_another_trace": 0.217
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 103358586,
+      "span_list_entries": 38260740
+    }
+  },
+  "spans": 341370,
+  "text_bytes": 1021374703,
+  "traces": 6026,
+  "what": "How much of the text (input and output) of a data set is a repeat (bench/magpie/src/repeats.rs). No store, no times. A piece is a repeat when the same bytes were a piece before. `bytes_if_each_piece_is_stored_once` is the text that is left when every different piece is kept once: an UPPER BOUND of what 'store repeated text once' can save in the stored spans (it does not count the list of pieces that each span then needs: 8 to 16 bytes per piece). `after_zstd`: the bytes in blocks that are compressed alone, as the doc store does it. `words`: counted with a short copy of the store's word rules (letters and digits; a character from U+2E80 on is one word), so they are close to the store's counts, not equal.",
+  "words_of_all_text": {
+    "positions": 135840255,
+    "span_list_entries": 50358439
+  }
+}

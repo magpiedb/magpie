@@ -1477,3 +1477,62 @@ fn time_series_by_field_tag_and_attribute() -> Result<()> {
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+/// The bytes of the `.store` files of the span index.
+fn stored_span_bytes(d: &std::path::Path) -> u64 {
+    std::fs::read_dir(d).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().ends_with(".store")).map(|e| e.metadata().unwrap().len()).sum()
+}
+
+/// `Options::docstore_block_bytes` and `Options::compression` change the size of the stored spans and no answer. A
+/// store opens with other values: its old files stay readable, and the new values are in force for new files.
+#[test]
+fn doc_store_settings_change_the_size_and_no_answer() -> Result<()> {
+    // 400 spans of about 3 KB that share most of their text, as the model calls of one agent do.
+    let prompt: String = (0..400).map(|i| format!("rule{} of the system prompt says w{} ", i % 97, i * 7919 % 1009)).collect();
+    let batch = |from: usize| -> Vec<Span> { (from..from + 200).map(|i| span(&format!("t{}", i / 10), &format!("s{i}"), None, "model_generation", i as i64, &format!("{prompt} turn{i}"))).collect() };
+    let o = |compression, docstore_block_bytes| Options { durability: Durability::None, commit_interval: None, compression, docstore_block_bytes, ..Default::default() };
+    let answers = |st: &Store| -> Result<(u64, u64, Vec<String>, String)> {
+        let page = st.search(&words("rule5 turn7"), Sort::Newest, 10)?;
+        // Whole spans from the doc store: one from the first block of the first file, one from the middle.
+        let spans = [st.get_span("t0", "s0")?, st.get_span("t13", "s137")?, st.get_span("t39", "s399")?];
+        Ok((st.count(&words("rule5"))?, st.count(&words("turn399"))?, page.iter().map(|s| s.span_id.clone()).collect(), serde_json::to_string(&spans).unwrap()))
+    };
+    let (small, big) = (dir("blocks-16k"), dir("blocks-1m"));
+    let (a, b) = (Store::open(&small, o(Compression::Zstd(3), 16_384))?, Store::open(&big, o(Compression::Zstd(3), 1 << 20))?);
+    for st in [&a, &b] {
+        st.write(batch(0))?;
+        st.commit()?;
+    }
+    assert_eq!(answers(&a)?, answers(&b)?);
+    a.close()?;
+    b.close()?;
+    // One block of 1 MB holds every copy of the prompt; a 16 KB block holds 5 spans.
+    let (small_bytes, big_bytes) = (stored_span_bytes(&small), stored_span_bytes(&big));
+    assert!(big_bytes * 3 < small_bytes, "1 MB blocks: {big_bytes} bytes, 16 KB blocks: {small_bytes} bytes");
+
+    // Open each with the other's block size and another compression, and write more.
+    let (a, b) = (Store::open(&small, o(Compression::Lz4, 1 << 20))?, Store::open(&big, o(Compression::Zstd(9), 4096))?);
+    assert_eq!(answers(&a)?, answers(&b)?);
+    for st in [&a, &b] {
+        st.write(batch(200))?;
+        st.commit()?;
+    }
+    let both = answers(&a)?;
+    assert_eq!(both, answers(&b)?);
+    assert_eq!((both.0, both.1), (400, 1));
+    a.close()?;
+    b.close()?;
+    // The new settings are the store's settings now (Tantivy keeps them in meta.json).
+    for (d, compression, block) in [(&small, "lz4", 1 << 20), (&big, "zstd(compression_level=9)", 4096)] {
+        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(meta["index_settings"], serde_json::json!({"docstore_compression": compression, "docstore_blocksize": block}));
+    }
+    // And a third open with the defaults reads files of all three settings.
+    for d in [&small, &big] {
+        let st = Store::open(d, Options { read_only: true, ..Default::default() })?;
+        assert_eq!(answers(&st)?, both);
+    }
+    std::fs::remove_dir_all(small).ok();
+    std::fs::remove_dir_all(big).ok();
+    Ok(())
+}

@@ -1,0 +1,34 @@
+{
+  "index_options": {
+    "words": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 55258138,
+      "other": 1049,
+      "pos": 111,
+      "store": 1373757,
+      "term": 4727597
+    },
+    "words_and_counts": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 83253676,
+      "other": 1047,
+      "pos": 111,
+      "store": 1373757,
+      "term": 4756112
+    },
+    "words_counts_and_positions": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 84711028,
+      "other": 1055,
+      "pos": 177893389,
+      "store": 1373757,
+      "term": 5535251
+    }
+  },
+  "spans": 341370,
+  "store": "/tmp/anu69/stores/real-swe-smith-zstd",
+  "what": "The `input` and `output` of every span of a store, indexed again into one segment with three index options (crates/core/src/disk.rs, test `reindex`). No times. Bytes by kind of file: idx = span lists, pos = positions, term = word lists. Nothing is stored (`store` holds only empty documents)."
+}

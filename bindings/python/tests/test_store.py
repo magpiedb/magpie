@@ -541,7 +541,7 @@ class StoreTest(unittest.TestCase):
             while s.count() != 7 and time.monotonic() < until:
                 time.sleep(0.02)
             self.assertEqual(s.count(), 7, "the commit timer made the spans searchable")
-        with Store.open(new_dir(), **QUIET, compression={"zstd": 1}, cluster_by_trace=True, max_queued_bytes=1 << 20,
+        with Store.open(new_dir(), **QUIET, compression={"zstd": 1}, docstore_block_bytes=1 << 20, cluster_by_trace=True, max_queued_bytes=1 << 20,
                         writer_heap_bytes=64 << 20, final_segment_bytes=1 << 20, trace_cache_spans=10) as z:
             z.write(spans())
             z.commit()

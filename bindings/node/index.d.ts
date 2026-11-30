@@ -670,7 +670,7 @@ export interface ScoreRow {
 /** What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine. */
 export type Durability = 'none' | 'os' | 'disk'
 
-/** Doc store compression. Chosen when the store is created. zstd level: 1 to 22. */
+/** Doc store compression. zstd level: 1 to 22. A writer uses it for the files it writes: old files stay as they are and stay readable. */
 export type Compression = 'lz4' | { zstd: number }
 
 /** Every field is optional; absent fields take the magpiedb default (shown). */
@@ -687,6 +687,11 @@ export interface Options {
   indexingThreads?: number
   /** Default { zstd: 3 }. */
   compression?: Compression
+  /**
+   * Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read
+   * of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 16384.
+   */
+  docstoreBlockBytes?: number
   /** Keep every segment sorted by trace. Chosen when the store is created. Default false. */
   clusterByTrace?: boolean
   /** A segment with more span text than this is not merged again. Default 1 GiB. */

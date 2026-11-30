@@ -17,6 +17,8 @@
 
 mod contains;
 mod dir;
+#[cfg(test)]
+mod disk;
 mod export;
 mod merge;
 mod percentile;

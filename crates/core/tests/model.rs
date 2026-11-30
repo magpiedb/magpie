@@ -3211,6 +3211,8 @@ fn opts_for(seed: u64) -> Options {
         writer_heap_bytes: 15_000_000 * threads + 1_000_000,
         indexing_threads: threads,
         compression: if seed % 5 == 0 { Compression::Lz4 } else { Compression::Zstd(1) },
+        // Tantivy's default; tiny (a block per span or two, so merges copy whole blocks often); 1 MB.
+        docstore_block_bytes: [16_384, 200, 1 << 20][(seed / 7 % 3) as usize],
         cluster_by_trace: seed % 3 != 0,
         // Cache off, tiny (evicts nearly every commit), small, default (never evicts here).
         trace_cache_spans: [0, 3, 50, Options::default().trace_cache_spans][(seed / 2 % 4) as usize],
@@ -3410,7 +3412,12 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let mut m = Model::default();
     (m.cur.priced, m.vis.priced) = (opts.prices.is_some(), opts.prices.is_some());
     let mut st = Store::open(&dir.0, opts.clone()).unwrap();
-    let reopen = opts.clone();
+    // A reopen comes with other doc store settings: they hold for new files only, and no answer may change.
+    let reopen = Options {
+        compression: if seed % 5 == 0 { Compression::Zstd(9) } else { Compression::Lz4 },
+        docstore_block_bytes: [200, 1 << 20, 16_384][(seed / 7 % 3) as usize],
+        ..opts.clone()
+    };
     for c in 0..commits {
         // hist[i]: the last commit plus the first i writes since
         let mut hist = vec![m.vis.clone()];

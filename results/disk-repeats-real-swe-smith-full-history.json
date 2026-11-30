@@ -1,0 +1,125 @@
+{
+  "all_text_after_zstd": [
+    {
+      "block_bytes": 16384,
+      "bytes": 2419940264,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 262144,
+      "bytes": 701148365,
+      "zstd_level": 9
+    }
+  ],
+  "chunk": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 136465461,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 70604852,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 787301678,
+    "different_pieces": 797177,
+    "pieces": 9871455,
+    "repeat_bytes": {
+      "all": 11073745044,
+      "earlier_in_the_same_span": 2136841,
+      "in_an_earlier_span_of_the_trace": 10894950910,
+      "only_in_another_trace": 176657293
+    },
+    "repeat_share_of_text": {
+      "all": 0.9336,
+      "earlier_in_the_same_span": 0.0002,
+      "in_an_earlier_span_of_the_trace": 0.9185,
+      "only_in_another_trace": 0.0149
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 108041597,
+      "span_list_entries": 50532884
+    }
+  },
+  "chunk_rule": "gear hash h = (h << 1) + GEAR[byte], GEAR = 256 numbers of splitmix64 from 1; a cut where the top 10 bits of h are zero; pieces of 256 to 8,192 bytes",
+  "file": "data/real-swe-smith/spans.ndjson",
+  "file_bytes": 1195328057,
+  "full_history": true,
+  "line": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 64813139,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 43233365,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 312384879,
+    "different_pieces": 3299480,
+    "pieces": 248681676,
+    "repeat_bytes": {
+      "all": 11548661843,
+      "earlier_in_the_same_span": 21227494,
+      "in_an_earlier_span_of_the_trace": 11319789224,
+      "only_in_another_trace": 207645125
+    },
+    "repeat_share_of_text": {
+      "all": 0.9737,
+      "earlier_in_the_same_span": 0.0018,
+      "in_an_earlier_span_of_the_trace": 0.9544,
+      "only_in_another_trace": 0.0175
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 43204100,
+      "span_list_entries": 27717377
+    }
+  },
+  "message": {
+    "after_zstd_if_each_piece_is_stored_once": [
+      {
+        "block_bytes": 16384,
+        "bytes": 2396431146,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 262144,
+        "bytes": 694986681,
+        "zstd_level": 9
+      }
+    ],
+    "bytes_if_each_piece_is_stored_once": 11722139769,
+    "different_pieces": 526129,
+    "pieces": 682740,
+    "repeat_bytes": {
+      "all": 138906953,
+      "earlier_in_the_same_span": 0,
+      "in_an_earlier_span_of_the_trace": 16306738,
+      "only_in_another_trace": 122600215
+    },
+    "repeat_share_of_text": {
+      "all": 0.0117,
+      "earlier_in_the_same_span": 0.0,
+      "in_an_earlier_span_of_the_trace": 0.0014,
+      "only_in_another_trace": 0.0103
+    },
+    "words_if_each_piece_is_indexed_once": {
+      "positions": 1570866580,
+      "span_list_entries": 232824966
+    }
+  },
+  "spans": 341370,
+  "text_bytes": 11861046722,
+  "traces": 6026,
+  "what": "How much of the text (input and output) of a data set is a repeat (bench/magpie/src/repeats.rs). No store, no times. A piece is a repeat when the same bytes were a piece before. `bytes_if_each_piece_is_stored_once` is the text that is left when every different piece is kept once: an UPPER BOUND of what 'store repeated text once' can save in the stored spans (it does not count the list of pieces that each span then needs: 8 to 16 bytes per piece). `after_zstd`: the bytes in blocks that are compressed alone, as the doc store does it. `words`: counted with a short copy of the store's word rules (letters and digits; a character from U+2E80 on is one word), so they are close to the store's counts, not equal.",
+  "words_of_all_text": {
+    "positions": 1589186784,
+    "span_list_entries": 239948276
+  }
+}

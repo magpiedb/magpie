@@ -1,0 +1,307 @@
+{
+  "disk_bytes_now": 614155879,
+  "reads": [
+    {
+      "block_bytes": 16384,
+      "blocks": 60010,
+      "bytes_to_decompress_for_one_span": {
+        "max": 23333,
+        "mean": 17408,
+        "p50": 17047,
+        "p99": 20520
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 67831,
+        "mean": 27478,
+        "p50": 33265,
+        "p99": 53328
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 65536,
+      "blocks": 15731,
+      "bytes_to_decompress_for_one_span": {
+        "max": 71857,
+        "mean": 66412,
+        "p50": 66044,
+        "p99": 69560
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 201607,
+        "mean": 76538,
+        "p50": 66232,
+        "p99": 135206
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 262144,
+      "blocks": 3983,
+      "bytes_to_decompress_for_one_span": {
+        "max": 267109,
+        "mean": 262395,
+        "p50": 262041,
+        "p99": 265521
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 531550,
+        "mean": 272573,
+        "p50": 262084,
+        "p99": 525598
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 1000000,
+      "blocks": 1049,
+      "bytes_to_decompress_for_one_span": {
+        "max": 1003431,
+        "mean": 997489,
+        "p50": 997567,
+        "p99": 1001361
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 2003072,
+        "mean": 1007956,
+        "p50": 997576,
+        "p99": 1994208
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 1048576,
+      "blocks": 1000,
+      "bytes_to_decompress_for_one_span": {
+        "max": 1050700,
+        "mean": 1045854,
+        "p50": 1046083,
+        "p99": 1049375
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 3142242,
+        "mean": 1056299,
+        "p50": 1046088,
+        "p99": 1050700
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 4194304,
+      "blocks": 251,
+      "bytes_to_decompress_for_one_span": {
+        "max": 4185888,
+        "mean": 4175659,
+        "p50": 4182104,
+        "p99": 4185337
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 8369268,
+        "mean": 4186446,
+        "p50": 4182104,
+        "p99": 4185859
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    }
+  ],
+  "store": "/tmp/anu69/stores/small-zstd",
+  "store_files_bytes_now": 264830528,
+  "stored_docs_before_compression": {
+    "spans": 1041407205,
+    "traces": 3906283
+  },
+  "tries": [
+    {
+      "block_bytes": 1000000,
+      "disk_bytes_with_it": 517887301,
+      "spans_store_bytes": 166542488,
+      "traces_store_bytes": 2019462,
+      "zstd_level": 8
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 613948067,
+      "spans_store_bytes": 262434303,
+      "traces_store_bytes": 2188413,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 65536,
+      "disk_bytes_with_it": 561223197,
+      "spans_store_bytes": 209746745,
+      "traces_store_bytes": 2151101,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 262144,
+      "disk_bytes_with_it": 543892944,
+      "spans_store_bytes": 192353326,
+      "traces_store_bytes": 2214267,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 528444126,
+      "spans_store_bytes": 177119285,
+      "traces_store_bytes": 1999490,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 610600465,
+      "spans_store_bytes": 259094493,
+      "traces_store_bytes": 2180621,
+      "zstd_level": 6
+    },
+    {
+      "block_bytes": 65536,
+      "disk_bytes_with_it": 557516740,
+      "spans_store_bytes": 205969749,
+      "traces_store_bytes": 2221640,
+      "zstd_level": 6
+    },
+    {
+      "block_bytes": 262144,
+      "disk_bytes_with_it": 533053474,
+      "spans_store_bytes": 181619709,
+      "traces_store_bytes": 2108414,
+      "zstd_level": 6
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 520447405,
+      "spans_store_bytes": 169100879,
+      "traces_store_bytes": 2021175,
+      "zstd_level": 6
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 609770735,
+      "spans_store_bytes": 258264762,
+      "traces_store_bytes": 2180622,
+      "zstd_level": 9
+    },
+    {
+      "block_bytes": 65536,
+      "disk_bytes_with_it": 555895842,
+      "spans_store_bytes": 204359750,
+      "traces_store_bytes": 2210741,
+      "zstd_level": 9
+    },
+    {
+      "block_bytes": 262144,
+      "disk_bytes_with_it": 532487538,
+      "spans_store_bytes": 181020371,
+      "traces_store_bytes": 2141816,
+      "zstd_level": 9
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 517373209,
+      "spans_store_bytes": 166038032,
+      "traces_store_bytes": 2009826,
+      "zstd_level": 9
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 607148080,
+      "spans_store_bytes": 255897958,
+      "traces_store_bytes": 1924771,
+      "zstd_level": 12
+    },
+    {
+      "block_bytes": 65536,
+      "disk_bytes_with_it": 553404491,
+      "spans_store_bytes": 201867864,
+      "traces_store_bytes": 2211276,
+      "zstd_level": 12
+    },
+    {
+      "block_bytes": 262144,
+      "disk_bytes_with_it": 530940429,
+      "spans_store_bytes": 179472268,
+      "traces_store_bytes": 2142810,
+      "zstd_level": 12
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 516086012,
+      "spans_store_bytes": 164756606,
+      "traces_store_bytes": 2004055,
+      "zstd_level": 12
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 604080590,
+      "spans_store_bytes": 252874089,
+      "traces_store_bytes": 1881150,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 65536,
+      "disk_bytes_with_it": 549677740,
+      "spans_store_bytes": 198478639,
+      "traces_store_bytes": 1873750,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 262144,
+      "disk_bytes_with_it": 525984779,
+      "spans_store_bytes": 174977764,
+      "traces_store_bytes": 1681664,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 508937428,
+      "spans_store_bytes": 157994688,
+      "traces_store_bytes": 1617389,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 4194304,
+      "disk_bytes_with_it": 521908426,
+      "spans_store_bytes": 170598308,
+      "traces_store_bytes": 1984767,
+      "zstd_level": 3
+    },
+    {
+      "block_bytes": 4194304,
+      "disk_bytes_with_it": 506763327,
+      "spans_store_bytes": 155417012,
+      "traces_store_bytes": 2020964,
+      "zstd_level": 9
+    }
+  ],
+  "what": "The stored documents of a magpie store written again with other doc store settings (crates/core/src/disk.rs, test `recompress`). No times. zstd_level 0 is LZ4. `disk_bytes_with_it` = the store's bytes now, minus its `.store` files, plus the new ones. `reads`: counted from Tantivy's block rule; a read of one span decompresses its whole block; a read of one trace decompresses each block that holds one of its spans once."
+}

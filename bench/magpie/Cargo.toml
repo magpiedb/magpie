@@ -10,3 +10,5 @@ magpiedb = { path = "../../crates/core" }
 serde.workspace = true
 serde_json.workspace = true
 libc = "0.2"
+# repeats.rs compresses text the way the doc store does. Already in the tree (tantivy uses it).
+zstd = "0.14"

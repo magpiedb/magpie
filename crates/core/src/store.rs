@@ -47,7 +47,9 @@ use crate::{tokenizer, Error, Result, Score, Span};
 mod delete;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
-/// Doc store compression. Chosen when the store is created; it cannot change later.
+/// Doc store compression. A writer uses it for the files it writes: a store that is opened with another value
+/// keeps its old files as they are (each file says how to read it), and new files and merges that rewrite spans
+/// use the new value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Compression {
     Lz4,
@@ -85,6 +87,11 @@ pub struct Options {
     /// Threads that build the index. More threads write faster on many-core machines.
     pub indexing_threads: usize,
     pub compression: Compression,
+    /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
+    /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
+    /// block is decompressed. Like `compression`, a writer uses it for the files it writes; old files stay as
+    /// they are. 16,384 is Tantivy's default.
+    pub docstore_block_bytes: usize,
     /// Keep every segment sorted by trace, so the spans of a trace sit together on disk even when many traces
     /// are written at the same time. Costs write and merge speed. Chosen when the store is created.
     pub cluster_by_trace: bool,
@@ -120,6 +127,7 @@ impl Default for Options {
             indexing_threads: 1,
             // zstd(3): 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15).
             compression: Compression::Zstd(3),
+            docstore_block_bytes: 16_384,
             cluster_by_trace: false,
             final_segment_bytes: 1 << 30,
             trace_cache_spans: 500_000,
@@ -1462,8 +1470,11 @@ fn check_schema(index: &Index, what: &str) -> Result<()> {
 
 /// Opens one of the two indexes of a store for its writer (`i`: 0 spans, 1 traces). Returns it and the
 /// write-log number of its last commit (None: no commit of ours yet).
-fn open_index(dir: &Path, commits: &Arc<Commits>, i: usize) -> Result<(Index, Option<u64>)> {
-    let index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
+fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize) -> Result<(Index, Option<u64>)> {
+    let mut index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
+    // The doc store settings are not part of the file format: each doc store file names its decompressor and the
+    // places of its blocks. So this writer's options hold for the files it writes, whatever the store had before.
+    (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = doc_store(opts);
     let meta = index.load_metas()?;
     let what = dir.display().to_string();
     let seq = match &meta.payload {
@@ -1476,14 +1487,23 @@ fn open_index(dir: &Path, commits: &Arc<Commits>, i: usize) -> Result<(Index, Op
     Ok((index, seq))
 }
 
+/// Tantivy's doc store settings for these options.
+fn doc_store(opts: &Options) -> (Compressor, usize) {
+    let compressor = match opts.compression {
+        Compression::Lz4 => Compressor::Lz4,
+        Compression::Zstd(level) => Compressor::Zstd(ZstdCompressor { compression_level: Some(level) }),
+    };
+    // A block holds the places of its documents in 32 bits: keep it far below 4 GB.
+    (compressor, opts.docstore_block_bytes.min(1 << 28))
+}
+
 /// Called only when the folder has no index yet (no meta.json).
 fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize) -> Result<Index> {
     fs::create_dir_all(dir)?;
+    let (docstore_compression, docstore_blocksize) = doc_store(opts);
     let settings = IndexSettings {
-        docstore_compression: match opts.compression {
-            Compression::Lz4 => Compressor::Lz4,
-            Compression::Zstd(level) => Compressor::Zstd(ZstdCompressor { compression_level: Some(level) }),
-        },
+        docstore_compression,
+        docstore_blocksize,
         sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
         ..IndexSettings::default()
     };
@@ -1818,12 +1838,12 @@ impl Store {
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
         let (index, span_seq) = if path.join("meta.json").exists() {
-            open_index(&path, &commits, 0)?
+            open_index(&path, &opts, &commits, 0)?
         } else {
             (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0)?, None)
         };
         let (tindex, trace_seq) = if tpath.join("meta.json").exists() {
-            open_index(&tpath, &commits, 1)?
+            open_index(&tpath, &opts, &commits, 1)?
         } else if span_seq.is_none() {
             (create_index(&tpath, &opts, false, &commits, 1)?, None)
         } else {

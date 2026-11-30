@@ -1267,6 +1267,7 @@ dependencies = [
  "magpiedb",
  "serde",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]

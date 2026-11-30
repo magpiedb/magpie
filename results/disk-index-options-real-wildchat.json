@@ -1,0 +1,34 @@
+{
+  "index_options": {
+    "words": {
+      "fast": 145,
+      "fieldnorm": 99,
+      "idx": 84373158,
+      "other": 1049,
+      "pos": 111,
+      "store": 1828753,
+      "term": 13399887
+    },
+    "words_and_counts": {
+      "fast": 145,
+      "fieldnorm": 99,
+      "idx": 119510193,
+      "other": 1047,
+      "pos": 111,
+      "store": 1828753,
+      "term": 13478336
+    },
+    "words_counts_and_positions": {
+      "fast": 145,
+      "fieldnorm": 99,
+      "idx": 121104216,
+      "other": 1055,
+      "pos": 153854748,
+      "store": 1828767,
+      "term": 15677107
+    }
+  },
+  "spans": 454445,
+  "store": "/tmp/anu69/stores/real-wildchat-zstd",
+  "what": "The `input` and `output` of every span of a store, indexed again into one segment with three index options (crates/core/src/disk.rs, test `reindex`). No times. Bytes by kind of file: idx = span lists, pos = positions, term = word lists. Nothing is stored (`store` holds only empty documents)."
+}

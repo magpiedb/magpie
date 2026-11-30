@@ -1,0 +1,34 @@
+{
+  "index_options": {
+    "words": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 141618724,
+      "other": 1049,
+      "pos": 111,
+      "store": 3259387,
+      "term": 1235472
+    },
+    "words_and_counts": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 154952310,
+      "other": 1047,
+      "pos": 111,
+      "store": 3259387,
+      "term": 1236638
+    },
+    "words_counts_and_positions": {
+      "fast": 146,
+      "fieldnorm": 99,
+      "idx": 157539147,
+      "other": 1055,
+      "pos": 97591710,
+      "store": 3259387,
+      "term": 1516087
+    }
+  },
+  "spans": 809982,
+  "store": "/tmp/anu69/stores/small-zstd",
+  "what": "The `input` and `output` of every span of a store, indexed again into one segment with three index options (crates/core/src/disk.rs, test `reindex`). No times. Bytes by kind of file: idx = span lists, pos = positions, term = word lists. Nothing is stored (`store` holds only empty documents)."
+}

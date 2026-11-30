@@ -5,6 +5,8 @@
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
 //   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q21, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
+//   | zstd<level>-b<block bytes> (doc store settings, for example zstd9-b262144)
+//   magpie-bench repeats <spans.ndjson> <out.json> [full-history]   (how much of the text is a repeat: repeats.rs)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -18,6 +20,8 @@ use magpiedb::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+mod repeats;
 
 const COMMIT_EVERY_BYTES: u64 = 64 << 20; // same as bench/tantivy
 const BATCH: usize = 1000;
@@ -79,14 +83,24 @@ fn to_span_v(i: &In, full: bool) -> Span {
     s
 }
 
+/// The doc store settings of a variant: the compression and the block bytes. `zstd<level>-b<bytes>` names both.
+fn doc_store(variant: &str) -> (Compression, usize) {
+    let default = Options::default().docstore_block_bytes;
+    match variant {
+        "lz4" => (Compression::Lz4, default),
+        "zstd" | "zstd-cluster" | "zstd-t4" => (Compression::Zstd(3), default),
+        v => match v.strip_prefix("zstd").and_then(|v| v.split_once("-b")).map(|(l, b)| (l.parse(), b.parse())) {
+            Some((Ok(level), Ok(bytes))) => (Compression::Zstd(level), bytes),
+            _ => panic!("unknown variant {v}"),
+        },
+    }
+}
+
 fn opts(variant: &str, read_only: bool) -> Options {
-    let compression = match variant {
-        "lz4" => Compression::Lz4,
-        "zstd" | "zstd-cluster" | "zstd-t4" => Compression::Zstd(3),
-        v => panic!("unknown variant {v}"),
-    };
+    let (compression, docstore_block_bytes) = doc_store(variant);
     Options {
         compression,
+        docstore_block_bytes,
         read_only,
         cluster_by_trace: variant == "zstd-cluster",
         indexing_threads: if variant == "zstd-t4" { 4 } else { Options::default().indexing_threads },
@@ -507,7 +521,11 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             ing["commits"],
             format!("{} indexing thread(s), cluster_by_trace={}", if variant == "zstd-t4" { 4 } else { 1 }, variant == "zstd-cluster"),
             ing["writer_heap_bytes"],
-            if variant == "lz4" { "LZ4, 16 KB blocks" } else { "zstd level 3, 16 KB blocks (default)" },
+            match doc_store(variant) {
+                (Compression::Lz4, _) => "LZ4, 16 KB blocks".to_string(),
+                (Compression::Zstd(3), 16_384) => "zstd level 3, 16 KB blocks (default)".to_string(),
+                (Compression::Zstd(level), bytes) => format!("zstd level {level}, blocks of {bytes} bytes"),
+            },
             open_ms, ing["peak_rss_bytes"]),
         "ingest_seconds": ing["ingest_seconds"], "ingest_spans_per_sec": ing["ingest_spans_per_sec"],
         "live": if is_live { json!({
@@ -787,6 +805,10 @@ fn main() -> magpiedb::Result<()> {
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("repeats") => {
+            repeats::run(&a[2], &a[3], a.get(4).is_some_and(|m| m == "full-history"));
+            Ok(())
+        }
         Some("query-extra") => query_extra(Path::new(&a[2]), Path::new(&a[3]), &a[4], Path::new(&a[6])),
         _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
     }
