@@ -77,7 +77,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the four research reports behind MARKET.md; img/: the two system design pictures and the script that draws them
+docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md; market/: the four research reports behind MARKET.md; img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)

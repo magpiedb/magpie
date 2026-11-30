@@ -14,6 +14,8 @@ Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](
 
 > **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a prototype (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
+**Try it:** [docs/QUICKSTART.md](docs/QUICKSTART.md) starts the server, sends one trace and asks four questions, in 5 minutes. Security: [SECURITY.md](SECURITY.md).
+
 ## Why
 
 Agent traces are big text (prompts of 1 KB to several MB) in a tree of steps. The tools people use today are good at one or two of the three jobs. We measured 15 of them on the same data with checked answers: [docs/FINDINGS.md](docs/FINDINGS.md).
