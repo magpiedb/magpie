@@ -17,7 +17,8 @@ test('testdata/query-examples.json', async (t) => {
   await s.commit()
   for (const ex of file.examples) {
     await t.test(ex.name, async () => {
-      const call = s[ex.call](ex.arg)
+      // write: also commit, so the examples after it see the spans
+      const call = ex.call === 'write' ? s.write(ex.arg).then(async (n) => (await s.commit(), n)) : s[ex.call](ex.arg)
       if ('error' in ex) await assert.rejects(call, (e) => e.message.includes(ex.error) || assert.fail(`${e.message} does not contain ${ex.error}`))
       else assert.deepEqual(await call, ex.answer)
     })

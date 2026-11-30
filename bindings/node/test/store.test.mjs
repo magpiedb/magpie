@@ -573,3 +573,40 @@ test('a long call does not block the JavaScript thread', async () => {
   assert.equal(await s.spanCount(), 5000)
   await s.close()
 })
+
+test('usage fields, error text, and a price table: the cost is computed at write time and stored', async () => {
+  // Made-up prices, dollars per million tokens.
+  const prices = { perMillionTokens: { 'made-up-large': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } } }
+  const s = await Store.open(newDir(), { ...quiet, prices })
+  await s.write([
+    { traceId: 't', spanId: 'a', kind: 'model_generation', model: 'made-up-large', sessionId: 's', startedAt: 100,
+      inputTokens: 1000, cacheReadTokens: 600, cacheWriteTokens: 100, outputTokens: 200, reasoningTokens: 64, timeToFirstTokenMs: 400 },
+    { traceId: 't', spanId: 'b', kind: 'model_generation', model: 'made-up-large', startedAt: 200, inputTokens: 10, outputTokens: 10, cost: 0.5 },
+    { traceId: 't', spanId: 'c', kind: 'model_generation', model: 'other', startedAt: 300, inputTokens: 10, outputTokens: 10,
+      status: 'error', error: 'TimeoutError: timed out' },
+  ])
+  await s.commit()
+  // In the table and no cost given: 300 x 3 + 600 x 0.3 + 100 x 3.75 and 200 x 15 dollars per million tokens.
+  const a = await s.getSpan({ traceId: 't', spanId: 'a' })
+  assert.deepEqual([a.inputCost, a.outputCost, a.cost, a.costComputed, a.cacheReadTokens, a.timeToFirstTokenMs], [0.001455, 0.003, 0.004455, true, 600, 400])
+  // A given cost wins; fields that are 0 or not set are left out. A model that is not in the table has no cost.
+  const b = await s.getSpan({ traceId: 't', spanId: 'b' })
+  assert.deepEqual([b.cost, 'inputCost' in b, 'costComputed' in b, 'cacheReadTokens' in b], [0.5, false, false, false])
+  assert.equal((await s.getSpan({ traceId: 't', spanId: 'c' })).cost, null)
+  // The parts are inside the totals, never added to them.
+  const [t] = (await s.findTraces({})).traces
+  assert.deepEqual(
+    [t.inputTokens, t.cacheReadTokens, t.cacheWriteTokens, t.reasoningTokens, t.inputCostNanos, t.outputCostNanos, t.costNanos, t.timeToFirstTokenMs],
+    [1020, 600, 100, 64, 1455000, 3000000, 504455000, 400])
+  const session = (await s.getSession('s')).session
+  assert.deepEqual([session.cacheReadTokens, session.reasoningTokens, session.inputCostNanos], [600, 64, 1455000])
+  assert.deepEqual(
+    await s.aggregate({ metrics: ['totalTokens', 'cacheReadTokens', 'inputCostNanos'], percentiles: [{ p: 50, of: 'timeToFirstTokenMs' }] }),
+    [{ key: null, count: 3, sums: [1240, 600, 1455000], percentiles: [400] }])
+  // errorText looks in the error message, text does not.
+  assert.equal(await s.count({ errorText: { words: 'timed out' } }), 1)
+  assert.equal(await s.count({ text: { words: 'timed' } }), 0)
+  await assert.rejects(s.write([{ traceId: 't', spanId: 'x', kind: 'k', startedAt: 1, inputTokens: 1, cacheReadTokens: 2 }]), /input_tokens counts every input token/)
+  await s.close()
+  await assert.rejects(Store.open(newDir(), { ...quiet, prices: { perMillionTokens: { m: { input: 1 } } } }), /output/)
+})

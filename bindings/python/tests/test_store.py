@@ -633,6 +633,43 @@ class StoreTest(unittest.TestCase):
             self.assertGreater(during, 5, f"ticks of another thread during a {took * 1000:.0f} ms commit: {during}")
             self.assertEqual(s.span_count(), 20000)
 
+    def test_usage_fields_error_text_and_a_price_table(self):
+        # Made-up prices, dollars per million tokens. The cost is computed at write time and stored.
+        prices = {"perMillionTokens": {"made-up-large": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}}
+        with Store.open(new_dir(), prices=prices, **QUIET) as s:
+            s.write([
+                {"traceId": "t", "spanId": "a", "kind": "model_generation", "model": "made-up-large", "sessionId": "s", "startedAt": 100,
+                 "inputTokens": 1000, "cacheReadTokens": 600, "cacheWriteTokens": 100, "outputTokens": 200, "reasoningTokens": 64, "timeToFirstTokenMs": 400},
+                {"traceId": "t", "spanId": "b", "kind": "model_generation", "model": "made-up-large", "startedAt": 200, "inputTokens": 10, "outputTokens": 10, "cost": 0.5},
+                {"traceId": "t", "spanId": "c", "kind": "model_generation", "model": "other", "startedAt": 300, "inputTokens": 10, "outputTokens": 10,
+                 "status": "error", "error": "TimeoutError: timed out"},
+            ])
+            s.commit()
+            # In the table and no cost given: 300 x 3 + 600 x 0.3 + 100 x 3.75 and 200 x 15 dollars per million tokens.
+            a = s.get_span({"traceId": "t", "spanId": "a"})
+            self.assertEqual([a["inputCost"], a["outputCost"], a["cost"], a["costComputed"], a["cacheReadTokens"], a["timeToFirstTokenMs"]], [0.001455, 0.003, 0.004455, True, 600, 400])
+            # A given cost wins; keys that are 0 or not set are left out. A model that is not in the table has no cost.
+            b = s.get_span({"traceId": "t", "spanId": "b"})
+            self.assertEqual([b["cost"], "inputCost" in b, "costComputed" in b, "cacheReadTokens" in b], [0.5, False, False, False])
+            self.assertIsNone(s.get_span({"traceId": "t", "spanId": "c"})["cost"])
+            # The parts are inside the totals, never added to them.
+            t = s.find_traces({})["traces"][0]
+            self.assertEqual(
+                [t[k] for k in ("inputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens", "inputCostNanos", "outputCostNanos", "costNanos", "timeToFirstTokenMs")],
+                [1020, 600, 100, 64, 1455000, 3000000, 504455000, 400])
+            session = s.get_session("s")["session"]
+            self.assertEqual([session["cacheReadTokens"], session["reasoningTokens"], session["inputCostNanos"]], [600, 64, 1455000])
+            self.assertEqual(
+                s.aggregate({"metrics": ["totalTokens", "cacheReadTokens", "inputCostNanos"], "percentiles": [{"p": 50, "of": "timeToFirstTokenMs"}]}),
+                [{"key": None, "count": 3, "sums": [1240, 600, 1455000], "percentiles": [400]}])
+            # errorText looks in the error message, text does not.
+            self.assertEqual(s.count({"errorText": {"words": "timed out"}}), 1)
+            self.assertEqual(s.count({"text": {"words": "timed"}}), 0)
+            with self.assertRaisesRegex(MagpieError, "input_tokens counts every input token"):
+                s.write([{"traceId": "t", "spanId": "x", "kind": "k", "startedAt": 1, "inputTokens": 1, "cacheReadTokens": 2}])
+        with self.assertRaisesRegex(MagpieError, "output"):
+            Store.open(new_dir(), prices={"perMillionTokens": {"m": {"input": 1}}}, **QUIET)
+
 
 if __name__ == "__main__":
     unittest.main()

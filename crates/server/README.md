@@ -23,6 +23,7 @@ target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file key
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
+| `--prices` | (no cost is computed) | A price table file (JSON). The cost of a model call that comes with tokens and no cost is computed from it. See "Cost". |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
@@ -210,7 +211,7 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 
 ## Mapping: OpenTelemetry span -> Magpie span
 
-`src/genai.rs`, `MAPPING_VERSION = 1`. It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 1` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
+`src/genai.rs`, `MAPPING_VERSION = 2` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost). It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 2` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
 
 | Magpie field | taken from |
 |---|---|
@@ -221,6 +222,11 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 | `model` | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`, `ai.response.model`, `ai.model.id` |
 | `inputTokens` | only for `model_generation` and `embeddings` spans: `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens`, `llm.token_count.prompt`, `ai.usage.inputTokens`, `ai.usage.promptTokens`, `ai.usage.tokens` |
 | `outputTokens` | same rule: `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens`, `llm.token_count.completion`, `ai.usage.outputTokens`, `ai.usage.completionTokens` |
+| `cacheReadTokens` | same rule: `gen_ai.usage.cache_read.input_tokens` (semconv 1.40 and later), `gen_ai.usage.cache_read_input_tokens` (OpenLLMetry), `llm.token_count.prompt_details.cache_read` (OpenInference), `ai.usage.inputTokenDetails.cacheReadTokens`, `ai.usage.cachedInputTokens` (Vercel AI SDK) |
+| `cacheWriteTokens` | same rule: `gen_ai.usage.cache_write.input_tokens` (GenAI conventions v0.1.0), `gen_ai.usage.cache_creation.input_tokens` (semconv 1.40 and 1.41), `gen_ai.usage.cache_creation_input_tokens` (OpenLLMetry), `llm.token_count.prompt_details.cache_write`, `ai.usage.inputTokenDetails.cacheWriteTokens` |
+| `reasoningTokens` | same rule: `gen_ai.usage.reasoning.output_tokens` (semconv 1.41 and later), `gen_ai.usage.reasoning_tokens` (OpenLLMetry), `llm.token_count.completion_details.reasoning`, `ai.usage.outputTokenDetails.reasoningTokens`, `ai.usage.reasoningTokens` |
+| `timeToFirstTokenMs` | same rule: `gen_ai.response.time_to_first_chunk` (seconds, semconv 1.41 and later) x 1000; `ai.response.msToFirstChunk`, `ai.stream.msToFirstChunk` (ms) on the span or on its `ai.stream.firstChunk` event. Rounded to whole ms. |
+| `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: `--prices` (see "Cost"). A value that is not a number from 0 to 1.8e10 stays in the attributes. |
 | `input` | `gen_ai.system_instructions` + `gen_ai.input.messages`; else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message` |
 | `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice` |
 | `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId`; else the same on the resource |
@@ -233,7 +239,31 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 
 `input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: it is easier to read, and real line breaks keep every word a word. (The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.)
 
-Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes.
+Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes. The same holds for cached and reasoning tokens, the cost and the time to first token.
+
+Cached and reasoning tokens are parts, not extra tokens. In Magpie, `inputTokens` is every input token (the cached ones too) and `outputTokens` is every output token (the reasoning ones too), so `totalTokens = inputTokens + outputTokens` counts each token once. The GenAI conventions say the same: `gen_ai.usage.input_tokens` "SHOULD include cached tokens", and the cache and reasoning counts "SHOULD be included in" the two totals. The providers differ: OpenAI's `input_tokens` has the cached tokens in it, Anthropic's `input_tokens` does not (the total is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`), and Google's `candidatesTokenCount` is next to its `thoughtsTokenCount`, not around it. An instrumentation that follows the conventions adds them up before it sends. For one that does not, the server has one rule: a part that is larger than its whole shows that the parts were left out, so they are added to the count, and the count as it came stays in the attributes (`magpie.usage.input_tokens_reported`, `magpie.usage.output_tokens_reported`). When the parts are smaller than the count, the server cannot know, and takes the numbers as they are.
+
+## Cost
+
+A span has `cost` (the total, US dollars), and its two parts `inputCost` and `outputCost`. The store keeps them as whole nano-dollars; sums are `costNanos`, `inputCostNanos`, `outputCostNanos`.
+
+- A cost that comes with the span is kept (see the mapping table). When only parts come, `cost` is their sum.
+- With `--prices <file>`, a model call that comes with tokens and no cost gets a cost computed from the file: `inputCost`, `outputCost`, `cost`, and `costComputed: true`.
+- A model that is not in the file gets no cost. The server never guesses a price. A span with no tokens gets no cost either.
+- The cost is computed once, when the span is written, and stored with it. A new price file (the server reads it when it starts) changes the cost of new spans only: old spans keep the cost of their day.
+
+The file: US dollars per one million tokens, as the price pages of the providers give them, by the exact `model` of the spans (the response model, when the span has one). At most 6 decimals. `cacheRead` and `cacheWrite` are the prices of input tokens read from and written to the provider's cache; left out, each is the `input` price. These numbers are made up:
+
+```json
+{"perMillionTokens": {
+  "made-up-large": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
+  "made-up-small": {"input": 0.25, "output": 1.25}
+}}
+```
+
+`inputCost` = (input tokens - cache read - cache write) x `input` + cache read x `cacheRead` + cache write x `cacheWrite`. `outputCost` = output tokens x `output` (reasoning tokens are output tokens). The math is in whole numbers (pico-dollars per token); each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens: `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
+
+No price list comes with Magpie: prices change, and they differ by contract and by region. Take them from the price page of each provider (for example https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing), under the model names your spans have. One price per model: a model with price steps (a higher price above a prompt size, batch prices, a 1-hour cache) needs the price you pay most, or a cost sent with the span.
 
 ## Limits
 
@@ -243,7 +273,8 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder.
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
-- `cost` and `tags` are not set: OpenTelemetry has no standard names for them.
+- `tags` are not set: OpenTelemetry has no standard name for them. `cost` has none either: it is read from `gen_ai.usage.cost` and OpenInference's `llm.cost.*`, or computed (`--prices`).
+- Usage by kind of content (`gen_ai.usage.text.*`, `image.*`, `audio.*`) is not mapped: it stays in the attributes. One price table for all tenants; it is read when the server starts.
 - The GenAI conventions are still in development. When they change, the mapping changes, and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
 - Numbers in JSON responses are plain JSON numbers. `costNanos` sums above 2^53 lose precision in JavaScript.
 - At most 16 export requests are decoded and written at the same time; others wait. This bounds memory, not speed.
@@ -252,7 +283,7 @@ Why tokens come from model calls only: an `invoke_agent` span reports the sum of
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), usage and a price file (tests/usage.rs)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # needs the openssl command and Node 24
 ```
 

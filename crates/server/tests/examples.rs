@@ -59,6 +59,14 @@ async fn query_examples() {
             "writeScores" => call("POST", "/v1/scores".into(), Some(json!({"scores": arg}))).await,
             "findSessions" => call("POST", "/v1/sessions/find".into(), Some(arg.clone())).await,
             "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
+            // Not an HTTP route (spans come in over OTLP): to the store, as the first spans. An error is a 400 here.
+            "write" => match serde_json::from_value::<Vec<Span>>(arg.clone()).map_err(|e| e.to_string()).and_then(|spans| store.write(spans).map_err(|e| e.to_string())) {
+                Ok(n) => {
+                    store.commit().unwrap();
+                    (StatusCode::OK, json!(n))
+                }
+                Err(e) => (StatusCode::BAD_REQUEST, json!({"error": e})),
+            },
             other => panic!("{name}: unknown call {other}"),
         };
         if let Some(want) = ex["error"].as_str() {

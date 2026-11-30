@@ -35,10 +35,38 @@ export interface Span {
   attributes?: Record<string, unknown> | null
   /** A JSON array of span events. Stored, not indexed. */
   events?: unknown[] | null
+  /**
+   * Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
+   * counts every input token, the cached ones too (the rule of the OpenTelemetry GenAI conventions). Anthropic
+   * reports input tokens WITHOUT the cached ones: add the three counts for `inputTokens`. A span with more cached
+   * tokens than input tokens is refused.
+   */
+  cacheReadTokens?: number
+  /** Input tokens that the provider wrote to its cache. A part of `inputTokens`, like `cacheReadTokens`. */
+  cacheWriteTokens?: number
+  /**
+   * Output tokens that the model used to reason. A PART of `outputTokens`, never added to it. Google reports
+   * output tokens WITHOUT the thinking tokens: add the two counts for `outputTokens`.
+   */
+  reasoningTokens?: number
+  /** Time to first token: milliseconds from `startedAt` to the first piece of the answer. null: not known. */
+  timeToFirstTokenMs?: number | null
+  /**
+   * The part of `cost` for the input tokens (cached ones too), US dollars. `cost` stays the total; when `cost` is
+   * not given and a part is, `cost` is the sum of the parts.
+   */
+  inputCost?: number | null
+  /** The part of `cost` for the output tokens (reasoning too). */
+  outputCost?: number | null
+  /** The cost was computed from a price table (`Options.prices`) when the span was written. */
+  costComputed?: boolean
 }
 
-/** A span as `getTrace` returns it: every field is present. */
-export type StoredSpan = Required<Span>
+/** The fields of a span that are left out of every answer when they are 0, false or not set. */
+export type UsageFields = 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'timeToFirstTokenMs' | 'inputCost' | 'outputCost' | 'costComputed'
+
+/** A span as `getTrace` returns it: every field is present, but the `UsageFields` that the span does not have. */
+export type StoredSpan = Required<Omit<Span, UsageFields>> & { [K in UsageFields]?: NonNullable<Span[K]> }
 
 /** A number or a label on a trace or a span. */
 export interface Score {
@@ -77,6 +105,8 @@ export type Text = { words: string } | { phrase: string } | { contains: string }
  */
 export interface Filter {
   text?: Text | null
+  /** Text to find in the span's `error` message, by the rules of `text` (which looks in input and output only). */
+  errorText?: Text | null
   traceId?: string | null
   kind?: string | null
   model?: string | null
@@ -166,6 +196,13 @@ export interface TraceSpan {
   outputTokens: number
   /** US dollars. */
   cost: number | null
+  /** As in a span, and like there left out when 0 or not set. */
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+  timeToFirstTokenMs?: number
+  inputCost?: number
+  outputCost?: number
 }
 
 /** One page of `traceSpans`. */
@@ -313,6 +350,17 @@ export interface TraceRef {
   inputTokens: number
   outputTokens: number
   costNanos: number
+  /** Parts of `inputTokens`, of `outputTokens` and of `costNanos`, summed over the spans. Left out when 0. */
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+  inputCostNanos?: number
+  outputCostNanos?: number
+  /**
+   * Time to first token of the trace: milliseconds from its start to the earliest first token of any of its spans
+   * (the start of that span plus its `timeToFirstTokenMs`). Left out when no span has one.
+   */
+  timeToFirstTokenMs?: number
   /** Only when the query has `previewChars`. */
   inputPreview?: string
   outputPreview?: string
@@ -365,6 +413,12 @@ export interface SessionRef {
   inputTokens: number
   outputTokens: number
   costNanos: number
+  /** Parts of `inputTokens`, of `outputTokens` and of `costNanos`, summed over the traces. Left out when 0. */
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+  inputCostNanos?: number
+  outputCostNanos?: number
   firstTraceId: string
   lastTraceId: string
   /** The first 200 characters (Unicode code points) of the input of the first trace (the rule of `TraceQuery.previewChars`). */
@@ -406,12 +460,30 @@ export type GroupBy = 'all' | { field: StrField } | { attribute: string } | { ti
 /**
  * A sum per group. costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
  * errorCount: failed spans (status 'error' or an error message).
+ * totalTokens: input plus output tokens. cacheReadTokens and cacheWriteTokens are parts of inputTokens,
+ * reasoningTokens is a part of outputTokens, inputCostNanos and outputCostNanos are parts of costNanos: never add
+ * a part to its whole. timeToFirstTokenMs: the sum of the times (spans with none count 0); its percentile is the
+ * useful one.
  */
-export type Metric = 'inputTokens' | 'outputTokens' | 'totalTokens' | 'costNanos' | 'durationMs' | 'errorCount'
+export type Metric =
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'totalTokens'
+  | 'costNanos'
+  | 'durationMs'
+  | 'errorCount'
+  | 'cacheReadTokens'
+  | 'cacheWriteTokens'
+  | 'reasoningTokens'
+  | 'inputCostNanos'
+  | 'outputCostNanos'
+  | 'timeToFirstTokenMs'
 
 /**
  * A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with no
- * value do not count: for the duration, spans that have not ended; for the cost, spans with no cost.
+ * value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with no
+ * such cost; for the time to first token, spans with none (never taken as 0). A span always has its token counts
+ * (0 when not given), the cached and reasoning ones too.
  * Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
  * approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
  */
@@ -420,8 +492,8 @@ export interface Percentile {
   p: number
   /** Default false. */
   approx?: boolean | null
-  /** Default 'durationMs'. 'errorCount' is an error. */
-  of?: 'durationMs' | 'costNanos' | 'totalTokens' | 'inputTokens' | 'outputTokens' | null
+  /** Default 'durationMs'. 'errorCount' is an error. `{ p: 95, of: 'timeToFirstTokenMs' }`. */
+  of?: Exclude<Metric, 'errorCount'> | null
 }
 
 /** count: the row's count. sum: its sums[i]. percentile: its percentiles[i]. */
@@ -510,6 +582,31 @@ export interface Options {
    * too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
    */
   retentionMs?: number
+  /**
+   * A price table. With one, `write` and `upsert` compute the cost of a span that has a model of the table and
+   * tokens and comes with no cost, and store it with the span (`costComputed: true`). The cost is computed once:
+   * a new table changes the cost of new spans only. A model that is not in the table gets no cost. Default: not
+   * set, no cost is computed.
+   */
+  prices?: Prices | null
+}
+
+/**
+ * What the tokens of each model cost, in US dollars per one million tokens (as the price pages of the providers
+ * give them), by the exact model name of the spans. At most 6 decimals. No price list comes with magpiedb.
+ * `{ perMillionTokens: { 'made-up-model': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } } }`
+ */
+export interface Prices {
+  perMillionTokens: Record<string, ModelPrice>
+}
+
+export interface ModelPrice {
+  input: number
+  output: number
+  /** Input tokens read from the provider's cache. Default: the `input` price. */
+  cacheRead?: number | null
+  /** Input tokens written to the provider's cache. Default: the `input` price. */
+  cacheWrite?: number | null
 }
 
 /** What `dropBefore` did. */

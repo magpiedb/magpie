@@ -47,9 +47,39 @@ class Span(_SpanRequired, total=False):
     attributes: Optional[Dict[str, Any]]
     #: A JSON array of span events. Stored, not indexed.
     events: Optional[List[Any]]
+    #: Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
+    #: counts every input token, the cached ones too (the rule of the OpenTelemetry GenAI conventions). Anthropic
+    #: reports input tokens WITHOUT the cached ones: add the three counts for `inputTokens`. A span with more cached
+    #: tokens than input tokens is refused.
+    cacheReadTokens: Optional[int]
+    #: Input tokens that the provider wrote to its cache. A part of `inputTokens`, like `cacheReadTokens`.
+    cacheWriteTokens: Optional[int]
+    #: Output tokens that the model used to reason. A PART of `outputTokens`, never added to it. Google reports
+    #: output tokens WITHOUT the thinking tokens: add the two counts for `outputTokens`.
+    reasoningTokens: Optional[int]
+    #: Time to first token: milliseconds from `startedAt` to the first piece of the answer. None: not known.
+    timeToFirstTokenMs: Optional[int]
+    #: The part of `cost` for the input tokens (cached ones too), US dollars. `cost` stays the total; when `cost` is
+    #: not given and a part is, `cost` is the sum of the parts.
+    inputCost: Optional[float]
+    #: The part of `cost` for the output tokens (reasoning too).
+    outputCost: Optional[float]
+    #: The cost was computed from a price table (the `prices` option) when the span was written.
+    costComputed: Optional[bool]
 
-class StoredSpan(TypedDict):
-    """A span as `get_trace` returns it: every key is present."""
+class _SpanUsage(TypedDict, total=False):
+    """The keys of a span that are left out of every answer when they are 0, False or not set."""
+
+    cacheReadTokens: int
+    cacheWriteTokens: int
+    reasoningTokens: int
+    timeToFirstTokenMs: int
+    inputCost: float
+    outputCost: float
+    costComputed: bool
+
+class StoredSpan(_SpanUsage):
+    """A span as `get_trace` returns it: every key is present, but the usage keys that the span does not have."""
 
     traceId: str
     spanId: str
@@ -132,11 +162,13 @@ AttributeValue = Union[str, int, float, bool]
 #: (path, value) pairs (`[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`) or a dict of path: value.
 #: `and`, `or`, `not` hold filters of the same shape, so a filter is a tree. `and`: every one of them holds. `or`: at
 #: least one holds (an empty list matches no span). `not`: this filter does not hold (`{"not": {"model": "x"}}` also
-#: matches the spans with no model).
+#: matches the spans with no model). `errorText`: text to find in the span's `error` message, by the rules of `text`
+#: (which looks in input and output only).
 Filter = TypedDict(
     "Filter",
     {
         "text": Optional[Text],
+        "errorText": Optional[Text],
         "traceId": Optional[str],
         "kind": Optional[str],
         "model": Optional[str],
@@ -199,7 +231,7 @@ class TraceSpansQuery(_TraceSpansRequired, total=False):
     #: The `nextCursor` of the page before.
     cursor: Optional[str]
 
-class TraceSpan(TypedDict):
+class _TraceSpanRequired(TypedDict):
     """One span of a trace without its text: what a trace view needs for the tree and the timeline. The fields have
     the names and the values of the same fields of a span."""
 
@@ -217,6 +249,15 @@ class TraceSpan(TypedDict):
     outputTokens: int
     #: US dollars.
     cost: Optional[float]
+
+class TraceSpan(_TraceSpanRequired, total=False):
+    #: As in a span, and like there left out when 0 or not set.
+    cacheReadTokens: int
+    cacheWriteTokens: int
+    reasoningTokens: int
+    timeToFirstTokenMs: int
+    inputCost: float
+    outputCost: float
 
 class TraceSpanList(TypedDict):
     """One page of `trace_spans`."""
@@ -349,6 +390,15 @@ class TraceRef(_TraceRefRequired, total=False):
     #: Only when the query has `previewChars`.
     inputPreview: str
     outputPreview: str
+    #: Parts of `inputTokens`, of `outputTokens` and of `costNanos`, summed over the spans. Left out when 0.
+    cacheReadTokens: int
+    cacheWriteTokens: int
+    reasoningTokens: int
+    inputCostNanos: int
+    outputCostNanos: int
+    #: Time to first token of the trace: milliseconds from its start to the earliest first token of any of its spans
+    #: (the start of that span plus its `timeToFirstTokenMs`). Left out when no span has one.
+    timeToFirstTokenMs: int
 
 class TraceList(TypedDict):
     #: All matching traces, not only the returned ones (and not only those after the cursor).
@@ -378,7 +428,15 @@ class SessionQuery(TypedDict, total=False):
     #: The `nextCursor` of the page before: this page starts right after it. The rule while writes go on: `TraceQuery.cursor`.
     cursor: Optional[str]
 
-class SessionRef(TypedDict):
+class _SessionUsage(TypedDict, total=False):
+    #: Parts of `inputTokens`, of `outputTokens` and of `costNanos`, summed over the traces. Left out when 0.
+    cacheReadTokens: int
+    cacheWriteTokens: int
+    reasoningTokens: int
+    inputCostNanos: int
+    outputCostNanos: int
+
+class SessionRef(_SessionUsage):
     """One session: the traces with this `sessionId` (a trace's session is its root span's, or else its earliest
     span's that has one). First trace: the earliest (start, then traceId). Last trace: the latest (start descending,
     then traceId ascending)."""
@@ -443,11 +501,30 @@ GroupBy = Union[Literal["all"], _ByField, _ByAttribute, _ByTime]
 
 #: costNanos: sum of cost in nano-dollars. durationMs: spans that have not ended count 0.
 #: errorCount: failed spans (status 'error' or an error message).
-Metric = Literal["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs", "errorCount"]
+#: totalTokens: input plus output tokens. cacheReadTokens and cacheWriteTokens are parts of inputTokens,
+#: reasoningTokens is a part of outputTokens, inputCostNanos and outputCostNanos are parts of costNanos: never add a
+#: part to its whole. timeToFirstTokenMs: the sum of the times (spans with none count 0); its percentile is the
+#: useful one.
+Metric = Literal[
+    "inputTokens",
+    "outputTokens",
+    "totalTokens",
+    "costNanos",
+    "durationMs",
+    "errorCount",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+    "inputCostNanos",
+    "outputCostNanos",
+    "timeToFirstTokenMs",
+]
 
 class Percentile(TypedDict, total=False):
     """A percentile of one value of the spans of a group: the duration (ms), or the value `of` names. Spans with
-    no value do not count: for the duration, spans that have not ended; for the cost, spans with no cost.
+    no value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with
+    no such cost; for the time to first token, spans with none (never taken as 0). A span always has its token counts
+    (0 when not given), the cached and reasoning ones too.
 
     Exact: nearest rank, the value at rank ceil(p / 100 * n) of the n values (p 0 = smallest, p 100 = largest).
     approx: from a sketch, at most 1% off the exact value, small memory for any span count; p 0 and p 100 exact.
@@ -456,8 +533,8 @@ class Percentile(TypedDict, total=False):
     p: float
     #: Default False.
     approx: Optional[bool]
-    #: Default "durationMs". "errorCount" is an error.
-    of: Optional[Literal["durationMs", "costNanos", "totalTokens", "inputTokens", "outputTokens"]]
+    #: Default "durationMs". Any `Metric` but "errorCount", which is an error. {"p": 95, "of": "timeToFirstTokenMs"}.
+    of: Optional[Metric]
 
 class _SumIndex(TypedDict):
     sum: int
@@ -550,6 +627,28 @@ class Options(TypedDict, total=False):
     #: then every 10 minutes. The cutoff is a whole hour, so a span is gone at most 1 hour and 10 minutes after it got
     #: too old (plus the time of the drop), while the store is open. Default: not set, keep everything.
     retention_ms: Optional[int]
+    #: A price table. With one, `write` and `upsert` compute the cost of a span that has a model of the table and
+    #: tokens and comes with no cost, and store it with the span (`costComputed: True`). The cost is computed once:
+    #: a new table changes the cost of new spans only. A model that is not in the table gets no cost. Default: not
+    #: set, no cost is computed.
+    prices: Optional[Prices]
+
+class _ModelPriceRequired(TypedDict):
+    input: float
+    output: float
+
+class ModelPrice(_ModelPriceRequired, total=False):
+    #: Input tokens read from the provider's cache. Default: the `input` price.
+    cacheRead: Optional[float]
+    #: Input tokens written to the provider's cache. Default: the `input` price.
+    cacheWrite: Optional[float]
+
+class Prices(TypedDict):
+    """What the tokens of each model cost, in US dollars per one million tokens (as the price pages of the providers
+    give them), by the exact model name of the spans. At most 6 decimals. No price list comes with magpiedb.
+    {"perMillionTokens": {"made-up-model": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}}"""
+
+    perMillionTokens: Dict[str, ModelPrice]
 
 class DropReport(TypedDict):
     """What `Store.drop_before` did."""

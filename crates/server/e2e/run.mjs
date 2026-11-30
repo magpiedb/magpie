@@ -58,11 +58,15 @@ writeFileSync(keysFile, `# e2e keys\n${writer.line}`);
 process.env.OTEL_EXPORTER_OTLP_HEADERS = `authorization=Bearer%20${writer.key}`;
 process.env.OTEL_EXPORTER_OTLP_CERTIFICATE = join(dir, 'ca.pem');
 
+// A made-up price table (dollars per million tokens): the server computes the cost of the model calls from it.
+const pricesFile = join(dir, 'prices.json');
+writeFileSync(pricesFile, JSON.stringify({ perMillionTokens: { 'fake-model-1': { input: 2, output: 10, cacheRead: 0.5 } } }));
+
 // Port 0: the system picks free ports; the server prints them.
 const server = spawn(
   bin,
   ['--tenants-dir', join(dir, 'tenants'), '--auth', 'keys', '--keys-file', keysFile, '--tls-cert', join(dir, 'cert.pem'), '--tls-key', join(dir, 'key.pem'),
-    '--http-addr', '127.0.0.1:0', '--grpc-addr', '127.0.0.1:0', '--durability', 'os'],
+    '--http-addr', '127.0.0.1:0', '--grpc-addr', '127.0.0.1:0', '--durability', 'os', '--prices', pricesFile],
   { stdio: ['ignore', 'inherit', 'pipe'] },
 );
 let log = '';
@@ -111,6 +115,10 @@ function agentRun(tracer, word, user) {
           'gen_ai.request.model': 'fake-model-1',
           'gen_ai.usage.input_tokens': tin,
           'gen_ai.usage.output_tokens': tout,
+          // a quarter of the input was read from the provider's cache; 5 of the output tokens were reasoning
+          'gen_ai.usage.cache_read.input_tokens': tin / 4,
+          'gen_ai.usage.reasoning.output_tokens': 5,
+          'gen_ai.response.time_to_first_chunk': 0.25,
           'gen_ai.system_instructions': JSON.stringify([{ type: 'text', content: 'You are a support agent.' }]),
           'gen_ai.input.messages': messages('user', prompt),
           'gen_ai.output.messages': messages('assistant', answer),
@@ -180,6 +188,12 @@ try {
     const t = found.traces[0];
     check(t.traceId === traceId && t.spanCount === 4 && t.errorCount === 1, `${name}: summary ${JSON.stringify(t)}`);
     check(t.inputTokens === 320 && t.outputTokens === 40 && t.sessionId === `conv-${words[name]}`, `${name}: summary ${JSON.stringify(t)}`);
+    // Usage: the parts of the counts are not added to them, and the first token is 250 ms after the first model call.
+    check(t.cacheReadTokens === 80 && t.reasoningTokens === 10 && t.timeToFirstTokenMs >= 250 && t.timeToFirstTokenMs < 5250, `${name}: usage ${JSON.stringify(t)}`);
+    // Cost from --prices, in nano-dollars: input (90 x 2000 + 30 x 500) + (150 x 2000 + 50 x 500), output 40 x 10000.
+    check(t.inputCostNanos === 520000 && t.outputCostNanos === 400000 && t.costNanos === 920000, `${name}: cost ${JSON.stringify(t)}`);
+    check(byKind.model_generation.every((s) => s.costComputed === true && s.timeToFirstTokenMs === 250 && Math.abs(s.cost - s.inputCost - s.outputCost) < 1e-12), `${name}: model spans, cost and first token`);
+    check(spans.filter((s) => s.kind !== 'model_generation').every((s) => !('cost' in s) || s.cost === null), `${name}: only model calls have a cost`);
     console.log(`e2e: ${name}: found trace ${traceId} by "${words[name]}", ${t.spanCount} spans, ${t.inputTokens}+${t.outputTokens} tokens`);
   }
 
