@@ -6,6 +6,7 @@ mod gen;
 mod pages;
 mod queries;
 mod retention;
+mod scores;
 mod segments;
 mod verify;
 
@@ -58,6 +59,8 @@ struct Cli {
     rewrite_dead: bool,
     /// `delete`: the user whose traces go.
     user: String,
+    /// `scores`: how many traces get a score.
+    scores: u64,
 }
 
 impl Cli {
@@ -66,7 +69,7 @@ impl Cli {
             spans: 100_000, span_bytes: 1000, spans_per_trace: 12, users: 1_000_000, store: None, name: None, threads: 8,
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
-            keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(),
+            keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -96,6 +99,7 @@ impl Cli {
                 "--steps" => c.steps = val(&mut it)?.parse().map_err(bad(a))?,
                 "--rewrite-dead" => c.rewrite_dead = true,
                 "--user" => c.user = val(&mut it)?,
+                "--scores" => c.scores = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -585,9 +589,15 @@ fn cmd_report(cli: Cli, name: &str, run: fn(&Store) -> Result<serde_json::Value,
 }
 
 /// `retention` on a kept store (retention.rs): drops its oldest part. `delete` on a kept store (delete.rs): deletes
-/// the traces of one user and purges. Prints JSON and writes it to `--out`.
-fn cmd_retention(cli: Cli, delete: bool) -> i32 {
-    let res = if delete { delete::run(&cli.dir(), &cli.user) } else { retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead) };
+/// the traces of one user and purges. `scores` on a kept store (scores.rs): writes scores and runs their sums. Each
+/// changes the store. Prints JSON and writes it to `--out`.
+fn cmd_retention(cli: Cli, what: &str) -> i32 {
+    let delete = what == "delete";
+    let res = match what {
+        "delete" => delete::run(&cli.dir(), &cli.user),
+        "scores" => scores::run(&cli.dir(), cli.scores),
+        _ => retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead),
+    };
     match res {
         Ok(v) => {
             let text = serde_json::to_string_pretty(&v).unwrap();
@@ -597,13 +607,13 @@ fn cmd_retention(cli: Cli, delete: bool) -> i32 {
             }
             if v["pass"] == true { 0 } else { 1 }
         }
-        Err(e) => fail(&format!("{}: {e}", if delete { "delete" } else { "retention" })),
+        Err(e) => fail(&format!("{}: {e}", if delete { "delete" } else { what })),
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -620,8 +630,7 @@ fn main() {
         "gen-only" => cmd_gen_only(cli),
         "pages" => cmd_report(cli, "pages", pages::run),
         "segments" => cmd_report(cli, "segments", segments::run),
-        "retention" => cmd_retention(cli, false),
-        "delete" => cmd_retention(cli, true),
+        "retention" | "delete" | "scores" => cmd_retention(cli, cmd),
         _ => {
             eprintln!("{usage}");
             2

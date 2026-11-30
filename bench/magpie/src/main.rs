@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use magpiedb::{
-    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, NumRange, Options, Order, Percentile, ScoreFilter, Score, SessionFilter,
+    AggregateQuery, Compression, Filter, GroupBy, GroupKey, GroupSort, GroupSortBy, Metric, NumRange, Options, Order, Percentile, ScoreAggregateQuery, ScoreFilter, ScoreGroupBy, Score, SessionFilter,
     SessionQuery,
     Sort, Span, StrField, Store, Text, TraceFilter, TraceQuery, TraceRef, SESSION_PREVIEW_CHARS,
 };
@@ -534,11 +534,6 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     Ok(())
 }
 
-/// A check the engine cannot answer: reported, not timed (bench/SPEC.md).
-fn not_supported(why: String) -> Value {
-    json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}") })
-}
-
 /// The checks Q12..Q21 on the store after `extra`, added to the result file that `query` wrote.
 fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::Result<()> {
     let t: Value = serde_json::from_slice(&fs::read(data.join("truth-extra.json"))?).unwrap();
@@ -620,7 +615,40 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         },
         |got| eq(got, &(n("q16a_traces"), strs(&t["q16a_newest50"])), format!("count={}; find_traces(any_score max {below}): max is <=, and no value is {below} (SPEC)", got.0))));
 
-    q.insert("Q16b".into(), not_supported("no sums over scores (ANU-45): find_traces filters by score, aggregate sums spans only".into()));
+    // Q16b: one aggregate_scores call: the scores named SCORE with `at` in the 7 days from FROM, per day of the
+    // score's own time. A bucket of a day is a UTC day, and FROM is the start of one (checked). A day with no score
+    // has no row: it is count 0 and no average.
+    let day = p("DAY_MS").as_i64().unwrap();
+    let want16b: Vec<(i64, u64, Option<f64>)> = t["q16b_days"].as_array().unwrap().iter().map(|r| (r[0].as_i64().unwrap(), r[1].as_u64().unwrap(), r[2].as_f64())).collect();
+    let q16b = ScoreAggregateQuery {
+        score: ScoreFilter { name: ps("SCORE"), from: Some(from), to: Some(from + 7 * day), ..Default::default() },
+        group_by: ScoreGroupBy::Time { bucket_ms: day },
+        ..Default::default()
+    };
+    q.insert("Q16b".into(), if from.rem_euclid(day) != 0 {
+        json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": format!("MISMATCH FROM {from} is not the start of a UTC day: the day buckets of aggregate_scores do not fit the days of the check") })
+    } else {
+        bench(
+            || {
+                let rows = store.aggregate_scores(&q16b).unwrap();
+                let days: Vec<(i64, u64, Option<f64>)> = (0..7).map(|d| from + d * day).map(|start| rows.iter().find(|r| r.key == GroupKey::Time(start)).map_or((start, 0, None), |r| (start, r.count, r.avg))).collect();
+                (rows.len(), days)
+            },
+            |(rows, got)| {
+                // the count exactly, the average within 1e-9 (SPEC); and no row outside the 7 days
+                let same = |g: &(i64, u64, Option<f64>), w: &(i64, u64, Option<f64>)| (g.0, g.1) == (w.0, w.1) && match (g.2, w.2) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 1e-9,
+                    (a, b) => a.is_none() && b.is_none(),
+                };
+                let with_scores = want16b.iter().filter(|w| w.1 > 0).count();
+                if *rows == with_scores && got.len() == want16b.len() && got.iter().zip(&want16b).all(|(g, w)| same(g, w)) {
+                    Ok(format!("7 days, {} scores; one aggregate_scores call: score name and `at` in [FROM, FROM + 7 days), per day of the score's own time; count exact, average within 1e-9", got.iter().map(|g| g.1).sum::<u64>()))
+                } else {
+                    Err(format!("MISMATCH got {rows} rows {got:?} want {want16b:?}"))
+                }
+            },
+        )
+    });
 
     // Q17: find_traces with the engine cursor: page k + 1 starts after the cursor of page k (no offset).
     let size = p("PAGE_SIZE").as_u64().unwrap() as usize;

@@ -25,6 +25,7 @@ $B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: tr
 $B segments --name 1m-1k --out /tmp/segments.json          # on a kept store: how well its segments follow time
 $B retention --name 1m-1k --keep-share 0.5 --out /tmp/retention.json   # on a kept store: drop the older half; CHANGES the store
 $B delete --name 1m-1k --user user_0 --out /tmp/delete.json            # on a kept store: delete one user's traces, then purge; CHANGES the store
+$B scores --name 1m-1k --scores 100000 --out /tmp/scores.json            # on a kept store: one score on each of the newest traces, then the sums of scores; CHANGES the store
 ```
 
 `delete` opens a kept store (or `--store DIR`) as its writer, deletes every trace that has a span of `--user` with
@@ -35,6 +36,14 @@ documents that merges wrote again, deleted documents left in the files, bytes, a
 (1% with the default `--users 1000000`; make the store with `--users 8000` for a user with 5%). It checks the store
 after it (no span of the user, the saved sums, the summaries, no deleted document left) and exits with 1 if a check
 fails. Counts and bytes do not depend on the machine; the times do (the result names the power source).
+
+`scores` opens a kept store (or `--store DIR`) as its writer, writes one score named `quality` on each of the newest
+`--scores` traces (ANU-45), commits, and runs six sums of scores with `Store::aggregate_scores`: per day; all scores
+with percentiles; the 10 users with the most scores; per model; the traces that failed; a root attribute. Each
+answer is checked against what the tool wrote (counts exactly, averages within 1e-9; per model against
+`find_traces` with the same score and model), and the tool exits with 1 if a check fails. It reports the rows, the
+documents each kind of sum reads, and the times of one cold and three warm runs. The store keeps the scores: run it
+on a copy if the store is needed again.
 
 `retention` opens a kept store (or `--store DIR`) as its writer and drops the oldest part of it with
 `Store::drop_before` (ANU-37): the store's time range is cut at `--keep-share` (0.5: the older half goes). With

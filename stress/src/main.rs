@@ -563,7 +563,11 @@ struct Exp {
     scores: Vec<Score>,
 }
 fn sort_scores(v: &mut [Score]) {
-    v.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source).cmp(&(b.at, &b.name, &b.span_id, &b.source)));
+    v.sort_by(|a, b| (a.at, &a.name, &a.span_id, &a.source, &a.author_id, &a.eval_id).cmp(&(b.at, &b.name, &b.span_id, &b.source, &b.author_id, &b.eval_id)));
+}
+/// A yes/no score on a session (ANU-45), by an author or of one run of an eval.
+fn session_score(session: String, value: bool, at: i64, author: Option<&str>, eval: Option<String>) -> Score {
+    Score { score_type: Some(ScoreType::Boolean), author_id: author.map(Into::into), eval_id: eval, ..Score::on_session(session, "resolved", f64::from(u8::from(value)), at) }
 }
 /// Exact comparison of the whole store with the expected state. Counts, every trace summary (one list query),
 /// and, for up to `deep_max` traces, spans, scores and the single-trace summary. `gone` traces must not exist.
@@ -712,11 +716,29 @@ fn crash_ops(k: u64) -> Vec<Op> {
                 s.label = Some("pass".into());
                 sc.push(s);
             }
+            // The new kinds (ANU-45). A category: a label and no value (the store keeps 0 and the type).
+            if j % 3 == 0 {
+                let mut s = Score::new(format!("c{j}"), "verdict", f64::NAN, 1_700_100_000_000 + j as i64);
+                s.label = Some(if j % 2 == 0 { "pass" } else { "fail" }.into());
+                sc.push(s);
+            }
+            // A yes/no score on the session of the trace, by ann; every second one also by bob (both stay).
+            if j % 4 < 2 {
+                let at = 1_700_100_000_000 + j as i64;
+                sc.push(session_score(format!("sess{}", j % 1000), (j / 4) % 2 == 0, at, Some("ann"), None));
+                if j % 8 == 0 {
+                    sc.push(session_score(format!("sess{}", j % 1000), true, at + 1, Some("bob"), None));
+                }
+            }
         }
         if k > 4 {
             for j in 4 * (k - 4)..4 * (k - 4) + 4 {
                 if j % 2 == 0 {
                     sc.push(gen_score(j, "c", ugly_or(j, 0.5))); // overwrites the score of the commit before
+                }
+                if j % 4 < 2 {
+                    // ann changes her mind: this replaces her score on the session
+                    sc.push(session_score(format!("sess{}", j % 1000), (j / 4) % 2 == 1, 1_700_100_000_500 + j as i64, Some("ann"), None));
                 }
             }
         }
@@ -737,7 +759,9 @@ fn crash_ops(k: u64) -> Vec<Op> {
         ops.push(Op::Delete("nope".into()));
     }
     ops.push(Op::Upsert(ret_spans(k)));
-    ops.push(Op::Scores(vec![gen_score(k, "r", 0.25)]));
+    // Each retention trace has a score, and its session one per trace (three runs of an eval: all three stay). A
+    // drop that takes the last trace of a session takes these.
+    ops.push(Op::Scores(vec![gen_score(k, "r", 0.25), session_score(format!("rsess{}", k / 3), true, RET_BASE + k as i64, None, Some(format!("run{}", k % 3)))]));
     if k % 5 == 0 && k > 6 {
         ops.push(Op::Drop(RET_BASE + (k as i64 - 4) * HOUR + 1234));
     }
@@ -747,6 +771,10 @@ fn crash_ops(k: u64) -> Vec<Op> {
     }
     if k % 6 == 3 && k > 6 {
         ops.push(Op::DeleteTraces(DeleteTraces::SessionId(format!("sess{}", 4 * (k - 1) % 1000))));
+    }
+    if k % 6 == 0 && k > 8 {
+        // A session that has scores on it (written two groups ago): they go with it.
+        ops.push(Op::DeleteTraces(DeleteTraces::SessionId(format!("sess{}", 4 * (k - 5) % 1000))));
     }
     if k % 9 == 5 && k > 6 {
         // A list: a trace with scores, a retention trace, a plain one, and one that is not there.
@@ -787,6 +815,13 @@ fn trace_matches(tf: &TraceFilter, id: &str, sp: &[Span]) -> bool {
 struct Model {
     traces: std::collections::HashMap<String, Vec<Span>>,
     scores: std::collections::HashMap<String, Vec<Score>>,
+    /// The scores on each session (`Score::session_id`).
+    session_scores: std::collections::HashMap<String, Vec<Score>>,
+    /// Scores on a session: written (also the ones that replace); removed by a delete that names their session; by
+    /// a delete that took the last trace of their session; by a drop that did.
+    on_sessions: [u64; 4],
+    /// Sessions that lost the scores on them: they must have none (until one is written again).
+    cleared: HashSet<String>,
     gone: HashSet<String>,
     /// What the drops did: calls, spans dropped, traces dropped, traces cut.
     drops: [u64; 4],
@@ -808,9 +843,21 @@ impl Model {
                     }
                 }
                 Op::Scores(v) => {
-                    for s in v {
-                        let t = self.scores.entry(s.trace_id.clone()).or_default();
-                        t.retain(|x| (&x.span_id, &x.name, &x.source) != (&s.span_id, &s.name, &s.source));
+                    for mut s in v {
+                        // the store's rule: a label and no value is a category with the value 0
+                        if s.value.is_nan() {
+                            (s.value, s.score_type) = (0.0, Some(ScoreType::Category));
+                        }
+                        let t = match &s.session_id {
+                            Some(id) => {
+                                self.on_sessions[0] += 1;
+                                self.session_scores.entry(id.clone()).or_default()
+                            }
+                            None => self.scores.entry(s.trace_id.clone()).or_default(),
+                        };
+                        // one score per target, name, source, author and eval id
+                        let key = |x: &Score| (x.span_id.clone(), x.name.clone(), x.source.clone(), x.author_id.clone(), x.eval_id.clone());
+                        t.retain(|x| key(x) != key(&s));
                         t.push(s);
                     }
                 }
@@ -823,6 +870,7 @@ impl Model {
                     // the cutoff goes down to a whole hour; a trace with no span left loses its scores
                     let cutoff = cutoff - cutoff.rem_euclid(HOUR);
                     self.drops[0] += 1;
+                    let had = self.sessions();
                     let mut emptied = vec![];
                     for (id, sp) in self.traces.iter_mut() {
                         let n = sp.len();
@@ -840,6 +888,7 @@ impl Model {
                         self.scores.remove(&id);
                         self.gone.insert(id);
                     }
+                    self.on_sessions[3] += self.empty_sessions(&had, None);
                 }
                 Op::DeleteTraces(what) => {
                     // Whole traces: every span, and the scores. The scores of a listed trace go also when it has no span.
@@ -854,6 +903,11 @@ impl Model {
                         })
                         .map(|(id, _)| id.clone())
                         .collect();
+                    let had = self.sessions();
+                    let named = match &what {
+                        DeleteTraces::SessionId(x) => Some(x.clone()),
+                        _ => None,
+                    };
                     let (kind, listed) = match what {
                         DeleteTraces::UserId(_) => (0, vec![]),
                         DeleteTraces::SessionId(_) => (1, vec![]),
@@ -867,10 +921,88 @@ impl Model {
                         self.scores.remove(&id);
                         self.gone.insert(id);
                     }
+                    // The scores on a session go when the delete names it, and when it took its last trace.
+                    self.on_sessions[1] += named.as_ref().and_then(|id| self.session_scores.remove(id)).map_or(0, |v| v.len() as u64);
+                    self.cleared.extend(named.clone());
+                    self.on_sessions[2] += self.empty_sessions(&had, named.as_deref());
                 }
                 Op::Purge => self.purges += 1,
             }
         }
+    }
+    /// The sessions that have a trace: the session of a trace is the one of its summary.
+    fn sessions(&self) -> HashSet<String> {
+        self.traces.iter().filter_map(|(id, sp)| expect_ref(id, sp).session_id).collect()
+    }
+    /// Removes the scores on the sessions of `had` that have no trace now. Returns how many scores went.
+    fn empty_sessions(&mut self, had: &HashSet<String>, named: Option<&str>) -> u64 {
+        let left = self.sessions();
+        let mut n = 0;
+        let cleared = &mut self.cleared;
+        self.session_scores.retain(|id, v| {
+            let stays = named == Some(id.as_str()) || !had.contains(id) || left.contains(id);
+            if !stays {
+                n += v.len() as u64;
+                cleared.insert(id.clone());
+            }
+            stays
+        });
+        n
+    }
+    /// The scores on sessions, and three sums of scores (ANU-45), against what the operations must have left.
+    fn verify_scores(&self, st: &Store) -> Vec<String> {
+        let mut f = vec![];
+        // Every session that ever had a score: the list on it now (empty when its scores went with it).
+        let mut k = 0u64;
+        let mut ever: HashSet<String> = self.session_scores.keys().cloned().collect();
+        ever.extend(self.traces.values().flatten().filter_map(|s| s.session_id.clone()));
+        ever.extend(self.cleared.iter().cloned());
+        for id in &ever {
+            let mut want = self.session_scores.get(id).cloned().unwrap_or_default();
+            sort_scores(&mut want);
+            match st.get_session_scores(id) {
+                Ok(v) if v == want => {}
+                x if k < 5 => {
+                    k += 1;
+                    f.push(format!("scores on session {id}: {x:?}, expected {want:?}"));
+                }
+                _ => {}
+            }
+        }
+        let rows = |q: Value| st.aggregate_scores(&serde_json::from_value(q).unwrap());
+        // 1. The yes/no scores (all on sessions): the count and the share of yes.
+        let on: Vec<&Score> = self.session_scores.values().flatten().collect();
+        let yes = on.iter().filter(|s| s.value == 1.0).count();
+        let want = (!on.is_empty()).then(|| (on.len() as u64, Some(yes as f64 / on.len() as f64)));
+        match rows(json!({"score": {"name": "resolved"}})) {
+            Ok(r) if r.len() <= 1 && r.first().map(|r| (r.count, r.avg)) == want => {}
+            x => f.push(format!("aggregate_scores(resolved) = {x:?}, expected (count, share of yes) {want:?}")),
+        }
+        // 2. The categories, per user of their trace (a join with the summaries): the count per label.
+        let mut want: std::collections::BTreeMap<GroupKey, (u64, std::collections::BTreeMap<String, u64>)> = Default::default();
+        for (id, sc) in &self.scores {
+            let user = self.traces.get(id).and_then(|sp| expect_ref(id, sp).user_id).map_or(GroupKey::Missing, GroupKey::Str);
+            for s in sc.iter().filter(|s| s.name == "verdict") {
+                let e = want.entry(user.clone()).or_default();
+                e.0 += 1;
+                *e.1.entry(s.label.clone().unwrap_or_default()).or_default() += 1;
+            }
+        }
+        match rows(json!({"score": {"name": "verdict"}, "groupBy": {"traceField": "userId"}})) {
+            Ok(r) if r.iter().all(|r| r.avg.is_none()) && r.iter().map(|r| (r.key.clone(), (r.count, r.labels.clone()))).collect::<std::collections::BTreeMap<_, _>>() == want => {}
+            Ok(r) => f.push(format!("aggregate_scores(verdict per user): {} rows, expected {}; first difference: {:?}", r.len(), want.len(), r.iter().find(|r| want.get(&r.key) != Some(&(r.count, r.labels.clone()))))),
+            Err(e) => f.push(format!("aggregate_scores(verdict per user): {e}")),
+        }
+        // 3. The numbers: the count, and the average within 1e-9 (their values are not exact in binary).
+        let quality: Vec<f64> = self.scores.values().flatten().filter(|s| s.name == "quality").map(|s| s.value).collect();
+        let mean = quality.iter().sum::<f64>() / quality.len().max(1) as f64;
+        match rows(json!({"score": {"name": "quality"}, "percentiles": [0, 100]})) {
+            Ok(r) if quality.is_empty() && r.is_empty() => {}
+            Ok(r) if r.len() == 1 && r[0].count == quality.len() as u64 && r[0].avg.is_some_and(|a| (a - mean).abs() <= 1e-9)
+                && r[0].percentiles == [quality.iter().copied().reduce(f64::min), quality.iter().copied().reduce(f64::max)] => {}
+            x => f.push(format!("aggregate_scores(quality) = {x:?}, expected {} scores with the average {mean}", quality.len())),
+        }
+        f
     }
     fn verify(&self, st: &Store) -> Vec<String> {
         let mut ids: Vec<String> = self.traces.keys().cloned().collect();
@@ -886,6 +1018,7 @@ impl Model {
         let gone: Vec<String> = self.gone.iter().filter(|g| !self.traces.contains_key(*g)).cloned().collect();
         let mut f = verify(st, &ids, &exp, total, &gone, 3000);
         f.extend(check_sessions(st, &self.traces));
+        f.extend(self.verify_scores(st));
         // the text index and the columns agree with the spans
         let markers = self.traces.values().flatten().filter(|s| s.input.starts_with("marker ")).count() as u64;
         match st.count(&words("marker")) {
@@ -1113,6 +1246,9 @@ fn crash(a: &[String]) -> R<()> {
         "kills_with_a_delete_in_flight": in_delete, "kills_between_the_two_commits_with_a_delete_in_flight": between_in_delete,
         "drops": {"calls": model.drops[0], "spans_dropped": model.drops[1], "traces_dropped": model.drops[2], "traces_cut": model.drops[3]},
         "deletes": deletes, "purges": model.purges,
+        "scores_on_sessions": {"written": model.on_sessions[0], "final": model.session_scores.values().map(|v| v.len()).sum::<usize>(),
+            "removed_by_a_delete_of_their_session": model.on_sessions[1], "removed_by_a_delete_of_the_last_trace_of_their_session": model.on_sessions[2],
+            "removed_by_a_drop_of_the_last_trace_of_their_session": model.on_sessions[3]},
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)

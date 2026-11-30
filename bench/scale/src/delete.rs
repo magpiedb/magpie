@@ -47,7 +47,7 @@ fn measured<T>(f: impl FnOnce() -> T) -> (T, f64, f64) {
 }
 
 /// "AC Power", "Battery Power", or "not known" (not macOS).
-fn power() -> String {
+pub(crate) fn power() -> String {
     let out = std::process::Command::new("pmset").args(["-g", "batt"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     out.split('\'').nth(1).unwrap_or("not known").to_string()
 }
