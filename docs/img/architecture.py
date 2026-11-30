@@ -115,7 +115,7 @@ def overview():
     p.label(40, 678, "3   Where the files live")
     homes = [
         ("Local disk", "The default.", "built"),
-        ("S3 / MinIO", "Files never change after a commit. Works on MinIO. The test on real AWS S3 is next.", "partly"),
+        ("S3", "Upload after commits. Start a new machine from the bucket. Read-only servers. Tested on a local copy of S3; real AWS S3 is next.", "partly"),
         ("Many readers, one writer", "Read-only processes open the same store, each at one commit.", "built"),
     ]
     for i, (title, body, status) in enumerate(homes):

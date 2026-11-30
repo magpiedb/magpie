@@ -12,7 +12,7 @@ It runs inside your app like SQLite. Its data is a folder of files that never ch
 
 Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](docs/img/engine.svg).
 
-> **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a prototype (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
+> **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a mode of the server that is tested on a local MinIO only, not on real S3 (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
 **Try it:** [docs/QUICKSTART.md](docs/QUICKSTART.md) starts the server, sends one trace and asks four questions, in 5 minutes. Security: [SECURITY.md](SECURITY.md).
 
@@ -66,7 +66,7 @@ let failed = store.find_traces(&TraceQuery {
 |---|---|
 | `crates/core/` | the engine |
 | `crates/server/` | `magpie-server`: OTLP in (HTTP, gRPC), JSON query API out |
-| `crates/s3/` | S3 prototype: cold open and query from object storage (research) |
+| `crates/s3/` | S3 storage for the server: upload after commits, start from the bucket, read-only servers with a cache, one writer, cleanup. Tested on a local MinIO only |
 | `bindings/node/` | the Node.js package (napi-rs) |
 | `bench/` | the benchmark: 8 queries with known answers, one harness per engine, the scale test, and real prompt data (`bench/real`) |
 | `stress/` | crash, concurrency, update and long-run tests |

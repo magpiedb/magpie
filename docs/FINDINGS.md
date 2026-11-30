@@ -1978,3 +1978,40 @@ There was a second, quieter effect of the same gap: the plan of round 2 could mi
 **After the fix.** The test with the slow save: 20 of 20 runs pass. The whole test file `tests/delete.rs`, four copies at a time: 200 of 200 runs pass.
 
 **Limits.** "Fails by chance" can only be shown as counts: 200 clean runs against about 1 failure in 40 before. The purge error keeps its reason text for the next time.
+
+## F44. S3 as a mode of the server: the rules hold on a localhost MinIO
+
+**Status: BUILT, rules checked on a localhost MinIO** (`crates/server/tests/s3.rs`, `results/s3-crash-minio.json`, `results/s3-cold-queries-minio.json`, `results/planted-bugs-anu67.jsonl`). **NOT RUN on real S3** (ANU-24). **Times: NOT MEASURED.** Date: 2026-11-30. Ticket ANU-67. Decisions D61 to D66. MinIO RELEASE.2025-10-15 on localhost, a busy machine: nothing here says how real S3 behaves.
+
+**What was wrong.** "Keeps its data on S3" is half of what Magpie promises, and no user could turn it on: S3 was a test program (`crates/s3`, F20) and a design (`docs/S3.md`).
+
+**What a user gets.**
+- **A server that writes and uploads**: `magpie-server --dir D --s3 s3://bucket/prefix`. After a commit, at most once per upload interval (10 s), the new files go to the bucket, then a manifest (the list of the live files) that is made only if no other writer made it first.
+- **A new machine**: the same command on an empty folder gets the store back from the newest manifest, then goes on as the writer.
+- **Servers that only read**: `magpie-server --s3 URL --read-only --cache-dir C`. They answer the query API from the bucket through a local cache with a size limit (1 GB by default), and look for a newer manifest every 5 s.
+- **Only one writer.** A second writer on the same prefix is refused while the first one's lease (60 s) is fresh. With `--s3-take-over` it takes the store; the first one then answers every write with 503 and the word "fenced", and still answers queries.
+- **Cleanup**: files that no manifest of the last 30 minutes names are deleted from the bucket. A reader that needs a deleted file loads the newest manifest and runs the query once more.
+- **A status route**, `GET /v1/storage`: the manifest, the last uploaded write, the fenced state, requests, bytes fetched, the cache size, hits and misses.
+- The engine (`crates/core`) did not change, and the file format did not change.
+
+**What is lost when the writer's disk is lost.** The writes since the last upload: at most the upload interval plus the upload time. The write log is on the writer's disk, not in the bucket. In the crash loop below, 315 of 894 accepted writes were lost with the disk, all of them after the last manifest. Other engines keep the log in the bucket or in a queue (`docs/MARKET.md` section 5); Magpie does not in this version.
+
+**Tests** (8 tests with the servers as processes and a MinIO that the test starts; `MINIO_BIN=<minio> cargo test --release -p magpie-server --test s3`). The counts below are what one run printed; they change with timing from run to run (a second run on the merged code: 8 of 8 passed, 190 writes accepted and 30 lost in the kill test, 20 kills and 0 wrong stores in the crash loop). The crash loop and the cold queries have result files.
+- Writer and reader: 425 writes; the reader's answers equal the writer's; 73 manifests checked, none named a missing object; page 2 of a list did not change after a refresh.
+- Killed writer: 190 writes accepted, 164 in the store of the new writer, 26 lost, all after the last manifest.
+- Second writer: refused; with take-over the first one is fenced.
+- A folder that differs from the bucket: each rule of D64, one by one.
+- Cleanup with a slow reader: the reader held an old manifest past the grace time; 1 missing object, 1 retry, 72 of 72 answers right.
+- Cache limit of 1,048,576 bytes: the most seen was 1,048,627 (51 bytes are the cache's own note file).
+- **Crash loop**: 20 kills of the writer at random moments; each new writer on an empty folder had exactly the first S accepted writes (S: the write number of the manifest it started from). 0 wrong stores.
+- **Cold queries** (a new reader, an empty cache; counts, no times): a store of 11,947,869 bytes in 25 files, 256 KB blocks. Open: 27 requests, 889,798 bytes. First word count: 6 requests, 6,553,600 bytes. Second run of each of 10 queries: 0 requests. The store is too small to say what a large one costs.
+- **12 planted bugs, each made a test fail** (manifest before its files; no "only if not there" on the manifest; cleanup ignores the grace time; restore takes an older manifest; no retry after a missing file; lease never checked; delete files not uploaded; cache never evicts; an idle writer does not renew; a fenced writer accepts writes; folder not checked against the bucket; an older folder becomes the writer). The run with no bug passed 8 of 8.
+
+**Limits.**
+- **Not run on real S3**: speed, cost, error answers, and the 409 answer for two conditional writes at once are unknown.
+- Not with tenants: `--s3` with `--tenants-dir` is refused (D66).
+- Not tested: files above 10 MB (multipart uploads), `--retention` with `--s3`, a missing file in the middle of an export, many readers at once, the memory of a reader.
+- The lease and the cleanup compare the bucket's object time with the local clock. A clock that is wrong by more than the lease breaks the lease check, not the fencing.
+- A network that is down for longer than the lease lets another writer start. The first one is fenced when the network is back; its writes of that time stay on its disk only.
+- A first upload of a big store blocks the start. Cleanup lists every object of the prefix each run, and shares one thread with the uploads.
+- Not built: the write log in the bucket; one packed object per segment for a faster open; upload of merged segments only.

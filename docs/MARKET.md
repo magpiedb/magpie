@@ -151,7 +151,7 @@ These are store features that most products have, or that the strongest complain
 9. **Import in time order**: built (D53 to D55, F40, ANU-32): one command, three formats, a memory limit for new data. Open: the memory limit when stored spans are replaced; old data into a live store; times.
 10. **Export**: built (D45, F36, ANU-59): all rows of a filter as JSON lines, as a stream. Times not measured. 9 of 10 export.
 11. **A time series grouped by a field**, and percentiles of cost and tokens: built (D43, F34, ANU-60); speed not measured. The base of every dashboard.
-12. **Real Amazon S3** (ANU-24).
+12. **Real Amazon S3** (ANU-24). Built and tested on a localhost MinIO (D61 to D66, F44, ANU-67): a server that uploads and starts from the bucket, read-only servers on the bucket, one writer by lease and manifest number, cleanup. Open: a run on real S3; tenants; the write log is on the writer's disk.
 
 ### Should have
 
@@ -212,7 +212,7 @@ Heavy data set (4.8 GB of made-up text), warm median in ms, every answer checked
 | A paid cloud service | yes | not found (Datadog owns it since 2025) | yes | yes | not checked | **no** |
 | Years in production | many | some | few | many | many | **none** |
 | Runs inside the app | chDB | no | no | no | yes | yes |
-| Data on S3 | not checked | yes | no | not checked | not checked | **prototype** (ANU-67, ANU-24) |
+| Data on S3 | not checked | yes | no | not checked | not checked | **a mode of the server, tested on MinIO only** (F44); real S3 open (ANU-24) |
 
 Sources for this table: the reports of parts 2 and 3. A cell is what the public docs say, not a test. "Not found": the pages read do not show it. "Not checked": the reports do not cover it.
 
@@ -247,7 +247,7 @@ Selected public reports (issue lists, forums; 10 each for ClickHouse, Elasticsea
 1. **Disk is our measured loss** against ClickHouse, Quickwit and OpenObserve (0.72 against 0.33 to 0.41). ANU-69.
 2. **Run again before any claim** (ANU-70): ClickHouse with word positions; chDB; SQLite with tuned indexes; current DuckDB; and NightsWatchDB, IMBH and Zenith on our data with checked answers. On current Magpie code.
 3. **"Runs inside your app" and "data on S3" are not ours alone** (chDB, DuckDB, SQLite, LanceDB, IMBH, WispTraceDB). What no store in these tables shows together: phrase search with an index, questions over the steps of one trace, sums, deletes for privacy, and one small program.
-4. **S3**: say "prototype" until real S3 is tested. Our plan matches what the others do (a wait before old files are deleted: 30 minutes in our design, 32 minutes in Quickwit, 1 hour in Tempo, 2 hours in Loki). Our gap: the write log is on the writer's disk, so the writes since the last upload are lost with that disk; Tempo and GreptimeDB can keep the log in Kafka.
+4. **S3**: say "tested on a local copy of S3 only" until real S3 is tested (F44). Our plan matches what the others do (a wait before old files are deleted: 30 minutes in our design, 32 minutes in Quickwit, 1 hour in Tempo, 2 hours in Loki). Our gap: the write log is on the writer's disk, so the writes since the last upload are lost with that disk; Tempo and GreptimeDB can keep the log in Kafka.
 5. **The field is filling.** Six small stores for agent traces, five of them from 2026.
 
 ### Ideas for our own page (from theirs)

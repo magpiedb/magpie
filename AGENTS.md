@@ -64,7 +64,7 @@ bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, in
 bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
 bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
 crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. README.md has the API and the GenAI mapping
-crates/s3/          magpie-s3: S3 prototype (push, pull, range Directory, CAS check, delay proxy). docs/S3.md
+crates/s3/          magpie-s3: the library `magpie_s3` (writer with uploads, lease and cleanup; reader with a block cache) that `magpie-server --s3` uses, and the old prototype commands. docs/S3.md; F44
 bench/SPEC.md       the benchmark contract: 8 queries with known answers
 bench/gen.mjs       makes data/<profile>/spans.ndjson + truth.json (data/ is not in git)
 bench/real/         makes data/real-swe-smith and data/real-wildchat from public data sets (real text)
@@ -114,7 +114,7 @@ cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm
 target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl     # a new API key: the file line on stdout, the key once on stderr
 ```
 
-S3 prototype against a local MinIO: the full command list is in `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
+S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` (checked 2026-11-30; without `MINIO_BIN` each test prints SKIPPED, which is not a pass). `crates/server/tests/s3-planted.sh <out>` plants 12 bugs (feature `planted-bugs`; never in a normal build). The prototype commands: `docs/S3.md` section 4 (checked 2026-11-29). dl.min.io no longer serves MinIO binaries (410 Gone, the project is archived). Use the Homebrew bottle without installing it: `brew fetch --force-bottle minio`, then extract `bin/minio`. Its bucket PUT can fail just after `/minio/health/ready` says ready: retry it.
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q21 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
@@ -212,6 +212,15 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - `write_scores` normalizes before the log record: a record never holds a NaN.
 - Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
 - The cascade of session scores is in `delete_inner` and in `commit_inner` (drop only). The references are `State::delete_traces`, `State::drop_before`, `Model::empty_sessions`.
+- `magpie_s3::Bucket` has its own tokio runtime: never call it from async code (use `spawn_blocking`).
+- MinIO takes a folder in its data dir as a bucket: `mkdir <data>/<bucket>` before start, no request needed.
+- A PUT that a killed process had sent can still land in MinIO after the kill. Do not read "what was uploaded" from the bucket right after `kill -9`; read it from the next writer's start.
+- A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
+- A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
+- A test must not need a write rate: other agents' disk flushes make writes 5 times slower. Wait for a count of writes.
+- Segment delete files (`<segment>.<opstamp>.del`) can repeat across two writers that start from one commit. Never key an object or a cache block by file name alone (D62).
+- A store folder filled from outside needs Tantivy's `.managed.json`, or files of merged-away segments stay until the next open.
+- A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
