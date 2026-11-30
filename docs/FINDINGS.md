@@ -1783,3 +1783,45 @@ After every kill the store equals the reference: no trace is half deleted, and t
 - Times: not measured (ANU-63). Before the limit is raised, a text just under it must be timed.
 
 **Tests.** The model test's reference does `contains` the plain way on its own words; its generator makes 18 kinds of such queries (pieces from the start, the middle and the end of words, across two words, across a sign, Han, Thai and Korean pieces, near misses) and a test counts that each kind is made often and that both answers (found, not found) are common. `languages.rs` has cases for Thai, Korean, Chinese, German, Hindi, Greek, Turkish, Russian and the JSON prompt. 23 new shared examples. 11 planted bugs each failed a test. Two of them passed the model test at first: the near misses were made too rarely; and after a change of the generator, a bug that had been caught was no longer caught (the earlier catch was luck). Each rule has a kind of its own now.
+
+## F39. More facts per model call: cached and reasoning tokens, time to first token, cost from a price table, search in errors
+
+**Status: BUILT, answers checked, bytes measured** (`crates/core/tests/usage.rs`, `crates/server/tests/usage.rs`, the model test, `results/stress-crash-anu43-disk.json`, `results/stress-crash-anu43-os.json`, `results/usage-size-small-plain.json`, `results/usage-size-small-usage.json`, `results/planted-bugs-anu43.jsonl`). **Times: NOT MEASURED** (ANU-63). Date: 2026-11-30. Ticket ANU-43. Decisions D49 to D52. One machine, made-up data and prices.
+
+**What was wrong.** A span had input tokens, output tokens and one cost. 7 of 10 products document cached tokens and 5 have a time to first token (`docs/MARKET.md`). Without them a team cannot see how much of its bill the cache saves, how long a user waits for the first word, or search the text of its errors.
+
+**What a user gets.**
+- Seven more fields on a span, in every door: `cacheReadTokens`, `cacheWriteTokens` (parts of `inputTokens`), `reasoningTokens` (a part of `outputTokens`), `timeToFirstTokenMs` (milliseconds after the start of the span), `inputCost`, `outputCost` (parts of `cost`), `costComputed`.
+- Total tokens stay `inputTokens + outputTokens`: a cached token is never counted twice. A span with a part above its whole is refused with a message that says why (D49).
+- A trace and a session carry the sums of the parts. A trace also has its own time to first token: from the start of the trace to the earliest first token of any of its spans, which is what the user waited for (D50).
+- The saved sums per hour, kind and model have 6 more sums, so "cached tokens per model per hour" does not read spans. Six more metrics in an aggregate, each also with percentiles: `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `inputCostNanos`, `outputCostNanos`, `timeToFirstTokenMs`. A span with no time to first token (or no cost part) does not count in a percentile.
+- A price table (dollars per million tokens, by exact model name; `Options::prices`, `magpie-server --prices FILE`, the `prices` option in Node and Python): a span with tokens and no cost gets its cost once, at write time, stored with `costComputed: true`. A given cost wins. A model that is not in the table gets no cost. A new table changes new spans only. No price list ships (D51).
+- `{"errorText": {"words": "timeout"}}` searches the error message, with `words`, `phrase`, `contains` and `prefix`. `text` still means input and output (D52).
+- The server maps the OpenTelemetry names (`gen_ai.usage.cache_read.input_tokens`, `cache_creation` and `cache_write`, `gen_ai.usage.reasoning.output_tokens`, `gen_ai.response.time_to_first_chunk` in seconds) and the names of OpenLLMetry, OpenInference and the Vercel AI SDK (`crates/server/README.md`).
+
+**What the providers say (read 2026-11-30).** The OpenTelemetry registry says input tokens "SHOULD include cached tokens", and the cache and reasoning counts "SHOULD be included in" the input or output count ([registry](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md)). Anthropic's API gives input tokens WITHOUT the cached ones ([doc](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)); the official OTel instrumentation adds them before it sends. So the server has one guess: a part above its whole means that the sender left the parts out, and the server adds them (the old count stays in the attributes). A sender that leaves out parts smaller than the count cannot be seen: its totals are too low.
+
+**Disk** (`bench/gen.mjs small`, 809,982 spans, one load each through the Node package: `node bench/node/usage-size.mjs bindings/node data/small/spans.ndjson <dir> plain|usage`).
+
+| Load | Bytes of the store |
+|---|---|
+| No span has the new fields | 640,669,444 |
+| All six fields on the 360,207 model calls | 661,946,701 |
+
+That is 59 bytes for each span that has all six fields (the stored values 44, the columns 11, the traces index 4). The text files (`.idx`, `.pos`, `.term`) are the same to the byte. A span without the fields costs nothing: the same data loaded by the code before this change and by this code gave 614,290,586 and 614,150,475 bytes (one load each with `magpie-bench ingest`; no result file was kept).
+
+**Tests.**
+- The model test's reference has the rules (`settle_cost`, `summarize`); `model_small` printed 957 sums of a usage field, 348 from the saved sums, 139 percentiles of time to first token, 81 computed costs, 250 error searches.
+- 17 planted bugs, all caught (`results/planted-bugs-anu43.jsonl`): 15 in the core (each caught by the model test too; one only there, and it now has a fixed test), 2 in the server mapping.
+- Crash test with the new fields in its reference: 20 kills each with `disk` and `os`, 0 writes lost.
+- 23 new shared examples (`testdata/query-examples.json`) run by the server, Node and Python.
+- A store made before this change is refused: "format magpie schema 6, this build reads magpie schema 7".
+- The model test's generator changed, so three bugs were planted again in the rule of F38 (`contains::query`: prefix mode with an open start, a closed last word, open middle words): `model_small` failed on each.
+
+**Two bugs found on the way.** (1) After the rebase on F38, a `contains` query on `errorText` would have searched the input: the field list was named in two places. Fixed. (2) A computed cost above 9 million dollars for one span was 1 nano-dollar off. The rule is a plain float now; it is exact up to about 2 million dollars per span, and the docs say so.
+
+**Limits.**
+- No text search inside attribute values (metadata): Tantivy keeps each value as one whole term. Exact match works. A word search needs a second field; its size is not measured.
+- Price table: exact model names, one price per model (no price steps, no batch price), one table for all tenants, read at start only.
+- Not built: ranges of the new trace totals in a trace filter; token counts by kind of content (audio, image); the Mastra adapter does not fill the new fields.
+- Times: not measured. To time on a quiet machine: load speed and Q6, Q14, Q18, Q19 on `small`, and the live scenario (a commit reads 6 more columns per span).

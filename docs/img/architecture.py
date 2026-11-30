@@ -147,7 +147,7 @@ def engine():
             p.arrow(275, y - 30, 275, y - 1)
     p.frame(565, 120, 470, 1040, "On disk: one folder")
     p.box(589, 180, 422, 240, "Span index", "One document per span.\n- All words of input and output, with their positions, so phrases work.\n"
-          "- Columns for time, kind, model, user, session, tokens, cost, errors.\n- The full span, compressed.", "built", size=18)
+          "- Columns for time, kind, model, user, session, tokens, cost, time to first token, errors.\n- The full span, compressed.", "built", size=18)
     p.box(589, 445, 422, 250, "traces/ index", "Small rows that the writer keeps exact:\n- one summary per trace\n- one row per session\n- scores\n"
           "- saved sums per hour, kind and model\n- one commit record, for the repair", "built", size=18)
     p.box(589, 715, 422, 200, "Merges and retention", "Small files are joined in the background, only neighbours in time, up to a size cap. So each file covers one stretch of time, and data older than N days goes as whole files.", "built", size=18)
@@ -160,7 +160,7 @@ def engine():
         ("get_trace / trace_spans", "Every span of one trace: the tree. For a big trace: a light list, page by page."),
         ("find_traces", "A tool failed AND model X ran in another span. Also by the cost, time and tokens of a trace. Joins compare trace numbers, not id text."),
         ("find_sessions", "One row per conversation, with its totals."),
-        ("aggregate", "Tokens, cost, errors, percentiles, per model, user, tag or hour, also per hour and model. Whole hours come from saved sums."),
+        ("aggregate", "Tokens (also cached and reasoning), cost, time to first token, errors, percentiles, per model, user, tag or hour, also per hour and model. Whole hours come from saved sums."),
         ("Lists", "The newest files first, then stop. A cursor for the next page. Short previews."),
     ]
     y = 180

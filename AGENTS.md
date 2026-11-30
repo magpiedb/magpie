@@ -185,6 +185,14 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Several pieces may match at most 16,384 words per segment (`MAX_WORDS`). The error comes from Tantivy while the query runs; `From<TantivyError>` in `lib.rs` maps it to `InvalidQuery` by the start of its message. If the Tantivy version changes, the test `inside_a_word_limit` must still pass.
 - The rule of `contains` is in `contains::query` and in `phrase_in` of `tests/model.rs`: change them together.
 - A planted bug that the model test catches can be caught by luck. After any change of the generator, plant the bugs again. Each rule needs a kind of its own that is made often (`INSIDE_KINDS`, test `inside_text_kinds`).
+- `inputTokens` and `outputTokens` hold their parts (D49). Never add `cacheReadTokens`, `cacheWriteTokens` or `reasoningTokens` to a total.
+- The usage columns of a span are written only when the value is above 0 (the time and the costs: when set). A percentile of the three token parts takes "no value" as 0 (`Metric::none_is_zero`); a time or a cost never.
+- The cost is settled in `Store::add` before the log record (`Span::settle_cost`, D51). Replay never computes a cost.
+- A saved-sum row has 10 sums (`rollup::values`). A new sum goes into `values`, `SPAN_COLS`, `f::RU_MORE` and `Metric::saved`.
+- The reference copies of the usage rules: `settle_cost` and `summarize` in `tests/model.rs`, `expect_ref` and `usage` in `stress/src/main.rs`.
+- A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).
+- In `testdata/query-examples.json`, cases after the `write` case see 5 more spans. Put new cases that do not need them above it.
+- In answers, the usage fields are left out when 0 or not set: clients read them with a default.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).

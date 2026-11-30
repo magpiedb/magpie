@@ -58,7 +58,7 @@ The four research reports with every link are in `docs/market/`:
 | Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | partly: `get_trace` returns full spans only | ANU-57 |
 | Word search over inputs and outputs | 5 yes, 3 substring only | words and phrases, newest first, in a time range, with other filters | yes | |
 | Substring search | 4 | a second search mode | yes (D48, F38): `contains` and `prefix`, read from the word list of each segment, no extra index; not byte-exact; a limit of 16,384 matching words for a text of several pieces. Times not measured | ANU-42 |
-| Search in metadata and errors | 3 of 11 (F22) | index those texts too | no | ANU-43 |
+| Search in metadata and errors | 3 of 11 (F22) | index those texts too | partly (D52, F39): `errorText` searches error messages (words, phrase, contains, prefix). Attribute values: exact match only | |
 | No cut of the indexed text | LangSmith keeps 2,000 tokens per field, Datadog 20,500 characters | index all text, with a test | yes (F15, F16) | |
 | Filters by metadata, tag, user, session, time, errors, score | 10 | fast, with cursor pages; "root span has X" and "any span has X" | yes; the root span: `root` (D38) | |
 | Filters by cost, latency, tokens of a trace; OR and NOT | 10 have filters; 3 have SQL; 2 have no OR | filters on trace totals; AND, OR, NOT as typed JSON | yes (D38, F31): `and`, `or`, `not` on span and trace filters; ranges of span count, error count, tokens, cost, duration. Speed of the new shapes: not measured | ANU-44 |
@@ -73,11 +73,11 @@ The four research reports with every link are in `docs/market/`:
 
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
-| Cost per span, fixed when written | 10 have a price table; 3 say old spans keep the old cost | keep the cost as written; sum by model, user, day | yes: the caller gives the cost; sums are saved per hour, kind and model. No price table | ANU-43 |
-| Usage as a map: cache read and write, reasoning, audio | 3 yes, 4 partly; cache tokens alone: 7 | sums on any key of the map | no: input and output tokens only | ANU-43 |
-| Time to first token | 5 | a field per span; percentiles of it | no | ANU-43 |
+| Cost per span, fixed when written | 10 have a price table; 3 say old spans keep the old cost | keep the cost as written; sum by model, user, day | yes (D51, F39): given, or computed at write from a price table (`--prices`); input and output cost apart; old spans keep their cost; sums are saved per hour, kind and model. No price list ships | |
+| Usage as a map: cache read and write, reasoning, audio | 3 yes, 4 partly; cache tokens alone: 7 | sums on any key of the map | partly (D49, F39): cache read, cache write, reasoning, with saved sums. No audio or image counts | |
+| Time to first token | 5 | a field per span; percentiles of it | yes (D50, F39): a field per span, a percentile, a value per trace | |
 | Dashboards: a time series grouped by a field | 6 yes, 4 partly | count, sum or percentile per time bucket and per group, with any filter | yes (D43, F34): one query gives count, sums and percentiles (duration, cost, tokens) per time bucket and per value of a field, a tag or an attribute path, with any filter; `sort` and `limit` keep the top series. Per hour and per model or kind comes from the saved sums. Not built: time zones, empty buckets, two fields with no time. Speed not measured | ANU-60 |
-| Percentiles | 8 | p50 to p99 of duration, cost, tokens | partly: duration only (D29) | ANU-60 |
+| Percentiles | 8 | p50 to p99 of duration, cost, tokens | yes (D43, F34, F39): duration, cost, tokens, cached and reasoning tokens, time to first token | |
 | Alerts | 7 | the same sum every minute, cheap | partly: the query exists; sending alerts is not ours | |
 | Metrics API | 5 | one call: measures, groups, filters, top-N | yes (`aggregate`) | |
 | Export | 9 yes, 1 partly; to a bucket on a timer: 3, on top plans | all rows of a time range by cursor; Parquet or JSON lines to object storage | partly (F36): JSON lines as a stream, by filter and time range. No Parquet, no export to a bucket on a timer | ANU-59 |
@@ -139,7 +139,7 @@ These are store features that most products have, or that the strongest complain
 1. **Keep N days**: built (D40, F33, ANU-37). Old data goes as whole files. 9 of 10 have retention in some form.
 2. **Deletes**: built (D46, D47, F37, ANU-38): many trace ids in one call, all data of a user or a session, by filter, with a count; the bytes go with a purge. Open: the cost of a purge, and the merge rule after a big delete (ANU-65). No product has "delete a user" as one call.
 3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
-4. **Data model**: usage as a map with cache and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), search in errors and metadata (ANU-43).
+4. **Data model**: built (D49 to D52, F39, ANU-43): cached and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), cost from a price table, search in errors. Open: text search inside metadata values; times.
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
 6. **Substring search**: built (D48, F38, ANU-42): `{"contains": ...}` and `{"prefix": ...}`. Open: times; the word limit on real text. 4 of 10 have it.
 7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. Times not measured. 13 complaints.
