@@ -526,10 +526,14 @@ impl Writer {
                         let before = p.facts.len();
                         p.facts.retain(|x| x.span_id != fact.span_id);
                         // No delete when the span is surely new: not written since the last commit, and its trace
-                        // is either remembered without it or was deleted in this commit. A delete costs a lookup
-                        // in every segment at commit time, and most upserts are the first write of a span.
+                        // is new (no summary in the index, so no span there: `number`), is remembered without
+                        // it, or was deleted in this commit. A delete costs a lookup in every segment at commit
+                        // time, and most upserts are the first write of a span. Tantivy also keeps every delete
+                        // in memory while a merge runs: an import of 810,000 spans of new traces peaked at 613 MB
+                        // with a delete per span and at 232 and 256 MB without (ANU-32, `results/import-small*.json`).
                         // ponytail: linear scan of the trace's spans per upsert; a set per trace if traces get huge.
                         let in_index = !p.reset
+                            && !p.new
                             && self.cache.traces.get(&trace_id).is_none_or(|c| c.facts.iter().any(|x| x.span_id == fact.span_id));
                         if before != p.facts.len() || in_index {
                             p.replaced.insert(fact.span_id.clone());
