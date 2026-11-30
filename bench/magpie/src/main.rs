@@ -7,6 +7,7 @@
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
 //   | zstd<level>-b<block bytes> (doc store settings, for example zstd9-b262144)
 //   magpie-bench repeats <spans.ndjson> <out.json> [full-history]   (how much of the text is a repeat: repeats.rs)
+//   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [options]   (the design of docs/DESIGN-PIECES.md measured: pieces.rs)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -21,6 +22,7 @@ use magpiedb::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod pieces;
 mod repeats;
 
 const COMMIT_EVERY_BYTES: u64 = 64 << 20; // same as bench/tantivy
@@ -805,6 +807,7 @@ fn main() -> magpiedb::Result<()> {
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("pieces") => Ok(pieces::main(&a[2..])),
         Some("repeats") => {
             repeats::run(&a[2], &a[3], a.get(4).is_some_and(|m| m == "full-history"));
             Ok(())

@@ -48,6 +48,33 @@ pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability
 #[doc(hidden)]
 pub use store::testing;
 
+/// Not an API. The tokenizer and the schema of the store, for `magpie-bench pieces` (ANU-72): it measures a design
+/// with the store's own word rules and fields, in an index of its own. Nothing here changes what the store does.
+#[doc(hidden)]
+pub mod internals {
+    pub use crate::tokenizer::{analyzer, WordTokenizer, MAX_WORD_BYTES, NAME as TOKENIZER};
+
+    /// The schema of both indexes of a store.
+    pub fn schema() -> tantivy::schema::Schema {
+        crate::span::schema()
+    }
+
+    /// Makes the document of a span as the writer makes it, but for the trace number (`trace_num`), which the
+    /// writer adds. The schema can have more fields than the store's.
+    pub struct SpanDocs(crate::span::Fields);
+
+    impl SpanDocs {
+        pub fn new(schema: &tantivy::schema::Schema) -> crate::Result<SpanDocs> {
+            crate::span::Fields::new(schema).map(SpanDocs)
+        }
+
+        pub fn doc(&self, mut span: crate::Span) -> crate::Result<tantivy::TantivyDocument> {
+            span.normalize();
+            self.0.to_doc(span)
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("index: {0}")]

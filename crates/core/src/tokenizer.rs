@@ -32,11 +32,11 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, TokenStream, Tokenizer};
 
-pub(crate) const NAME: &str = "magpie";
+pub const NAME: &str = "magpie";
 /// Words of this many bytes or more are not indexed.
-pub(crate) const MAX_WORD_BYTES: usize = 256;
+pub const MAX_WORD_BYTES: usize = 256;
 
-pub(crate) fn analyzer() -> TextAnalyzer {
+pub fn analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(WordTokenizer::default()).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
 }
 
@@ -140,12 +140,13 @@ fn char_at(text: &str, i: usize) -> (char, usize) {
     (c, c.len_utf8())
 }
 
+/// The words of a text with their positions and byte places, before the long words are dropped and before lower case.
 #[derive(Clone, Default)]
-pub(crate) struct WordTokenizer {
+pub struct WordTokenizer {
     token: Token,
 }
 
-pub(crate) struct WordTokenStream<'a> {
+pub struct WordTokenStream<'a> {
     text: &'a str,
     /// Byte offset of the next character to read.
     at: usize,

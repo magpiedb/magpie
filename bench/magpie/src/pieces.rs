@@ -1,0 +1,1228 @@
+// `magpie-bench pieces`: the design of docs/DESIGN-PIECES.md with real bytes and counted work (ANU-72, step 1).
+// It does not change the store. It builds two throw-away Tantivy indexes in a work folder, from one data file:
+//   pieces:  the documents of the design (piece documents, span documents with recipe columns and inline texts)
+//   today:   the same spans with their whole texts, as the store writes them now (the control)
+// Both have the store's schema and tokenizer (`magpiedb::internals`), the same commits and the same merges.
+// Counts and bytes only. No clock.
+//
+//   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [full-history] [target=1024]
+//                       [no-known-end] [sizes-only] [name=<data set>] [run-bits=20] [hour-time]
+//
+// What it checks, and stops on:
+//   - the words and positions of the pieces of a text, put together, are the words and positions of the text (C1)
+//   - a piece that is not the last of its text has 8 positions or more (C2)
+//   - the recipe columns read back equal after the merges of segments, value by value, in order
+//   - every answer of the two-step search is the set of spans that a scan of the raw texts finds
+// `sizes-only`: only the pieces index and its bytes (for other piece sizes and rules).
+// `full-history`: as `magpie-bench repeats`: the input of each model call is the whole context before it.
+// `run-bits=N`: another coding of the recipe values (see `runs`). `hour-time`: a piece holds the start of its hour.
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use magpiedb::internals::{self, SpanDocs, WordTokenizer};
+use serde_json::{json, Value};
+use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, TokenStream, Tokenizer};
+
+use super::In;
+
+mod index;
+mod query;
+
+/// A text under this many bytes stays on the span, as today.
+const INLINE_UNDER: usize = 256;
+/// A piece that is not the last of its text has this many positions or more (C2).
+pub const MIN_WORDS: u32 = 8;
+/// The end of a text with no word in it stays in the recipe, up to this many bytes.
+const END_BYTES: usize = 256;
+const HOUR_MS: i64 = 3_600_000;
+/// Both indexes commit after this much text, and the commits of this much text are merged into one segment.
+/// The stores of today have 3 to 8 segments on these data sets (`results/disk-parts-*.json`).
+const COMMIT_BYTES: u64 = 64 << 20;
+const GROUP_BYTES: u64 = 600 << 20;
+pub const NONE: u32 = u32::MAX;
+
+pub struct Opt {
+    pub file: String,
+    pub work: PathBuf,
+    pub out: String,
+    pub name: String,
+    pub zstd: i32,
+    pub block: usize,
+    pub full: bool,
+    pub target: usize,
+    pub known_end: bool,
+    pub sizes_only: bool,
+    /// The low bits of a recipe value that hold the length of a run (design: 20). 0: one value per piece.
+    pub run_bits: u32,
+    /// A piece holds the start of its hour, not the start time of the span that made it.
+    pub hour_time: bool,
+}
+
+// ---------- small tools ----------
+
+/// FNV-1a: the token cache is asked once per word of the text.
+#[derive(Default)]
+pub struct Fnv(u64);
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, b: &[u8]) {
+        let mut h = if self.0 == 0 { 0xcbf2_9ce4_8422_2325 } else { self.0 };
+        for x in b {
+            h = (h ^ *x as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = h;
+    }
+}
+type FnvMap<K, V> = HashMap<K, V, BuildHasherDefault<Fnv>>;
+
+pub fn hash64(x: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new(); // SipHash with fixed keys: the same on every run
+    x.hash(&mut h);
+    h.finish()
+}
+
+/// 128 bits for "the same piece". The bench also compares the bytes; the design would use a cryptographic hash.
+fn hash128(b: &[u8]) -> u128 {
+    (hash64(b) as u128) << 64 | hash64((0x9e37_79b9u64, b)) as u128
+}
+
+/// `PIECES_PLANT=<name>` plants one bug, to see that a check catches it (AGENTS.md). Never set it for a result.
+/// The names: end-mark-early, left-without-end-mark, right-without-start-mark, no-run-border, no-middle (the search); cut-inside-word,
+/// cut-after-backslash, seven-words (the cutter); recipe-order (the recipe column).
+pub fn plant(name: &str) -> bool {
+    static PLANT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PLANT.get_or_init(|| std::env::var("PIECES_PLANT").unwrap_or_default()) == name
+}
+
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+// ---------- the tokenizers ----------
+
+/// A word of the store's tokenizer before the filters: its position and its bytes in the text.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tok {
+    pos: u32,
+    from: u32,
+    to: u32,
+}
+
+thread_local! {
+    /// The words that `Tap` saw in the last text of this thread.
+    static RAW: RefCell<Vec<Tok>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Notes every word of the tokenizer inside it, before a filter drops the long ones.
+#[derive(Clone)]
+struct Tap<T>(T);
+struct TapStream<S>(S);
+
+impl<T: Tokenizer> Tokenizer for Tap<T> {
+    type TokenStream<'a> = TapStream<T::TokenStream<'a>>;
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        RAW.with(|r| r.borrow_mut().clear());
+        TapStream(self.0.token_stream(text))
+    }
+}
+
+impl<S: TokenStream> TokenStream for TapStream<S> {
+    fn advance(&mut self) -> bool {
+        if !self.0.advance() {
+            return false;
+        }
+        let t = self.0.token();
+        RAW.with(|r| r.borrow_mut().push(Tok { pos: t.position as u32, from: t.offset_from as u32, to: t.offset_to as u32 }));
+        true
+    }
+    fn token(&self) -> &Token {
+        self.0.token()
+    }
+    fn token_mut(&mut self) -> &mut Token {
+        self.0.token_mut()
+    }
+}
+
+/// The store's analyzer (`internals::analyzer`: the word tokenizer, no long words, lower case), with a tap on the
+/// tokenizer. `same_as_the_store` checks that the two give the same words.
+fn tapped() -> TextAnalyzer {
+    TextAnalyzer::builder(Tap(WordTokenizer::default())).filter(RemoveLongFilter::limit(internals::MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
+pub const START: &str = "\u{1}";
+pub const END: &str = "\u{2}";
+
+/// The tokenizer of a piece (design 1.2): the start mark at position 0, each word at its position plus 1, the end
+/// mark at "number of positions plus 1". It sees the words before the long ones are dropped.
+#[derive(Clone)]
+struct Marked<T> {
+    inner: T,
+    out: Token,
+}
+struct MarkedStream<'a, S> {
+    inner: S,
+    out: &'a mut Token,
+    state: u8,
+    end_pos: usize,
+    len: usize,
+}
+
+impl<T: Tokenizer> Tokenizer for Marked<T> {
+    type TokenStream<'a> = MarkedStream<'a, T::TokenStream<'a>>;
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        MarkedStream { inner: self.inner.token_stream(text), out: &mut self.out, state: 0, end_pos: 1, len: text.len() }
+    }
+}
+
+impl<S: TokenStream> TokenStream for MarkedStream<'_, S> {
+    fn advance(&mut self) -> bool {
+        let mark = |out: &mut Token, text: &str, pos: usize, at: usize| {
+            out.text.clear();
+            out.text.push_str(text);
+            (out.position, out.offset_from, out.offset_to, out.position_length) = (pos, at, at, 1);
+        };
+        match self.state {
+            0 => {
+                mark(self.out, START, 0, 0);
+                self.state = 1;
+            }
+            1 if self.inner.advance() => {
+                // A copy: the tokenizer inside counts its positions in its own token.
+                let t = self.inner.token();
+                self.out.text.clear();
+                self.out.text.push_str(&t.text);
+                (self.out.position, self.out.offset_from, self.out.offset_to) = (t.position + 1, t.offset_from, t.offset_to);
+                self.end_pos = t.position + 2;
+            }
+            1 => {
+                mark(self.out, END, self.end_pos - (plant("end-mark-early") && self.end_pos > 1) as usize, self.len);
+                self.state = 2;
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn token(&self) -> &Token {
+        self.out
+    }
+    fn token_mut(&mut self) -> &mut Token {
+        self.out
+    }
+}
+
+pub const PIECE_TOKENIZER: &str = "magpie_piece";
+
+pub fn piece_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Marked { inner: WordTokenizer::default(), out: Token::default() })
+        .filter(RemoveLongFilter::limit(internals::MAX_WORD_BYTES))
+        .filter(LowerCaser)
+        .build()
+}
+
+/// (position, word) of a text, as the store indexes it.
+pub fn words(an: &mut TextAnalyzer, text: &str) -> Vec<(u32, String)> {
+    let mut ts = an.token_stream(text);
+    let mut out = Vec::new();
+    while ts.advance() {
+        out.push((ts.token().position as u32, ts.token().text.clone()));
+    }
+    out
+}
+
+// ---------- the data file ----------
+
+pub struct Row {
+    pub seq: u32,
+    pub new_trace: bool,
+    pub span: In,
+    pub line_bytes: u64,
+    /// Text bytes of the line as it is in the file (input + output), before `full-history` changed the input.
+    pub file_text_bytes: u64,
+}
+
+/// Every span of the file, in file order. `full`: the input of a model call is its whole context (repeats.rs).
+pub fn read(file: &str, full: bool, mut f: impl FnMut(Row)) {
+    let mut r = BufReader::with_capacity(8 << 20, File::open(file).unwrap_or_else(|e| panic!("{file}: {e}")));
+    let (mut line, mut trace, mut context, mut seq) = (String::new(), String::new(), String::new(), 0u32);
+    let mut done: HashSet<u64> = HashSet::new();
+    while r.read_line(&mut line).unwrap() > 0 {
+        if line.trim().is_empty() {
+            line.clear();
+            continue;
+        }
+        let mut span: In = serde_json::from_str(&line).expect("bad span line");
+        let new_trace = seq == 0 || span.trace_id != trace;
+        if new_trace {
+            assert!(done.insert(hash64(&span.trace_id)), "the spans of trace {} are not together in the file", span.trace_id);
+            trace.clone_from(&span.trace_id);
+            context.clear();
+        }
+        let file_text_bytes = (span.input.len() + span.output.len()) as u64;
+        if full && span.span_type == "model_generation" {
+            context.push_str(&span.input);
+            span.input.clone_from(&context);
+            context.push('\n');
+            context.push_str(&span.output);
+            context.push('\n');
+        }
+        f(Row { seq, new_trace, span, line_bytes: line.len() as u64, file_text_bytes });
+        seq += 1;
+        line.clear();
+    }
+}
+
+// ---------- the cutter (design 2.1) ----------
+
+pub struct Cutter {
+    gear: [u32; 256],
+    shift: u32,
+    min: usize,
+    max: usize,
+    known_end: bool,
+    raw: WordTokenizer,
+    scratch: Vec<Tok>,
+}
+
+/// The pieces of one text.
+#[derive(Default)]
+pub struct CutText {
+    /// The number of each piece in its trace, in the order of the text.
+    pub ords: Vec<u32>,
+    /// The first position (a position of the text) of each piece.
+    pub first_pos: Vec<u32>,
+    /// Where the end bytes start.
+    pub end: usize,
+    /// (number, bytes of the text) of the pieces that are new in their trace and hour.
+    pub new: Vec<(u32, std::ops::Range<usize>)>,
+    /// The words of a piece alone are not the words of the text there (C1), or a middle piece is too short (C2).
+    pub c1_bad: u32,
+    pub c2_bad: u32,
+    pub taken_by_start: u32,
+    pub biggest: usize,
+}
+
+struct Known {
+    ord: u32,
+    /// (positions, words, hash of the words) of the piece when it is tokenized alone.
+    sig: (u32, u32, u64),
+    bytes: Box<[u8]>,
+}
+
+struct Tail {
+    len: usize,
+    hash: u128,
+    positions: u32,
+}
+
+/// What the writer would keep for a trace it has in memory (design 4.2): its pieces by hash, per hour.
+#[derive(Default)]
+pub struct TraceTable {
+    next_ord: u32,
+    known: HashMap<(i64, u128), Known>,
+    /// The pieces that ended a text, by hour and their first 16 bytes.
+    tails: HashMap<(i64, [u8; 16]), Vec<Tail>>,
+}
+
+/// The words of a text and the places where a cut changes no word.
+struct Places<'a> {
+    b: &'a [u8],
+    text: &'a str,
+    toks: &'a [Tok],
+    positions: u32,
+}
+
+impl Places<'_> {
+    /// The position of the first word that starts at or after byte `p`.
+    fn pos_at(&self, p: usize) -> u32 {
+        self.toks.get(self.first_from(p)).map_or(self.positions, |t| t.pos)
+    }
+    fn first_from(&self, p: usize) -> usize {
+        self.toks.partition_point(|t| (t.from as usize) < p)
+    }
+    /// `p` is strictly inside a word: the end of that word. The words are in the order of their starts, and their
+    /// ends never go back (the pairs of Thai or Korean overlap; an escape variant ends where its word ends).
+    fn inside(&self, p: usize) -> Option<usize> {
+        self.toks.get(self.toks.partition_point(|t| t.to as usize <= p)).filter(|t| (t.from as usize) < p).map(|t| t.to as usize)
+    }
+    /// A cut at `p` changes no word and no position: between two characters, inside no word, and not right after a
+    /// backslash (the tokenizer counts the backslashes before a word, for JSON escapes).
+    fn safe(&self, p: usize) -> bool {
+        p == 0 || p == self.b.len() || (self.text.is_char_boundary(p) && self.inside(p).is_none() && self.b[p - 1] != b'\\')
+    }
+    /// The words of `[s, e)` as they are in the whole text, relative to the piece: (positions, words, hash).
+    fn sig(&self, s: usize, e: usize) -> (u32, u32, u64) {
+        let (a, z) = (self.first_from(s), self.first_from(e));
+        let base = self.pos_at(s);
+        (self.pos_at(e) - base, (z - a) as u32, sig_hash(self.toks[a..z].iter().map(|t| (t.pos - base, t.from - s as u32, t.to - s as u32))))
+    }
+}
+
+fn sig_hash(toks: impl Iterator<Item = (u32, u32, u32)>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    toks.for_each(|t| t.hash(&mut h));
+    h.finish()
+}
+
+impl Cutter {
+    pub fn new(target: usize, known_end: bool) -> Cutter {
+        // The 256 numbers of the gear hash: the same as the counting program (bench/pieces-estimate/cut.mjs).
+        let mut s = 0x9e37_79b9u32;
+        let gear = std::array::from_fn(|_| {
+            s = s.wrapping_add(0x6d2b_79f5);
+            let mut t = (s ^ (s >> 15)).wrapping_mul(1 | s);
+            t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
+            t ^ (t >> 14)
+        });
+        assert!(target.is_power_of_two() && target >= 64, "target must be a power of two");
+        Cutter { gear, shift: 32 - target.trailing_zeros(), min: target / 4, max: target * 8, known_end, raw: WordTokenizer::default(), scratch: Vec::new() }
+    }
+
+    /// The end of the piece that starts at `s`: where the content says so (a gear hash over 32 bytes whose top
+    /// bits are zero, or `max` bytes), moved forward to the first safe place where the piece has 8 positions.
+    fn piece_end(&self, pl: &Places, s: usize, end: usize) -> usize {
+        let mut h = 0u32;
+        let mut p = end;
+        for (i, byte) in pl.b[s..end].iter().enumerate() {
+            h = (h << 1).wrapping_add(self.gear[*byte as usize]);
+            if (i + 1 >= self.min && h >> self.shift == 0) || i + 1 >= self.max {
+                p = s + i + 1;
+                break;
+            }
+        }
+        let first = pl.pos_at(s);
+        while p < end {
+            if !pl.text.is_char_boundary(p) {
+                p += 1;
+            } else if let Some(word_end) = pl.inside(p).filter(|_| !plant("cut-inside-word")) {
+                p = word_end;
+            } else if pl.b[p - 1] == b'\\' && !plant("cut-after-backslash") {
+                p += 1;
+            } else if pl.pos_at(p) - first < MIN_WORDS - plant("seven-words") as u32 {
+                // to the end of the next word
+                match pl.toks.get(pl.first_from(p)) {
+                    Some(t) => p = t.to as usize,
+                    None => return end,
+                }
+            } else {
+                return p;
+            }
+        }
+        end
+    }
+
+    /// The words of a piece tokenized alone: (positions, words, hash).
+    fn alone(&mut self, piece: &str) -> (u32, u32, u64) {
+        self.scratch.clear();
+        let mut ts = self.raw.token_stream(piece);
+        while ts.advance() {
+            let t = ts.token();
+            self.scratch.push(Tok { pos: t.position as u32, from: t.offset_from as u32, to: t.offset_to as u32 });
+        }
+        (self.scratch.last().map_or(0, |t| t.pos + 1), self.scratch.len() as u32, sig_hash(self.scratch.iter().map(|t| (t.pos, t.from, t.to))))
+    }
+
+    /// Cuts one text of 256 bytes or more. `toks`: its words from the store's tokenizer, before the filters.
+    pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok]) -> CutText {
+        let b = text.as_bytes();
+        let pl = Places { b, text, toks, positions: toks.last().map_or(0, |t| t.pos + 1) };
+        let mut out = CutText { end: b.len(), ..Default::default() };
+        // 1. The end with no word in it.
+        let last_word_end = toks.last().map_or(0, |t| t.to as usize);
+        if last_word_end > 0 && b.len() - last_word_end <= END_BYTES {
+            out.end = last_word_end;
+        }
+        let end = out.end;
+        let mut s = 0;
+        while s < end {
+            // 2. A piece that ended an earlier text of this trace and hour, found again by its first 16 bytes.
+            let mut taken = None;
+            if self.known_end && end - s >= 16 {
+                if let Some(list) = table.tails.get(&(hour, b[s..s + 16].try_into().unwrap())) {
+                    for t in list {
+                        let e = s + t.len;
+                        if e > end || taken.is_some_and(|(len, _)| t.len <= len) {
+                            continue;
+                        }
+                        if e < end && (t.positions < MIN_WORDS || !pl.safe(e)) {
+                            continue;
+                        }
+                        if hash128(&b[s..e]) == t.hash {
+                            taken = Some((t.len, t.hash));
+                        }
+                    }
+                }
+            }
+            let (e, hash) = match taken {
+                Some((len, hash)) => {
+                    out.taken_by_start += 1;
+                    (s + len, hash)
+                }
+                // 3. and 4. Cut by content, at a safe place.
+                None => {
+                    let e = self.piece_end(&pl, s, end);
+                    (e, hash128(&b[s..e]))
+                }
+            };
+            let in_text = pl.sig(s, e);
+            if e < end && in_text.0 < MIN_WORDS {
+                out.c2_bad += 1;
+            }
+            out.biggest = out.biggest.max(e - s);
+            out.first_pos.push(pl.pos_at(s));
+            let ord = match table.known.get(&(hour, hash)) {
+                Some(k) => {
+                    assert!(*k.bytes == b[s..e], "two different pieces with one hash");
+                    if k.sig != in_text {
+                        out.c1_bad += 1;
+                    }
+                    k.ord
+                }
+                None => {
+                    let sig = self.alone(&text[s..e]);
+                    if sig != in_text {
+                        out.c1_bad += 1;
+                    }
+                    let ord = table.next_ord;
+                    table.next_ord += 1;
+                    table.known.insert((hour, hash), Known { ord, sig, bytes: b[s..e].into() });
+                    if self.known_end && e == end && e - s >= 16 {
+                        let list = table.tails.entry((hour, b[s..s + 16].try_into().unwrap())).or_default();
+                        if list.len() < 8 {
+                            list.push(Tail { len: e - s, hash, positions: sig.0 });
+                        }
+                    }
+                    out.new.push((ord, s..e));
+                    ord
+                }
+            };
+            out.ords.push(ord);
+            s = e;
+        }
+        out
+    }
+}
+
+/// A recipe as the column holds it: one value per run of numbers that follow each other,
+/// `first number * 2^bits + (count - 1)`. The design has `first * 2^20 + count`: the same bits. A run holds at
+/// most 2^bits pieces; with 0 bits each piece has a value of its own.
+pub fn runs(ords: &[u32], bits: u32) -> Vec<u64> {
+    let full = (1u64 << bits) - 1;
+    let mut out: Vec<u64> = Vec::new();
+    let mut last = None;
+    for &o in ords {
+        match (last, out.last_mut()) {
+            (Some(l), Some(run)) if o == l + 1 && (*run & full) < full => *run += 1,
+            _ => out.push((o as u64) << bits),
+        }
+        last = Some(o);
+    }
+    out
+}
+
+/// (first number, count) of a recipe value.
+pub fn run_of(v: u64, bits: u32) -> (u32, u32) {
+    ((v >> bits) as u32, (v & ((1 << bits) - 1)) as u32 + 1)
+}
+
+// ---------- needles, and the truth: a scan of the raw texts with the store's words ----------
+
+#[derive(Clone)]
+pub struct Part {
+    /// (offset from the first word, word). A dropped long word leaves a hole in the offsets.
+    pub words: Vec<(u32, String)>,
+    /// Positions from the first word to the last.
+    pub len: u32,
+    /// The word may be anywhere inside a longer word (`Text::contains` with one word).
+    pub contains: bool,
+}
+
+#[derive(Clone)]
+pub struct Needle {
+    /// word | words | phrase | contains
+    pub kind: &'static str,
+    /// Why it was taken.
+    pub why: String,
+    pub text: String,
+    /// `words`: one part for each run of letters between spaces (D39). Else one part.
+    pub parts: Vec<Part>,
+}
+
+impl Needle {
+    pub fn new(an: &mut TextAnalyzer, kind: &'static str, why: &str, text: &str) -> Option<Needle> {
+        let pieces: Vec<&str> = if kind == "words" || kind == "word" { text.split_whitespace().collect() } else { vec![text] };
+        let mut parts = Vec::new();
+        for p in pieces {
+            let w = words(an, p);
+            let first = w.first()?.0;
+            let part = Part { len: w.last().unwrap().0 - first + 1, words: w.into_iter().map(|(pos, word)| (pos - first, word)).collect(), contains: kind == "contains" };
+            if part.contains && (part.words.len() != 1 || !part.words[0].1.is_ascii()) {
+                return None;
+            }
+            parts.push(part);
+        }
+        (!parts.is_empty()).then(|| Needle { kind, why: why.to_string(), text: text.to_string(), parts })
+    }
+    /// One phrase of two words or more.
+    pub fn one_phrase(&self) -> bool {
+        self.parts.len() == 1 && self.parts[0].words.len() > 1
+    }
+}
+
+struct TruthPart {
+    needle: u32,
+    words: Vec<(u32, u32)>,
+    len: u32,
+}
+
+pub struct Truth {
+    /// word -> (its number among the words of the needles, the `contains` needles it has inside)
+    cache: FnvMap<Box<str>, (u32, u32)>,
+    vocab: HashMap<String, u32>,
+    /// (the letters, the part)
+    contains: Vec<(String, u32)>,
+    /// word number -> the parts that start with it
+    starts: Vec<Vec<u32>>,
+    parts: Vec<TruthPart>,
+    needle_parts: Vec<std::ops::Range<usize>>,
+    one_phrase: Vec<bool>,
+    hits: Vec<(u32, u32)>,
+    /// For the span that is read now: the fewest borders that a match of each part crosses (255: no match).
+    best: Vec<u8>,
+    touched: Vec<u32>,
+    /// For each needle: the spans that match.
+    pub spans: Vec<Vec<u32>>,
+    /// For each needle that is one phrase: its spans by the fewest borders a match crosses (0, 1, 2 or more), and
+    /// all its matches by the borders they cross.
+    pub span_cross: Vec<[u64; 3]>,
+    pub match_cross: Vec<[u64; 3]>,
+}
+
+impl Truth {
+    pub fn new(needles: &[Needle]) -> Truth {
+        let mut t = Truth {
+            cache: Default::default(),
+            vocab: HashMap::new(),
+            contains: Vec::new(),
+            starts: Vec::new(),
+            parts: Vec::new(),
+            needle_parts: Vec::new(),
+            one_phrase: needles.iter().map(Needle::one_phrase).collect(),
+            hits: Vec::new(),
+            best: Vec::new(),
+            touched: Vec::new(),
+            spans: vec![Vec::new(); needles.len()],
+            span_cross: vec![[0; 3]; needles.len()],
+            match_cross: vec![[0; 3]; needles.len()],
+        };
+        for (n, needle) in needles.iter().enumerate() {
+            let from = t.parts.len();
+            for p in &needle.parts {
+                let id = t.parts.len() as u32;
+                if p.contains {
+                    assert!(t.contains.len() < 32, "at most 32 `contains` needles");
+                    t.contains.push((p.words[0].1.clone(), id));
+                    t.parts.push(TruthPart { needle: n as u32, words: Vec::new(), len: 1 });
+                    continue;
+                }
+                let words: Vec<(u32, u32)> = p
+                    .words
+                    .iter()
+                    .map(|(o, w)| {
+                        let next = t.vocab.len() as u32;
+                        (*o, *t.vocab.entry(w.clone()).or_insert(next))
+                    })
+                    .collect();
+                t.starts.resize(t.vocab.len(), Vec::new());
+                t.starts[words[0].1 as usize].push(id);
+                t.parts.push(TruthPart { needle: n as u32, words, len: p.len });
+            }
+            t.needle_parts.push(from..t.parts.len());
+        }
+        t.best = vec![255; t.parts.len()];
+        t
+    }
+
+    /// One word of the text that is read now.
+    #[inline]
+    pub fn word(&mut self, pos: u32, word: &str) {
+        let (id, inside) = match self.cache.get(word) {
+            Some(x) => *x,
+            None => {
+                let id = self.vocab.get(word).copied().unwrap_or(NONE);
+                let inside = self.contains.iter().enumerate().filter(|(_, c)| word.contains(c.0.as_str())).fold(0u32, |m, (i, _)| m | 1 << i);
+                if self.cache.len() < 3_000_000 {
+                    self.cache.insert(word.into(), (id, inside));
+                }
+                (id, inside)
+            }
+        };
+        if id != NONE {
+            self.hits.push((pos, id));
+        }
+        if inside != 0 {
+            for i in (0..self.contains.len()).filter(|i| inside & 1 << i != 0) {
+                let part = self.contains[i].1;
+                self.mark(part, 0);
+            }
+        }
+    }
+
+    fn mark(&mut self, part: u32, crossed: u8) {
+        let b = &mut self.best[part as usize];
+        if *b == 255 {
+            self.touched.push(part);
+        }
+        *b = (*b).min(crossed);
+    }
+
+    /// The end of one text (an input or an output). `first_pos`: the first position of each of its pieces; empty
+    /// for an inline text.
+    pub fn end_text(&mut self, first_pos: &[u32]) {
+        let hits = std::mem::take(&mut self.hits);
+        let has = |pos: u32, id: u32| hits[hits.partition_point(|h| h.0 < pos)..].iter().take_while(|h| h.0 == pos).any(|h| h.1 == id);
+        for &(x, id) in &hits {
+            for i in 0..self.starts[id as usize].len() {
+                let pi = self.starts[id as usize][i];
+                let part = &self.parts[pi as usize];
+                if part.words.len() == 1 {
+                    if self.best[pi as usize] != 0 {
+                        self.mark(pi, 0);
+                    }
+                    continue;
+                }
+                if !part.words[1..].iter().all(|(o, w)| has(x + o, *w)) {
+                    continue;
+                }
+                // The borders inside the match: pieces that start after its first position, up to its last.
+                let (last, needle) = (x + part.len - 1, part.needle as usize);
+                let crossed = (first_pos.partition_point(|p| *p <= last) - first_pos.partition_point(|p| *p <= x)).min(2);
+                self.match_cross[needle][crossed] += 1;
+                self.mark(pi, crossed as u8);
+            }
+        }
+        self.hits = hits;
+        self.hits.clear();
+    }
+
+    pub fn end_span(&mut self, seq: u32) {
+        let mut needles: Vec<u32> = self.touched.iter().map(|p| self.parts[*p as usize].needle).collect();
+        needles.sort_unstable();
+        needles.dedup();
+        for n in needles {
+            let parts = self.needle_parts[n as usize].clone();
+            if parts.clone().all(|p| self.best[p] != 255) {
+                self.spans[n as usize].push(seq);
+                if self.one_phrase[n as usize] {
+                    self.span_cross[n as usize][self.best[parts.start] as usize] += 1;
+                }
+            }
+        }
+        for p in self.touched.drain(..) {
+            self.best[p as usize] = 255;
+        }
+    }
+}
+
+/// Texts of spans taken at random from the whole file, to take needles from.
+fn sample(opt: &Opt, rng: &mut Rng) -> Vec<String> {
+    const TEXTS: usize = 1500;
+    const BYTES: usize = 200_000;
+    let (mut texts, mut seen) = (Vec::with_capacity(TEXTS), 0usize);
+    read(&opt.file, opt.full, |row| {
+        for text in [&row.span.input, &row.span.output] {
+            if text.is_empty() {
+                continue;
+            }
+            seen += 1;
+            let at = if texts.len() < TEXTS { texts.len() } else { rng.below(seen) };
+            if at < TEXTS {
+                let mut cut = text.len().min(BYTES);
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                if at == texts.len() {
+                    texts.push(text[..cut].to_string());
+                } else {
+                    texts[at] = text[..cut].to_string();
+                }
+            }
+        }
+    });
+    texts
+}
+
+/// The needles: the ones of the benchmark, and words and phrases from the data itself.
+fn needles(opt: &Opt, texts: &[String], rng: &mut Rng) -> Vec<Needle> {
+    let mut an = internals::analyzer();
+    let mut out: Vec<Needle> = Vec::new();
+    let add = |out: &mut Vec<Needle>, an: &mut TextAnalyzer, kind, why: &str, text: &str| {
+        if text.len() <= 2000 && !out.iter().any(|n| n.text == text && n.kind == kind) {
+            out.extend(Needle::new(an, kind, why, text));
+        }
+    };
+    // The benchmark's (bench/SPEC.md): Q1, Q2, Q3 with its decoy, Q12.
+    let dir = Path::new(&opt.file).parent().unwrap();
+    if let Ok(t) = fs::read(dir.join("truth.json")) {
+        let t: Value = serde_json::from_slice(&t).unwrap();
+        for (key, kind, why) in [("RARE", "word", "Q1"), ("COMMON", "word", "Q2"), ("PHRASE", "phrase", "Q3"), ("DECOY", "phrase", "Q3 decoy")] {
+            if let Some(n) = t["needles"][key].as_str() {
+                add(&mut out, &mut an, kind, why, n);
+            }
+        }
+    }
+    if let Ok(t) = fs::read(dir.join("truth-extra.json")) {
+        let t: Value = serde_json::from_slice(&t).unwrap();
+        if let Some(n) = t["params"]["SUBSTRING"].as_str() {
+            add(&mut out, &mut an, "contains", "Q12", n);
+        }
+    }
+    // The words of each sample text: (position, word, bytes), and in how many texts each word is.
+    let mut tapped = tapped();
+    let mut toks: Vec<Vec<(u32, String, usize, usize)>> = Vec::new();
+    let mut df: HashMap<String, u32> = HashMap::new();
+    for text in texts {
+        let mut ts = tapped.token_stream(text);
+        let mut list = Vec::new();
+        while ts.advance() {
+            let t = ts.token();
+            list.push((t.position as u32, t.text.clone(), t.offset_from, t.offset_to));
+        }
+        let different: HashSet<&str> = list.iter().map(|t| t.1.as_str()).collect();
+        different.into_iter().for_each(|w| *df.entry(w.to_string()).or_insert(0) += 1);
+        toks.push(list);
+    }
+    let mut by_df: Vec<(&String, u32)> = df.iter().map(|(w, n)| (w, *n)).collect();
+    by_df.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    // Words: the three most common, four near each share of the sample texts, and rare ones.
+    for (w, _) in by_df.iter().take(3) {
+        add(&mut out, &mut an, "word", "one of the 3 most common words of the sample", w);
+    }
+    for share in [0.5, 0.2, 0.1, 0.05, 0.02, 0.01] {
+        let want = (texts.len() as f64 * share) as u32;
+        let at = by_df.partition_point(|x| x.1 > want);
+        for (w, _) in by_df.iter().skip(at.saturating_sub(2)).take(4) {
+            add(&mut out, &mut an, "word", &format!("in about {share} of the sample texts"), w);
+        }
+    }
+    let rare: Vec<&String> = by_df.iter().filter(|x| x.1 <= 2 && x.0.len() >= 3).map(|x| x.0).collect();
+    for _ in 0..35.min(rare.len()) {
+        add(&mut out, &mut an, "word", "in 1 or 2 of the sample texts", rare[rng.below(rare.len())]);
+    }
+    let long: Vec<usize> = (0..texts.len()).filter(|i| toks[*i].len() >= 12).collect();
+    if long.is_empty() {
+        return out;
+    }
+    // A run of words of a text, as it is written there.
+    let slice = |i: usize, a: usize, z: usize| &texts[i][toks[i][a].2..toks[i][z].3];
+    // Two words of one text.
+    for _ in 0..15 {
+        let i = long[rng.below(long.len())];
+        let (a, b) = (rng.below(toks[i].len()), rng.below(toks[i].len()));
+        add(&mut out, &mut an, "words", "two words of one sample text", &format!("{} {}", toks[i][a].1, toks[i][b].1));
+    }
+    // Phrases of 2 to 6 words from random places.
+    for _ in 0..90 {
+        let i = long[rng.below(long.len())];
+        let n = 2 + rng.below(5);
+        let a = rng.below(toks[i].len() - n);
+        add(&mut out, &mut an, "phrase", "2 to 6 words from a random place", slice(i, a, a + n - 1));
+    }
+    // Phrases over a cut, and phrases over a whole short piece. The cuts are those of the content alone.
+    let mut cutter = Cutter::new(opt.target, false);
+    let mut borders: Vec<(usize, usize)> = Vec::new(); // (text, index of the first word after a cut)
+    let mut middles: Vec<(usize, usize, usize)> = Vec::new(); // (text, first word of a middle piece, first word after it)
+    for &i in &long {
+        if texts[i].len() < INLINE_UNDER {
+            continue;
+        }
+        let raw: Vec<Tok> = toks[i].iter().map(|t| Tok { pos: t.0, from: t.2 as u32, to: t.3 as u32 }).collect();
+        // The sample words are after the long-word filter: a text with a dropped word is not used here.
+        if raw.windows(2).any(|w| w[1].pos > w[0].pos + 1) {
+            continue;
+        }
+        let cut = cutter.cut(&mut TraceTable::default(), 0, &texts[i], &raw);
+        let word_at = |pos: u32| toks[i].partition_point(|t| t.0 < pos);
+        for (k, p) in cut.first_pos.iter().enumerate().skip(1) {
+            borders.push((i, word_at(*p)));
+            if let Some(next) = cut.first_pos.get(k + 1) {
+                if next - p <= 60 {
+                    middles.push((i, word_at(*p), word_at(*next)));
+                }
+            }
+        }
+    }
+    for _ in 0..60.min(borders.len()) {
+        let (i, w) = borders[rng.below(borders.len())];
+        let (a, z) = (w.saturating_sub(1 + rng.below(4)), (w + rng.below(4)).min(toks[i].len() - 1));
+        add(&mut out, &mut an, "phrase", "over a cut of the content", slice(i, a, z));
+    }
+    for _ in 0..25.min(middles.len()) {
+        let (i, a, z) = middles[rng.below(middles.len())];
+        let (a, z) = (a.saturating_sub(1 + rng.below(3)), (z + rng.below(3)).min(toks[i].len() - 1));
+        add(&mut out, &mut an, "phrase", "over a whole piece (three pieces)", slice(i, a, z));
+    }
+    // Phrases that a search without the marks would find: words from inside a piece, then the first words of the
+    // next piece; and the last words of a piece, then words from inside the next.
+    for n in 0..30.min(borders.len()) {
+        let (i, w) = borders[rng.below(borders.len())];
+        if w < 12 || w + 12 > toks[i].len() {
+            continue;
+        }
+        let word = |k: usize| toks[i][k].1.as_str();
+        let (text, why) = if n % 2 == 0 {
+            (format!("{} {} {} {}", word(w - 8), word(w - 7), word(w), word(w + 1)), "words from inside a piece, then the start of the next piece")
+        } else {
+            (format!("{} {} {} {}", word(w - 2), word(w - 1), word(w + 6), word(w + 7)), "the end of a piece, then words from inside the next piece")
+        };
+        add(&mut out, &mut an, "phrase", why, &text);
+    }
+    // Phrases that are not in the data (the scan says if one is): the words of a phrase in the other order.
+    for _ in 0..15 {
+        let i = long[rng.below(long.len())];
+        let n = 3 + rng.below(3);
+        let a = rng.below(toks[i].len() - n);
+        let rev: Vec<&str> = toks[i][a..a + n].iter().rev().map(|t| t.1.as_str()).collect();
+        add(&mut out, &mut an, "phrase", "the words of a phrase in the other order", &rev.join(" "));
+    }
+    for i in 0..5 {
+        add(&mut out, &mut an, "word", "a word that is not in the data", &format!("zqnosuchword{i}"));
+    }
+    add(&mut out, &mut an, "phrase", "a phrase that is not in the data", "zqnosuchword0 zqnosuchword1 zqnosuchword2");
+    // Letters inside a word.
+    let ascii: Vec<&String> = by_df.iter().filter(|x| x.0.len() >= 6 && x.0.bytes().all(|b| b.is_ascii_lowercase())).map(|x| x.0).collect();
+    for _ in 0..6.min(ascii.len()) {
+        let w = ascii[rng.below(ascii.len())];
+        let n = 3 + rng.below(2);
+        let a = 1 + rng.below(w.len() - n - 1);
+        add(&mut out, &mut an, "contains", "3 or 4 letters from inside a sample word", &w[a..a + n]);
+    }
+    out
+}
+
+/// The tapped analyzer must give the words of the store's analyzer: it is built here from the same parts.
+fn same_as_the_store(texts: &[String]) {
+    let (mut a, mut b) = (internals::analyzer(), tapped());
+    for t in texts.iter().take(300) {
+        assert_eq!(words(&mut a, t), words(&mut b, t), "the analyzer of the bench is not the store's");
+    }
+}
+
+// ---------- the run ----------
+
+/// What is kept in memory for each span, to check the indexes after they are built.
+#[derive(Default)]
+pub struct Spans {
+    /// hash of (trace id, span id) -> the number of the span in the file
+    pub by_id: HashMap<u64, u32>,
+    pub span_id: Vec<String>,
+    pub started_at: Vec<i64>,
+    /// Hash of the two recipes of the span, as they were written.
+    pub recipe: Vec<u64>,
+    /// Hash of the input and of the output.
+    pub text: Vec<(u64, u64)>,
+}
+
+#[derive(Default, Clone)]
+pub struct Counts {
+    pub spans: u64,
+    pub traces: u64,
+    pub file_bytes: u64,
+    pub file_text_bytes: u64,
+    pub text_bytes: u64,
+    pub texts: u64,
+    pub inline_texts: u64,
+    pub inline_bytes: u64,
+    pub cut_texts: u64,
+    pub cut_bytes: u64,
+    pub end_bytes: u64,
+    pub recipes_with_end_bytes: u64,
+    pub pieces: u64,
+    pub piece_bytes: u64,
+    pub biggest_piece: usize,
+    pub named: u64,
+    pub runs: u64,
+    pub taken_by_start: u64,
+    pub positions: u64,
+    pub piece_positions: u64,
+    pub c1_bad_texts: u64,
+    pub c2_bad_pieces: u64,
+}
+
+pub fn main(args: &[String]) {
+    let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=20] [hour-time]";
+    let [file, work, out] = [0, 1, 2].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
+    let name = Path::new(&file).parent().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().to_string());
+    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 20, hour_time: false };
+    for a in &args[3..] {
+        match a.split_once('=').unwrap_or((a, "")) {
+            ("zstd", v) => opt.zstd = v.parse().unwrap(),
+            ("block", v) => opt.block = v.parse().unwrap(),
+            ("target", v) => opt.target = v.parse().unwrap(),
+            ("name", v) => opt.name = v.to_string(),
+            ("full-history", _) => opt.full = true,
+            ("no-known-end", _) => opt.known_end = false,
+            ("sizes-only", _) => opt.sizes_only = true,
+            ("run-bits", v) => opt.run_bits = v.parse().unwrap(),
+            ("hour-time", _) => opt.hour_time = true,
+            _ => panic!("unknown option {a}. usage: {usage}"),
+        }
+    }
+    run(opt);
+}
+
+fn run(opt: Opt) {
+    let free = free_bytes(&opt.work);
+    let need = fs::metadata(&opt.file).unwrap().len() * if opt.full { 6 } else { 2 };
+    assert!(free > need + (20 << 30), "not enough free disk in {}: {} GB free", opt.work.display(), free >> 30);
+    let _ = fs::remove_dir_all(&opt.work);
+    fs::create_dir_all(&opt.work).unwrap();
+
+    let mut rng = Rng(0x5EED_0072);
+    let (needles, texts) = if opt.sizes_only {
+        (Vec::new(), Vec::new())
+    } else {
+        eprintln!("pass 1: a sample of the texts, for the needles");
+        let texts = sample(&opt, &mut rng);
+        same_as_the_store(&texts);
+        (needles(&opt, &texts, &mut rng), texts)
+    };
+    drop(texts);
+    eprintln!("{} needles", needles.len());
+
+    let (schema, f) = index::schema(opt.run_bits);
+    let docs = SpanDocs::new(&schema).unwrap();
+    let mut pieces = index::Build::new(&opt.work.join("pieces"), &schema, opt.zstd, opt.block);
+    let mut today = (!opt.sizes_only).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block));
+    let mut cutter = Cutter::new(opt.target, opt.known_end);
+    let mut truth = Truth::new(&needles);
+    let mut an = tapped();
+    let (mut c, mut spans) = (Counts::default(), Spans::default());
+    let mut table = TraceTable::default();
+    let (mut since_commit, mut since_group, mut trace_num) = (0u64, 0u64, 0u64);
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut bad: Vec<Value> = Vec::new();
+
+    eprintln!("pass 2: cut, check, index");
+    read(&opt.file, opt.full, |row| {
+        let Row { seq, new_trace, span, line_bytes, file_text_bytes } = row;
+        if new_trace {
+            if since_group >= GROUP_BYTES {
+                pieces.commit(true);
+                today.iter_mut().for_each(|t| t.commit(true));
+                (since_commit, since_group) = (0, 0);
+            } else if since_commit >= COMMIT_BYTES {
+                pieces.commit(false);
+                today.iter_mut().for_each(|t| t.commit(false));
+                since_commit = 0;
+            }
+            table = TraceTable::default();
+            trace_num = c.traces;
+            c.traces += 1;
+        }
+        (c.spans, c.file_bytes, c.file_text_bytes) = (c.spans + 1, c.file_bytes + line_bytes, c.file_text_bytes + file_text_bytes);
+        let text_bytes = (span.input.len() + span.output.len()) as u64;
+        (since_commit, since_group) = (since_commit + text_bytes, since_group + text_bytes);
+        let hour = span.started_at.div_euclid(HOUR_MS);
+        // The span as the pieces index holds it: a long text is taken out and becomes a recipe.
+        let mut short = span.clone();
+        let mut recipes: [(Vec<u64>, String); 2] = Default::default();
+        for (which, text) in [&span.input, &span.output].into_iter().enumerate() {
+            if text.is_empty() {
+                continue;
+            }
+            (c.texts, c.text_bytes) = (c.texts + 1, c.text_bytes + text.len() as u64);
+            {
+                let mut ts = an.token_stream(text);
+                while ts.advance() {
+                    truth.word(ts.token().position as u32, &ts.token().text);
+                }
+            }
+            RAW.with(|r| std::mem::swap(&mut *r.borrow_mut(), &mut toks));
+            c.positions += toks.last().map_or(0, |t| t.pos as u64 + 1);
+            if text.len() < INLINE_UNDER {
+                (c.inline_texts, c.inline_bytes) = (c.inline_texts + 1, c.inline_bytes + text.len() as u64);
+                truth.end_text(&[]);
+                continue;
+            }
+            let cut = cutter.cut(&mut table, hour, text, &toks);
+            truth.end_text(&cut.first_pos);
+            for (ord, range) in &cut.new {
+                (c.pieces, c.piece_bytes) = (c.pieces + 1, c.piece_bytes + range.len() as u64);
+                let at = if opt.hour_time { hour * HOUR_MS } else { span.started_at };
+                pieces.add(f.piece(trace_num, at, *ord, &text[range.clone()]));
+            }
+            if cut.c1_bad > 0 {
+                c.c1_bad_texts += 1;
+                if bad.len() < 20 {
+                    bad.push(json!({"trace": span.trace_id, "span": span.span_id, "text": if which == 0 { "input" } else { "output" }, "pieces_that_differ": cut.c1_bad}));
+                }
+            }
+            let runs = runs(&cut.ords, opt.run_bits);
+            (c.cut_texts, c.cut_bytes, c.end_bytes) = (c.cut_texts + 1, c.cut_bytes + text.len() as u64, c.end_bytes + (text.len() - cut.end) as u64);
+            (c.named, c.runs, c.taken_by_start) = (c.named + cut.ords.len() as u64, c.runs + runs.len() as u64, c.taken_by_start + cut.taken_by_start as u64);
+            (c.c2_bad_pieces, c.biggest_piece) = (c.c2_bad_pieces + cut.c2_bad as u64, c.biggest_piece.max(cut.biggest));
+            c.recipes_with_end_bytes += (cut.end < text.len()) as u64;
+            let mut runs = runs;
+            if plant("recipe-order") {
+                runs.reverse();
+            }
+            recipes[which] = (runs, text[cut.end..].to_string());
+            if which == 0 {
+                short.input.clear();
+            } else {
+                short.output.clear();
+            }
+        }
+        truth.end_span(seq);
+        assert!(spans.by_id.insert(hash64((&span.trace_id, &span.span_id)), seq).is_none(), "two spans with one id, or a hash that is not unique");
+        spans.span_id.push(span.span_id.clone());
+        spans.started_at.push(span.started_at);
+        let written = |i: usize| -> Vec<u64> { if plant("recipe-order") { recipes[i].0.iter().rev().copied().collect() } else { recipes[i].0.clone() } };
+        spans.recipe.push(hash64((&written(0), &written(1))));
+        spans.text.push((hash64(&span.input), hash64(&span.output)));
+        pieces.add(f.span(&docs, short, trace_num, &recipes));
+        if let Some(t) = &mut today {
+            t.add(f.span(&docs, span, trace_num, &Default::default()));
+        }
+        if c.spans % 50_000 == 0 {
+            eprintln!("  {} spans, {:.2} GB of text, {} pieces", c.spans, c.text_bytes as f64 / 1e9, c.pieces);
+        }
+    });
+    c.piece_positions = 0; // filled from the index
+    let report = index::finish(&opt, &f, pieces, today, &needles, &truth, &spans, c, bad);
+    let text = serde_json::to_string_pretty(&report).unwrap();
+    fs::write(&opt.out, text + "\n").unwrap();
+    index::table(&report);
+    let _ = io::stdout().flush();
+    if report["stop"].as_array().is_some_and(|s| !s.is_empty()) {
+        std::process::exit(1);
+    }
+}
+
+fn free_bytes(dir: &Path) -> u64 {
+    let mut p = dir.to_path_buf();
+    while !p.exists() {
+        p.pop();
+    }
+    let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    assert!(unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0);
+    s.f_bavail as u64 * s.f_frsize as u64
+}
+
+/// Counts what is written to it.
+pub(crate) struct Count(pub Arc<AtomicU64>);
+impl Write for Count {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.0.fetch_add(b.len() as u64, Ordering::Relaxed);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Texts in every kind of script of the tokenizer, with JSON escapes, a word that is too long and a zero width
+    /// space, cut into small pieces: the pieces and the end bytes are the text, the words of the pieces are the
+    /// words of the text at the same positions (C1), a middle piece has 8 positions (C2), and a piece has its two
+    /// marks. `PIECES_PLANT=cut-inside-word|cut-after-backslash|seven-words cargo test -p magpie-bench cut_rules`
+    /// must fail.
+    #[test]
+    fn cut_rules() {
+        let long = "b".repeat(300);
+        let parts: Vec<&str> = vec![
+            "The refund policy says: e-mail us, can't wait.",
+            "มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ",
+            "모든 인간은 태어날 때부터 자유로우며 그 존엄과 권리에 있어 동등하다",
+            "人人生而自由，在尊严和权利上一律平等",
+            "すべての人間は、生まれながらにして自由であり",
+            "सभी मनुष्यों को गौरव और अधिकारों के मामले में",
+            "មនុស្សទាំងអស់\u{200B}កើតមកមានសេរីភាព",
+            r#"{"a":"x\nRefund policy\\n \u00e9t\u00e9","path":"C:\\\\new\\tab"}"#,
+            r"\n\t\\n\\\nword\u0041b",
+            &long,
+            "id 0xdeadbeef 42 --- ... !!!",
+            "Straße ΟΔΟΣ İstanbul café",
+        ];
+        let joins = ["", " ", "\\", "\n", ", ", "\u{200B}", "\\n"];
+        let mut rng = Rng(7);
+        let (mut an, mut whole_an, mut piece_an) = (tapped(), internals::analyzer(), piece_analyzer());
+        let (mut cuts, mut found) = (0, 0);
+        for round in 0..400 {
+            let mut cutter = Cutter::new(if round % 2 == 0 { 64 } else { 256 }, true);
+            let mut table = TraceTable::default();
+            let mut text = String::new();
+            // Three texts of one trace: each starts with the text before it, as an agent sends its history.
+            for _ in 0..3 {
+                for _ in 0..3 + rng.below(40) {
+                    text.push_str(parts[rng.below(parts.len())]);
+                    text.push_str(joins[rng.below(joins.len())]);
+                }
+                if text.len() < INLINE_UNDER {
+                    continue;
+                }
+                let want = words(&mut an, &text);
+                let toks = RAW.with(|r| r.borrow().clone());
+                assert_eq!(want, words(&mut whole_an, &text));
+                let cut = cutter.cut(&mut table, 0, &text, &toks);
+                assert_eq!((cut.c1_bad, cut.c2_bad), (0, 0), "{text:?}");
+                let by_ord: HashMap<u32, &[u8]> = table.known.values().map(|k| (k.ord, &*k.bytes)).collect();
+                let mut built: Vec<u8> = Vec::new();
+                let mut got: Vec<(u32, String)> = Vec::new();
+                let mut base = 0;
+                for (i, ord) in cut.ords.iter().enumerate() {
+                    let piece = std::str::from_utf8(by_ord[ord]).unwrap();
+                    built.extend_from_slice(piece.as_bytes());
+                    assert_eq!(cut.first_pos[i], base);
+                    // The piece as it is indexed: the start mark at 0, its words from 1, the end mark after them.
+                    let marked = words(&mut piece_an, piece);
+                    let n = marked.last().unwrap().0 - 1;
+                    assert_eq!((&marked[0], marked.last().unwrap()), (&(0, START.to_string()), &(n + 1, END.to_string())));
+                    assert!(i + 1 == cut.ords.len() || n >= MIN_WORDS, "a middle piece of {n} positions in {text:?}");
+                    got.extend(marked[1..marked.len() - 1].iter().map(|(pos, w)| (base + pos - 1, w.clone())));
+                    base += n;
+                }
+                built.extend_from_slice(&text.as_bytes()[cut.end..]);
+                assert_eq!(built, text.as_bytes());
+                assert!(words(&mut whole_an, &text[cut.end..]).is_empty(), "the end bytes have a word");
+                assert_eq!(got, want, "{text:?}");
+                (cuts, found) = (cuts + cut.ords.len(), found + cut.taken_by_start as usize);
+            }
+        }
+        assert!(cuts > 10_000 && found > 100, "{cuts} pieces, {found} found by their start");
+    }
+
+    #[test]
+    fn runs_of_a_recipe() {
+        let ords = [0, 1, 2, 7, 8, 3, 3, 4];
+        assert_eq!(runs(&ords, 20), [2, 7 << 20 | 1, 3 << 20, 3 << 20 | 1]);
+        assert_eq!(runs(&ords, 1), [1, 2 << 1, 7 << 1 | 1, 3 << 1, 3 << 1 | 1]);
+        assert_eq!(runs(&ords, 0), ords.map(u64::from));
+        for bits in [0, 1, 8, 20] {
+            let back: Vec<u32> = runs(&ords, bits).into_iter().flat_map(|v| { let (first, n) = run_of(v, bits); first..first + n }).collect();
+            assert_eq!(back, ords);
+        }
+        assert!(runs(&[], 20).is_empty());
+    }
+}
