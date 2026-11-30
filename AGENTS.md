@@ -40,6 +40,7 @@ Mistakes already made here (do not repeat):
 - A helper reported a load 30x slower on real data; on a quiet machine it was not slower at all. Times from a busy machine are not even good for comparisons between two runs.
 - A test script step was `run && mv result ...; git checkout old-result`. The step's status was that of `git checkout`, so two failed crash runs showed as PASS. Only the missing result files gave it away. Take the status from the test command itself, and read the result file before you write "pass".
 - Two helpers each wrote a rule for the same thing (the preview of a trace's output). After they were made one rule, the crash test failed on every kill: its reference still had the old rule. When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs.
+- A helper reported a test that failed 1 time in 40 and guessed the cause. The guess was close but not the cause. Make the error print its reason, catch one failure, then widen the race with a switch until the old code fails often (F43).
 - A doc blamed battery power for a slower 100 M load, from one number (the one-core generator was slower on battery). On AC power the same loads were slower still; the cause was in the code (F21). Before you blame the machine, check the thing you blame on the same runs you explain.
 - A ticket said that Thai text was "one long token". It was 12 pieces, cut at the tone marks. Print the tokens before you write what the tokenizer does.
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
@@ -95,6 +96,7 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
 cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
+cargo run --release -p magpie-scale -- scores --name N --scores 20000 --out F   # on a kept store: writes scores and checks 6 sums of scores (CHANGES the store)
 cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
 CONTAINS_STORE=<store> CONTAINS_NEEDLES=a,b cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture   # what a `contains` search reads: words that match, span list bytes (CONTAINS_TEXTS="a b|c d" for texts of several pieces; CONTAINS_TIMES=1 adds times)
 bench/import/run.sh <dev|small|heavy> [MB]            # proof of the import (F40): counts, bytes and memory, no times; RESULTS=<absolute dir> for runs that are not results
@@ -175,6 +177,7 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Everything made from spans must be handled in `Writer::delete_inner`, and in the two references: `State::delete_traces` in `tests/model.rs` and `Op::DeleteTraces` in `stress/src/main.rs`. Validate a delete before it goes into the log: a record that fails on replay stops `open`.
 - `purge_deleted` (D47) uses `IndexWriter::merge` on one segment. Tantivy does not check that a segment is already in a merge: the second merge to end fails, which is not fatal. The purge handles it with a second round.
 - A finished span segment stays finished until a third of it is dead (`Seg::open`, D56). The traces index (`Cap::Share`) counts live documents only. If you change either: run `magpie-scale delete --user user_0` on a 10 M store and `bench/magpie/run.sh small zstd live`, and read the segment counts.
+- `meta.json` on disk is behind Tantivy's list of segments for a moment after each merge (the list changes first, the file is saved after). Code that reads `searchable_segment_metas` and then acts on a segment must wait for the updater thread first (`Writer::settle`), or it sees a segment that is gone (F43). `testing::META_SAVE_PAUSE_MS` makes the gap wide for a test.
 - The purge's groups come from `CappedMerges::purge_plan`, which runs the rule's own code. Never write a second ordering. Round 2 is each segment alone: the proof in `Store::purge_deleted` needs that.
 - Two neighbours alone do not merge; a pair merges only when a third one waits behind it.
 - A test secret with a repeat inside it is not stored as it is by LZ4, so a raw search of the files does not find it. Use fixed letters with no four letters twice, and search for the middle (`unique`, `holding` in `tests/delete.rs`). Never make a secret from the process id: 13.6% of the ids gave a repeat, and the test failed by chance (F41).
@@ -203,6 +206,11 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - Tantivy keeps every delete in memory while a merge runs. Many `upsert`s of stored spans cost memory; an `upsert` of a span of a trace that is new in this commit asks for no delete (`PendingTrace::new`, D55).
 - `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
 - `magpie-stress crash` overwrites `results/stress-crash-os.json` and `-disk.json`: copy them to a name of your own, then `git checkout` the two files.
+- A score on a session has no `trace_id` field. A segment of the traces index can have no trace id column: never `expect` it.
+- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.
+- `write_scores` normalizes before the log record: a record never holds a NaN.
+- Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
+- The cascade of session scores is in `delete_inner` and in `commit_inner` (drop only). The references are `State::delete_traces`, `State::drop_before`, `Model::empty_sessions`.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).

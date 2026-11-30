@@ -1924,3 +1924,57 @@ gunzip -c runs.jsonl.gz | magpie-server import --dir ./traces --format langsmith
 - The traces index keeps the old rule. With the new rule the live scenario ended with 21 traces segments against 14 (two runs each): its cap is a share of the live documents, so a delete moves the line. A delete that is not spread evenly can still open traces segments; they are small; not counted.
 - A segment written alone in round 2 can still be joined by the rule after. Rare; not counted.
 - The live scenario's merge counts move by about 12% between two runs of the same code; no difference between before and new was seen (6,045,465 and 6,791,937 before; 6,565,387 and 7,231,720 new). These live runs are from the code before the last two rebases.
+
+## F42. Scores for evals: sums of a score over time and per trace field, a score on a session, types
+
+**Status: BUILT, answers checked** (`crates/core/tests/scores.rs`, the model test, `testdata/query-examples.json`, `results/stress-crash-anu45-disk.json`, `results/stress-crash-anu45-os.json`, `results/planted-bugs-anu45.jsonl`, `results/planted-bugs-anu45-first-round.jsonl`). **Times: NOT MEASURED** (ANU-63). **The size "1 M scores on 10 M traces" was not run.** Date: 2026-11-30. Ticket ANU-45. Decisions D57 to D60. One machine.
+
+**What was wrong.** A score (a grade for a trace: a thumbs-up, the result of a test) could be written and used as a filter, and that was all. 8 of 10 products chart scores over time (`docs/MARKET.md`): "is the quality of model B better than model A this week?" had no answer in Magpie. The benchmark's Q16b said "not supported".
+
+**What a user gets** (the same JSON in Rust, the server, Node and Python).
+- **A sum of scores**: `Store::aggregate_scores`, `POST /v1/scores/aggregate`, `aggregateScores`, `aggregate_scores`. The query is `{score, traces, groupBy, thenBy, percentiles, sort, limit}`. `score` picks the scores of one name (also by value range, label, source, author, eval id, and the score's own time). `traces` is a trace filter. `groupBy` is `"all"`, a time bucket of the score's own time, a field of the trace (`model`, `userId`, `sessionId`, `name`, `tag`, `environment`, `service`), or an attribute of the root span. A row has `count`, `avg`, `percentiles` and `labels` (a count per label).
+- **A score on a session**: `sessionId` in a score, `Store::get_session_scores`, `GET /v1/sessions/:id/scores`.
+- **Types**: `number`, `boolean`, `category`. The average of a boolean is the pass rate (3 of 4 true: 0.75). A category has no average: it gives counts per label.
+- **Who gave it**: `authorId`, and `evalId` for the run or the config of an evaluator.
+- Two groups are compared with two calls (`"traces": {"root": {"attributes": {"experiment": "A"}}}`, then `"B"`).
+
+**How the group by a trace field works (D58).** It is a join when the query runs: nothing of the trace is copied onto a score. So a score that came before its trace, or before a change of the trace, is in the group that the trace has now. What a query reads, from the code (not run at this size): for 1,000,000 scores, the per-day sum reads 1,000,000 score documents (columns only); a group by user, session or name reads also 1,000,000 summaries; a group by a root attribute reads also the span lists of those traces. Memory: about 32 bytes per matching score plus each trace id.
+
+**Scores and deletes.** `delete_session` removes the traces, their scores and the scores on the session. A delete or a drop that removes the last trace of a session removes the scores on it. `delete_trace` of one trace leaves the scores of its session.
+
+**Tests.**
+- Six examples worked out by hand (`tests/scores.rs`) and, with other data, in the shared examples that the server, Node and Python run.
+- The model test's reference has the rules (`State::score_groups`); it counts 16 shapes of score sums and fails if one is below 1%.
+- **21 planted bugs, one at a time: each fails a hand test and the model test.** In the first round 4 of them passed the model test and 3 passed the hand tests; the generator and the hand tests were made stronger, then all 21 ran again. Both rounds ran before the last rebases.
+- Crash test with scores on sessions, 20 kills each: `disk` and `os`, 0 writes lost; 150 and 235 session scores removed through deletes and drops.
+- Q16b of the benchmark is a real check: on `dev`, 7 days and 13 scores, equal to the truth file.
+- `magpie-scale scores` (20,000 scores on 25,878 traces): 6 of 6 checks.
+- Schema 8: a store of schema 7 or older is refused with a clear message. Old write logs and old export files load.
+
+**Limits.**
+- **No saved sums for scores**: each query reads every matching score, and holds them in memory until the groups are made. The time at 1 M scores is open.
+- A writer that starts to send `authorId` gets a second score next to the old one without an author (the author is part of the key).
+- A score on a session is in the `null` group of a group by `sessionId`: it has no trace.
+- Day buckets are UTC days.
+- Not built: a run id and an item id on a trace with a join of two runs by item (what "experiments" need); a feed of new traces for evaluators; a text type; a history of changes; a score config object.
+- Times: not measured.
+
+## F43. A purge next to writes failed by chance: the list of segments on disk is behind for a moment
+
+**Status: FIXED, cause shown** (`crates/core/tests/purge.rs`, test `a_purge_next_to_a_slow_meta_save`). Date: 2026-11-30. Ticket ANU-66. One machine.
+
+**What was seen.** The test `deletes_and_purges_race_with_writes` failed sometimes: `purge_deleted` returned "segment ... could not be written again; its deleted documents are still on disk". 1 of 16 runs on the code before F41, 1 of 40 and 1 of 46 after (counts of the helper of ANU-45), and once in the test run before the merge of F42. No data was lost and no answer was wrong: the purge said that it failed, and a second call did the work.
+
+**Cause.** When a merge ends, Tantivy takes the old segments out of its list in memory first and saves `meta.json` after, in one step of its updater thread (`SegmentUpdater::end_merge`). The save waits for the drive. In between, the file on disk still names a segment that is gone. The second round of the purge and its last check read the segments from that file:
+1. The round planned a merge of the gone segment. Tantivy refused it at once ("segments that are not all uncommitted or committed").
+2. The last check, a moment later and still before the save, saw the segment in the file: "could not be written again".
+
+There was a second, quieter effect of the same gap: the plan of round 2 could miss the new segment of the merge that had just ended. If that merge began before the purge's commit, its segment holds deleted documents, and the purge then returned with `segments_with_deleted` above 0.
+
+**How the cause was shown.** The error now says why the merge failed: the failed run printed step 1. A switch makes every save of `meta.json` 20 ms longer (`testing::META_SAVE_PAUSE_MS`): with it, a purge next to three writers failed in 3 of 5 runs of the old code, each with the same message.
+
+**Fix.** Before a round after the first, and before the last check, the purge waits for the step that Tantivy's updater thread runs now (`Writer::settle`: a garbage collection is a step of the same thread, so it ends after the running one). The first round commits, which is such a step too.
+
+**After the fix.** The test with the slow save: 20 of 20 runs pass. The whole test file `tests/delete.rs`, four copies at a time: 200 of 200 runs pass.
+
+**Limits.** "Fails by chance" can only be shown as counts: 200 clean runs against about 1 failure in 40 before. The purge error keeps its reason text for the next time.

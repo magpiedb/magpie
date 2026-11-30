@@ -31,7 +31,7 @@ The four research reports with every link are in `docs/market/`:
 | Slow search, filters, dashboards | 21 | a 35 s timeout at 63 M rows; advice ">=128gb memory"; text search wrong for Thai | fast lists and sums at that size; search right in every language | yes for speed on synthetic text (100 M spans: the newest 50 spans with a word 1.9 ms, a phrase count 0.6 ms, page 1 of the trace list 1.3 ms, F29). Chinese and Japanese: yes. Thai, Lao, Khmer, Burmese, Korean: yes, by pairs of characters; 16 languages have a test sentence (F30). A word typed with no space is found as one thing, in every script (F32). Word forms, text without accents: no |
 | Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | yes (F35): a trace of 30,000 and of 100,000 spans and a 30 MB span pass every check; `trace_spans` is a light list by cursor (6 MB of memory in pages of 1,000, against 306 MB for `get_trace` of 100,000 spans) and `get_span` gives one full span. The parent id is not a column yet. Times not measured |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
-| Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions. No sums of scores, no filter on totals |
+| Evals data hard to query | 10 | joins across sessions, traces and scores; a trace's total cost in list rows | scores, sessions and totals in one query | partly: trace filter by score, totals in list rows, sessions, filters on totals (D38), sums of scores per trace field (D57, F42) |
 | Deletes and retention | 7 | deletes of 1,000 per call with no status; hand-made rules in ClickHouse | a delete with a count and a stated time; "keep N days" | yes: deletes by user, session, ids or filter with a count, final when the call returns; the bytes go with `purge_deleted` (F37); "keep N days" (F33). Times not measured |
 | Export and lock-in | 6 | 28 hours to pull 29 M rows by API | all rows of a filter as plain files | yes (F36): JSON lines by filter and time range, as a stream, in the library, Node, Python and HTTP; the file loads back. Times not measured |
 | Cost of hosted plans | 4 (weak) | | | not a proven theme |
@@ -67,7 +67,7 @@ The four research reports with every link are in `docs/market/`:
 | Agent graph | 3 | parent ids and span links | partly: parent ids; no span links | |
 | Saved views, shared links, compare two traces | 5, 4, 1 | a stable JSON form of a query (D24); nothing more | not ours | |
 | Comments on a trace | 5 | small records keyed by trace or span | partly: a score has a comment | |
-| A label per trace that is written late (topic clusters) | 6 | a late label and a group-by on it | partly: a score with a label; no group-by on it | ANU-45 |
+| A label per trace that is written late (topic clusters) | 6 | a late label and a group-by on it | yes (F42): a score with a label; counts per label, grouped by time or a trace field | |
 
 ### C. Numbers
 
@@ -87,13 +87,13 @@ The four research reports with every link are in `docs/market/`:
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
 | A score on a span or a trace | 10 and 7 | its own record with the id of its target | yes | |
-| A score on a session | 5 yes, 4 partly | a session as a target | no | ANU-45 |
+| A score on a session | 5 yes, 4 partly | a session as a target | yes (D59, F42) | |
 | Number and label in one record; a text next to it | 5; 7 | value, label, comment | yes | |
-| Score types (number, category, yes/no); a score config | 6 have a yes/no type, 7 a config | a type, so a pass rate and an average are not mixed | no | ANU-45 |
+| Score types (number, category, yes/no); a score config | 6 have a yes/no type, 7 a config | a type, so a pass rate and an average are not mixed | yes for types (`number`, `boolean`, `category`), checked at write (D59); no config object | |
 | Who wrote it: a person, a judge, code, an end user | 5 keep one value per reviewer | the kind and the author apart | partly: one `source` text | ANU-45 |
 | Late scores that can change | 8 | replace by target + name + author | yes | |
 | History of changes | 1 (MLflow) | a pointer to the score it replaces | no | later |
-| Charts of a score over time, per model or version | 8; 4 keep saved sums | average and count per label per hour or day, grouped by a trace field | no | ANU-45 |
+| Charts of a score over time, per model or version | 8; 4 keep saved sums | average and count per label per hour or day, grouped by a trace field | yes (D57, D58, F42): count, average, percentiles and counts per label, per time bucket and per trace field or root attribute. No saved sums; times not measured | |
 | Filter traces by score | 8 | with other filters, by cursor | yes | |
 | Experiments: run a task over a dataset, compare two runs | 9; 8 compare, 5 show what got worse | a run id and an item id on the trace; two runs joined by item with the score difference | partly: ids can be attributes with a filter; no join of two runs | new |
 | Datasets, with items made from traces | 10; 7 have versions | small records with a source trace id and a time version | no | new |
@@ -138,7 +138,7 @@ These are store features that most products have, or that the strongest complain
 
 1. **Keep N days**: built (D40, F33, ANU-37). Old data goes as whole files. 9 of 10 have retention in some form.
 2. **Deletes**: built (D46, D47, F37, ANU-38): many trace ids in one call, all data of a user or a session, by filter, with a count; the bytes go with a purge. A delete alone writes nothing again (D56, F41). Open: the cost of a purge (about the whole store), and times. No product has "delete a user" as one call.
-3. **Scores for evals**: a session as a target, types, author, and sums of a score over time grouped by a trace field (ANU-45). 8 of 10 chart scores.
+3. **Scores for evals**: built (D57 to D60, F42, ANU-45): a session as a target, types, author, and sums of a score over time grouped by a trace field. Open: times at 1 M scores; no join of two runs by item.
 4. **Data model**: built (D49 to D52, F39, ANU-43): cached and reasoning tokens (7 of 10 document cache tokens), time to first token (5 of 10), cost from a price table, search in errors. Open: text search inside metadata values; times.
 5. **Filters**: built (D38, F31, ANU-44): on the cost, latency and tokens of a trace; AND, OR and NOT; the root span. 10 of 10 have filters.
 6. **Substring search**: built (D48, F38, ANU-42): `{"contains": ...}` and `{"prefix": ...}`. Open: times; the word limit on real text. 4 of 10 have it.

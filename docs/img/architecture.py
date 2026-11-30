@@ -124,7 +124,7 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Sums of scores. Hide private data. "
+          "Hide private data. Compare two test runs item by item. "
           "Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
@@ -158,9 +158,9 @@ def engine():
     reads = [
         ("search / count / export", "Words, phrases and pieces of words, in every script. Filters with AND, OR, NOT. Export: all matches as a file."),
         ("get_trace / trace_spans", "Every span of one trace: the tree. For a big trace: a light list, page by page."),
-        ("find_traces", "A tool failed AND model X ran in another span. Also by the cost, time and tokens of a trace. Joins compare trace numbers, not id text."),
+        ("find_traces", "A tool failed AND model X ran in another span. Also by the cost, time and tokens of a trace."),
         ("find_sessions", "One row per conversation, with its totals."),
-        ("aggregate", "Tokens (also cached and reasoning), cost, time to first token, errors, percentiles, per model, user, tag or hour, also per hour and model. Whole hours come from saved sums."),
+        ("aggregate / aggregate_scores", "Tokens (also cached and reasoning), cost, time to first token, errors, percentiles, per model, user, tag or hour. Whole hours come from saved sums. Scores: average and pass rate per day and model."),
         ("Lists", "The newest files first, then stop. A cursor for the next page. Short previews."),
     ]
     y = 180
@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Faster writes into very big traces.", "planned")
+          "Masking of private data at ingest. A join of two test runs by item. Fewer threads per open store. Faster writes into very big traces.", "planned")
     p.legend(1366)
     p.save("engine.svg")
 
