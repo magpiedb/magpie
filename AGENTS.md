@@ -114,6 +114,9 @@ DISK_STORE=<store> DISK_TRIES=8:1000000,3:16384 [DISK_OUT=<file>] cargo test --r
 DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture   # what word positions cost
 target/release/magpie-bench repeats <spans.ndjson> <out.json> [full-history]   # how much of the text is a repeat (messages, lines, chunks)
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with other doc store settings, for example zstd9-b1048576
+bench/magpie/pieces.sh <data set> [full-history]     # ANU-72: a throw-away index with pieces: real bytes, checked answers, counted search work -> results/pieces-real-*.json (no times)
+node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md   # the table of those files
+node bench/magpie/pieces-scrub.mjs results/pieces-real-real-*.json results/pieces-variant-real-*.json   # ALWAYS before a commit: the needles of a real data set are real text; this writes them as a hash
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -250,6 +253,9 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - `real-lmcache` is the data set where a model call holds its whole message list as recorded (96% of its text is a repeat); `real-lmcache-new` is the same runs with new messages only. The same spans are in both: results on them are not two independent measurements. The data set selects long runs, so do not read its repeat share as the average trace (F47).
 - In the LMCache data the reply text is not a field: it is the assistant message in a later call's input. 2,548 of 24,880 calls have no output, and every root span output is empty. Its dates are made up and its file is not in time order.
 - `convert.mjs` writes one or more data sets per run through `sink`/`emit`. After a change there, run the two old modes and compare the md5 of their four files with the ones on disk.
+- A result file must never hold text of a real data set (a needle, a sample row, a preview): real chats and real agent runs are in `real-wildchat`, `real-swe-smith` and `real-lmcache`. Write a hash and the counts. Check new result files before the first commit: a commit that was pushed cannot be taken back.
+- `magpiedb::internals` (`#[doc(hidden)]`) gives the bench the store's tokenizer and schema (`analyzer`, `WordTokenizer`, `schema()`, `SpanDocs`). It is not an API: nothing outside this repo may use it.
+- A merge of segments keeps the order of the values of a number column (Tantivy columnar 0.27, tested in F48). The recipes of the pieces design depend on it.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).

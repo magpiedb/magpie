@@ -2145,3 +2145,50 @@ Estimates of the whole store if each different chunk is stored and indexed once 
 4. If each different chunk were indexed once, the positions would be 14.8 M, 4.2% of today's (`results/disk-repeats-real-lmcache.json`). That is the room that ANU-72 goes after. The size of a whole store with pieces on this data is not estimated here; step 1 of ANU-72 measures it.
 
 **Limits.** The data set selects long runs (at least 5 turns and 10,000 tokens), so its repeat share is higher than in a mix of real traffic. These are benchmark runs, not production: 87% of the sessions are SWE-bench coding tasks; at most 50 calls per session. 2,548 of 24,880 calls have no output text (the reply is not a field: it is taken from the next call's input), and no trace has its final answer. Dates, users and the length of a call are made up; the gaps between calls are real. The text form of a message (`role: text`) is ours; a tracer that stores JSON writes more bytes. The two data sets hold the same runs: they are not two independent measurements. 94 sessions are GAIA tasks, and GAIA itself is gated on Hugging Face: nothing of the data is in the repo or passed on.
+
+## F48. Pieces, measured on a throw-away index: 10 to 14 times smaller on real agent traces, and a word search does more work
+
+**Status: MEASURED** for bytes and counts (`results/pieces-real-*.json`, table: `results/pieces-real-TABLES.md`; other shapes: `results/pieces-variant-*.json`; planted bugs: `results/pieces-planted-bugs.jsonl`). **Not built in the store. No times.** Date: 2026-12-01. Ticket ANU-72, step 1 of `docs/DESIGN-PIECES.md`. One machine.
+
+**What was done.** `magpie-bench pieces` cuts each long text into pieces of about 1 KB by the rules of the design, with the store's own tokenizer and schema, and builds a throw-away Tantivy index: a piece is kept once for each trace and hour, and a span keeps the numbers of its pieces. It then runs searches by the two steps of the design and checks every answer. The store did not change. Run it again: `bench/magpie/pieces.sh <data set> [full-history]`, then `node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md`.
+
+**Sizes** (store bytes against raw bytes).
+
+| Data set | Today (zstd 3, 16 KB) | Strong packing only (zstd 9, 1 MB) | Pieces, blocks as today | Pieces with the strong packing |
+|---|---|---|---|---|
+| `heavy` | 0.722 | 0.418 | **0.215** | **0.176** |
+| `small` | 0.542 | 0.457 | 0.448 | 0.394 |
+| `real-swe-smith` (new messages only) | 0.437 | 0.332 | 0.348 | 0.277 |
+| `real-wildchat` (chat, no history) | 0.732 | 0.631 | 0.693 | 0.605 |
+| **`real-lmcache`** (real agent runs, the whole history in each call) | 0.495 | 0.270 | **0.036** | **0.027** |
+| `real-lmcache-new` (the same runs, new messages only) | 0.506 | 0.378 | 0.440 | 0.329 |
+
+- On `heavy`, pieces with today's small blocks (0.215) are under every rival of the old runs (OpenObserve 0.33, ClickHouse 0.39, Quickwit 0.41). The rivals were not run again, and not on the real data sets.
+- On real agent runs as recorded, the store is 14 times smaller than today (0.495 to 0.036) and 10 times smaller than the strong packing alone (0.270 to 0.027). `real-lmcache` with pieces is 91 MB; the same runs with only the new messages are 90 MB in today's store: recording the whole history then costs about what recording the new messages costs today.
+- Where text does not repeat inside a trace (chat data), pieces give 3 to 4 points.
+- The estimates of the design were within 2.0 points of the real bytes.
+
+**The checks.**
+- **The cut keeps every word and every position**: 0 of 5,099,888 texts differ.
+- **Answers**: 4,308 needle runs (the benchmark's Q1, Q2, Q3, Q12 and 300 words and phrases of each data set), each compared as a set of span ids with a scan of the raw texts: 0 differences. 72 to 109 phrase needles per data set have a match over a border between two pieces, and 15 to 25 over two borders or more.
+- A merge of segments keeps the order of the values of a number column (read in the Tantivy code, and tested: 181 segments to 19).
+- 9 planted bugs (5 in the search, 1 in the recipe, 3 in the cutter): all caught.
+
+**What it costs: search work** (counted steps, pieces against today; not times).
+
+| Kind of search | `heavy` | `real-swe-smith` | `real-wildchat` | `real-lmcache` |
+|---|---|---|---|---|
+| A rare word | x163 | x82 | x15 | x66 |
+| A common word | x46 | x25 | x8.1 | x56 |
+| A word in most spans | x20 | x6.1 | x3.3 | x21 |
+| A phrase inside a piece | x0.17 | x3.3 | x2.9 | x0.13 |
+| A phrase over a border | x0.90 | x3.9 | x3.3 | x0.10 |
+
+- **A word search does 8 to 163 times more steps.** The design had counted less: it left out that the list of a trace also holds its pieces, and that each span's recipe has 5 to 21 values to read. A rare word is still a small number of steps in total (it was tiny before).
+- **A phrase search gets cheaper where text repeats** (positions are read once per piece) and costs 3 to 4 times more where it does not.
+- One bad case: a phrase of 48 words that starts with a very common word cost 1.1 M steps against 1,108.
+- Two changes would cut the word work by up to half (computed from the counts, not run): the trace term of pieces and of spans in two fields; and finding a border from the rarest word of a phrase.
+
+**What we take from it.** The design goes on (every stop rule of step 1 holds). The open risk is the time of a word search. So before the store changes, the bench gets the two changes above and a timing mode, and the main session times word and phrase searches with pieces against today on a quiet machine. The stop rule of the design stays: a word or a phrase search more than 3 times slower stops the default.
+
+**Limits.** No time was measured. The write path (finding repeats while writing, upserts, deletes, drops, crash) is not built or tested. The control index of the bench differs from the real store by up to 1.3 points (fewer segments). `real-lmcache` selects long runs (F47). The needles of the real data sets are written as a hash in the result files (`bench/magpie/pieces-scrub.mjs`): a needle is real text.

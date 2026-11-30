@@ -5,6 +5,8 @@ Numbers marked **measured** come from files in `results/`. Numbers marked **coun
 
 The goal: the smallest trace store, and far ahead on agent traces, with phrase search and privacy deletes that stay exact.
 
+> **Measured on 2026-12-01 (step 1 of the build plan, FINDINGS F48).** A throw-away index with the documents of this design gave real bytes within 2.0 points of the estimates below, and on real agent runs with the whole history in each call (`real-lmcache`, F47): 0.036 of raw with today's blocks and 0.027 with zstd 9 and 1 MB blocks (today 0.495). Every stop rule of step 1 holds. **Section 3.9 is too low for word searches**: counted steps are 8 to 163 times today's, because the list of a trace also holds its pieces and each recipe has 5 to 21 values. A piece document costs 22 to 25 bytes (not 20), a recipe run 3.7 to 5.5 (not 5). Changes to make before step 2: the trace term of pieces and of spans in two fields; find a border from the rarest word of a phrase; a recipe value with 8 bits for the run length and the hour as the piece time.
+
 ## Summary
 
 **The design in ten sentences.**
