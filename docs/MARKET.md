@@ -14,6 +14,7 @@ The four research reports with every link are in `docs/market/`:
 | `5-databases-2-general.md` | part 2: general databases used for traces (ClickHouse, chDB, Postgres, DuckDB, SQLite, Elasticsearch and others) |
 | `5-databases-3-search-on-s3.md` | part 3: search and observability engines with data on S3 (Quickwit, ParadeDB, GreptimeDB, OpenObserve, LanceDB, Tempo), and how each keeps data on S3 |
 | `5-databases-thread.csv` | 28 stores that people named in a public thread on X about where to keep agent traces (a list from Anurag; its counts are of that thread, not market share) |
+| `6-disk-space.md` | how the smallest stores keep text small, and the techniques that could make Magpie the smallest (read 2026-12-01; ANU-69): Quickwit's doc store settings, how NightsWatchDB keeps a message once, compressed log stores, smaller word indexes |
 
 **The 10 products:** Langfuse, LangSmith, Braintrust, Datadog LLM Observability, Arize Phoenix, Opik, Helicone, Laminar, Weave, MLflow. "7 of 10" below means 7 of these. The evals report also reads 5 eval tools (Promptfoo, DeepEval, Ragas, OpenAI Evals, Inspect AI).
 
@@ -244,7 +245,7 @@ Selected public reports (issue lists, forums; 10 each for ClickHouse, Elasticsea
 
 ### What this changes for us
 
-1. **Disk is our measured loss** against ClickHouse, Quickwit and OpenObserve (0.72 against 0.33 to 0.41). ANU-69.
+1. **Disk is our measured loss** against ClickHouse, Quickwit and OpenObserve (0.72 against 0.33 to 0.41). The goal is to win it, not to get close (ANU-69). A first fact: Quickwit, on the same library, packs the stored text with zstd level 8 in blocks of 1,000,000 bytes ([source](https://github.com/quickwit-oss/quickwit/blob/bf5cf464224cb118ca6fbb7d9bbc700f3b3f3ceb/quickwit/quickwit-config/src/index_config/mod.rs#L229-L234)); Magpie uses level 3 in blocks of 16,384 bytes. What that is worth on our data is being measured. Techniques and sources: `docs/market/6-disk-space.md`.
 2. **Run again before any claim** (ANU-70): ClickHouse with word positions; chDB; SQLite with tuned indexes; current DuckDB; and NightsWatchDB, IMBH and Zenith on our data with checked answers. On current Magpie code.
 3. **"Runs inside your app" and "data on S3" are not ours alone** (chDB, DuckDB, SQLite, LanceDB, IMBH, WispTraceDB). What no store in these tables shows together: phrase search with an index, questions over the steps of one trace, sums, deletes for privacy, and one small program.
 4. **S3**: say "tested on a local copy of S3 only" until real S3 is tested (F44). Our plan matches what the others do (a wait before old files are deleted: 30 minutes in our design, 32 minutes in Quickwit, 1 hour in Tempo, 2 hours in Loki). Our gap: the write log is on the writer's disk, so the writes since the last upload are lost with that disk; Tempo and GreptimeDB can keep the log in Kafka.
