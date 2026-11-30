@@ -46,6 +46,8 @@ async fn query_examples() {
             "aggregate" => call("POST", "/v1/aggregate".into(), Some(arg.clone())).await,
             "getTrace" => call("GET", format!("/v1/traces/{}", id()), None).await,
             "getScores" => call("GET", format!("/v1/traces/{}/scores", id()), None).await,
+            "getSessionScores" => call("GET", format!("/v1/sessions/{}/scores", id()), None).await,
+            "aggregateScores" => call("POST", "/v1/scores/aggregate".into(), Some(arg.clone())).await,
             "traceSpans" => {
                 // GET /v1/traces/{traceId}/spans?limit=..&cursor=..
                 let params: Vec<String> = ["limit", "cursor"]
@@ -83,8 +85,8 @@ async fn query_examples() {
         let got = match ex["call"].as_str().unwrap() {
             "search" | "getTrace" => &r["spans"],
             "count" => &r["count"],
-            "aggregate" => &r["rows"],
-            "getScores" => &r["scores"],
+            "aggregate" | "aggregateScores" => &r["rows"],
+            "getScores" | "getSessionScores" => &r["scores"],
             "writeScores" => &r["written"],
             _ => &r,
         };

@@ -18,7 +18,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use magpie_server::import::{self, Format, Input, Report, SLOT_MS};
 use magpie_server::Server;
-use magpiedb::{Durability, ExportQuery, Filter, Options, Score, ScoreExportQuery, SessionQuery, Span, Status, Store, Text, TraceQuery};
+use magpiedb::{Durability, ExportQuery, Filter, Options, Score, ScoreExportQuery, ScoreType, SessionQuery, Span, Status, Store, Text, TraceQuery};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -146,6 +146,16 @@ fn data() -> (Vec<Span>, Vec<Score>) {
     big.input = "needle ".repeat(30_000 / 7);
     spans.push(big);
     scores.push(Score::new("ghost", "quality", 0.5, T0)); // a trace with no span
+    // The kinds of ANU-45: a yes/no score on a session, by an author and of one run of an eval; a category with a
+    // label and no value (the store keeps the value 0 and the type).
+    scores.push(Score {
+        score_type: Some(ScoreType::Boolean),
+        author_id: Some("ann".into()),
+        eval_id: Some("run-1".into()),
+        comment: Some("solved".into()),
+        ..Score::on_session("a-session", "resolved", 1.0, T0 + 5)
+    });
+    scores.push(Score { label: Some("polite".into()), eval_id: Some("run-2".into()), ..Score::new("ghost", "tone", f64::NAN, T0 + 6) });
     (spans, scores)
 }
 
@@ -164,6 +174,8 @@ fn answers(store: &Store) -> Value {
         "needle": store.count(&Filter { text: Some(Text::phrase("needle needle")), ..Default::default() }).unwrap(),
         "scored": store.find_traces(&serde_json::from_value::<TraceQuery>(json!({"anyScore": [{"name": "quality", "min": 0.5}], "limit": 0})).unwrap()).unwrap().count,
         "ghost": store.get_scores("ghost").unwrap(),
+        "onSession": store.get_session_scores("a-session").unwrap(),
+        "tone": store.aggregate_scores(&serde_json::from_value(json!({"score": {"name": "tone", "evalId": "run-2"}})).unwrap()).unwrap(),
     })
 }
 
@@ -228,6 +240,10 @@ fn a_shuffled_export_comes_back_the_same_and_in_time_order() {
     assert_eq!(export(&b), (a_spans, a_scores));
     assert_eq!(answers(&b), answers(&a));
     assert_eq!(b.get_trace("long").unwrap().len(), 40, "a trace over 3 days is one trace");
+    // The fields of ANU-45 came through the export and the import.
+    let on_session = serde_json::to_value(b.get_session_scores("a-session").unwrap()).unwrap();
+    assert_eq!(on_session, json!([{"spanId": null, "sessionId": "a-session", "name": "resolved", "value": 1.0, "label": null, "source": null, "comment": "solved", "type": "boolean", "authorId": "ann", "evalId": "run-1", "at": T0 + 5}]));
+    assert_eq!(answers(&b)["tone"], json!([{"key": null, "count": 1, "avg": null, "labels": {"polite": 1}}]));
 
     // The files of B follow time. The same lines written in the order of the shuffled file do not.
     b.commit().unwrap();

@@ -11,7 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use magpiedb::{
-    AggregateQuery, DeleteReport, DeleteTraces, Error, ExportQuery, Filter, PurgeReport, Score, ScoreExportQuery, SearchQuery, SessionList, SessionQuery, SessionTraces, Span,
+    AggregateQuery, DeleteReport, DeleteTraces, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
+    SessionTraces, Span,
     SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
 };
 use serde::de::DeserializeOwned;
@@ -36,8 +37,10 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/export", post(export))
         .route("/v1/export/scores", post(export_scores))
         .route("/v1/scores", post(write_scores))
+        .route("/v1/scores/aggregate", post(aggregate_scores))
         .route("/v1/sessions/find", post(find_sessions))
         .route("/v1/sessions/{id}", get(get_session))
+        .route("/v1/sessions/{id}/scores", get(get_session_scores))
         .route("/v1/traces/delete", post(delete_traces))
         .route("/v1/purge", post(purge_deleted))
 }
@@ -158,6 +161,19 @@ async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Strin
 async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
     let scores = srv.blocking(tenant(&h)?, false, move |s| s.get_scores(&id)).await??;
     Ok(Json(serde_json::json!({ "scores": scores })))
+}
+
+/// The scores on a session itself (`Score::session_id`). No 404: a session can have scores and no trace.
+async fn get_session_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
+    let scores = srv.blocking(tenant(&h)?, false, move |s| s.get_session_scores(&id)).await??;
+    Ok(Json(serde_json::json!({ "scores": scores })))
+}
+
+/// Sums of the scores with one name: count, average, percentiles and counts per label, per group.
+async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+    let q: ScoreAggregateQuery = parse(&body)?;
+    let rows = srv.blocking(tenant(&h)?, false, move |s| s.aggregate_scores(&q)).await??;
+    Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
 /// The light list of the spans of a trace: `?limit=500&cursor=<nextCursor>`. A cursor needs no escaping.

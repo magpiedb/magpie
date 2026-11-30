@@ -141,6 +141,14 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "count" => out(s.count(&parse::<Option<mc::Filter>>(arg)?.unwrap_or_default()).map_err(e)?),
         "getTrace" => out(s.get_trace(&parse::<String>(arg)?).map_err(e)?),
         "getScores" => out(s.get_scores(&parse::<String>(arg)?).map_err(e)?),
+        "getSessionScores" => out(s.get_session_scores(&parse::<String>(arg)?).map_err(e)?),
+        "aggregateScores" => {
+            let q: mc::ScoreAggregateQuery = parse(arg)?;
+            let rows = s.aggregate_scores(&q).map_err(e)?;
+            // a group key that is a whole number (a value of a root attribute)
+            rows.iter().flat_map(|r| [Some(&r.key), r.key2.as_ref()]).flatten().try_for_each(key_exact)?;
+            out(rows)
+        }
         "traceSpans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
         "getSpan" => {
             let k: mc::SpanKey = parse(arg)?;
@@ -171,13 +179,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             let rows = s.aggregate_query(&q).map_err(e)?;
             rows.iter().flat_map(|r| r.sums.iter().copied().chain(r.percentiles.iter().flatten().copied())).try_for_each(exact)?;
             // a group key that is a whole number (an attribute value)
-            for key in rows.iter().flat_map(|r| [Some(&r.key), r.key2.as_ref()]).flatten() {
-                match key {
-                    mc::GroupKey::Num(mc::Num::Int(i)) => exact(i.unsigned_abs())?,
-                    mc::GroupKey::Num(mc::Num::UInt(u)) => exact(*u)?,
-                    _ => {}
-                }
-            }
+            rows.iter().flat_map(|r| [Some(&r.key), r.key2.as_ref()]).flatten().try_for_each(key_exact)?;
             out(rows)
         }
         "spanCount" => out(s.span_count()),
@@ -204,6 +206,15 @@ fn exact(v: u64) -> Res<()> {
         return Err(format!("{v} is larger than 2^53, so a JavaScript number cannot hold it exactly"));
     }
     Ok(())
+}
+
+/// A group key that is a whole number must fit a JavaScript number too.
+fn key_exact(key: &mc::GroupKey) -> Res<()> {
+    match key {
+        mc::GroupKey::Num(mc::Num::Int(i)) => exact(i.unsigned_abs()),
+        mc::GroupKey::Num(mc::Num::UInt(u)) => exact(*u),
+        _ => Ok(()),
+    }
 }
 
 fn session_exact(r: &mc::SessionRef) -> Res<()> {

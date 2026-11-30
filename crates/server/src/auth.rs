@@ -32,6 +32,8 @@ const KEY_PREFIX: &str = "mgp_";
 const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/traces", Right::Write),
     ("POST", "/v1/scores", Right::Write),
+    ("POST", "/v1/scores/aggregate", Right::Read),
+    ("GET", "/v1/sessions/{id}/scores", Right::Read),
     ("POST", "/v1/search", Right::Read),
     ("POST", "/v1/count", Right::Read),
     ("POST", "/v1/traces/find", Right::Read),

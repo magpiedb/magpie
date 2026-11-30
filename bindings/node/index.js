@@ -40,6 +40,8 @@ class Store {
   count(filter) { return this.#call('count', filter) }
   getTrace(traceId) { return this.#call('getTrace', traceId) }
   getScores(traceId) { return this.#call('getScores', traceId) }
+  getSessionScores(sessionId) { return this.#call('getSessionScores', sessionId) }
+  aggregateScores(query) { return this.#call('aggregateScores', query) }
   traceSpans(query) { return this.#call('traceSpans', query) }
   getSpan(key) { return this.#call('getSpan', key) }
   export(query) { return chunks(this.#native, 'spans', query) }

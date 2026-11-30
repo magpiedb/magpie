@@ -94,6 +94,12 @@ class Store:
     def get_scores(self, trace_id):
         return self._call("get_scores", trace_id)
 
+    def get_session_scores(self, session_id):
+        return self._call("get_session_scores", session_id)
+
+    def aggregate_scores(self, query):
+        return self._call("aggregate_scores", query)
+
     def trace_spans(self, query):
         return self._call("trace_spans", query)
 

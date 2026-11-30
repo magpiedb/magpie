@@ -104,24 +104,42 @@ class StoredSpan(_SpanUsage):
     attributes: Optional[Dict[str, Any]]
     events: Optional[List[Any]]
 
+#: number: any finite number (also when no type is given). boolean: 0 or 1; its average is the share of true.
+#: category: the label is the result; the value is not in an average.
+ScoreType = Literal["number", "boolean", "category"]
+
 class _ScoreRequired(TypedDict):
-    traceId: str
     name: str
-    value: float
     at: int
 
 class Score(_ScoreRequired, total=False):
-    """A number or a label on a trace or a span."""
+    """A number or a label on one target: a trace (`traceId`), a span of a trace (`traceId` and `spanId`), or a
+    session (`sessionId`, and no `traceId`). Scores with the same target, name, source, author and eval id replace
+    each other. Checked when it is written: one target; a boolean is 0 or 1; a category has a label."""
 
+    #: Left out for a score on a session.
+    traceId: Optional[str]
     #: None = the score is on the whole trace.
     spanId: Optional[str]
+    #: The score is on this session, not on a trace. `get_session_scores` lists it. It goes with `delete_session`,
+    #: and when a `delete_traces` or a `drop_before` removes the last trace of the session.
+    sessionId: Optional[str]
+    #: A finite number. A score with a label may have none: it is then a category, stored with the value 0.
+    value: Optional[float]
     label: Optional[str]
-    #: Who gave it. Scores with the same trace, span, name and source replace each other.
+    #: The kind of giver: "human", "llm-judge", "code", ... (free text).
     source: Optional[str]
+    #: A comment, or the reason a judge gave.
     comment: Optional[str]
+    #: Default: a number, or a category when the score has a label and no value.
+    type: Optional[ScoreType]
+    #: Who gave it: a user id, or the name of a judge. Two authors can each have a score with one name on one target.
+    authorId: Optional[str]
+    #: The eval that made it: an evaluator and its version, a score config, or one run of an experiment. Two runs
+    #: keep one score each on the same target.
+    evalId: Optional[str]
 
-class StoredScore(TypedDict):
-    traceId: str
+class _StoredScoreAlways(TypedDict):
     spanId: Optional[str]
     name: str
     value: float
@@ -129,6 +147,16 @@ class StoredScore(TypedDict):
     source: Optional[str]
     comment: Optional[str]
     at: int
+
+class StoredScore(_StoredScoreAlways, total=False):
+    """A score as `get_scores` and `get_session_scores` return it. `traceId` is absent for a score on a session;
+    `sessionId`, `type`, `authorId` and `evalId` are absent when not set."""
+
+    traceId: str
+    sessionId: str
+    type: ScoreType
+    authorId: str
+    evalId: str
 
 class _Words(TypedDict):
     words: str
@@ -330,15 +358,30 @@ TraceFilter = TypedDict(
 class _ScoreFilterRequired(TypedDict):
     name: str
 
-class ScoreFilter(_ScoreFilterRequired, total=False):
-    """A condition on the scores of a trace (on the trace or on one of its spans)."""
+# `from` is a Python keyword: these keys are given as strings.
+_ScoreFilterOptional = TypedDict(
+    "_ScoreFilterOptional",
+    {
+        # value >= min
+        "min": Optional[float],
+        # value <= max
+        "max": Optional[float],
+        "label": Optional[str],
+        "source": Optional[str],
+        "authorId": Optional[str],
+        "evalId": Optional[str],
+        # at >= from (ms): the time of the score, not of its trace.
+        "from": Optional[int],
+        # at < to (ms).
+        "to": Optional[int],
+    },
+    total=False,
+)
 
-    #: value >= min
-    min: Optional[float]
-    #: value <= max
-    max: Optional[float]
-    label: Optional[str]
-    source: Optional[str]
+class ScoreFilter(_ScoreFilterRequired, _ScoreFilterOptional):
+    """Conditions on a score; all set conditions must hold. In `anyScore`: on the scores of a trace (on the trace or
+    on one of its spans; a score on a session is no score of a trace). In `aggregate_scores`: on the scores that are
+    summed."""
 
 class TraceQuery(TypedDict, total=False):
     """Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
@@ -591,6 +634,73 @@ class GroupRow(TypedDict, total=False):
     #: group has a value. Absent when the query asks for none.
     percentiles: List[Optional[int]]
 
+#: A field of the trace of a score. model, tag, environment, service: every value that a span of the trace has (a
+#: trace with two models is in both groups). userId, sessionId: of the trace. name: of its root span.
+TraceField = Literal["model", "userId", "sessionId", "name", "tag", "environment", "service"]
+
+class _ByTraceField(TypedDict):
+    traceField: TraceField
+
+class _ByRootAttribute(TypedDict):
+    rootAttribute: str
+
+#: The key of a group of scores. time: buckets of the score's own time (`at`), aligned to the Unix epoch.
+#: traceField: a field of the score's trace. rootAttribute: the value at an attribute path of the root span of the
+#: score's trace. The trace is read as it is when the query runs. A score with no trace in the store (a score on a
+#: session, a score that came before its trace) and a trace with no value are in the group with the key None.
+ScoreGroupBy = Union[Literal["all"], _ByTime, _ByTraceField, _ByRootAttribute]
+
+class _ScoreSortRequired(TypedDict):
+    by: Literal["count", "avg"]
+
+class ScoreSort(_ScoreSortRequired, total=False):
+    """Ties: key ascending. Rows with no average come last. With thenBy the sort is of the series."""
+
+    #: Default "desc".
+    order: Optional[Literal["desc", "asc"]]
+
+class _ScoreAggregateRequired(TypedDict):
+    #: Which scores: the name (it must be given) and conditions on the score. `from` and `to` are the time range of
+    #: a chart.
+    score: ScoreFilter
+
+class ScoreAggregateQuery(_ScoreAggregateRequired, total=False):
+    """Sums of the scores with one name. The average of `quality` per day:
+    `{"score": {"name": "quality"}, "groupBy": {"time": {"bucketMs": 86400000}}}`. Per model, for one environment:
+    `{"score": {"name": "quality"}, "traces": {"environment": "prod"}, "groupBy": {"traceField": "model"}}`."""
+
+    #: Only the scores of the traces that meet this filter (the filter of `find_traces`). A score with no trace in
+    #: the store does not count then. To compare two groups of traces (two experiments, two environments), run the
+    #: query once per group.
+    traces: Optional[TraceFilter]
+    #: Default "all".
+    groupBy: Optional[ScoreGroupBy]
+    #: A second key, for a time series per value. groupBy must be a time bucket; `key` is then the bucket and `key2`
+    #: the value. `sort` and `limit` are about the series (one value over all buckets), as in `AggregateQuery.thenBy`.
+    thenBy: Optional[Union[_ByTraceField, _ByRootAttribute]]
+    #: Percentiles of the value, each 0 to 100 with at most 4 decimals. Exact (nearest rank): a value that occurred.
+    percentiles: Optional[List[float]]
+    #: Default: rows by key.
+    sort: Optional[ScoreSort]
+    #: Keep the first `limit` rows after sort. With thenBy: the first `limit` series. Default: every row.
+    limit: Optional[int]
+
+class ScoreRow(TypedDict, total=False):
+    #: groupBy "all": None. time: the bucket start. traceField or rootAttribute: the value, or None. Always set.
+    key: GroupKey
+    #: The value of thenBy (`key` is then the time bucket). Absent when the query has no thenBy.
+    key2: GroupKey
+    #: Scores in the group, of every type. Always set.
+    count: int
+    #: The average value of the scores that are not a category: of numbers, and of booleans (the share of true).
+    #: None when the group has only categories. The same on every run: the exact sum, rounded once, divided by the
+    #: count. Always set.
+    avg: Optional[float]
+    #: One value per requested percentile, of the same scores as `avg`. Absent when the query asks for none.
+    percentiles: List[Optional[float]]
+    #: The scores of the group that have a label, counted per label. Always set.
+    labels: Dict[str, int]
+
 #: What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine.
 Durability = Literal["none", "os", "disk"]
 
@@ -725,7 +835,8 @@ class Store:
     def upsert(self, spans: Sequence[Span]) -> int:
         """Adds spans, each replacing the stored span with the same traceId and spanId."""
     def write_scores(self, scores: Sequence[Score]) -> int:
-        """Adds scores. A score replaces the one with the same trace, span, name and source."""
+        """Adds scores. A score replaces the one with the same target (trace, span or session), name, source, author
+        and eval id. A batch with one invalid score is refused whole."""
     def delete_trace(self, trace_id: str) -> None:
         """Removes a trace: its spans, scores and summary. Takes effect at the next commit."""
     def drop_before(self, cutoff_ms: int) -> DropReport:
@@ -740,7 +851,7 @@ class Store:
     def delete_user(self, user_id: str) -> DeleteReport:
         """All data of one user: `delete_traces({"userId": user_id})`."""
     def delete_session(self, session_id: str) -> DeleteReport:
-        """One session: `delete_traces({"sessionId": session_id})`."""
+        """One session: `delete_traces({"sessionId": session_id})`. The scores on the session go too."""
     def purge_deleted(self) -> PurgeReport:
         """Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits
         for it. Commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted` 0 in
@@ -756,7 +867,14 @@ class Store:
     def get_trace(self, trace_id: str) -> List[StoredSpan]:
         """Every span of one trace with all fields, by startedAt, then spanId."""
     def get_scores(self, trace_id: str) -> List[StoredScore]:
-        """Every score of one trace, by time, then name."""
+        """Every score of one trace (on the trace and on its spans), by time, then name."""
+    def get_session_scores(self, session_id: str) -> List[StoredScore]:
+        """Every score on one session itself (`sessionId` of the score), by time, then name. The scores of its traces
+        are in `get_scores`."""
+    def aggregate_scores(self, query: ScoreAggregateQuery) -> List[ScoreRow]:
+        """Sums of the scores with one name: per group the count, the average, percentiles and the count per label.
+        Rows by key, or by `sort`, cut to `limit`. With `traces`, a trace field or a root attribute it is a join: it
+        also reads one trace summary per distinct trace of the matching scores."""
     def trace_spans(self, query: TraceSpansQuery) -> TraceSpanList:
         """One page of the spans of a trace without their text, by startedAt, then spanId (the order of `get_trace`),
         with the count of all its spans. For a trace that is too big for `get_trace`: the list draws the tree,

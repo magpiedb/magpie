@@ -68,21 +68,60 @@ export type UsageFields = 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTok
 /** A span as `getTrace` returns it: every field is present, but the `UsageFields` that the span does not have. */
 export type StoredSpan = Required<Omit<Span, UsageFields>> & { [K in UsageFields]?: NonNullable<Span[K]> }
 
-/** A number or a label on a trace or a span. */
+/** number: any finite number (also when no type is given). boolean: 0 or 1; its average is the share of true. category: the label is the result; the value is not in an average. */
+export type ScoreType = 'number' | 'boolean' | 'category'
+
+/**
+ * A number or a label on one target: a trace (`traceId`), a span of a trace (`traceId` and `spanId`), or a session
+ * (`sessionId`, and no `traceId`). Scores with the same target, name, source, author and eval id replace each other.
+ * Checked when it is written: one target; a boolean is 0 or 1; a category has a label.
+ */
 export interface Score {
-  traceId: string
+  /** Left out for a score on a session. */
+  traceId?: string | null
   /** null = the score is on the whole trace. */
   spanId?: string | null
+  /**
+   * The score is on this session, not on a trace. `getSessionScores` lists it. It goes with `deleteSession`, and
+   * when a `deleteTraces` or a `dropBefore` removes the last trace of the session.
+   */
+  sessionId?: string | null
   name: string
-  value: number
+  /** A finite number. A score with a label may have none: it is then a category, stored with the value 0. */
+  value?: number | null
   label?: string | null
-  /** Who gave it. Scores with the same trace, span, name and source replace each other. */
+  /** The kind of giver: 'human', 'llm-judge', 'code', ... (free text). */
   source?: string | null
+  /** A comment, or the reason a judge gave. */
   comment?: string | null
+  /** Default: a number, or a category when the score has a label and no value. */
+  type?: ScoreType | null
+  /** Who gave it: a user id, or the name of a judge. Two authors can each have a score with one name on one target. */
+  authorId?: string | null
+  /** The eval that made it: an evaluator and its version, a score config, or one run of an experiment. Two runs keep one score each on the same target. */
+  evalId?: string | null
   at: number
 }
 
-export type StoredScore = Required<Score>
+/**
+ * A score as `getScores` and `getSessionScores` return it. `spanId`, `value`, `label`, `source` and `comment` are
+ * always present (null: not set). `traceId` is absent for a score on a session; `sessionId`, `type`, `authorId` and
+ * `evalId` are absent when not set.
+ */
+export interface StoredScore {
+  traceId?: string
+  spanId: string | null
+  sessionId?: string
+  name: string
+  value: number
+  label: string | null
+  source: string | null
+  comment: string | null
+  type?: ScoreType
+  authorId?: string
+  evalId?: string
+  at: number
+}
 
 /**
  * Words: every part between spaces must occur (in input or output). A part of several words (`e-mail`,
@@ -287,7 +326,10 @@ export interface TraceFilter {
   not?: TraceFilter | null
 }
 
-/** A condition on the scores of a trace (on the trace or on one of its spans). */
+/**
+ * Conditions on a score; all set conditions must hold. In `anyScore`: on the scores of a trace (on the trace or on
+ * one of its spans; a score on a session is no score of a trace). In `aggregateScores`: on the scores that are summed.
+ */
 export interface ScoreFilter {
   name: string
   /** value >= min */
@@ -296,6 +338,12 @@ export interface ScoreFilter {
   max?: number | null
   label?: string | null
   source?: string | null
+  authorId?: string | null
+  evalId?: string | null
+  /** at >= from (ms): the time of the score, not of its trace. */
+  from?: number | null
+  /** at < to (ms). */
+  to?: number | null
 }
 
 /**
@@ -548,6 +596,77 @@ export interface GroupRow {
   percentiles?: (number | null)[]
 }
 
+/**
+ * A field of the trace of a score. model, tag, environment, service: every value that a span of the trace has (a
+ * trace with two models is in both groups). userId, sessionId: of the trace. name: of its root span.
+ */
+export type TraceField = 'model' | 'userId' | 'sessionId' | 'name' | 'tag' | 'environment' | 'service'
+
+/**
+ * The key of a group of scores. time: buckets of the score's own time (`at`), aligned to the Unix epoch.
+ * traceField: a field of the score's trace. rootAttribute: the value at an attribute path of the root span of the
+ * score's trace (paths and values as in `GroupBy` attribute).
+ *
+ * The trace is read as it is when the query runs, not as it was when the score was written. A score with no trace
+ * in the store (a score on a session, a score that came before its trace) and a trace with no value are in the
+ * group with the key null.
+ */
+export type ScoreGroupBy = 'all' | { time: { bucketMs: number } } | { traceField: TraceField } | { rootAttribute: string }
+
+/** Ties: key ascending. Rows with no average come last. With thenBy the sort is of the series. */
+export interface ScoreSort {
+  by: 'count' | 'avg'
+  /** Default 'desc'. */
+  order?: 'desc' | 'asc' | null
+}
+
+/**
+ * Sums of the scores with one name. The average of `quality` per day:
+ * `{ score: { name: 'quality' }, groupBy: { time: { bucketMs: 86400000 } } }`. Per model, for one environment:
+ * `{ score: { name: 'quality' }, traces: { environment: 'prod' }, groupBy: { traceField: 'model' } }`.
+ */
+export interface ScoreAggregateQuery {
+  /** Which scores: the name (it must be given) and conditions on the score. `from` and `to` are the time range of a chart. */
+  score: ScoreFilter
+  /**
+   * Only the scores of the traces that meet this filter (the filter of `findTraces`). A score with no trace in the
+   * store does not count then. To compare two groups of traces (two experiments, two environments), run the query
+   * once per group.
+   */
+  traces?: TraceFilter | null
+  /** Default 'all'. */
+  groupBy?: ScoreGroupBy | null
+  /**
+   * A second key, for a time series per value. groupBy must be a time bucket; `key` is then the bucket and `key2`
+   * the value. `sort` and `limit` are about the series (one value over all buckets), as in `AggregateQuery.thenBy`.
+   */
+  thenBy?: { traceField: TraceField } | { rootAttribute: string } | null
+  /** Percentiles of the value, each 0 to 100 with at most 4 decimals. Exact (nearest rank): a value that occurred. */
+  percentiles?: number[] | null
+  /** Default: rows by key. */
+  sort?: ScoreSort | null
+  /** Keep the first `limit` rows after sort. With thenBy: the first `limit` series. Default: every row. */
+  limit?: number | null
+}
+
+export interface ScoreRow {
+  /** groupBy 'all': null. time: the bucket start. traceField or rootAttribute: the value, or null. */
+  key: GroupKey
+  /** The value of thenBy (`key` is then the time bucket). Absent when the query has no thenBy. */
+  key2?: GroupKey
+  /** Scores in the group, of every type. */
+  count: number
+  /**
+   * The average value of the scores that are not a category: of numbers, and of booleans (the share of true). null
+   * when the group has only categories. The same on every run: the exact sum, rounded once, divided by the count.
+   */
+  avg: number | null
+  /** One value per requested percentile, of the same scores as `avg`. Absent when the query asks for none. */
+  percentiles?: (number | null)[]
+  /** The scores of the group that have a label, counted per label. */
+  labels: Record<string, number>
+}
+
 /** What a write that returned survives. none: no write log. os: a crash of the process. disk: a crash of the machine. */
 export type Durability = 'none' | 'os' | 'disk'
 
@@ -670,7 +789,7 @@ export declare class Store {
   write(spans: Span[]): Promise<number>
   /** Adds spans, each replacing the stored span with the same traceId and spanId. */
   upsert(spans: Span[]): Promise<number>
-  /** Adds scores. A score replaces the one with the same trace, span, name and source. */
+  /** Adds scores. A score replaces the one with the same target (trace, span or session), name, source, author and eval id. A batch with one invalid score is refused whole. */
   writeScores(scores: Score[]): Promise<number>
   /** Removes a trace: its spans, scores and summary. Takes effect at the next commit. */
   deleteTrace(traceId: string): Promise<void>
@@ -689,7 +808,7 @@ export declare class Store {
   deleteTraces(what: DeleteTraces): Promise<DeleteReport>
   /** All data of one user: `deleteTraces({ userId })`. */
   deleteUser(userId: string): Promise<DeleteReport>
-  /** One session: `deleteTraces({ sessionId })`. */
+  /** One session: `deleteTraces({ sessionId })`. The scores on the session go too. */
   deleteSession(sessionId: string): Promise<DeleteReport>
   /**
    * Takes the bytes of deleted documents off the disk: writes again every segment that holds one, and waits for
@@ -707,8 +826,16 @@ export declare class Store {
   count(filter?: Filter): Promise<number>
   /** Every span of one trace with all fields, by startedAt, then spanId. */
   getTrace(traceId: string): Promise<StoredSpan[]>
-  /** Every score of one trace, by time, then name. */
+  /** Every score of one trace (on the trace and on its spans), by time, then name. */
   getScores(traceId: string): Promise<StoredScore[]>
+  /** Every score on one session itself (`sessionId` of the score), by time, then name. The scores of its traces are in `getScores`. */
+  getSessionScores(sessionId: string): Promise<StoredScore[]>
+  /**
+   * Sums of the scores with one name: per group the count, the average, percentiles and the count per label.
+   * Rows by key, or by `sort`, cut to `limit`. With `traces`, a trace field or a root attribute it is a join: it
+   * also reads one trace summary per distinct trace of the matching scores.
+   */
+  aggregateScores(query: ScoreAggregateQuery): Promise<ScoreRow[]>
   /**
    * One page of the spans of a trace without their text, by startedAt, then spanId (the order of `getTrace`), with
    * the count of all its spans. For a trace that is too big for `getTrace`: the list draws the tree, `getSpan` gets
