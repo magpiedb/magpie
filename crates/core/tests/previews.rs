@@ -380,6 +380,31 @@ fn the_output_of_the_span_that_ended_last() {
     );
 }
 
+/// A span written twice with `write` (not `upsert`): its start version, then its end version with the output. Both
+/// stay in the store. The root has two versions; the one with the output gives the output preview, also when more
+/// characters are asked for than a summary keeps (the stored span that is read must be the version with the text).
+#[test]
+fn a_span_written_twice_with_write() {
+    let start = sp("t", "r", None, 5, None, "the question", "");
+    let end = sp("t", "r", None, 5, Some(50), "the question", &text("the answer ", N + 7));
+    let child = |end: Option<i64>, output: &str| sp("t", "c", Some("r"), 6, end, &text("in of the child ", N + 7), output);
+    all(
+        "a span written twice",
+        &[
+            Write(vec![start.clone(), child(None, "")]),
+            Commit,
+            Write(vec![end.clone()]),
+            Commit,
+            // The child too, and it ends later than the root: the root's own output still wins.
+            Write(vec![child(Some(90), &text("out of the child ", N + 7))]),
+            Commit,
+            // One version of each by `upsert`: the twins go.
+            Upsert(vec![end, child(Some(90), "short")]),
+            Commit,
+        ],
+    );
+}
+
 #[test]
 fn deleted_traces_and_traces_that_change_their_session() {
     let t = |trace: &str, at: i64, session: &str, tag: &str| {
