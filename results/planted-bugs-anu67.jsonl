@@ -1,0 +1,13 @@
+{"bug": "manifest-first", "what": "the manifest is written before its files", "exit": 1, "failed": ["writer_and_reader_agree","killed_writer_restarts_from_bucket","crash_loop"], "passed": 5}
+{"bug": "no-if-none-match", "what": "a manifest is written with no If-None-Match: a writer overwrites the manifest of another", "exit": 1, "failed": ["second_writer_is_refused_then_takes_over"], "passed": 7}
+{"bug": "gc-no-grace", "what": "the cleanup ignores the grace time: it keeps only the files of the newest manifest", "exit": 1, "failed": ["writer_and_reader_agree"], "passed": 7}
+{"bug": "restore-older", "what": "an empty folder is filled from the manifest before the newest one", "exit": 1, "failed": ["killed_writer_restarts_from_bucket","a_folder_and_its_bucket","crash_loop"], "passed": 5}
+{"bug": "no-retry", "what": "the reader does not load the newest manifest and run again after a 404", "exit": 1, "failed": ["gc_and_a_slow_reader"], "passed": 7}
+{"bug": "no-lease-check", "what": "the lease is never checked: a second writer starts at once", "exit": 1, "failed": ["second_writer_is_refused_then_takes_over"], "passed": 7}
+{"bug": "skip-del", "what": "the uploader skips the delete files (.del)", "exit": 1, "failed": ["writer_and_reader_agree","killed_writer_restarts_from_bucket","second_writer_is_refused_then_takes_over","a_folder_and_its_bucket","crash_loop"], "passed": 3}
+{"bug": "cache-no-evict", "what": "the block cache never deletes a block", "exit": 1, "failed": ["cache_stays_under_its_limit"], "passed": 7}
+{"bug": "no-renew", "what": "an idle writer does not renew its lease", "exit": 1, "failed": ["second_writer_is_refused_then_takes_over"], "passed": 7}
+{"bug": "fenced-accepts-writes", "what": "a fenced writer goes on accepting writes", "exit": 1, "failed": ["second_writer_is_refused_then_takes_over"], "passed": 7}
+{"bug": "no-folder-check", "what": "a folder with a store is not checked against the bucket", "exit": 1, "failed": ["second_writer_is_refused_then_takes_over","a_folder_and_its_bucket"], "passed": 6}
+{"bug": "no-older-check", "what": "a folder that is older than the bucket becomes the writer", "exit": 1, "failed": ["a_folder_and_its_bucket"], "passed": 7}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "exit": 0, "failed": [], "passed": 8}

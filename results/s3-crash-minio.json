@@ -1,0 +1,253 @@
+{
+  "acceptedWritesLostWithTheDisk": 315,
+  "kills": 20,
+  "kills_detail": [
+    {
+      "acceptedBeforeTheKill": 68,
+      "acceptedButNotUploaded": 12,
+      "inTheStoreAfter": 56,
+      "kill": 1,
+      "reportedUploaded": 55,
+      "store": {
+        "spans": 112,
+        "traces": 27,
+        "tracesReadWhole": 27
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 26,
+      "acceptedButNotUploaded": 26,
+      "inTheStoreAfter": 56,
+      "kill": 2,
+      "reportedUploaded": 56,
+      "store": {
+        "spans": 112,
+        "traces": 27,
+        "tracesReadWhole": 27
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 56,
+      "acceptedButNotUploaded": 18,
+      "inTheStoreAfter": 94,
+      "kill": 3,
+      "reportedUploaded": 93,
+      "store": {
+        "spans": 184,
+        "traces": 46,
+        "tracesReadWhole": 46
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 40,
+      "acceptedButNotUploaded": 9,
+      "inTheStoreAfter": 125,
+      "kill": 4,
+      "reportedUploaded": 124,
+      "store": {
+        "spans": 233,
+        "traces": 58,
+        "tracesReadWhole": 58
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 34,
+      "acceptedButNotUploaded": 6,
+      "inTheStoreAfter": 153,
+      "kill": 5,
+      "reportedUploaded": 153,
+      "store": {
+        "spans": 283,
+        "traces": 72,
+        "tracesReadWhole": 72
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 36,
+      "acceptedButNotUploaded": 11,
+      "inTheStoreAfter": 178,
+      "kill": 6,
+      "reportedUploaded": 177,
+      "store": {
+        "spans": 331,
+        "traces": 86,
+        "tracesReadWhole": 86
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 22,
+      "acceptedButNotUploaded": 20,
+      "inTheStoreAfter": 180,
+      "kill": 7,
+      "reportedUploaded": 180,
+      "store": {
+        "spans": 331,
+        "traces": 86,
+        "tracesReadWhole": 86
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 53,
+      "acceptedButNotUploaded": 19,
+      "inTheStoreAfter": 214,
+      "kill": 8,
+      "reportedUploaded": 213,
+      "store": {
+        "spans": 381,
+        "traces": 99,
+        "tracesReadWhole": 99
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 27,
+      "acceptedButNotUploaded": 23,
+      "inTheStoreAfter": 218,
+      "kill": 9,
+      "reportedUploaded": 218,
+      "store": {
+        "spans": 387,
+        "traces": 100,
+        "tracesReadWhole": 100
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 30,
+      "acceptedButNotUploaded": 21,
+      "inTheStoreAfter": 227,
+      "kill": 10,
+      "reportedUploaded": 227,
+      "store": {
+        "spans": 406,
+        "traces": 105,
+        "tracesReadWhole": 105
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 20,
+      "acceptedButNotUploaded": 5,
+      "inTheStoreAfter": 242,
+      "kill": 11,
+      "reportedUploaded": 241,
+      "store": {
+        "spans": 424,
+        "traces": 109,
+        "tracesReadWhole": 109
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 32,
+      "acceptedButNotUploaded": 6,
+      "inTheStoreAfter": 268,
+      "kill": 12,
+      "reportedUploaded": 267,
+      "store": {
+        "spans": 483,
+        "traces": 125,
+        "tracesReadWhole": 125
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 67,
+      "acceptedButNotUploaded": 27,
+      "inTheStoreAfter": 308,
+      "kill": 13,
+      "reportedUploaded": 308,
+      "store": {
+        "spans": 531,
+        "traces": 140,
+        "tracesReadWhole": 140
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 53,
+      "acceptedButNotUploaded": 13,
+      "inTheStoreAfter": 348,
+      "kill": 14,
+      "reportedUploaded": 347,
+      "store": {
+        "spans": 591,
+        "traces": 153,
+        "tracesReadWhole": 153
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 27,
+      "acceptedButNotUploaded": 12,
+      "inTheStoreAfter": 363,
+      "kill": 15,
+      "reportedUploaded": 363,
+      "store": {
+        "spans": 620,
+        "traces": 160,
+        "tracesReadWhole": 160
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 42,
+      "acceptedButNotUploaded": 5,
+      "inTheStoreAfter": 400,
+      "kill": 16,
+      "reportedUploaded": 400,
+      "store": {
+        "spans": 695,
+        "traces": 181,
+        "tracesReadWhole": 181
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 68,
+      "acceptedButNotUploaded": 6,
+      "inTheStoreAfter": 462,
+      "kill": 17,
+      "reportedUploaded": 461,
+      "store": {
+        "spans": 795,
+        "traces": 207,
+        "tracesReadWhole": 207
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 64,
+      "acceptedButNotUploaded": 12,
+      "inTheStoreAfter": 514,
+      "kill": 18,
+      "reportedUploaded": 513,
+      "store": {
+        "spans": 895,
+        "traces": 231,
+        "tracesReadWhole": 231
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 65,
+      "acceptedButNotUploaded": 49,
+      "inTheStoreAfter": 530,
+      "kill": 19,
+      "reportedUploaded": 530,
+      "store": {
+        "spans": 908,
+        "traces": 234,
+        "tracesReadWhole": 234
+      }
+    },
+    {
+      "acceptedBeforeTheKill": 64,
+      "acceptedButNotUploaded": 15,
+      "inTheStoreAfter": 579,
+      "kill": 20,
+      "reportedUploaded": 579,
+      "store": {
+        "spans": 1003,
+        "traces": 260,
+        "tracesReadWhole": 260
+      }
+    }
+  ],
+  "minio": "localhost; says nothing about real S3",
+  "roundsWhereTheStoreGrew": 19,
+  "test": "crash_loop",
+  "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the write number of the manifest it started from)",
+  "writesInTheStoreAtTheEnd": 579,
+  "writesWithNoAnswerThatWereInTheStore": 0,
+  "wrongStores": 0
+}

@@ -1,0 +1,165 @@
+{
+  "atTheEnd": {
+    "cacheBlocks": 53,
+    "cacheBytes": 8229830,
+    "fetchedBytes": 8229830,
+    "requests": 36
+  },
+  "blockBytes": 262144,
+  "limits": "one small store: with 256 KB blocks the open fetches a large share of it",
+  "minio": "localhost; says nothing about real S3",
+  "open": {
+    "bytes": 889798,
+    "requests": 27
+  },
+  "queries": [
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 0,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "count of all spans",
+      "second": {
+        "blocksFromCache": 0,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 25,
+        "blocksFromCache": 12,
+        "bytes": 6553600,
+        "requests": 6
+      },
+      "query": "count of the spans with one word",
+      "second": {
+        "blocksFromCache": 1,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 2,
+        "blocksFromCache": 4,
+        "bytes": 524288,
+        "requests": 2
+      },
+      "query": "count of the spans with a phrase of 3 words",
+      "second": {
+        "blocksFromCache": 6,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 21,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "the 10 newest spans with one word",
+      "second": {
+        "blocksFromCache": 21,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 14,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "the 20 newest spans",
+      "second": {
+        "blocksFromCache": 14,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 58,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "the 50 newest traces",
+      "second": {
+        "blocksFromCache": 44,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 94,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "sums of all spans (the saved sums)",
+      "second": {
+        "blocksFromCache": 94,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 8,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "sums by span name (reads columns of every span)",
+      "second": {
+        "blocksFromCache": 8,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 1,
+        "blocksFromCache": 15,
+        "bytes": 262144,
+        "requests": 1
+      },
+      "query": "one trace, every span with its text",
+      "second": {
+        "blocksFromCache": 1,
+        "bytes": 0,
+        "requests": 0
+      }
+    },
+    {
+      "first": {
+        "blocksFetched": 0,
+        "blocksFromCache": 48,
+        "bytes": 0,
+        "requests": 0
+      },
+      "query": "the span list of one trace, no text",
+      "second": {
+        "blocksFromCache": 48,
+        "bytes": 0,
+        "requests": 0
+      }
+    }
+  ],
+  "store": {
+    "bytes": 11947869,
+    "files": 25,
+    "spans": 2108,
+    "traces": 600
+  },
+  "test": "cold_queries_count_requests",
+  "what": "a new read-only magpie-server on a bucket, empty cache dir; requests (GET and LIST) and bytes per query, first and second run. Counts, no times"
+}
