@@ -15,6 +15,7 @@ The four research reports with every link are in `docs/market/`:
 | `5-databases-3-search-on-s3.md` | part 3: search and observability engines with data on S3 (Quickwit, ParadeDB, GreptimeDB, OpenObserve, LanceDB, Tempo), and how each keeps data on S3 |
 | `5-databases-thread.csv` | 28 stores that people named in a public thread on X about where to keep agent traces (a list from Anurag; its counts are of that thread, not market share) |
 | `6-disk-space.md` | how the smallest stores keep text small, and the techniques that could make Magpie the smallest (read 2026-12-01; ANU-69): Quickwit's doc store settings, how NightsWatchDB keeps a message once, compressed log stores, smaller word indexes |
+| `7-agent-trace-data.md` | public data sets of real agent traces to test disk space on (read 2026-12-01; ANU-72): which hold the full message list per model call, which have real times, licenses; what instrumentation libraries record by default |
 
 **The 10 products:** Langfuse, LangSmith, Braintrust, Datadog LLM Observability, Arize Phoenix, Opik, Helicone, Laminar, Weave, MLflow. "7 of 10" below means 7 of these. The evals report also reads 5 eval tools (Promptfoo, DeepEval, Ragas, OpenAI Evals, Inspect AI).
 
