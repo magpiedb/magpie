@@ -279,6 +279,7 @@ impl SummaryColumns {
         let mut doc = postings.doc();
         while doc != TERMINATED {
             if !seg.is_deleted(doc) && self.num.first(doc).is_none_or(|n| !skip(n)) {
+                crate::store::testing::work(4, 1);
                 let mut s = [0u64; SUMS];
                 for (v, c) in s.iter_mut().zip(&self.sums) {
                     *v = c.first(doc).unwrap_or(0);

@@ -373,6 +373,36 @@ pub mod testing {
     /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
     /// first and saves the file after: for that long the file on disk still names a segment that is gone (ANU-66).
     pub static META_SAVE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// Work of the writer that can grow with the size of a trace, counted in this process since it started
+    /// (ANU-64). One number per name of `WORK_NAMES`. Counts, not times.
+    pub static WORK: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+    pub const WORK_NAMES: [&str; 7] = [
+        // `apply`: facts of the trace that an `upsert` compared with its span (in a list), or looked up (in a map).
+        "apply_facts_looked_at",
+        // A commit: facts of touched traces it passed over, outside `summarize` (one count per pass).
+        "commit_facts_passed_over",
+        // A commit: facts it gave to `summarize`, which passes over all of them.
+        "commit_facts_summarized",
+        // A commit: span documents read back from the index, for touched traces that are not in the cache.
+        "commit_span_docs_read_from_index",
+        // A commit: summaries read from the traces index to make session rows again.
+        "commit_summaries_read_for_session_rows",
+        // `apply`: deletes of an old span version given to the index (one per `upsert` of a span that may be there).
+        "apply_deletes_asked",
+        // A commit: fact terms in the summaries it wrote.
+        "commit_summary_terms_written",
+    ];
+    pub(crate) fn work(i: usize, n: usize) {
+        WORK[i].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn work_now() -> [u64; 7] {
+        std::array::from_fn(|i| WORK[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
+    pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Spans in the cache, and the bytes they hold there: the structs, their strings and the tables, by capacity.
+    /// Not counted: what the allocator adds to each block.
+    pub static CACHE_HELD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 }
 
 /// A write, ready for the index: validated, documents built.
@@ -535,6 +565,7 @@ impl Writer {
                     doc.add_u64(self.fields.trace_num, p.num);
                     if replace {
                         let before = p.facts.len();
+                        testing::work(0, before);
                         p.facts.retain(|x| x.span_id != fact.span_id);
                         // No delete when the span is surely new: not written since the last commit, and its trace
                         // is new (no summary in the index, so no span there: `number`), is remembered without
@@ -545,8 +576,13 @@ impl Writer {
                         // ponytail: linear scan of the trace's spans per upsert; a set per trace if traces get huge.
                         let in_index = !p.reset
                             && !p.new
-                            && self.cache.traces.get(&trace_id).is_none_or(|c| c.facts.iter().any(|x| x.span_id == fact.span_id));
+                            && self.cache.traces.get(&trace_id).is_none_or(|c| {
+                                let at = c.facts.iter().position(|x| x.span_id == fact.span_id);
+                                testing::work(0, at.map_or(c.facts.len(), |i| i + 1));
+                                at.is_some()
+                            });
                         if before != p.facts.len() || in_index {
+                            testing::work(5, 1);
                             p.replaced.insert(fact.span_id.clone());
                             let key: Vec<Box<dyn Query>> = vec![
                                 Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)),
@@ -845,6 +881,7 @@ impl Writer {
             pending.iter().filter(|(id, p)| !p.new && !self.cache.traces.contains_key(*id)).map(|(id, _)| id.as_str()).collect();
         ids.sort_unstable();
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
+        testing::work(3, stored.values().map(Vec::len).sum());
         let mut now: Vec<(String, Vec<SpanFact>, u64)> = Vec::with_capacity(pending.len());
         let mut deltas: HashMap<RowKey, Delta> = taken;
         // Sessions whose rows change: of every touched trace before (its summary in the last commit equals the one
@@ -853,6 +890,7 @@ impl Writer {
         let mut parts: HashMap<String, Vec<Part>> = HashMap::new();
         for (trace_id, p) in &pending {
             let committed = self.cache.take(trace_id).or_else(|| stored.remove(trace_id)).unwrap_or_default();
+            testing::work(1, 3 * committed.len()); // `session_of`, the replaced spans, the spans that stay
             sessions.extend(session_of(&committed));
             for x in committed.iter().filter(|x| p.reset || p.replaced.contains(&x.span_id)) {
                 deltas.entry(RowKey::of(x)).or_default().add(x, -1);
@@ -869,7 +907,9 @@ impl Writer {
             let mut all: Vec<SpanFact> = old.into_iter().filter(|x| !gone(x)).collect();
             all.extend(p.facts.iter().cloned());
             if !all.is_empty() {
+                testing::work(2, all.len());
                 let sm = summarize(&all);
+                testing::work(6, sm.facts.len());
                 self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &sm))?;
                 if let Some(id) = &sm.session {
                     sessions.insert(id.clone());
@@ -941,6 +981,11 @@ impl Writer {
             self.cache.put(trace_id, facts, num);
         }
         self.cache.shrink(self.opts.trace_cache_spans);
+        if testing::MEASURE_CACHE.load(Relaxed) {
+            let bytes: usize = self.cache.traces.iter().map(|(id, c)| id.capacity() + c.facts.capacity() * size_of::<SpanFact>() + c.facts.iter().map(SpanFact::heap_bytes).sum::<usize>()).sum();
+            testing::CACHE_HELD[0].store(self.cache.spans as u64, Relaxed);
+            testing::CACHE_HELD[1].store(bytes as u64, Relaxed);
+        }
         if self.rows.len() + rows.len() > ROW_CACHE {
             self.rows.clear(); // ponytail: forget all; an LRU if lookups of saved rows show up in commit time
         }

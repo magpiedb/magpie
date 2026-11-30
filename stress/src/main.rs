@@ -1645,6 +1645,135 @@ fn bigtrace(_a: &[String]) -> R<()> {
     finish("bigtrace", v, &dir)
 }
 
+// ---------- 3c. bigtrace-work: what one batch of a growing trace costs the writer, in counts (ANU-64) ----------
+/// Span `i` of the work trace: as `big_span`, with a short input (the text plays no part in the counts).
+fn work_span(n: u64, i: u64, ended: bool) -> Span {
+    let mut s = gen_span("big", n, i as u32, ended);
+    let old = s.started_at;
+    s.span_id = format!("s{i:06}");
+    s.parent_span_id = (i > 0).then(|| format!("s{:06}", (i - 1) / 4));
+    s.started_at = BIG_BASE + (i / 2) as i64;
+    s.ended_at = s.ended_at.map(|e| s.started_at + (e - old));
+    s
+}
+
+/// One trace of 10,000, 30,000 and 100,000 spans, alone in a store, written in batches of `BIG_BATCH` with a commit
+/// per batch and per 10 batches. Counts the writer's work (`magpiedb::testing::WORK`) in the first, the middle and
+/// the last commit, and what the cache of span facts holds at the end. No times. Each run is a process of its own.
+fn bigtrace_work(a: &[String]) -> R<()> {
+    let tag = sflag(a, "--tag").ok_or("bigtrace-work needs --tag <name>: the file is results/bigtrace-work-<name>.json")?;
+    let dir = fresh("bigtrace-work")?;
+    // (spans, how they are written, batches per commit, Options::trace_cache_spans or 0 for the default)
+    let mut cases: Vec<(u64, &str, u64, u64)> = vec![];
+    for n in [10_000, 30_000, 100_000] {
+        for mode in ["write", "upsert", "upsert-twice"] {
+            for every in [1, 10] {
+                cases.push((n, mode, every, 0));
+            }
+        }
+    }
+    for n in [10_000, 30_000] {
+        cases.push((n, "upsert", 1, 1_000)); // the trace does not fit the cache
+        cases.push((n, "upsert-root-moves", 1, 0));
+    }
+    let (mut runs, mut pass) = (vec![], true);
+    for (n, mode, every, cache) in cases {
+        let d = dir.join("store");
+        let (v, code) = run_child(&["child-bigwork".into(), d.to_str().unwrap().into(), s(n), mode.into(), s(every), s(cache)]);
+        let _ = fs::remove_dir_all(&d);
+        let ok = code == 0 && v["pass"] == true;
+        pass &= ok;
+        eprintln!("bigtrace-work {n} {mode}, commit per {every} batches, cache {cache}: last commit {}{}", v["last_commit"], if ok { "" } else { "  FAILED" });
+        runs.push(if v.is_object() { v } else { json!({"pass": false, "exit_code": code, "spans": n, "mode": mode}) });
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let v = json!({"name": format!("bigtrace-work-{tag}"), "pass": pass, "batch_spans": BIG_BATCH, "times_in_file": false,
+        "what": "One trace alone in a store, written in batches with a commit every `batches_per_commit` batches. first_commit, middle_commit, last_commit: the work of the writer for the batches of that commit and the commit itself, by the counters of magpiedb::testing::WORK. total: the whole run. After the run the trace summary was checked against one computed from the spans.",
+        "modes": {"write": "each span once, by write", "upsert": "each span once, by upsert",
+            "upsert-twice": "as the big-trace test (F35): every 4th span by upsert when it starts and again in the next batch when it ends",
+            "upsert-root-moves": "each span once by upsert; from the second batch on, each batch also has the root span again with a later start"},
+        "counters": testing::WORK_NAMES,
+        "cache": "cache_spans, cache_bytes: what the cache of span facts held after the last commit (structs, strings and tables by capacity; not what the allocator adds per block). footprint_mb: phys_footprint of the process then (the index writers are in it too).",
+        "runs": runs});
+    fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
+    println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
+    std::process::exit(if pass { 0 } else { 1 });
+}
+
+fn child_bigwork(a: &[String]) -> R<()> {
+    let (dir, n, mode, every, cache): (&str, u64, &str, u64, usize) = (&a[2], a[3].parse()?, &a[4], a[5].parse()?, a[6].parse()?);
+    let mut opts = Options { commit_interval: None, durability: Durability::None, ..Options::default() };
+    if cache > 0 {
+        opts.trace_cache_spans = cache;
+    }
+    let st = Store::open(dir, opts)?;
+    let batches = n.div_ceil(BIG_BATCH);
+    let named = |w: [u64; 7]| -> Value { testing::WORK_NAMES.iter().zip(w).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into() };
+    let (start, mut at, mut commits) = (testing::work_now(), testing::work_now(), Vec::<[u64; 7]>::new());
+    // What the trace must hold at the end: the last version of each span.
+    let mut live: Vec<Span> = (0..n).map(|i| work_span(n, i, true)).collect();
+    let mut open = Vec::<u64>::new();
+    let mut versions = 0u64;
+    for b in 0..batches {
+        let mut spans: Vec<Span> = open.drain(..).map(|i| work_span(n, i, true)).collect();
+        for i in b * BIG_BATCH..((b + 1) * BIG_BATCH).min(n) {
+            let twice = mode == "upsert-twice" && i % 4 == 0;
+            spans.push(work_span(n, i, !twice));
+            if twice {
+                open.push(i);
+            }
+        }
+        if mode == "upsert-root-moves" && b > 0 {
+            live[0].started_at = BIG_BASE + b as i64;
+            spans.push(live[0].clone());
+        }
+        versions += spans.len() as u64;
+        match mode {
+            "write" => st.write(spans)?,
+            _ => st.upsert(spans)?,
+        };
+        if b % every == every - 1 {
+            if b + every >= batches {
+                testing::MEASURE_CACHE.store(true, Relaxed);
+            }
+            st.commit()?;
+            let now = testing::work_now();
+            commits.push(std::array::from_fn(|i| now[i] - at[i]));
+            at = now;
+        }
+    }
+    // The spans that are still open (upsert-twice), and the batches after the last full commit.
+    versions += open.len() as u64;
+    st.upsert(open.drain(..).map(|i| work_span(n, i, true)))?;
+    st.commit()?;
+    let end = testing::work_now();
+    let footprint = mb(rss_now());
+    let [cache_spans, cache_bytes] = [0, 1].map(|i| testing::CACHE_HELD[i].load(Relaxed));
+    // The counts are of a store with the right answer only.
+    let mut f: Vec<String> = vec![];
+    let got = st.find_traces(&TraceQuery { limit: 5, ..Default::default() })?;
+    let want = expect_ref(&format!("big{n}"), &live);
+    if got.count != 1 || got.traces.first() != Some(&want) {
+        f.push(format!("the trace summary: {:?} (count {}), expected {want:?}", got.traces.first(), got.count));
+    }
+    if st.span_count() != n {
+        f.push(format!("{} spans in the store, expected {n}", st.span_count()));
+    }
+    let row = st.get_session(want.session_id.as_deref().unwrap_or(""))?.map(|s| (s.session.trace_count, s.session.span_count, s.session.cost_nanos));
+    if row != Some((1, n, want.cost_nanos)) {
+        f.push(format!("the session row: {row:?}, expected 1 trace, {n} spans, {} nano-dollars", want.cost_nanos));
+    }
+    let w = commits.len();
+    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": n, "mode": mode, "batches": batches, "batches_per_commit": every, "commits_counted": w,
+        "trace_cache_spans": if cache > 0 { json!(cache) } else { json!("default") }, "span_versions_written": versions,
+        "first_commit": named(commits[0]), "middle_commit": named(commits[w / 2]), "last_commit": named(commits[w - 1]),
+        "total": named(std::array::from_fn(|i| end[i] - start[i])),
+        "cache_spans": cache_spans, "cache_bytes": cache_bytes, "cache_bytes_per_span": if cache_spans > 0 { json!(cache_bytes / cache_spans) } else { Value::Null },
+        "footprint_mb": footprint, "summary_checked": true}));
+    st.close()?;
+    Ok(())
+}
+
 /// What the store must hold after the write step for the trace of `n` spans: every trace with its spans (as
 /// `get_trace` returns them) and its scores.
 fn big_expect(n: u64) -> std::collections::HashMap<String, Exp> {
@@ -2933,6 +3062,8 @@ fn main() {
         Some("bigspan") => bigspan(&a),
         Some("bigtrace") => bigtrace(&a),
         Some("child-bigtrace") => child_bigtrace(&a),
+        Some("bigtrace-work") => bigtrace_work(&a),
+        Some("child-bigwork") => child_bigwork(&a),
         Some("export") => export_mem(&a),
         Some("child-export") => child_export(&a),
         Some("soak") => soak(&a),
@@ -2947,7 +3078,7 @@ fn main() {
         Some("child-big") => child_big(&a),
         Some("child-ingest") => child_ingest(&a),
         _ => {
-            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | bigtrace | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
             std::process::exit(2);
         }
     };

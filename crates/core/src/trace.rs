@@ -41,6 +41,15 @@ pub(crate) struct SpanFact {
 }
 
 impl SpanFact {
+    /// Bytes of its strings on the heap, by capacity (for `testing::CACHE_HELD`).
+    pub fn heap_bytes(&self) -> usize {
+        let opt = |s: &Option<String>| s.as_ref().map_or(0, String::capacity);
+        self.span_id.capacity()
+            + self.kind.capacity()
+            + [&self.name, &self.model, &self.user_id, &self.session_id, &self.service, &self.environment].into_iter().map(opt).sum::<usize>()
+            + self.tags.capacity() * size_of::<String>()
+            + self.tags.iter().map(String::capacity).sum::<usize>()
+    }
     pub fn of(s: &Span) -> SpanFact {
         SpanFact {
             span_id: s.span_id.clone(),
