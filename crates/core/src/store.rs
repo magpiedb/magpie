@@ -1487,6 +1487,19 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize) -> R
     Ok((index, seq))
 }
 
+/// How many decompressed blocks of stored documents a reader keeps per segment: Tantivy's 100 for its 16 KB
+/// blocks, and fewer for bigger blocks, so that the blocks kept are about 4 MB at most. Without this limit a store
+/// with 1 MB blocks could keep 100 MB per segment.
+fn doc_cache_blocks(block_bytes: usize) -> usize {
+    ((4 << 20) / block_bytes.max(1)).clamp(1, 100)
+}
+
+/// The reader of one index. It reloads only when the store tells it to.
+fn reader(index: &Index) -> Result<IndexReader> {
+    let blocks = doc_cache_blocks(index.settings().docstore_blocksize);
+    Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
+}
+
 /// Tantivy's doc store settings for these options.
 fn doc_store(opts: &Options) -> (Compressor, usize) {
     let compressor = match opts.compression {
@@ -1697,8 +1710,7 @@ impl Follow {
                         prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
                     }
                     let opened = (|| -> Result<[IndexReader; 2]> {
-                        let r = |i: &Index| i.reader_builder().reload_policy(ReloadPolicy::Manual).try_into();
-                        Ok([r(&ix[0])?, r(&ix[1])?])
+                        Ok([reader(&ix[0])?, reader(&ix[1])?])
                     })();
                     match opened {
                         Ok(readers) => {
@@ -1859,8 +1871,7 @@ impl Store {
             i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
         }
         let fields = Fields::new(&index.schema())?;
-        let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        let treader: IndexReader = tindex.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let (reader, treader) = (reader(&index)?, reader(&tindex)?);
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
         let front = {
@@ -2438,6 +2449,12 @@ mod tests {
     /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
     /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
     /// a process of its own:
+    #[test]
+    fn the_block_cache_is_bounded_in_bytes() {
+        // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
+        assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
+    }
+
     /// `CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture`
     #[test]
     #[ignore]
