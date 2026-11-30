@@ -552,14 +552,18 @@ fn old_scores_stay_valid() -> Result<()> {
     st.commit()?;
     assert_eq!(st.get_scores("t")?.iter().map(|s| s.value).collect::<Vec<_>>(), [0.25]);
     st.close()?;
-    // The commit of another schema version: the store is refused, with the versions in the message.
+    // The commit of another schema version: the store is refused, with the versions in the message. Schema 8 is the
+    // one before this build's (a summary of schema 9 keeps the previews of its trace, ANU-71): a writer and a
+    // read-only open both refuse it.
     for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
         let text = std::fs::read_to_string(&meta)?;
-        assert!(text.contains(r#"\"schema_version\":8"#), "{text}");
-        std::fs::write(&meta, text.replace(r#"\"schema_version\":8"#, r#"\"schema_version\":6"#))?;
+        assert!(text.contains(r#"\"schema_version\":9"#), "{text}");
+        std::fs::write(&meta, text.replace(r#"\"schema_version\":9"#, r#"\"schema_version\":8"#))?;
     }
-    let e = Store::open(&d, manual()).err().expect("a store of schema 6 opened").to_string();
-    assert!(e.contains("schema 6") && e.contains("schema 8"), "{e}");
+    for read_only in [false, true] {
+        let e = Store::open(&d, Options { read_only, ..manual() }).err().expect("a store of schema 8 opened").to_string();
+        assert!(e.contains("schema 8, this build reads magpie schema 9"), "read_only {read_only}: {e}");
+    }
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

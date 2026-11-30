@@ -1708,8 +1708,8 @@ fn child_bigwork(a: &[String]) -> R<()> {
     }
     let st = Store::open(dir, opts)?;
     let batches = n.div_ceil(BIG_BATCH);
-    let named = |w: [u64; 7]| -> Value { testing::WORK_NAMES.iter().zip(w).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into() };
-    let (start, mut at, mut commits) = (testing::work_now(), testing::work_now(), Vec::<[u64; 7]>::new());
+    let named = |w: [u64; 8]| -> Value { testing::WORK_NAMES.iter().zip(w).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into() };
+    let (start, mut at, mut commits) = (testing::work_now(), testing::work_now(), Vec::<[u64; 8]>::new());
     // What the trace must hold at the end: the last version of each span.
     let mut live: Vec<Span> = (0..n).map(|i| work_span(n, i, true)).collect();
     let mut open = Vec::<u64>::new();

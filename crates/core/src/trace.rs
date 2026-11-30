@@ -17,7 +17,75 @@ use tantivy::{DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATE
 use crate::span::{f, nanos, Fields, DOC_TRACE};
 use crate::{Result, Span};
 
-/// What the summary needs from one span. Small: no input, output or attributes.
+/// Characters (Unicode scalar values) of the previews that a summary keeps: the first 200 of the input and of the
+/// output of its trace. A list that asks for at most this many (`TraceQuery::preview_chars`), and every session
+/// row, reads no stored span. 200: what session rows always give (about two lines of a list row), and the value in
+/// our own examples of a trace list; `preview_chars` has no default and no maximum to take a value from. A list that
+/// asks for more reads the stored span, as every list did before (ANU-71).
+pub const KEPT_PREVIEW_CHARS: usize = 200;
+
+/// The first `n` characters (Unicode scalar values) of `s`.
+pub(crate) fn preview(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
+/// The input or the output of a span, as a summary needs it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum SpanText {
+    /// The span has none (it is empty).
+    #[default]
+    None,
+    /// The span has one, and only the index holds it: a span of an earlier commit.
+    Stored,
+    /// Its first `KEPT_PREVIEW_CHARS` characters: a span written since the last commit.
+    Is(Box<str>),
+}
+
+impl SpanText {
+    pub fn of(s: &str) -> SpanText {
+        if s.is_empty() { SpanText::None } else { SpanText::Is(preview(s, KEPT_PREVIEW_CHARS).into()) }
+    }
+
+    /// The span is in a commit now: the index holds its text.
+    pub fn forget(&mut self) {
+        if matches!(self, SpanText::Is(_)) {
+            *self = SpanText::Stored;
+        }
+    }
+
+    fn known(&self) -> Option<String> {
+        match self {
+            SpanText::Is(t) => Some(t.to_string()),
+            _ => None,
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        match self {
+            SpanText::Is(t) => t.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// The span that gives a trace one of its two previews.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Source {
+    pub span_id: String,
+    pub started_at: i64,
+    /// The first `KEPT_PREVIEW_CHARS` characters of its text. None: not known here, the stored span has it (the writer
+    /// then takes it from the summary of the last commit, or reads the stored span: `Writer::commit_inner`).
+    pub text: Option<String>,
+}
+
+impl Source {
+    /// The same span as `old`, which was in the index then and is now: its text did not change.
+    pub fn is(&self, old: &Source) -> bool {
+        (self.span_id.as_str(), self.started_at) == (old.span_id.as_str(), old.started_at)
+    }
+}
+
+/// What the summary needs from one span. Small: no attributes, and of the input and output at most a preview.
 #[derive(Clone, Debug)]
 pub(crate) struct SpanFact {
     pub span_id: String,
@@ -40,6 +108,8 @@ pub(crate) struct SpanFact {
     pub more: [u64; 5],
     /// Time to first token, ms after `started_at`.
     pub first_token_ms: Option<u64>,
+    pub input: SpanText,
+    pub output: SpanText,
 }
 
 impl SpanFact {
@@ -51,6 +121,8 @@ impl SpanFact {
             + [&self.name, &self.model, &self.user_id, &self.session_id, &self.service, &self.environment].into_iter().map(opt).sum::<usize>()
             + self.tags.capacity() * size_of::<String>()
             + self.tags.iter().map(String::capacity).sum::<usize>()
+            + self.input.heap_bytes()
+            + self.output.heap_bytes()
     }
     pub fn of(s: &Span) -> SpanFact {
         SpanFact {
@@ -72,6 +144,8 @@ impl SpanFact {
             cost_nanos: s.cost_nanos().unwrap_or(0),
             more: [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, s.input_cost.map_or(0, nanos), s.output_cost.map_or(0, nanos)],
             first_token_ms: s.time_to_first_token_ms,
+            input: SpanText::of(&s.input),
+            output: SpanText::of(&s.output),
         }
     }
 }
@@ -127,6 +201,10 @@ pub(crate) struct Summary {
     /// Ms from the start of the trace to its first token.
     pub first_token_ms: Option<u64>,
     pub facts: BTreeSet<String>,
+    /// The span that gives the trace its input preview, and the one that gives its output preview. None: no span
+    /// has such a text.
+    pub input: Option<Source>,
+    pub output: Option<Source>,
 }
 
 /// The smallest key among the spans of a trace that have one, kept while spans come and go.
@@ -187,6 +265,13 @@ impl<K, V> Least<K, V> {
     fn known(&self) -> bool {
         !matches!(self, Least::Above(_))
     }
+
+    fn value_mut(&mut self) -> Option<&mut V> {
+        match self {
+            Least::Is(_, v, _) => Some(v),
+            _ => None,
+        }
+    }
 }
 
 /// The summary of a trace, kept up to date while spans come and go (`add`, `remove`), so that a commit does not
@@ -201,6 +286,10 @@ impl<K, V> Least<K, V> {
 /// - Time to first token: from the start of the trace to the earliest first token of any of its spans (the start
 ///   of that span plus its own time to first token). It is what the user waited for; the time of the first model
 ///   call alone would leave out the steps before it. None when no span has one.
+/// - Previews (D33): the input and the output of the root. If the root has no input: that of the earliest span that
+///   has one (start, then span id). If it has no output: that of the span that ended last among those that have
+///   one (ties: the earlier start, then the smaller span id). The summary names the two spans (`Source`); it has
+///   their texts only for spans written since the last commit (`SpanText`).
 /// - Sums saturate at the 64-bit maximum.
 ///
 /// What a span that goes can break: a smallest or largest value that only it had (`Least::Above`). The summary is
@@ -219,11 +308,15 @@ pub(crate) struct Running {
     end: Least<Reverse<i64>, ()>,
     /// The earliest first token (span start plus its time to first token), of the spans that have one.
     first_token: Least<i128, ()>,
-    /// The root: the smallest (has a parent, start, span id). With it: its name, user and session.
-    root: Least<(bool, i64, String), (Option<String>, Option<String>, Option<String>)>,
+    /// The root: the smallest (has a parent, start, span id). With it: its name, user, session, input and output.
+    root: Least<(bool, i64, String), (Option<String>, Option<String>, Option<String>, SpanText, SpanText)>,
     /// The earliest span with a user, and with a session: (start, span id), and the value.
     user: Least<(i64, String), String>,
     session: Least<(i64, String), String>,
+    /// The earliest span with an input: (start, span id), and the input.
+    input: Least<(i64, String), SpanText>,
+    /// The span that ended last among those with an output: (end, latest first; start; span id), and the output.
+    output: Least<(Reverse<i64>, i64, String), SpanText>,
 }
 
 /// The fact terms that one span gives its trace, each as often as it gives it.
@@ -280,13 +373,20 @@ impl Running {
         let at = (s.started_at, s.span_id.as_str());
         self.root.add(
             |k| (!s.is_root, at).cmp(&(k.0, (k.1, k.2.as_str()))),
-            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone())),
+            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone(), s.input.clone(), s.output.clone())),
         );
         if let Some(u) = &s.user_id {
             self.user.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), u.clone()));
         }
         if let Some(x) = &s.session_id {
             self.session.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), x.clone()));
+        }
+        if s.input != SpanText::None {
+            self.input.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), s.input.clone()));
+        }
+        if let (Some(e), true) = (s.ended_at, s.output != SpanText::None) {
+            let key = (Reverse(e), s.started_at, s.span_id.as_str());
+            self.output.add(|k| key.cmp(&(k.0, k.1, k.2.as_str())), || ((Reverse(e), s.started_at, s.span_id.clone()), s.output.clone()));
         }
     }
 
@@ -322,19 +422,39 @@ impl Running {
         if s.session_id.is_some() {
             self.session.remove(|k| at.cmp(&(k.0, k.1.as_str())));
         }
+        if s.input != SpanText::None {
+            self.input.remove(|k| at.cmp(&(k.0, k.1.as_str())));
+        }
+        if let (Some(e), true) = (s.ended_at, s.output != SpanText::None) {
+            let key = (Reverse(e), s.started_at, s.span_id.as_str());
+            self.output.remove(|k| key.cmp(&(k.0, k.1, k.2.as_str())));
+        }
+    }
+
+    /// The commit is done: the index holds the texts that came with the new spans. `SpanFact::input` and `output`
+    /// of the spans go the same way (`Facts::forget_texts`).
+    pub fn forget_texts(&mut self) {
+        if let Some((.., input, output)) = self.root.value_mut() {
+            input.forget();
+            output.forget();
+        }
+        self.input.value_mut().into_iter().chain(self.output.value_mut()).for_each(SpanText::forget);
     }
 
     /// False: a span that went held a smallest or largest value alone, and no span that came after took its place.
     /// The summary must be made again from all the spans (`Running::of`).
     pub fn exact(&self) -> bool {
-        self.spans == 0 || (self.start.known() && self.end.known() && self.first_token.known() && self.root.known() && self.user.known() && self.session.known())
+        let texts = self.input.known() && self.output.known();
+        self.spans == 0 || (self.start.known() && self.end.known() && self.first_token.known() && self.root.known() && self.user.known() && self.session.known() && texts)
     }
 
     /// The summary. None: no spans. Must be `exact`.
     pub fn summary(&self) -> Option<Summary> {
         debug_assert!(self.exact());
-        let ((_, _, root), (name, user, session)) = self.root.get().filter(|_| self.spans > 0)?;
+        let ((_, root_start, root), (name, user, session, root_input, root_output)) = self.root.get().filter(|_| self.spans > 0)?;
         let started_at = *self.start.get()?.0;
+        let source = |span_id: &String, at: i64, t: &SpanText| Source { span_id: span_id.clone(), started_at: at, text: t.known() };
+        let of_root = |t: &SpanText| (*t != SpanText::None).then(|| source(root, *root_start, t));
         let sum = |i: usize| u64::try_from(self.sums[i]).unwrap_or(u64::MAX);
         Some(Summary {
             root_span_id: root.clone(),
@@ -351,6 +471,8 @@ impl Running {
             more: std::array::from_fn(|i| sum(3 + i)),
             first_token_ms: self.first_token.get().map(|(t, _)| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
             facts: self.facts.keys().cloned().collect(),
+            input: of_root(root_input).or_else(|| self.input.get().map(|(k, t)| source(&k.1, k.0, t))),
+            output: of_root(root_output).or_else(|| self.output.get().map(|(k, t)| source(&k.2, k.1, t))),
         })
     }
 
@@ -396,6 +518,15 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> T
     for fct in &s.facts {
         d.add_text(fs.tr_facts, fct);
     }
+    // The previews. An empty one is absent; the span it comes from is named only when it is not the root.
+    for (i, src) in [&s.input, &s.output].into_iter().enumerate() {
+        let Some(src) = src else { continue };
+        debug_assert!(src.text.is_some(), "the writer gives a summary its texts before it writes it");
+        d.add_text(fs.tr_texts[i], src.text.as_deref().unwrap_or_default());
+        if src.span_id != s.root_span_id {
+            d.add_text(fs.tr_from[i], &src.span_id);
+        }
+    }
     d
 }
 
@@ -419,6 +550,8 @@ struct FactColumns {
     cost_nanos: Column<u64>,
     more: [Column<u64>; 5],
     first_token_ms: Column<u64>,
+    has_input: Column<bool>,
+    has_output: Column<bool>,
 }
 
 /// The span columns of `SpanFact::more`, in its order.
@@ -446,6 +579,8 @@ impl FactColumns {
             cost_nanos: ff.u64(f::COST_NANOS)?,
             more: [ff.u64(MORE[0])?, ff.u64(MORE[1])?, ff.u64(MORE[2])?, ff.u64(MORE[3])?, ff.u64(MORE[4])?],
             first_token_ms: ff.u64(f::FIRST_TOKEN_MS)?,
+            has_input: ff.bool(f::HAS_INPUT)?,
+            has_output: ff.bool(f::HAS_OUTPUT)?,
         })
     }
 
@@ -461,6 +596,7 @@ impl FactColumns {
                 .collect()
         };
         let one = |col: &Option<StrColumn>| -> std::io::Result<Option<String>> { Ok(strs(col)?.pop()) };
+        let text = |has: &Column<bool>| if has.first(doc).unwrap_or(false) { SpanText::Stored } else { SpanText::None };
         Ok(SpanFact {
             span_id: one(&self.span_id)?.unwrap_or_default(),
             is_root: self.is_root.first(doc).unwrap_or(false),
@@ -480,6 +616,8 @@ impl FactColumns {
             cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
             more: std::array::from_fn(|i| self.more[i].first(doc).unwrap_or(0)),
             first_token_ms: self.first_token_ms.first(doc),
+            input: text(&self.has_input),
+            output: text(&self.has_output),
         })
     }
 }
@@ -606,7 +744,31 @@ mod tests {
             more,
             first_token_ms: first_token.map(|t| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
             facts,
+            input: input_of(spans),
+            output: output_of(spans),
         }
+    }
+
+    fn source(s: &SpanFact, t: &SpanText) -> Source {
+        Source { span_id: s.span_id.clone(), started_at: s.started_at, text: t.known() }
+    }
+
+    /// The span that gives the input preview: the root, or else the earliest span with an input.
+    fn input_of(spans: &[SpanFact]) -> Option<Source> {
+        let root = root_of(spans)?;
+        let has = |s: &SpanFact| s.input != SpanText::None;
+        if has(root) { Some(source(root, &root.input)) } else { earliest(spans, &has).map(|s| source(s, &s.input)) }
+    }
+
+    /// The span that gives the output preview: the root, or else the span with an output that ended last (ties: the
+    /// earlier start, then the smaller span id; of two spans equal in all that, the one that came first).
+    fn output_of(spans: &[SpanFact]) -> Option<Source> {
+        let root = root_of(spans)?;
+        if root.output != SpanText::None {
+            return Some(source(root, &root.output));
+        }
+        let ended = spans.iter().filter(|s| s.ended_at.is_some() && s.output != SpanText::None);
+        ended.min_by_key(|s| (Reverse(s.ended_at), s.started_at, s.span_id.as_str())).map(|s| source(s, &s.output))
     }
 
     fn earliest<'a>(spans: &'a [SpanFact], pred: &dyn Fn(&SpanFact) -> bool) -> Option<&'a SpanFact> {
@@ -716,6 +878,17 @@ mod tests {
             cost_nanos: big(r),
             more: std::array::from_fn(|_| big(r)),
             first_token_ms: (r.below(3) == 0).then(|| if r.below(10) == 0 { u64::MAX } else { r.below(5) }),
+            input: random_text(r, span_id, "in"),
+            output: random_text(r, span_id, "out"),
+        }
+    }
+
+    /// No text, a text that only the index has, or a text at hand (it says which span and which random draw).
+    fn random_text(r: &mut Rng, span_id: &str, what: &str) -> SpanText {
+        match r.below(4) {
+            0 | 1 => SpanText::None,
+            2 => SpanText::Stored,
+            _ => SpanText::Is(format!("{what} of {span_id} {}", r.below(1000)).into()),
         }
     }
 
@@ -727,8 +900,9 @@ mod tests {
     fn running_summary_is_the_summary_from_scratch() {
         let (mut exact_after_upsert, mut not_exact, mut upserts) = (0, 0, 0);
         // [the root went, the earliest start went, the latest end went, the earliest first token went, the first
-        // user went, the first session went]: an upsert took the span that held it, and the summary stayed exact.
-        let mut held = [0usize; 6];
+        // user went, the first session went, the span of the input preview went, the span of the output preview
+        // went]: an upsert took the span that held it, and the summary stayed exact.
+        let mut held = [0usize; 8];
         for seed in 1..=300u64 {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let mut spans: Vec<SpanFact> = Vec::new();
@@ -736,7 +910,7 @@ mod tests {
             for step in 0..60 {
                 let id = format!("s{}", r.below(12));
                 let upsert = r.below(2) == 0;
-                let mut holds = [false; 6];
+                let mut holds = [false; 8];
                 if upsert {
                     if !spans.is_empty() {
                         let was = from_scratch(&spans);
@@ -749,6 +923,8 @@ mod tests {
                             of_id(&|x| x.first_token_ms.is_some() && (x.started_at as i128 + x.first_token_ms.unwrap() as i128 - was.started_at as i128) as u128 == was.first_token_ms.unwrap() as u128),
                             first(&|x| x.user_id.is_some()),
                             first(&|x| x.session_id.is_some()),
+                            was.input.is_some_and(|x| x.span_id == id),
+                            was.output.is_some_and(|x| x.span_id == id),
                         ];
                     }
                 }
@@ -792,7 +968,7 @@ mod tests {
             }
             assert!(run.exact() && run.summary().is_none() && run.facts.is_empty() && run.sums == [0; 8]);
         }
-        eprintln!("running summary: {upserts} upserts, {exact_after_upsert} left it exact, {not_exact} did not; exact after the span went that held [root, start, end, first token, user, session]: {held:?}");
+        eprintln!("running summary: {upserts} upserts, {exact_after_upsert} left it exact, {not_exact} did not; exact after the span went that held [root, start, end, first token, user, session, input, output]: {held:?}");
         assert!(exact_after_upsert * 2 > upserts, "too few upserts left the running summary exact: {exact_after_upsert} of {upserts}");
         assert!(not_exact * 20 > upserts, "too few upserts made a pass over all spans necessary: {not_exact} of {upserts}");
         assert!(held.iter().all(|n| *n >= 100), "too few upserts took the span that held a value and left the summary exact: {held:?}");

@@ -44,6 +44,7 @@ pub use score::{Score, ScoreType};
 pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, ScoreSortBy, TraceField};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
+pub use trace::KEPT_PREVIEW_CHARS;
 pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Options, PurgeReport, SegmentInfo, Store};
 #[doc(hidden)]
 pub use store::testing;

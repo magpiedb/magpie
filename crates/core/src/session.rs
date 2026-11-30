@@ -17,9 +17,10 @@
 //! - `user_id`: the user of the earliest trace that has one.
 //! - Sums over the traces, saturating at the 64-bit maximum like the trace sums.
 //! - Previews: the first `SESSION_PREVIEW_CHARS` characters (Unicode scalar values) of the input of the first trace
-//!   and of the output of the last trace, by the rule of trace lists (`Store::trace_texts`: the root span's text,
-//!   or else that of another span of the trace). Read from the span index when a session is returned, at the same
-//!   commit as the row.
+//!   and of the output of the last trace, by the rule of trace lists (the root span's text, or else that of another
+//!   span of the trace: trace.rs `Running`). Read from the summaries of those two traces when a session is returned,
+//!   at the same commit as the row (`Store::trace_texts`): no stored span is read. The row itself keeps no text, so
+//!   it cannot hold the text of a trace that left the session.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
@@ -37,8 +38,8 @@ use crate::trace::Summary;
 use crate::{Result, Sort, Store, TraceRef};
 
 /// Characters of a preview. 200: about two lines of a list row, enough to tell sessions apart; and at least the
-/// 100 that the benchmark checks (bench/SPEC.md Q13).
-pub const SESSION_PREVIEW_CHARS: usize = 200;
+/// 100 that the benchmark checks (bench/SPEC.md Q13). It is what a trace summary keeps (`KEPT_PREVIEW_CHARS`).
+pub const SESSION_PREVIEW_CHARS: usize = crate::KEPT_PREVIEW_CHARS;
 
 /// Conditions on a session. All set conditions must hold. The default matches every session.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -377,7 +378,7 @@ impl RowColumns {
 
 impl Store {
     /// One page of sessions, newest first by default, with their sums and previews. Reads one session row per
-    /// matching session, and spans of the returned ones for the previews.
+    /// matching session, and for the previews the summaries of the first and the last trace of the returned ones.
     pub fn find_sessions(&self, q: &SessionQuery) -> Result<SessionList> {
         let fs = &self.fields;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SESSIONS, q.sort)).transpose()?;
@@ -447,11 +448,15 @@ impl Store {
                 last_output: String::new(),
             });
         }
+        // The summaries of the first and the last trace of each row hold the texts. Never absent: rows and summaries
+        // are of one commit.
         let ids: Vec<&str> = out.iter().flat_map(|r| [r.first_trace_id.as_str(), r.last_trace_id.as_str()]).collect();
-        let texts = self.trace_texts(spans, &ids, SESSION_PREVIEW_CHARS)?;
+        let addrs = self.summary_addrs(ts, &ids)?;
+        let rows: Vec<(&str, DocAddress)> = addrs.iter().map(|(id, addr)| (id.as_str(), *addr)).collect();
+        let texts: HashMap<&str, (String, String)> = rows.iter().map(|r| r.0).zip(self.trace_texts(spans, ts, &rows, SESSION_PREVIEW_CHARS)?).collect();
         for r in &mut out {
-            r.first_input = texts.get(&r.first_trace_id).map_or_else(String::new, |t| t.0.clone());
-            r.last_output = texts.get(&r.last_trace_id).map_or_else(String::new, |t| t.1.clone());
+            r.first_input = texts.get(r.first_trace_id.as_str()).map_or_else(String::new, |t| t.0.clone());
+            r.last_output = texts.get(r.last_trace_id.as_str()).map_or_else(String::new, |t| t.1.clone());
         }
         Ok(out)
     }

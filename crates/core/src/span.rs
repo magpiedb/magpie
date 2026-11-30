@@ -311,6 +311,10 @@ pub(crate) mod f {
     pub const SPAN_ID: &str = "span_id";
     pub const PARENT_SPAN_ID: &str = "parent_span_id";
     pub const IS_ROOT: &str = "is_root";
+    /// The span has an input / an output (not empty). The writer finds the span that gives a trace its preview
+    /// from these, with no read of a stored span (trace.rs `Running`).
+    pub const HAS_INPUT: &str = "has_input";
+    pub const HAS_OUTPUT: &str = "has_output";
     pub const NAME: &str = "name";
     pub const KIND: &str = "kind";
     pub const MODEL: &str = "model";
@@ -377,6 +381,12 @@ pub(crate) mod f {
     pub const TR_COST_NANOS: &str = "tr_cost_nanos";
     pub const TR_HAS_ERROR: &str = "tr_has_error";
     pub const TR_FACTS: &str = "tr_facts";
+    /// The previews of the trace: the first `KEPT_PREVIEW_CHARS` characters of its input and of its output. Stored only.
+    pub const TR_INPUT: &str = "tr_input";
+    pub const TR_OUTPUT: &str = "tr_output";
+    /// The span that the input / the output comes from, when it is not the root span. Stored only.
+    pub const TR_INPUT_FROM: &str = "tr_input_from";
+    pub const TR_OUTPUT_FROM: &str = "tr_output_from";
     // score
     pub const SC_KEY: &str = "sc_key";
     pub const SC_SPAN_ID: &str = "sc_span_id";
@@ -433,6 +443,8 @@ pub(crate) struct Fields {
     pub span_id: Field,
     pub parent_span_id: Field,
     pub is_root: Field,
+    pub has_input: Field,
+    pub has_output: Field,
     pub name: Field,
     pub kind: Field,
     pub model: Field,
@@ -485,6 +497,10 @@ pub(crate) struct Fields {
     pub tr_cost_nanos: Field,
     pub tr_has_error: Field,
     pub tr_facts: Field,
+    /// Input, output.
+    pub tr_texts: [Field; 2],
+    /// The span id of the input's source, of the output's source.
+    pub tr_from: [Field; 2],
     pub sc_key: Field,
     pub sc_span_id: Field,
     pub sc_name: Field,
@@ -542,6 +558,8 @@ pub(crate) fn schema() -> Schema {
     b.add_text_field(f::SPAN_ID, exact.clone());
     b.add_text_field(f::PARENT_SPAN_ID, term_only.clone().set_stored());
     b.add_bool_field(f::IS_ROOT, INDEXED | FAST);
+    b.add_bool_field(f::HAS_INPUT, FAST);
+    b.add_bool_field(f::HAS_OUTPUT, FAST);
     for name in [f::NAME, f::KIND, f::MODEL, f::USER_ID, f::SESSION_ID, f::SERVICE, f::ENVIRONMENT, f::TAGS] {
         b.add_text_field(name, exact.clone());
     }
@@ -587,6 +605,9 @@ pub(crate) fn schema() -> Schema {
     }
     b.add_bool_field(f::TR_HAS_ERROR, INDEXED);
     b.add_text_field(f::TR_FACTS, term_only.clone());
+    for name in [f::TR_INPUT, f::TR_OUTPUT, f::TR_INPUT_FROM, f::TR_OUTPUT_FROM] {
+        b.add_text_field(name, stored.clone());
+    }
 
     b.add_text_field(f::SC_KEY, term_only.clone());
     b.add_text_field(f::SC_SPAN_ID, exact.clone());
@@ -619,7 +640,9 @@ pub(crate) fn schema() -> Schema {
 /// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`). 6: the tokenizer (pairs, marks, case rules).
 /// 7: cached and reasoning tokens, time to first token, input and output cost, on spans, summaries, saved sums and session rows.
 /// 8: scores on a session, score types, author and eval id (`sc_session`, `sc_type`, `sc_author`, `sc_eval`).
-pub(crate) const SCHEMA_VERSION: u32 = 8;
+/// 9: a summary keeps the previews of its trace (`tr_input`, `tr_output`, `tr_input_from`, `tr_output_from`); a span
+/// says if it has an input and an output (`has_input`, `has_output`).
+pub(crate) const SCHEMA_VERSION: u32 = 9;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -633,6 +656,8 @@ impl Fields {
             span_id: g(f::SPAN_ID)?,
             parent_span_id: g(f::PARENT_SPAN_ID)?,
             is_root: g(f::IS_ROOT)?,
+            has_input: g(f::HAS_INPUT)?,
+            has_output: g(f::HAS_OUTPUT)?,
             name: g(f::NAME)?,
             kind: g(f::KIND)?,
             model: g(f::MODEL)?,
@@ -700,6 +725,8 @@ impl Fields {
             tr_cost_nanos: g(f::TR_COST_NANOS)?,
             tr_has_error: g(f::TR_HAS_ERROR)?,
             tr_facts: g(f::TR_FACTS)?,
+            tr_texts: [g(f::TR_INPUT)?, g(f::TR_OUTPUT)?],
+            tr_from: [g(f::TR_INPUT_FROM)?, g(f::TR_OUTPUT_FROM)?],
             sc_key: g(f::SC_KEY)?,
             sc_span_id: g(f::SC_SPAN_ID)?,
             sc_name: g(f::SC_NAME)?,
@@ -803,6 +830,8 @@ impl Fields {
         if let Some(e) = s.error {
             d.add_text(self.error, e);
         }
+        d.add_bool(self.has_input, !s.input.is_empty());
+        d.add_bool(self.has_output, !s.output.is_empty());
         d.add_text(self.input, s.input);
         d.add_text(self.output, s.output);
         if let Some(serde_json::Value::Object(m)) = s.attributes {

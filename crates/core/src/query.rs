@@ -17,8 +17,9 @@ use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, Segme
 
 use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
-use crate::span::{f, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
-use crate::trace::fact;
+use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
+use crate::store::{column_text, testing};
+use crate::trace::{fact, preview, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
 /// Relevance score of a hit. Never used: results are sorted by time.
@@ -173,7 +174,7 @@ pub struct SearchQuery {
     /// while writes go on: `TraceQuery::cursor`.
     pub cursor: Option<String>,
     /// Give each row the first `preview_chars` characters (Unicode scalar values) of the span's input and output,
-    /// read from the stored span.
+    /// read from the stored span (one read per row, of any length).
     pub preview_chars: Option<usize>,
 }
 
@@ -322,8 +323,9 @@ pub struct TraceQuery {
     /// Give each trace the first `preview_chars` characters (Unicode scalar values) of its input and output: those
     /// of its root span (`TraceRef::root_span_id`). If the root has no input, the input of the earliest span that
     /// has one (start, then span id); if it has no output, the output of the span that ended last among those
-    /// that have one (ties: the earlier start, then the smaller span id). Read from the stored spans. Session rows
-    /// use the same rule (session.rs).
+    /// that have one (ties: the earlier start, then the smaller span id). Session rows use the same rule
+    /// (session.rs). The summary of a trace keeps the first `KEPT_PREVIEW_CHARS` (200) characters of both: up to that
+    /// many, the list reads no stored span. With more, it reads the stored span of each text that is longer.
     pub preview_chars: Option<usize>,
 }
 
@@ -714,8 +716,9 @@ impl Store {
             let mut r = SpanRef { trace_id: h.id2, span_id: h.id, started_at: h.time, input_preview: None, output_preview: None };
             if let Some(n) = q.preview_chars {
                 let d: TantivyDocument = s.doc(h.addr)?;
-                r.input_preview = Some(preview(text_of(&d, self.fields.input), n));
-                r.output_preview = Some(preview(text_of(&d, self.fields.output), n));
+                testing::preview_read(0, 1);
+                r.input_preview = Some(preview(text_of(&d, self.fields.input), n).to_string());
+                r.output_preview = Some(preview(text_of(&d, self.fields.output), n).to_string());
             }
             spans.push(r);
         }
@@ -799,6 +802,7 @@ impl Store {
         let Some(q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
         let (count, top, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
+        let addrs: Vec<DocAddress> = top.iter().map(|h| h.addr).collect();
         let mut traces = top
             .into_iter()
             .map(|h| {
@@ -810,9 +814,9 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
-            let mut texts = self.trace_texts(&spans, &traces.iter().map(|t| t.trace_id.as_str()).collect::<Vec<_>>(), n)?;
-            for t in &mut traces {
-                let (input, output) = texts.remove(&t.trace_id).unwrap_or_default(); // never absent: summary and spans are of one commit
+            let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs).collect();
+            let texts = self.trace_texts(&spans, &s, &rows, n)?;
+            for (t, (input, output)) in traces.iter_mut().zip(texts) {
                 (t.input_preview, t.output_preview) = (Some(input), Some(output));
             }
         }
@@ -1043,124 +1047,72 @@ impl Store {
         })
     }
 
-    /// The previews of traces: trace id -> the first `n` characters of its (input, output). One rule for trace lists
-    /// (`TraceQuery::preview_chars`) and for session rows:
-    /// - input: of the root span. If that is empty, of the earliest span that has one (start, then span id).
-    /// - output: of the root span. If that is empty, of the span that ended last among those that have one (ties:
-    ///   the earlier start, then the smaller span id).
+    /// The previews of traces: for each (trace id, address of its summary in `ts`), the first `n` characters of its
+    /// (input, output). For trace lists (`TraceQuery::preview_chars`) and for session rows.
     ///
-    /// The root is the summary's (trace.rs `Running`): the earliest span with no parent, else the earliest span;
-    /// ties: the smaller span id. `s` is the span index. A trace with no span in it has no entry.
-    ///
-    /// The spans of each trace are picked from columns; the doc store is read for the root only when the root has
-    /// both texts. Span id strings are read only to break ties: reading one costs about as much as the rest of a
-    /// span's columns.
-    // ponytail: when no span of a trace has an input (or an output), every span of it is read from the doc store to
-    // learn that. A "has input / has output" column on spans if it shows.
-    pub(crate) fn trace_texts(&self, s: &Searcher, ids: &[&str], n: usize) -> Result<HashMap<String, (String, String)>> {
-        // (address, is root, start, end, span id ordinal in its segment)
-        type Row = (DocAddress, bool, i64, Option<i64>, Option<u64>);
-        /// The first text that is not empty, in the order of `spans`; rows that tie (`same`) go by span id.
-        fn first_text(
-            spans: &[Row],
-            same: impl Fn(&Row, &Row) -> bool,
-            by_id: impl Fn(&[&Row]) -> Result<Vec<DocAddress>>,
-            mut text: impl FnMut(DocAddress) -> Result<Option<String>>,
-        ) -> Result<String> {
-            for run in spans.chunk_by(|a, b| same(a, b)) {
-                let order = if run.len() == 1 { vec![run[0].0] } else { by_id(&run.iter().collect::<Vec<_>>())? };
-                for a in order {
-                    if let Some(t) = text(a)? {
-                        return Ok(t);
-                    }
-                }
-            }
-            Ok(String::new())
-        }
+    /// The rule (which span gives the text) is not here: the writer applies it when it makes the summary (trace.rs
+    /// `Running`), and the summary keeps the first `KEPT_PREVIEW_CHARS` characters of each text and names the span it
+    /// comes from. So this reads one summary per trace, from the traces index (small blocks, `TRACES_DOC_STORE`).
+    /// It reads a stored span (`spans` is the span index) only for a text that is longer than the kept part, when
+    /// more than `KEPT_PREVIEW_CHARS` characters are asked for.
+    pub(crate) fn trace_texts(&self, spans: &Searcher, ts: &Searcher, rows: &[(&str, DocAddress)], n: usize) -> Result<Vec<(String, String)>> {
         let fs = &self.fields;
+        let mut out: Vec<[String; 2]> = Vec::with_capacity(rows.len());
+        // Texts to read from stored spans: (place in `rows`, 0 input or 1 output, span id).
+        let mut long: Vec<(usize, usize, String)> = Vec::new();
+        for (i, (_, addr)) in rows.iter().enumerate() {
+            let d: TantivyDocument = ts.doc(*addr)?;
+            testing::preview_read(1, 1);
+            let mut texts = [String::new(), String::new()];
+            for (which, text) in texts.iter_mut().enumerate() {
+                let kept = text_of(&d, fs.tr_texts[which]);
+                // A kept text of fewer than `KEPT_PREVIEW_CHARS` characters is the whole text.
+                if n <= KEPT_PREVIEW_CHARS || kept.chars().nth(KEPT_PREVIEW_CHARS - 1).is_none() {
+                    *text = preview(kept, n).to_string();
+                    continue;
+                }
+                let from = match text_of(&d, fs.tr_from[which]) {
+                    // Not named: the root span.
+                    "" => {
+                        let col = ts.segment_reader(addr.segment_ord).fast_fields().str(f::TR_ROOT_SPAN_ID)?;
+                        col.map(|c| column_text(&c, addr.doc_id)).transpose()?.flatten().unwrap_or_default()
+                    }
+                    id => id.to_string(),
+                };
+                long.push((i, which, from));
+            }
+            out.push(texts);
+        }
+        if !long.is_empty() {
+            let wanted: Vec<Want> = long.iter().map(|(i, which, from)| Want { trace_id: rows[*i].0, span_id: from, started_at: None, which: *which }).collect();
+            let (texts, read) = stored_texts(spans, fs, &wanted, n)?;
+            testing::preview_read(0, read);
+            for ((i, which, _), text) in long.iter().zip(texts) {
+                out[*i][*which] = text;
+            }
+        }
+        Ok(out.into_iter().map(|[input, output]| (input, output)).collect())
+    }
+
+    /// The addresses of the summaries of these traces in `ts` (the traces index). A trace with no summary is absent.
+    pub(crate) fn summary_addrs(&self, ts: &Searcher, ids: &[&str]) -> Result<HashMap<String, DocAddress>> {
         let mut ids: Vec<&str> = ids.to_vec();
         ids.sort_unstable(); // the term dictionary is read front to back
         ids.dedup();
-        let mut of: HashMap<&str, Vec<Row>> = HashMap::new();
-        let mut span_ids: HashMap<SegmentOrdinal, StrColumn> = HashMap::new();
-        for (ord, seg) in s.segment_readers().iter().enumerate() {
-            let ord = ord as SegmentOrdinal;
-            let inv = seg.inverted_index(fs.trace_id)?;
-            let mut cols = None; // opened only if this segment has one of the traces
+        let mut out = HashMap::with_capacity(ids.len());
+        for (ord, seg) in ts.segment_readers().iter().enumerate() {
+            let inv = seg.inverted_index(self.fields.tr_id)?;
             for id in &ids {
                 let Some(info) = inv.terms().get(str::as_bytes(id))? else { continue };
                 let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
                 let mut doc = postings.doc();
                 while doc != TERMINATED {
                     if !seg.is_deleted(doc) {
-                        let (root, start, end) = match &cols {
-                            Some(c) => c,
-                            None => {
-                                let ff = seg.fast_fields();
-                                span_ids.insert(ord, ff.str(f::SPAN_ID)?.expect("span_id column"));
-                                cols.insert((ff.bool(f::IS_ROOT)?, ff.i64(f::STARTED_AT)?, ff.i64(f::ENDED_AT)?))
-                            }
-                        };
-                        let sid = span_ids[&ord].term_ords(doc).next();
-                        let row = (DocAddress::new(ord, doc), root.first(doc).unwrap_or(false), start.first(doc).unwrap_or(0), end.first(doc), sid);
-                        of.entry(*id).or_default().push(row);
+                        out.insert(id.to_string(), DocAddress::new(ord as SegmentOrdinal, doc));
                     }
                     doc = postings.advance();
                 }
             }
-        }
-        // Rows that tie on everything else, by span id (then by address: copies of one span).
-        let by_id = |rows: &[&Row]| -> Result<Vec<DocAddress>> {
-            let mut named = rows
-                .iter()
-                .map(|x| {
-                    let mut id = String::new();
-                    if let Some(o) = x.4 {
-                        span_ids[&x.0.segment_ord].ord_to_str(o, &mut id)?;
-                    }
-                    Ok((id, x.0))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            named.sort();
-            Ok(named.into_iter().map(|x| x.1).collect())
-        };
-        let mut out = HashMap::with_capacity(of.len());
-        for (id, mut spans) in of {
-            let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
-            // The preview of a stored text; None if the text is empty.
-            let mut text = |a: DocAddress, field: Field| -> Result<Option<String>> {
-                let d = match docs.entry(a) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => e.insert(s.doc(a)?),
-                };
-                let t = text_of(d, field);
-                Ok((!t.is_empty()).then(|| preview(t, n)))
-            };
-            let roots: Vec<&Row> = spans.iter().filter(|x| x.1).collect();
-            let pool: Vec<&Row> = if roots.is_empty() { spans.iter().collect() } else { roots };
-            let first = pool.iter().map(|x| x.2).min();
-            let tied: Vec<&Row> = pool.into_iter().filter(|x| Some(x.2) == first).collect();
-            let root = match tied.as_slice() {
-                [one] => one.0,
-                many => by_id(many)?[0], // not empty: a trace is in `of` only with a span
-            };
-            let input = match text(root, fs.input)? {
-                Some(t) => t,
-                None => {
-                    spans.sort_by_key(|x| x.2);
-                    first_text(&spans, |a, b| a.2 == b.2, &by_id, |a| text(a, fs.input))?
-                }
-            };
-            let output = match text(root, fs.output)? {
-                Some(t) => t,
-                None => {
-                    // Spans that ended, latest end first, then earlier start, then smaller span id.
-                    spans.retain(|x| x.3.is_some());
-                    spans.sort_by(|a, b| b.3.cmp(&a.3).then(a.2.cmp(&b.2)));
-                    first_text(&spans, |a, b| (a.3, a.2) == (b.3, b.2), &by_id, |a| text(a, fs.output))?
-                }
-            };
-            out.insert(id.to_string(), (input, output));
         }
         Ok(out)
     }
@@ -1718,14 +1670,85 @@ impl Pos {
     }
 }
 
-/// The first `n` characters (Unicode scalar values) of `s`.
-fn preview(s: &str, n: usize) -> String {
-    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i]).to_string()
-}
-
-/// A stored text field of a span document ("" if absent).
+/// A stored text field of a document ("" if absent).
 fn text_of(d: &TantivyDocument, field: Field) -> &str {
     d.get_first(field).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// One text to read from a stored span (`stored_texts`).
+pub(crate) struct Want<'a> {
+    pub trace_id: &'a str,
+    pub span_id: &'a str,
+    /// The span starts at this time. None: at any time.
+    pub started_at: Option<i64>,
+    /// 0: its input. 1: its output.
+    pub which: usize,
+}
+
+/// The first `n` characters of texts of stored spans, in the order of `wanted`, and the number of stored spans read.
+/// `s` is the span index. Each text is of the first live span (in the order of the segments) of that trace with
+/// that span id that has such a text (`has_input`, `has_output`); "" if there is none. A span id is there more than
+/// once only when `write` gave it twice: an `upsert` leaves one.
+///
+/// Used where a summary names a span and does not have its text: by a list that asks for more characters than a
+/// summary keeps (`Store::trace_texts`), and by the writer for an old span that starts to give a preview
+/// (`Writer::commit_inner`). The rule that picks the span is in trace.rs (`Running`) only.
+// ponytail: two dictionary lookups per text per segment, until the span is found. Fine for a page of a list; a
+// commit that needs very many of them (`repair` after a crash between the two commits of a big commit, a drop that
+// cuts very many traces) pays one stored-span read per trace.
+pub(crate) fn stored_texts(s: &Searcher, fs: &Fields, wanted: &[Want], n: usize) -> Result<(Vec<String>, u64)> {
+    let mut order: Vec<usize> = (0..wanted.len()).collect();
+    order.sort_by_key(|i| (wanted[*i].trace_id, wanted[*i].span_id)); // the trace id dictionary is read front to back
+    let mut at: Vec<Option<DocAddress>> = vec![None; wanted.len()];
+    let mut left = wanted.len();
+    for (ord, seg) in s.segment_readers().iter().enumerate() {
+        if left == 0 {
+            break;
+        }
+        let (traces, spans) = (seg.inverted_index(fs.trace_id)?, seg.inverted_index(fs.span_id)?);
+        let mut cols = None; // opened only if this segment has one of the spans
+        for &i in &order {
+            let w = &wanted[i];
+            if at[i].is_some() {
+                continue;
+            }
+            let Some(t) = traces.terms().get(str::as_bytes(w.trace_id))? else { continue };
+            let Some(sp) = spans.terms().get(str::as_bytes(w.span_id))? else { continue };
+            let mut a = traces.read_postings_from_terminfo(&t, IndexRecordOption::Basic)?;
+            let mut b = spans.read_postings_from_terminfo(&sp, IndexRecordOption::Basic)?;
+            // The spans in both lists: of this trace, with this span id.
+            let (mut x, mut y) = (a.doc(), b.doc());
+            while x != TERMINATED && y != TERMINATED {
+                if x < y {
+                    x = a.seek(y);
+                } else if y < x {
+                    y = b.seek(x);
+                } else {
+                    let (has, start) = match &cols {
+                        Some(c) => c,
+                        None => {
+                            let ff = seg.fast_fields();
+                            cols.insert(([ff.bool(f::HAS_INPUT)?, ff.bool(f::HAS_OUTPUT)?], ff.i64(f::STARTED_AT)?))
+                        }
+                    };
+                    if !seg.is_deleted(x) && has[w.which].first(x) == Some(true) && w.started_at.is_none_or(|t| start.first(x) == Some(t)) {
+                        at[i] = Some(DocAddress::new(ord as SegmentOrdinal, x));
+                        left -= 1;
+                        break;
+                    }
+                    x = a.advance();
+                }
+            }
+        }
+    }
+    // Each stored span once (the root often gives both texts), in the order of the doc store.
+    let mut addrs: Vec<DocAddress> = at.iter().flatten().copied().collect();
+    addrs.sort_unstable();
+    addrs.dedup();
+    let docs = addrs.iter().map(|a| Ok((*a, s.doc::<TantivyDocument>(*a)?))).collect::<Result<HashMap<_, _>>>()?;
+    let field = [fs.input, fs.output];
+    let texts = wanted.iter().zip(&at).map(|(w, a)| a.map_or_else(String::new, |a| preview(text_of(&docs[&a], field[w.which]), n).to_string())).collect();
+    Ok((texts, addrs.len() as u64))
 }
 
 impl Store {

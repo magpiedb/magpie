@@ -35,12 +35,12 @@ use tantivy::{
 
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
-use crate::query::{time_range, NumSet};
+use crate::query::{stored_texts, time_range, NumSet, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
-use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, Running, SpanFact, Summary};
+use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Op, OpRef, Wal};
 use crate::{tokenizer, Error, Result, Score, Span};
 
@@ -90,7 +90,9 @@ pub struct Options {
     /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
     /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
     /// block is decompressed. Like `compression`, a writer uses it for the files it writes; old files stay as
-    /// they are. 16,384 is Tantivy's default.
+    /// they are. 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
+    /// only: the traces index (summaries with the previews of their traces, scores, session rows) always has its
+    /// own small blocks and level (`TRACES_DOC_STORE`), so a list with previews never unpacks a big block.
     pub docstore_block_bytes: usize,
     /// Keep every segment sorted by trace, so the spans of a trace sit together on disk even when many traces
     /// are written at the same time. Costs write and merge speed. Chosen when the store is created.
@@ -99,7 +101,7 @@ pub struct Options {
     /// twice this size (`merge.rs`). Bigger segments make queries a little faster and merges much more costly.
     pub final_segment_bytes: u64,
     /// How many spans of recently written traces the writer remembers (about 450 bytes each for spans with short
-    /// ids and names: `tests::cache_memory`). A commit makes the summary of each trace it touched; for a remembered
+    /// ids and names: `tests::cache_memory`; and per trace its two previews, at most `KEPT_PREVIEW_CHARS` characters each). A commit makes the summary of each trace it touched; for a remembered
     /// trace it does not read the index to do so. A trace with more spans than this is never remembered: each
     /// commit that touches it reads all its spans back from the index.
     pub trace_cache_spans: usize,
@@ -188,8 +190,19 @@ struct Facts {
     /// The spans that are there.
     len: usize,
     big: Option<Box<Big>>,
-    /// Start and session of the summary that `summary` made last. For a trace in the cache: as the last commit has it.
-    last: Option<(i64, Option<String>)>,
+    /// Of the summary that `summary` made last. For a trace in the cache: as the last commit has it.
+    last: Option<Last>,
+}
+
+/// What the next commit needs of the summary of the last one.
+#[derive(Debug, PartialEq)]
+struct Last {
+    started_at: i64,
+    session: Option<String>,
+    /// The spans that gave the input preview and the output preview. With their texts for a trace in the cache
+    /// (`Facts::keep_texts`): a commit that leaves such a span as it is takes the text from here, and reads no
+    /// stored span.
+    texts: [Option<Source>; 2],
 }
 
 struct Big {
@@ -311,14 +324,35 @@ impl Facts {
                 Running::of(self.iter()).summary()
             }
         };
-        self.last = sm.as_ref().map(|s| (s.started_at, s.session.clone()));
+        self.last = sm.as_ref().map(|s| Last { started_at: s.started_at, session: s.session.clone(), texts: [s.input.clone(), s.output.clone()] });
         sm
+    }
+
+    /// The summary of this commit has its texts now: keep them for the next commit.
+    fn keep_texts(&mut self, sm: &Summary) {
+        if let Some(l) = &mut self.last {
+            l.texts = [sm.input.clone(), sm.output.clone()];
+        }
+    }
+
+    /// The commit is done. The spans from place `from` on came with it: the index holds their texts now, the facts
+    /// let go of their copies. (The spans before `from` let go of theirs in the commit they came with.)
+    fn forget_texts(&mut self, from: usize) {
+        for x in self.slots[from..].iter_mut().flatten() {
+            x.input.forget();
+            x.output.forget();
+        }
+        if let Some(b) = &mut self.big {
+            b.sum.forget_texts();
+        }
     }
 
     /// Bytes it holds, by capacity (for `testing::CACHE_HELD`).
     fn bytes(&self) -> usize {
         let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + b.places.capacity() * (size_of::<usize>() + 1) + b.sum.heap_bytes());
-        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big
+        let of = |s: &Source| s.span_id.capacity() + s.text.as_ref().map_or(0, String::capacity);
+        let texts = self.last.iter().flat_map(|l| l.texts.iter().flatten()).map(of).sum::<usize>();
+        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + texts
     }
 }
 
@@ -362,7 +396,7 @@ impl FactCache {
     }
     /// Forget every trace with a span that started before `cutoff`: a drop removes it or cuts it.
     fn forget_before(&mut self, cutoff: i64) {
-        self.traces.retain(|_, c| c.facts.last.as_ref().is_some_and(|(start, _)| *start >= cutoff));
+        self.traces.retain(|_, c| c.facts.last.as_ref().is_some_and(|l| l.started_at >= cutoff));
         self.spans = self.traces.values().map(|c| c.facts.len).sum();
     }
     /// Forget every trace with one of these numbers: a delete removed it.
@@ -511,7 +545,7 @@ fn each_live(w: &dyn Weight, seg: &SegmentReader, mut f: impl FnMut(DocId) -> Re
 }
 
 /// The text of a document in a text column. None: the document has none.
-fn column_text(col: &tantivy::columnar::StrColumn, doc: DocId) -> Result<Option<String>> {
+pub(crate) fn column_text(col: &tantivy::columnar::StrColumn, doc: DocId) -> Result<Option<String>> {
     let Some(ord) = col.term_ords(doc).next() else { return Ok(None) };
     let mut out = String::new();
     col.ord_to_str(ord, &mut out)?;
@@ -549,8 +583,8 @@ pub mod testing {
     pub static META_SAVE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// Work of the writer that can grow with the size of a trace, counted in this process since it started
     /// (ANU-64). One number per name of `WORK_NAMES`. Counts, not times.
-    pub static WORK: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
-    pub const WORK_NAMES: [&str; 7] = [
+    pub static WORK: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+    pub const WORK_NAMES: [&str; 8] = [
         // `apply`: facts of the trace that an `upsert` compared with its span (in a list), or looked up (in a map).
         "apply_facts_looked_at",
         // A commit: facts of touched traces it passed over, outside the summary (one count per pass). Also the pass
@@ -566,14 +600,29 @@ pub mod testing {
         "apply_deletes_asked",
         // A commit: fact terms in the summaries it wrote.
         "commit_summary_terms_written",
+        // A commit: stored spans read back from the index for the preview of a touched trace. Only when the span
+        // that gives the preview was written in an earlier commit and the writer does not remember its text (the
+        // trace is not in the cache, or another old span took the place of the one that gave the preview).
+        "commit_stored_spans_read_for_previews",
     ];
+    pub(crate) fn preview_read(i: usize, n: u64) {
+        PREVIEW_READS.with(|c| {
+            let mut now = c.get();
+            now[i] += n;
+            c.set(now);
+        });
+    }
     pub(crate) fn work(i: usize, n: usize) {
         WORK[i].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
     }
-    pub fn work_now() -> [u64; 7] {
+    pub fn work_now() -> [u64; 8] {
         std::array::from_fn(|i| WORK[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     thread_local! {
+        /// Stored documents that the lists called on this thread read for previews (`search_query`, `find_traces`,
+        /// `find_sessions`, `get_session`): [stored spans (the span index: a read unpacks a block of
+        /// `Options::docstore_block_bytes`), summaries (the traces index: small blocks)]. Counts, not times (ANU-71).
+        pub static PREVIEW_READS: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
@@ -1077,6 +1126,8 @@ impl Writer {
         let mut stored = committed_facts(&self.reader.searcher(), &self.fields, &ids)?;
         testing::work(3, stored.values().map(Vec::len).sum());
         let mut now: Vec<(String, Facts, u64)> = Vec::with_capacity(pending.len());
+        // Their new summaries, in the order of `now`.
+        let mut made: Vec<Summary> = Vec::with_capacity(pending.len());
         let mut deltas: HashMap<RowKey, Delta> = taken;
         // Sessions whose rows change: of every touched trace before (its summary in the last commit equals the one
         // of its committed facts) and after, and those `repair` names. New summaries by session.
@@ -1092,7 +1143,8 @@ impl Writer {
                     f
                 }
             };
-            sessions.extend(facts.last.take().and_then(|(_, session)| session));
+            let last = facts.last.take();
+            sessions.extend(last.as_ref().and_then(|l| l.session.clone()));
             if (!p.reset && facts.len > 0) || p.stale {
                 self.traces.delete_term(Term::from_field_text(self.fields.tr_id, trace_id)); // the summary of the last commit
             }
@@ -1114,21 +1166,61 @@ impl Writer {
                 testing::work(1, facts.len);
                 facts.retain(|x| x.started_at >= d.cutoff, self.big_from);
             }
+            let from = facts.slots.len(); // the new spans come after the ones that stay
             for x in std::mem::take(&mut p.facts.slots).into_iter().flatten() {
                 testing::work(1, 1);
                 deltas.entry(RowKey::of(&x)).or_default().add(&x, 1);
                 facts.push(x, self.big_from);
             }
-            if let Some(sm) = facts.summary() {
-                testing::work(6, sm.facts.len());
-                self.traces.add_document(trace_doc(&self.fields, trace_id, p.num, &sm))?;
-                if let Some(id) = &sm.session {
-                    sessions.insert(id.clone());
-                    parts.entry(id.clone()).or_default().push(Part::of(trace_id, &sm));
+            if let Some(mut sm) = facts.summary() {
+                // The previews. A new span came with its texts. A span of an earlier commit that gave a preview
+                // then and gives it now: the text of then (the cache has it).
+                let old = last.map(|l| l.texts).unwrap_or_default();
+                for (src, old) in [&mut sm.input, &mut sm.output].into_iter().zip(old) {
+                    if let (Some(src), Some(old)) = (src, old) {
+                        if src.text.is_none() && src.is(&old) {
+                            src.text = old.text;
+                        }
+                    }
                 }
+                facts.forget_texts(from);
+                made.push(sm);
                 now.push((trace_id.clone(), facts, p.num));
             }
         }
+        // The previews that are left: of old spans whose text the writer does not have (the trace was not in the
+        // cache, or the span gave no preview at the last commit). Read from the stored spans of the last commit:
+        // such a span was not written, replaced or dropped in this one.
+        let mut gaps: Vec<(usize, usize)> = Vec::new(); // (place in `made`, 0: the input, 1: the output)
+        for (i, sm) in made.iter().enumerate() {
+            gaps.extend([&sm.input, &sm.output].into_iter().enumerate().filter(|(_, s)| s.as_ref().is_some_and(|s| s.text.is_none())).map(|(which, _)| (i, which)));
+        }
+        if !gaps.is_empty() {
+            let wanted: Vec<Want> = gaps
+                .iter()
+                .map(|&(i, which)| {
+                    let src = [&made[i].input, &made[i].output][which].as_ref().expect("a gap has a source");
+                    Want { trace_id: &now[i].0, span_id: &src.span_id, started_at: Some(src.started_at), which }
+                })
+                .collect();
+            let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &wanted, KEPT_PREVIEW_CHARS)?;
+            testing::work(7, read as usize);
+            drop(wanted);
+            for ((i, which), text) in gaps.into_iter().zip(texts) {
+                let sm = &mut made[i];
+                [&mut sm.input, &mut sm.output][which].as_mut().expect("a gap has a source").text = Some(text);
+            }
+        }
+        for ((trace_id, facts, num), sm) in now.iter_mut().zip(&made) {
+            facts.keep_texts(sm);
+            testing::work(6, sm.facts.len());
+            self.traces.add_document(trace_doc(&self.fields, trace_id, *num, sm))?;
+            if let Some(id) = &sm.session {
+                sessions.insert(id.clone());
+                parts.entry(id.clone()).or_default().push(Part::of(trace_id, sm));
+            }
+        }
+        drop(made);
         if !sessions.is_empty() {
             // The summaries of touched traces in the last commit are replaced, and those of dropped traces are
             // gone: leave them out by number.
@@ -1474,7 +1566,7 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize) -> R
     let mut index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
     // The doc store settings are not part of the file format: each doc store file names its decompressor and the
     // places of its blocks. So this writer's options hold for the files it writes, whatever the store had before.
-    (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = doc_store(opts);
+    (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = doc_store(opts, i);
     let meta = index.load_metas()?;
     let what = dir.display().to_string();
     let seq = match &meta.payload {
@@ -1500,20 +1592,33 @@ fn reader(index: &Index) -> Result<IndexReader> {
     Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
 }
 
-/// Tantivy's doc store settings for these options.
-fn doc_store(opts: &Options) -> (Compressor, usize) {
-    let compressor = match opts.compression {
+/// The doc store of the traces index: blocks of 16,384 bytes and zstd level 3, whatever
+/// `Options::docstore_block_bytes` and the level in `Options::compression` say. Its documents are read one at a time
+/// for lists (a summary holds the previews of its trace): a read must unpack little. Big blocks and a high level
+/// pay for the stored spans, where the text is; here they would save a few bytes per trace, make every list slower
+/// (FINDINGS F46: 17 to 25 times, for spans) and make every commit pack its summaries harder. Only the kind of
+/// compression follows the options: a store opened with LZ4 has LZ4 in both indexes.
+const TRACES_DOC_STORE: (i32, usize) = (3, 16_384);
+
+/// Tantivy's doc store settings of one index for these options (`i`: 0 spans, 1 traces).
+fn doc_store(opts: &Options, i: usize) -> (Compressor, usize) {
+    let (compression, block_bytes) = match (i, opts.compression) {
+        (0, c) => (c, opts.docstore_block_bytes),
+        (_, Compression::Lz4) => (Compression::Lz4, TRACES_DOC_STORE.1),
+        (_, Compression::Zstd(_)) => (Compression::Zstd(TRACES_DOC_STORE.0), TRACES_DOC_STORE.1),
+    };
+    let compressor = match compression {
         Compression::Lz4 => Compressor::Lz4,
         Compression::Zstd(level) => Compressor::Zstd(ZstdCompressor { compression_level: Some(level) }),
     };
     // A block holds the places of its documents in 32 bits: keep it far below 4 GB.
-    (compressor, opts.docstore_block_bytes.min(1 << 28))
+    (compressor, block_bytes.min(1 << 28))
 }
 
 /// Called only when the folder has no index yet (no meta.json).
 fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize) -> Result<Index> {
     fs::create_dir_all(dir)?;
-    let (docstore_compression, docstore_blocksize) = doc_store(opts);
+    let (docstore_compression, docstore_blocksize) = doc_store(opts, i);
     let settings = IndexSettings {
         docstore_compression,
         docstore_blocksize,
@@ -2536,7 +2641,7 @@ mod tests {
                     assert_eq!(facts.has(&id), list.iter().any(|x| x.span_id == id), "{ctx}: has({id})");
                 }
                 assert_eq!(facts.summary(), Running::of(&list).summary(), "{ctx}");
-                assert_eq!(facts.last, Running::of(&list).summary().map(|s| (s.started_at, s.session)), "{ctx}");
+                assert_eq!(facts.last, Running::of(&list).summary().map(|s| Last { started_at: s.started_at, session: s.session, texts: [s.input, s.output] }), "{ctx}");
             }
         }
         assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");

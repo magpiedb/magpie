@@ -346,6 +346,12 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         if lz4 {
             assert!(holding(&d, &text).contains("store") && holding(&d, &comment).contains("store"), "the raw search does not see the document store");
         }
+        // The summary of the trace keeps the start of its input and output (the previews): a second copy of the
+        // text, in the traces index. The purge must take it off the disk too.
+        if lz4 {
+            let traces = d.join("traces");
+            assert!(holding(&traces, &text).contains("store") && holding(&traces, &out).contains("store"), "the raw search does not see the previews in the summary");
+        }
         assert_eq!((segments_with_term(&d, "input", &text), segments_with_term(&d, "user_id", &uid), segments_with_term(&d, "trace_id", &tid)), (1, 1, 2));
 
         let r = st.delete_user(&uid)?;
@@ -356,6 +362,7 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         // No query gives the span, but its bytes are still on disk: this is what the purge is for.
         if lz4 {
             assert!(holding(&d, &text).contains("store"), "the text left the document store without a purge");
+            assert!(holding(&d.join("traces"), &text).contains("store"), "the preview left the traces index without a purge");
         }
         assert!(segments_with_term(&d, "input", &text) == 1 && segments_with_term(&d, "user_id", &uid) == 1, "the words left the dictionaries without a purge");
 
