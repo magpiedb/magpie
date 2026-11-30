@@ -70,6 +70,7 @@ bench/magpie/       the 8 queries through the Rust crate; also the "live" scenar
 bench/node/run.mjs  the 8 queries through the Node package (checks only, writes nothing to results/)
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
+bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
@@ -96,6 +97,8 @@ cargo run --release -p magpie-scale -- pages --name N --out F          # on a st
 cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
 cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
 CONTAINS_STORE=<store> CONTAINS_NEEDLES=a,b cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture   # what a `contains` search reads: words that match, span list bytes (CONTAINS_TEXTS="a b|c d" for texts of several pieces; CONTAINS_TIMES=1 adds times)
+bench/import/run.sh <dev|small|heavy> [MB]            # proof of the import (F40): counts, bytes and memory, no times; RESULTS=<absolute dir> for runs that are not results
+target/release/magpie-server import --dir <new store> --format magpie|otlp|langsmith [--memory-mb N] <files or ->   # old traces from files, in time order
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -193,6 +196,10 @@ S3 prototype against a local MinIO: the full command list is in `docs/S3.md` sec
 - A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).
 - In `testdata/query-examples.json`, cases after the `write` case see 5 more spans. Put new cases that do not need them above it.
 - In answers, the usage fields are left out when 0 or not set: clients read them with a default.
+- An import must write with one indexing thread: with more, every file covers the same time (D53).
+- Tantivy keeps every delete in memory while a merge runs. Many `upsert`s of stored spans cost memory; an `upsert` of a span of a trace that is new in this commit asks for no delete (`PendingTrace::new`, D55).
+- `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
+- `magpie-stress crash` overwrites `results/stress-crash-os.json` and `-disk.json`: copy them to a name of your own, then `git checkout` the two files.
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).

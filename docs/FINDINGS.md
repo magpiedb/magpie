@@ -1825,3 +1825,62 @@ That is 59 bytes for each span that has all six fields (the stored values 44, th
 - Price table: exact model names, one price per model (no price steps, no batch price), one table for all tenants, read at start only.
 - Not built: ranges of the new trace totals in a trace filter; token counts by kind of content (audio, image); the Mastra adapter does not fill the new fields.
 - Times: not measured. To time on a quiet machine: load speed and Q6, Q14, Q18, Q19 on `small`, and the live scenario (a commit reads 6 more columns per span).
+
+## F40. Import: old traces from files, written in time order
+
+**Status: BUILT, answers checked, counts and memory measured** (`crates/server/tests/import.rs`, `results/import-small.json`, `results/import-small-run2.json`, `results/import-dev.json`, `results/segments-import-small-*.json`, `results/stress-crash-anu32-disk.json`, `results/stress-crash-anu32-os.json`). **Times: NOT MEASURED** (ANU-63). Date: 2026-11-30. Ticket ANU-32. Decisions D53 to D55. One machine, made-up text.
+
+**What was wrong.** A team could not try Magpie on the traces it already has. And data loaded in random time order makes every file of the store cover the whole time range (F28): then a time filter skips no file and old data cannot go as whole files.
+
+**What a user gets.** One command (and one library call in the server crate, `magpie_server::import::import`):
+
+```sh
+magpie-server import --dir ./new-store --format magpie spans.ndjson scores.ndjson
+magpie-server import --tenants-dir ./tenants --tenant acme --format otlp --memory-mb 4096 --prices prices.json traces-1.json
+gunzip -c runs.jsonl.gz | magpie-server import --dir ./traces --format langsmith -
+```
+
+- Three formats: Magpie's own export lines (F36), OTLP/JSON lines (the file format of the OpenTelemetry Collector's file exporter; they go through the same mapping as live ingest), and LangSmith runs. `.gz` files and stdin work.
+- The input can be in any order. The import sorts it by the start of each span, in pieces that fit half of `--memory-mb`, each piece in a temporary file; then it merges the pieces and writes with a commit now and then (D53).
+- It always writes with `upsert`, so a second run of the same file stores nothing twice. There is no resume: a run after a stop starts from line 1 (D54).
+- Progress goes to stderr, one line of JSON to stdout. Exit 0 done, 1 error or nothing imported, 2 wrong flags, 130 stopped.
+- The seven fields of F39 are kept, also a cost that the first store computed. `--prices` gives the import the server's price table.
+
+**The proof** (`bench/import/run.sh small 256`: `bench/gen.mjs small`, 809,982 spans, 1,228,119,427 bytes of export lines, shuffled by line; two runs).
+- The 8 benchmark checks (Q1 to Q8) are true on the imported store.
+- Every span is equal: the sorted exports of the direct load and of the imported store have the same sha256 (`3efb293d...`).
+- Files that cover one moment (`magpie-scale segments`; 1.0 = no two files cover the same time):
+
+| Store | Span files | Mean (most) |
+|---|---|---|
+| A direct load in file order (random time order) | 3 | 3.00 (3) |
+| The same data shuffled, then imported | 4 | 1.00 (1) |
+| The newer half imported, then the older half | 12 | 1.21 (2) |
+| One half of the lines, then the other half (the same time range) | 5 | 1.18 (2) |
+| The whole file imported twice | 11 | 1.00 (1) |
+
+- Peak memory (`phys_footprint`) with `--memory-mb 256`, two runs:
+
+| Import | Peak, MB |
+|---|---|
+| The sort alone (pass 1) | 159 and 160 |
+| Into an empty store | 256 and 232 |
+| The older half into a store with the newer half | 222 and 246 |
+| One half of the lines into a store with the other half | 809 and 842 |
+| The same file a second time | 1,851 and 1,488 |
+| A plain load with `write`, default buffers (for comparison) | 432 and 436 |
+
+- Temporary disk: every span once as JSON, 1,283,198,203 bytes for this input. It is removed on success, on an error and on Ctrl-C; after a kill the next run removes it.
+- Restart: the command was made to abort after 20,000 of 30,000 spans (durability `none` and `os`); the second run gave 30,000 spans, 3,750 traces, every span equal.
+- 12 planted bugs, each failed a test (the list is in the ticket).
+
+**A change in the engine (D55).** An `upsert` of a span whose trace is new in this commit (no summary in the index, so no span there) no longer asks the index for a delete. Tantivy keeps every delete in memory while a merge runs: with a delete per span the import above peaked at 613 MB (`results/import-small-before-the-upsert-fix.json`), without at 232 and 256 MB. This holds for every caller of `upsert`, also the server's live ingest. The model test fails when the rule is turned around; crash test 20 kills each with `os` and `disk`, 0 writes lost.
+
+**Limits.**
+- **The memory limit is not a hard bound.** It holds for the sort, and it is near the limit for traces that the store does not have (one run was 0.3 MB over). An import that replaces stored spans or adds spans to stored traces does not hold it: 1,488 and 1,851 MB.
+- **Older data into a store that already has newer data is not clean** (1.21): the store joins the first imported files with its own oldest file while the import runs. Advice: import into an empty store first, then go live.
+- A span that comes late for an old trace keeps the order of the span files; its summary moves to the newest file of the traces index (1.43 files per moment there after "one half, then the other").
+- No resume, no HTTP route (the server must be stopped for a store it has open), no Node or Python call.
+- LangSmith: built from the one sample run in LangSmith's public docs (`crates/server/tests/samples/langsmith-run.json`), which has empty inputs and outputs; a score is the average of a run's feedback; Parquet files are not read. No Langfuse mapping: its docs list the fields of the export and show no sample line.
+- A Collector binary was not run; the OTLP file format is from its README and the sample `examples/trace.json` of opentelemetry-proto.
+- Each span is parsed twice. Times: not measured.

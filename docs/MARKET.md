@@ -46,7 +46,7 @@ The four research reports with every link are in `docs/market/`:
 | Attribute names: `gen_ai.*` (8), OpenInference (6) | 8 and 6 | copy the known names into fixed fields; keep the rest; filter on any path | yes for `gen_ai.*`, OpenInference and Vercel AI SDK names (mapping v1) | |
 | SDKs and framework hooks | 10 | a span at its start and again at its end; late scores | partly: Rust, Node and Python libraries; frameworks only through OpenTelemetry | |
 | Own gateway or proxy | 7 | many one-span traces at a high rate | not ours (the store part: yes) | |
-| Import of old data | 1 yes, 5 partly | old spans in any time order, without slowing time filters | no; and data written in random time order loses the time order of the files (F28) | ANU-32 |
+| Import of old data | 1 yes, 5 partly | old spans in any time order, without slowing time filters | yes (D53, F40): `magpie-server import` reads Magpie export lines, OTLP files and LangSmith runs in any order and writes them in time order. No Langfuse mapping. Open: old data into a live store; times | |
 | Ingest rate limits per customer | 3 document them | count spans and bytes per tenant per minute at low cost | no | new |
 | Size limits | 5 document them: 5 MB per request to 20 MB per span | take 20 MB spans and 25,000-span traces; say where the cut is | partly (see theme "large traces") | ANU-57 |
 | Images and audio kept apart from the text | 7 | a blob with id and type, a pointer in the span; never base64 in the text index | no: text is indexed as sent | new |
@@ -144,7 +144,7 @@ These are store features that most products have, or that the strongest complain
 6. **Substring search**: built (D48, F38, ANU-42): `{"contains": ...}` and `{"prefix": ...}`. Open: times; the word limit on real text. 4 of 10 have it.
 7. **Large traces**: built and proven (D44, F35, ANU-57): 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of the spans of a trace. Times not measured. 13 complaints.
 8. **Every language**: done for search by words, characters and pairs of characters; 16 languages tested (F30, ANU-58). A run of Thai or Chinese typed with no space is found as that run (F32, ANU-62). Open: one Unicode normal form, accents, Arabic and Hebrew marks. Named in the complaints.
-9. **Import in time order** (ANU-32). Without it nobody can try Magpie on the data they have, and unsorted data breaks cheap retention (F28).
+9. **Import in time order**: built (D53 to D55, F40, ANU-32): one command, three formats, a memory limit for new data. Open: the memory limit when stored spans are replaced; old data into a live store; times.
 10. **Export**: built (D45, F36, ANU-59): all rows of a filter as JSON lines, as a stream. Times not measured. 9 of 10 export.
 11. **A time series grouped by a field**, and percentiles of cost and tokens: built (D43, F34, ANU-60); speed not measured. The base of every dashboard.
 12. **Real Amazon S3** (ANU-24).

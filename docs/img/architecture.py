@@ -95,7 +95,7 @@ def overview():
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
         ("Node.js app", "Uses magpiedb from npm. Built and tested. Not published yet.", "partly"),
         ("Python app", "Uses magpiedb from PyPI. Built and tested. Not published yet.", "partly"),
-        ("Any app with OpenTelemetry", "Sends traces to magpie-server. API keys, TLS, one store per customer.", "built"),
+        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, a store per customer. Imports old traces from files.", "built"),
     ]
     for i, (title, body, status) in enumerate(doors):
         x = 40 + i * 390
@@ -124,8 +124,8 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Sums of scores. Cache tokens and time to first token. Hide private data. "
-          "Import from other trace tools. Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
+          "Sums of scores. Hide private data. "
+          "Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
 
@@ -169,7 +169,6 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Import of old data in time order. "
           "Sums of scores. Masking of private data at ingest. Fewer threads per open store. Faster writes into very big traces.", "planned")
     p.legend(1366)
     p.save("engine.svg")
