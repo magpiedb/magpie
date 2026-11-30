@@ -1,0 +1,73 @@
+{
+  "after": {
+    "bytes": 4952483544,
+    "dead_span_docs": 681107,
+    "dead_traces_index_docs": 44386,
+    "files": 124,
+    "span_segments": 8,
+    "spans": 5007088,
+    "traces": 433339,
+    "traces_index_segments": 10
+  },
+  "before": {
+    "bytes": 8714993644,
+    "dead_span_docs": 0,
+    "dead_traces_index_docs": 40,
+    "files": 175,
+    "span_segments": 12,
+    "spans": 10000000,
+    "traces": 865471,
+    "traces_index_segments": 15
+  },
+  "checks": {
+    "count_from_saved_sums": 5007088,
+    "span_count": 5007088,
+    "span_counts_of_all_summaries": 5007088,
+    "spans_before_minus_dropped": 5007088,
+    "spans_before_the_cutoff_left": 0,
+    "summaries": 433339,
+    "trace_count": 433339,
+    "trace_ids_among_the_spans": 433339
+  },
+  "keep_share": 0.5,
+  "pass": true,
+  "rule": "the store's rule: the crossing segment keeps its dead documents",
+  "steps": 1,
+  "steps_list": [
+    {
+      "bytes_freed": 3762510100,
+      "cutoff": 1792191600000,
+      "dead_span_docs_left": 681107,
+      "drop_ms": 3198.984125,
+      "files_freed": 51,
+      "segments_removed_whole": 4,
+      "span_docs_written_again_by_merges": 0,
+      "span_segments_after_merges": 8,
+      "span_segments_at_the_commit": 8,
+      "span_segments_before": 12,
+      "span_segments_gone_at_the_commit": 4,
+      "span_segments_written_by_merges": 0,
+      "spans_dropped": 4992912,
+      "step": 1,
+      "traces_cut": 10,
+      "traces_dropped": 432132,
+      "traces_index_docs_written": 16,
+      "traces_index_segments_written": 1,
+      "wait_for_merges_ms": 26.254958
+    }
+  ],
+  "store": "bench/scale/work/run",
+  "time_range": {
+    "from": 1790899200364,
+    "last_cutoff": 1792191600000,
+    "to": 1793487682665
+  },
+  "total": {
+    "bytes_freed": 3762510100,
+    "files_freed": 51,
+    "most_dead_span_docs_after_a_step": 681107,
+    "span_docs_written_again_by_merges": 0,
+    "spans_dropped": 4992912,
+    "traces_index_docs_written": 16
+  }
+}

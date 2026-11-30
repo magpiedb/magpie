@@ -1,0 +1,217 @@
+{
+  "before": {
+    "bytes": 8714993644,
+    "dead_span_docs": 0,
+    "dead_traces_index_docs": 40,
+    "files": 175,
+    "span_segments": 12,
+    "spans": 10000000,
+    "traces": 865471,
+    "traces_index_segments": 15
+  },
+  "bytes": {
+    "after_the_delete_and_its_merges": 8723479104,
+    "after_the_purge": 8335046413,
+    "before": 8714993644
+  },
+  "checks": {
+    "count_from_saved_sums": 9499967,
+    "deleted_docs_left_in_both_indexes": 0,
+    "most_span_segments_over_one_moment_after": 2,
+    "most_span_segments_over_one_moment_before": 2,
+    "span_count": 9499967,
+    "span_counts_of_all_summaries": 9499967,
+    "spans_before_minus_deleted": 9499967,
+    "spans_of_the_user_after_the_delete": 0,
+    "spans_of_the_user_after_the_purge": 0,
+    "spans_of_the_user_before": 500033,
+    "summaries": 822046,
+    "trace_count": 822046,
+    "trace_ids_among_the_spans": 822046,
+    "traces_with_a_span_of_the_user_after": 0,
+    "traces_with_a_span_of_the_user_before": 43425
+  },
+  "delete": {
+    "after_the_merges": {
+      "bytes": 8723479104,
+      "dead_span_docs": 500033,
+      "dead_traces_index_docs": 89527,
+      "files": 204,
+      "span_segments": 12,
+      "spans": 9499967,
+      "traces": 822046,
+      "traces_index_segments": 16
+    },
+    "at_the_commit": {
+      "bytes": 8723479104,
+      "dead_span_docs": 500033,
+      "dead_traces_index_docs": 89527,
+      "files": 204,
+      "span_segments": 12,
+      "spans": 9499967,
+      "traces": 822046,
+      "traces_index_segments": 16
+    },
+    "delete_ms": 3109.6681249999997,
+    "most_memory_mb": 146.73636627197266,
+    "report": {
+      "scoresDeleted": 0,
+      "segmentsTouched": 12,
+      "segmentsWithDeleted": 27,
+      "spansDeleted": 500033,
+      "tracesDeleted": 43425
+    },
+    "span_docs_written_again_by_the_merge_rule": 0,
+    "span_segments_written_by_the_merge_rule": 0,
+    "traces_index_docs_written_after_the_commit": 46060,
+    "traces_index_segments_written_after_the_commit": 1,
+    "wait_for_merges_ms": 6.689083
+  },
+  "layout": {
+    "after_the_delete_and_its_merges": {
+      "span_segment_docs": [
+        1030134,
+        1022086,
+        1025468,
+        1018357,
+        1026087,
+        1028447,
+        1025014,
+        1025442,
+        1025779,
+        171042,
+        85122,
+        16989
+      ],
+      "span_segments_that_cover_one_moment": 1.001,
+      "traces_index_segment_docs": [
+        45035,
+        81286,
+        80210,
+        80848,
+        80975,
+        89338,
+        54001,
+        71339,
+        81482,
+        89836,
+        107034,
+        107890,
+        18134,
+        8957,
+        1747
+      ],
+      "traces_index_segments_that_cover_one_moment": 0.999
+    },
+    "after_the_purge": {
+      "span_segment_docs": [
+        2052220,
+        2043825,
+        2054534,
+        2050456,
+        1025779,
+        171042,
+        85122,
+        16989
+      ],
+      "span_segments_that_cover_one_moment": 1.001,
+      "traces_index_segment_docs": [
+        45035,
+        81286,
+        80210,
+        80848,
+        80975,
+        89338,
+        54001,
+        71339,
+        81482,
+        89836,
+        107034,
+        107890,
+        18134,
+        8957,
+        1747
+      ],
+      "traces_index_segments_that_cover_one_moment": 0.999
+    },
+    "before": {
+      "span_segment_docs": [
+        1083083,
+        1076032,
+        1079761,
+        1072929,
+        1079284,
+        1083962,
+        1078367,
+        1079111,
+        1079445,
+        180673,
+        89515,
+        17838
+      ],
+      "span_segments_that_cover_one_moment": 1.001,
+      "traces_index_segment_docs": [
+        49042,
+        88426,
+        87464,
+        88072,
+        88314,
+        97387,
+        58865,
+        77672,
+        88810,
+        97843,
+        116711,
+        117464,
+        19856,
+        9752,
+        1921
+      ],
+      "traces_index_segments_that_cover_one_moment": 0.999
+    }
+  },
+  "pass": true,
+  "power": "Battery Power",
+  "purge": {
+    "after": {
+      "bytes": 8335046413,
+      "dead_span_docs": 0,
+      "dead_traces_index_docs": 0,
+      "files": 159,
+      "span_segments": 8,
+      "spans": 9499967,
+      "traces": 822046,
+      "traces_index_segments": 17
+    },
+    "at_the_return": {
+      "bytes": 8335046413,
+      "dead_span_docs": 0,
+      "dead_traces_index_docs": 0,
+      "files": 159,
+      "span_segments": 8,
+      "spans": 9499967,
+      "traces": 822046,
+      "traces_index_segments": 17
+    },
+    "most_memory_mb": 379.2576446533203,
+    "purge_ms": 117854.013584,
+    "report": {
+      "bytesAfter": 8335046413,
+      "bytesBefore": 8723479104,
+      "docsRemoved": 589561,
+      "docsRewritten": 10544138,
+      "segmentsRewritten": 28,
+      "segmentsWithDeleted": 0
+    },
+    "span_docs_written": 9499967,
+    "span_docs_written_again_by_the_merge_rule_after_the_return": 0,
+    "span_segments_written": 8,
+    "span_segments_written_by_the_merge_rule_after_the_return": 0,
+    "traces_index_docs_written": 1044172,
+    "traces_index_docs_written_after_the_return": 0,
+    "traces_index_segments_written": 17,
+    "traces_index_segments_written_after_the_return": 0
+  },
+  "store": "bench/scale/work/run",
+  "user": "user_0"
+}
