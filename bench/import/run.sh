@@ -1,0 +1,117 @@
+#!/bin/sh
+# usage: bench/import/run.sh <dev|small|heavy> [memory MB, default 256]
+# The proof of `magpie-server import` (ANU-32) on the benchmark data. Counts, bytes and memory; no times.
+#   1. A direct load of data/<profile> in file order (random time order, F28), as bench/magpie does it.
+#   2. Its export (POST /v1/export), shuffled by line, imported into a second store with a memory limit.
+#   3. The 8 benchmark checks on the imported store, and both exports compared line by line.
+#   4. `magpie-scale segments` on both stores.
+#   5. A store that already has data: the older half of the time range imported after the newer half, and one
+#      random half of the lines imported after the other half (the same time range).
+# Writes $OUT/import-<profile>.json and the segments reports $OUT/segments-import-<profile>-*.json
+# (OUT = results/, or RESULTS=<absolute dir>). Needs about 6 times the size of the data on disk; removes its
+# stores and files at the end (KEEP=1 keeps them in bench/import/index/).
+set -eu
+cd "$(dirname "$0")/../.."
+P=${1:?profile}
+MEM=${2:-256}
+OUT=${RESULTS:-$PWD/results}
+SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+[ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
+[ -f "data/$P/spans.ndjson" ] || node bench/gen.mjs "$P"
+cargo build --release -p magpie-bench -p magpie-server -p magpie-scale
+BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release
+W=bench/import/index
+rm -rf "$W"
+mkdir -p "$W" "$OUT"
+
+# The export of a store as one file of lines: the server on it, POST /v1/export, the server stopped again.
+export_store() {
+  "$BIN/magpie-server" --dir "$1" --http-addr 127.0.0.1:43180 --grpc-addr 127.0.0.1:43170 --durability none 2>>"$W/server.log" &
+  pid=$!
+  until curl -sf 127.0.0.1:43180/healthz >/dev/null; do sleep 0.2; done
+  curl -sfN 127.0.0.1:43180/v1/export -d '{}' >"$2"
+  kill -TERM $pid
+  wait $pid
+}
+segments() { "$BIN/magpie-scale" segments --store "$1" --out "$OUT/segments-import-$P-$2.json" >/dev/null; }
+# import <store> <file> <name>: the report goes to <name>.json, the progress and the peak memory to <name>.log.
+import() { /usr/bin/time -l "$BIN/magpie-server" import --dir "$W/$1" --format magpie --memory-mb "$MEM" "$W/$2" >"$W/$3.json" 2>"$W/$3.log"; }
+
+# 1. direct load, in file order
+/usr/bin/time -l "$BIN/magpie-bench" ingest "data/$P" "$W/direct" zstd >/dev/null 2>"$W/direct.log"
+segments "$W/direct" direct
+export_store "$W/direct" "$W/direct.ndjson"
+
+# 2. shuffled, then imported
+python3 -I -c '
+import random, sys
+lines = open(sys.argv[1], "rb").readlines()
+random.Random(1).shuffle(lines)
+open(sys.argv[2], "wb").writelines(lines)
+n = len(lines)
+# for step 5: the older and the newer half by start time, and two random halves (the shuffled file cut in two)
+import json
+lines.sort(key=lambda l: json.loads(l)["startedAt"])
+open(sys.argv[3] + "older.ndjson", "wb").writelines(lines[: n // 2])
+open(sys.argv[3] + "newer.ndjson", "wb").writelines(lines[n // 2 :])
+' "$W/direct.ndjson" "$W/shuffled.ndjson" "$W/"
+import imported shuffled.ndjson import
+# the memory of pass 1 alone: an import that aborts itself when its first spans go to the store
+MAGPIE_IMPORT_ABORT_AFTER_SPANS=1 /usr/bin/time -l "$BIN/magpie-server" import --dir "$W/pass1" --format magpie --memory-mb "$MEM" "$W/shuffled.ndjson" >/dev/null 2>"$W/pass1.log" || true
+rm -rf "$W/pass1" "$W/pass1.import-tmp"
+
+# 3. the 8 checks (the harness reads the load's facts from <store>.ingest.json), and every span
+cp "$W/direct.ingest.json" "$W/imported.ingest.json"
+"$BIN/magpie-bench" query "data/$P" "$W/imported" zstd "$P" "$PWD/$W/checks.json" >/dev/null
+segments "$W/imported" imported
+export_store "$W/imported" "$W/imported.ndjson"
+A=$(LC_ALL=C sort "$W/direct.ndjson" | shasum -a 256 | cut -d' ' -f1)
+B=$(LC_ALL=C sort "$W/imported.ndjson" | shasum -a 256 | cut -d' ' -f1)
+
+# 5. a store that already has data
+import newer-then-older newer.ndjson import-newer
+segments "$W/newer-then-older" newer-only
+import newer-then-older older.ndjson import-older
+segments "$W/newer-then-older" newer-then-older
+head -n $(($(wc -l <"$W/shuffled.ndjson") / 2)) "$W/shuffled.ndjson" >"$W/half1.ndjson"
+tail -n +$(($(wc -l <"$W/shuffled.ndjson") / 2 + 1)) "$W/shuffled.ndjson" >"$W/half2.ndjson"
+import half-then-half half1.ndjson import-half1
+import half-then-half half2.ndjson import-half2
+segments "$W/half-then-half" half-then-half
+# the same file a second time: every span is replaced
+import imported shuffled.ndjson import-again
+segments "$W/imported" imported-twice
+
+python3 -I -c '
+import json, re, sys
+w, out, p, mem, a, b = sys.argv[1:7]
+def seg(name):
+    s = json.load(open(f"{out}/segments-import-{p}-{name}.json"))
+    return {i: {k: s[i][k] for k in ("segments", "docs", "deleted_docs", "depth_mean", "depth_max")} | {"widest_share": max(x["to_share"] - x["from_share"] for x in s[i]["list"])} for i in ("spans", "traces")}
+def peak(name):
+    return int(re.search(r"(\d+)\s+peak memory footprint", open(f"{w}/{name}.log").read()).group(1))
+def report(name):
+    return json.load(open(f"{w}/{name}.json")) | {"peak_memory_footprint_bytes": peak(name)}
+checks = json.load(open(f"{w}/checks.json"))["queries"]
+res = {
+    "profile": p, "memory_mb": int(mem), "note": "counts, bytes and memory only: the seconds in the import reports are not results",
+    "input_bytes": __import__("os").path.getsize(f"{w}/shuffled.ndjson"),
+    "direct_load": {"what": "bench/magpie ingest: Store::write in file order, the store default options (256 MB writer heap, 256 MB queue)", "peak_memory_footprint_bytes": peak("direct")},
+    "import": report("import"),
+    "import_pass_1_alone_peak_memory_footprint_bytes": peak("pass1"),
+    "checks": {q: checks[q]["ok"] for q in sorted(checks)},
+    "export_sha256": {"direct": a, "imported": b, "equal": a == b},
+    "segments": {n: seg(n) for n in ("direct", "imported", "newer-only", "newer-then-older", "half-then-half", "imported-twice")},
+    "import_older_after_newer": report("import-older"),
+    "import_second_half": report("import-half2"),
+    "import_the_same_file_again": report("import-again"),
+}
+json.dump(res, open(f"{out}/import-{p}.json", "w"), indent=1)
+ok = res["export_sha256"]["equal"] and all(res["checks"].values()) and len(res["checks"]) == 8
+print(json.dumps({"checks": res["checks"], "export": res["export_sha256"], "peak_memory_footprint_bytes": res["import"]["peak_memory_footprint_bytes"]}), file=sys.stderr)
+for n, s in res["segments"].items():
+    print(n, s["spans"], file=sys.stderr)
+sys.exit(0 if ok else 1)
+' "$W" "$OUT" "$P" "$MEM" "$A" "$B"
+[ -n "${KEEP:-}" ] || rm -rf "$W"

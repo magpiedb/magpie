@@ -5,6 +5,7 @@
 mod api;
 pub mod auth;
 pub mod genai;
+pub mod import;
 pub mod tenants;
 pub mod tls;
 
@@ -143,29 +144,11 @@ impl Server {
 
 /// Maps and writes one export request. Returns the number of refused spans and why.
 fn ingest(store: &Store, req: ExportTraceServiceRequest) -> Result<(i64, String), Error> {
-    let mut spans = Vec::new();
-    let (mut refused, mut reasons) = (0i64, Vec::new());
-    for rs in req.resource_spans {
-        let origin = genai::Origin::new(rs.resource);
-        for ss in rs.scope_spans {
-            let origin = origin.with_scope(ss.scope.as_ref());
-            for s in ss.spans {
-                let name = s.name.clone();
-                match genai::map(s, &origin) {
-                    Ok(s) => spans.push(s),
-                    Err(e) => {
-                        refused += 1;
-                        if reasons.len() < MAX_REASONS {
-                            reasons.push(format!("span {name:?}: {e}"));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let (spans, reasons) = genai::spans(req);
     // OTLP exporters retry, so the same batch can arrive twice: upsert replaces instead of storing a copy.
     store.upsert(spans)?;
-    let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons.join("; ")) } else { String::new() };
+    let refused = reasons.len() as i64;
+    let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
     Ok((refused, message))
 }
 

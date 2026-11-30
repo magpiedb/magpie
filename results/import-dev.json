@@ -1,0 +1,216 @@
+{
+ "profile": "dev",
+ "memory_mb": 64,
+ "note": "counts, bytes and memory only: the seconds in the import reports are not results",
+ "input_bytes": 3304641,
+ "direct_load": {
+  "what": "bench/magpie ingest: Store::write in file order, the store default options (256 MB writer heap, 256 MB queue)",
+  "peak_memory_footprint_bytes": 43729328
+ },
+ "import": {
+  "bytes": 3304641,
+  "commits": 1,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790940108371,
+  "lines": 1331,
+  "refused": 0,
+  "runs": 1,
+  "scores": 0,
+  "seconds": 0.184269667,
+  "skippedLines": 0,
+  "spans": 1331,
+  "spansInStore": 1331,
+  "tempBytes": 3395149,
+  "to": 1793478379887,
+  "tracesInStore": 150,
+  "peak_memory_footprint_bytes": 46940616
+ },
+ "import_pass_1_alone_peak_memory_footprint_bytes": 28787144,
+ "checks": {
+  "Q1": true,
+  "Q2": true,
+  "Q3": true,
+  "Q4": true,
+  "Q5": true,
+  "Q6": true,
+  "Q7": true,
+  "Q8": true
+ },
+ "export_sha256": {
+  "direct": "918590f2adf4346320e46b63117c651728b6d2b433eca4dc2a1480f9b7ef8056",
+  "imported": "918590f2adf4346320e46b63117c651728b6d2b433eca4dc2a1480f9b7ef8056",
+  "equal": true
+ },
+ "segments": {
+  "direct": {
+   "spans": {
+    "segments": 1,
+    "docs": 1331,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 1.0
+   },
+   "traces": {
+    "segments": 1,
+    "docs": 566,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 1.0
+   }
+  },
+  "imported": {
+   "spans": {
+    "segments": 3,
+    "docs": 1331,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.500641778466067
+   },
+   "traces": {
+    "segments": 1,
+    "docs": 566,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 1.0
+   }
+  },
+  "newer-only": {
+   "spans": {
+    "segments": 2,
+    "docs": 666,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.9814498248559752
+   },
+   "traces": {
+    "segments": 1,
+    "docs": 289,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 1.0
+   }
+  },
+  "newer-then-older": {
+   "spans": {
+    "segments": 4,
+    "docs": 1331,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.500641778466067
+   },
+   "traces": {
+    "segments": 2,
+    "docs": 566,
+    "deleted_docs": 3,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.5343817591717666
+   }
+  },
+  "half-then-half": {
+   "spans": {
+    "segments": 4,
+    "docs": 1331,
+    "deleted_docs": 0,
+    "depth_mean": 2.0,
+    "depth_max": 2,
+    "widest_share": 0.89639265250298
+   },
+   "traces": {
+    "segments": 2,
+    "docs": 566,
+    "deleted_docs": 379,
+    "depth_mean": 2.0,
+    "depth_max": 2,
+    "widest_share": 1.0
+   }
+  },
+  "imported-twice": {
+   "spans": {
+    "segments": 3,
+    "docs": 1331,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.500641778466067
+   },
+   "traces": {
+    "segments": 1,
+    "docs": 566,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 1.0
+   }
+  }
+ },
+ "import_older_after_newer": {
+  "bytes": 1678580,
+  "commits": 1,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790940108371,
+  "lines": 665,
+  "refused": 0,
+  "runs": 1,
+  "scores": 0,
+  "seconds": 0.093830917,
+  "skippedLines": 0,
+  "spans": 665,
+  "spansInStore": 1331,
+  "tempBytes": 1723800,
+  "to": 1792296533587,
+  "tracesInStore": 150,
+  "peak_memory_footprint_bytes": 37192160
+ },
+ "import_second_half": {
+  "bytes": 1697725,
+  "commits": 1,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790940113800,
+  "lines": 666,
+  "refused": 0,
+  "runs": 1,
+  "scores": 0,
+  "seconds": 0.121955458,
+  "skippedLines": 0,
+  "spans": 666,
+  "spansInStore": 1331,
+  "tempBytes": 1743013,
+  "to": 1793478377939,
+  "tracesInStore": 150,
+  "peak_memory_footprint_bytes": 44122592
+ },
+ "import_the_same_file_again": {
+  "bytes": 3304641,
+  "commits": 1,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790940108371,
+  "lines": 1331,
+  "refused": 0,
+  "runs": 1,
+  "scores": 0,
+  "seconds": 0.207331125,
+  "skippedLines": 0,
+  "spans": 1331,
+  "spansInStore": 1331,
+  "tempBytes": 3395149,
+  "to": 1793478379887,
+  "tracesInStore": 150,
+  "peak_memory_footprint_bytes": 54837752
+ }
+}

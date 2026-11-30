@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use magpiedb::{Span, Status};
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{any_value::Value as Av, AnyValue, InstrumentationScope, KeyValue};
 use opentelemetry_proto::tonic::resource::v1::Resource;
 use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;
@@ -134,6 +135,27 @@ impl Origin {
         }
         o
     }
+}
+
+/// Every span of one export request as Magpie spans, and one line for each span that is refused (its name and the
+/// reason). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
+/// (`import.rs`) both call it, so a span from a file equals the span that live ingest makes from the same request.
+pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
+    let (mut spans, mut refused) = (Vec::new(), Vec::new());
+    for rs in req.resource_spans {
+        let origin = Origin::new(rs.resource);
+        for ss in rs.scope_spans {
+            let origin = origin.with_scope(ss.scope.as_ref());
+            for s in ss.spans {
+                let name = s.name.clone();
+                match map(s, &origin) {
+                    Ok(s) => spans.push(s),
+                    Err(e) => refused.push(format!("span {name:?}: {e}")),
+                }
+            }
+        }
+    }
+    (spans, refused)
 }
 
 /// One OTel span as a Magpie span, or the reason it is refused.

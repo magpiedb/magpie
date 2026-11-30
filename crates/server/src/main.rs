@@ -8,7 +8,7 @@ use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{genai, Server};
+use magpie_server::{genai, import, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -27,7 +27,19 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  from it when the span is written (README: Cost); default: no cost is computed
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
-                                 prints a new key's line for the key file (stdout) and the key (stderr, once)";
+                                 prints a new key's line for the key file (stdout) and the key (stderr, once)
+   or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
+         --format magpie|otlp|langsmith <file>...
+                                 loads old traces from files, in time order, whatever the order in the files. The
+                                 server must not run on the same store. `-` is the standard input; a `.gz` file is
+                                 read as gzip. Safe to run again: a span replaces the stored span with its ids
+         [--memory-mb 1024]      memory limit of the import (at least 64)
+         [--temp-dir <dir>]      where the temporary files go (about the size of the input; default: next to the
+                                 store directory)
+         [--strict]              stop at the first bad line (default: skip it and report it at the end)
+         [--durability none|os|disk]  default none: after a crash, run the import again
+         [--prices <json file>]  the price table of the server, so a span with tokens and no cost gets the cost
+                                 that live ingest gives it";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
@@ -96,6 +108,190 @@ fn keygen(args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
+fn durability(value: &str) -> Result<Durability, String> {
+    match value {
+        "none" => Ok(Durability::None),
+        "os" => Ok(Durability::Os),
+        "disk" => Ok(Durability::Disk),
+        _ => Err(format!("--durability {value:?}: must be none, os or disk")),
+    }
+}
+
+struct ImportArgs {
+    dir: PathBuf,
+    temp: PathBuf,
+    format: import::Format,
+    memory: usize,
+    strict: bool,
+    durability: Durability,
+    prices: Option<PathBuf>,
+    files: Vec<String>,
+}
+
+fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
+    let mut it = args;
+    let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices) = (None, None, None, None, None, None);
+    let (mut memory_mb, mut strict, mut dur, mut files) = (1024usize, false, Durability::None, Vec::new());
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            println!("{USAGE}");
+            std::process::exit(0);
+        }
+        if arg == "--strict" {
+            strict = true;
+            continue;
+        }
+        if !arg.starts_with("--") {
+            files.push(arg); // also `-`
+            continue;
+        }
+        let (flag, value) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_owned(), v.to_owned()),
+            None => {
+                let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                (arg, v)
+            }
+        };
+        let bad = |e: &dyn std::fmt::Display| format!("{flag} {value:?}: {e}");
+        match flag.as_str() {
+            "--dir" => dir = Some(PathBuf::from(&value)),
+            "--tenants-dir" => tenants_dir = Some(PathBuf::from(&value)),
+            "--tenant" => tenant = Some(value),
+            "--format" => format = Some(value.parse::<import::Format>().map_err(|e| bad(&e))?),
+            "--memory-mb" => memory_mb = value.parse().ok().filter(|m| *m >= 64).ok_or_else(|| bad(&"a whole number, at least 64"))?,
+            "--temp-dir" => temp = Some(PathBuf::from(&value)),
+            "--durability" => dur = durability(&value)?,
+            "--prices" => prices = Some(PathBuf::from(&value)),
+            _ => return Err(format!("import: unknown flag {flag}")),
+        }
+    }
+    let dir = match (dir, tenants_dir, tenant) {
+        (Some(d), None, None) => d,
+        (None, Some(d), Some(id)) => {
+            magpie_server::tenants::check_id(&id)?;
+            d.join(id)
+        }
+        _ => return Err("import: give --dir <store directory>, or --tenants-dir <directory> with --tenant <id>".into()),
+    };
+    if files.is_empty() {
+        return Err("import: give at least one file (or - for the standard input)".into());
+    }
+    // The temporary folder: `<store name>.import-tmp`, next to the store or in --temp-dir. A name with a dot is
+    // never a tenant id, so the server does not take it for a tenant's store.
+    let name = dir.file_name().map_or_else(|| "store".into(), |n| n.to_string_lossy().into_owned());
+    let base = temp.unwrap_or_else(|| dir.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from));
+    Ok(ImportArgs {
+        temp: base.join(format!("{name}.import-tmp")),
+        dir,
+        format: format.ok_or("import: --format is required: magpie, otlp or langsmith")?,
+        memory: memory_mb << 20,
+        strict,
+        durability: dur,
+        prices,
+        files,
+    })
+}
+
+/// 1234567 -> "1,234,567".
+fn commas(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `magpie-server import`: progress on stderr, one line of JSON on stdout at the end. Exit 0: done (lines that
+/// were skipped are in the JSON); 1: failed, or nothing could be imported; 130: stopped by a signal.
+async fn import_cmd(a: ImportArgs) -> ExitCode {
+    let fail = |m: String| {
+        eprintln!("magpie-server import: {m}");
+        ExitCode::FAILURE
+    };
+    let mut inputs = Vec::new();
+    for f in &a.files {
+        match import::Input::open(f) {
+            Ok(i) => inputs.push(i),
+            Err(e) => return fail(format!("cannot open {f}: {e}")),
+        }
+    }
+    let prices = match a.prices.as_deref().map(magpie_server::prices).transpose() {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    // The store first: a second writer on the directory (a running server) is refused here, before any work.
+    let store = match Store::open(&a.dir, Options { prices, ..import::store_options(a.memory, a.durability) }) {
+        Ok(s) => s,
+        Err(e) => return fail(format!("cannot open store {}: {e}. (A server on the same store must be stopped for an import.)", a.dir.display())),
+    };
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut opts = import::Options::new(a.format, a.memory, &a.temp);
+    (opts.strict, opts.stop) = (a.strict, Some(stop.clone()));
+    if let Some(n) = std::env::var("MAGPIE_IMPORT_ABORT_AFTER_SPANS").ok().and_then(|v| v.parse().ok()) {
+        import::testing::ABORT_AFTER_SPANS.store(n, std::sync::atomic::Ordering::Relaxed); // for the restart test
+    }
+    let started = std::time::Instant::now();
+    eprintln!("magpie-server import: store {}, {} spans in it; format {}; temporary files in {}", a.dir.display(), commas(store.span_count()), a.format.name(), a.temp.display());
+    let work = tokio::task::spawn_blocking(move || {
+        let mut last = std::time::Instant::now();
+        let mut pass = 0;
+        let mut show = |p: &import::Progress| {
+            // One line per second, and the first and last of each pass.
+            let end = (p.pass == 1 && p.total_bytes == Some(p.bytes)) || (p.pass == 2 && p.spans + p.scores == p.total);
+            if p.pass == pass && !end && last.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            (last, pass) = (std::time::Instant::now(), p.pass);
+            let gb = |b: u64| format!("{:.2}", b as f64 / (1u64 << 30) as f64);
+            if p.pass == 1 {
+                let of = p.total_bytes.map_or(String::new(), |t| format!(" of {}", gb(t)));
+                eprintln!("magpie-server import: pass 1 (read): {} lines, {}{of} GB, {} spans, {} scores, {} lines skipped", commas(p.lines), gb(p.bytes), commas(p.spans), commas(p.scores), commas(p.skipped_lines));
+            } else {
+                let upto = p.written_before.map_or(String::new(), |t| format!(", every span before {}", import::iso(t)));
+                eprintln!("magpie-server import: pass 2 (write): {} of {} spans and scores written{upto}", commas(p.spans + p.scores), commas(p.total));
+            }
+        };
+        let res = import::import(&store, inputs, &opts, &mut show);
+        // Close in every case: what was written is committed, and an import that is run again replaces it.
+        let counts = (store.span_count(), store.trace_count());
+        (res, counts, store.close())
+    });
+    tokio::pin!(work);
+    let (res, counts, closed) = tokio::select! {
+        r = &mut work => r.expect("import"),
+        _ = shutdown_signal() => {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            eprintln!("magpie-server import: stopping (the temporary files are removed; run the import again to finish it)");
+            work.await.expect("import")
+        }
+    };
+    if let Err(e) = closed {
+        return fail(format!("closing the store failed: {e}"));
+    }
+    match res {
+        Ok(report) => {
+            let mut out = serde_json::to_value(&report).expect("report");
+            out["spansInStore"] = counts.0.into();
+            out["tracesInStore"] = counts.1.into();
+            out["seconds"] = started.elapsed().as_secs_f64().into();
+            println!("{out}");
+            if report.spans + report.scores == 0 && report.skipped_lines + report.refused > 0 {
+                return fail(format!("nothing was imported: {} lines skipped. Is --format {} right? The first reason: {}", report.skipped_lines, report.format, report.first_problems.first().map_or("", |p| &p.reason)));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(import::Error::Stopped) => {
+            eprintln!("magpie-server import: stopped. The store keeps what was written; run the import again to finish it.");
+            ExitCode::from(130)
+        }
+        Err(e) => fail(e.to_string()),
+    }
+}
+
 fn parse_args() -> Result<Args, String> {
     let mut dir = None;
     let mut a = Args {
@@ -128,14 +324,7 @@ fn parse_args() -> Result<Args, String> {
             "--http-addr" => a.http = value.parse().map_err(|e| bad(&e))?,
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
-            "--durability" => {
-                a.durability = match value.as_str() {
-                    "none" => Durability::None,
-                    "os" => Durability::Os,
-                    "disk" => Durability::Disk,
-                    _ => return Err(bad(&"must be none, os or disk")),
-                }
-            }
+            "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--auth" => {
@@ -190,6 +379,15 @@ async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("keygen") {
         return match keygen(std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("magpie-server: {e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("import") {
+        return match import_args(std::env::args().skip(2)) {
+            Ok(a) => import_cmd(a).await,
             Err(e) => {
                 eprintln!("magpie-server: {e}\n{USAGE}");
                 ExitCode::from(2)

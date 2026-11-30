@@ -1,0 +1,164 @@
+{
+  "spans": {
+    "deleted_docs": 0,
+    "depth_max": 2,
+    "depth_mean": 1.18,
+    "docs": 809982,
+    "from": 1790899266272,
+    "list": [
+      {
+        "deleted_docs": 0,
+        "docs": 498412,
+        "from_share": 0.0,
+        "to_share": 0.65637273109221
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 33188,
+        "from_share": 0.5746895592658228,
+        "to_share": 0.6556125002023924
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 238853,
+        "from_share": 0.6556322144418562,
+        "to_share": 1.0
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 33184,
+        "from_share": 0.9014230702807386,
+        "to_share": 0.9837714867679808
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 6345,
+        "from_share": 0.9837824843490195,
+        "to_share": 0.9999995644178568
+      }
+    ],
+    "retention": [
+      {
+        "cutoff_share": 0.1,
+        "dead_spans_left_in_them": 81200,
+        "segments_that_cross": 1,
+        "segments_wholly_before": 0,
+        "share_dropped_as_whole_files": 0.0,
+        "spans_before": 81200,
+        "spans_in_crossing_segments": 498412,
+        "spans_in_them": 0
+      },
+      {
+        "cutoff_share": 0.25,
+        "dead_spans_left_in_them": 201756,
+        "segments_that_cross": 1,
+        "segments_wholly_before": 0,
+        "share_dropped_as_whole_files": 0.0,
+        "spans_before": 201756,
+        "spans_in_crossing_segments": 498412,
+        "spans_in_them": 0
+      },
+      {
+        "cutoff_share": 0.5,
+        "dead_spans_left_in_them": 405152,
+        "segments_that_cross": 1,
+        "segments_wholly_before": 0,
+        "share_dropped_as_whole_files": 0.0,
+        "spans_before": 405152,
+        "spans_in_crossing_segments": 498412,
+        "spans_in_them": 0
+      },
+      {
+        "cutoff_share": 0.75,
+        "dead_spans_left_in_them": 75543,
+        "segments_that_cross": 1,
+        "segments_wholly_before": 2,
+        "share_dropped_as_whole_files": 0.8755762645702907,
+        "spans_before": 607143,
+        "spans_in_crossing_segments": 238853,
+        "spans_in_them": 531600
+      }
+    ],
+    "segments": 5,
+    "time_filter": [
+      {
+        "newest_share": 0.01,
+        "segments_touched": 2,
+        "spans_in_touched_segments": 245198,
+        "spans_that_match": 8217
+      },
+      {
+        "newest_share": 0.1,
+        "segments_touched": 3,
+        "spans_in_touched_segments": 278382,
+        "spans_that_match": 80341
+      },
+      {
+        "newest_share": 0.25,
+        "segments_touched": 3,
+        "spans_in_touched_segments": 278382,
+        "spans_that_match": 202839
+      }
+    ],
+    "to": 1793491199889
+  },
+  "traces": {
+    "deleted_docs": 24144,
+    "depth_max": 2,
+    "depth_mean": 1.425,
+    "docs": 94321,
+    "from": 1790899266272,
+    "list": [
+      {
+        "deleted_docs": 9,
+        "docs": 46416,
+        "from_share": 0.0,
+        "to_share": 0.49218673346703123
+      },
+      {
+        "deleted_docs": 24103,
+        "docs": 8215,
+        "from_share": 0.4921838522008118,
+        "to_share": 1.0
+      },
+      {
+        "deleted_docs": 6,
+        "docs": 7648,
+        "from_share": 0.5746857671596721,
+        "to_share": 0.6556137904461676
+      },
+      {
+        "deleted_docs": 8,
+        "docs": 7663,
+        "from_share": 0.6556366719747798,
+        "to_share": 0.7386951030409455
+      },
+      {
+        "deleted_docs": 7,
+        "docs": 7646,
+        "from_share": 0.7386932395546253,
+        "to_share": 0.8193275175957236
+      },
+      {
+        "deleted_docs": 4,
+        "docs": 7639,
+        "from_share": 0.8193289582288333,
+        "to_share": 0.9013952957993147
+      },
+      {
+        "deleted_docs": 7,
+        "docs": 7650,
+        "from_share": 0.9014254345075717,
+        "to_share": 0.9837695565438261
+      },
+      {
+        "deleted_docs": 0,
+        "docs": 1444,
+        "from_share": 0.9837891729203206,
+        "to_share": 0.9999952236106325
+      }
+    ],
+    "segments": 8,
+    "to": 1793491182267
+  }
+}
