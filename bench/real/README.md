@@ -78,7 +78,7 @@ One conversation or agent run = one trace:
   `<function=...>...</function>` block for runs without function calling), output = the observation as it is.
   The same text is also in the next `model_generation` input, because the model saw it.
 
-The text is not changed. One exception in the file encoding only: U+2028 and U+2029 are written as ` `/` `
+The text is not changed. One exception in the file encoding only: U+2028 and U+2029 are written as `\u2028`/`\u2029`
 JSON escapes, because Node's `readline` (used by several harnesses) splits lines on them. They decode to the same text.
 111 WildChat spans have one.
 
