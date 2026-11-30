@@ -580,3 +580,30 @@ fn the_traces_index_keeps_small_blocks() {
         std::fs::remove_dir_all(d).unwrap();
     }
 }
+
+/// The writer remembers the facts of the spans of recent traces. The previews that came with a span must not stay
+/// there after its commit: the cache would hold up to two times 200 characters more for every span. Counted by
+/// `testing::CACHE_HELD` (bytes by capacity): the same spans with long texts and with no texts differ by the
+/// previews of the trace itself (two texts), not by two texts per span.
+#[test]
+fn the_cache_does_not_keep_the_texts_of_committed_spans() {
+    let _one = one();
+    let held = |long: bool| -> u64 {
+        let d = dir(if long { "cache-long" } else { "cache-empty" });
+        let st = Store::open(&d, manual()).unwrap();
+        let t = |tag: &str| if long { text(tag, 5 * N) } else { String::new() };
+        let spans: Vec<Span> = (0..200).map(|i| sp("t", &format!("s{i:03}"), (i > 0).then_some("s000"), i, Some(i + 1), &t("in "), &t("out "))).collect();
+        testing::MEASURE_CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
+        st.write(spans).unwrap();
+        st.commit().unwrap();
+        let [spans, bytes] = [0, 1].map(|i| testing::CACHE_HELD[i].load(std::sync::atomic::Ordering::Relaxed));
+        testing::MEASURE_CACHE.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(spans, 200);
+        st.close().unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        bytes
+    };
+    let (empty, long) = (held(false), held(true));
+    // Two previews of at most N characters of at most 4 bytes, by capacity (twice that at most).
+    assert!(long >= empty && long - empty <= 2 * 2 * 4 * N as u64, "the cache holds {long} bytes for 200 spans with long texts and {empty} for 200 spans with none");
+}

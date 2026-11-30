@@ -47,13 +47,6 @@ pub(crate) enum SpanText {
 }
 
 impl SpanText {
-    /// The span is in a commit now: the index holds its text.
-    pub fn forget(&mut self) {
-        if matches!(self, SpanText::Is(_)) {
-            *self = SpanText::Stored;
-        }
-    }
-
     fn known(&self) -> Option<String> {
         match self {
             SpanText::Is(t) => Some(t.to_string()),
@@ -277,13 +270,6 @@ impl<K, V> Least<K, V> {
     fn known(&self) -> bool {
         !matches!(self, Least::Above(_))
     }
-
-    fn value_mut(&mut self) -> Option<&mut V> {
-        match self {
-            Least::Is(_, v, _) => Some(v),
-            _ => None,
-        }
-    }
 }
 
 /// The summary of a trace, kept up to date while spans come and go (`add`, `remove`), so that a commit does not
@@ -321,6 +307,8 @@ pub(crate) struct Running {
     /// The earliest first token (span start plus its time to first token), of the spans that have one.
     first_token: Least<i128, ()>,
     /// The root: the smallest (has a parent, start, span id). With it: its name, user, session, input and output.
+    /// (A text that came with the span stays here after the commit, when the span fact lets go of its copy: at most
+    /// four texts per big trace, and it is still the text of that span.)
     root: Least<(bool, i64, String), (Option<String>, Option<String>, Option<String>, SpanText, SpanText)>,
     /// The earliest span with a user, and with a session: (start, span id), and the value.
     user: Least<(i64, String), String>,
@@ -441,16 +429,6 @@ impl Running {
             let key = (Reverse(e), s.started_at, s.span_id.as_str());
             self.output.remove(|k| key.cmp(&(k.0, k.1, k.2.as_str())));
         }
-    }
-
-    /// The commit is done: the index holds the texts that came with the new spans. `SpanFact::texts` of the spans
-    /// go the same way (`Facts::forget_texts`).
-    pub fn forget_texts(&mut self) {
-        if let Some((.., input, output)) = self.root.value_mut() {
-            input.forget();
-            output.forget();
-        }
-        self.input.value_mut().into_iter().chain(self.output.value_mut()).for_each(SpanText::forget);
     }
 
     /// False: a span that went held a smallest or largest value alone, and no span that came after took its place.

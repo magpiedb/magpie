@@ -337,13 +337,11 @@ impl Facts {
     }
 
     /// The commit is done. The spans from place `from` on came with it: the index holds their texts now, the facts
-    /// let go of their copies. (The spans before `from` let go of theirs in the commit they came with.)
+    /// let go of their copies, or the cache would hold two previews for every span it remembers. (The spans before
+    /// `from` let go of theirs in the commit they came with.)
     fn forget_texts(&mut self, from: usize) {
         for x in self.slots[from..].iter_mut().flatten() {
             x.texts = None;
-        }
-        if let Some(b) = &mut self.big {
-            b.sum.forget_texts();
         }
     }
 
