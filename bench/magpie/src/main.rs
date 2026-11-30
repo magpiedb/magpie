@@ -8,6 +8,8 @@
 //   | zstd<level>-b<block bytes> (doc store settings, for example zstd9-b262144)
 //   magpie-bench repeats <spans.ndjson> <out.json> [full-history]   (how much of the text is a repeat: repeats.rs)
 //   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [options]   (the design of docs/DESIGN-PIECES.md measured: pieces.rs)
+//   magpie-bench pieces-count <work dir> <out.json>   (the counted queries of `pieces` again, on indexes it kept)
+//   magpie-bench pieces-time <work dir> <out.json>    (the queries of `pieces` with a clock: pieces/time.rs)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -852,6 +854,8 @@ fn main() -> magpiedb::Result<()> {
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("pieces") => Ok(pieces::main(&a[2..])),
+        Some("pieces-count") => Ok(pieces::count_main(&a[2..])),
+        Some("pieces-time") => Ok(pieces::time_main(&a[2..])),
         Some("repeats") => {
             repeats::run(&a[2], &a[3], a.get(4).is_some_and(|m| m == "full-history"));
             Ok(())

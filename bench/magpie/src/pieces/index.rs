@@ -12,12 +12,13 @@ use tantivy::columnar::{Column, StrColumn};
 use tantivy::directory::{AntiCallToken, TerminatingWrite};
 use tantivy::index::SegmentId;
 use tantivy::merge_policy::NoMergePolicy;
-use tantivy::schema::{Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, STORED};
+use tantivy::postings::Postings;
+use tantivy::schema::{Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, STORED, STRING};
 use tantivy::space_usage::PerFieldSpaceUsage;
 use tantivy::store::{Compressor, StoreWriter, ZstdCompressor};
 use tantivy::{DocAddress, DocSet, Index, IndexSettings, IndexWriter, Searcher, TantivyDocument, Term, TERMINATED};
 
-use super::{hash64, query, Count, Counts, Needle, Opt, Rng, Spans, Truth, END, NONE, PIECE_TOKENIZER, START};
+use super::{hash64, join, Count, Counts, Opt, Rng, Spans, END, NONE, PIECE_TOKENIZER, START};
 use crate::In;
 
 pub const DOC_PIECE: u64 = 6;
@@ -31,8 +32,17 @@ pub struct F {
     pub trace_num: Field,
     pub input: Field,
     pub output: Field,
+    /// The trace number as a term, on pieces only.
     pub p_trace: Field,
+    /// The trace number as a term, on the spans that have a recipe (step 1 had one field for both).
+    pub s_trace: Field,
     pub p_ord: Field,
+    /// `join::key(trace, number)`: one column value says which piece a document is.
+    pub p_key: Field,
+    /// How many positions the piece has (the end mark is at this plus 1).
+    pub p_len: Field,
+    /// On a span: one term `join::key(trace, number)` for each piece that its recipes name.
+    pub r_piece: Field,
     pub p_text: Field,
     pub r_in: Field,
     pub r_out: Field,
@@ -59,7 +69,11 @@ pub fn schema(run_bits: u32) -> (Schema, F) {
         input: core.get_field("input").unwrap(),
         output: core.get_field("output").unwrap(),
         p_trace: b.add_u64_field("p_trace", NumericOptions::default().set_indexed()),
+        s_trace: b.add_u64_field("s_trace", NumericOptions::default().set_indexed()),
         p_ord: b.add_u64_field("p_ord", FAST),
+        p_key: b.add_u64_field("p_key", FAST),
+        p_len: b.add_u64_field("p_len", FAST),
+        r_piece: b.add_u64_field("r_piece", NumericOptions::default().set_indexed()),
         p_text: b.add_text_field("p_text", piece_text),
         r_in: b.add_u64_field("r_in", FAST),
         r_out: b.add_u64_field("r_out", FAST),
@@ -71,13 +85,15 @@ pub fn schema(run_bits: u32) -> (Schema, F) {
 }
 
 impl F {
-    pub fn piece(&self, trace: u64, started_at: i64, ord: u32, text: &str) -> TantivyDocument {
+    pub fn piece(&self, trace: u64, started_at: i64, ord: u32, positions: u32, text: &str) -> TantivyDocument {
         let mut d = TantivyDocument::default();
         d.add_u64(self.doc_type, DOC_PIECE);
         d.add_i64(self.started_at, started_at);
         d.add_u64(self.trace_num, trace);
         d.add_u64(self.p_trace, trace);
         d.add_u64(self.p_ord, ord as u64);
+        d.add_u64(self.p_key, join::key(trace, ord));
+        d.add_u64(self.p_len, positions as u64);
         d.add_text(self.p_text, text);
         d
     }
@@ -95,8 +111,13 @@ impl F {
         }
         d.add_u64(self.trace_num, trace);
         if cut[0] || cut[1] {
-            d.add_u64(self.p_trace, trace);
+            d.add_u64(self.s_trace, trace);
         }
+        // Each piece that the span uses, once.
+        let mut ords: Vec<u32> = recipes.iter().flat_map(|r| r.0.iter()).flat_map(|v| { let (first, n) = super::run_of(*v, self.run_bits); first..first + n }).collect();
+        ords.sort_unstable();
+        ords.dedup();
+        ords.iter().for_each(|o| d.add_u64(self.r_piece, join::key(trace, *o)));
         for ((runs, end), (col, end_field)) in recipes.iter().zip([(self.r_in, self.r_in_end), (self.r_out, self.r_out_end)]) {
             runs.iter().for_each(|r| d.add_u64(col, *r));
             if !end.is_empty() {
@@ -177,6 +198,7 @@ pub struct Seg {
     pub seq: Vec<u32>,
     pub trace_num: Column<u64>,
     pub p_ord: Column<u64>,
+    pub p_len: Column<u64>,
     pub r_in: Column<u64>,
     pub r_out: Column<u64>,
 }
@@ -191,7 +213,16 @@ fn strings(col: &StrColumn) -> Vec<String> {
 }
 
 impl Idx {
-    pub fn segs(&self, spans: &Spans) -> Vec<Seg> {
+    /// An index that a run of `pieces` left in its work folder.
+    pub fn open(dir: &Path, schema: &Schema) -> Idx {
+        let index = Index::open_in_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        assert!(&index.schema() == schema, "{}: the index was built with another schema (build it again)", dir.display());
+        register(&index);
+        Idx { dir: dir.to_path_buf(), searcher: index.reader().unwrap().searcher() }
+    }
+
+    /// `by_id`: hash of (trace id, span id) -> the number of the span in the file.
+    pub fn segs(&self, by_id: &HashMap<u64, u32>) -> Vec<Seg> {
         self.searcher
             .segment_readers()
             .iter()
@@ -202,11 +233,11 @@ impl Idx {
                     let (traces, ids) = (strings(&trace), strings(&span));
                     for (doc, slot) in seq.iter_mut().enumerate() {
                         if let (Some(t), Some(s)) = (trace.term_ords(doc as u32).next(), span.term_ords(doc as u32).next()) {
-                            *slot = *spans.by_id.get(&hash64((&traces[t as usize], &ids[s as usize]))).expect("a span of the index is a span of the file");
+                            *slot = *by_id.get(&hash64((&traces[t as usize], &ids[s as usize]))).expect("a span of the index is a span of the file");
                         }
                     }
                 }
-                Seg { seq, trace_num: ff.u64("trace_num").unwrap(), p_ord: ff.u64("p_ord").unwrap(), r_in: ff.u64("r_in").unwrap(), r_out: ff.u64("r_out").unwrap() }
+                Seg { seq, trace_num: ff.u64("trace_num").unwrap(), p_ord: ff.u64("p_ord").unwrap(), p_len: ff.u64("p_len").unwrap(), r_in: ff.u64("r_in").unwrap(), r_out: ff.u64("r_out").unwrap() }
             })
             .collect()
     }
@@ -281,6 +312,52 @@ fn read_back(idx: &Idx, f: &F, segs: &[Seg], spans: &Spans) -> Value {
         }
     }
     json!({"spans_with_a_recipe_read": picked, "pieces_read": pieces_read, "pieces_not_found": missing, "texts_that_differ": differ})
+}
+
+/// The column `p_len` of every piece against the place of its end mark in the index (the mark is at length + 1).
+fn check_lengths(idx: &Idx, f: &F, segs: &[Seg]) -> Value {
+    let (mut checked, mut differ) = (0u64, 0u64);
+    let mut at = Vec::new();
+    for (reader, seg) in idx.searcher.segment_readers().iter().zip(segs) {
+        let inv = reader.inverted_index(f.p_text).unwrap();
+        let Some(mut p) = inv.read_postings(&Term::from_field_text(f.p_text, END), IndexRecordOption::WithFreqsAndPositions).unwrap() else { continue };
+        while p.doc() != TERMINATED {
+            p.positions(&mut at);
+            (checked, differ) = (checked + 1, differ + (at.len() != 1 || seg.p_len.first(p.doc()) != Some(at[0] as u64 - 1)) as u64);
+            p.advance();
+        }
+    }
+    json!({"pieces_checked": checked, "pieces_whose_length_differs": differ})
+}
+
+/// A small index with one document for each trace (its number, its start, its id), for the lists of traces of
+/// `pieces-time`. A store has this in its traces index; pieces do not change it.
+pub fn write_traces(dir: &Path, spans: &Spans) {
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir).unwrap();
+    let (schema, [num, start, id]) = traces_schema();
+    let index = Index::create_in_dir(dir, schema).unwrap();
+    let mut w: IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();
+    w.set_merge_policy(Box::new(NoMergePolicy));
+    let per_commit = spans.trace_id.len() / 5 + 1;
+    for (n, (trace_id, at)) in spans.trace_id.iter().zip(&spans.trace_start).enumerate() {
+        let mut d = TantivyDocument::default();
+        d.add_u64(num, n as u64);
+        d.add_i64(start, *at);
+        d.add_text(id, trace_id);
+        w.add_document(d).unwrap();
+        if (n + 1) % per_commit == 0 {
+            w.commit().unwrap();
+        }
+    }
+    w.commit().unwrap();
+    w.wait_merging_threads().unwrap();
+}
+
+pub fn traces_schema() -> (Schema, [Field; 3]) {
+    let mut b = Schema::builder();
+    let fields = [b.add_u64_field("trace_num", FAST), b.add_i64_field("started_at", FAST), b.add_text_field("trace_id", STRING | FAST)];
+    (b.build(), fields)
 }
 
 // ---------- bytes ----------
@@ -428,8 +505,7 @@ fn sum(m: &BTreeMap<String, u64>) -> u64 {
     m.values().sum()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, needles: &[Needle], truth: &Truth, spans: &Spans, mut c: Counts, bad: Vec<Value>) -> Value {
+pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spans: &Spans, mut c: Counts, bad: Vec<Value>) -> Value {
     pieces.commit(true);
     today.iter_mut().for_each(|t| t.commit(true));
     let mut stop: Vec<String> = Vec::new();
@@ -443,13 +519,17 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
     // The recipes before the merges and after them.
     eprintln!("check: the recipes, before the merges");
     let unmerged = Idx { dir: pieces.dir.clone(), searcher: pieces.index.reader().unwrap().searcher() };
-    let recipes_before = check_recipes(&unmerged.segs(spans), spans);
+    let recipes_before = check_recipes(&unmerged.segs(&spans.by_id), spans);
     drop(unmerged);
     eprintln!("merge");
     let (pieces, segments_before, groups_merged) = pieces.merge();
     let today = today.map(|t| t.merge().0);
-    let segs = pieces.segs(spans);
-    eprintln!("check: the recipes after the merges, and texts read back");
+    let segs = pieces.segs(&spans.by_id);
+    eprintln!("check: the recipes after the merges, the length of each piece, and texts read back");
+    let lengths = check_lengths(&pieces, f, &segs);
+    if lengths["pieces_whose_length_differs"].as_u64() != Some(0) {
+        stop.push(format!("pieces_whose_length_differs: {}", lengths["pieces_whose_length_differs"]));
+    }
     let recipes_after = check_recipes(&segs, spans);
     let back = read_back(&pieces, f, &segs, spans);
     for (v, key) in [(&recipes_before, "spans_whose_recipe_differs"), (&recipes_after, "spans_whose_recipe_differs"), (&back, "texts_that_differ"), (&back, "pieces_not_found")] {
@@ -468,7 +548,7 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
     let marks = marks(&pieces, f);
     let texts_p = text_counts(&pieces.searcher, &[("input", f.input), ("output", f.output), ("p_text", f.p_text)]);
     c.piece_positions = texts_p["p_text"]["positions"].as_u64().unwrap() - marks["list_entries"].as_u64().unwrap();
-    let today_segs = today.as_ref().map(|t| t.segs(spans));
+    let today_segs = today.as_ref().map(|t| t.segs(&spans.by_id));
     let today_v = today.as_ref().map(|t| {
         let u = usage(&t.searcher);
         json!({
@@ -488,7 +568,11 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
     let pieces_index = b("span_lists", "p_text") + b("positions", "p_text") + b("word_lists", "p_text");
     let inline_index: u64 = ["input", "output"].iter().map(|x| b("span_lists", x) + b("positions", x) + b("word_lists", x)).sum();
     let recipe_cols = b("columns", "r_in") + b("columns", "r_out");
-    let join = b("columns", "p_ord") + b("span_lists", "p_trace") + b("word_lists", "p_trace");
+    let join_fields = [("columns", "p_ord"), ("columns", "p_key"), ("columns", "p_len"), ("span_lists", "p_trace"), ("word_lists", "p_trace"), ("span_lists", "s_trace"), ("word_lists", "s_trace"), ("span_lists", "r_piece"), ("word_lists", "r_piece")];
+    let join: u64 = join_fields.iter().map(|(kind, field)| b(kind, field)).sum();
+    // What step 1b proposes to keep: p_key, p_len, r_piece, and p_trace on pieces. Not p_ord (it is inside p_key)
+    // and not s_trace (step 2 by trace is not used).
+    let not_kept = b("columns", "p_ord") + b("span_lists", "s_trace") + b("word_lists", "s_trace");
     let parts = json!({
         "what": "Real bytes of the pieces index (the span index of the design), by part. `stored_documents` is its .store files. The doc store compresses pieces and spans in one stream, so its split is measured apart: each kind written alone through Tantivy's StoreWriter with the same settings (`stored_alone`); the two do not add up to the file exactly. `rest` is everything else: the other fields of a span, the fieldnorms, the file ends.",
         "total": total_p,
@@ -497,7 +581,15 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
         "pieces_index": index_of("p_text"),
         "inline_text_index": {"input": index_of("input"), "output": index_of("output")},
         "recipe_columns": {"r_in": b("columns", "r_in"), "r_out": b("columns", "r_out")},
-        "piece_number_and_trace_term": {"p_ord_column": b("columns", "p_ord"), "p_trace_lists": b("span_lists", "p_trace"), "p_trace_word_lists": b("word_lists", "p_trace")},
+        "join_fields": {
+            "what": "The fields that only the search needs. This index has all of them, so that each way of the search can be counted on one index. `total_without_the_fields_not_kept` is the index of the proposal: without p_ord (the number of a piece is in p_key) and without s_trace (the trace term on spans).",
+            "p_ord_column": b("columns", "p_ord"), "p_key_column": b("columns", "p_key"), "p_len_column": b("columns", "p_len"),
+            "p_trace_lists": b("span_lists", "p_trace"), "p_trace_word_lists": b("word_lists", "p_trace"),
+            "s_trace_lists": b("span_lists", "s_trace"), "s_trace_word_lists": b("word_lists", "s_trace"),
+            "r_piece_lists": b("span_lists", "r_piece"), "r_piece_word_lists": b("word_lists", "r_piece"),
+            "sum": join, "not_kept": not_kept,
+        },
+        "total_without_the_fields_not_kept": total_p - not_kept,
         "fieldnorms": use_p["fieldnorms_total"],
         "rest": total_p - store_file - pieces_index - inline_index - recipe_cols - join,
     });
@@ -511,7 +603,7 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
         // Columns: all but the recipes. A column that every span has also grows: with pieces in the segment it
         // must say which documents have a value.
         let cols = grow("columns", &["r_in", "r_out"]);
-        let text = ["input", "output", "p_text"];
+        let text = ["input", "output", "p_text", "r_piece", "s_trace"];
         let lists = grow("span_lists", &text) + grow("word_lists", &text) + grow("positions", &text);
         let norms = total(&use_p, "fieldnorms") - total(tu, "fieldnorms");
         let mark_bytes = marks["list_bytes"].as_i64().unwrap() + marks["position_bytes"].as_i64().unwrap();
@@ -520,7 +612,7 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
         let n = c.pieces.max(1) as f64;
         let per = |x: i64| (x as f64 / n * 100.0).round() / 100.0;
         json!({
-            "what": "What it costs that a piece is a document, apart from its stored text and its words: this index minus the control, which has the same spans and no pieces. Columns: every column but the recipes (p_ord; the time, the trace number and the type of each piece; and each column of a span field, which now also says which documents have a value). Lists: the lists and word lists of every field that is not a text (p_trace, the time, the type). The stored document of a piece has bytes that are not its text (field numbers, the time, the lengths): counted before compression; they are inside `stored_documents`.",
+            "what": "What it costs that a piece is a document, apart from its stored text and its words: this index minus the control, which has the same spans and no pieces. Columns: every column but the recipes (p_ord, p_key and p_len; the time, the trace number and the type of each piece; and each column of a span field, which now also says which documents have a value). Lists: the lists and word lists of every field that is not a text and not on spans only (p_trace, the time, the type; not r_piece and s_trace, which are in `join_fields`). The stored document of a piece has bytes that are not its text (field numbers, the time, the lengths): counted before compression; they are inside `stored_documents`.",
             "pieces": c.pieces,
             "columns_growth": cols, "columns_growth_by_field": use_p["columns"].as_object().unwrap().iter().filter(|x| !["r_in", "r_out"].contains(&x.0.as_str())).map(|(k, v)| (k.clone(), json!(v.as_i64().unwrap() - bytes_of(tu, "columns", k) as i64))).collect::<serde_json::Map<String, Value>>(),
             "lists_and_word_lists_growth_of_fields_that_are_not_text": lists,
@@ -535,22 +627,6 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
             "recipe_column_bytes_per_run": (recipe_cols as f64 / c.runs.max(1) as f64 * 100.0).round() / 100.0,
         })
     });
-
-    let queries = match (&today, &today_segs) {
-        (Some(t), Some(ts)) if !opt.sizes_only => {
-            eprintln!("queries: {} needles", needles.len());
-            let q = query::run(opt, f, &pieces, &segs, t, ts, needles, truth, spans);
-            let wrong = q["answers"]["needles_with_a_wrong_answer_with_pieces"].as_u64().unwrap() + q["answers"]["needles_with_a_wrong_answer_today"].as_u64().unwrap();
-            if wrong > 0 {
-                stop.push(format!("{wrong} needles with a wrong answer"));
-            }
-            if q["benchmark"].as_object().unwrap().values().any(|x| x["ok"] == false) {
-                stop.push("a benchmark check (Q1, Q2, Q3, Q12) failed".into());
-            }
-            q
-        }
-        _ => Value::Null,
-    };
 
     // Raw: the file. `full-history`: the file with the text replaced (as the estimate did).
     let raw = c.file_bytes - c.file_text_bytes + c.text_bytes;
@@ -577,14 +653,15 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, nee
         "merge_check": {
             "what": "Every recipe (the values of r_in and r_out of each span, in order) read from the columns and compared with what was written: before the merges (many small segments) and after each group of segments was merged into one. Then texts of spans taken at random were built again from the index: pieces by the term p_trace and the column p_ord, their stored text, the end bytes.",
             "segments_before_the_merges": segments_before, "merges_of_2_segments_or_more": groups_merged, "segments_after": pieces.searcher.segment_readers().len(),
-            "before": recipes_before, "after": recipes_after, "texts_read_back": back,
+            "before": recipes_before, "after": recipes_after, "piece_lengths": lengths, "texts_read_back": back,
         },
         "pieces_index": {
             "bytes": total_p, "bytes_per_raw": total_p as f64 / raw as f64,
+            "bytes_without_the_fields_not_kept": total_p - not_kept, "bytes_without_the_fields_not_kept_per_raw": (total_p - not_kept) as f64 / raw as f64,
             "files": files_p, "parts": parts, "tantivy": use_p, "stored": stored_p, "marks": marks, "text_fields": texts_p, "per_piece_and_per_run": per,
         },
         "today_index": today_v,
-        "queries": queries,
+        "queries": Value::Null,
     })
 }
 
@@ -595,7 +672,7 @@ pub fn table(r: &Value) {
     let p = &r["pieces_index"];
     println!("\n{} (zstd {}, blocks of {} bytes, pieces of about {} bytes)", r["data"].as_str().unwrap(), r["settings"]["zstd_level"], r["settings"]["block_bytes"], r["settings"]["piece_target_bytes"]);
     println!("  raw {:.0} MB, {} spans, {} pieces, {} runs", raw / 1e6, r["counts"]["spans"], r["counts"]["pieces"], r["counts"]["runs"]);
-    println!("  span index with pieces   {}   ({:.1} MB)", pct(&p["bytes"]), p["bytes"].as_f64().unwrap() / 1e6);
+    println!("  span index with pieces   {}   ({:.1} MB; {} without the fields that the proposal does not keep)", pct(&p["bytes"]), p["bytes"].as_f64().unwrap() / 1e6, pct(&p["bytes_without_the_fields_not_kept"]).trim());
     if let Some(t) = r["today_index"].as_object() {
         println!("  span index as today      {}   ({:.1} MB; the control of this program)", pct(&t["bytes"]), t["bytes"].as_f64().unwrap() / 1e6);
     }
@@ -606,16 +683,12 @@ pub fn table(r: &Value) {
     println!("    pieces: positions      {}", pct(&parts["pieces_index"]["positions"]));
     println!("    pieces: word lists     {}", pct(&parts["pieces_index"]["word_lists"]));
     println!("    recipe columns         {}", pct(&json!(parts["recipe_columns"]["r_in"].as_u64().unwrap() + parts["recipe_columns"]["r_out"].as_u64().unwrap())));
-    println!("    p_ord and p_trace      {}", pct(&json!(parts["piece_number_and_trace_term"].as_object().unwrap().values().map(|x| x.as_u64().unwrap()).sum::<u64>())));
+    println!("    fields of the search   {}   (not kept in the proposal: {})", pct(&parts["join_fields"]["sum"]), pct(&parts["join_fields"]["not_kept"]));
     println!("    inline text index      {}", pct(&json!(three(&parts["inline_text_index"]["input"]).as_u64().unwrap() + three(&parts["inline_text_index"]["output"]).as_u64().unwrap())));
     println!("    the rest               {}", pct(&parts["rest"]));
     println!("  cut check: {} texts, {} differ; recipes after merges: {} differ; texts read back: {} differ", r["cut_check"]["texts_checked"], r["cut_check"]["texts_whose_words_or_positions_differ"], r["merge_check"]["after"]["spans_whose_recipe_differs"], r["merge_check"]["texts_read_back"]["texts_that_differ"]);
-    if let Some(q) = r["queries"].as_object() {
-        println!("  answers: {} needles, wrong with pieces: {}, wrong today: {}", q["answers"]["needles"], q["answers"]["needles_with_a_wrong_answer_with_pieces"], q["answers"]["needles_with_a_wrong_answer_today"]);
-        println!("  work with pieces / work today (counted steps), by kind of needle:");
-        for (kind, v) in q["work_by_kind"].as_object().unwrap() {
-            println!("    {:38} {:3} needles   all steps x{:<8} list entries x{:<8} positions x{}", kind, v["needles"], v["steps_ratio"], v["list_entries_ratio"], v["positions_ratio"]);
-        }
+    if r["queries"].is_object() {
+        super::query::table(&r["queries"]);
     }
     for s in r["stop"].as_array().unwrap() {
         println!("  STOP: {}", s.as_str().unwrap());
