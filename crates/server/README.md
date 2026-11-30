@@ -1,6 +1,6 @@
 # magpie-server
 
-One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store, or to one store per tenant (section "Tenants"). It also serves a JSON query API. API keys decide who may read and write which tenant (section "API keys"), and both ports can use TLS (section "TLS").
+One process that takes OpenTelemetry traces over OTLP and writes them to one Magpie store, or to one store per tenant (section "Tenants"). It also serves a JSON query API. API keys decide who may read and write which tenant (section "API keys"), and both ports can use TLS (section "TLS"). The one store can also be kept in an S3 bucket, and other servers can answer queries from the bucket (section "S3").
 
 Why: a store has one writer. When many app instances send traces, this server is that one writer.
 
@@ -11,6 +11,8 @@ cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces                       # one store, no keys, local connections only
 target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl   # shows the key once
 target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
+target/release/magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
+target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
 ```
 
 | flag | default | meaning |
@@ -28,6 +30,17 @@ target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file key
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). See "TLS". |
+| `--s3` | (local disk only) | `s3://<bucket>/<prefix>`: the store is kept in a bucket. With `--dir`: this server is the writer. With `--read-only`: it answers queries from the bucket. Not with `--tenants-dir`. See "S3". |
+| `--s3-endpoint` | `AWS_ENDPOINT_URL`, or AWS | Another S3 service, for example a MinIO: `http://127.0.0.1:9000`. |
+| `--s3-upload-interval` | `10s` | Writer: at most one upload per this time (`ms`, `s`, `m`, `h` or `d`). At most half of `--s3-lease`. |
+| `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest in the bucket is younger than the lease of the writer that made it. |
+| `--s3-take-over` | (off) | Writer: start although another writer may hold the store. That writer then stops accepting writes. |
+| `--s3-gc-grace` | `30m` | Writer: an object that the store no longer needs is deleted after this time. |
+| `--s3-gc-interval` | `10m` | Writer: how often old objects are deleted. |
+| `--read-only`, `--cache-dir` | | With `--s3` and no `--dir`: a read-only server on the bucket, with its block cache in this folder. |
+| `--cache-mb` | `1024` | Read-only: the most megabytes in `--cache-dir`. |
+| `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
+| `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`. |
 
 New spans are searchable at the next commit, about 0.5 s after they arrive (`Options::commit_interval` in magpiedb).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit).
@@ -195,6 +208,7 @@ All bodies are JSON. They are the magpiedb types in their JSON shape, the same a
 | `GET /v1/sessions/:id` | | `{"session": session, "traces": [trace]}` (every trace, oldest first; for a very large session, page `/v1/traces/find` with `filter.sessionId`), or `404` when no trace has this session id |
 | `POST /v1/traces/delete` | one of `{"userId": id}`, `{"sessionId": id}`, `{"traceIds": [id]}`, `{"filter": traceFilter}` | `{"tracesDeleted", "spansDeleted", "scoresDeleted", "segmentsTouched", "segmentsWithDeleted"}`. Deletes whole traces for privacy; see below |
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
+| `GET /v1/storage` | | Where the store is: `{"mode": "local"}`, or with `--s3` the uploader's or the reader's state (section "S3") |
 | `GET /healthz` | | `ok` |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.
@@ -272,6 +286,110 @@ For a company that keeps the traces of many customers (ANU-34). With `--tenants-
 - A tenant's store opens at its first request and closes after `--tenant-idle-secs` without requests. When `--max-open-tenants` stores are open, the one used longest ago closes first; if every open store is in use by a request, the request gets `503` (OTLP clients retry). A close commits; with durability `os` or `disk`, what a failed close did not commit is replayed from the write log at the next open.
 - Why a limit: an open store holds 21 threads and about 7 MB of memory with no data, 11 to 25 MB after small writes (`bench/tenants`, `results/tenants-*.json`). The Mac of that test allows 6,144 threads per process (`sysctl kern.num_taskthreads`): the 293rd open store failed, and the next commit of an open store failed too. Each tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone gets 256 MB each). By magpiedb's rule (`Options::max_queued_bytes`: 2 to 3 times the queue plus the heap) a store that takes writes then holds about 100 to 130 MB at most; not measured.
 - Shutdown closes every tenant store.
+
+## S3
+
+`--s3 s3://<bucket>/<prefix>` (ANU-67; the design and what stays open: `docs/S3.md`). One store only: not with `--tenants-dir`.
+
+**Tested only against MinIO on localhost.** That shows that the rules below hold in the code. It says nothing about real S3: its speed, its cost, its errors. No times were measured.
+
+Keys and region come from the usual AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, also `AWS_SESSION_TOKEN` and the other ways the `object_store` crate knows). Another S3 service: `--s3-endpoint http://127.0.0.1:9000`, or `AWS_ENDPOINT_URL` (then also `AWS_ALLOW_HTTP=true` for `http`).
+
+What is in the bucket: the files of the store as Tantivy writes them (`seg/<writer id>/...`), and one manifest per upload (`manifest/<20 digits>.json`): both indexes at one commit, and where each file is. The highest number is the current one. A file is never changed.
+
+### The writer: `--dir` with `--s3`
+
+The store is on the local disk, as without `--s3`: writes, the write log and queries do not wait for the bucket. An uploader thread copies commits to the bucket: the new files first, then the manifest.
+
+- **At most one upload per `--s3-upload-interval`** (default 10 s). Commits that come between two uploads are uploaded as one; files that were made and merged away in between are never uploaded.
+- Why 10 s: it is what is lost when the disk is lost (see "What can be lost"), and it bounds the requests: at most 8,640 manifests per day when writes never stop (arithmetic), plus the new files (`docs/S3.md`, section 5). A shorter time loses less and costs more requests. Not measured on real S3.
+- An idle writer makes a manifest every half of `--s3-lease`, so that its lease stays fresh (default: every 30 s).
+- When the server stops (SIGINT, SIGTERM), it closes the store and uploads the last commit. It says `the last commit is in the bucket (manifest N)`. If that upload fails, it says so and ends with an error: the commit is on the local disk, and the next start on the same folder uploads it.
+- An upload that fails (the network, the service) is tried again about every second. Writes are still accepted: they are on the local disk. `GET /v1/storage` shows `lastError`.
+
+### The folder and the bucket: who wins
+
+When a writer starts, it compares its `--dir` with the bucket. The folder remembers its bucket in the file `s3-writer.json`.
+
+| the folder | the bucket | what happens |
+|---|---|---|
+| empty, or not there | no store | A new store. |
+| a store | no store | The folder's store is uploaded (the first upload is done before the server takes requests). |
+| empty, or not there | a store | **The store is downloaded** from the newest manifest. Then the server goes on as the writer. |
+| a store that made the newest manifest | the same store | The server goes on. The folder has the same commits, or newer ones (for example after a crash): they are uploaded. No lease to wait for: the folder holds it. |
+| a store that made the newest manifest, but its last commit is older | newer | **Refused.** The disk was put back to an older state. |
+| a store that this bucket never saw | a store | **Refused.** |
+| a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
+
+A refusal says what to do. The rule behind it: the server never picks a loser by itself. To go on from the bucket, give an empty `--dir` (move the old folder away; a server without `--s3` can still read it and export from it). To keep the folder's store, upload it to a prefix that has no store. `--s3-take-over` does not change these rules: it is only about the lease.
+
+A second server process on the same folder is refused (`s3-writer.lock`). A download that did not finish (the server was stopped in it) is done again at the next start.
+
+A start-up check: the server makes a test object twice with `If-None-Match: *`. If the service does not refuse the second one, the server does not start: without that refusal two writers could overwrite each other.
+
+### One writer
+
+Only one server may write to a prefix. Two things make sure:
+
+- **The manifest number.** A manifest is made with `If-None-Match: *`: the bucket refuses a number that exists. So a writer is stopped at the point where a new manifest would become visible to readers. (That the service refuses the second create was checked on MinIO only, not on real S3.) A writer that starts takes the store by making the next number, with the same content and the next *writer epoch*. The writer that was there before then fails at its next upload: it is **fenced**.
+- **The lease.** A writer on an empty folder does not start while the newest manifest is younger than its writer's lease (`--s3-lease`, default 60 s): that writer may be alive. Wait for the lease to end, or start with `--s3-take-over`.
+
+A fenced server:
+
+- answers every write (`POST /v1/traces`, gRPC export, scores, delete, purge) with `503` and `fenced: another writer (epoch N) took s3://... with manifest M. ...` (gRPC: `UNAVAILABLE`). OTLP clients try again on 503: put the writers behind one address that points at the live one.
+- still answers queries, from its local store.
+- uploads nothing more, and deletes nothing in the bucket.
+- ends with an error when it is stopped. Its folder is refused as a writer from then on (the table above).
+
+Why 60 s: an idle writer renews every 30 s, so one failed renewal does not lose the lease; and after a writer's machine is lost, a new writer can start one minute later with no flag. The lease is compared with this machine's clock and the bucket's time of the manifest: clocks that are wrong by more than the lease break the lease check. They do not break the fencing, which needs no clock.
+
+### A read-only server: `--s3 --read-only --cache-dir`
+
+It answers the query API from the bucket. It needs no `--dir`, and it can run on another machine than the writer. Any number of them can run.
+
+- It reads the files in blocks (`--cache-block-kb`, default 256 KB) and keeps the blocks in `--cache-dir`, at most `--cache-mb` megabytes (default 1024). When the cache is full, the block that was used longest ago is deleted. A cache dir can be used again after a restart, for the same bucket and block size.
+- Every `--s3-refresh` (default 5 s) it looks for a newer manifest and moves to it. So its answers are behind the writer by up to the writer's upload interval plus this time. Each answer is from one commit of the writer, never from two.
+- A list goes on from its cursor after the server moved to a newer manifest, as on a writer: a cursor is a place in the order, not a copy of the data (section "Query API").
+- The writer deletes old files (below). A read-only server that did not refresh for longer than the writer's `--s3-gc-grace` can meet a file that is gone. The query then loads the newest manifest and runs once more. Keep `--s3-refresh` at most half of the grace time. An export (`POST /v1/export`) that meets a missing file after its first chunk ends early, like any export that fails (section "Query API").
+- Writes are refused: `405` and `this server is read-only: ...` (gRPC: `FAILED_PRECONDITION`).
+- It starts only when the bucket has a manifest.
+
+### Cleanup
+
+The writer deletes what no reader can need, every `--s3-gc-interval` (default 10 min), right after an upload:
+
+- A manifest is kept while it is the newest, and for `--s3-gc-grace` (default 30 min) after the next one was made. So a reader has the grace time to move on from a manifest.
+- A file under `seg/` is deleted when no kept manifest names it and it is older than the grace time. This also removes what a crashed or fenced writer uploaded and never put in a manifest.
+- The newest manifest and its files are never deleted.
+
+### What can be lost
+
+- **The writer's disk is lost** (or its folder is deleted): the writes that the server accepted after its last manifest are lost. The write log is on the local disk, not in the bucket. (Other engines keep their write log in the bucket or in a queue. Magpie does not in this version: `docs/S3.md`, section 3.) With the defaults that is up to about 10 s of writes, plus the time of one upload, plus the 0.5 s to the next commit. `GET /v1/storage` shows `walSeq`: the last write that is in the bucket.
+- **The writer's process dies and its disk is there**: nothing is lost (`--durability os` or `disk`). Start the server on the same folder: the write log is replayed, and the rest is uploaded.
+- **A writer is fenced**: the writes it accepted between the take-over and its next upload try are in its local folder only. They are not in the store. A server without `--s3` on that folder can read and export them.
+
+### `GET /v1/storage`
+
+Where the store is and what the uploader or the reader did. Right: read.
+
+- A local store: `{"mode": "local"}`.
+- A writer: `mode: "s3-writer"`, `url`, `writerEpoch`, `writerId`, `manifest` and `walSeq` (the newest manifest of this writer and the last write in it), `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes`, `gc` (`runs`, `deletedFiles`, `deletedManifests`), `fenced` (`null`, or why), `lastError`.
+- A read-only server: `mode: "s3-reader"`, `url`, `manifest` and `walSeq` (the manifest that queries see now, and the last write in it), `writerEpoch`, `refreshes`, `requests` (GET and LIST requests to the bucket), `fetchedBytes`, `notFound` (requests for a file that was deleted), `retries` (queries that ran again), `cache`: `bytes` (in the cache dir now), `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits` (blocks that a read took from the cache dir) and `misses` (blocks it had to fetch).
+
+To see what a query costs: read the route before and after it. `results/s3-cold-queries-minio.json` has these counts for 10 queries on a new read-only server (a small store on a localhost MinIO: counts, no times).
+
+### Limits of S3
+
+- Not run on real S3. Not measured: times, request counts per day, cost, memory.
+- One store per server. `--tenants-dir` with `--s3` is refused: it needs a list of the tenants in the bucket, one cache limit for all tenants, and uploads that do not take one thread per open store. Not built.
+- The write log is not in the bucket (see "What can be lost").
+- The S3 service must refuse a second create (`If-None-Match: *` on PUT). AWS S3 does since August 2024. The server checks it at start.
+- The first upload of a store that is already large (the first row of the table with a store in the folder) is done before the server takes requests.
+- The cleanup lists every object of the prefix each time it runs, in the uploader's thread. With very many objects the next upload waits for it.
+- A read-only server keeps the word lists of the text fields in memory for every part of the index it has opened (`docs/S3.md`, core change 7). How much: not measured.
+- Each refresh of a read-only server is one LIST request: 17,280 per day at the default (arithmetic).
+- `--retention` on a writer drops old spans as without `--s3`, and the drop is uploaded like any commit. Not tested with `--s3`.
+- `magpie-server import` writes to a local folder. To import into a store in a bucket: stop the writer, import into its folder, start it again.
 
 ## API keys
 
@@ -375,7 +493,7 @@ No price list comes with Magpie: prices change, and they differ by contract and 
 - An export has no time limit and no size limit, and it holds one thread of the server while it runs (also while a slow client reads). There is no limit on the number of exports at one time.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
 - API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
-- One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder.
+- One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder. With `--s3`: one writer per prefix, and its own limits (section "S3").
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
 - Not stored: span links, `traceState`, flags, dropped counts, scope attributes, schema URLs.
 - `tags` are not set: OpenTelemetry has no standard name for them. `cost` has none either: it is read from `gen_ai.usage.cost` and OpenInference's `llm.cost.*`, or computed (`--prices`).
@@ -388,8 +506,32 @@ No price list comes with Magpie: prices change, and they differ by contract and 
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # needs the openssl command and Node 24
 ```
+
+The S3 tests (`tests/s3.rs`) need a MinIO binary. Without one, `cargo test` prints `SKIPPED` for each of them: that is not a pass.
+
+```sh
+# MinIO: dl.min.io no longer serves binaries. Take the Homebrew bottle, do not install it:
+HOMEBREW_NO_AUTO_UPDATE=1 brew fetch --force-bottle minio
+mkdir -p /tmp/minio && tar -xzf "$(brew --cache --force-bottle minio)" -C /tmp/minio && cp /tmp/minio/minio/*/bin/minio /tmp/minio/minio-server
+MINIO_BIN=/tmp/minio/minio-server cargo test --release -p magpie-server --test s3      # all of them; `-- crash` runs the ones with "crash" in the name
+MINIO_BIN=/tmp/minio/minio-server S3_CRASH_KILLS=20 S3_CRASH_RESULT=$PWD/results/s3-crash-minio.json S3_COLD_RESULT=$PWD/results/s3-cold-queries-minio.json cargo test --release -p magpie-server --test s3   # also writes the two result files
+MINIO_BIN=/tmp/minio/minio-server crates/server/tests/s3-planted.sh results/planted-bugs-anu67.jsonl   # one bug at a time in the S3 code: a test must fail for each
+```
+
+The test program starts its own MinIO on a free port, with a data folder in the temp dir, and servers as processes (`magpie-server --s3 ...`), and talks to them over HTTP. Its keys are fixed test values. One test after another:
+
+- `writer_and_reader_agree`: 400 writes by OTLP (new traces, spans written again, scores, deletes). The read-only server then gives the same answers as the writer (counts, a search, the trace list, sums, one trace, its scores), and the whole store equals a reference kept by the test. While the writes run, every manifest names only objects that are in the bucket already, and the reader always shows one commit. The cleanup runs with a grace time of 1 hour and deletes nothing. Then 25 more traces: page 2 of the span list and of the trace list, asked with the cursor from before, is the same after the reader moved to the newer manifest, and the same as the writer's.
+- `killed_writer_restarts_from_bucket`: the writer is killed (`kill -9`) with writes that are accepted and not uploaded. A new writer on an empty folder is refused while the lease is fresh; with `--s3-take-over` it starts. Its store is exactly the first S writes, where S is the write number of the manifest it started from, and S is at least what the dead writer had reported as uploaded. So the writes that are lost are those after the last manifest, and no others.
+- `second_writer_is_refused_then_takes_over`: a second writer is refused, also when the first one is idle for longer than the lease. With `--s3-take-over` it starts, and the first one answers writes with 503 and "fenced", still answers queries, and makes no more manifests.
+- `a_folder_and_its_bucket`: the rows of the table above, one by one.
+- `gc_and_a_slow_reader`: a reader holds a manifest for longer than the grace time, and the cleanup deletes the files of that manifest. Each answer of the reader after that is the answer of the newest manifest (after its retry) or of the manifest it held; never an error, never another answer. The test fails if no query met a deleted file.
+- `cache_stays_under_its_limit`: a cache of 1 MB with blocks of 16 KB on a store that is larger. A thread looks at the cache dir all the time while queries run: never more than the limit plus one block.
+- `cold_queries_count_requests`: a new read-only server with an empty cache dir. For 10 queries: the requests and the bytes of the first run, and of the second run, which must send no request. Counts: `results/s3-cold-queries-minio.json` (`S3_COLD_RESULT`).
+- `crash_loop`: 20 times (`S3_CRASH_KILLS`), the writer is killed at a random moment while it takes writes and uploads. A new writer starts on an empty folder from the bucket, and its store must be the first S writes: both indexes and the saved sums at one commit, every trace whole, no trace that was deleted. Counts: `results/s3-crash-minio.json`.
+
+`tests/s3-planted.sh` builds the server with the feature `planted-bugs` and runs the tests once per bug (`MAGPIE_S3_PLANT=<bug>`, a switch in `crates/s3`). The bugs and the tests that caught them: `results/planted-bugs-anu67.jsonl`. A normal build has no such switch.
 
 `e2e/run.mjs` makes a test CA and a key (`magpie-server keygen`), starts the server on free ports with `--tenants-dir`, `--auth keys` and TLS, and sends one fake agent run (an agent span, two model calls with prompts, a failing tool call) through each of the OpenTelemetry JS exporters (protobuf, JSON, gRPC), with the key and the CA from `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_CERTIFICATE`. It finds each run through the HTTPS API by a word from its prompt and checks the spans and the trace summary. Then it checks the keys: `401` without a key or with an unknown one; a key of another tenant added to the file while the server runs works within seconds, sees no data (`404`), gets `403` with the first tenant's header and `403` for a write (it is read-only). Last, it stops the server with SIGTERM and checks that it closed the tenant stores. No real model is called: the spans and their GenAI attributes are made up in the script.
