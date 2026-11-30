@@ -1,0 +1,294 @@
+{
+  "counts": {
+    "biggest_piece": 21676,
+    "bytes_of_texts_with_a_recipe": 2435023643,
+    "end_bytes_kept_in_recipes": 86481,
+    "file_bytes": 2525562750,
+    "inline_bytes": 4534945,
+    "inline_texts": 25432,
+    "piece_bytes": 133824362,
+    "pieces": 136787,
+    "pieces_found_by_their_start": 579387,
+    "pieces_named_by_recipes": 2323483,
+    "positions_of_all_text": 353552757,
+    "positions_of_the_pieces": 19071572,
+    "recipes_with_end_bytes": 65911,
+    "runs": 921185,
+    "share_of_text_in_pieces_that_is_a_repeat": 0.9450063479322036,
+    "spans": 48034,
+    "text_bytes": 2439558588,
+    "texts": 92706,
+    "texts_with_a_recipe": 67274,
+    "traces": 767
+  },
+  "cut_check": {
+    "examples": [],
+    "middle_pieces_under_8_positions": 0,
+    "texts_checked": 67274,
+    "texts_whose_words_or_positions_differ": 0,
+    "what": "C1: for every text with a recipe, each piece was tokenized alone with the store's tokenizer and compared, word by word (position, start byte, end byte), with the words of the whole text at that place. C2: a piece that is not the last of its text has 8 positions or more."
+  },
+  "data": "real-lmcache",
+  "file": "data/real-lmcache/spans.ndjson",
+  "full_history": false,
+  "merge_check": {
+    "after": {
+      "spans_checked": 48034,
+      "spans_whose_recipe_differs": 0,
+      "spans_with_a_recipe_of_2_runs_or_more": 27469
+    },
+    "before": {
+      "spans_checked": 48034,
+      "spans_whose_recipe_differs": 0,
+      "spans_with_a_recipe_of_2_runs_or_more": 27469
+    },
+    "merges_of_2_segments_or_more": 4,
+    "segments_after": 4,
+    "segments_before_the_merges": 38,
+    "texts_read_back": {
+      "pieces_not_found": 0,
+      "pieces_read": 18504,
+      "spans_with_a_recipe_read": 400,
+      "texts_that_differ": 0
+    },
+    "what": "Every recipe (the values of r_in and r_out of each span, in order) read from the columns and compared with what was written: before the merges (many small segments) and after each group of segments was merged into one. Then texts of spans taken at random were built again from the index: pieces by the term p_trace and the column p_ord, their stored text, the end bytes."
+  },
+  "pieces_index": {
+    "bytes": 67207473,
+    "bytes_per_raw": 0.02661089018675145,
+    "files": {
+      "fast": 4769905,
+      "fieldnorm": 1664064,
+      "idx": 17918507,
+      "other": 26379,
+      "pos": 22242548,
+      "store": 16880346,
+      "term": 3705724
+    },
+    "marks": {
+      "list_bytes": 86796,
+      "list_entries": 273574,
+      "position_bytes": 172667
+    },
+    "parts": {
+      "fieldnorms": 1663389,
+      "inline_text_index": {
+        "input": {
+          "positions": 269579,
+          "span_lists": 467983,
+          "word_lists": 118287
+        },
+        "output": {
+          "positions": 156096,
+          "span_lists": 305070,
+          "word_lists": 147409
+        }
+      },
+      "piece_number_and_trace_term": {
+        "p_ord_column": 190681,
+        "p_trace_lists": 204988,
+        "p_trace_word_lists": 6776
+      },
+      "pieces_index": {
+        "positions": 21812597,
+        "span_lists": 16086907,
+        "word_lists": 2039940
+      },
+      "recipe_columns": {
+        "r_in": 1913817,
+        "r_out": 162879
+      },
+      "rest": 6444118,
+      "stored_alone": {
+        "all_in_the_order_of_the_index": 16869261,
+        "block_bytes": 1048576,
+        "piece_documents_alone": 14673066,
+        "span_documents_alone": 1809590,
+        "zstd_level": 9
+      },
+      "stored_documents": 16880346,
+      "total": 67207473,
+      "what": "Real bytes of the pieces index (the span index of the design), by part. `stored_documents` is its .store files. The doc store compresses pieces and spans in one stream, so its split is measured apart: each kind written alone through Tantivy's StoreWriter with the same settings (`stored_alone`); the two do not add up to the file exactly. `rest` is everything else: the other fields of a span, the fieldnorms, the file ends."
+    },
+    "per_piece_and_per_run": null,
+    "stored": {
+      "piece_documents": 136787,
+      "piece_documents_bytes_before_compression": 136694609,
+      "span_documents": 48034,
+      "span_documents_bytes_before_compression": 14884728,
+      "written_again": [
+        {
+          "all_in_the_order_of_the_index": 39071411,
+          "block_bytes": 16384,
+          "piece_documents_alone": 35125681,
+          "span_documents_alone": 2622063,
+          "zstd_level": 3
+        },
+        {
+          "all_in_the_order_of_the_index": 16869261,
+          "block_bytes": 1048576,
+          "piece_documents_alone": 14673066,
+          "span_documents_alone": 1809590,
+          "zstd_level": 9
+        }
+      ]
+    },
+    "tantivy": {
+      "columns": {
+        "doc_type": 23152,
+        "duration_ms": 160110,
+        "ended_at": 232015,
+        "has_error": 43849,
+        "input_tokens": 139826,
+        "is_root": 47045,
+        "kind": 53369,
+        "model": 41693,
+        "name": 63162,
+        "other_fields": 7680,
+        "output_tokens": 109756,
+        "p_ord": 190681,
+        "r_in": 1913817,
+        "r_out": 162879,
+        "span_id": 506616,
+        "started_at": 707525,
+        "total_tokens": 139890,
+        "trace_id": 105310,
+        "trace_num": 27879,
+        "user_id": 88007
+      },
+      "columns_total": 4764261,
+      "docs": 184821,
+      "fieldnorms": {
+        "doc_type": 184821,
+        "has_error": 184821,
+        "is_root": 184821,
+        "other_fields": 0,
+        "ru_hour": 184821,
+        "sc_value": 184821,
+        "ss_started_at": 184821,
+        "started_at": 184821,
+        "tr_has_error": 184821,
+        "tr_started_at": 184821
+      },
+      "fieldnorms_total": 1663389,
+      "positions": {
+        "error": 2756,
+        "input": 269579,
+        "other_fields": 0,
+        "output": 156096,
+        "p_text": 21812597
+      },
+      "positions_total": 22241028,
+      "segments": 4,
+      "span_lists": {
+        "doc_type": 72480,
+        "error": 5435,
+        "has_error": 37009,
+        "input": 467983,
+        "is_root": 38597,
+        "kind": 39966,
+        "model": 20902,
+        "name": 44055,
+        "other_fields": 960,
+        "output": 305070,
+        "p_text": 16086907,
+        "p_trace": 204988,
+        "parent_span_id": 48572,
+        "span_id": 126716,
+        "started_at": 312579,
+        "trace_id": 49350,
+        "user_id": 55354
+      },
+      "span_lists_total": 17916923,
+      "stored_docs": {
+        "blocks": 16878878,
+        "places_of_blocks": 981
+      },
+      "word_lists": {
+        "attributes": 268,
+        "doc_type": 524,
+        "environment": 268,
+        "error": 5652,
+        "has_error": 518,
+        "input": 118287,
+        "is_root": 520,
+        "kind": 636,
+        "model": 539,
+        "name": 1309,
+        "other_fields": 0,
+        "output": 147409,
+        "p_text": 2039940,
+        "p_trace": 6776,
+        "parent_span_id": 17739,
+        "ru_hour": 268,
+        "ru_key": 268,
+        "sc_author": 268,
+        "sc_eval": 268,
+        "sc_key": 268,
+        "sc_label": 268,
+        "sc_name": 268,
+        "sc_session": 268,
+        "sc_source": 268,
+        "sc_span_id": 268,
+        "sc_type": 268,
+        "sc_value": 268,
+        "service": 268,
+        "session_id": 268,
+        "span_id": 943834,
+        "ss_first_trace": 268,
+        "ss_id": 268,
+        "ss_last_trace": 268,
+        "ss_started_at": 268,
+        "ss_user": 268,
+        "started_at": 377165,
+        "tags": 268,
+        "tr_facts": 268,
+        "tr_has_error": 268,
+        "tr_id": 268,
+        "tr_name": 268,
+        "tr_root_span_id": 268,
+        "tr_session": 268,
+        "tr_started_at": 268,
+        "tr_user": 268,
+        "trace_id": 30332,
+        "user_id": 4934
+      },
+      "word_lists_total": 3704154
+    },
+    "text_fields": {
+      "input": {
+        "positions": 397755,
+        "span_list_entries": 310735,
+        "words_of_all_segments": 10071
+      },
+      "output": {
+        "positions": 197904,
+        "span_list_entries": 165889,
+        "words_of_all_segments": 9035
+      },
+      "p_text": {
+        "positions": 19345146,
+        "span_list_entries": 10093643,
+        "words_of_all_segments": 159827
+      }
+    }
+  },
+  "queries": null,
+  "raw_bytes": 2525562750,
+  "settings": {
+    "block_bytes": 1048576,
+    "commit_every_text_bytes": 67108864,
+    "indexing_threads": 1,
+    "inline_under_bytes": 256,
+    "known_end_piece_rule": true,
+    "min_positions_of_a_middle_piece": 8,
+    "one_segment_per_text_bytes": 629145600,
+    "piece_target_bytes": 1024,
+    "piece_time": "the start of the hour",
+    "recipe_value": "first * 2^8 + count - 1",
+    "zstd_level": 9
+  },
+  "stop": [],
+  "today_index": null,
+  "what": "magpie-bench pieces (bench/magpie/src/pieces.rs): the design of docs/DESIGN-PIECES.md built as a throw-away Tantivy index, with the store's tokenizer and schema. Real bytes and counted work. No times. The traces index of a store is not built here: it does not change with pieces."
+}
