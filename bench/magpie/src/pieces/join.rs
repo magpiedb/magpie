@@ -41,21 +41,20 @@ use super::index::F;
 use super::{plant, run_of, Needle, Part, END, MIN_WORDS, START};
 
 const HOUR_MS: i64 = 3_600_000;
-/// The low bits of a piece key that hold the number of the piece in its trace.
-pub const ORD_BITS: u32 = 24;
 
-/// One number for "piece `ord` of trace `trace`": the column `p_key` of a piece, a term of `r_piece` of a span.
-pub fn key(trace: u64, ord: u32) -> u64 {
-    assert!(ord < 1 << ORD_BITS && trace < 1 << (64 - ORD_BITS), "a piece key does not fit");
-    trace << ORD_BITS | ord as u64
+/// A piece that step 1 found: its trace in the high half, its number (`p_num`, one counter for the whole index)
+/// in the low half. The trace is 0 when it was not read: only step 2 by trace needs it.
+fn hit(trace: u64, num: u64) -> u64 {
+    assert!(trace < 1 << 32 && num < 1 << 32, "a piece number or a trace number over 32 bits");
+    trace << 32 | num
 }
 
-fn trace_of(key: u64) -> u64 {
-    key >> ORD_BITS
+fn trace_of(hit: u64) -> u64 {
+    hit >> 32
 }
 
-fn ord_of(key: u64) -> u32 {
-    (key & ((1 << ORD_BITS) - 1)) as u32
+fn num_of(hit: u64) -> u32 {
+    hit as u32
 }
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -79,9 +78,8 @@ pub struct Work {
     /// entries of their lists.
     pub piece_terms: u64,
     pub piece_term_entries: u64,
-    /// Step 2 by scan: entries of the list of all spans, and the trace number read for each.
+    /// Step 2 by scan: entries of the list of all spans.
     pub scan_entries: u64,
-    pub scan_values: u64,
     /// Spans whose recipes were read, and recipe values (runs) read.
     pub spans_tested: u64,
     pub recipe_values: u64,
@@ -97,21 +95,21 @@ pub struct Work {
 
 impl Work {
     pub fn steps(&self) -> u64 {
-        self.entries + self.positions + self.words_walked + self.piece_columns + self.trace_entries + self.piece_term_entries + self.scan_entries + self.scan_values + self.recipe_values
+        self.entries + self.positions + self.words_walked + self.piece_columns + self.trace_entries + self.piece_term_entries + self.scan_entries + self.recipe_values
     }
     /// The steps of step 2 alone (what a trace query of one word does not need).
     pub fn step2(&self) -> u64 {
-        self.trace_entries + self.piece_term_entries + self.scan_entries + self.scan_values + self.recipe_values
+        self.trace_entries + self.piece_term_entries + self.scan_entries + self.recipe_values
     }
     pub fn add(&mut self, o: &Work) {
         for (a, b) in self.all().into_iter().zip(o.clone().all()) {
             *a += *b;
         }
     }
-    fn all(&mut self) -> [&mut u64; 19] {
+    fn all(&mut self) -> [&mut u64; 18] {
         [
             &mut self.queries, &mut self.lookups, &mut self.entries, &mut self.positions, &mut self.words_walked, &mut self.pieces_found, &mut self.piece_columns, &mut self.traces,
-            &mut self.trace_entries, &mut self.piece_terms, &mut self.piece_term_entries, &mut self.scan_entries, &mut self.scan_values, &mut self.spans_tested, &mut self.recipe_values,
+            &mut self.trace_entries, &mut self.piece_terms, &mut self.piece_term_entries, &mut self.scan_entries, &mut self.spans_tested, &mut self.recipe_values,
             &mut self.sorted_sim, &mut self.count_skips, &mut self.step1_segments, &mut self.step2_segments,
         ]
     }
@@ -120,7 +118,7 @@ impl Work {
         if pieces {
             for (k, n) in [
                 ("pieces_found", self.pieces_found), ("piece_column_values", self.piece_columns), ("traces", self.traces), ("trace_list_entries", self.trace_entries),
-                ("piece_terms_asked", self.piece_terms), ("piece_list_entries", self.piece_term_entries), ("scan_list_entries", self.scan_entries), ("scan_trace_numbers", self.scan_values),
+                ("piece_terms_asked", self.piece_terms), ("piece_list_entries", self.piece_term_entries), ("scan_list_entries", self.scan_entries),
                 ("spans_tested", self.spans_tested), ("recipe_values", self.recipe_values), ("recipe_values_if_sorted_runs", self.sorted_sim), ("piece_list_entries_a_count_can_skip", self.count_skips),
                 ("step2_steps", self.step2()),
             ] {
@@ -145,7 +143,8 @@ pub struct Mode {
     /// As the index of step 1: the trace term of pieces and of spans is one list (both are read in step 2 and in a
     /// phrase inside a set of traces).
     pub one_trace_list: bool,
-    /// As step 1: two column values say which piece a document is (the trace, the number). Else one (`p_key`).
+    /// Step 1 reads two column values for each piece: its number and its trace. Else only the number. Step 2 by
+    /// trace needs the trace.
     pub two_columns: bool,
     /// The border of a phrase from its rarest word. Else by pairs of queries.
     pub anchor: bool,
@@ -159,17 +158,17 @@ pub struct Mode {
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 4 };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 1 };
     /// What this step proposes.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 4 };
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 1 };
 }
 
-/// What step 1 found in one trace, for one part of a needle.
+/// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
 #[derive(Default)]
 struct TraceHits {
     /// Pieces that have the whole part inside (sorted).
     inside: Vec<u32>,
-    /// (k, piece): the piece ends with the words before offset k.
+    /// (piece, k): the piece ends with the words before offset k (sorted).
     left: Vec<(u32, u32)>,
     /// (k, piece): the piece starts with the words from offset k on.
     right: HashSet<(u32, u32)>,
@@ -183,13 +182,28 @@ impl TraceHits {
     }
 }
 
-/// What step 1 found, as piece keys.
+/// What step 1 found, as `hit` values.
 #[derive(Default)]
 struct Hits {
     inside: Vec<u64>,
     left: Vec<(u32, u64)>,
     right: Vec<(u32, u64)>,
     middle: Vec<(u32, u64, u32)>,
+    /// (k, trace): a piece of this trace starts at offset k of the phrase, so a piece that ends there is asked
+    /// for; and the same for a piece that ends at offset k.
+    need_before: Vec<(u32, u64)>,
+    need_after: Vec<(u32, u64)>,
+}
+
+impl Hits {
+    fn add(&mut self, o: &Hits) {
+        self.inside.extend(&o.inside);
+        self.left.extend(&o.left);
+        self.right.extend(&o.right);
+        self.middle.extend(&o.middle);
+        self.need_before.extend(&o.need_before);
+        self.need_after.extend(&o.need_after);
+    }
 }
 
 type Terms = Vec<(usize, Term)>;
@@ -344,17 +358,22 @@ struct Step1<'a> {
     segs: &'a [SegmentOrdinal],
     /// Count the work of Tantivy's queries too (a second walk of their lists).
     counting: bool,
-    /// (p_key, p_len) of the segments that were asked.
-    cols: HashMap<SegmentOrdinal, (Column<u64>, Column<u64>)>,
+    /// (p_num, p_len, trace_num) of the segments that were asked.
+    cols: HashMap<SegmentOrdinal, [Column<u64>; 3]>,
 }
 
 impl Step1<'_> {
-    fn cols(&mut self, ord: SegmentOrdinal) -> &(Column<u64>, Column<u64>) {
+    fn cols(&mut self, ord: SegmentOrdinal) -> &[Column<u64>; 3] {
         let s = self.s;
         self.cols.entry(ord).or_insert_with(|| {
             let ff = s.segment_reader(ord).fast_fields();
-            (ff.u64("p_key").unwrap(), ff.u64("p_len").unwrap())
+            ["p_num", "p_len", "trace_num"].map(|name| ff.u64(name).unwrap())
         })
+    }
+
+    /// The trace of a piece. Counted by the caller.
+    fn trace(&mut self, a: DocAddress) -> u64 {
+        self.cols(a.segment_ord)[2].first(a.doc_id).expect("a piece has its trace")
     }
 
     fn docs(&self, q: &dyn Query, w: &mut Work) -> Vec<DocAddress> {
@@ -374,10 +393,17 @@ impl Step1<'_> {
         }
     }
 
-    /// The pieces that a query finds, as keys.
+    /// The pieces that a query finds. With `two_columns`, and when the work is counted (for `count_skips`), each
+    /// with its trace.
     fn keys(&mut self, docs: Vec<DocAddress>, w: &mut Work) -> Vec<u64> {
-        (w.pieces_found, w.piece_columns) = (w.pieces_found + docs.len() as u64, w.piece_columns + docs.len() as u64 * if self.mode.two_columns { 2 } else { 1 });
-        docs.into_iter().map(|a| self.cols(a.segment_ord).0.first(a.doc_id).expect("only a piece has p_text")).collect()
+        let (two, traces) = (self.mode.two_columns, self.mode.two_columns || self.counting);
+        (w.pieces_found, w.piece_columns) = (w.pieces_found + docs.len() as u64, w.piece_columns + docs.len() as u64 * if two { 2 } else { 1 });
+        docs.into_iter()
+            .map(|a| {
+                let c = self.cols(a.segment_ord);
+                hit(if traces { c[2].first(a.doc_id).unwrap() } else { 0 }, c[0].first(a.doc_id).expect("only a piece has p_text"))
+            })
+            .collect()
     }
 
     /// The pieces of all segments that have `terms` as a phrase.
@@ -394,7 +420,8 @@ impl Step1<'_> {
         self.docs(&BooleanQuery::new(vec![(Occur::Must, phrase(terms)), (Occur::Must, Box::new(in_traces))]), w)
     }
 
-    fn run(&mut self, part: &Part, w: &mut Work) -> Hits {
+    /// Step 1 as ANU-72 step 1 ran it: every segment at once, the borders by pairs of queries.
+    fn all_at_once(&mut self, part: &Part, w: &mut Work) -> Hits {
         let mut hits = Hits::default();
         w.step1_segments += self.segs.len() as u64;
         // (I) Inside one piece.
@@ -405,11 +432,7 @@ impl Step1<'_> {
         let docs = self.docs(&*text_query(self.f.p_text, part), w);
         hits.inside = self.keys(docs, w);
         if part.len > 1 {
-            if self.mode.anchor {
-                self.anchor(part, &mut hits, w);
-            } else {
-                self.pairs(part, &mut hits, w);
-            }
+            self.pairs(part, &mut hits, w);
         }
         hits
     }
@@ -432,6 +455,7 @@ impl Step1<'_> {
 
     /// The borders as ANU-72 step 1 found them: a pair of queries for each place of the border in the phrase.
     fn pairs(&mut self, part: &Part, hits: &mut Hits, w: &mut Work) {
+        assert!(self.mode.two_columns, "the border by pairs needs the trace of each piece");
         let len = part.len;
         let df: Vec<u64> = part.words.iter().map(|(_, x)| self.s.doc_freq(&self.t(x)).unwrap()).collect();
         // (hits, found in all pieces and not only in the traces of the other side)
@@ -513,22 +537,12 @@ impl Step1<'_> {
         at[0] - 1
     }
 
-    /// The borders from the rarest word of the phrase. A match of the phrase in a text has this word in exactly
-    /// one piece. Let the word be at position `q` of a piece of `n` positions (1 ..= n; the marks are at 0 and
-    /// n + 1), and at offset `o` of the phrase. Then offset 0 of the phrase is at position `a = q - o`, and its
-    /// last offset at `b = a + len - 1`:
-    ///   - 1 <= a and b <= n: the match is inside the piece: (I) has it;
-    ///   - a < 1: the piece starts at offset `k_in = 1 - a` of the phrase;
-    ///   - b > n: the next piece starts at offset `k_out = n + 1 - a`.
-    /// So the list of the word, its positions and one column value (`p_len`) give every piece that can be at a
-    /// border, with the one place of the border. The other words of the piece are then checked at their places,
-    /// and the pieces before and after are asked for only in the traces of the pieces that passed.
-    fn anchor(&mut self, part: &Part, hits: &mut Hits, w: &mut Work) {
-        let (s, pt, len) = (self.s, self.f.p_text, part.len);
-        // The words by how many pieces have them, in these segments.
+    /// The words of the part, the rarest first (by the pieces that have them, in these segments). The first is the
+    /// anchor of the borders. It must be the same word in every segment of a search: a match has it in one piece.
+    fn order(&self, part: &Part, w: &mut Work) -> Vec<usize> {
         let mut df = vec![0u64; part.words.len()];
         for &ord in self.segs {
-            let inv = s.segment_reader(ord).inverted_index(pt).unwrap();
+            let inv = self.s.segment_reader(ord).inverted_index(self.f.p_text).unwrap();
             for (i, (_, x)) in part.words.iter().enumerate() {
                 w.lookups += 1;
                 df[i] += inv.doc_freq(&self.t(x)).unwrap() as u64;
@@ -536,70 +550,110 @@ impl Step1<'_> {
         }
         let mut order: Vec<usize> = (0..part.words.len()).collect();
         order.sort_by_key(|i| (df[*i], *i));
+        order
+    }
+
+    /// Step 1 in one segment: (I) the pieces with the part inside, and for a phrase the pieces at a border, from
+    /// the rarest word of the phrase (`order[0]`).
+    ///
+    /// A match of the phrase in a text has this word in exactly one piece. Let the word be at position `q` of a
+    /// piece of `n` positions (1 ..= n; the marks are at 0 and n + 1), and at offset `o` of the phrase. Then
+    /// offset 0 of the phrase is at position `a = q - o`, and its last offset at `b = a + len - 1`:
+    ///   - 1 <= a and b <= n: the match is inside the piece: (I) has it;
+    ///   - a < 1: the piece starts at offset `k_in = 1 - a` of the phrase;
+    ///   - b > n: the next piece starts at offset `k_out = n + 1 - a`.
+    /// So the list of the word, its positions and one column value (`p_len`) give every piece that can be at a
+    /// border, with the one place of the border. The other words of the piece are then checked at their places.
+    /// The pieces before and after it are asked for by `borders`, only in its trace.
+    fn one(&mut self, ord: SegmentOrdinal, part: &Part, order: &[usize], inside: &dyn Weight, w: &mut Work) -> Hits {
+        let (s, pt, len) = (self.s, self.f.p_text, part.len);
+        let mut hits = Hits::default();
+        w.step1_segments += 1;
+        if self.counting {
+            count_text(s, &[ord], pt, part, w);
+        }
+        let mut docs = Vec::new();
+        inside.for_each_no_score(s.segment_reader(ord), &mut |d| docs.extend(d.iter().map(|d| DocAddress::new(ord, *d)))).unwrap();
+        hits.inside = self.keys(docs, w);
+        if len == 1 {
+            return hits;
+        }
         let ai = order[0];
         let o_star = part.words[ai].0 as i64;
-        let (mut need_before, mut need_after): (BTreeMap<u32, BTreeSet<u64>>, BTreeMap<u32, BTreeSet<u64>>) = Default::default();
+        let inv = s.segment_reader(ord).inverted_index(pt).unwrap();
+        w.lookups += 1;
+        let Some(mut p) = inv.read_postings(&self.t(&part.words[ai].1), IndexRecordOption::WithFreqsAndPositions).unwrap() else { return hits };
+        let [p_num, p_len, trace_num] = self.cols(ord).clone();
+        // The lists of the other words, opened when the first piece at a border asks.
+        let mut others: Vec<Option<Option<SegmentPostings>>> = part.words.iter().map(|_| None).collect();
         let (mut at, mut other_at) = (Vec::new(), Vec::new());
-        for &ord in self.segs {
-            let inv = s.segment_reader(ord).inverted_index(pt).unwrap();
-            w.lookups += 1;
-            let Some(mut p) = inv.read_postings(&self.t(&part.words[ai].1), IndexRecordOption::WithFreqsAndPositions).unwrap() else { continue };
-            let (p_key, p_len) = self.cols(ord).clone();
-            // The lists of the other words, opened when the first piece at a border asks.
-            let mut others: Vec<Option<Option<SegmentPostings>>> = part.words.iter().map(|_| None).collect();
-            while p.doc() != TERMINATED {
-                let doc = p.doc();
-                (w.entries, w.positions, w.piece_columns) = (w.entries + 1, w.positions + p.term_freq() as u64, w.piece_columns + 1);
-                p.positions(&mut at);
-                let n = p_len.first(doc).expect("a piece has its length") as i64;
-                for &q in &at {
-                    let a = q as i64 - o_star;
-                    let b = a + len as i64 - 1;
-                    if a >= 1 && b <= n {
-                        continue;
-                    }
-                    let k_in = if a < 1 { (1 - a) as u32 } else { 0 };
-                    let k_out = if b > n { (n + 1 - a) as u32 - plant("anchor-border-early") as u32 } else { len };
-                    // The other words of the phrase that this piece must hold, each at its place.
-                    let own = order[1..].iter().filter(|i| k_in <= part.words[**i].0 && part.words[**i].0 < k_out && !plant("anchor-no-own-words")).all(|&i| {
-                        let list = others[i].get_or_insert_with(|| {
-                            w.lookups += 1;
-                            inv.read_postings(&Term::from_field_text(pt, &part.words[i].1), IndexRecordOption::WithFreqsAndPositions).unwrap()
-                        });
-                        let Some(list) = list else { return false };
-                        w.entries += 1;
-                        if list.doc() < doc {
-                            list.seek(doc);
-                        }
-                        if list.doc() != doc {
-                            return false;
-                        }
-                        w.positions += list.term_freq() as u64;
-                        list.positions(&mut other_at);
-                        other_at.contains(&((a + part.words[i].0 as i64) as u32))
-                    });
-                    if !own {
-                        continue;
-                    }
-                    w.piece_columns += 1;
-                    let key = p_key.first(doc).unwrap();
-                    if k_in > 0 {
-                        need_before.entry(k_in).or_default().insert(trace_of(key));
-                    }
-                    if k_out < len {
-                        need_after.entry(k_out).or_default().insert(trace_of(key));
-                    }
-                    match (k_in > 0, k_out < len) {
-                        (false, _) => hits.left.push((k_out, key)),
-                        (true, false) => hits.right.push((k_in, key)),
-                        (true, true) => hits.middle.push((k_in, key, n as u32)),
-                    }
+        while p.doc() != TERMINATED {
+            let doc = p.doc();
+            (w.entries, w.positions, w.piece_columns) = (w.entries + 1, w.positions + p.term_freq() as u64, w.piece_columns + 1);
+            p.positions(&mut at);
+            let n = p_len.first(doc).expect("a piece has its length") as i64;
+            for &q in &at {
+                let a = q as i64 - o_star;
+                let b = a + len as i64 - 1;
+                if a >= 1 && b <= n {
+                    continue;
                 }
-                p.advance();
+                let k_in = if a < 1 { (1 - a) as u32 } else { 0 };
+                let k_out = if b > n { (n + 1 - a) as u32 - plant("anchor-border-early") as u32 } else { len };
+                // The other words of the phrase that this piece must hold, each at its place.
+                let own = order[1..].iter().filter(|i| k_in <= part.words[**i].0 && part.words[**i].0 < k_out && !plant("anchor-no-own-words")).all(|&i| {
+                    let list = others[i].get_or_insert_with(|| {
+                        w.lookups += 1;
+                        inv.read_postings(&Term::from_field_text(pt, &part.words[i].1), IndexRecordOption::WithFreqsAndPositions).unwrap()
+                    });
+                    let Some(list) = list else { return false };
+                    w.entries += 1;
+                    if list.doc() < doc {
+                        list.seek(doc);
+                    }
+                    if list.doc() != doc {
+                        return false;
+                    }
+                    w.positions += list.term_freq() as u64;
+                    list.positions(&mut other_at);
+                    other_at.contains(&((a + part.words[i].0 as i64) as u32))
+                });
+                if !own {
+                    continue;
+                }
+                // Its number, and its trace: the pieces on its other sides are asked for in that trace only.
+                w.piece_columns += 2;
+                let trace = trace_num.first(doc).unwrap();
+                let key = hit(if self.mode.two_columns || self.counting { trace } else { 0 }, p_num.first(doc).unwrap());
+                if k_in > 0 {
+                    hits.need_before.push((k_in, trace));
+                }
+                if k_out < len {
+                    hits.need_after.push((k_out, trace));
+                }
+                match (k_in > 0, k_out < len) {
+                    (false, _) => hits.left.push((k_out, key)),
+                    (true, false) => hits.right.push((k_in, key)),
+                    (true, true) => hits.middle.push((k_in, key, n as u32)),
+                }
             }
+            p.advance();
         }
-        // The pieces before and after, only in the traces that have a piece at a border. A piece that lies wholly
-        // inside the phrase (8 positions or more, C2) asks for the piece on its other side again.
+        hits
+    }
+
+    /// The pieces before and after the pieces at a border, only in their traces, in the segments of the search.
+    /// A piece that lies wholly inside the phrase (8 positions or more, C2) asks for the piece on its other side
+    /// again.
+    fn borders(&mut self, part: &Part, hits: &mut Hits, w: &mut Work) {
+        let len = part.len;
+        let (mut need_before, mut need_after): (BTreeMap<u32, BTreeSet<u64>>, BTreeMap<u32, BTreeSet<u64>>) = Default::default();
+        for (k, t) in std::mem::take(&mut hits.need_before) {
+            need_before.entry(k).or_default().insert(t);
+        }
+        for (k, t) in std::mem::take(&mut hits.need_after) {
+            need_after.entry(k).or_default().insert(t);
+        }
         let (mut done_before, mut done_after): (HashSet<(u32, u64)>, HashSet<(u32, u64)>) = Default::default();
         loop {
             if let Some((k, traces)) = need_before.pop_first() {
@@ -614,8 +668,8 @@ impl Step1<'_> {
                 if k > MIN_WORDS && !plant("no-middle") {
                     let tail: Terms = part.words.iter().filter(|x| x.0 >= k - MIN_WORDS && x.0 < k).map(|(o, x)| ((o - (k - MIN_WORDS)) as usize, self.t(x))).chain([(MIN_WORDS as usize, self.t(END))]).collect();
                     let docs = self.within(&tail, &traces, w);
-                    for (s, key) in self.middles(part, docs, &traces, &|n| (n < k).then(|| k - n), hits, w) {
-                        need_before.entry(s).or_default().insert(trace_of(key));
+                    for (s, trace, _) in self.middles(part, docs, &traces, &|n| (n < k).then(|| k - n), hits, w) {
+                        need_before.entry(s).or_default().insert(trace);
                     }
                 }
             } else if let Some((k, traces)) = need_after.pop_first() {
@@ -629,10 +683,8 @@ impl Step1<'_> {
                 // A piece that starts at offset k and ends inside the phrase: it starts with the 8 words from k.
                 if len - k > MIN_WORDS && !plant("no-middle") {
                     let docs = self.within(&self.from_terms(part, k, MIN_WORDS, false), &traces, w);
-                    let found = self.middles(part, docs, &traces, &|n| (k + n < len).then_some(k), hits, w);
-                    for (s, key) in found {
-                        let n = hits.middle.iter().rev().find(|m| (m.0, m.1) == (s, key)).unwrap().2;
-                        need_after.entry(s + n).or_default().insert(trace_of(key));
+                    for (s, trace, n) in self.middles(part, docs, &traces, &|n| (k + n < len).then_some(k), hits, w) {
+                        need_after.entry(s + n).or_default().insert(trace);
                     }
                 }
             } else {
@@ -643,12 +695,12 @@ impl Step1<'_> {
 
     /// Of `docs`, the pieces that lie wholly inside the phrase: with `n` positions, `start(n)` says at which offset
     /// such a piece starts (None: it is not inside). The whole piece is then checked with one query for each `n`.
-    /// Returns (offset, key) of the pieces that are new in `hits.middle`.
-    fn middles(&mut self, part: &Part, docs: Vec<DocAddress>, traces: &[u64], start: &dyn Fn(u32) -> Option<u32>, hits: &mut Hits, w: &mut Work) -> Vec<(u32, u64)> {
+    /// Returns (offset, trace, positions) of the pieces that are new in `hits.middle`.
+    fn middles(&mut self, part: &Part, docs: Vec<DocAddress>, traces: &[u64], start: &dyn Fn(u32) -> Option<u32>, hits: &mut Hits, w: &mut Work) -> Vec<(u32, u64, u32)> {
         let mut by: BTreeMap<(u32, u32), Vec<DocAddress>> = BTreeMap::new();
         for a in docs {
             w.piece_columns += 1;
-            let n = self.cols(a.segment_ord).1.first(a.doc_id).unwrap() as u32;
+            let n = self.cols(a.segment_ord)[1].first(a.doc_id).unwrap() as u32;
             if let Some(s) = start(n).filter(|_| n >= MIN_WORDS) {
                 by.entry((s, n)).or_default().push(a);
             }
@@ -657,10 +709,12 @@ impl Step1<'_> {
         for ((s, n), docs) in by {
             let ok: HashSet<DocAddress> = self.within(&self.from_terms(part, s, n, true), traces, w).into_iter().collect();
             let docs: Vec<DocAddress> = docs.into_iter().filter(|a| ok.contains(a)).collect();
-            for key in self.keys(docs, w) {
+            let found: Vec<u64> = docs.iter().map(|a| self.trace(*a)).collect();
+            w.piece_columns += if self.mode.two_columns { 0 } else { docs.len() as u64 }; // else `keys` counts the trace
+            for (key, trace) in self.keys(docs, w).into_iter().zip(found) {
                 if !hits.middle.iter().any(|m| (m.0, m.1) == (s, key)) {
                     hits.middle.push((s, key, n));
-                    out.push((s, key));
+                    out.push((s, trace, n));
                 }
             }
         }
@@ -682,11 +736,8 @@ fn holds(runs: &[(u32, u32)], th: &TraceHits) -> bool {
             runs.get(ri + 1).filter(|_| !plant("no-run-border")).map(|r| (ri + 1, r.0))
         }
     };
-    for &(k, a) in &th.left {
-        for (ri, &(first, count)) in runs.iter().enumerate() {
-            if a < first || a >= first + count {
-                continue;
-            }
+    for (ri, &(first, count)) in runs.iter().enumerate() {
+        for &(a, k) in th.left[th.left.partition_point(|x| x.0 < first)..].iter().take_while(|x| x.0 < first + count) {
             // a ends with the words before k. Then pieces that are wholly inside, then one that starts with the rest.
             let (mut at, mut cur) = (k, next(ri, a));
             while let Some((ri, b)) = cur {
@@ -730,13 +781,18 @@ impl Query for PieceJoin {
         } else {
             Vec::new()
         };
-        Ok(Box::new(JoinWeight { q: self.clone(), s, times, memo: Mutex::new(HashMap::new()) }))
+        // (I): the query of today, on the text of the pieces.
+        let inside = text_query(self.f.p_text, &self.part).weight(EnableScoring::disabled_from_searcher(&s))?;
+        let per_seg = s.segment_readers().iter().map(|_| OnceLock::new()).collect();
+        Ok(Box::new(JoinWeight { q: self.clone(), s, times, inside, order: OnceLock::new(), per_seg, memo: Mutex::new(HashMap::new()) }))
     }
 }
 
 /// What step 1 found in a set of segments.
 struct Found {
     hits: Hits,
+    /// Step 2 by trace: the hits go by trace (the key is the trace). The other ways: all are under the key 0.
+    by_trace: bool,
     /// trace -> its hits; without the traces that have no piece that can start a match.
     by: OnceLock<HashMap<u64, TraceHits>>,
     /// The lists "piece -> spans": of the pieces with the part inside (every span of them is an answer), and of
@@ -747,17 +803,32 @@ struct Found {
 }
 
 impl Found {
+    /// The pieces with the part inside that are the only such piece of their trace, in a trace with no border
+    /// hit: no span has two of them, so the lengths of their lists add up to a count. Only when the work is
+    /// counted (the hits then hold their traces).
+    fn single(&self) -> HashSet<u32> {
+        let mut per: HashMap<u64, HashSet<u32>> = HashMap::new();
+        for k in &self.hits.inside {
+            per.entry(trace_of(*k)).or_default().insert(num_of(*k));
+        }
+        for (_, k) in &self.hits.left {
+            per.entry(trace_of(*k)).or_default().extend([u32::MAX, u32::MAX - 1]);
+        }
+        per.into_values().filter(|v| v.len() == 1).flatten().collect()
+    }
+
     fn by(&self) -> &HashMap<u64, TraceHits> {
         self.by.get_or_init(|| {
             let mut by: HashMap<u64, TraceHits> = HashMap::new();
             let h = &self.hits;
-            h.inside.iter().for_each(|k| by.entry(trace_of(*k)).or_default().inside.push(ord_of(*k)));
-            h.left.iter().for_each(|(k, key)| by.entry(trace_of(*key)).or_default().left.push((*k, ord_of(*key))));
+            let of = |key: &u64| if self.by_trace { trace_of(*key) } else { 0 };
+            h.inside.iter().for_each(|k| by.entry(of(k)).or_default().inside.push(num_of(*k)));
+            h.left.iter().for_each(|(k, key)| by.entry(of(key)).or_default().left.push((num_of(*key), *k)));
             for (k, key) in &h.right {
-                by.entry(trace_of(*key)).or_default().right.insert((*k, ord_of(*key)));
+                by.entry(of(key)).or_default().right.insert((*k, num_of(*key)));
             }
             for (s, key, n) in &h.middle {
-                by.entry(trace_of(*key)).or_default().middle.insert((*s, ord_of(*key)), *n);
+                by.entry(of(key)).or_default().middle.insert((*s, num_of(*key)), *n);
             }
             by.retain(|_, th| !th.inside.is_empty() || !th.left.is_empty());
             by.values_mut().for_each(|th| {
@@ -775,6 +846,12 @@ struct JoinWeight {
     q: PieceJoin,
     s: Searcher,
     times: Vec<(i64, i64)>,
+    inside: Box<dyn Weight>,
+    /// The words of the part, the rarest first, by the segments of the first call.
+    order: OnceLock<Vec<usize>>,
+    /// Step 1 of each segment (`Step1::one`), made when a search first asks for the segment.
+    per_seg: Vec<OnceLock<Hits>>,
+    /// What step 1 found in a set of segments, with the pieces before and after the borders.
     memo: Mutex<HashMap<Vec<SegmentOrdinal>, Arc<Found>>>,
 }
 
@@ -815,7 +892,22 @@ impl JoinWeight {
             return Ok(f.clone());
         }
         let (f, mode) = (&self.q.f, self.q.mode);
-        let hits = Step1 { s: &self.s, f, mode, segs: &segs, counting: self.q.stats.is_some(), cols: HashMap::new() }.run(&self.q.part, w);
+        assert!(mode.join != Join::Trace || mode.two_columns, "step 2 by trace needs the trace of each piece");
+        let part = &self.q.part;
+        let mut step1 = Step1 { s: &self.s, f, mode, segs: &segs, counting: self.q.stats.is_some(), cols: HashMap::new() };
+        let hits = if mode.anchor || part.len == 1 {
+            let order = self.order.get_or_init(|| if part.len > 1 { step1.order(part, w) } else { vec![0] });
+            let mut all = Hits::default();
+            for &o in &segs {
+                all.add(self.per_seg[o as usize].get_or_init(|| step1.one(o, part, order, &*self.inside, w)));
+            }
+            if part.len > 1 {
+                step1.borders(part, &mut all, w);
+            }
+            all
+        } else {
+            step1.all_at_once(part, w)
+        };
         let pieces = (hits.inside.len() + hits.left.len()) as u64;
         let join = match mode.join {
             Join::Auto if pieces == 0 => Join::Piece,
@@ -840,13 +932,13 @@ impl JoinWeight {
                 }
                 TermSetQuery::new(keys.into_iter().map(|k| Term::from_field_u64(f.r_piece, k))).weight(es).map(Some)
             };
-            sure = set(hits.inside.clone())?;
+            sure = set(hits.inside.iter().map(|k| num_of(*k) as u64).collect())?;
             if !hits.left.is_empty() {
-                let inside: HashSet<u64> = hits.inside.iter().copied().collect();
-                maybe = set(hits.left.iter().map(|x| x.1).filter(|k| !inside.contains(k)).collect())?;
+                let inside: HashSet<u32> = hits.inside.iter().map(|k| num_of(*k)).collect();
+                maybe = set(hits.left.iter().map(|x| num_of(x.1)).filter(|k| !inside.contains(k)).map(u64::from).collect())?;
             }
         }
-        let found = Arc::new(Found { hits, by: OnceLock::new(), sure, maybe, join });
+        let found = Arc::new(Found { hits, by_trace: join == Join::Trace, by: OnceLock::new(), sure, maybe, join });
         self.memo.lock().unwrap().insert(segs, found.clone());
         Ok(found)
     }
@@ -923,18 +1015,27 @@ impl JoinWeight {
         let mut out: Vec<DocId> = Vec::new();
         match found.join {
             Join::Piece => {
-                let by = (counting || found.maybe.is_some()).then(|| found.by());
                 if counting {
-                    // One look-up for each piece term in each segment that can hold its trace.
-                    let trace_num = ff.u64("trace_num")?;
-                    let (lo, hi) = (trace_num.min_value(), trace_num.max_value());
+                    // One look-up for each piece term in each segment whose word list of piece terms spans its
+                    // number (the first and the last word of that list say so).
                     let inv = reader.inverted_index(f.r_piece)?;
-                    let keys: BTreeSet<u64> = found.hits.inside.iter().copied().chain(found.hits.left.iter().map(|x| x.1)).collect();
-                    for key in keys.into_iter().filter(|k| (lo..=hi).contains(&trace_of(*k))) {
+                    let terms = inv.terms();
+                    let mut range = None;
+                    if terms.num_terms() > 0 {
+                        let at = |ord: u64| -> tantivy::Result<u64> {
+                            let mut b = Vec::new();
+                            terms.ord_to_term(ord, &mut b)?;
+                            Ok(u64::from_be_bytes(b[..8].try_into().expect("a number term has 8 bytes")))
+                        };
+                        range = Some(at(0)?..=at(terms.num_terms() as u64 - 1)?);
+                    }
+                    let single = found.single();
+                    let keys: BTreeSet<u32> = found.hits.inside.iter().copied().chain(found.hits.left.iter().map(|x| x.1)).map(num_of).collect();
+                    for key in keys.into_iter().filter(|k| range.as_ref().is_some_and(|r| r.contains(&(*k as u64)))) {
                         (w.piece_terms, w.lookups) = (w.piece_terms + 1, w.lookups + 1);
-                        if let Some(info) = inv.get_term_info(&Term::from_field_u64(f.r_piece, key))? {
+                        if let Some(info) = inv.get_term_info(&Term::from_field_u64(f.r_piece, key as u64))? {
                             w.piece_term_entries += info.doc_freq as u64;
-                            if by.unwrap().get(&trace_of(key)).is_some_and(|th| th.inside.len() == 1 && th.left.is_empty()) {
+                            if single.contains(&key) {
                                 w.count_skips += info.doc_freq as u64;
                             }
                         }
@@ -948,7 +1049,7 @@ impl JoinWeight {
                     };
                 };
                 // A phrase with a border: the spans that have a piece that ends with its start are tested.
-                let (by, cols, trace_num) = (by.unwrap(), recipes()?, ff.u64("trace_num")?);
+                let (th, cols) = (found.by().get(&0), recipes()?);
                 let mut sure: Vec<DocId> = Vec::new();
                 if let Some(weight) = &found.sure {
                     weight.for_each_no_score(reader, &mut |docs| sure.extend_from_slice(docs))?;
@@ -956,12 +1057,8 @@ impl JoinWeight {
                 let mut cand = maybe.scorer(reader, boost)?;
                 while cand.doc() != TERMINATED {
                     let doc = cand.doc();
-                    if sure.binary_search(&doc).is_err() {
-                        w.scan_values += 1;
-                        let th = trace_num.first(doc).and_then(|t| by.get(&t));
-                        if plant("piece-join-no-test") || th.is_some_and(|th| self.test(&cols, doc, th, &mut runs, w)) {
-                            out.push(doc);
-                        }
+                    if sure.binary_search(&doc).is_err() && (plant("piece-join-no-test") || th.is_some_and(|th| self.test(&cols, doc, th, &mut runs, w))) {
+                        out.push(doc);
                     }
                     cand.advance();
                 }
@@ -996,21 +1093,16 @@ impl JoinWeight {
                 out.sort_unstable();
             }
             Join::Scan => {
-                let by = found.by();
-                if by.is_empty() {
-                    return Ok(Box::new(EmptyScorer));
-                }
-                let (cols, trace_num) = (recipes()?, ff.u64("trace_num")?);
+                let Some(th) = found.by().get(&0) else { return Ok(Box::new(EmptyScorer)) };
+                let cols = recipes()?;
                 w.lookups += 1;
                 let Some(mut p) = reader.inverted_index(f.doc_type)?.read_postings(&Term::from_field_u64(f.doc_type, 0), IndexRecordOption::Basic)? else {
                     return Ok(Box::new(EmptyScorer));
                 };
                 while p.doc() != TERMINATED {
-                    (w.scan_entries, w.scan_values) = (w.scan_entries + 1, w.scan_values + 1);
-                    if let Some(th) = trace_num.first(p.doc()).and_then(|t| by.get(&t)) {
-                        if self.test(&cols, p.doc(), th, &mut runs, w) {
-                            out.push(p.doc());
-                        }
+                    w.scan_entries += 1;
+                    if self.test(&cols, p.doc(), th, &mut runs, w) {
+                        out.push(p.doc());
                     }
                     p.advance();
                 }
@@ -1053,7 +1145,7 @@ mod tests {
     fn a_recipe_holds_a_chain() {
         // Pieces 4 5 | 9 | 5 6: left(2) = piece 5, a middle of 8 positions = piece 9, right(10) = piece 5.
         let mut th = TraceHits::default();
-        th.left.push((2, 5));
+        th.left.push((5, 2));
         th.middle.insert((2, 9), 8);
         th.right.insert((10, 5));
         assert!(holds(&[(4, 2), (9, 1), (5, 2)], &th));
@@ -1061,6 +1153,6 @@ mod tests {
         assert!(!holds(&[(4, 2), (5, 2)], &th));
         th.inside = vec![7];
         assert!(th.has_inside(6, 2) && !th.has_inside(8, 3) && !th.has_inside(5, 2));
-        assert_eq!((trace_of(key(77, 5)), ord_of(key(77, 5))), (77, 5));
+        assert_eq!((trace_of(hit(77, 5)), num_of(hit(77, 5))), (77, 5));
     }
 }

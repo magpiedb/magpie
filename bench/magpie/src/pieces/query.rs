@@ -21,10 +21,10 @@ pub const CONFIGS: [(&str, &str, Mode); 8] = [
     ("a", "step 1 with change (a) alone: the trace term of spans in a field of its own, so step 2 reads spans only", Mode { one_trace_list: false, ..Mode::STEP1 }),
     ("b", "step 1 with change (b) alone: the border of a phrase from its rarest word", Mode { anchor: true, ..Mode::STEP1 }),
     ("a+b", "(a) and (b)", Mode { one_trace_list: false, anchor: true, ..Mode::STEP1 }),
-    ("trace", "(a), (b), one column value for each piece (p_key), and a recipe test that stops at the first value that decides it", Mode { join: Join::Trace, window: false, ..Mode::NEW }),
-    ("piece", "as `trace`, but step 2 by piece: the list `piece -> spans` (r_piece) of each piece that matches", Mode { join: Join::Piece, window: false, ..Mode::NEW }),
-    ("scan", "as `trace`, but step 2 by scan: every span of each segment, its recipe tested", Mode { join: Join::Scan, window: false, ..Mode::NEW }),
-    ("new", "the proposal: step 2 by piece, or by scan when the pieces that match are many (pieces * 4 > spans); step 1 only in the segments that overlap in time", Mode::NEW),
+    ("trace", "(a), (b), and a recipe test that stops at the first value that decides it", Mode { join: Join::Trace, two_columns: true, window: false, ..Mode::NEW }),
+    ("piece", "(b); step 1 reads one column value for each piece (its number); step 2 by piece: the list `piece -> spans` (r_piece) of each piece that matches", Mode { join: Join::Piece, window: false, ..Mode::NEW }),
+    ("scan", "as `piece`, but step 2 by scan: every span of each segment, its recipe tested until a value decides", Mode { join: Join::Scan, window: false, ..Mode::NEW }),
+    ("new", "the proposal: step 2 by piece, or by scan when the pieces that match are more than the spans; step 1 only in the segments that overlap in time", Mode::NEW),
 ];
 
 fn ratio(a: u64, b: u64) -> Value {
@@ -171,7 +171,7 @@ pub fn run(work: &Path) -> Value {
             let Some(i) = find(q) else { return };
             let want = &side.want[i];
             let count_ok = tr[count_key].as_u64() == Some(want.spans.len() as u64);
-            let list_ok = list_key.is_none_or(|k| strs(&tr[k]) == want.newest_spans);
+            let list_ok = side.retimed || list_key.is_none_or(|k| strs(&tr[k]) == want.newest_spans);
             let found = rows[i]["answer_with_pieces_is_right"].as_object().unwrap().values().all(|x| x == true);
             bench.insert(q.into(), json!({"ok": count_ok && list_ok && found, "needle": shown(side.hide, q, &side.needles[i].text), "want_spans": tr[count_key], "spans_of_the_scan": want.spans.len(), "every_config_gives_the_spans_of_the_scan": found, "newest_50_equal": list_key.map(|_| list_ok)}));
         };

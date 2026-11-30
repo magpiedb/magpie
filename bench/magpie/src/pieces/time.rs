@@ -1,4 +1,4 @@
-// `magpie-bench pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=4] [no-window]
+// `magpie-bench pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=1] [no-window]
 //                           [only=<part of a group name>] [max=<needles>]`
 //
 // The needles of `magpie-bench pieces` with a clock, on the two indexes that a run with `keep` left in its work
@@ -204,7 +204,7 @@ fn timed(runs: usize, mut f: impl FnMut() -> bool) -> (f64, f64, bool) {
 }
 
 pub fn main(args: &[String]) {
-    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=4] [no-window] [only=<part of a group name>] [max=<needles>]";
+    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=1] [no-window] [only=<part of a group name>] [max=<needles>]";
     let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
     let (mut runs, mut mode, mut only, mut max) = (7usize, Mode::NEW, String::new(), usize::MAX);
     for a in &args[2..] {

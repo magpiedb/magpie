@@ -326,7 +326,7 @@ pub struct Cutter {
 /// The pieces of one text.
 #[derive(Default)]
 pub struct CutText {
-    /// The number of each piece in its trace, in the order of the text.
+    /// The number of each piece, in the order of the text.
     pub ords: Vec<u32>,
     /// The first position (a position of the text) of each piece.
     pub first_pos: Vec<u32>,
@@ -936,8 +936,26 @@ fn needles(opt: &Opt, texts: &[String], rng: &mut Rng) -> Vec<Needle> {
         let a = 1 + rng.below(w.len() - n - 1);
         add(&mut out, &mut an, "contains", "3 or 4 letters from inside a sample word", &w[a..a + n]);
     }
+    // New in step 1b, after all the needles of step 1 (so those stay the same): a phrase over a cut with one of its
+    // words changed. A search that finds the border from one word and does not look at the others finds it.
+    for _ in 0..40.min(borders.len()) {
+        let (i, w) = borders[rng.below(borders.len())];
+        if w < 2 || w + 2 > toks[i].len() {
+            continue;
+        }
+        let mut words: Vec<&str> = (w - 2..w + 2).map(|k| toks[i][k].1.as_str()).collect();
+        let (slot, other) = (rng.below(4), toks[i][rng.below(toks[i].len())].1.as_str());
+        if words[slot] != other {
+            words[slot] = other;
+            add(&mut out, &mut an, "phrase", CHANGED, &words.join(" "));
+        }
+    }
     out
 }
+
+/// Why a needle of the last kind was taken: these needles are a group of their own in the tables, so that the
+/// other groups hold the needles of step 1 and no others.
+const CHANGED: &str = "a phrase over a cut with one word changed";
 
 /// The tapped analyzer must give the words of the store's analyzer: it is built here from the same parts.
 fn same_as_the_store(texts: &[String]) {
@@ -1072,7 +1090,8 @@ fn run(opt: Opt) {
             }
         }
         if new_trace {
-            table = TraceTable::default();
+            // The numbers of the pieces go on: one counter for the whole index.
+            table = TraceTable { next_ord: table.next_ord, ..Default::default() };
             trace_num = c.traces;
             c.traces += 1;
             spans.trace_id.push(span.trace_id.clone());
@@ -1214,6 +1233,8 @@ pub struct Side {
     pub data: String,
     pub file: String,
     pub full: bool,
+    /// The spans have other times than in the file (`retime`): the lists of truth.json do not hold.
+    pub retimed: bool,
     pub run_bits: u32,
     /// The needles are real text: a result file shows a hash.
     pub hide: bool,
@@ -1234,6 +1255,7 @@ impl Side {
             let (cross, matches) = (truth.span_cross[i], truth.match_cross[i]);
             let share = want.len() as f64 / n_spans;
             let group = match needle.kind {
+                _ if needle.why == CHANGED => "phrase: over a cut, one word changed (new in step 1b)",
                 "word" if want.is_empty() => "word: not in the data",
                 "word" if share < 0.001 => "word: rare (under 0.1% of spans)",
                 "word" if share < 0.5 => "word: common (0.1% to 50%)",
@@ -1263,7 +1285,7 @@ impl Side {
             answers.extend((want.len() as u32).to_le_bytes());
             want.iter().for_each(|s| answers.extend(s.to_le_bytes()));
         }
-        let head = json!({"data": opt.name, "file": opt.file, "full_history": opt.full, "run_bits": opt.run_bits, "spans": spans.span_id.len(), "needles": rows});
+        let head = json!({"data": opt.name, "file": opt.file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "spans": spans.span_id.len(), "needles": rows});
         fs::write(opt.work.join("needles.json"), serde_json::to_vec(&head).unwrap()).unwrap();
         fs::write(opt.work.join("answers.bin"), answers).unwrap();
         // The span of each number: the hash of its two ids.
@@ -1306,7 +1328,7 @@ impl Side {
         }
         let by_id = read("ids.bin").chunks_exact(8).enumerate().map(|(seq, h)| (u64::from_le_bytes(h.try_into().unwrap()), seq as u32)).collect();
         let data = head["data"].as_str().unwrap().to_string();
-        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
+        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
     }
 }
 
