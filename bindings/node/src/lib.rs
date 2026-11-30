@@ -251,6 +251,8 @@ struct OptionsJs {
     read_only: Option<bool>,
     /// Milliseconds. Absent or `null`: keep everything.
     retention_ms: Option<u64>,
+    /// A price table, in the JSON shape of the core's `Prices`. Absent or `null`: no cost is computed.
+    prices: Option<mc::Prices>,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -284,6 +286,7 @@ impl OptionsJs {
             trace_cache_spans: self.trace_cache_spans.unwrap_or(d.trace_cache_spans),
             read_only: self.read_only.unwrap_or(d.read_only),
             retention: self.retention_ms.map(Duration::from_millis),
+            prices: self.prices,
         })
     }
 }

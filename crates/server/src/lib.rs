@@ -33,6 +33,12 @@ const INGEST_SLOTS: usize = 16;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
 
+/// The price table of `--prices <file>`: the JSON of `magpiedb::Prices` (dollars per million tokens, by model).
+pub fn prices(path: &std::path::Path) -> Result<magpiedb::Prices, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("price table {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("price table {}: {e}", path.display()))
+}
+
 /// The time span of a flag: a whole number above 0 and `s`, `m`, `h` or `d` (`90m`, `12h`, `30d`).
 pub fn duration(s: &str) -> Result<std::time::Duration, String> {
     let bad = || format!("{s:?} is not a time span: a whole number above 0 and s, m, h or d (30d, 12h)");

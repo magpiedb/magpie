@@ -13,6 +13,7 @@ use tantivy::schema::{
 };
 use tantivy::TantivyDocument;
 
+use crate::prices::Prices;
 use crate::{tokenizer, Error, Result};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +80,74 @@ pub struct Span {
     /// A JSON array of span events (exceptions, logs). Stored, not indexed.
     #[serde(default)]
     pub events: Option<serde_json::Value>,
+    // The fields below are left out of the JSON when they are 0 or not set, so a span without them has the same
+    // JSON (write log, export lines) as before they were added.
+    /// Input tokens that the provider read from its cache. A part of `input_tokens`, never added to it:
+    /// `input_tokens` counts every input token, the cached ones too (the rule of the OpenTelemetry GenAI
+    /// conventions). Anthropic reports its input tokens WITHOUT the cached ones: add the three counts for
+    /// `input_tokens`. A span with more cached tokens than input tokens is refused.
+    #[serde(default, deserialize_with = "crate::null_default", skip_serializing_if = "is_zero")]
+    pub cache_read_tokens: u64,
+    /// Input tokens that the provider wrote to its cache. A part of `input_tokens`, like `cache_read_tokens`.
+    #[serde(default, deserialize_with = "crate::null_default", skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    /// Output tokens that the model used to reason (thinking). A part of `output_tokens`, never added to it.
+    /// Google reports its output tokens WITHOUT the thinking tokens: add the two counts for `output_tokens`.
+    #[serde(default, deserialize_with = "crate::null_default", skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
+    /// Time to first token: milliseconds from `started_at` to the first piece of the answer. None: not known (a
+    /// call that did not stream, a span that is not a model call).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_to_first_token_ms: Option<u64>,
+    /// The part of `cost` that is for the input tokens (cached ones too), US dollars, kept as whole nano-dollars.
+    /// `cost` stays the total. When `cost` is not given and a part is, `cost` is the sum of the parts. The store
+    /// does not check that given parts add up to a given `cost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_cost: Option<f64>,
+    /// The part of `cost` that is for the output tokens (reasoning too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_cost: Option<f64>,
+    /// The cost was computed from a price table (`Options::prices`, at write time), not reported with the span.
+    #[serde(default, deserialize_with = "crate::null_default", skip_serializing_if = "is_false")]
+    pub cost_computed: bool,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The largest cost of a span, in dollars: the largest round number whose nano-dollars fit 64 bits.
+const MAX_COST: f64 = 1.8e10;
+
+/// Dollars -> whole nano-dollars, as the store keeps a cost.
+pub(crate) fn nanos(dollars: f64) -> u64 {
+    (dollars * 1e9).round() as u64
+}
+
+/// The cost in dollars that `nanos` turns back into exactly `n` nano-dollars. `n / 1e9` does that up to about 2
+/// million dollars (2^51 nano-dollars). Above, the product `cost * 1e9` can round to the number next to it (found
+/// for 5% of such values), so the numbers next to the quotient are tried.
+pub(crate) fn dollars(n: u64) -> f64 {
+    let back = |c: f64| nanos(c) == n;
+    let c = n as f64 / 1e9;
+    if back(c) {
+        return c;
+    }
+    let (mut down, mut up) = (c, c);
+    for _ in 0..4 {
+        (down, up) = (down.next_down(), up.next_up());
+        if back(down) {
+            return down;
+        }
+        if back(up) {
+            return up;
+        }
+    }
+    c // not reached for a value that `nanos` made (the test in export.rs)
 }
 
 impl Span {
@@ -106,6 +175,13 @@ impl Span {
             output: String::new(),
             attributes: None,
             events: None,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            time_to_first_token_ms: None,
+            input_cost: None,
+            output_cost: None,
+            cost_computed: false,
         }
     }
 
@@ -132,7 +208,33 @@ impl Span {
     }
 
     pub(crate) fn cost_nanos(&self) -> Option<u64> {
-        self.cost.map(|c| (c * 1e9).round() as u64)
+        self.cost.map(nanos)
+    }
+
+    /// The cost of a span at write time, before it goes into the write log (so the log and the index hold the
+    /// result, and a later change of the price table changes no stored span):
+    /// - No cost and no part of it, and the price table has the model: the two parts come from the table
+    ///   (`Prices::cost`, whole nano-dollars) and `cost_computed` is set.
+    /// - No `cost` and a part of it: `cost` is the sum of the parts, in whole nano-dollars.
+    ///
+    /// A cost is kept in dollars as a 64-bit float (`nano-dollars / 1e9`): it is exact to the nano-dollar up to
+    /// about 2 million dollars for one span (2^51 nano-dollars), and can be a few nano-dollars off above that. A
+    /// computed cost above the largest cost a span can have (1.8e10 dollars) is not kept: the span has no cost.
+    pub(crate) fn settle_cost(&mut self, prices: Option<&Prices>) {
+        let dollars = |n: u64| n as f64 / 1e9;
+        let total = |a: Option<f64>, b: Option<f64>| dollars(a.map_or(0, nanos).saturating_add(b.map_or(0, nanos)));
+        if self.cost.is_none() && self.input_cost.is_none() && self.output_cost.is_none() {
+            let Some((input, output)) = prices.and_then(|p| p.cost(self)) else { return };
+            let (input, output) = (Some(dollars(input)), Some(dollars(output)));
+            if total(input, output) > MAX_COST {
+                return;
+            }
+            (self.input_cost, self.output_cost, self.cost_computed) = (input, output, true);
+        }
+        if self.cost.is_none() && (self.input_cost.is_some() || self.output_cost.is_some()) {
+            // A sum above the largest cost: `validate` refuses the span.
+            self.cost = Some(total(self.input_cost, self.output_cost));
+        }
     }
 
     /// The checks `write` makes on a span: ids and kind set, end not before start, sums that fit, a valid cost,
@@ -148,9 +250,18 @@ impl Span {
         if self.input_tokens.checked_add(self.output_tokens).is_none() {
             return bad("input_tokens + output_tokens does not fit in 64 bits");
         }
-        // 1.8e10 dollars is the largest cost that fits in 64-bit nano-dollars.
-        if self.cost.is_some_and(|c| !c.is_finite() || !(0.0..=1.8e10).contains(&c)) {
-            return bad("cost must be a number from 0 to 1.8e10");
+        // A part cannot be more than the whole. This is what keeps a sum from counting tokens twice: a sender
+        // that reports cached tokens next to the input tokens (and not inside them) is told so here.
+        if self.cache_read_tokens.checked_add(self.cache_write_tokens).is_none_or(|c| c > self.input_tokens) {
+            return bad("cache_read_tokens + cache_write_tokens is more than input_tokens: input_tokens counts every input token, the cached ones too");
+        }
+        if self.reasoning_tokens > self.output_tokens {
+            return bad("reasoning_tokens is more than output_tokens: output_tokens counts every output token, the reasoning ones too");
+        }
+        for (name, c) in [("cost", self.cost), ("input_cost", self.input_cost), ("output_cost", self.output_cost)] {
+            if c.is_some_and(|c| !c.is_finite() || !(0.0..=MAX_COST).contains(&c)) {
+                return bad(&format!("{name} must be a number from 0 to 1.8e10"));
+            }
         }
         if self.attributes.as_ref().is_some_and(|a| !a.is_object() && !a.is_null()) {
             return bad("attributes must be a JSON object");
@@ -222,6 +333,33 @@ pub(crate) mod f {
     pub const OUTPUT: &str = "output";
     pub const ATTRIBUTES: &str = "attributes";
     pub const EVENTS: &str = "events";
+    // The usage, time and cost fields of ANU-43, of spans, summaries (tr), saved-sum rows (ru) and session rows (ss).
+    pub const CACHE_READ_TOKENS: &str = "cache_read_tokens";
+    pub const CACHE_WRITE_TOKENS: &str = "cache_write_tokens";
+    pub const REASONING_TOKENS: &str = "reasoning_tokens";
+    /// Time to first token, ms after the start of the span.
+    pub const FIRST_TOKEN_MS: &str = "first_token_ms";
+    pub const INPUT_COST_NANOS: &str = "input_cost_nanos";
+    pub const OUTPUT_COST_NANOS: &str = "output_cost_nanos";
+    pub const COST_COMPUTED: &str = "cost_computed";
+    pub const TR_CACHE_READ_TOKENS: &str = "tr_cache_read_tokens";
+    pub const TR_CACHE_WRITE_TOKENS: &str = "tr_cache_write_tokens";
+    pub const TR_REASONING_TOKENS: &str = "tr_reasoning_tokens";
+    pub const TR_INPUT_COST_NANOS: &str = "tr_input_cost_nanos";
+    pub const TR_OUTPUT_COST_NANOS: &str = "tr_output_cost_nanos";
+    /// Ms from the start of the trace to its first token.
+    pub const TR_FIRST_TOKEN_MS: &str = "tr_first_token_ms";
+    /// (low, high) 64 bits of the sums that came after the first four, in the order of `rollup::values`.
+    pub const RU_MORE: [(&str, &str); 6] = [
+        ("ru_cache_read_lo", "ru_cache_read_hi"),
+        ("ru_cache_write_lo", "ru_cache_write_hi"),
+        ("ru_reasoning_lo", "ru_reasoning_hi"),
+        ("ru_input_cost_lo", "ru_input_cost_hi"),
+        ("ru_output_cost_lo", "ru_output_cost_hi"),
+        ("ru_first_token_lo", "ru_first_token_hi"),
+    ];
+    pub const SS_MORE: [&str; 5] =
+        ["ss_cache_read_tokens", "ss_cache_write_tokens", "ss_reasoning_tokens", "ss_input_cost_nanos", "ss_output_cost_nanos"];
     // trace summary
     pub const TR_ID: &str = "tr_id";
     pub const TR_STARTED_AT: &str = "tr_started_at";
@@ -312,6 +450,20 @@ pub(crate) struct Fields {
     pub output: Field,
     pub attributes: Field,
     pub events: Field,
+    pub cache_read_tokens: Field,
+    pub cache_write_tokens: Field,
+    pub reasoning_tokens: Field,
+    pub first_token_ms: Field,
+    pub input_cost_nanos: Field,
+    pub output_cost_nanos: Field,
+    pub cost_computed: Field,
+    /// Of a summary: cache read, cache write and reasoning tokens, input cost, output cost.
+    pub tr_more: [Field; 5],
+    pub tr_first_token_ms: Field,
+    /// Saved sums after the first four (`ru_sums`), in the order of `rollup::values`.
+    pub ru_more: [(Field, Field); 6],
+    /// Of a session row, after `ss_counts`: cache read, cache write and reasoning tokens, input cost, output cost.
+    pub ss_more: [Field; 5],
     pub tr_id: Field,
     pub tr_started_at: Field,
     pub tr_ended_at: Field,
@@ -400,6 +552,17 @@ pub(crate) fn schema() -> Schema {
     // `{"gen_ai": {"request": {"model": ..}}}` are both found with the path `gen_ai.request.model`.
     b.add_json_field(f::ATTRIBUTES, JsonObjectOptions::default().set_stored().set_indexing_options(raw).set_expand_dots_enabled());
     b.add_text_field(f::EVENTS, stored.clone());
+    // Written only when the span has the value (more than 0 for the counts), so a span without them costs nothing.
+    for name in [f::CACHE_READ_TOKENS, f::CACHE_WRITE_TOKENS, f::REASONING_TOKENS, f::FIRST_TOKEN_MS, f::INPUT_COST_NANOS, f::OUTPUT_COST_NANOS] {
+        b.add_u64_field(name, FAST | STORED);
+    }
+    b.add_bool_field(f::COST_COMPUTED, STORED);
+    for name in [f::TR_CACHE_READ_TOKENS, f::TR_CACHE_WRITE_TOKENS, f::TR_REASONING_TOKENS, f::TR_INPUT_COST_NANOS, f::TR_OUTPUT_COST_NANOS, f::TR_FIRST_TOKEN_MS] {
+        b.add_u64_field(name, FAST);
+    }
+    for name in f::RU_MORE.iter().flat_map(|(lo, hi)| [*lo, *hi]).chain(f::SS_MORE) {
+        b.add_u64_field(name, FAST);
+    }
 
     b.add_text_field(f::TR_ID, term_only.clone());
     b.add_i64_field(f::TR_STARTED_AT, INDEXED | FAST);
@@ -442,7 +605,8 @@ pub(crate) fn schema() -> Schema {
 }
 
 /// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`). 6: the tokenizer (pairs, marks, case rules).
-pub(crate) const SCHEMA_VERSION: u32 = 6;
+/// 7: cached and reasoning tokens, time to first token, input and output cost, on spans, summaries, saved sums and session rows.
+pub(crate) const SCHEMA_VERSION: u32 = 7;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -478,6 +642,35 @@ impl Fields {
             output: g(f::OUTPUT)?,
             attributes: g(f::ATTRIBUTES)?,
             events: g(f::EVENTS)?,
+            cache_read_tokens: g(f::CACHE_READ_TOKENS)?,
+            cache_write_tokens: g(f::CACHE_WRITE_TOKENS)?,
+            reasoning_tokens: g(f::REASONING_TOKENS)?,
+            first_token_ms: g(f::FIRST_TOKEN_MS)?,
+            input_cost_nanos: g(f::INPUT_COST_NANOS)?,
+            output_cost_nanos: g(f::OUTPUT_COST_NANOS)?,
+            cost_computed: g(f::COST_COMPUTED)?,
+            tr_more: [
+                g(f::TR_CACHE_READ_TOKENS)?,
+                g(f::TR_CACHE_WRITE_TOKENS)?,
+                g(f::TR_REASONING_TOKENS)?,
+                g(f::TR_INPUT_COST_NANOS)?,
+                g(f::TR_OUTPUT_COST_NANOS)?,
+            ],
+            tr_first_token_ms: g(f::TR_FIRST_TOKEN_MS)?,
+            ru_more: {
+                let mut more = [(g(f::RU_COUNT)?, g(f::RU_COUNT)?); 6];
+                for (m, (lo, hi)) in more.iter_mut().zip(f::RU_MORE) {
+                    *m = (g(lo)?, g(hi)?);
+                }
+                more
+            },
+            ss_more: {
+                let mut more = [g(f::SS_ID)?; 5];
+                for (m, name) in more.iter_mut().zip(f::SS_MORE) {
+                    *m = g(name)?;
+                }
+                more
+            },
             tr_id: g(f::TR_ID)?,
             tr_started_at: g(f::TR_STARTED_AT)?,
             tr_ended_at: g(f::TR_ENDED_AT)?,
@@ -571,6 +764,20 @@ impl Fields {
         d.add_u64(self.input_tokens, s.input_tokens);
         d.add_u64(self.output_tokens, s.output_tokens);
         d.add_u64(self.total_tokens, s.input_tokens + s.output_tokens); // no overflow: validated
+        // The parts of the two counts: never added to the total.
+        for (field, n) in [(self.cache_read_tokens, s.cache_read_tokens), (self.cache_write_tokens, s.cache_write_tokens), (self.reasoning_tokens, s.reasoning_tokens)] {
+            if n > 0 {
+                d.add_u64(field, n);
+            }
+        }
+        for (field, n) in [(self.first_token_ms, s.time_to_first_token_ms), (self.input_cost_nanos, s.input_cost.map(nanos)), (self.output_cost_nanos, s.output_cost.map(nanos))] {
+            if let Some(n) = n {
+                d.add_u64(field, n);
+            }
+        }
+        if s.cost_computed {
+            d.add_bool(self.cost_computed, true);
+        }
         match s.status {
             Status::Unset => {}
             Status::Ok => d.add_text(self.status, "ok"),
@@ -621,6 +828,13 @@ impl Fields {
             output: s(self.output).unwrap_or_default(),
             attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
             events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),
+            cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
+            cache_write_tokens: u(self.cache_write_tokens).unwrap_or_default(),
+            reasoning_tokens: u(self.reasoning_tokens).unwrap_or_default(),
+            time_to_first_token_ms: u(self.first_token_ms),
+            input_cost: u(self.input_cost_nanos).map(|n| n as f64 / 1e9),
+            output_cost: u(self.output_cost_nanos).map(|n| n as f64 / 1e9),
+            cost_computed: d.get_first(self.cost_computed).and_then(|v| v.as_bool()).unwrap_or(false),
         }
     }
 }

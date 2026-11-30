@@ -31,7 +31,7 @@ use tantivy::query::BooleanQuery;
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::query::{default_limit, limit_or_default, term, time_range, Pos, TraceColumns, LIST_SESSIONS, LIST_TRACES};
+use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Pos, TraceColumns, LIST_SESSIONS, LIST_TRACES};
 use crate::span::{f, Fields, DOC_SESSION};
 use crate::trace::Summary;
 use crate::{Result, Sort, Store, TraceRef};
@@ -85,6 +85,18 @@ pub struct SessionRef {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_nanos: u64,
+    /// Parts of `input_tokens`, of `output_tokens` and of `cost_nanos` (`Span::cache_read_tokens` and the fields
+    /// after it), summed over the traces. Left out of the JSON when 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_read_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub input_cost_nanos: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub output_cost_nanos: u64,
     pub first_trace_id: String,
     pub last_trace_id: String,
     /// The first `SESSION_PREVIEW_CHARS` characters of the input of the first trace (`TraceQuery::preview_chars`).
@@ -117,9 +129,27 @@ pub(crate) struct Part {
     user: Option<String>,
     started_at: i64,
     ended_at: Option<i64>,
-    /// Spans, failed spans, input tokens, output tokens, cost.
-    sums: [u64; 5],
+    /// Spans, failed spans, input tokens, output tokens, cost; cache read, cache write and reasoning tokens, input
+    /// cost, output cost.
+    sums: [u64; SUMS],
 }
+
+/// The sums of a session row.
+const SUMS: usize = 10;
+
+/// The summary columns of the sums, in their order.
+const TR_SUMS: [&str; SUMS] = [
+    f::TR_SPAN_COUNT,
+    f::TR_ERROR_COUNT,
+    f::TR_INPUT_TOKENS,
+    f::TR_OUTPUT_TOKENS,
+    f::TR_COST_NANOS,
+    f::TR_CACHE_READ_TOKENS,
+    f::TR_CACHE_WRITE_TOKENS,
+    f::TR_REASONING_TOKENS,
+    f::TR_INPUT_COST_NANOS,
+    f::TR_OUTPUT_COST_NANOS,
+];
 
 impl Part {
     pub fn of(trace_id: &str, s: &Summary) -> Part {
@@ -128,7 +158,10 @@ impl Part {
             user: s.user.clone(),
             started_at: s.started_at,
             ended_at: s.ended_at,
-            sums: [s.span_count, s.error_count, s.input_tokens, s.output_tokens, s.cost_nanos],
+            sums: {
+                let [read, write, reasoning, input_cost, output_cost] = s.more;
+                [s.span_count, s.error_count, s.input_tokens, s.output_tokens, s.cost_nanos, read, write, reasoning, input_cost, output_cost]
+            },
         }
     }
 }
@@ -138,7 +171,7 @@ impl Part {
 #[derive(Default)]
 struct Row {
     traces: u64,
-    sums: [u64; 5],
+    sums: [u64; SUMS],
     ended_at: Option<i64>,
     first: Option<(i64, String)>,
     last: Option<(i64, String)>,
@@ -146,7 +179,7 @@ struct Row {
 }
 
 impl Row {
-    fn count(&mut self, sums: [u64; 5], ended_at: Option<i64>) {
+    fn count(&mut self, sums: [u64; SUMS], ended_at: Option<i64>) {
         self.traces += 1;
         for (a, b) in self.sums.iter_mut().zip(sums) {
             *a = a.saturating_add(b);
@@ -192,6 +225,12 @@ impl Row {
         for (field, v) in fs.ss_counts.iter().zip([self.traces].into_iter().chain(self.sums)) {
             d.add_u64(*field, v);
         }
+        // The sums after the first five: only those above 0.
+        for (field, v) in fs.ss_more.iter().zip(&self.sums[5..]) {
+            if *v > 0 {
+                d.add_u64(*field, *v);
+            }
+        }
         for (field, v) in fs.ss_ends.iter().zip([first.1, last.1]) {
             d.add_text(*field, v);
         }
@@ -212,7 +251,7 @@ struct SummaryColumns {
     num: Column<u64>,
     start: Column<i64>,
     end: Column<i64>,
-    /// Spans, failed spans, input tokens, output tokens, cost.
+    /// `TR_SUMS`.
     sums: Vec<Column<u64>>,
     ids: StrColumn,
     users: Option<StrColumn>,
@@ -221,7 +260,7 @@ struct SummaryColumns {
 impl SummaryColumns {
     fn open(seg: &SegmentReader) -> Result<SummaryColumns> {
         let ff = seg.fast_fields();
-        let sums = [f::TR_SPAN_COUNT, f::TR_ERROR_COUNT, f::TR_INPUT_TOKENS, f::TR_OUTPUT_TOKENS, f::TR_COST_NANOS];
+        let sums = TR_SUMS;
         Ok(SummaryColumns {
             num: ff.u64(f::TRACE_NUM)?,
             start: ff.i64(f::TR_STARTED_AT)?,
@@ -240,7 +279,7 @@ impl SummaryColumns {
         let mut doc = postings.doc();
         while doc != TERMINATED {
             if !seg.is_deleted(doc) && self.num.first(doc).is_none_or(|n| !skip(n)) {
-                let mut s = [0u64; 5];
+                let mut s = [0u64; SUMS];
                 for (v, c) in s.iter_mut().zip(&self.sums) {
                     *v = c.first(doc).unwrap_or(0);
                 }
@@ -324,12 +363,12 @@ struct RowColumns {
 impl RowColumns {
     fn open(seg: &SegmentReader) -> Result<RowColumns> {
         let ff = seg.fast_fields();
-        let counts = [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS];
+        let counts = [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS].into_iter().chain(f::SS_MORE);
         Ok(RowColumns {
             user: ff.str(f::SS_USER)?,
             started_at: ff.i64(f::SS_STARTED_AT)?,
             ended_at: ff.i64(f::SS_ENDED_AT)?,
-            counts: counts.iter().map(|n| ff.u64(n)).collect::<tantivy::Result<_>>()?,
+            counts: counts.map(|n| ff.u64(n)).collect::<tantivy::Result<_>>()?,
             ends: [f::SS_FIRST_TRACE, f::SS_LAST_TRACE].iter().map(|n| ff.str(n)).collect::<tantivy::Result<_>>()?,
         })
     }
@@ -396,6 +435,11 @@ impl Store {
                 input_tokens: n(3),
                 output_tokens: n(4),
                 cost_nanos: n(5),
+                cache_read_tokens: n(6),
+                cache_write_tokens: n(7),
+                reasoning_tokens: n(8),
+                input_cost_nanos: n(9),
+                output_cost_nanos: n(10),
                 first_trace_id: text(c.ends[0].as_ref(), d)?.unwrap_or_default(),
                 last_trace_id: text(c.ends[1].as_ref(), d)?.unwrap_or_default(),
                 first_input: String::new(),

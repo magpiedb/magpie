@@ -8,6 +8,8 @@
 //! Also read: the older GenAI names (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.usage.prompt_tokens`, the
 //! message events), OpenLLMetry's numbered `gen_ai.prompt.N.*`, and clear names of two other instrumentations:
 //! Vercel AI SDK (`ai.*`) and OpenInference (`input.value`, `llm.*`). The table is in the server README.
+//!
+//! Usage (cached and reasoning tokens, time to first token, cost): the names and the rules are at `usage`.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +20,7 @@ use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;
 use serde_json::{json, Map, Value};
 
 /// Bump when the same OTLP input would give a different Magpie span.
-pub const MAPPING_VERSION: u32 = 1;
+pub const MAPPING_VERSION: u32 = 2;
 /// The GenAI semantic-convention release this mapping follows.
 pub const SEMCONV: &str = "semantic-conventions-genai v0.1.0";
 
@@ -34,6 +36,40 @@ const INPUT_TOKENS: &[&str] = &[
 ];
 const OUTPUT_TOKENS: &[&str] =
     &["gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion", "ai.usage.outputTokens", "ai.usage.completionTokens"];
+// The parts of the two counts. The conventions say that they are INSIDE `gen_ai.usage.input_tokens` and
+// `gen_ai.usage.output_tokens` (registry notes of GenAI v0.1.0: "SHOULD include cached tokens", "SHOULD be included
+// in"), and Magpie keeps them so.
+const CACHE_READ_TOKENS: &[&str] = &[
+    "gen_ai.usage.cache_read.input_tokens",        // semconv 1.40 and later
+    "gen_ai.usage.cache_read_input_tokens",        // OpenLLMetry, before the dotted names
+    "llm.token_count.prompt_details.cache_read",   // OpenInference
+    "ai.usage.inputTokenDetails.cacheReadTokens",  // Vercel AI SDK
+    "ai.usage.cachedInputTokens",                  // Vercel AI SDK
+];
+const CACHE_WRITE_TOKENS: &[&str] = &[
+    "gen_ai.usage.cache_write.input_tokens",       // GenAI conventions v0.1.0
+    "gen_ai.usage.cache_creation.input_tokens",    // semconv 1.40 and 1.41
+    "gen_ai.usage.cache_creation_input_tokens",    // OpenLLMetry, before the dotted names
+    "llm.token_count.prompt_details.cache_write",  // OpenInference
+    "ai.usage.inputTokenDetails.cacheWriteTokens", // Vercel AI SDK
+];
+const REASONING_TOKENS: &[&str] = &[
+    "gen_ai.usage.reasoning.output_tokens",         // semconv 1.41 and later
+    "gen_ai.usage.reasoning_tokens",                // OpenLLMetry
+    "llm.token_count.completion_details.reasoning", // OpenInference
+    "ai.usage.outputTokenDetails.reasoningTokens",  // Vercel AI SDK
+    "ai.usage.reasoningTokens",                     // Vercel AI SDK
+];
+/// Time to first token in seconds (semconv 1.41 and later; the same value as the metric
+/// `gen_ai.client.inference.time_to_first_chunk`).
+const FIRST_TOKEN_SECONDS: &[&str] = &["gen_ai.response.time_to_first_chunk"];
+/// The same in milliseconds: the Vercel AI SDK, on the span or on its `ai.stream.firstChunk` event.
+const FIRST_TOKEN_MS: &[&str] = &["ai.response.msToFirstChunk", "ai.stream.msToFirstChunk"];
+// Cost in US dollars. The GenAI conventions have no cost attribute. `gen_ai.usage.cost` is what Langfuse reads
+// as the total and what OpenLIT sends; the `llm.cost.*` names are OpenInference's.
+const COST: &[&str] = &["gen_ai.usage.cost", "llm.cost.total"];
+const INPUT_COST: &[&str] = &["llm.cost.prompt"];
+const OUTPUT_COST: &[&str] = &["llm.cost.completion"];
 const MODEL: &[&str] = &["gen_ai.response.model", "gen_ai.request.model", "llm.model_name", "ai.response.model", "ai.model.id"];
 const USER: &[&str] = &["user.id", "enduser.id", "ai.telemetry.metadata.userId"];
 const SESSION: &[&str] = &["session.id", "gen_ai.conversation.id", "ai.telemetry.metadata.sessionId"];
@@ -128,14 +164,9 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
     let kind = span_kind(&a, &name, kind);
     // Agent, workflow and framework spans report the sum of the model calls under them. Counting both would
     // count the same tokens twice in trace totals and sums, so tokens are taken from model calls only.
-    let (input_tokens, output_tokens) = if matches!(kind.as_str(), "model_generation" | "embeddings") {
-        (take_count(&mut a, INPUT_TOKENS).unwrap_or(0), take_count(&mut a, OUTPUT_TOKENS).unwrap_or(0))
-    } else {
-        (0, 0)
-    };
-    if input_tokens.checked_add(output_tokens).is_none() {
-        return Err("input + output tokens do not fit in 64 bits".into());
-    }
+    // The same holds for the parts of the counts, the cost and the time to first token.
+    let u = if matches!(kind.as_str(), "model_generation" | "embeddings") { usage(&mut a, &events)? } else { Usage::default() };
+    let (input_tokens, output_tokens) = (u.input_tokens, u.output_tokens);
     let model = take_str(&mut a, MODEL);
     let user_id = take_str(&mut a, USER).or_else(|| origin.user_id.clone());
     let session_id = take_str(&mut a, SESSION).or_else(|| origin.session_id.clone());
@@ -172,14 +203,85 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
         ended_at,
         input_tokens,
         output_tokens,
-        cost: None,
+        cost: u.cost,
         status,
         error,
         input,
         output,
         attributes: Some(Value::Object(a)),
         events: (!events.is_empty()).then_some(Value::Array(events)),
+        cache_read_tokens: u.cache_read_tokens,
+        cache_write_tokens: u.cache_write_tokens,
+        reasoning_tokens: u.reasoning_tokens,
+        time_to_first_token_ms: u.time_to_first_token_ms,
+        input_cost: u.input_cost,
+        output_cost: u.output_cost,
+        cost_computed: false, // the store sets it when it computes the cost from its price table
     })
+}
+
+/// What a model call says about its tokens, its cost and its first token.
+#[derive(Default)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    reasoning_tokens: u64,
+    time_to_first_token_ms: Option<u64>,
+    cost: Option<f64>,
+    input_cost: Option<f64>,
+    output_cost: Option<f64>,
+}
+
+/// The usage of a model call, from its attributes (taken out of `a`) and events.
+///
+/// Tokens. Magpie's `input_tokens` is every input token, the cached ones too, and `output_tokens` is every output
+/// token, the reasoning ones too: the rule of the conventions. A sender that follows it gives parts that are not
+/// above their whole. When a part IS above its whole, the sender left the parts out of the count (Anthropic's API
+/// reports its input tokens without the cached ones, Google's its output tokens without the thinking ones, and
+/// some instrumentations pass that on). Then the parts are added to the count, and the count as it came stays in
+/// the attributes as `magpie.usage.input_tokens_reported` / `magpie.usage.output_tokens_reported`. A sender that
+/// leaves the parts out while they are smaller than the count cannot be told from one that follows the rule: its
+/// counts are taken as they are.
+///
+/// Time to first token: seconds in `gen_ai.response.time_to_first_chunk`, milliseconds in the Vercel AI SDK's
+/// names, on the span or on its `ai.stream.firstChunk` event. Kept as whole milliseconds.
+///
+/// Cost: dollars, when the sender gives one. A cost that is not a number from 0 to 1.8e10 is left in the
+/// attributes and not taken. (With no cost, the store computes one from its price table, if it has one.)
+fn usage(a: &mut Attrs, events: &[Value]) -> Result<Usage, String> {
+    let mut u = Usage {
+        input_tokens: take_count(a, INPUT_TOKENS).unwrap_or(0),
+        output_tokens: take_count(a, OUTPUT_TOKENS).unwrap_or(0),
+        cache_read_tokens: take_count(a, CACHE_READ_TOKENS).unwrap_or(0),
+        cache_write_tokens: take_count(a, CACHE_WRITE_TOKENS).unwrap_or(0),
+        reasoning_tokens: take_count(a, REASONING_TOKENS).unwrap_or(0),
+        cost: take_dollars(a, COST),
+        input_cost: take_dollars(a, INPUT_COST),
+        output_cost: take_dollars(a, OUTPUT_COST),
+        ..Default::default()
+    };
+    let too_big = || "the token counts do not fit in 64 bits".to_string();
+    let cached = u.cache_read_tokens.checked_add(u.cache_write_tokens).ok_or_else(too_big)?;
+    if cached > u.input_tokens {
+        a.insert("magpie.usage.input_tokens_reported".into(), u.input_tokens.into());
+        u.input_tokens = u.input_tokens.checked_add(cached).ok_or_else(too_big)?;
+    }
+    if u.reasoning_tokens > u.output_tokens {
+        a.insert("magpie.usage.output_tokens_reported".into(), u.output_tokens.into());
+        u.output_tokens = u.output_tokens.checked_add(u.reasoning_tokens).ok_or_else(too_big)?;
+    }
+    if u.input_tokens.checked_add(u.output_tokens).is_none() {
+        return Err("input + output tokens do not fit in 64 bits".into());
+    }
+    // Whole milliseconds (the SDKs send fractions of them too). A time below 0 or not a number is not taken.
+    let ms = |ms: f64| (0.0..1.8e19).contains(&ms).then(|| ms.round() as u64);
+    u.time_to_first_token_ms = take_number(a, FIRST_TOKEN_SECONDS, |s| ms(s * 1000.0)).or_else(|| take_number(a, FIRST_TOKEN_MS, ms)).or_else(|| {
+        let e = events.iter().find(|e| e["name"] == "ai.stream.firstChunk")?;
+        FIRST_TOKEN_MS.iter().find_map(|k| e["attributes"].get(*k)?.as_f64().and_then(ms))
+    });
+    Ok(u)
 }
 
 /// `gen_ai.operation.name` (or the first word of the span name, the convention's `{operation} {model}`), else
@@ -401,6 +503,27 @@ fn take_count(a: &mut Attrs, keys: &[&str]) -> Option<u64> {
     None
 }
 
+/// Removes and returns the first of `keys` that holds a number (also as a string) that `f` takes.
+fn take_number<T>(a: &mut Attrs, keys: &[&str], f: impl Fn(f64) -> Option<T>) -> Option<T> {
+    for k in keys {
+        let n = match a.get(*k) {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().parse().ok(),
+            _ => None,
+        };
+        if let Some(v) = n.and_then(&f) {
+            a.remove(*k);
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Removes and returns the first of `keys` that holds a cost the store takes: a number from 0 to 1.8e10 dollars.
+fn take_dollars(a: &mut Attrs, keys: &[&str]) -> Option<f64> {
+    take_number(a, keys, |c| (0.0..=1.8e10).contains(&c).then_some(c))
+}
+
 /// Removes and returns the first of `keys` that is set (not null, not "").
 fn take_any(a: &mut Attrs, keys: &[&str]) -> Option<Value> {
     keys.iter().find_map(|k| match a.remove(*k) {
@@ -607,6 +730,175 @@ mod tests {
         assert_eq!(s.kind, "agent_run");
         assert_eq!(s.input_tokens, 0);
         assert_eq!(attr(&s, "gen_ai.usage.input_tokens"), Some(&json!(500)));
+    }
+
+    fn chat(attrs: &[(&str, Value)]) -> Span {
+        let mut all = vec![("gen_ai.operation.name", json!("chat"))];
+        all.extend(attrs.iter().cloned());
+        map(span("chat m", &all), &Origin::default()).unwrap()
+    }
+
+    /// What `usage` took: input, cache read, cache write, output, reasoning tokens.
+    fn tokens(s: &Span) -> (u64, u64, u64, u64, u64) {
+        (s.input_tokens, s.cache_read_tokens, s.cache_write_tokens, s.output_tokens, s.reasoning_tokens)
+    }
+
+    /// The names of the GenAI conventions v0.1.0, with the numbers of the registry's own examples: the note of
+    /// `gen_ai.usage.input_tokens` (100 text tokens of which 40 cached, and 200 image tokens: 300 and 40), and the
+    /// example values of the other attributes (cache write 25, output 180, reasoning 50, first chunk after 0.5 s).
+    #[test]
+    fn usage_of_the_current_conventions() {
+        let s = chat(&[
+            ("gen_ai.usage.input_tokens", json!(300)),
+            ("gen_ai.usage.cache_read.input_tokens", json!(40)),
+            ("gen_ai.usage.text.input_tokens", json!(100)),
+            ("gen_ai.usage.text.cache_read.input_tokens", json!(40)),
+            ("gen_ai.usage.image.input_tokens", json!(200)),
+            ("gen_ai.usage.cache_write.input_tokens", json!(25)),
+            ("gen_ai.usage.output_tokens", json!(180)),
+            ("gen_ai.usage.reasoning.output_tokens", json!(50)),
+            ("gen_ai.request.stream", json!(true)),
+            ("gen_ai.response.time_to_first_chunk", json!(0.5)),
+        ]);
+        // The parts are inside the counts: nothing is added.
+        assert_eq!(tokens(&s), (300, 40, 25, 180, 50));
+        assert_eq!(s.time_to_first_token_ms, Some(500));
+        assert_eq!((s.cost, s.input_cost, s.output_cost, s.cost_computed), (None, None, None, false));
+        for k in ["gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.reasoning.output_tokens", "gen_ai.response.time_to_first_chunk"] {
+            assert_eq!(attr(&s, k), None, "{k}");
+        }
+        // Not mapped (tokens by kind of content): kept as attributes.
+        assert_eq!(attr(&s, "gen_ai.usage.image.input_tokens"), Some(&json!(200)));
+        assert_eq!(attr(&s, "magpie.usage.input_tokens_reported"), None);
+        s.validate().unwrap();
+
+        // OpenAI's reasoning guide shows this usage of a Responses call: input 75, output 1186 of which 1024
+        // reasoning, total 1261. The reasoning tokens are in the output count once.
+        let s = chat(&[("gen_ai.usage.input_tokens", json!(75)), ("gen_ai.usage.output_tokens", json!(1186)), ("gen_ai.usage.reasoning.output_tokens", json!(1024))]);
+        assert_eq!((tokens(&s), s.input_tokens + s.output_tokens), ((75, 0, 0, 1186, 1024), 1261));
+    }
+
+    /// A sender that leaves the parts out of the counts (Anthropic's API reports input tokens without the cached
+    /// ones, Google's output tokens without the thinking ones; the numbers here are made up). A part above its
+    /// whole shows it: the parts are added, and the count as it came stays in the attributes.
+    #[test]
+    fn usage_with_the_parts_left_out_of_the_counts() {
+        let s = chat(&[
+            ("gen_ai.usage.input_tokens", json!(12)),
+            ("gen_ai.usage.cache_read.input_tokens", json!(2000)),
+            ("gen_ai.usage.cache_creation.input_tokens", json!(300)), // the name of semconv 1.40 and 1.41
+            ("gen_ai.usage.output_tokens", json!(20)),
+            ("gen_ai.usage.reasoning.output_tokens", json!(100)),
+        ]);
+        assert_eq!(tokens(&s), (2312, 2000, 300, 120, 100));
+        assert_eq!(attr(&s, "magpie.usage.input_tokens_reported"), Some(&json!(12)));
+        assert_eq!(attr(&s, "magpie.usage.output_tokens_reported"), Some(&json!(20)));
+        s.validate().unwrap();
+        // Parts as large as the whole are inside it: all of the input came from the cache.
+        let s = chat(&[("gen_ai.usage.input_tokens", json!(500)), ("gen_ai.usage.cache_read.input_tokens", json!(500))]);
+        assert_eq!((tokens(&s), attr(&s, "magpie.usage.input_tokens_reported")), ((500, 500, 0, 0, 0), None));
+        // Counts that do not fit are refused, not wrapped.
+        let big = span("chat m", &[("gen_ai.usage.cache_read.input_tokens", json!("18446744073709551615")), ("gen_ai.usage.cache_write.input_tokens", json!(1))]);
+        assert!(map(big, &Origin::default()).unwrap_err().contains("64 bits"));
+        let big = span("chat m", &[("gen_ai.usage.input_tokens", json!(5)), ("gen_ai.usage.cache_read.input_tokens", json!("18446744073709551615"))]);
+        assert!(map(big, &Origin::default()).unwrap_err().contains("64 bits"));
+    }
+
+    /// The names of other instrumentations, as their public sources give them: OpenLLMetry's names with
+    /// underscores, OpenInference's `llm.token_count.*` and `llm.cost.*`, the Vercel AI SDK's `ai.usage.*` and
+    /// `ai.response.msToFirstChunk`, and `gen_ai.usage.cost`.
+    #[test]
+    fn usage_names_of_other_instrumentations() {
+        let s = chat(&[
+            ("gen_ai.usage.input_tokens", json!(1000)),
+            ("gen_ai.usage.output_tokens", json!(200)),
+            ("gen_ai.usage.cache_read_input_tokens", json!(600)),
+            ("gen_ai.usage.cache_creation_input_tokens", json!(100)),
+            ("gen_ai.usage.reasoning_tokens", json!(64)),
+            ("gen_ai.usage.cost", json!(0.0042)),
+        ]);
+        assert_eq!((tokens(&s), s.cost, s.input_cost), ((1000, 600, 100, 200, 64), Some(0.0042), None));
+        assert_eq!(attr(&s, "gen_ai.usage.cost"), None);
+
+        let s = map(
+            span(
+                "ChatCompletion",
+                &[
+                    ("openinference.span.kind", json!("LLM")),
+                    ("llm.token_count.prompt", json!(1000)),
+                    ("llm.token_count.prompt_details.cache_read", json!(600)),
+                    ("llm.token_count.prompt_details.cache_write", json!(100)),
+                    ("llm.token_count.completion", json!(200)),
+                    ("llm.token_count.completion_details.reasoning", json!(64)),
+                    ("llm.cost.prompt", json!(0.0015)),
+                    ("llm.cost.completion", json!(0.003)),
+                    ("llm.cost.total", json!(0.0045)),
+                ],
+            ),
+            &Origin::default(),
+        )
+        .unwrap();
+        assert_eq!(tokens(&s), (1000, 600, 100, 200, 64));
+        assert_eq!((s.cost, s.input_cost, s.output_cost), (Some(0.0045), Some(0.0015), Some(0.003)));
+
+        let ai = |extra: &[(&str, Value)]| {
+            let mut a = vec![
+                ("ai.operationId", json!("ai.streamText.doStream")),
+                ("ai.usage.inputTokens", json!(1000)),
+                ("ai.usage.outputTokens", json!(200)),
+                ("ai.usage.cachedInputTokens", json!(600)),
+                ("ai.usage.inputTokenDetails.cacheReadTokens", json!(600)),
+                ("ai.usage.inputTokenDetails.cacheWriteTokens", json!(100)),
+                ("ai.usage.reasoningTokens", json!(64)),
+            ];
+            a.extend(extra.iter().cloned());
+            span("ai.streamText.doStream", &a)
+        };
+        let s = map(ai(&[("ai.response.msToFirstChunk", json!(312.4))]), &Origin::default()).unwrap();
+        assert_eq!((s.kind.as_str(), tokens(&s), s.time_to_first_token_ms), ("model_generation", (1000, 600, 100, 200, 64), Some(312)));
+        // The time on the event of the first chunk, when the span has none.
+        let mut o = ai(&[]);
+        o.events = vec![Event { name: "ai.stream.firstChunk".into(), attributes: vec![kv("ai.response.msToFirstChunk", json!(87))], ..Default::default() }];
+        assert_eq!(map(o, &Origin::default()).unwrap().time_to_first_token_ms, Some(87));
+    }
+
+    /// Usage is taken from model calls only (an agent span repeats the sums of the calls under it), and a value
+    /// that is not a count, a cost or a time is left where it is.
+    #[test]
+    fn usage_that_is_not_taken() {
+        let s = map(
+            span(
+                "invoke_agent support",
+                &[
+                    ("gen_ai.operation.name", json!("invoke_agent")),
+                    ("gen_ai.usage.input_tokens", json!(500)),
+                    ("gen_ai.usage.cache_read.input_tokens", json!(400)),
+                    ("gen_ai.usage.cost", json!(1.5)),
+                    ("gen_ai.response.time_to_first_chunk", json!(0.2)),
+                ],
+            ),
+            &Origin::default(),
+        )
+        .unwrap();
+        assert_eq!((tokens(&s), s.cost, s.time_to_first_token_ms), ((0, 0, 0, 0, 0), None, None));
+        assert_eq!(attr(&s, "gen_ai.usage.cache_read.input_tokens"), Some(&json!(400)));
+        assert_eq!(attr(&s, "gen_ai.usage.cost"), Some(&json!(1.5)));
+
+        let s = chat(&[
+            ("gen_ai.usage.cost", json!(-1.0)),
+            ("llm.cost.prompt", json!("a lot")),
+            ("llm.cost.completion", json!(2e10)),
+            ("gen_ai.response.time_to_first_chunk", json!(-0.5)),
+            ("gen_ai.usage.reasoning.output_tokens", json!(1.5)),
+        ]);
+        assert_eq!((s.cost, s.input_cost, s.output_cost, s.time_to_first_token_ms, s.reasoning_tokens), (None, None, None, None, 0));
+        for k in ["gen_ai.usage.cost", "llm.cost.prompt", "llm.cost.completion", "gen_ai.response.time_to_first_chunk", "gen_ai.usage.reasoning.output_tokens"] {
+            assert!(attr(&s, k).is_some(), "{k}");
+        }
+        s.validate().unwrap();
+        // A time to first chunk of whole seconds, and one that rounds to whole milliseconds.
+        assert_eq!(chat(&[("gen_ai.response.time_to_first_chunk", json!(2))]).time_to_first_token_ms, Some(2000));
+        assert_eq!(chat(&[("gen_ai.response.time_to_first_chunk", json!(0.0004))]).time_to_first_token_ms, Some(0));
     }
 
     #[test]

@@ -23,6 +23,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--grpc-addr 127.0.0.1:4317]   OTLP/gRPC
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
+  [--prices <json file>]         a price table: the cost of a span that comes with tokens and no cost is computed
+                                 from it when the span is written (README: Cost); default: no cost is computed
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)";
@@ -49,6 +51,8 @@ struct Args {
     durability: Durability,
     /// Keep spans this long (`Options::retention`), in every store. None: keep everything.
     retention: Option<Duration>,
+    /// A price table file (`Options::prices`), for every store.
+    prices: Option<PathBuf>,
     max_body: usize,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
@@ -103,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
         grpc: "127.0.0.1:4317".parse().unwrap(),
         durability: Durability::Disk,
         retention: None,
+        prices: None,
         max_body: 16 << 20,
         auth: AuthMode::None,
         keys_file: None,
@@ -132,6 +137,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
+            "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--auth" => {
                 a.auth = match value.as_str() {
                     "keys" => AuthMode::Keys,
@@ -218,10 +224,18 @@ async fn main() -> ExitCode {
             }
         },
     };
+    let prices = match a.prices.as_deref().map(magpie_server::prices).transpose() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let priced = prices.as_ref().map_or("no price table".to_string(), |p| format!("price table: {} model names", p.len()));
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
                 let t = Arc::new(t);
@@ -233,7 +247,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        match Store::open(&a.dir, Options { durability: a.durability, retention: a.retention, ..Options::default() }) {
+        match Store::open(&a.dir, Options { durability: a.durability, retention: a.retention, prices, ..Options::default() }) {
             Ok(s) => {
                 let s = Arc::new(s);
                 (Server::new(s.clone(), a.max_body), Some(s), None)
@@ -303,7 +317,7 @@ async fn main() -> ExitCode {
         _ => "no API keys".into(),
     };
     eprintln!(
-        "magpie-server: {what}; {auth}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
+        "magpie-server: {what}; {auth}; {priced}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
         if tls.is_some() { "https" } else { "http" },
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),

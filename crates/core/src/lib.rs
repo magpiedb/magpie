@@ -20,6 +20,7 @@ mod dir;
 mod export;
 mod merge;
 mod percentile;
+mod prices;
 mod query;
 mod rollup;
 mod score;
@@ -35,6 +36,7 @@ pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
     SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
+pub use prices::Prices;
 pub use score::Score;
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};

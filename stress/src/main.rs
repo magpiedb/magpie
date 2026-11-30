@@ -383,6 +383,21 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
         s.input_tokens = (h >> 16) % 500;
         s.output_tokens = (h >> 24) % 200;
         s.cost = Some((((h >> 32) % 1000) * 1000) as f64 / 1e9); // whole nano-dollars: the store rounds to them
+        // The usage fields, only on the end version: the upsert that ends a span must bring them into every sum.
+        // Parts of the tokens (never more than the whole) and of the cost (whole nano-dollars that add up to it).
+        match (h >> 44) % 3 {
+            0 => s.cache_read_tokens = s.input_tokens / 4,
+            1 => (s.cache_read_tokens, s.cache_write_tokens) = (s.input_tokens / 2, s.input_tokens / 8),
+            _ => {}
+        }
+        if (h >> 46) % 2 == 0 {
+            s.reasoning_tokens = s.output_tokens / 2;
+        }
+        if kind == "model_generation" {
+            s.time_to_first_token_ms = Some((h >> 48) % 700);
+            let input = ((h >> 32) % 1000) * 400;
+            (s.input_cost, s.output_cost) = (Some(input as f64 / 1e9), Some((((h >> 32) % 1000) * 1000 - input) as f64 / 1e9));
+        }
         if i > 0 && (h >> 40) % 11 == 0 {
             s.error = Some("boom".into());
         }
@@ -414,8 +429,19 @@ fn gen_score(t: u64, p: &str, v: f64) -> Score {
 }
 
 /// The trace summary that the spans of a trace must give (as get_trace returns them: sorted by start, span id).
+/// The six sums of the usage fields of a span: cache read, cache write and reasoning tokens, input cost and output
+/// cost (nano-dollars), time to first token (0: none).
+fn usage(s: &Span) -> [u64; 6] {
+    let nanos = |c: Option<f64>| c.map_or(0, |c| (c * 1e9).round() as u64);
+    [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, nanos(s.input_cost), nanos(s.output_cost), s.time_to_first_token_ms.unwrap_or(0)]
+}
+const USAGE: [Metric; 6] =
+    [Metric::CacheReadTokens, Metric::CacheWriteTokens, Metric::ReasoningTokens, Metric::InputCostNanos, Metric::OutputCostNanos, Metric::TimeToFirstTokenMs];
+
 fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
     let key = |s: &&Span| (s.started_at, s.span_id.clone());
+    let started_at = sp.iter().map(|s| s.started_at).min().unwrap();
+    let sum = |i: usize| sp.iter().map(|s| usage(s)[i]).sum::<u64>();
     let root = sp.iter().filter(|s| s.parent_span_id.is_none()).min_by_key(key).or_else(|| sp.iter().min_by_key(key)).unwrap();
     let first = |f: &dyn Fn(&Span) -> Option<String>| f(root).or_else(|| sp.iter().filter(|s| f(s).is_some()).min_by_key(key).and_then(|s| f(s)));
     TraceRef {
@@ -431,6 +457,13 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         input_tokens: sp.iter().map(|s| s.input_tokens).sum(),
         output_tokens: sp.iter().map(|s| s.output_tokens).sum(),
         cost_nanos: sp.iter().filter_map(|s| s.cost).map(|c| (c * 1e9).round() as u64).sum(),
+        cache_read_tokens: sum(0),
+        cache_write_tokens: sum(1),
+        reasoning_tokens: sum(2),
+        input_cost_nanos: sum(3),
+        output_cost_nanos: sum(4),
+        // the earliest first token of a span, from the start of the trace
+        time_to_first_token_ms: sp.iter().filter_map(|s| Some(s.started_at as u64 + s.time_to_first_token_ms?)).min().map(|t| t - started_at as u64),
         input_preview: None,
         output_preview: None,
     }
@@ -476,6 +509,11 @@ fn expect_sessions(traces: &std::collections::HashMap<String, Vec<Span>>) -> Vec
                 input_tokens: sum(&|t| t.input_tokens),
                 output_tokens: sum(&|t| t.output_tokens),
                 cost_nanos: sum(&|t| t.cost_nanos),
+                cache_read_tokens: sum(&|t| t.cache_read_tokens),
+                cache_write_tokens: sum(&|t| t.cache_write_tokens),
+                reasoning_tokens: sum(&|t| t.reasoning_tokens),
+                input_cost_nanos: sum(&|t| t.input_cost_nanos),
+                output_cost_nanos: sum(&|t| t.output_cost_nanos),
                 first_trace_id: v[0].0.trace_id.clone(),
                 last_trace_id: last.0.trace_id.clone(),
                 first_input: texts(&v[0]).0,
@@ -859,15 +897,18 @@ impl Model {
             Ok(g) if g.first().map(|r| (r.count, r.sums[0])) == Some((total, tokens)) || (total == 0 && g.is_empty()) => {}
             x => f.push(format!("aggregate(All) = {x:?}, expected ({total}, {tokens})")),
         }
-        // the saved sums of each hour: spans and input tokens
-        let mut hours: std::collections::BTreeMap<i64, (u64, u64)> = Default::default();
+        // the saved sums of each hour: spans, input tokens and the six usage sums
+        let mut hours: std::collections::BTreeMap<i64, (u64, u64, [u64; 6])> = Default::default();
         for s in self.traces.values().flatten() {
             let e = hours.entry(s.started_at.div_euclid(HOUR) * HOUR).or_default();
-            *e = (e.0 + 1, e.1 + s.input_tokens);
+            (e.0, e.1) = (e.0 + 1, e.1 + s.input_tokens);
+            e.2.iter_mut().zip(usage(s)).for_each(|(a, b)| *a += b);
         }
-        match st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &[Metric::InputTokens]) {
+        let metrics: Vec<Metric> = [Metric::InputTokens].into_iter().chain(USAGE).collect();
+        match st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &metrics) {
             Ok(g) => {
-                let got: std::collections::BTreeMap<i64, (u64, u64)> = g.iter().filter_map(|r| if let GroupKey::Time(t) = r.key { Some((t, (r.count, r.sums[0]))) } else { None }).collect();
+                let row = |r: &GroupRow| (r.count, r.sums[0], std::array::from_fn(|i| r.sums[i + 1]));
+                let got: std::collections::BTreeMap<i64, (u64, u64, [u64; 6])> = g.iter().filter_map(|r| if let GroupKey::Time(t) = r.key { Some((t, row(r))) } else { None }).collect();
                 if got != hours {
                     let d = hours.iter().find(|(h, v)| got.get(h) != Some(v)).map(|(h, v)| (*h, *v, got.get(h).copied()));
                     f.push(format!("sums per hour: {} rows, expected {}; first difference (hour, expected, got): {d:?}", got.len(), hours.len()));
@@ -1396,6 +1437,12 @@ fn light(s: &Span) -> TraceSpan {
         input_tokens: s.input_tokens,
         output_tokens: s.output_tokens,
         cost: s.cost,
+        cache_read_tokens: s.cache_read_tokens,
+        cache_write_tokens: s.cache_write_tokens,
+        reasoning_tokens: s.reasoning_tokens,
+        time_to_first_token_ms: s.time_to_first_token_ms,
+        input_cost: s.input_cost,
+        output_cost: s.output_cost,
     }
 }
 /// Bytes of a value as JSON, without building the text.

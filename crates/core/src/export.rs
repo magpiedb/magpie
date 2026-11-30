@@ -14,8 +14,8 @@ use tantivy::schema::{Field, OwnedValue, Value as _};
 use tantivy::store::StoreReader;
 use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument};
 
-use crate::query::{default_limit, limit_or_default, term, time_range, Hit, Pos};
-use crate::span::{f, Fields, DOC_SCORE};
+use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, Pos};
+use crate::span::{dollars, f, Fields, DOC_SCORE};
 use crate::{Filter, Result, Sort, Span, Store};
 
 /// The `Pos::list` of the light list: its cursors are refused by the other lists.
@@ -51,6 +51,19 @@ pub struct TraceSpan {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost: Option<f64>,
+    /// As in `Span`, and like there left out of the JSON when 0 or not set.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_read_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_to_first_token_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_cost: Option<f64>,
 }
 
 /// One page of `Store::trace_spans`.
@@ -102,6 +115,8 @@ struct SpanColumns {
     input_tokens: Column<u64>,
     output_tokens: Column<u64>,
     cost_nanos: Column<u64>,
+    /// Cache read, cache write and reasoning tokens, time to first token, input cost, output cost.
+    more: Vec<Column<u64>>,
     /// For the parent id: the only field of a row that is not a column.
     store: StoreReader,
 }
@@ -143,6 +158,10 @@ impl SpanColumns {
             input_tokens: ff.u64(f::INPUT_TOKENS)?,
             output_tokens: ff.u64(f::OUTPUT_TOKENS)?,
             cost_nanos: ff.u64(f::COST_NANOS)?,
+            more: [f::CACHE_READ_TOKENS, f::CACHE_WRITE_TOKENS, f::REASONING_TOKENS, f::FIRST_TOKEN_MS, f::INPUT_COST_NANOS, f::OUTPUT_COST_NANOS]
+                .iter()
+                .map(|name| ff.u64(name))
+                .collect::<tantivy::Result<_>>()?,
             // One block: the parents of a page are read in document order (`Store::trace_spans`).
             store: seg.get_store_reader(1)?,
         })
@@ -170,6 +189,12 @@ impl SpanColumns {
             input_tokens: self.input_tokens.first(doc).unwrap_or(0),
             output_tokens: self.output_tokens.first(doc).unwrap_or(0),
             cost: self.cost_nanos.first(doc).map(|n| n as f64 / 1e9),
+            cache_read_tokens: self.more[0].first(doc).unwrap_or(0),
+            cache_write_tokens: self.more[1].first(doc).unwrap_or(0),
+            reasoning_tokens: self.more[2].first(doc).unwrap_or(0),
+            time_to_first_token_ms: self.more[3].first(doc),
+            input_cost: self.more[4].first(doc).map(|n| n as f64 / 1e9),
+            output_cost: self.more[5].first(doc).map(|n| n as f64 / 1e9),
         };
         Ok((row, !self.is_root.first(doc).unwrap_or(true)))
     }
@@ -180,7 +205,7 @@ impl Store {
     /// (as `get_trace`), with the count of all spans of the trace. For a trace too big for `get_trace`: the page
     /// draws the tree, and `get_span` gets the text of the step that the user opens.
     ///
-    /// Every field but the parent id comes from columns: about 10 column values and 4 short strings per row, and no
+    /// Every field but the parent id comes from columns: about 16 column values and 4 short strings per row, and no
     /// stored text. The parent id is not a column in this file format. It is read from the stored span, only for
     /// the rows of the page that have a parent, in document order (neighbours share a compressed block). The
     /// block of each such span is decompressed, but only its first fields are read (`ParentOf`), and no block is
@@ -411,7 +436,9 @@ impl Export {
         let line = match self.kind {
             Kind::Spans => {
                 let mut span = self.fields.from_doc(&d);
-                span.cost = d.get_first(self.fields.cost_nanos).and_then(|v| v.as_u64()).map(exact_cost);
+                // Costs that `write` turns back into the same nano-dollars.
+                let exact = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).map(dollars);
+                (span.cost, span.input_cost, span.output_cost) = (exact(self.fields.cost_nanos), exact(self.fields.input_cost_nanos), exact(self.fields.output_cost_nanos));
                 drop(d); // one copy of a big span less while its JSON is made
                 serde_json::to_string(&span)
             }
@@ -504,28 +531,6 @@ fn one_line(line: String) -> String {
     line.replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
-/// The cost in dollars that `write` turns back into exactly `nanos` nano-dollars. `nanos / 1e9` does that up to
-/// about 2 million dollars (2^51 nano-dollars). Above, the product `cost * 1e9` can round to the number next to
-/// it (found for 5% of such values), so the numbers next to the quotient are tried.
-fn exact_cost(nanos: u64) -> f64 {
-    let back = |c: f64| (c * 1e9).round() as u64 == nanos;
-    let c = nanos as f64 / 1e9;
-    if back(c) {
-        return c;
-    }
-    let (mut down, mut up) = (c, c);
-    for _ in 0..4 {
-        (down, up) = (down.next_down(), up.next_up());
-        if back(down) {
-            return down;
-        }
-        if back(up) {
-            return up;
-        }
-    }
-    c // not reached for a value that `Span::cost_nanos` made (the test below)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,7 +551,7 @@ mod tests {
     #[test]
     fn a_cost_comes_back_as_the_same_nanos() {
         // As `Span::cost_nanos`.
-        let nanos = |c: f64| (c * 1e9).round() as u64;
+        let (nanos, exact_cost) = (crate::span::nanos, dollars);
         let mut x = 0x9E3779B97F4A7C15u64;
         let (mut n, mut plain_differs) = (0, 0);
         for top in [1e-6, 1.0, 1e3, 2.2e6, 1e8, 1.8e10] {

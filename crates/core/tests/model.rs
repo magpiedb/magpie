@@ -40,6 +40,16 @@
 //!   rule over the values of the group (duration, cost, tokens; spans with no value do not count). With `then_by`
 //!   the series (one value over all buckets) are ranked by their own count, sum or percentile, cut at `limit`, and
 //!   the rows come by bucket and then by that rank.
+//! - usage: cached and reasoning tokens are parts of the input and output tokens and are never added to a total; a
+//!   span with a part above its whole is refused. The time to first token of a trace is the earliest first token of
+//!   its spans (span start + its time), counted from the start of the trace. A percentile of a time to first token or
+//!   of a part of the cost leaves out the spans that have none; a percentile of a token count takes every span.
+//! - cost: a `cost` that is not given is the sum of the given parts. With a price table (half of the seeds), a span
+//!   with no cost and no part, a model of the table and tokens gets its two parts from the table, in whole
+//!   pico-dollars per token, each part rounded half up to nano-dollars, and `cost_computed`; if the cost is above the
+//!   largest cost, it gets none. This is done once, at write time: an export loaded into a store with a table of
+//!   three times the prices gives the same answers.
+//! - `error_text` is `text` on the error message alone.
 //! - the light list of a trace (`trace_spans`) is `get_trace` without the text; `get_span` is one span of it.
 //! - `export` is the live spans, each as often as it is live, oldest first; `export_scores` is the scores. On a
 //!   third of the commits the lines go into an empty store with `write` and `write_scores`, and that store is
@@ -152,6 +162,9 @@ const KEYS: &[&str] = &["k", "user", "plan", "with space", "ключ", "日本",
 const SCORE_NAMES: &[&str] = &["helpful", "toxicity", "Helpful", "ü-score"];
 const SCORE_VALUES: &[f64] = &[0.0, 0.5, 1.0, -2.5, 0.25, 1e300, -1e-300, 3.0];
 // On and near hour lines too: sums over whole hours read saved rows, the rest reads spans (rollup.rs).
+/// The sums that came with the usage fields (ANU-43).
+const USAGE: &[Metric] =
+    &[Metric::CacheReadTokens, Metric::CacheWriteTokens, Metric::ReasoningTokens, Metric::InputCostNanos, Metric::OutputCostNanos, Metric::TimeToFirstTokenMs];
 const BASE_TIMES: &[i64] = &[-86_400_001, -7_200_000, -1000, 0, 5, 999, 3_599_999, 3_600_000, 1_700_000_000_000];
 const EXTREME_TIMES: &[i64] = &[i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX];
 
@@ -425,7 +438,7 @@ fn group_keys(g: &GroupBy, s: &Span) -> Vec<GroupKey> {
 
 /// The filter can be run (the store must refuse the others).
 fn valid(f: &Filter) -> bool {
-    f.text.as_ref().is_none_or(|t| !tokens(text_of(t).0).is_empty())
+    f.text.iter().chain(&f.error_text).all(|t| !tokens(text_of(t).0).is_empty())
         && f.attributes.iter().all(|(_, v)| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)))
         && f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).all(valid)
 }
@@ -437,9 +450,11 @@ fn valid_trace(tf: &TraceFilter) -> bool {
 
 /// Assumes `valid(f)`.
 fn matches(f: &Filter, s: &Span) -> bool {
-    if let Some(t) = &f.text {
+    // `text` looks in the input and in the output, `error_text` in the error message and nowhere else
+    for (t, texts) in [(&f.text, [s.input.as_str(), s.output.as_str()]), (&f.error_text, [s.error.as_deref().unwrap_or(""), ""])] {
+        let Some(t) = t else { continue };
         let (raw, one_part, before, after) = text_of(t);
-        let (di, d_o) = (tokens(&s.input), tokens(&s.output));
+        let (di, d_o) = (tokens(texts[0]), tokens(texts[1]));
         // a phrase is one part; words: each part between spaces is a phrase of its own
         let parts: Vec<&str> = if one_part { vec![raw] } else { raw.split_whitespace().collect() };
         let ok = parts.into_iter().map(tokens).all(|q| q.is_empty() || phrase_in(&di, &q, (before, after)) || phrase_in(&d_o, &q, (before, after)));
@@ -472,6 +487,42 @@ fn nanos(c: f64) -> u64 {
     (c * 1e9).round() as u64
 }
 
+/// The price table of the test stores that have one (dollars per million tokens). "gpt-4o" has prices for cached
+/// tokens, "claude" has none (they are then the input price), "Claude" is not in it.
+const PRICE_TABLE: &str = r#"{"perMillionTokens": {
+    "gpt-4o": {"input": 2.5, "output": 10, "cacheRead": 1.25, "cacheWrite": 3.125},
+    "claude": {"input": 0.000001, "output": 0.25}}}"#;
+/// Three times every price: for the store that an export is loaded into (`round_trip`).
+const PRICE_TABLE_X3: &str = r#"{"perMillionTokens": {
+    "gpt-4o": {"input": 7.5, "output": 30, "cacheRead": 3.75, "cacheWrite": 9.375},
+    "claude": {"input": 0.000003, "output": 0.75}}}"#;
+/// `PRICE_TABLE` in pico-dollars per token: (model, input, output, cache read, cache write).
+const PICO: &[(&str, u128, u128, u128, u128)] = &[("gpt-4o", 2_500_000, 10_000_000, 1_250_000, 3_125_000), ("claude", 1, 250_000, 1, 1)];
+/// Spans whose cost the reference computed from the table, and those of them above 2^51 nano-dollars.
+static PRICED: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+/// The documented cost of a span at write time (`s` is normalized). `table`: the store has `PRICE_TABLE`.
+fn settle_cost(s: &mut Span, table: bool) {
+    let no_cost = s.cost.is_none() && s.input_cost.is_none() && s.output_cost.is_none();
+    let price = PICO.iter().find(|p| Some(p.0) == s.model.as_deref());
+    if let (true, true, Some(&(_, input, output, read, write)), true) = (table, no_cost, price, s.input_tokens > 0 || s.output_tokens > 0) {
+        let plain = (s.input_tokens - s.cache_read_tokens - s.cache_write_tokens) as u128;
+        let half_up = |pico: u128| (pico + 500) / 1000;
+        // whole nano-dollars, then dollars in a float
+        let i = half_up(plain * input + s.cache_read_tokens as u128 * read + s.cache_write_tokens as u128 * write) as f64 / 1e9;
+        let o = half_up(s.output_tokens as u128 * output) as f64 / 1e9;
+        // 1.8e10 dollars: the largest cost. Above it the span gets none.
+        if (nanos(i) as u128 + nanos(o) as u128) as f64 / 1e9 <= 1.8e10 {
+            (s.input_cost, s.output_cost, s.cost_computed) = (Some(i), Some(o), true);
+            PRICED[0].fetch_add(1, Ordering::Relaxed);
+            PRICED[1].fetch_add(usize::from(i + o > 2251799.813685248), Ordering::Relaxed);
+        }
+    }
+    if s.cost.is_none() && (s.input_cost.is_some() || s.output_cost.is_some()) {
+        s.cost = Some((s.input_cost.map_or(0, nanos) + s.output_cost.map_or(0, nanos)) as f64 / 1e9);
+    }
+}
+
 fn failed(s: &Span) -> bool {
     s.status == Status::Error || s.error.is_some()
 }
@@ -479,7 +530,9 @@ fn failed(s: &Span) -> bool {
 /// What the store hands back for a span it was given.
 fn stored(s: &Span) -> Span {
     let mut s = s.clone();
-    s.cost = s.cost.map(|c| nanos(c) as f64 / 1e9);
+    for c in [&mut s.cost, &mut s.input_cost, &mut s.output_cost] {
+        *c = c.map(|c| nanos(c) as f64 / 1e9);
+    }
     if s.attributes == Some(Value::Null) {
         s.attributes = None;
     }
@@ -496,10 +549,13 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
     };
     let root = earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap();
     let sum = |f: &dyn Fn(&Span) -> u64| spans.iter().fold(0u64, |a, s| a.saturating_add(f(s)));
+    let started_at = spans.iter().map(|s| s.started_at).min().unwrap();
+    // the earliest first token of a span, counted from the start of the trace
+    let first_token = spans.iter().filter_map(|s| s.time_to_first_token_ms.map(|t| s.started_at as i128 + t as i128)).min();
     TraceRef {
         trace_id: trace_id.to_string(),
         root_span_id: root.span_id.clone(),
-        started_at: spans.iter().map(|s| s.started_at).min().unwrap(),
+        started_at,
         ended_at: spans.iter().filter_map(|s| s.ended_at).max(),
         name: (!root.name.is_empty()).then(|| root.name.clone()),
         user_id: root.user_id.clone().or_else(|| earliest(&|s| s.user_id.is_some()).and_then(|s| s.user_id.clone())),
@@ -509,6 +565,12 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
         input_tokens: sum(&|s| s.input_tokens),
         output_tokens: sum(&|s| s.output_tokens),
         cost_nanos: sum(&|s| s.cost.map_or(0, nanos)),
+        cache_read_tokens: sum(&|s| s.cache_read_tokens),
+        cache_write_tokens: sum(&|s| s.cache_write_tokens),
+        reasoning_tokens: sum(&|s| s.reasoning_tokens),
+        input_cost_nanos: sum(&|s| s.input_cost.map_or(0, nanos)),
+        output_cost_nanos: sum(&|s| s.output_cost.map_or(0, nanos)),
+        time_to_first_token_ms: first_token.map(|t| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
         input_preview: None,
         output_preview: None,
     }
@@ -569,6 +631,13 @@ fn norm(s: &Span) -> Span {
     s
 }
 
+/// A span as the store keeps it: normalized, its cost settled (`table`: the store has `PRICE_TABLE`).
+fn written(s: &Span, table: bool) -> Span {
+    let mut s = norm(s);
+    settle_cost(&mut s, table);
+    s
+}
+
 fn score_key(s: &Score) -> ScoreKey {
     // `s` is normalized: "" never occurs, so None and Some("") cannot collide.
     (s.trace_id.clone(), s.span_id.clone().unwrap_or_default(), s.name.clone(), s.source.clone().unwrap_or_default())
@@ -579,16 +648,18 @@ struct State {
     /// Live spans, in write order.
     spans: Vec<Span>,
     scores: BTreeMap<ScoreKey, Score>,
+    /// The store has `PRICE_TABLE`.
+    priced: bool,
 }
 
 impl State {
     fn write(&mut self, v: &[Span]) {
-        self.spans.extend(v.iter().map(norm));
+        self.spans.extend(v.iter().map(|s| written(s, self.priced)));
     }
     fn upsert(&mut self, v: &[Span]) {
         for s in v {
             self.spans.retain(|x| !(x.trace_id == s.trace_id && x.span_id == s.span_id));
-            self.spans.push(norm(s));
+            self.spans.push(written(s, self.priced));
         }
     }
     fn delete(&mut self, t: &str) {
@@ -788,6 +859,11 @@ impl State {
                     input_tokens: sum(&|t| t.input_tokens),
                     output_tokens: sum(&|t| t.output_tokens),
                     cost_nanos: sum(&|t| t.cost_nanos),
+                    cache_read_tokens: sum(&|t| t.cache_read_tokens),
+                    cache_write_tokens: sum(&|t| t.cache_write_tokens),
+                    reasoning_tokens: sum(&|t| t.reasoning_tokens),
+                    input_cost_nanos: sum(&|t| t.input_cost_nanos),
+                    output_cost_nanos: sum(&|t| t.output_cost_nanos),
                     first_trace_id: first.trace_id.clone(),
                     last_trace_id: last.trace_id.clone(),
                     first_input: texts(first).0,
@@ -837,6 +913,12 @@ impl State {
                         Metric::CostNanos => s.cost.map_or(0, nanos) as u128,
                         Metric::DurationMs => duration.unwrap_or(0) as u128,
                         Metric::ErrorCount => failed(s) as u128,
+                        Metric::CacheReadTokens => s.cache_read_tokens as u128,
+                        Metric::CacheWriteTokens => s.cache_write_tokens as u128,
+                        Metric::ReasoningTokens => s.reasoning_tokens as u128,
+                        Metric::InputCostNanos => s.input_cost.map_or(0, nanos) as u128,
+                        Metric::OutputCostNanos => s.output_cost.map_or(0, nanos) as u128,
+                        Metric::TimeToFirstTokenMs => s.time_to_first_token_ms.unwrap_or(0) as u128,
                     };
                 }
                 for (vals, p) in e.2.iter_mut().zip(&q.percentiles) {
@@ -847,6 +929,13 @@ impl State {
                         Metric::InputTokens => Some(s.input_tokens),
                         Metric::OutputTokens => Some(s.output_tokens),
                         Metric::TotalTokens => Some(s.input_tokens + s.output_tokens),
+                        // a count of tokens is a value of every span; a cost or a time only of the spans that have one
+                        Metric::CacheReadTokens => Some(s.cache_read_tokens),
+                        Metric::CacheWriteTokens => Some(s.cache_write_tokens),
+                        Metric::ReasoningTokens => Some(s.reasoning_tokens),
+                        Metric::InputCostNanos => s.input_cost.map(nanos),
+                        Metric::OutputCostNanos => s.output_cost.map(nanos),
+                        Metric::TimeToFirstTokenMs => s.time_to_first_token_ms,
                         Metric::ErrorCount => unreachable!("not valid"),
                     });
                 }
@@ -1208,17 +1297,54 @@ impl Gen {
         if s.input_tokens.checked_add(s.output_tokens).is_none() {
             s.output_tokens = u64::MAX - s.input_tokens;
         }
-        s.cost = match self.r.below(11) {
-            0..=2 => None,
-            3 => Some(0.0),
-            4 => Some(0.0012),
-            5 => Some(1e-9),  // 1 nano
-            6 => Some(4e-10), // rounds to 0 nanos
-            7 => Some(self.r.below(10_000_000) as f64 / 1e7),
-            8 => Some(123.456789123),
-            9 if self.cfg.big_numbers => Some(1.8e10),
-            _ => Some(2.5e-6),
+        // Parts of the two counts: none, the whole, a half, any; never more than the whole.
+        let part = |g: &mut Gen, whole: u64| match g.r.below(6) {
+            0..=2 => 0,
+            3 => whole,
+            4 => whole / 2,
+            _ => g.r.below(whole.saturating_add(1).max(1)),
         };
+        s.cache_read_tokens = part(self, s.input_tokens);
+        s.cache_write_tokens = part(self, s.input_tokens - s.cache_read_tokens);
+        s.reasoning_tokens = part(self, s.output_tokens);
+        s.time_to_first_token_ms = match self.r.below(9) {
+            0..=2 => None,
+            3 => Some(0),
+            4 | 5 => Some(self.r.below(5000)), // many values for percentiles
+            6 => Some(self.r.below(20)),
+            7 if self.cfg.big_numbers => Some(u64::MAX - self.r.below(2)),
+            _ => Some(*self.r.pick(&[1, 7, 250, 86_400_000])),
+        };
+        // Four spans in ten come with no cost at all: with a price table, the store computes it.
+        let cost = |g: &mut Gen, big: bool| match g.r.below(8) {
+            0 => 0.0,
+            1 => 0.0012,
+            2 => 1e-9,  // 1 nano
+            3 => 4e-10, // rounds to 0 nanos
+            4 => g.r.below(10_000_000) as f64 / 1e7,
+            5 => 123.456789123,
+            6 if big => 1.8e10,
+            _ => 2.5e-6,
+        };
+        (s.cost, s.input_cost, s.output_cost) = (None, None, None);
+        match self.r.below(10) {
+            0..=3 => {}
+            4..=6 => s.cost = Some(cost(self, self.cfg.big_numbers)),
+            // The parts with a total (they need not add up to it), and with none: the total is then their sum.
+            k => {
+                let big = self.cfg.big_numbers && k == 7;
+                if k == 7 {
+                    s.cost = Some(cost(self, big));
+                }
+                match self.r.below(4) {
+                    0 => s.input_cost = Some(cost(self, big)),
+                    1 => s.output_cost = Some(cost(self, big)),
+                    _ => (s.input_cost, s.output_cost) = (Some(cost(self, big)), Some(cost(self, big))),
+                }
+            }
+        }
+        // Said by the sender now and then; the store sets it when it computes a cost.
+        s.cost_computed = self.r.chance(4);
     }
 
     fn status(&mut self, s: &mut Span) {
@@ -1230,6 +1356,7 @@ impl Gen {
         s.error = match self.r.below(12) {
             0 => Some(String::new()),
             1 | 2 => Some("Boom: TIMEOUT 内存不足".into()),
+            3 | 4 => Some(self.text()), // the words of the inputs and outputs: `error_text` must not look there
             _ => None,
         };
     }
@@ -1304,7 +1431,7 @@ impl Gen {
 
     fn invalid_span(&mut self) -> Span {
         let mut s = Span::new(self.tids[0].clone(), "bad-span", "tool_call", 10);
-        match self.r.below(12) {
+        match self.r.below(19) {
             0 => s.trace_id.clear(),
             1 => s.span_id.clear(),
             2 => s.kind.clear(),
@@ -1316,6 +1443,15 @@ impl Gen {
             8 => s.attributes = Some(json!([1, 2])),
             9 => s.attributes = Some(json!("str")),
             10 => s.events = Some(json!({"name": "x"})),
+            // a part above its whole
+            12 => (s.input_tokens, s.cache_read_tokens) = (5, 6),
+            13 => (s.input_tokens, s.cache_read_tokens, s.cache_write_tokens) = (5, 3, 3),
+            14 => (s.input_tokens, s.cache_read_tokens, s.cache_write_tokens) = (u64::MAX, u64::MAX, 1),
+            15 => (s.output_tokens, s.reasoning_tokens) = (5, 6),
+            16 => s.input_cost = Some(*self.r.pick(&[f64::NAN, -1e-9, 2e10])),
+            17 => s.output_cost = Some(*self.r.pick(&[f64::INFINITY, -0.5, 1.9e10])),
+            // no total, and the sum of the parts is above the largest cost
+            18 => (s.input_cost, s.output_cost) = (Some(1.8e10), Some(1.8e10)),
             _ => {
                 s.input_tokens = u64::MAX;
                 s.output_tokens = 1;
@@ -1439,6 +1575,18 @@ impl Gen {
         (kind, Text::contains(text))
     }
 
+    /// A text for `error_text`: the words of the error messages, or any query text (the words of inputs and
+    /// outputs, which are in few error messages).
+    fn error_query(&mut self) -> Text {
+        match self.r.below(8) {
+            0 => Text::words(*self.r.pick(&["timeout", "BOOM", "boom 内存不足", "timeout refund"])),
+            1 => Text::phrase(*self.r.pick(&["Boom: TIMEOUT", "timeout boom", "内存不足", "timeout 内存"])),
+            2 => Text::contains(*self.r.pick(&["imeou", "oom time", "存不"])),
+            3 => Text::prefix(*self.r.pick(&["boo", "boom tim", "timeout 内"])),
+            _ => self.query_text(),
+        }
+    }
+
     fn query_text(&mut self) -> Text {
         let longs = long_words();
         match self.r.below(24) {
@@ -1525,7 +1673,8 @@ impl Gen {
                 9 => (f.kind, f.name) = (Some(self.val(KINDS)), Some(self.val(NAMES))),
                 _ => (f.kind, f.has_error) = (Some(self.val(KINDS)), Some(true)),
             },
-            2 => match self.r.below(16) {
+            2 => match self.r.below(18) {
+                16 | 17 => f.error_text = Some(self.error_query()),
                 0 | 1 => f.text = Some(self.query_text()),
                 2 => f.from = Some(self.query_time(s)),
                 3 => f.to = Some(self.query_time(s)),
@@ -1544,6 +1693,9 @@ impl Gen {
             _ => {
                 if self.r.chance(30) {
                     f.text = Some(self.query_text());
+                }
+                if self.r.chance(12) {
+                    f.error_text = Some(self.error_query());
                 }
                 if self.r.chance(10) {
                     f.trace_id = Some(self.some_tid());
@@ -1874,11 +2026,15 @@ impl Gen {
             _ => {}
         }
         let all = [Metric::InputTokens, Metric::OutputTokens, Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs, Metric::ErrorCount];
-        let metrics: Vec<Metric> = (0..self.r.below(6)).map(|_| *self.r.pick(&all)).collect();
+        // Half of the sums are of the usage fields.
+        let metrics: Vec<Metric> = (0..self.r.below(6)).map(|_| if self.r.chance(50) { *self.r.pick(USAGE) } else { *self.r.pick(&all) }).collect();
         // Invalid p too: below 0, above 100, 5 decimals.
         const PS: &[f64] = &[0.0, 0.1, 1.0, 12.5, 25.0, 33.3333, 50.0, 90.0, 95.0, 99.0, 99.9, 99.99, 100.0, -1.0, 100.5, 12.34567, 1e-5];
-        // Of the duration (said or not), the cost, the tokens; rarely of the error count: an error.
-        let of = |g: &mut Gen| match g.r.below(40) {
+        // Of the duration (said or not), the cost, the tokens, the usage fields (the time to first token most);
+        // rarely of the error count: an error.
+        let of = |g: &mut Gen| match g.r.below(60) {
+            40..=47 => Some(Metric::TimeToFirstTokenMs),
+            48..=59 => Some(*g.r.pick(USAGE)),
             0..=9 => None,
             10..=13 => Some(Metric::DurationMs),
             14..=23 => Some(Metric::CostNanos),
@@ -1988,6 +2144,7 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
             if got != want {
                 return diff("count", &got, &want);
             }
+            count_error_text(f, want.unwrap_or(0) as usize);
         }
         Q::Search(f, sort, limit) => {
             let got = st.search(f, *sort, *limit);
@@ -1995,6 +2152,7 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
                 return if got.is_err() { Ok(()) } else { diff("search should fail", &got, &"Err") };
             };
             let got = got.map_err(|e| format!("search failed: {e}"))?;
+            count_error_text(f, all.len());
             // Ties: span id, then trace id. Rows with equal keys are copies of one span, so the rows are exact.
             let want: Vec<SpanRef> = all.iter().take(*limit).map(|s| span_ref(s, None)).collect();
             if got != want {
@@ -2129,7 +2287,9 @@ fn series_rows(rows: Vec<GroupRow>, series: &[GroupKey]) -> Vec<GroupRow> {
 
 fn check_agg(st: &Store, m: &State, q: &AggregateQuery) -> Result<(), String> {
     if let Some(rows) = agg_rows(st, m, q)? {
-        count_shape(q, rows);
+        let usage = q.metrics.iter().chain(q.percentiles.iter().filter_map(|p| p.of.as_ref())).any(|m| USAGE.contains(m));
+        let got = if usage { st.aggregate_query(q).map_err(|e| format!("aggregate failed: {e}"))? } else { vec![] };
+        count_shape(q, rows, &got);
     }
     Ok(())
 }
@@ -2185,7 +2345,7 @@ fn agg_rows(st: &Store, m: &State, q: &AggregateQuery) -> Result<Option<usize>, 
 
 /// How often the checked aggregates had each new shape (queries of the generator that are valid), and how often the
 /// answer had rows: `(name, queries, queries with rows)`.
-static SHAPES: [(&str, AtomicUsize, AtomicUsize); 10] = [
+static SHAPES: [(&str, AtomicUsize, AtomicUsize); 14] = [
     ("aggregates", AtomicUsize::new(0), AtomicUsize::new(0)),
     ("two keys", AtomicUsize::new(0), AtomicUsize::new(0)),
     ("two keys, sort and limit", AtomicUsize::new(0), AtomicUsize::new(0)),
@@ -2196,7 +2356,26 @@ static SHAPES: [(&str, AtomicUsize, AtomicUsize); 10] = [
     ("percentile of cost", AtomicUsize::new(0), AtomicUsize::new(0)),
     ("percentile of tokens", AtomicUsize::new(0), AtomicUsize::new(0)),
     ("two keys, sort by a percentile of cost or tokens", AtomicUsize::new(0), AtomicUsize::new(0)),
+    // For these four, "with rows" is: a row has such a sum above 0, or such a percentile with a value.
+    ("sum of a usage field", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("sum of a usage field from the saved sums", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("percentile of time to first token", AtomicUsize::new(0), AtomicUsize::new(0)),
+    ("percentile of another usage field", AtomicUsize::new(0), AtomicUsize::new(0)),
 ];
+
+/// Span filters with an `error_text` somewhere that count and search checked, and those that matched a span.
+static ERROR_TEXT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+fn has_error_text(f: &Filter) -> bool {
+    f.error_text.is_some() || f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).any(has_error_text)
+}
+
+fn count_error_text(f: &Filter, matched: usize) {
+    if has_error_text(f) {
+        ERROR_TEXT[0].fetch_add(1, Ordering::Relaxed);
+        ERROR_TEXT[1].fetch_add(usize::from(matched > 0), Ordering::Relaxed);
+    }
+}
 
 /// `kind` and `model` only, a time range at most at the top: the rule of the saved sums (query.rs `sums_answer`).
 fn kind_model_only(f: &Filter, top: bool) -> bool {
@@ -2206,8 +2385,23 @@ fn kind_model_only(f: &Filter, top: bool) -> bool {
         && f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).all(|c| kind_model_only(c, false))
 }
 
-fn count_shape(q: &AggregateQuery, rows: usize) {
+/// `got`: the rows of the store, for a query with a usage field (empty for the others).
+fn count_shape(q: &AggregateQuery, rows: usize, got: &[GroupRow]) {
     let key = q.then_by.as_ref().unwrap_or(&q.group_by);
+    let usage_sum = |r: &GroupRow| q.metrics.iter().zip(&r.sums).any(|(m, v)| USAGE.contains(m) && *v > 0);
+    let pct = |ttft: bool| move |r: &GroupRow| q.percentiles.iter().zip(&r.percentiles).any(|(p, v)| p.of.is_some_and(|m| USAGE.contains(&m) && (m == Metric::TimeToFirstTokenMs) == ttft) && v.is_some());
+    let of_usage = |ttft: bool| q.percentiles.iter().any(|p| p.of.is_some_and(|m| USAGE.contains(&m) && (m == Metric::TimeToFirstTokenMs) == ttft));
+    // the groups that the saved rows can give (query.rs `rollup_plan`)
+    let hours = |g: &GroupBy| matches!(g, GroupBy::Time { bucket_ms } if bucket_ms % 3_600_000 == 0);
+    let from_rows = q.percentiles.is_empty()
+        && kind_model_only(&q.filter, true)
+        && match (&q.group_by, &q.then_by) {
+            (GroupBy::All | GroupBy::Field(StrField::Kind | StrField::Model), None) => true,
+            (g, None) => hours(g),
+            (g, Some(GroupBy::Field(StrField::Kind | StrField::Model))) => hours(g),
+            _ => false,
+        };
+    let has_usage_sum = q.metrics.iter().any(|m| USAGE.contains(m));
     let (tag, attr) = (*key == GroupBy::Field(StrField::Tag), matches!(key, GroupBy::Attribute(_)));
     let two = q.then_by.is_some();
     let of = |i: usize| match q.percentiles[i].of {
@@ -2233,11 +2427,16 @@ fn count_shape(q: &AggregateQuery, rows: usize) {
         any_of(1),
         any_of(2),
         two && matches!(q.sort, Some(GroupSort { by: GroupSortBy::Percentile(i), .. }) if of(i) > 0),
+        has_usage_sum,
+        has_usage_sum && from_rows,
+        of_usage(true),
+        of_usage(false),
     ];
-    for ((_, n, with_rows), yes) in SHAPES.iter().zip(is) {
+    let with_value = [got.iter().any(usage_sum), got.iter().any(usage_sum), got.iter().any(pct(true)), got.iter().any(pct(false))];
+    for (i, ((_, n, with_rows), yes)) in SHAPES.iter().zip(is).enumerate() {
         if yes {
             n.fetch_add(1, Ordering::Relaxed);
-            with_rows.fetch_add(usize::from(rows > 0), Ordering::Relaxed);
+            with_rows.fetch_add(usize::from(if i < 10 { rows > 0 } else { with_value[i - 10] }), Ordering::Relaxed);
         }
     }
 }
@@ -2280,6 +2479,10 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         ..Default::default()
     };
     check_agg(st, m, &per_hour).map_err(|e| format!("spans and errors per hour (saved sums)\n{e}"))?;
+    // The sums that came with the usage fields, per hour and model, from the saved rows too.
+    let per_model = AggregateQuery { then_by: Some(GroupBy::Field(StrField::Model)), metrics: USAGE.to_vec(), ..per_hour.clone() };
+    // (`agg_rows`, not `check_agg`: this fixed query is not one of the generator's shapes)
+    agg_rows(st, m, &per_model).map_err(|e| format!("cached and reasoning tokens, cost parts and time to first token per hour and model (saved sums)\n{e}"))?;
     exported(st, m)?;
     for q in qs {
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
@@ -2304,6 +2507,12 @@ fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
             input_tokens: s.input_tokens,
             output_tokens: s.output_tokens,
             cost: s.cost,
+            cache_read_tokens: s.cache_read_tokens,
+            cache_write_tokens: s.cache_write_tokens,
+            reasoning_tokens: s.reasoning_tokens,
+            time_to_first_token_ms: s.time_to_first_token_ms,
+            input_cost: s.input_cost,
+            output_cost: s.output_cost,
         })
         .collect();
     let mut q = TraceSpansQuery { trace_id: t.to_string(), limit: 1 + want.len() % 4, cursor: None };
@@ -2336,11 +2545,11 @@ fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
     }
 }
 
-/// A span for comparing export lines: all fields but the cost as text, and the cost as the store keeps it. (An
+/// A span for comparing export lines: all fields but the costs as text, and the costs as the store keeps them. (An
 /// exported cost above 2 million dollars may be the number next to the stored one, so that `write` gives the same
 /// nano-dollars again.)
-fn line_key(s: &Span) -> (String, Option<u64>) {
-    (format!("{:?}", Span { cost: None, ..s.clone() }), s.cost.map(nanos))
+fn line_key(s: &Span) -> (String, [Option<u64>; 3]) {
+    (format!("{:?}", Span { cost: None, input_cost: None, output_cost: None, ..s.clone() }), [s.cost, s.input_cost, s.output_cost].map(|c| c.map(nanos)))
 }
 
 /// The export of the store: one value per line, `\n` only at the end of a line.
@@ -2392,7 +2601,9 @@ fn round_trip(ctx: &str, st: &Store, m: &State, tids: &[String], qs: &[Q], opts:
     let (spans, scores) = exported(st, m).unwrap_or_else(|e| panic!("{ctx}: {e}"));
     let dir = TempDir::new("loaded");
     // No write log: a flush per batch (Disk) would only make the test slow.
-    let st2 = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..opts.clone() }).unwrap();
+    // Other prices than the first store had: a cost is computed once, when the span is first written.
+    let prices = opts.prices.as_ref().map(|_| serde_json::from_str(PRICE_TABLE_X3).unwrap());
+    let st2 = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, prices, ..opts.clone() }).unwrap();
     for batch in spans.chunks(7) {
         st2.write(batch.to_vec()).unwrap();
     }
@@ -2460,6 +2671,8 @@ fn opts_for(seed: u64) -> Options {
         // Cache off, tiny (evicts nearly every commit), small, default (never evicts here).
         trace_cache_spans: [0, 3, 50, Options::default().trace_cache_spans][(seed / 2 % 4) as usize],
         final_segment_bytes: if seed % 7 < 3 { 1 } else { Options::default().final_segment_bytes },
+        // Half of the stores compute costs from a price table.
+        prices: (seed % 2 == 0).then(|| serde_json::from_str(PRICE_TABLE).unwrap()),
         ..Default::default()
     }
 }
@@ -2644,6 +2857,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
     let mut m = Model::default();
+    (m.cur.priced, m.vis.priced) = (opts.prices.is_some(), opts.prices.is_some());
     let mut st = Store::open(&dir.0, opts.clone()).unwrap();
     let reopen = opts.clone();
     for c in 0..commits {
@@ -2990,6 +3204,14 @@ fn model_small() {
         assert!(!every_seed || with_rows * 100 >= all, "the generator makes too few aggregates of the shape {name:?}: {with_rows} with rows of {all}");
     }
     print_deletes("model_small");
+    let [priced, priced_big, errs, errs_hit] = [&PRICED[0], &PRICED[1], &ERROR_TEXT[0], &ERROR_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
+    eprintln!("costs computed from the price table by the reference: {priced} ({priced_big} above 2^51 nano-dollars)");
+    eprintln!("count and search with an error_text: {errs} ({errs_hit} matched a span)");
+    if std::env::var_os("MODEL_SEED").is_none() {
+        // This test alone (2026-11-30): 81 costs computed, 14 of them big; about 50 of 250 error_text queries matched.
+        assert!(priced >= 40 && priced_big >= 5, "the generator makes too few spans that get a computed cost: {priced} ({priced_big} big)");
+        assert!(errs_hit >= 25, "the generator makes too few error_text queries that match: {errs_hit} of {errs}");
+    }
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
@@ -3502,6 +3724,7 @@ fn concurrent_case(seed: u64) {
     let dir = TempDir::new(&format!("conc{seed}"));
     let st = Store::open(&dir.0, opts.clone()).unwrap();
     let ops = if opts.durability == Durability::Disk { 6 } else { 15 };
+    let priced = opts.prices.is_some();
     let done = std::sync::atomic::AtomicBool::new(false);
     let parts: Vec<(Vec<String>, State)> = std::thread::scope(|sc| {
         let committer = sc.spawn(|| {
@@ -3517,7 +3740,7 @@ fn concurrent_case(seed: u64) {
                     let mut g = Gen::new(seed * 31 + w, SAFE, 3);
                     g.tids = g.tids.iter().map(|t| format!("w{w}-{t}")).collect();
                     g.orphan = format!("w{w}-orphan");
-                    let mut m = State::default();
+                    let mut m = State { priced, ..Default::default() };
                     for _ in 0..ops {
                         apply_random_op(&mut g, st, &mut m);
                     }
@@ -3532,7 +3755,7 @@ fn concurrent_case(seed: u64) {
         committer.join().unwrap();
         parts
     });
-    let mut m = State::default();
+    let mut m = State { priced, ..Default::default() };
     let mut tids = Vec::new();
     for (t, part) in parts {
         tids.extend(t);

@@ -36,6 +36,7 @@ use crate::merge::{committed_of, segment_times, Cap, CappedMerges, Committed, Ti
 use crate::query::{time_range, NumSet};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::session::{self, Part};
+use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, session_of, summarize, trace_doc, trace_nums, SpanFact};
 use crate::wal::{Op, OpRef, Wal};
@@ -99,6 +100,10 @@ pub struct Options {
     /// minutes after it got too old, plus the time the drop takes, while the store is open. A drop commits (also
     /// with `commit_interval: None`). None: keep everything.
     pub retention: Option<Duration>,
+    /// A price table (prices.rs). With one, `write` and `upsert` compute the cost of a span that has a model of
+    /// the table and tokens and comes with no cost, and store it with the span (`cost_computed`). A change of the
+    /// table changes the cost of new spans only. None: a span has the cost it comes with, or none.
+    pub prices: Option<Prices>,
 }
 
 impl Default for Options {
@@ -116,6 +121,7 @@ impl Default for Options {
             trace_cache_spans: 500_000,
             read_only: false,
             retention: None,
+            prices: None,
         }
     }
 }
@@ -1481,6 +1487,8 @@ pub struct Store {
     pub(crate) executor: Executor,
     /// None: opened on folders (`open_on`).
     path: Option<PathBuf>,
+    /// `Options::prices`, for `write` and `upsert`.
+    prices: Option<Prices>,
 }
 
 /// The caller's side of the writer: the log, the queue to the writer thread, and the thread itself.
@@ -1606,6 +1614,7 @@ impl Store {
                     snap: snap.clone(),
                     executor: executor.clone(),
                     path: None,
+                    prices: None,
                 },
                 opts: opts.clone(),
             };
@@ -1666,6 +1675,7 @@ impl Store {
             snap,
             executor,
             path: Some(path),
+            prices: opts.prices,
         })
     }
 
@@ -1705,6 +1715,7 @@ impl Store {
             _watches: watches,
             executor: search_executor()?,
             path,
+            prices: None,
         })
     }
 
@@ -1781,6 +1792,9 @@ impl Store {
     /// Adds spans. When this returns, they are in the write log (see `Durability`). They become searchable at the
     /// next commit: on the commit timer, or when `commit` is called. A batch with one invalid span is refused whole.
     ///
+    /// The cost of a span is settled here, once (`Span::settle_cost`): a `cost` that was not given is the sum of
+    /// its given parts, or comes from the price table (`Options::prices`).
+    ///
     /// `write` does not look for an older version of a span: writing the same span twice stores it twice.
     /// This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise.
     pub fn write(&self, spans: impl IntoIterator<Item = Span>) -> Result<usize> {
@@ -1799,6 +1813,8 @@ impl Store {
         }
         let mut spans: Vec<Span> = spans.into_iter().collect();
         spans.iter_mut().for_each(Span::normalize);
+        // Before the log record is made: the log and the index hold the cost as it was computed now.
+        spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));
         let n = spans.len();
         if n == 0 {
             return Ok(0);

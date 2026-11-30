@@ -35,6 +35,12 @@ pub(crate) fn default_limit() -> usize {
     DEFAULT_LIMIT
 }
 
+/// Serde: a sum that is 0 is left out of the JSON (the sums that came with ANU-43, so that answers without them
+/// keep their shape).
+pub(crate) fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 pub(crate) fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
     Ok(Option::<usize>::deserialize(d)?.unwrap_or(DEFAULT_LIMIT))
 }
@@ -105,6 +111,9 @@ impl Text {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Filter {
     pub text: Option<Text>,
+    /// Text to find in the span's `error` message, by the rules of `text` (which looks in input and output only).
+    /// JSON: `{"errorText": {"words": "timeout"}}`.
+    pub error_text: Option<Text>,
     pub trace_id: Option<String>,
     pub kind: Option<String>,
     pub model: Option<String>,
@@ -328,6 +337,22 @@ pub struct TraceRef {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_nanos: u64,
+    /// Parts of `input_tokens`, of `output_tokens` and of `cost_nanos`, summed over the spans (`Span::cache_read_tokens`
+    /// and the fields after it). Left out of the JSON when 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_read_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub input_cost_nanos: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub output_cost_nanos: u64,
+    /// Time to first token of the trace: ms from its start to the earliest first token of any of its spans (the
+    /// start of that span plus its `time_to_first_token_ms`). None (left out of the JSON) when no span has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_to_first_token_ms: Option<u64>,
     /// Only when the query asks for previews (`TraceQuery::preview_chars`); left out of the JSON otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_preview: Option<String>,
@@ -399,17 +424,34 @@ pub enum GroupBy {
 }
 
 /// A sum per group. JSON: `"inputTokens"`, `"outputTokens"`, `"totalTokens"`, `"costNanos"`, `"durationMs"`,
-/// `"errorCount"`.
+/// `"errorCount"`, `"cacheReadTokens"`, `"cacheWriteTokens"`, `"reasoningTokens"`, `"inputCostNanos"`,
+/// `"outputCostNanos"`, `"timeToFirstTokenMs"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Metric {
+    /// Every input token, the cached ones too.
     InputTokens,
+    /// Every output token, the reasoning ones too.
     OutputTokens,
+    /// Input plus output tokens. Cached and reasoning tokens are parts of those two: they are in it once.
     TotalTokens,
     /// Sum of cost in nano-dollars (exact integer sum).
     CostNanos,
     /// Sum of durations; spans that have not ended count 0.
     DurationMs,
+    /// Input tokens read from the provider's cache: a part of `InputTokens`.
+    CacheReadTokens,
+    /// Input tokens written to the provider's cache: a part of `InputTokens`.
+    CacheWriteTokens,
+    /// Output tokens used to reason: a part of `OutputTokens`.
+    ReasoningTokens,
+    /// The part of the cost for input tokens, nano-dollars: a part of `CostNanos`.
+    InputCostNanos,
+    /// The part of the cost for output tokens, nano-dollars: a part of `CostNanos`.
+    OutputCostNanos,
+    /// Sum of the times to first token (ms); spans with none count 0. The percentile is the useful one
+    /// (`Percentile::of`).
+    TimeToFirstTokenMs,
     /// Failed spans: `status` is `Error` or `error` is set (`Span::has_error`).
     ErrorCount,
 }
@@ -423,14 +465,45 @@ impl Metric {
             Metric::TotalTokens => f::TOTAL_TOKENS,
             Metric::CostNanos => f::COST_NANOS,
             Metric::DurationMs => f::DURATION_MS,
+            Metric::CacheReadTokens => f::CACHE_READ_TOKENS,
+            Metric::CacheWriteTokens => f::CACHE_WRITE_TOKENS,
+            Metric::ReasoningTokens => f::REASONING_TOKENS,
+            Metric::InputCostNanos => f::INPUT_COST_NANOS,
+            Metric::OutputCostNanos => f::OUTPUT_COST_NANOS,
+            Metric::TimeToFirstTokenMs => f::FIRST_TOKEN_MS,
             Metric::ErrorCount => f::HAS_ERROR,
         }
+    }
+
+    /// The saved sums (`rollup::values`, by index) that add up to this sum. `ErrorCount` has a column of its own.
+    fn saved(self) -> &'static [usize] {
+        match self {
+            Metric::InputTokens => &[0],
+            Metric::OutputTokens => &[1],
+            Metric::TotalTokens => &[0, 1],
+            Metric::CostNanos => &[2],
+            Metric::DurationMs => &[3],
+            Metric::CacheReadTokens => &[4],
+            Metric::CacheWriteTokens => &[5],
+            Metric::ReasoningTokens => &[6],
+            Metric::InputCostNanos => &[7],
+            Metric::OutputCostNanos => &[8],
+            Metric::TimeToFirstTokenMs => &[9],
+            Metric::ErrorCount => &[],
+        }
+    }
+
+    /// A span with nothing in the column has the value 0 (a count of tokens), not "no value" (a cost, a time).
+    /// The columns of cached and reasoning tokens hold only the counts above 0.
+    fn none_is_zero(self) -> bool {
+        matches!(self, Metric::CacheReadTokens | Metric::CacheWriteTokens | Metric::ReasoningTokens)
     }
 }
 
 /// A percentile of one value of the spans of a group: the duration (ms), or the value that `of` names. Spans with
-/// no value do not count: for the duration, spans that have not ended; for the cost, spans with no cost. A span
-/// always has its token counts (0 when not given).
+/// no value do not count: for the duration, spans that have not ended; for the cost and its two parts, spans with
+/// no such cost; for the time to first token, spans with none (it is never taken as 0). A span always has its token
+/// counts (0 when not given), the cached and reasoning ones too.
 ///
 /// Exact: the nearest-rank rule over every value of the group: the value at rank `ceil(p / 100 * n)` (at least 1)
 /// of the `n` values in ascending order. So p 0 is the smallest, p 100 the largest, and the answer is always a
@@ -440,7 +513,8 @@ impl Metric {
 /// `approx`: from a sketch (percentile.rs): at most 1% off the exact answer (`|answer - exact| <= exact / 100`), and
 /// at most about 4,500 buckets per group whatever the span count. p 0 and p 100 are exact.
 ///
-/// JSON: `{"p": 95}`, `{"p": 99.9, "approx": true}`, `{"p": 95, "of": "costNanos"}`.
+/// JSON: `{"p": 95}`, `{"p": 99.9, "approx": true}`, `{"p": 95, "of": "costNanos"}`,
+/// `{"p": 95, "of": "timeToFirstTokenMs"}`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Percentile {
@@ -448,8 +522,8 @@ pub struct Percentile {
     pub p: f64,
     #[serde(default, deserialize_with = "crate::null_default")]
     pub approx: bool,
-    /// The value: `DurationMs` (also when None), `CostNanos`, `TotalTokens`, `InputTokens` or `OutputTokens`.
-    /// `ErrorCount` is an error: it is not a value of a span.
+    /// The value: `DurationMs` (also when None), or any other `Metric` but `ErrorCount`, which is an error: it is
+    /// not a value of a span.
     #[serde(default)]
     pub of: Option<Metric>,
 }
@@ -1188,7 +1262,8 @@ impl Store {
     pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let mut must: Vec<Box<dyn Query>> = Vec::new();
-        if let Some(text) = &fl.text {
+        for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
+            let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
             // `inside`: the first word may be the end of a longer word (Some(true)), the last word the start of one.
             let (raw, parts, inside): (&str, Vec<&str>, Option<bool>) = match text {
@@ -1201,14 +1276,11 @@ impl Store {
             for part in parts {
                 let words = self.tokenize(part)?; // (position, word): dropped long words leave a gap in positions
                 let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
-                    Box::new(BooleanQuery::union(vec![make(fs.input), make(fs.output)]))
+                    any_of(fields.iter().map(|fld| make(*fld)).collect())
                 };
                 match (&words[..], inside) {
                     ([], _) => {}
-                    (_, Some(inside)) => must.push(Box::new(BooleanQuery::union(vec![
-                        crate::contains::query(fs.input, &words, inside)?,
-                        crate::contains::query(fs.output, &words, inside)?,
-                    ]))),
+                    (_, Some(inside)) => must.push(any_of(fields.iter().map(|fld| crate::contains::query(*fld, &words, inside)).collect::<Result<_>>()?)),
                     ([(_, w)], None) => must.push(in_either(&|fld| term(fld, w))),
                     ([(first, _), ..], None) => must.push(in_either(&|fld| {
                         Box::new(PhraseQuery::new_with_offset(
@@ -1370,6 +1442,7 @@ struct RollupPlan {
 /// `not`, and a time range at most at the top (the whole hours of that one range are read from the rows).
 fn sums_answer(fl: &Filter, top: bool) -> bool {
     let other = fl.text.is_some()
+        || fl.error_text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()
         || fl.session_id.is_some()
@@ -1453,6 +1526,7 @@ enum Planned {
 /// so for `and` (both on one span) and for `not` ("a span that is not a tool call" is not "no tool call").
 fn summary_fact(fl: &Filter) -> Option<Planned> {
     let on_span_only = fl.text.is_some()
+        || fl.error_text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()
         || fl.session_id.is_some()
@@ -1503,6 +1577,9 @@ pub(crate) struct TraceColumns {
     input_tokens: Column<u64>,
     output_tokens: Column<u64>,
     cost_nanos: Column<u64>,
+    /// Cache read, cache write and reasoning tokens, input cost, output cost.
+    more: Vec<Column<u64>>,
+    first_token_ms: Column<u64>,
 }
 
 impl TraceColumns {
@@ -1519,6 +1596,11 @@ impl TraceColumns {
             input_tokens: ff.u64(f::TR_INPUT_TOKENS)?,
             output_tokens: ff.u64(f::TR_OUTPUT_TOKENS)?,
             cost_nanos: ff.u64(f::TR_COST_NANOS)?,
+            more: [f::TR_CACHE_READ_TOKENS, f::TR_CACHE_WRITE_TOKENS, f::TR_REASONING_TOKENS, f::TR_INPUT_COST_NANOS, f::TR_OUTPUT_COST_NANOS]
+                .iter()
+                .map(|name| ff.u64(name))
+                .collect::<tantivy::Result<_>>()?,
+            first_token_ms: ff.u64(f::TR_FIRST_TOKEN_MS)?,
         })
     }
 
@@ -1543,6 +1625,12 @@ impl TraceColumns {
             input_tokens: self.input_tokens.first(doc).unwrap_or(0),
             output_tokens: self.output_tokens.first(doc).unwrap_or(0),
             cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
+            cache_read_tokens: self.more[0].first(doc).unwrap_or(0),
+            cache_write_tokens: self.more[1].first(doc).unwrap_or(0),
+            reasoning_tokens: self.more[2].first(doc).unwrap_or(0),
+            input_cost_nanos: self.more[3].first(doc).unwrap_or(0),
+            output_cost_nanos: self.more[4].first(doc).unwrap_or(0),
+            time_to_first_token_ms: self.first_token_ms.first(doc),
             input_preview: None,
             output_preview: None,
         })
@@ -2526,7 +2614,7 @@ impl SegSums {
             };
         }
         for (i, (col, keep)) in self.vals.iter().enumerate() {
-            if let Some(v) = col.first(doc) {
+            if let Some(v) = col.first(doc).or(keep.metric.none_is_zero().then_some(0)) {
                 let vs = &mut e.values.get_or_insert_with(|| Box::new(vec![Values::default(); n_vals]))[i];
                 if keep.exact {
                     vs.all.push(v);
@@ -2596,7 +2684,7 @@ struct RollupSumSeg {
     key: SegKey,
     count: Column<u64>,
     errors: Column<u64>,
-    /// (low, high) 64 bits of: input tokens, output tokens, cost, duration.
+    /// (low, high) 64 bits of the saved sums (`rollup::values`).
     sums: Vec<(Column<u64>, Column<u64>)>,
     metrics: Vec<Metric>,
     acc: HashMap<Local, Acc>,
@@ -2607,8 +2695,7 @@ impl Collector for RollupSum {
     type Child = RollupSumSeg;
     fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<RollupSumSeg> {
         let ff = seg.fast_fields();
-        let pairs = [(f::RU_IN_LO, f::RU_IN_HI), (f::RU_OUT_LO, f::RU_OUT_HI), (f::RU_COST_LO, f::RU_COST_HI), (f::RU_DUR_LO, f::RU_DUR_HI)];
-        let sums = pairs.iter().map(|(lo, hi)| Ok((ff.u64(lo)?, ff.u64(hi)?))).collect::<tantivy::Result<_>>()?;
+        let sums = crate::rollup::sum_cols(seg)?;
         Ok(RollupSumSeg {
             time: SegKey::open_time(seg, self.time, None)?,
             key: SegKey::open(seg, &self.by, None)?,
@@ -2640,12 +2727,8 @@ impl SegmentCollector for RollupSumSeg {
             .metrics
             .iter()
             .map(|m| match m {
-                Metric::InputTokens => sum(0),
-                Metric::OutputTokens => sum(1),
-                Metric::TotalTokens => sum(0) + sum(1),
-                Metric::CostNanos => sum(2),
-                Metric::DurationMs => sum(3),
                 Metric::ErrorCount => self.errors.first(doc).unwrap_or(0) as u128,
+                m => m.saved().iter().map(|&i| sum(i)).sum(),
             })
             .collect();
         let count = self.count.first(doc).unwrap_or(0);

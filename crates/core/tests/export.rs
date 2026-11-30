@@ -48,6 +48,12 @@ fn light(s: &Span) -> TraceSpan {
         input_tokens: s.input_tokens,
         output_tokens: s.output_tokens,
         cost: s.cost,
+        cache_read_tokens: s.cache_read_tokens,
+        cache_write_tokens: s.cache_write_tokens,
+        reasoning_tokens: s.reasoning_tokens,
+        time_to_first_token_ms: s.time_to_first_token_ms,
+        input_cost: s.input_cost,
+        output_cost: s.output_cost,
     }
 }
 

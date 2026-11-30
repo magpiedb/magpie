@@ -12,7 +12,7 @@ use tantivy::columnar::{Column, StrColumn};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATED};
 
-use crate::span::{f, Fields, DOC_TRACE};
+use crate::span::{f, nanos, Fields, DOC_TRACE};
 use crate::{Result, Span};
 
 /// What the summary needs from one span. Small: no input, output or attributes.
@@ -34,6 +34,10 @@ pub(crate) struct SpanFact {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_nanos: u64,
+    /// Cache read, cache write and reasoning tokens, input cost, output cost (0: none).
+    pub more: [u64; 5],
+    /// Time to first token, ms after `started_at`.
+    pub first_token_ms: Option<u64>,
 }
 
 impl SpanFact {
@@ -55,6 +59,8 @@ impl SpanFact {
             input_tokens: s.input_tokens,
             output_tokens: s.output_tokens,
             cost_nanos: s.cost_nanos().unwrap_or(0),
+            more: [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, s.input_cost.map_or(0, nanos), s.output_cost.map_or(0, nanos)],
+            first_token_ms: s.time_to_first_token_ms,
         }
     }
 }
@@ -105,6 +111,10 @@ pub(crate) struct Summary {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_nanos: u64,
+    /// Sums of `SpanFact::more`: cache read, cache write and reasoning tokens, input cost, output cost.
+    pub more: [u64; 5],
+    /// Ms from the start of the trace to its first token.
+    pub first_token_ms: Option<u64>,
     pub facts: BTreeSet<String>,
 }
 
@@ -114,12 +124,16 @@ pub(crate) struct Summary {
 ///   was not sent to this store), the earliest span stands in, so the trace is still found.
 /// - started_at: the earliest span start. ended_at: the latest span end.
 /// - user and session: from the root, or else from the earliest span that has one.
+/// - Time to first token: from the start of the trace to the earliest first token of any of its spans (the start
+///   of that span plus its own time to first token). It is what the user waited for; the time of the first model
+///   call alone would leave out the steps before it. None when no span has one.
 /// - Sums saturate at the 64-bit maximum.
 pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
     let first = |pred: &dyn Fn(&SpanFact) -> bool| earliest(spans, pred);
     let root = root_of(spans).expect("a trace summary needs at least one span");
     let mut facts = BTreeSet::new();
     let (mut errors, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
+    let mut more = [0u64; 5];
     for s in spans {
         facts.insert(fact::kind(&s.kind));
         if let Some(m) = &s.model {
@@ -140,19 +154,27 @@ pub(crate) fn summarize(spans: &[SpanFact]) -> Summary {
         input = input.saturating_add(s.input_tokens);
         output = output.saturating_add(s.output_tokens);
         cost = cost.saturating_add(s.cost_nanos);
+        for (a, b) in more.iter_mut().zip(s.more) {
+            *a = a.saturating_add(b);
+        }
     }
+    let started_at = spans.iter().map(|s| s.started_at).min().unwrap();
+    // In 128 bits: a start plus a time can be above the largest time.
+    let first_token = spans.iter().filter_map(|s| Some(s.started_at as i128 + s.first_token_ms? as i128)).min();
     Summary {
         root_span_id: root.span_id.clone(),
         name: root.name.clone(),
         user: root.user_id.clone().or_else(|| first(&|s| s.user_id.is_some()).and_then(|s| s.user_id.clone())),
         session: session_of(spans),
-        started_at: spans.iter().map(|s| s.started_at).min().unwrap(),
+        started_at,
         ended_at: spans.iter().filter_map(|s| s.ended_at).max(),
         span_count: spans.len() as u64,
         error_count: errors,
         input_tokens: input,
         output_tokens: output,
         cost_nanos: cost,
+        more,
+        first_token_ms: first_token.map(|t| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
         facts,
     }
 }
@@ -195,6 +217,15 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> T
     d.add_u64(fs.tr_output_tokens, s.output_tokens);
     d.add_u64(fs.tr_total_tokens, s.input_tokens.saturating_add(s.output_tokens));
     d.add_u64(fs.tr_cost_nanos, s.cost_nanos);
+    // Only what the trace has: a trace with none of them costs nothing.
+    for (field, n) in fs.tr_more.iter().zip(s.more) {
+        if n > 0 {
+            d.add_u64(*field, n);
+        }
+    }
+    if let Some(t) = s.first_token_ms {
+        d.add_u64(fs.tr_first_token_ms, t);
+    }
     d.add_bool(fs.tr_has_error, s.error_count > 0);
     for fct in &s.facts {
         d.add_text(fs.tr_facts, fct);
@@ -220,7 +251,12 @@ struct FactColumns {
     input_tokens: Column<u64>,
     output_tokens: Column<u64>,
     cost_nanos: Column<u64>,
+    more: [Column<u64>; 5],
+    first_token_ms: Column<u64>,
 }
+
+/// The span columns of `SpanFact::more`, in its order.
+pub(crate) const MORE: [&str; 5] = [f::CACHE_READ_TOKENS, f::CACHE_WRITE_TOKENS, f::REASONING_TOKENS, f::INPUT_COST_NANOS, f::OUTPUT_COST_NANOS];
 
 impl FactColumns {
     fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
@@ -242,6 +278,8 @@ impl FactColumns {
             input_tokens: ff.u64(f::INPUT_TOKENS)?,
             output_tokens: ff.u64(f::OUTPUT_TOKENS)?,
             cost_nanos: ff.u64(f::COST_NANOS)?,
+            more: [ff.u64(MORE[0])?, ff.u64(MORE[1])?, ff.u64(MORE[2])?, ff.u64(MORE[3])?, ff.u64(MORE[4])?],
+            first_token_ms: ff.u64(f::FIRST_TOKEN_MS)?,
         })
     }
 
@@ -274,6 +312,8 @@ impl FactColumns {
             input_tokens: self.input_tokens.first(doc).unwrap_or(0),
             output_tokens: self.output_tokens.first(doc).unwrap_or(0),
             cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
+            more: std::array::from_fn(|i| self.more[i].first(doc).unwrap_or(0)),
+            first_token_ms: self.first_token_ms.first(doc),
         })
     }
 }
@@ -382,5 +422,23 @@ mod tests {
         let s = summarize(&[a, b, r1.clone(), r0]);
         assert_eq!((s.root_span_id.as_str(), s.started_at, s.user.as_deref()), ("r0", 3, Some("early")));
         assert_eq!(summarize(&[r1]).user.as_deref(), Some("root-user"));
+    }
+
+    #[test]
+    fn summary_sums_the_parts_and_takes_the_earliest_first_token() {
+        let mut a = fact("a", true, 100);
+        (a.more, a.first_token_ms) = ([1, 2, 3, 4, 5], None);
+        let mut b = fact("b", false, 150);
+        (b.more, b.first_token_ms) = ([10, 20, 30, 40, u64::MAX], Some(500)); // first token at 650
+        let mut c = fact("c", false, 400);
+        c.first_token_ms = Some(20); // first token at 420: the earliest, in a span that started later
+        let s = summarize(&[a.clone(), b.clone(), c]);
+        assert_eq!((s.more, s.first_token_ms), ([11, 22, 33, 44, u64::MAX], Some(320)));
+        assert_eq!(summarize(&[a.clone()]).first_token_ms, None);
+        // A time that does not fit: the largest.
+        let mut far = fact("far", false, i64::MAX);
+        far.first_token_ms = Some(u64::MAX);
+        a.started_at = i64::MIN;
+        assert_eq!(summarize(&[a, far]).first_token_ms, Some(u64::MAX));
     }
 }
