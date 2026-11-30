@@ -521,3 +521,37 @@ fn the_writer_reads_a_stored_span_only_when_it_must() {
     st.close().unwrap();
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// The traces index has its own doc store settings: blocks of 16,384 bytes and zstd level 3, whatever the options
+/// say for the stored spans. So a read of one summary never unpacks a big block. Read from the two `meta.json`.
+#[test]
+fn the_traces_index_keeps_small_blocks() {
+    let _one = one();
+    let settings = |d: &std::path::Path| -> [serde_json::Value; 2] {
+        [d.join("meta.json"), d.join("traces").join("meta.json")].map(|p| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["index_settings"].clone())
+    };
+    let d = dir("blocks");
+    let big = Options { compression: Compression::Zstd(9), docstore_block_bytes: 1 << 20, ..manual() };
+    let st = Store::open(&d, big.clone()).unwrap();
+    st.write(vec![sp("t", "r", None, 1, Some(2), "in", "out")]).unwrap();
+    st.close().unwrap();
+    let [spans, traces] = settings(&d);
+    assert_eq!((spans["docstore_blocksize"].as_u64(), spans["docstore_compression"].as_str()), (Some(1 << 20), Some("zstd(compression_level=9)")), "{spans}");
+    assert_eq!((traces["docstore_blocksize"].as_u64(), traces["docstore_compression"].as_str()), (Some(16_384), Some("zstd(compression_level=3)")), "{traces}");
+    // A store made with the defaults and opened with big blocks: the same.
+    let d2 = dir("blocks-later");
+    Store::open(&d2, manual()).unwrap().close().unwrap();
+    let st = Store::open(&d2, big).unwrap();
+    st.write(vec![sp("t", "r", None, 1, Some(2), "in", "out")]).unwrap();
+    st.close().unwrap();
+    let [spans, traces] = settings(&d2);
+    assert_eq!((spans["docstore_blocksize"].as_u64(), traces["docstore_blocksize"].as_u64()), (Some(1 << 20), Some(16_384)), "{spans} {traces}");
+    // LZ4 is a choice for the whole store: the traces index has it too, in its own small blocks.
+    let d3 = dir("blocks-lz4");
+    Store::open(&d3, Options { compression: Compression::Lz4, docstore_block_bytes: 1 << 20, ..manual() }).unwrap().close().unwrap();
+    let [spans, traces] = settings(&d3);
+    assert_eq!((spans["docstore_compression"].as_str(), traces["docstore_compression"].as_str(), traces["docstore_blocksize"].as_u64()), (Some("lz4"), Some("lz4"), Some(16_384)));
+    for d in [d, d2, d3] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
