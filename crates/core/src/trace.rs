@@ -29,7 +29,12 @@ pub(crate) fn preview(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
-/// The input or the output of a span, as a summary needs it.
+/// What a summary keeps of a text: its first `KEPT_PREVIEW_CHARS` characters.
+fn kept(s: &str) -> Box<str> {
+    preview(s, KEPT_PREVIEW_CHARS).into()
+}
+
+/// The input or the output of a span, as a summary needs it (`SpanFact::text`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum SpanText {
     /// The span has none (it is empty).
@@ -42,10 +47,6 @@ pub(crate) enum SpanText {
 }
 
 impl SpanText {
-    pub fn of(s: &str) -> SpanText {
-        if s.is_empty() { SpanText::None } else { SpanText::Is(preview(s, KEPT_PREVIEW_CHARS).into()) }
-    }
-
     /// The span is in a commit now: the index holds its text.
     pub fn forget(&mut self) {
         if matches!(self, SpanText::Is(_)) {
@@ -57,13 +58,6 @@ impl SpanText {
         match self {
             SpanText::Is(t) => Some(t.to_string()),
             _ => None,
-        }
-    }
-
-    fn heap_bytes(&self) -> usize {
-        match self {
-            SpanText::Is(t) => t.len(),
-            _ => 0,
         }
     }
 }
@@ -108,8 +102,14 @@ pub(crate) struct SpanFact {
     pub more: [u64; 5],
     /// Time to first token, ms after `started_at`.
     pub first_token_ms: Option<u64>,
-    pub input: SpanText,
-    pub output: SpanText,
+    /// The span has an input / an output (not empty).
+    pub has_input: bool,
+    pub has_output: bool,
+    /// What a summary keeps of its input and of its output (`kept`). Only on a span written since the last commit:
+    /// the summary of its trace may need them, and the index cannot give them back before the commit. None: a span
+    /// of an earlier commit (the index has its texts), or a span with no text. One pointer: the cache holds the
+    /// facts of many spans (two texts in the struct made it 48 bytes larger).
+    pub texts: Option<Box<[Box<str>; 2]>>,
 }
 
 impl SpanFact {
@@ -121,8 +121,19 @@ impl SpanFact {
             + [&self.name, &self.model, &self.user_id, &self.session_id, &self.service, &self.environment].into_iter().map(opt).sum::<usize>()
             + self.tags.capacity() * size_of::<String>()
             + self.tags.iter().map(String::capacity).sum::<usize>()
-            + self.input.heap_bytes()
-            + self.output.heap_bytes()
+            + self.texts.as_ref().map_or(0, |t| size_of::<[Box<str>; 2]>() + t[0].len() + t[1].len())
+    }
+    /// Bytes of the two previews that came with the span (0 for a span of an earlier commit).
+    pub fn text_bytes(&self) -> usize {
+        self.texts.as_ref().map_or(0, |t| t[0].len() + t[1].len())
+    }
+    /// Its input (`which` 0) or its output (1), as a summary needs it.
+    pub fn text(&self, which: usize) -> SpanText {
+        match ([self.has_input, self.has_output][which], &self.texts) {
+            (false, _) => SpanText::None,
+            (true, None) => SpanText::Stored,
+            (true, Some(t)) => SpanText::Is(t[which].clone()),
+        }
     }
     pub fn of(s: &Span) -> SpanFact {
         SpanFact {
@@ -144,8 +155,9 @@ impl SpanFact {
             cost_nanos: s.cost_nanos().unwrap_or(0),
             more: [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, s.input_cost.map_or(0, nanos), s.output_cost.map_or(0, nanos)],
             first_token_ms: s.time_to_first_token_ms,
-            input: SpanText::of(&s.input),
-            output: SpanText::of(&s.output),
+            has_input: !s.input.is_empty(),
+            has_output: !s.output.is_empty(),
+            texts: (!s.input.is_empty() || !s.output.is_empty()).then(|| Box::new([kept(&s.input), kept(&s.output)])),
         }
     }
 }
@@ -373,7 +385,7 @@ impl Running {
         let at = (s.started_at, s.span_id.as_str());
         self.root.add(
             |k| (!s.is_root, at).cmp(&(k.0, (k.1, k.2.as_str()))),
-            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone(), s.input.clone(), s.output.clone())),
+            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone(), s.text(0), s.text(1))),
         );
         if let Some(u) = &s.user_id {
             self.user.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), u.clone()));
@@ -381,12 +393,12 @@ impl Running {
         if let Some(x) = &s.session_id {
             self.session.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), x.clone()));
         }
-        if s.input != SpanText::None {
-            self.input.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), s.input.clone()));
+        if s.has_input {
+            self.input.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), s.text(0)));
         }
-        if let (Some(e), true) = (s.ended_at, s.output != SpanText::None) {
+        if let (Some(e), true) = (s.ended_at, s.has_output) {
             let key = (Reverse(e), s.started_at, s.span_id.as_str());
-            self.output.add(|k| key.cmp(&(k.0, k.1, k.2.as_str())), || ((Reverse(e), s.started_at, s.span_id.clone()), s.output.clone()));
+            self.output.add(|k| key.cmp(&(k.0, k.1, k.2.as_str())), || ((Reverse(e), s.started_at, s.span_id.clone()), s.text(1)));
         }
     }
 
@@ -422,17 +434,17 @@ impl Running {
         if s.session_id.is_some() {
             self.session.remove(|k| at.cmp(&(k.0, k.1.as_str())));
         }
-        if s.input != SpanText::None {
+        if s.has_input {
             self.input.remove(|k| at.cmp(&(k.0, k.1.as_str())));
         }
-        if let (Some(e), true) = (s.ended_at, s.output != SpanText::None) {
+        if let (Some(e), true) = (s.ended_at, s.has_output) {
             let key = (Reverse(e), s.started_at, s.span_id.as_str());
             self.output.remove(|k| key.cmp(&(k.0, k.1, k.2.as_str())));
         }
     }
 
-    /// The commit is done: the index holds the texts that came with the new spans. `SpanFact::input` and `output`
-    /// of the spans go the same way (`Facts::forget_texts`).
+    /// The commit is done: the index holds the texts that came with the new spans. `SpanFact::texts` of the spans
+    /// go the same way (`Facts::forget_texts`).
     pub fn forget_texts(&mut self) {
         if let Some((.., input, output)) = self.root.value_mut() {
             input.forget();
@@ -596,7 +608,6 @@ impl FactColumns {
                 .collect()
         };
         let one = |col: &Option<StrColumn>| -> std::io::Result<Option<String>> { Ok(strs(col)?.pop()) };
-        let text = |has: &Column<bool>| if has.first(doc).unwrap_or(false) { SpanText::Stored } else { SpanText::None };
         Ok(SpanFact {
             span_id: one(&self.span_id)?.unwrap_or_default(),
             is_root: self.is_root.first(doc).unwrap_or(false),
@@ -616,8 +627,9 @@ impl FactColumns {
             cost_nanos: self.cost_nanos.first(doc).unwrap_or(0),
             more: std::array::from_fn(|i| self.more[i].first(doc).unwrap_or(0)),
             first_token_ms: self.first_token_ms.first(doc),
-            input: text(&self.has_input),
-            output: text(&self.has_output),
+            has_input: self.has_input.first(doc).unwrap_or(false),
+            has_output: self.has_output.first(doc).unwrap_or(false),
+            texts: None,
         })
     }
 }
@@ -749,26 +761,25 @@ mod tests {
         }
     }
 
-    fn source(s: &SpanFact, t: &SpanText) -> Source {
-        Source { span_id: s.span_id.clone(), started_at: s.started_at, text: t.known() }
+    fn source(s: &SpanFact, which: usize) -> Source {
+        Source { span_id: s.span_id.clone(), started_at: s.started_at, text: s.text(which).known() }
     }
 
     /// The span that gives the input preview: the root, or else the earliest span with an input.
     fn input_of(spans: &[SpanFact]) -> Option<Source> {
         let root = root_of(spans)?;
-        let has = |s: &SpanFact| s.input != SpanText::None;
-        if has(root) { Some(source(root, &root.input)) } else { earliest(spans, &has).map(|s| source(s, &s.input)) }
+        if root.has_input { Some(source(root, 0)) } else { earliest(spans, &|s| s.has_input).map(|s| source(s, 0)) }
     }
 
     /// The span that gives the output preview: the root, or else the span with an output that ended last (ties: the
     /// earlier start, then the smaller span id; of two spans equal in all that, the one that came first).
     fn output_of(spans: &[SpanFact]) -> Option<Source> {
         let root = root_of(spans)?;
-        if root.output != SpanText::None {
-            return Some(source(root, &root.output));
+        if root.has_output {
+            return Some(source(root, 1));
         }
-        let ended = spans.iter().filter(|s| s.ended_at.is_some() && s.output != SpanText::None);
-        ended.min_by_key(|s| (Reverse(s.ended_at), s.started_at, s.span_id.as_str())).map(|s| source(s, &s.output))
+        let ended = spans.iter().filter(|s| s.ended_at.is_some() && s.has_output);
+        ended.min_by_key(|s| (Reverse(s.ended_at), s.started_at, s.span_id.as_str())).map(|s| source(s, 1))
     }
 
     fn earliest<'a>(spans: &'a [SpanFact], pred: &dyn Fn(&SpanFact) -> bool) -> Option<&'a SpanFact> {
@@ -878,17 +889,11 @@ mod tests {
             cost_nanos: big(r),
             more: std::array::from_fn(|_| big(r)),
             first_token_ms: (r.below(3) == 0).then(|| if r.below(10) == 0 { u64::MAX } else { r.below(5) }),
-            input: random_text(r, span_id, "in"),
-            output: random_text(r, span_id, "out"),
-        }
-    }
-
-    /// No text, a text that only the index has, or a text at hand (it says which span and which random draw).
-    fn random_text(r: &mut Rng, span_id: &str, what: &str) -> SpanText {
-        match r.below(4) {
-            0 | 1 => SpanText::None,
-            2 => SpanText::Stored,
-            _ => SpanText::Is(format!("{what} of {span_id} {}", r.below(1000)).into()),
+            has_input: r.below(2) == 0,
+            has_output: r.below(2) == 0,
+            // A span of an earlier commit (only the index has its texts), or a new one with its texts at hand
+            // (each says which span and which random draw).
+            texts: (r.below(3) > 0).then(|| Box::new([format!("in of {span_id} {}", r.below(1000)).into(), format!("out of {span_id} {}", r.below(1000)).into()])),
         }
     }
 

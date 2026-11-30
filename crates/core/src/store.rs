@@ -79,7 +79,8 @@ pub struct Options {
     pub commit_interval: Option<Duration>,
     /// `write` waits when this many bytes of spans are accepted but not yet indexed (a queued span counts its
     /// text plus 4 KB). Also, a commit is made when this many bytes are handed to the index but not yet
-    /// committed (a span counts its text plus `FACT_BYTES`). Together they bound the memory of the write path to
+    /// committed (a span counts its text, `FACT_BYTES`, and the first `KEPT_PREVIEW_CHARS` characters of its input
+    /// and of its output, which the writer holds until the commit). Together they bound the memory of the write path to
     /// about 2 to 3 times this value plus `writer_heap_bytes`.
     pub max_queued_bytes: usize,
     /// Memory the writer may use before it flushes a segment. Not a hard cap on process memory (F9).
@@ -339,8 +340,7 @@ impl Facts {
     /// let go of their copies. (The spans before `from` let go of theirs in the commit they came with.)
     fn forget_texts(&mut self, from: usize) {
         for x in self.slots[from..].iter_mut().flatten() {
-            x.input.forget();
-            x.output.forget();
+            x.texts = None;
         }
         if let Some(b) = &mut self.big {
             b.sum.forget_texts();
@@ -428,7 +428,8 @@ const TRACES_DIR: &str = "traces";
 const TRACES_HEAP_BYTES: usize = 64 << 20;
 /// The average span size comes from this many spans, to twice as many: the last ones written (`Writer::text_bytes`).
 const SIZE_WINDOW_SPANS: u64 = 1 << 20;
-/// What a span handed to the index holds in memory until the next commit, besides its text: its summary fact.
+/// What a span handed to the index holds in memory until the next commit, besides its text: its summary fact. (The
+/// fact also holds the previews of the span until then: they are counted by their own size, `SpanFact::text_bytes`.)
 /// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
 const FACT_BYTES: usize = 512;
@@ -798,7 +799,9 @@ impl Writer {
                 for (trace_id, fact, text, mut doc) in items {
                     self.text_bytes += text;
                     self.spans += 1;
-                    self.uncommitted_bytes += text as usize + FACT_BYTES;
+                    // Until the commit, the fact also holds the start of the span's input and output: the summary of
+                    // its trace may need them, and the index cannot give them back before the commit.
+                    self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     doc.add_u64(self.fields.trace_num, p.num);
                     if replace {
