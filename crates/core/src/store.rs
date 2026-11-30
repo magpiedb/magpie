@@ -370,6 +370,9 @@ pub mod testing {
     pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// The purge as it was before ANU-65, to count the difference: every segment is written again alone.
     pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
+    /// first and saves the file after: for that long the file on disk still names a segment that is gone (ANU-66).
+    pub static META_SAVE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 }
 
 /// A write, ready for the index: validated, documents built.

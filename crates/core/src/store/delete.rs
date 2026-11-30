@@ -185,8 +185,13 @@ impl Store {
         // 1 (the rule knows that it is held). The call waits for that round: so each such merge has ended, or one
         // of its segments is gone and it will fail. In round 2 a merge of one segment can then lose only against a
         // merge that began after the commit, and that one copies no deleted document.
+        //
+        // Both rounds after the first, and the last check, read the segments from `meta.json` only after Tantivy's
+        // running step has ended (`Writer::settle`): a merge that has just ended takes its segments out of the
+        // list before it saves the file, and a plan made from the file in between would miss the new segment.
         let mut clean: HashSet<SegmentId> = HashSet::new();
         let mut tried: Vec<SegmentId> = Vec::new();
+        let mut why = String::new();
         for round in 0..2 {
             let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
             tried = jobs.iter().flat_map(|j| j.ids.iter().copied()).collect();
@@ -199,8 +204,9 @@ impl Store {
                         report.docs_removed += job.dead;
                         clean.extend(new.map(|m| m.id())); // deleted documents in it later are new ones
                     }
-                    Err(_) => {
+                    Err(e) => {
                         lost = true;
+                        why = format!("round {}: the merge of {:?} failed: {e}", round + 1, job.ids.iter().map(|i| i.short_uuid_string()).collect::<Vec<_>>());
                         testing::PURGE_LOST.fetch_add(1, Relaxed);
                     }
                 }
@@ -213,7 +219,7 @@ impl Store {
         let left = self.ask(Msg::Purged)?;
         // A segment of the last round that is still there was not written again by anyone: a real failure.
         if let Some(id) = tried.iter().find(|id| left.contains(id)) {
-            return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk", id.uuid_string())));
+            return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));
         }
         report.segments_with_deleted = left.len() as u64;
         report.bytes_after = self.disk_bytes()?;
@@ -392,6 +398,17 @@ impl Writer {
         Ok(out)
     }
 
+    /// Waits until `meta.json` of both indexes names the segments that Tantivy holds now (ANU-66). When a merge
+    /// ends, Tantivy takes the old segments out of its list first and saves the file after, in one step of its
+    /// one updater thread. In between, the file still names a segment that is gone: a merge of it fails at once,
+    /// and a check that reads the file still sees it. A garbage collection is a step of the same thread, so it
+    /// ends after the step that runs now. (A commit is such a step too: the first round needs no wait.)
+    fn settle(&self) -> Result<()> {
+        self.index.garbage_collect_files().wait()?;
+        self.traces.garbage_collect_files().wait()?;
+        Ok(())
+    }
+
     /// One round of `Store::purge_deleted`: starts merges of its own, so that every committed segment that holds
     /// deleted documents and is not in `clean` is in one of them. A merge writes its segments again without the
     /// deleted documents. The caller waits for the merges; this thread goes on with the writes.
@@ -411,6 +428,8 @@ impl Writer {
         if first {
             self.dirty = true;
             self.commit()?;
+        } else {
+            self.settle()?;
         }
         let mut plan = Vec::new();
         for (w, rule) in [(&mut self.index, &self.span_rule), (&mut self.traces, &self.trace_rule)] {
@@ -441,6 +460,7 @@ impl Writer {
     /// segments are held by no one here and their bytes are free. (Between commits the readers stay on the
     /// segments of the last commit; a merge alone does not move them.) Returns the segments with deleted documents.
     pub(super) fn purge_end(&mut self) -> Result<Vec<SegmentId>> {
+        self.settle()?;
         self.reader.reload()?;
         self.treader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());

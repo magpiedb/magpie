@@ -212,3 +212,57 @@ fn a_purge_that_loses_a_race_still_removes_every_deleted_document() -> Result<()
     let _ = std::fs::remove_dir_all(&d);
     Ok(())
 }
+
+/// A purge next to writes, with a slow save of `meta.json` (ANU-66). When a merge ends, Tantivy takes the old
+/// segments out of its list and saves `meta.json` after. In between, the file on disk still names a segment that
+/// is gone. The purge read its segments from that file: its merge of the gone segment failed at once, and its last
+/// check, again from the file, still saw the segment: "could not be written again", about 1 run in 40. The purge
+/// now waits for Tantivy's running step before it reads the file (`Writer::settle`).
+///
+/// The slow save makes the gap 20 ms wide. Without the fix this test failed in 3 of 5 runs.
+#[test]
+fn a_purge_next_to_a_slow_meta_save() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let d = dir("slow-meta");
+    let st = Store::open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(5)), max_queued_bytes: 4096, final_segment_bytes: 1, durability: Durability::None, ..Default::default() })?;
+    const TRACES: usize = 150;
+    testing::META_SAVE_PAUSE_MS.store(20, Relaxed);
+    let res = std::thread::scope(|sc| -> Result<()> {
+        // 3 writers; the second span of a trace comes in a second call, as an upsert.
+        let writers: Vec<_> = (0..3)
+            .map(|w| {
+                let st = &st;
+                sc.spawn(move || -> Result<()> {
+                    for i in 0..TRACES {
+                        let (t, u, at) = (format!("w{w}-{i}"), format!("u{}", i % 5), (i % 6) as i64 * HOUR + i as i64);
+                        st.write(vec![span(&t, "r", at, &u, "slowword")])?;
+                        st.upsert(vec![span(&t, "c", at + 1, &u, "slowword")])?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        let mut purged = Ok(());
+        for round in 0..12 {
+            st.delete_user(&format!("u{}", round % 2))?;
+            if let Err(e) = st.purge_deleted() {
+                purged = Err(e); // the writers must end before the test does
+                break;
+            }
+        }
+        writers.into_iter().try_for_each(|w| w.join().unwrap())?;
+        purged
+    });
+    testing::META_SAVE_PAUSE_MS.store(0, Relaxed);
+    res?;
+    st.delete_user("u0")?;
+    st.delete_user("u1")?;
+    let p = st.purge_deleted()?;
+    let segs = st.segments()?;
+    assert!(p.segments_with_deleted == 0 && segs.iter().all(|s| s.deleted_docs == 0), "{p:?} {segs:?}");
+    let want = 3 * (0..TRACES).filter(|i| i % 5 >= 2).count() as u64;
+    assert_eq!((st.trace_count(), st.span_count()), (want, 2 * want));
+    st.close()?;
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}

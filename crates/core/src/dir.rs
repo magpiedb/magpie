@@ -114,6 +114,12 @@ impl Directory for IndexDir {
         // `.managed.json` lists the files that garbage collection may delete. If its last change is lost, a file
         // is only left behind: no drive flush for it.
         let quick = path == Path::new(".managed.json");
+        if path == Path::new(META) {
+            let pause = crate::store::testing::META_SAVE_PAUSE_MS.load(Ordering::Relaxed);
+            if pause > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(pause));
+            }
+        }
         // A leading dot: Tantivy never deletes such a file. ponytail: one is left behind after a crash here.
         let tmp = self.root.join(format!(".{}.{}.{}.tmp", path.display(), std::process::id(), TMP.fetch_add(1, Ordering::Relaxed)));
         let res = (|| {
