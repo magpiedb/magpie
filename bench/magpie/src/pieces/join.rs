@@ -13,6 +13,13 @@
 //     piece             the list "piece -> spans" (`r_piece`) of each piece: no recipe is read for a word
 //     scan              every span of the segment, its recipe tested (for a word in very many pieces)
 //     auto              piece, or scan when the pieces are many
+//   step 1c (an index with the words fields `w_in` and `w_out`: the words of a span's texts that are kept as
+//   pieces, with span ids only)
+//     words             a part of one word (a word, or letters inside a word) asks the span lists of the inline
+//                       text and of the words field. It never comes here: no step 1, no step 2
+//     prefilter         a phrase first asks the words fields for the spans that have every word of the phrase in
+//                       one text. A segment with no such span runs no step; a few such spans are tested one by
+//                       one and the lists "piece -> spans" are not read
 //
 // The work is counted in this file while the query runs (`Work`), and by a walk of the same lists for the parts
 // that Tantivy's own queries do (`count_phrase`), with the rule of step 1:
@@ -91,6 +98,11 @@ pub struct Work {
     /// Segments where step 1 and step 2 ran.
     pub step1_segments: u64,
     pub step2_segments: u64,
+    /// The first filter of a phrase: the spans it left, the segments where it left none (no step runs there), and
+    /// the segments where step 2 tested its spans one by one. Its list entries are in `entries`.
+    pub filter_spans: u64,
+    pub filter_empty_segments: u64,
+    pub filter_step2_segments: u64,
 }
 
 impl Work {
@@ -106,11 +118,12 @@ impl Work {
             *a += *b;
         }
     }
-    fn all(&mut self) -> [&mut u64; 18] {
+    fn all(&mut self) -> [&mut u64; 21] {
         [
             &mut self.queries, &mut self.lookups, &mut self.entries, &mut self.positions, &mut self.words_walked, &mut self.pieces_found, &mut self.piece_columns, &mut self.traces,
             &mut self.trace_entries, &mut self.piece_terms, &mut self.piece_term_entries, &mut self.scan_entries, &mut self.spans_tested, &mut self.recipe_values,
             &mut self.sorted_sim, &mut self.count_skips, &mut self.step1_segments, &mut self.step2_segments,
+            &mut self.filter_spans, &mut self.filter_empty_segments, &mut self.filter_step2_segments,
         ]
     }
     pub fn json(&self, pieces: bool) -> Value {
@@ -120,7 +133,8 @@ impl Work {
                 ("pieces_found", self.pieces_found), ("piece_column_values", self.piece_columns), ("traces", self.traces), ("trace_list_entries", self.trace_entries),
                 ("piece_terms_asked", self.piece_terms), ("piece_list_entries", self.piece_term_entries), ("scan_list_entries", self.scan_entries),
                 ("spans_tested", self.spans_tested), ("recipe_values", self.recipe_values), ("recipe_values_if_sorted_runs", self.sorted_sim), ("piece_list_entries_a_count_can_skip", self.count_skips),
-                ("step2_steps", self.step2()),
+                ("step2_steps", self.step2()), ("step1_segments", self.step1_segments),
+                ("first_filter_spans", self.filter_spans), ("first_filter_segments_with_no_span", self.filter_empty_segments), ("first_filter_segments_where_step_2_tested_its_spans", self.filter_step2_segments),
             ] {
                 v[k] = json!(n);
             }
@@ -156,13 +170,17 @@ pub struct Mode {
     /// name a piece on average) are more than `scan_over` times the spans of the segments. A scan reads about 3
     /// values for each span: one list entry and its first recipe values.
     pub scan_over: u64,
+    /// W (step 1c): a part of one word asks the words fields of the spans, and not `PieceJoin`.
+    pub words: bool,
+    /// Step 1c: a phrase first asks the words fields for the spans that have all its words in one text.
+    pub prefilter: bool,
 }
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3 };
-    /// What this step proposes.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3 };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false };
+    /// What step 1b proposed.
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false };
 }
 
 /// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
@@ -290,14 +308,32 @@ impl Ctx {
     }
 }
 
+/// The words fields that a part of one word asks, with W. Empty: the part goes through `PieceJoin`.
+pub fn word_fields(f: &F, part: &Part, mode: Mode) -> Vec<Field> {
+    if !mode.words || part.words.len() != 1 {
+        return Vec::new();
+    }
+    let fields = [f.w_in.expect("an index built with `words`"), f.w_out.unwrap()];
+    fields[..if plant("words-input-only") { 1 } else { 2 }].to_vec()
+}
+
 /// A needle on the pieces index: each part in an inline text of the span, or in a text kept as pieces.
+/// With W, a part of one word is the same query as today on four span lists and not two.
 pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&Arc<Mutex<Work>>>) -> Box<dyn Query> {
     let f = &ctx.f;
     all_of(
         needle
             .parts
             .iter()
-            .map(|p| any_of(vec![text_query(f.input, p), text_query(f.output, p), Box::new(PieceJoin { part: p.clone(), ctx: ctx.clone(), mode, stats: stats.cloned() })]))
+            .map(|p| {
+                let words = word_fields(f, p, mode);
+                let mut qs: Vec<Box<dyn Query>> = if !words.is_empty() && plant("words-not-inline") { Vec::new() } else { vec![text_query(f.input, p), text_query(f.output, p)] };
+                if words.is_empty() {
+                    qs.push(Box::new(PieceJoin { part: p.clone(), ctx: ctx.clone(), mode, stats: stats.cloned() }));
+                }
+                qs.extend(words.into_iter().map(|w| text_query(w, p)));
+                any_of(qs)
+            })
             .collect(),
     )
 }
@@ -845,6 +881,58 @@ struct Found {
     join: Join,
 }
 
+/// The spans of a segment that have every word of a phrase in the words of one text kept as pieces (`w_in` or
+/// `w_out`), in the order of their numbers. Every span with the phrase in pieces is one of them. For each field:
+/// the shortest list is read whole, and each of its spans is looked up in the other lists until one misses.
+fn candidates(reader: &SegmentReader, f: &F, part: &Part, w: &mut Work) -> tantivy::Result<Vec<DocId>> {
+    let mut words: Vec<&str> = part.words.iter().map(|x| x.1.as_str()).collect();
+    words.sort_unstable();
+    words.dedup();
+    let fields = [f.w_in.expect("an index built with `words`"), f.w_out.unwrap()];
+    let mut per_field: Vec<Vec<DocId>> = Vec::new();
+    for field in &fields[..if plant("prefilter-input-only") { 1 } else { 2 }] {
+        let inv = reader.inverted_index(*field)?;
+        let mut lists: Vec<SegmentPostings> = Vec::new();
+        for word in &words {
+            w.lookups += 1;
+            match inv.read_postings(&Term::from_field_text(*field, word), IndexRecordOption::Basic)? {
+                Some(p) => lists.push(p),
+                None => break,
+            }
+        }
+        let mut docs = Vec::new();
+        if lists.len() == words.len() {
+            lists.sort_by_key(SegmentPostings::doc_freq);
+            let (lead, rest) = lists.split_first_mut().unwrap();
+            let mut doc = lead.doc();
+            while doc != TERMINATED {
+                w.entries += 1;
+                let all = rest.iter_mut().all(|p| {
+                    w.entries += 1;
+                    if p.doc() < doc {
+                        p.seek(doc);
+                    }
+                    p.doc() == doc
+                });
+                if all {
+                    docs.push(doc);
+                }
+                doc = lead.advance();
+            }
+        }
+        per_field.push(docs);
+    }
+    let mut out: Vec<DocId> = if plant("prefilter-both-fields") {
+        per_field[0].iter().copied().filter(|d| per_field[1].binary_search(d).is_ok()).collect()
+    } else {
+        per_field.concat()
+    };
+    out.sort_unstable();
+    out.dedup();
+    w.filter_spans += out.len() as u64;
+    Ok(out)
+}
+
 /// Up to this many piece terms are looked up one by one; more go into one query (Tantivy's TermSetQuery: one walk
 /// of the word list, and a bit for each document of the segment).
 // ponytail: a guess, not timed. Time `pieces-time` with other values before a store takes it.
@@ -1068,13 +1156,42 @@ impl JoinWeight {
         hit
     }
 
-    fn step2(&self, ord: SegmentOrdinal, reader: &SegmentReader, found: &Found, boost: Score, w: &mut Work) -> tantivy::Result<Box<dyn Scorer>> {
+    /// Step 2 tests the spans of the first filter one by one when they are fewer than the entries that the lists
+    /// "piece -> spans" of this segment would give (the pieces found that the segment can name, times the spans
+    /// that name a piece on average), and always in place of a scan.
+    // ponytail: a guess from the counted steps (a test reads 1 recipe value or more; a list entry is 1 step). Not timed.
+    fn test_one_by_one(&self, cands: &[DocId], found: &Found, ord: SegmentOrdinal) -> bool {
+        match found.join {
+            Join::Scan => true,
+            Join::Piece => {
+                let Some((lo, hi)) = self.q.ctx.piece_terms[ord as usize] else { return true };
+                let here = |nums: &[u32]| nums.partition_point(|n| *n as u64 <= hi) - nums.partition_point(|n| (*n as u64) < lo);
+                let [_, terms, entries] = self.q.ctx.counts[ord as usize];
+                (cands.len() as f64) < (here(&found.sure) + here(&found.maybe)) as f64 * (entries as f64 / terms.max(1) as f64)
+            }
+            _ => false,
+        }
+    }
+
+    fn step2(&self, ord: SegmentOrdinal, reader: &SegmentReader, found: &Found, cands: Option<&[DocId]>, boost: Score, w: &mut Work) -> tantivy::Result<Box<dyn Scorer>> {
         let (f, mode) = (&self.q.ctx.f, self.q.mode);
         let counting = self.q.stats.is_some();
         let ff = reader.fast_fields();
         let recipes = || -> tantivy::Result<[Column<u64>; 2]> { Ok([ff.u64("r_in")?, ff.u64("r_out")?]) };
         let mut runs: Vec<(u32, u32)> = Vec::new();
         let mut out: Vec<DocId> = Vec::new();
+        if let Some(cands) = cands.filter(|c| self.test_one_by_one(c, found, ord)) {
+            // The spans of the first filter, each tested: no list "piece -> spans" is read, and no span is scanned.
+            let Some(th) = found.by().get(&0) else { return Ok(Box::new(EmptyScorer)) };
+            let cols = recipes()?;
+            w.filter_step2_segments += 1;
+            for &doc in cands {
+                if plant("prefilter-candidates-sure") || self.test(&cols, doc, th, &mut runs, w) {
+                    out.push(doc);
+                }
+            }
+            return Ok(Box::new(ConstScorer::new(Docs { docs: out, at: 0 }, boost)));
+        }
         match found.join {
             Join::Piece => {
                 // A piece term can be in this segment only when its number is between the first and the last
@@ -1188,9 +1305,18 @@ impl Weight for JoinWeight {
     fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
         let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher") as SegmentOrdinal;
         let mut w = Work::default();
+        // The first filter of a phrase: a segment with no span that has all its words runs no step.
+        let cands = if self.q.mode.prefilter && self.q.part.words.len() > 1 { Some(candidates(reader, &self.q.ctx.f, &self.q.part, &mut w)?) } else { None };
+        if cands.as_ref().is_some_and(Vec::is_empty) {
+            w.filter_empty_segments += 1;
+            if let Some(stats) = &self.q.stats {
+                stats.lock().unwrap().add(&w);
+            }
+            return Ok(Box::new(EmptyScorer));
+        }
         let found = self.found(ord, &mut w)?;
         w.step2_segments += 1;
-        let scorer = self.step2(ord, reader, &found, boost, &mut w);
+        let scorer = self.step2(ord, reader, &found, cands.as_deref(), boost, &mut w);
         if let Some(stats) = &self.q.stats {
             let mut all = stats.lock().unwrap();
             if w.pieces_found > 0 || w.queries > 0 {

@@ -15,7 +15,15 @@ use super::index::{self, Idx, Seg};
 use super::join::{self, Join, Mode, Work};
 use super::{shown, Side, NONE};
 
-/// The ways of the search that are counted, each on the same index and the same needles.
+/// The configs of step 1c, for an index with the words fields: step 1b as it is, W, and W with the first filter of
+/// a phrase. The index says if R is on (which texts are kept as pieces): the three configs run on it as it is.
+pub const CONFIGS_1C: [(&str, &str, Mode); 3] = [
+    ("new", "step 1b as it is (its config `new`): every text condition goes through PieceJoin; the words fields are not read", Mode::NEW),
+    ("w", "W: a part of one word (a word, each word of `two words`, letters inside a word) asks the span lists of the inline texts and of the words fields; no step 1, no step 2. A phrase as in `new`", Mode { words: true, ..Mode::NEW }),
+    ("w+filter", "W, and a phrase first asks the words fields for the spans that have all its words in one text: a segment with no such span runs no step, and a few such spans are tested one by one", Mode { words: true, prefilter: true, ..Mode::NEW }),
+];
+
+/// The ways of the search of step 1b that are counted, each on the same index and the same needles.
 pub const CONFIGS: [(&str, &str, Mode); 8] = [
     ("step1", "ANU-72 step 1 as it was counted: one trace list for pieces and spans, two column values for each piece, a pair of queries for each border place, step 2 by trace with every recipe read whole", Mode::STEP1),
     ("a", "step 1 with change (a) alone: the trace term of spans in a field of its own, so step 2 reads spans only", Mode { one_trace_list: false, ..Mode::STEP1 }),
@@ -55,12 +63,14 @@ struct Kind {
     configs: Vec<(Work, Vec<f64>)>,
     /// A query for traces (`anySpan` with one word): steps today, with pieces through the spans, with pieces the
     /// short way. Only for the needles of one word.
-    traces: [u64; 3],
+    /// The fourth: with the words fields (W), through the spans.
+    traces: [u64; 4],
 }
 
 pub fn run(work: &Path) -> Value {
     let side = Side::load(work);
-    let (schema, f) = index::schema(side.run_bits);
+    let configs: &[(&str, &str, Mode)] = if side.words { &CONFIGS_1C } else { &CONFIGS };
+    let (schema, f) = index::schema(side.run_bits, side.words);
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema), Idx::open(&work.join("today"), &schema));
     let (psegs, tsegs) = (pieces.segs(&side.by_id), today.segs(&side.by_id));
     let all = |idx: &Idx| -> Vec<SegmentOrdinal> { (0..idx.searcher.segment_readers().len() as SegmentOrdinal).collect() };
@@ -69,6 +79,10 @@ pub fn run(work: &Path) -> Value {
     let mut rows = Vec::new();
     let mut differences = Vec::new();
     let (mut wrong_p, mut wrong_t) = (0u64, 0u64);
+    // W: the needles of one plain word, and those whose steps with the words fields are not the steps of today.
+    let (mut one_word, mut one_word_differs) = (0u64, 0u64);
+    // R: the needles by where the spans of their answers have the match.
+    let mut places = [0u64; 4];
     let mut kinds: BTreeMap<String, Kind> = BTreeMap::new();
     let mut scans = 0u64;
     for (i, needle) in side.needles.iter().enumerate() {
@@ -109,16 +123,23 @@ pub fn run(work: &Path) -> Value {
             }
         }
         let kind = kinds.entry(want.group.clone()).or_default();
-        kind.configs.resize_with(CONFIGS.len(), Default::default);
+        kind.configs.resize_with(configs.len(), Default::default);
         kind.needles += 1;
         kind.today.add(&wt);
         let (mut steps, mut lookups, mut right, mut full) = (serde_json::Map::new(), serde_json::Map::new(), serde_json::Map::new(), serde_json::Map::new());
         let mut new = Work::default();
-        for (ci, (name, _, mode)) in CONFIGS.iter().enumerate() {
+        let mut with_words = Work::default();
+        for (ci, (name, _, mode)) in configs.iter().enumerate() {
             let stats = Arc::new(Mutex::new(Work::default()));
             let got = seqs(&pieces, &psegs, &*join::pieces_query(&ctx, needle, *mode, Some(&stats)));
             let mut w = *stats.lock().unwrap();
             w.add(&inline);
+            // W: the span lists of the words fields, for each part of one word.
+            for part in &needle.parts {
+                for field in join::word_fields(&f, part, Mode { words: mode.words, ..Mode::NEW }) {
+                    join::count_text(&pieces.searcher, &all_p, field, part, &mut w);
+                }
+            }
             let ok = diff(&got, format!("pieces, {name}"));
             wrong_p += !ok as u64;
             kind.configs[ci].0.add(&w);
@@ -128,8 +149,11 @@ pub fn run(work: &Path) -> Value {
             steps.insert(name.to_string(), json!(w.steps()));
             lookups.insert(name.to_string(), json!(w.lookups));
             right.insert(name.to_string(), json!(ok));
-            if ["step1", "a+b", "piece", "new"].contains(name) {
+            if ["step1", "a+b", "piece", "new", "w", "w+filter"].contains(name) {
                 full.insert(name.to_string(), w.json(true));
+            }
+            if *name == "w" {
+                with_words = w;
             }
             if *name == "new" {
                 (new, scans) = (w, scans + (w.scan_entries > 0) as u64);
@@ -143,6 +167,17 @@ pub fn run(work: &Path) -> Value {
             "work_today": wt.json(false), "steps_with_pieces": steps, "word_list_lookups_with_pieces": lookups, "work_with_pieces": full,
             "steps_ratio": ratio(new.steps(), wt.steps()),
         });
+        let ps = &want.place_spans;
+        let at = |bit: usize| (0..8).filter(|m| m & 1 << bit != 0).map(|m| ps[m]).sum::<u64>();
+        let (short, long, in_pieces) = (at(super::SHORT as usize), at(super::LONG as usize), at(super::PIECES as usize));
+        row["spans_by_where_the_match_is"] = json!({"in_a_text_under_256_bytes": short, "in_a_long_text_that_stays_inline": long, "in_a_text_kept_as_pieces": in_pieces});
+        for (k, yes) in [long > 0, in_pieces > 0, long > 0 && in_pieces > 0, long > 0 && in_pieces > 0 && needle.kind == "phrase"].into_iter().enumerate() {
+            places[k] += yes as u64;
+        }
+        if side.words && needle.kind == "word" {
+            // The words fields and the inline lists hold each span of today's lists once.
+            (one_word, one_word_differs) = (one_word + 1, one_word_differs + (with_words.steps() != wt.steps()) as u64);
+        }
         if needle.one_phrase() {
             row["spans_by_fewest_borders_a_match_crosses"] = json!({"0": want.span_cross[0], "1": want.span_cross[1], "2_or_more": want.span_cross[2]});
             row["matches_by_borders_crossed"] = json!({"0": want.match_cross[0], "1": want.match_cross[1], "2_or_more": want.match_cross[2]});
@@ -151,9 +186,12 @@ pub fn run(work: &Path) -> Value {
             // A trace query reads the trace number of each span that matches. The short way with pieces: the trace
             // number of each piece that matches (counted in step 1) and of each span that matches inline.
             let n = want.spans.len() as u64;
-            let t = [wt.steps() + n, new.steps() + n, new.steps() - new.step2() + inline.entries];
+            let t = [wt.steps() + n, new.steps() + n, new.steps() - new.step2() + inline.entries, with_words.steps() + n];
             row["steps_of_a_trace_query"] = json!({"today": t[0], "with_pieces_through_the_spans": t[1], "with_pieces_the_short_way": t[2]});
-            (0..3).for_each(|k| kind.traces[k] += t[k]);
+            if side.words {
+                row["steps_of_a_trace_query"]["with_the_words_fields"] = json!(t[3]);
+            }
+            (0..4).for_each(|k| kind.traces[k] += t[k]);
         }
         rows.push(row);
         if (i + 1) % 50 == 0 {
@@ -189,7 +227,7 @@ pub fn run(work: &Path) -> Value {
     let by_kind: serde_json::Map<String, Value> = kinds
         .into_iter()
         .map(|(kind, k)| {
-            let configs: serde_json::Map<String, Value> = CONFIGS
+            let by_config: serde_json::Map<String, Value> = configs
                 .iter()
                 .zip(k.configs)
                 .map(|((name, _, _), (w, mut each))| {
@@ -203,10 +241,13 @@ pub fn run(work: &Path) -> Value {
                     (name.to_string(), v)
                 })
                 .collect();
-            let mut v = json!({"needles": k.needles, "today": k.today.json(false), "configs": configs});
+            let mut v = json!({"needles": k.needles, "today": k.today.json(false), "configs": by_config});
             if k.traces[0] > 0 {
                 v["trace_query"] = json!({"steps_today": k.traces[0], "steps_with_pieces_through_the_spans": k.traces[1], "steps_with_pieces_the_short_way": k.traces[2],
                     "ratio_through_the_spans": ratio(k.traces[1], k.traces[0]), "ratio_the_short_way": ratio(k.traces[2], k.traces[0])});
+                if side.words {
+                    (v["trace_query"]["steps_with_the_words_fields"], v["trace_query"]["ratio_with_the_words_fields"]) = (json!(k.traces[3]), ratio(k.traces[3], k.traces[0]));
+                }
             }
             (kind, v)
         })
@@ -216,12 +257,22 @@ pub fn run(work: &Path) -> Value {
     json!({
         "what": "Each needle run on both indexes: on the control with the queries of today, on the pieces index with the query `PieceJoin` (bench/magpie/src/pieces/join.rs) next to the queries of the texts that stay on the span, once for each config. The truth of each needle is a scan of every raw text with the store's analyzer (bench/magpie/src/pieces.rs, `Truth`). An answer is right when its set of spans is the set of the scan. `steps` = list entries + positions + words of word lists walked + piece column values + trace list entries + piece list entries + scan list entries and trace numbers + recipe values. A look-up of a word in a word list is not a step: it is counted apart (`word_list_lookups`). `steps_if_sorted_runs` is not built: it is what the recipe tests would read if a span also kept its pieces as sorted runs. `steps_of_a_count_with_list_lengths`: a count does not read the list of a piece that is the only one of its trace that matches (not right when a span also has the word in an inline text). No times.",
         "data": side.data,
+        "words_fields_in_the_index": side.words, "repeat_share": side.repeat,
         "documents_in_the_pieces_index": pieces.searcher.num_docs(),
         "segments": {"pieces": all_p.len(), "today": all_t.len()},
-        "configs": CONFIGS.iter().map(|(name, what, mode)| json!({"name": name, "what": what, "mode": format!("{mode:?}")})).collect::<Vec<_>>(),
+        "configs": configs.iter().map(|(name, what, mode)| json!({"name": name, "what": what, "mode": format!("{mode:?}")})).collect::<Vec<_>>(),
         "needles_where_new_scans": scans,
         "answers": {
-            "needles": side.needles.len(), "configs": CONFIGS.len(),
+            "needles": side.needles.len(), "configs": configs.len(),
+            "words": {
+                "what": "W: a needle of one plain word reads, with the words fields, the same number of list entries as today: each span of today's list is once in the inline list or once in the list of the words field.",
+                "needles_of_one_word": one_word, "needles_of_one_word_whose_steps_with_the_words_fields_are_not_the_steps_of_today": one_word_differs,
+            },
+            "where_the_matches_are": {
+                "what": "R: a text of 256 bytes or more stays inline when too little of it is a repeat. Needles by where the spans of their answer have the match (from the scan).",
+                "needles_with_a_span_found_in_a_long_text_that_stays_inline": places[0], "needles_with_a_span_found_in_a_text_kept_as_pieces": places[1],
+                "needles_with_spans_of_both_kinds": places[2], "phrases_with_spans_of_both_kinds": places[3],
+            },
             "needle_runs_with_a_wrong_answer": wrong_p + wrong_t,
             "needle_runs_with_a_wrong_answer_with_pieces": wrong_p, "needles_with_a_wrong_answer_today": wrong_t,
             "spans_in_all_answers": side.want.iter().map(|w| w.spans.len() as u64).sum::<u64>(),
@@ -248,9 +299,10 @@ pub fn table(q: &Value) {
     let a = &q["answers"];
     println!("  answers: {} needles x {} configs, wrong with pieces: {}, wrong today: {}", a["needles"], a["configs"], a["needle_runs_with_a_wrong_answer_with_pieces"], a["needles_with_a_wrong_answer_today"]);
     println!("  steps with pieces / steps today, by kind of needle and config (look-ups of `new` / today in brackets):");
-    println!("    {:46} {:>4} {}", "", "n", CONFIGS.iter().map(|c| format!("{:>8}", c.0)).collect::<String>());
+    let names: Vec<&str> = q["configs"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    println!("    {:46} {:>4} {}", "", "n", names.iter().map(|c| format!("{c:>9}")).collect::<String>());
     for (kind, v) in q["work_by_kind"].as_object().unwrap() {
-        let cells: String = CONFIGS.iter().map(|c| format!("{:>8}", v["configs"][c.0]["steps_ratio"].as_f64().map_or("n/a".into(), |r| format!("{r:.2}")))).collect();
+        let cells: String = names.iter().map(|c| format!("{:>9}", v["configs"][*c]["steps_ratio"].as_f64().map_or("n/a".into(), |r| format!("{r:.2}")))).collect();
         println!("    {:46} {:>4} {}   [{} / {}]", kind, v["needles"], cells, v["configs"]["new"]["word_list_lookups"], v["today"]["word_list_lookups"]);
     }
 }

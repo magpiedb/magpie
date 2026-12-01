@@ -47,12 +47,16 @@ pub struct F {
     pub r_out: Field,
     pub r_in_end: Field,
     pub r_out_end: Field,
+    /// W (step 1c): on a span, the words of its input and of its output when that text is kept as pieces. Span ids
+    /// only: no positions, no counts. None: the index was built without them.
+    pub w_in: Option<Field>,
+    pub w_out: Option<Field>,
     /// How a recipe value is coded (`super::runs`).
     pub run_bits: u32,
 }
 
-/// The schema of the store, and after it the fields of the design (1.2, 1.3).
-pub fn schema(run_bits: u32) -> (Schema, F) {
+/// The schema of the store, and after it the fields of the design (1.2, 1.3). `words`: also the two fields of W.
+pub fn schema(run_bits: u32, words: bool) -> (Schema, F) {
     let core = internals::schema();
     let mut b = Schema::builder();
     for (_, entry) in core.fields() {
@@ -77,8 +81,15 @@ pub fn schema(run_bits: u32) -> (Schema, F) {
         r_out: b.add_u64_field("r_out", FAST),
         r_in_end: b.add_text_field("r_in_end", STORED),
         r_out_end: b.add_text_field("r_out_end", STORED),
+        w_in: None,
+        w_out: None,
         run_bits,
     };
+    let mut f = f;
+    if words {
+        let ids_only = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(internals::TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
+        (f.w_in, f.w_out) = (Some(b.add_text_field("w_in", ids_only())), Some(b.add_text_field("w_out", ids_only())));
+    }
     (b.build(), f)
 }
 
@@ -96,14 +107,18 @@ impl F {
     }
 
     /// The document of a span as the store makes it. A text with a recipe is not set on the span; it has its runs
-    /// in a column and its end bytes stored.
-    pub fn span(&self, docs: &SpanDocs, span: In, trace: u64, recipes: &[(Vec<u64>, String); 2]) -> TantivyDocument {
+    /// in a column and its end bytes stored, and with W its words in `w_in` or `w_out` (the end bytes have no
+    /// word). `word_texts`: only for a planted bug, another text for those words.
+    pub fn span(&self, docs: &SpanDocs, span: In, trace: u64, recipes: &[(Vec<u64>, String); 2], word_texts: &[Option<String>; 2]) -> TantivyDocument {
         let cut = [!recipes[0].0.is_empty(), !recipes[1].0.is_empty()];
         let core = docs.doc(crate::to_span(span)).expect("a span of the data file is valid");
         let mut d = TantivyDocument::default();
         for (field, v) in core.field_values() {
-            if !(field == self.input && cut[0] || field == self.output && cut[1]) {
+            let which = if field == self.input && cut[0] { 0 } else if field == self.output && cut[1] { 1 } else { 2 };
+            if which == 2 {
                 d.add_field_value(field, v);
+            } else if let Some(w) = [self.w_in, self.w_out][which] {
+                d.add_text(w, word_texts[which].as_deref().unwrap_or_else(|| v.as_str().expect("a text")));
             }
         }
         d.add_u64(self.trace_num, trace);
@@ -502,7 +517,15 @@ fn sum(m: &BTreeMap<String, u64>) -> u64 {
     m.values().sum()
 }
 
-pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spans: &Spans, mut c: Counts, bad: Vec<Value>) -> Value {
+/// The bytes of an index with each doc store setting, not built: its bytes, minus its .store files, plus its
+/// stored documents written again with that setting (`stored`). On the seven data sets of step 1b this was within
+/// 0.03% of an index built with zstd 9 and 1 MB blocks (results/pieces-1c-TABLES.md, section 7).
+fn other_settings(total: u64, files: &BTreeMap<String, u64>, stored: &Value) -> Value {
+    let store = files.get("store").copied().unwrap_or(0);
+    stored["written_again"].as_array().unwrap().iter().map(|r| json!({"zstd_level": r["zstd_level"], "block_bytes": r["block_bytes"], "bytes": total - store + r["all_in_the_order_of_the_index"].as_u64().unwrap()})).collect()
+}
+
+pub fn finish(opt: &Opt, schema: &Schema, f: &F, mut pieces: Build, mut today: Option<Build>, spans: &Spans, mut c: Counts, bad: Vec<Value>) -> Value {
     pieces.commit(true);
     today.iter_mut().for_each(|t| t.commit(true));
     let mut stop: Vec<String> = Vec::new();
@@ -520,7 +543,17 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
     drop(unmerged);
     eprintln!("merge");
     let (pieces, segments_before, groups_merged) = pieces.merge();
-    let today = today.map(|t| t.merge().0);
+    let today = match &opt.today_from {
+        // The control of another run on the same data file: a link to it, so that the query runs find it.
+        Some(dir) => {
+            let dir = fs::canonicalize(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            std::os::unix::fs::symlink(&dir, opt.work.join("today")).unwrap();
+            let t = Idx::open(&dir, schema);
+            assert!(t.searcher.num_docs() == c.spans, "{}: {} spans, the data file has {}", dir.display(), t.searcher.num_docs(), c.spans);
+            Some(t)
+        }
+        None => today.map(|t| t.merge().0),
+    };
     let segs = pieces.segs(&spans.by_id);
     eprintln!("check: the recipes after the merges, the length of each piece, and texts read back");
     let lengths = check_lengths(&pieces, f, &segs);
@@ -543,15 +576,21 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
     let use_p = usage(&pieces.searcher);
     let stored_p = stored(&pieces, &segs);
     let marks = marks(&pieces, f);
-    let texts_p = text_counts(&pieces.searcher, &[("input", f.input), ("output", f.output), ("p_text", f.p_text)]);
+    let mut text_fields = vec![("input", f.input), ("output", f.output), ("p_text", f.p_text)];
+    text_fields.extend(f.w_in.map(|w| ("w_in", w)));
+    text_fields.extend(f.w_out.map(|w| ("w_out", w)));
+    let texts_p = text_counts(&pieces.searcher, &text_fields);
     c.piece_positions = texts_p["p_text"]["positions"].as_u64().unwrap() - marks["list_entries"].as_u64().unwrap();
     let today_segs = today.as_ref().map(|t| t.segs(&spans.by_id));
     let today_v = today.as_ref().map(|t| {
         let u = usage(&t.searcher);
+        // Its stored documents written again: only by the run that built it.
+        let stored_t = opt.today_from.is_none().then(|| stored(t, today_segs.as_ref().unwrap()));
         json!({
             "what": "The control: the same spans with their whole texts, as the store writes them today, built by this program with the same commits and merges as the pieces index. It is the span index only.",
-            "files": files(&t.dir), "bytes": sum(&files(&t.dir)), "tantivy": u,
-            "stored": stored(t, today_segs.as_ref().unwrap()),
+            "built_by_another_run_on_the_same_data_file": opt.today_from.is_some(),
+            "files": files(&t.dir), "bytes": sum(&files(&t.dir)), "bytes_with_other_doc_store_settings": stored_t.as_ref().map(|st| other_settings(sum(&files(&t.dir)), &files(&t.dir), st)), "tantivy": u,
+            "stored": stored_t,
             "text_fields": text_counts(&t.searcher, &[("input", f.input), ("output", f.output)]),
         })
     });
@@ -570,6 +609,8 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
     // What step 1b proposes to keep: p_num, p_len, r_piece, and p_trace on pieces. Not s_trace (step 2 by trace
     // is not used).
     let not_kept = b("span_lists", "s_trace") + b("word_lists", "s_trace");
+    // W: the two words fields have span lists and word lists only (no positions, no fieldnorms, nothing stored).
+    let words_fields: u64 = ["w_in", "w_out"].iter().map(|x| b("span_lists", x) + b("word_lists", x) + b("positions", x)).sum();
     let parts = json!({
         "what": "Real bytes of the pieces index (the span index of the design), by part. `stored_documents` is its .store files. The doc store compresses pieces and spans in one stream, so its split is measured apart: each kind written alone through Tantivy's StoreWriter with the same settings (`stored_alone`); the two do not add up to the file exactly. `rest` is everything else: the other fields of a span, the fieldnorms, the file ends.",
         "total": total_p,
@@ -587,8 +628,14 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
             "sum": join, "not_kept": not_kept,
         },
         "total_without_the_fields_not_kept": total_p - not_kept,
+        "words_fields": {
+            "what": "W: the words of the texts kept as pieces, on the span, with span ids only (w_in, w_out). `total_without_them` is this index without them and without the fields not kept: the index of step 1b.",
+            "in_the_index": opt.words,
+            "w_in": index_of("w_in"), "w_out": index_of("w_out"), "sum": words_fields,
+            "total_without_them": total_p - not_kept - words_fields,
+        },
         "fieldnorms": use_p["fieldnorms_total"],
-        "rest": total_p - store_file - pieces_index - inline_index - recipe_cols - join,
+        "rest": total_p - store_file - pieces_index - inline_index - recipe_cols - join - words_fields,
     });
 
     // What a piece document and a run cost, measured: against the control, which has the same spans.
@@ -600,7 +647,7 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
         // Columns: all but the recipes. A column that every span has also grows: with pieces in the segment it
         // must say which documents have a value.
         let cols = grow("columns", &["r_in", "r_out"]);
-        let text = ["input", "output", "p_text", "r_piece", "s_trace"];
+        let text = ["input", "output", "p_text", "r_piece", "s_trace", "w_in", "w_out"];
         let lists = grow("span_lists", &text) + grow("word_lists", &text) + grow("positions", &text);
         let norms = total(&use_p, "fieldnorms") - total(tu, "fieldnorms");
         let mark_bytes = marks["list_bytes"].as_i64().unwrap() + marks["position_bytes"].as_i64().unwrap();
@@ -631,12 +678,17 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
         "what": "magpie-bench pieces (bench/magpie/src/pieces.rs): the design of docs/DESIGN-PIECES.md built as a throw-away Tantivy index, with the store's tokenizer and schema. Real bytes and counted work. No times. The traces index of a store is not built here: it does not change with pieces.",
         "data": opt.name, "file": opt.file, "full_history": opt.full,
         "settings": {"zstd_level": opt.zstd, "block_bytes": opt.block, "piece_target_bytes": opt.target, "inline_under_bytes": super::INLINE_UNDER, "min_positions_of_a_middle_piece": super::MIN_WORDS, "known_end_piece_rule": opt.known_end, "recipe_value": format!("first * 2^{} + count - 1", opt.run_bits), "piece_time": if opt.hour_time { "the start of the hour" } else { "the start of the span that made it" },
+            "words_fields": opt.words, "repeat_share": opt.repeat,
             "commit_every_text_bytes": super::COMMIT_BYTES, "one_segment_per_text_bytes": super::GROUP_BYTES, "indexing_threads": 1},
         "raw_bytes": raw,
         "stop": stop,
         "counts": {
             "spans": c.spans, "traces": c.traces, "file_bytes": c.file_bytes, "text_bytes": c.text_bytes, "texts": c.texts, "positions_of_all_text": c.positions,
             "inline_texts": c.inline_texts, "inline_bytes": c.inline_bytes, "texts_with_a_recipe": c.cut_texts, "bytes_of_texts_with_a_recipe": c.cut_bytes,
+            "long_texts_that_stay_inline": c.long_inline_texts, "bytes_of_long_texts_that_stay_inline": c.long_inline_bytes, "their_bytes_in_pieces_seen_before": c.long_inline_seen_before,
+            "piece_bytes_first_seen_in_an_inline_text": c.piece_bytes_seen_inline,
+            "share_of_text_bytes_inline": (c.inline_bytes + c.long_inline_bytes) as f64 / c.text_bytes.max(1) as f64,
+            "share_of_text_bytes_kept_as_pieces": c.cut_bytes as f64 / c.text_bytes.max(1) as f64,
             "end_bytes_kept_in_recipes": c.end_bytes, "recipes_with_end_bytes": c.recipes_with_end_bytes,
             "pieces": c.pieces, "piece_bytes": c.piece_bytes, "biggest_piece": c.biggest_piece,
             "share_of_text_in_pieces_that_is_a_repeat": (1.0 - (c.piece_bytes + c.end_bytes) as f64 / c.cut_bytes.max(1) as f64),
@@ -654,6 +706,8 @@ pub fn finish(opt: &Opt, f: &F, mut pieces: Build, mut today: Option<Build>, spa
         },
         "pieces_index": {
             "bytes": total_p, "bytes_per_raw": total_p as f64 / raw as f64,
+            "bytes_with_other_doc_store_settings": other_settings(total_p, &files_p, &stored_p),
+            "bytes_without_the_words_fields_and_the_fields_not_kept": total_p - not_kept - words_fields,
             "bytes_without_the_fields_not_kept": total_p - not_kept, "bytes_without_the_fields_not_kept_per_raw": (total_p - not_kept) as f64 / raw as f64,
             "files": files_p, "parts": parts, "tantivy": use_p, "stored": stored_p, "marks": marks, "text_fields": texts_p, "per_piece_and_per_run": per,
         },

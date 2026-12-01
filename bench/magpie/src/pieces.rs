@@ -1,5 +1,5 @@
 // `magpie-bench pieces`: the design of docs/DESIGN-PIECES.md with real bytes and counted work (ANU-72, steps 1
-// and 1b).
+// 1b and 1c).
 // It does not change the store. It builds two throw-away Tantivy indexes in a work folder, from one data file:
 //   pieces:  the documents of the design (piece documents, span documents with recipe columns and inline texts)
 //   today:   the same spans with their whole texts, as the store writes them now (the control)
@@ -8,6 +8,7 @@
 //
 //   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [full-history] [target=1024]
 //                       [no-known-end] [sizes-only] [name=<data set>] [run-bits=8] [span-time] [keep] [no-count]
+//                       [words] [repeat=<share>] [today=<today index of another run>]          (step 1c)
 //                       [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]     (the last four: for tests)
 //   magpie-bench pieces-count <work dir> <out.json>     the counted queries again, on the indexes of a run with `keep`
 //                             (when <out.json> is a result file of `pieces`, only its `queries` are replaced)
@@ -27,6 +28,14 @@
 // `run-bits=N`: another coding of the recipe values (see `runs`). `span-time`: a piece holds the start time of the
 // span that made it, not the start of its hour. `keep`: the work folder is not deleted at the end. `no-count`: the
 // counted queries are not run (with `keep`: only the indexes, for `pieces-time`).
+// Step 1c, two ideas, each with a switch:
+// `words` (W): each span document also gets the words of its texts that are kept as pieces, in a field for each
+// text field with span ids only (`w_in`, `w_out`: no positions, no counts). A search for one word then reads span
+// lists only (join.rs, `Mode::words`). An index with these fields runs the configs of step 1c (query.rs).
+// `repeat=<share>` (R): a text of 256 bytes or more is kept as pieces only when this share of its bytes or more is
+// in pieces that its trace has seen before in this hour (in a piece, in an inline text, or earlier in this text).
+// Else it stays on the span as today. The writer remembers the hash of each piece of an inline text, nothing more.
+// `today=<dir>`: the control index is not built: the one of another run on the same data file is used (a link).
 // `retime=<ms>`: span number n starts at n * ms (the file's times are in no order: this puts the segments in time
 // order, as live traffic does). `commit-anywhere`: a commit can come between two spans of one trace.
 use std::cell::RefCell;
@@ -88,6 +97,12 @@ pub struct Opt {
     pub keep: bool,
     /// Do not run the counted queries (to build the indexes for `pieces-time` only).
     pub no_count: bool,
+    /// W: the words of the texts kept as pieces also go on the span, with span ids only.
+    pub words: bool,
+    /// R: a long text is kept as pieces only when this share of its bytes was seen before in its trace and hour.
+    pub repeat: Option<f64>,
+    /// The control index of another run on the same data file: it is not built again.
+    pub today_from: Option<PathBuf>,
 }
 
 // ---------- small tools ----------
@@ -123,7 +138,10 @@ fn hash128(b: &[u8]) -> u128 {
 /// `PIECES_PLANT=<name>` plants one bug, to see that a check catches it (AGENTS.md). Never set it for a result.
 /// The names: end-mark-early, left-without-end-mark, right-without-start-mark, no-run-border, no-middle (the search); cut-inside-word,
 /// cut-after-backslash, seven-words (the cutter); recipe-order (the recipe column); anchor-border-early,
-/// anchor-no-own-words, piece-join-no-test, lazy-input-only, window-without-the-hour (the search of step 1b).
+/// anchor-no-own-words, piece-join-no-test, lazy-input-only, window-without-the-hour (the search of step 1b);
+/// words-input-only, words-not-inline, words-new-pieces-only (W); prefilter-input-only, prefilter-both-fields,
+/// prefilter-candidates-sure (the first filter of a phrase); repeat-forget-inline, repeat-ignore-known,
+/// repeat-seen-not-made (R).
 pub fn plant(name: &str) -> bool {
     static PLANT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PLANT.get_or_init(|| std::env::var("PIECES_PLANT").unwrap_or_default()) == name
@@ -343,6 +361,14 @@ pub struct CutText {
     pub c2_bad: u32,
     pub taken_by_start: u32,
     pub biggest: usize,
+    /// The bytes of each piece in the text, in order (also when the text stays inline).
+    pub ranges: Vec<std::ops::Range<usize>>,
+    /// R: the text stays on the span. Then only `ranges` and `seen_before` are set.
+    pub inline: bool,
+    /// R: the bytes of the text in pieces that the trace has seen before in this hour.
+    pub seen_before: usize,
+    /// R: the bytes of the new pieces that were first seen in an inline text (that text is stored twice).
+    pub new_seen_inline: usize,
 }
 
 struct Known {
@@ -365,6 +391,18 @@ pub struct TraceTable {
     known: HashMap<(i64, u128), Known>,
     /// The pieces that ended a text, by hour and their first 16 bytes.
     tails: HashMap<(i64, [u8; 16]), Vec<Tail>>,
+    /// R: the pieces of the texts that stayed inline, by hour and hash. Nothing of them is stored.
+    seen: HashSet<(i64, u128)>,
+}
+
+impl TraceTable {
+    /// Remembers a piece that ended a text, once.
+    fn tail(&mut self, hour: i64, piece: &[u8], hash: u128, positions: u32) {
+        let list = self.tails.entry((hour, piece[..16].try_into().unwrap())).or_default();
+        if list.len() < 8 && !list.iter().any(|t| t.hash == hash) {
+            list.push(Tail { len: piece.len(), hash, positions });
+        }
+    }
 }
 
 /// The words of a text and the places where a cut changes no word.
@@ -466,7 +504,9 @@ impl Cutter {
     }
 
     /// Cuts one text of 256 bytes or more. `toks`: its words from the store's tokenizer, before the filters.
-    pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok]) -> CutText {
+    /// `repeat` (R): the text is kept as pieces only when this share of its bytes or more is in pieces that the
+    /// trace has seen before in this hour; else nothing is made, and the hashes of its pieces are remembered.
+    pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok], repeat: Option<f64>) -> CutText {
         let b = text.as_bytes();
         let pl = Places { b, text, toks, positions: toks.last().map_or(0, |t| t.pos + 1) };
         let mut out = CutText { end: b.len(), ..Default::default() };
@@ -476,6 +516,9 @@ impl Cutter {
             out.end = last_word_end;
         }
         let end = out.end;
+        // The pieces of the text: (start, end, hash, found by its start). The table is only read here: a piece of
+        // this text cannot change where a later piece of this text is cut.
+        let mut plan: Vec<(usize, usize, u128, bool)> = Vec::new();
         let mut s = 0;
         while s < end {
             // 2. A piece that ended an earlier text of this trace and hour, found again by its first 16 bytes.
@@ -497,16 +540,35 @@ impl Cutter {
                 }
             }
             let (e, hash) = match taken {
-                Some((len, hash)) => {
-                    out.taken_by_start += 1;
-                    (s + len, hash)
-                }
+                Some((len, hash)) => (s + len, hash),
                 // 3. and 4. Cut by content, at a safe place.
                 None => {
                     let e = self.piece_end(&pl, s, end);
                     (e, hash128(&b[s..e]))
                 }
             };
+            plan.push((s, e, hash, taken.is_some()));
+            s = e;
+        }
+        out.ranges = plan.iter().map(|p| p.0..p.1).collect();
+        // R: inline or pieces.
+        if let Some(share) = repeat {
+            let mut here: HashSet<u128> = HashSet::new();
+            let before = |table: &TraceTable, hash: u128| (table.known.contains_key(&(hour, hash)) && !plant("repeat-ignore-known")) || table.seen.contains(&(hour, hash));
+            out.seen_before = plan.iter().filter(|p| before(table, p.2) || !here.insert(p.2)).map(|p| p.1 - p.0).sum();
+            if (out.seen_before as f64) < share * b.len() as f64 {
+                out.inline = true;
+                for &(s, e, hash, _) in &plan {
+                    let new = !table.known.contains_key(&(hour, hash)) && !plant("repeat-forget-inline") && table.seen.insert((hour, hash));
+                    if new && self.known_end && e == end && e - s >= 16 {
+                        table.tail(hour, &b[s..e], hash, pl.sig(s, e).0);
+                    }
+                }
+                return out;
+            }
+        }
+        for (s, e, hash, by_start) in plan {
+            out.taken_by_start += by_start as u32;
             let in_text = pl.sig(s, e);
             if e < end && in_text.0 < MIN_WORDS {
                 out.c2_bad += 1;
@@ -530,17 +592,18 @@ impl Cutter {
                     table.next_ord += 1;
                     table.known.insert((hour, hash), Known { ord, sig, bytes: b[s..e].into() });
                     if self.known_end && e == end && e - s >= 16 {
-                        let list = table.tails.entry((hour, b[s..s + 16].try_into().unwrap())).or_default();
-                        if list.len() < 8 {
-                            list.push(Tail { len: e - s, hash, positions: sig.0 });
-                        }
+                        table.tail(hour, &b[s..e], hash, sig.0);
                     }
-                    out.new.push((ord, s..e, sig.0));
+                    let seen_inline = table.seen.contains(&(hour, hash));
+                    out.new_seen_inline += if seen_inline { e - s } else { 0 };
+                    // The piece of an inline text was never stored: its document is made now.
+                    if !(seen_inline && plant("repeat-seen-not-made")) {
+                        out.new.push((ord, s..e, sig.0));
+                    }
                     ord
                 }
             };
             out.ords.push(ord);
-            s = e;
         }
         out
     }
@@ -639,7 +702,21 @@ pub struct Truth {
     /// all its matches by the borders they cross.
     pub span_cross: Vec<[u64; 3]>,
     pub match_cross: Vec<[u64; 3]>,
+    /// For each needle: its spans by where their matches are, as bits (`SHORT`, `LONG`, `PIECES`).
+    pub place_spans: Vec<[u64; 8]>,
+    /// The number of the text that is read now, and for each part the last text that had it.
+    text_no: u32,
+    in_text: Vec<u32>,
+    /// The parts that the text read now has, and for each part the places of its matches in the span read now.
+    now: Vec<u32>,
+    place: Vec<u8>,
 }
+
+/// Where a text is kept: on the span because it is short, on the span because too little of it is a repeat (R),
+/// or as pieces.
+pub const SHORT: u8 = 0;
+pub const LONG: u8 = 1;
+pub const PIECES: u8 = 2;
 
 impl Truth {
     pub fn new(needles: &[Needle]) -> Truth {
@@ -657,6 +734,11 @@ impl Truth {
             spans: vec![Vec::new(); needles.len()],
             span_cross: vec![[0; 3]; needles.len()],
             match_cross: vec![[0; 3]; needles.len()],
+            place_spans: vec![[0; 8]; needles.len()],
+            text_no: 1,
+            in_text: Vec::new(),
+            now: Vec::new(),
+            place: Vec::new(),
         };
         for (n, needle) in needles.iter().enumerate() {
             let from = t.parts.len();
@@ -683,6 +765,8 @@ impl Truth {
             t.needle_parts.push(from..t.parts.len());
         }
         t.best = vec![255; t.parts.len()];
+        t.in_text = vec![0; t.parts.len()];
+        t.place = vec![0; t.parts.len()];
         t
     }
 
@@ -712,6 +796,10 @@ impl Truth {
     }
 
     fn mark(&mut self, part: u32, crossed: u8) {
+        if self.in_text[part as usize] != self.text_no {
+            self.in_text[part as usize] = self.text_no;
+            self.now.push(part);
+        }
         let b = &mut self.best[part as usize];
         if *b == 255 {
             self.touched.push(part);
@@ -720,8 +808,8 @@ impl Truth {
     }
 
     /// The end of one text (an input or an output). `first_pos`: the first position of each of its pieces; empty
-    /// for an inline text.
-    pub fn end_text(&mut self, first_pos: &[u32]) {
+    /// for an inline text. `place`: where the text is kept.
+    pub fn end_text(&mut self, first_pos: &[u32], place: u8) {
         let hits = std::mem::take(&mut self.hits);
         let has = |pos: u32, id: u32| hits[hits.partition_point(|h| h.0 < pos)..].iter().take_while(|h| h.0 == pos).any(|h| h.1 == id);
         for &(x, id) in &hits {
@@ -729,7 +817,7 @@ impl Truth {
                 let pi = self.starts[id as usize][i];
                 let part = &self.parts[pi as usize];
                 if part.words.len() == 1 {
-                    if self.best[pi as usize] != 0 {
+                    if self.best[pi as usize] != 0 || self.in_text[pi as usize] != self.text_no {
                         self.mark(pi, 0);
                     }
                     continue;
@@ -746,6 +834,10 @@ impl Truth {
         }
         self.hits = hits;
         self.hits.clear();
+        for p in self.now.drain(..) {
+            self.place[p as usize] |= 1 << place;
+        }
+        self.text_no += 1;
     }
 
     pub fn end_span(&mut self, seq: u32) {
@@ -756,6 +848,7 @@ impl Truth {
             let parts = self.needle_parts[n as usize].clone();
             if parts.clone().all(|p| self.best[p] != 255) {
                 self.spans[n as usize].push(seq);
+                self.place_spans[n as usize][parts.clone().fold(0, |m, p| m | self.place[p]) as usize] += 1;
                 if self.one_phrase[n as usize] {
                     self.span_cross[n as usize][self.best[parts.start] as usize] += 1;
                 }
@@ -763,6 +856,7 @@ impl Truth {
         }
         for p in self.touched.drain(..) {
             self.best[p as usize] = 255;
+            self.place[p as usize] = 0;
         }
     }
 }
@@ -884,7 +978,7 @@ fn needles(opt: &Opt, texts: &[String], rng: &mut Rng) -> Vec<Needle> {
         if raw.windows(2).any(|w| w[1].pos > w[0].pos + 1) {
             continue;
         }
-        let cut = cutter.cut(&mut TraceTable::default(), 0, &texts[i], &raw);
+        let cut = cutter.cut(&mut TraceTable::default(), 0, &texts[i], &raw, None);
         let word_at = |pos: u32| toks[i].partition_point(|t| t.0 < pos);
         for (k, p) in cut.first_pos.iter().enumerate().skip(1) {
             borders.push((i, word_at(*p)));
@@ -954,12 +1048,20 @@ fn needles(opt: &Opt, texts: &[String], rng: &mut Rng) -> Vec<Needle> {
             add(&mut out, &mut an, "phrase", CHANGED, &words.join(" "));
         }
     }
+    // New in step 1c, after all the needles of step 1b (so those stay the same): a phrase of three words, each from
+    // another sample text. The needles above that are not in the data have all their words from one text, so a
+    // span has them all: the first filter of a phrase (join.rs, `candidates`) can find nothing only for these.
+    for _ in 0..40 {
+        let words: Vec<&str> = (0..3).map(|_| { let i = long[rng.below(long.len())]; toks[i][rng.below(toks[i].len())].1.as_str() }).collect();
+        add(&mut out, &mut an, "phrase", APART, &words.join(" "));
+    }
     out
 }
 
 /// Why a needle of the last kind was taken: these needles are a group of their own in the tables, so that the
 /// other groups hold the needles of step 1 and no others.
 const CHANGED: &str = "a phrase over a cut with one word changed";
+const APART: &str = "three words, each from another sample text";
 
 /// The tapped analyzer must give the words of the store's analyzer: it is built here from the same parts.
 fn same_as_the_store(texts: &[String]) {
@@ -1012,13 +1114,19 @@ pub struct Counts {
     pub piece_positions: u64,
     pub c1_bad_texts: u64,
     pub c2_bad_pieces: u64,
+    /// R: the texts of 256 bytes or more that stayed inline, their bytes, and their bytes in pieces seen before.
+    pub long_inline_texts: u64,
+    pub long_inline_bytes: u64,
+    pub long_inline_seen_before: u64,
+    /// R: the bytes of the pieces that were first seen in an inline text.
+    pub piece_bytes_seen_inline: u64,
 }
 
 pub fn main(args: &[String]) {
-    let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [no-count] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
+    let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [no-count] [words] [repeat=<share>] [today=<dir>] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
     let [file, work, out] = [0, 1, 2].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
     let name = Path::new(&file).parent().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().to_string());
-    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false };
+    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false, words: false, repeat: None, today_from: None };
     for a in &args[3..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("zstd", v) => opt.zstd = v.parse().unwrap(),
@@ -1037,6 +1145,9 @@ pub fn main(args: &[String]) {
             ("commit-anywhere", _) => opt.commit_anywhere = true,
             ("keep", _) => opt.keep = true,
             ("no-count", _) => opt.no_count = true,
+            ("words", _) => opt.words = true,
+            ("repeat", v) => opt.repeat = Some(v.parse().unwrap()),
+            ("today", v) => opt.today_from = Some(v.into()),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
     }
@@ -1062,10 +1173,10 @@ fn run(opt: Opt) {
     drop(texts);
     eprintln!("{} needles", needles.len());
 
-    let (schema, f) = index::schema(opt.run_bits);
+    let (schema, f) = index::schema(opt.run_bits, opt.words);
     let docs = SpanDocs::new(&schema).unwrap();
     let mut pieces = index::Build::new(&opt.work.join("pieces"), &schema, opt.zstd, opt.block);
-    let mut today = (!opt.sizes_only).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block));
+    let mut today = (!opt.sizes_only && opt.today_from.is_none()).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block));
     let mut cutter = Cutter::new(opt.target, opt.known_end);
     let mut truth = Truth::new(&needles);
     let mut an = tapped();
@@ -1111,6 +1222,8 @@ fn run(opt: Opt) {
         let hour = span.started_at.div_euclid(HOUR_MS);
         // In the pieces index a long text is taken out of the span and becomes a recipe (`F::span`).
         let mut recipes: [(Vec<u64>, String); 2] = Default::default();
+        // Only with a planted bug: other words for the words field than the words of the text.
+        let mut word_texts: [Option<String>; 2] = Default::default();
         for (which, text) in [&span.input, &span.output].into_iter().enumerate() {
             if text.is_empty() {
                 continue;
@@ -1126,11 +1239,20 @@ fn run(opt: Opt) {
             c.positions += toks.last().map_or(0, |t| t.pos as u64 + 1);
             if text.len() < INLINE_UNDER {
                 (c.inline_texts, c.inline_bytes) = (c.inline_texts + 1, c.inline_bytes + text.len() as u64);
-                truth.end_text(&[]);
+                truth.end_text(&[], SHORT);
                 continue;
             }
-            let cut = cutter.cut(&mut table, hour, text, &toks);
-            truth.end_text(&cut.first_pos);
+            let cut = cutter.cut(&mut table, hour, text, &toks, opt.repeat);
+            if cut.inline {
+                (c.long_inline_texts, c.long_inline_bytes, c.long_inline_seen_before) = (c.long_inline_texts + 1, c.long_inline_bytes + text.len() as u64, c.long_inline_seen_before + cut.seen_before as u64);
+                truth.end_text(&[], LONG);
+                continue;
+            }
+            truth.end_text(&cut.first_pos, PIECES);
+            c.piece_bytes_seen_inline += cut.new_seen_inline as u64;
+            if plant("words-new-pieces-only") {
+                word_texts[which] = Some(cut.new.iter().map(|n| &text[n.1.clone()]).collect::<Vec<_>>().join(" "));
+            }
             for (ord, range, positions) in &cut.new {
                 (c.pieces, c.piece_bytes) = (c.pieces + 1, c.piece_bytes + range.len() as u64);
                 let at = if opt.hour_time { hour * HOUR_MS } else { span.started_at };
@@ -1160,16 +1282,16 @@ fn run(opt: Opt) {
         let written = |i: usize| -> Vec<u64> { if plant("recipe-order") { recipes[i].0.iter().rev().copied().collect() } else { recipes[i].0.clone() } };
         spans.recipe.push(hash64((&written(0), &written(1))));
         spans.text.push((hash64(&span.input), hash64(&span.output)));
-        pieces.add(f.span(&docs, span.clone(), trace_num, &recipes));
+        pieces.add(f.span(&docs, span.clone(), trace_num, &recipes, &word_texts));
         if let Some(t) = &mut today {
-            t.add(f.span(&docs, span, trace_num, &Default::default()));
+            t.add(f.span(&docs, span, trace_num, &Default::default(), &Default::default()));
         }
         if c.spans % 50_000 == 0 {
             eprintln!("  {} spans, {:.2} GB of text, {} pieces", c.spans, c.text_bytes as f64 / 1e9, c.pieces);
         }
     });
     c.piece_positions = 0; // filled from the index
-    let mut report = index::finish(&opt, &f, pieces, today, &spans, c, bad);
+    let mut report = index::finish(&opt, &schema, &f, pieces, today, &spans, c, bad);
     if !opt.sizes_only {
         eprintln!("the traces index, and the needles with the answers of the scan");
         index::write_traces(&opt.work.join("traces"), &spans);
@@ -1222,6 +1344,8 @@ pub struct Want {
     pub spans: Vec<u32>,
     pub span_cross: [u64; 3],
     pub match_cross: [u64; 3],
+    /// Its spans by where their matches are: the bits `SHORT`, `LONG`, `PIECES`.
+    pub place_spans: [u64; 8],
     /// The ids of the 50 newest spans (start, then span id, then trace id).
     pub newest_spans: Vec<String>,
     /// The traces that have a span that matches, and the ids of the 50 newest (start, then id).
@@ -1237,6 +1361,9 @@ pub struct Side {
     /// The spans have other times than in the file (`retime`): the lists of truth.json do not hold.
     pub retimed: bool,
     pub run_bits: u32,
+    /// The indexes have the words fields (W), and the share of R (None: every long text is kept as pieces).
+    pub words: bool,
+    pub repeat: Option<f64>,
     /// The needles are real text: a result file shows a hash.
     pub hide: bool,
     pub spans: u64,
@@ -1257,6 +1384,7 @@ impl Side {
             let share = want.len() as f64 / n_spans;
             let group = match needle.kind {
                 _ if needle.why == CHANGED => "phrase: over a cut, one word changed (new in step 1b)",
+                _ if needle.why == APART => "phrase: three words from three texts (new in step 1c)",
                 "word" if want.is_empty() => "word: not in the data",
                 "word" if share < 0.001 => "word: rare (under 0.1% of spans)",
                 "word" if share < 0.5 => "word: common (0.1% to 50%)",
@@ -1279,7 +1407,7 @@ impl Side {
             rows.push(json!({
                 "kind": needle.kind, "why": needle.why, "text": needle.text, "group": group,
                 "parts": needle.parts.iter().map(|p| json!({"words": p.words, "len": p.len, "contains": p.contains})).collect::<Vec<_>>(),
-                "span_cross": cross, "match_cross": matches,
+                "span_cross": cross, "match_cross": matches, "place_spans": truth.place_spans[i],
                 "newest_spans": newest.iter().take(50).map(|s| &spans.span_id[*s as usize]).collect::<Vec<_>>(),
                 "traces": n_traces, "newest_traces": traces.iter().take(50).map(|t| &spans.trace_id[*t as usize]).collect::<Vec<_>>(),
             }));
@@ -1288,7 +1416,7 @@ impl Side {
         }
         // The whole path: `pieces-count` reads truth.json next to the data file, from any folder.
         let file = fs::canonicalize(&opt.file).map_or(opt.file.clone(), |p| p.to_string_lossy().to_string());
-        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "spans": spans.span_id.len(), "needles": rows});
+        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "words": opt.words, "repeat": opt.repeat, "spans": spans.span_id.len(), "needles": rows});
         fs::write(opt.work.join("needles.json"), serde_json::to_vec(&head).unwrap()).unwrap();
         fs::write(opt.work.join("answers.bin"), answers).unwrap();
         // The span of each number: the hash of its two ids.
@@ -1324,6 +1452,7 @@ impl Side {
                 spans: (0..n).map(|_| u32_at(&mut at)).collect(),
                 span_cross: three(&row["span_cross"]),
                 match_cross: three(&row["match_cross"]),
+                place_spans: std::array::from_fn(|i| row["place_spans"][i].as_u64().unwrap_or(0)),
                 newest_spans: strs(&row["newest_spans"]),
                 traces: row["traces"].as_u64().unwrap(),
                 newest_traces: strs(&row["newest_traces"]),
@@ -1331,7 +1460,7 @@ impl Side {
         }
         let by_id = read("ids.bin").chunks_exact(8).enumerate().map(|(seq, h)| (u64::from_le_bytes(h.try_into().unwrap()), seq as u32)).collect();
         let data = head["data"].as_str().unwrap().to_string();
-        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
+        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, words: head["words"].as_bool().unwrap_or(false), repeat: head["repeat"].as_f64(), spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
     }
 }
 
@@ -1428,7 +1557,7 @@ mod tests {
                 let want = words(&mut an, &text);
                 let toks = RAW.with(|r| r.borrow().clone());
                 assert_eq!(want, words(&mut whole_an, &text));
-                let cut = cutter.cut(&mut table, 0, &text, &toks);
+                let cut = cutter.cut(&mut table, 0, &text, &toks, None);
                 assert_eq!((cut.c1_bad, cut.c2_bad), (0, 0), "{text:?}");
                 let by_ord: HashMap<u32, &[u8]> = table.known.values().map(|k| (k.ord, &*k.bytes)).collect();
                 let mut built: Vec<u8> = Vec::new();
@@ -1454,6 +1583,74 @@ mod tests {
             }
         }
         assert!(cuts > 10_000 && found > 100, "{cuts} pieces, {found} found by their start");
+    }
+
+    /// R, "inline or pieces": the texts of a trace, each cut with `repeat`. The reference keeps the bytes of every
+    /// piece that the trace has seen (in an inline text or in a text kept as pieces) and says from them alone what
+    /// the cutter must do. A text kept as pieces makes one document for each piece that has none yet, also when
+    /// the piece was seen in an inline text before.
+    /// `PIECES_PLANT=repeat-forget-inline|repeat-ignore-known cargo test -p magpie-bench inline_or_pieces` must fail.
+    #[test]
+    fn inline_or_pieces() {
+        let mut rng = Rng(11);
+        let mut an = tapped();
+        // A paragraph of made-up words: long enough for a piece of 64 or 256 bytes to end inside it.
+        let para = |rng: &mut Rng| -> String { (0..20 + rng.below(60)).map(|_| format!("w{} ", rng.below(5000))).collect() };
+        let (mut inline, mut cut_texts, mut made_after_inline, mut texts) = (0, 0, 0, 0);
+        for round in 0..300 {
+            let share = [0.25, 0.5, 0.75][round % 3];
+            let mut cutter = Cutter::new(if round % 2 == 0 { 64 } else { 256 }, true);
+            let mut table = TraceTable::default();
+            // hour -> the bytes of the pieces seen, and of the pieces that have a document
+            let (mut seen, mut made): (HashSet<(i64, Vec<u8>)>, HashSet<(i64, Vec<u8>)>) = Default::default();
+            let mut history = String::new();
+            for call in 0..8 {
+                let hour = (call / 5) as i64;
+                // The history so far (all of it, or its start), then new text: a small or a large share is a repeat.
+                let mut text = String::new();
+                if rng.below(4) > 0 {
+                    let mut keep = if rng.below(2) == 0 { history.len() } else { rng.below(history.len() + 1) };
+                    while !history.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    text.push_str(&history[..keep]);
+                }
+                for _ in 0..1 + rng.below(4) {
+                    text.push_str(&para(&mut rng));
+                }
+                if rng.below(3) > 0 {
+                    history.clone_from(&text);
+                }
+                words(&mut an, &text);
+                let toks = RAW.with(|r| r.borrow().clone());
+                let cut = cutter.cut(&mut table, hour, &text, &toks, Some(share));
+                let mut here: HashSet<&[u8]> = HashSet::new();
+                let before: usize = cut.ranges.iter().filter(|r| seen.contains(&(hour, text.as_bytes()[(*r).clone()].to_vec())) || !here.insert(&text.as_bytes()[(*r).clone()])).map(|r| r.len()).sum();
+                assert_eq!(cut.seen_before, before, "the bytes seen before, text {call} of round {round}");
+                assert_eq!(cut.inline, (before as f64) < share * text.len() as f64, "inline or pieces, text {call} of round {round}: {before} of {} bytes seen before, share {share}", text.len());
+                let pieces: Vec<(i64, Vec<u8>)> = cut.ranges.iter().map(|r| (hour, text.as_bytes()[r.clone()].to_vec())).collect();
+                if cut.inline {
+                    assert!(cut.ords.is_empty() && cut.new.is_empty());
+                    inline += 1;
+                } else {
+                    // One document for each piece that has none, in the order of the text.
+                    let mut want: Vec<&(i64, Vec<u8>)> = Vec::new();
+                    for p in &pieces {
+                        if !made.contains(p) && !want.contains(&p) {
+                            want.push(p);
+                        }
+                    }
+                    made_after_inline += want.iter().filter(|p| seen.contains(**p)).count();
+                    assert_eq!(cut.new.iter().map(|n| text.as_bytes()[n.1.clone()].to_vec()).collect::<Vec<_>>(), want.iter().map(|p| p.1.clone()).collect::<Vec<_>>());
+                    assert_eq!(cut.ords.len(), cut.ranges.len());
+                    made.extend(pieces.iter().cloned());
+                    cut_texts += 1;
+                }
+                seen.extend(pieces);
+                texts += 1;
+            }
+        }
+        assert!(inline > 300 && cut_texts > 300 && made_after_inline > 300, "{texts} texts: {inline} inline, {cut_texts} kept as pieces, {made_after_inline} pieces made after an inline text had them");
     }
 
     #[test]
