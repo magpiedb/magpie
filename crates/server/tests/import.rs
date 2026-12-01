@@ -503,6 +503,21 @@ async fn an_otlp_file_gives_the_spans_of_live_ingest() {
     std::fs::remove_dir_all(work).unwrap();
 }
 
+/// A run of LangSmith with a key that `serde_json` reads in its own way in this build, in a JSON value of the line
+/// (`events`): the import stores the values of the line. (The JSON TEXT columns: the unit test of `langsmith.rs`.)
+#[test]
+fn a_langsmith_run_with_a_reserved_key() {
+    let work = work("langsmith-key");
+    let store = open(&work.join("s"));
+    let line = r#"{"id":"run-1","trace_id":"trace-1","name":"n","run_type":"tool","start_time":"2026-01-01T00:00:00Z","events":[{"$serde_json::private::RawValue":"1"},{"name":"x"}]}"#;
+    let report = run(&store, &work, Format::Langsmith, line).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (1, 0), "{report:?}");
+    let spans = store.get_trace("trace-1").unwrap();
+    assert_eq!(serde_json::to_string(&spans[0].events).unwrap(), r#"[{"$serde_json::private::RawValue":"1"},{"name":"x"}]"#, "the events of the run changed on the way into the store");
+    store.close().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 #[test]
 fn a_langsmith_run() {
     let work = work("langsmith");

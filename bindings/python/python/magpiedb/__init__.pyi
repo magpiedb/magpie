@@ -43,9 +43,10 @@ class Span(_SpanRequired, total=False):
     error: Optional[str]
     input: Optional[str]
     output: Optional[str]
-    #: A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`).
+    #: A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). At most 64 levels deep
+    #: (a list or an object inside another is one level): `write` and `upsert` refuse a span with a deeper value.
     attributes: Optional[Dict[str, Any]]
-    #: A JSON array of span events. Stored, not indexed.
+    #: A JSON array of span events. Stored, not indexed. At most 64 levels deep, as `attributes`.
     events: Optional[List[Any]]
     #: Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
     #: counts every input token, the cached ones too (the rule of the OpenTelemetry GenAI conventions). Anthropic
@@ -843,7 +844,8 @@ class _DeleteIds(TypedDict):
     traceIds: Sequence[str]
 
 class _DeleteFilter(TypedDict):
-    #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error.
+    #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error, and so is a
+    #: filter nested deeper than 64 levels.
     filter: TraceFilter
 
 #: Which traces `Store.delete_traces` removes: exactly one of the four.

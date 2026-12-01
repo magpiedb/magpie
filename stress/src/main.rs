@@ -854,7 +854,52 @@ fn crash_ops(k: u64) -> Vec<Op> {
     if k % 10 == 9 {
         ops.push(Op::Purge);
     }
+    for op in &mut ops {
+        if let Op::Write(v) | Op::Upsert(v) = op {
+            v.iter_mut().for_each(with_json);
+        }
+    }
     ops
+}
+
+/// The two keys that `serde_json` reads in its own way when a feature of it is on in the build (`raw_value`,
+/// `arbitrary_precision`). This tool is built with `raw_value` on (Cargo.toml), as `magpie-server` is.
+const RESERVED: [&str; 2] = ["$serde_json::private::RawValue", "$serde_json::private::Number"];
+
+/// Attributes and events for a span of the crash test, made from its ids alone (the child that writes and the
+/// parent that keeps the model make the same): nested objects and lists, whole numbers at the ends of 64 bits,
+/// floats that need an exact round trip, texts with escapes, `null`, and a reserved key of `serde_json` under a
+/// plain key, at the top, and in an event. One span in four keeps none, as all spans did before. The model holds
+/// the spans as they are made here, and `verify` compares each stored span with it, every field: so a store that
+/// reads a value in another way after a kill (a replay of the write log) fails the test. Before, the spans of this
+/// test had no attributes and no events, and a change of the JSON reader passed it.
+fn with_json(s: &mut Span) {
+    let h = s.trace_id.bytes().chain(s.span_id.bytes()).chain([s.ended_at.is_some() as u8]).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    if h % 4 == 0 {
+        return;
+    }
+    let under = [json!("1"), json!("{\"a\":[1,2.5]}"), json!("not JSON {"), json!(5), json!({"deep": [1.5, null]}), json!("12.50")][(h / 4 % 6) as usize].clone();
+    let key = RESERVED[(h / 32 % 2) as usize];
+    let one = |v: Value| Value::Object([(key.to_string(), v)].into_iter().collect());
+    let mut attributes = json!({
+        "n": h % 1000,
+        "neg": -((h % 1000) as i64) - 1,
+        "big": u64::MAX - h % 1000,
+        "small": i64::MIN + (h % 1000) as i64,
+        "f": (h % 1000) as f64 / 3.0 + 0.1,
+        "tiny": 5e-324,
+        "text": format!("quote \" back \\ line \n tab \t sep \u{2028} nul \u{0} é 日本 🙂 {}", h % 97),
+        "list": [1, [2, [3, {"k": [true, false, null]}]], "x", []],
+        "nested": {"a": {"b": {"c": h % 7, "none": null, "empty": {}}}},
+        "wrapped": one(under.clone()),
+    });
+    if h % 4 == 1 {
+        attributes[key] = under.clone(); // at the top: it sorts before every other key here, so it is the first key
+    }
+    s.attributes = Some(attributes);
+    if h % 4 >= 2 {
+        s.events = Some(json!([{"name": "log", "at": h % 1000, "data": one(under.clone())}, one(under), {"name": "exception", "attributes": {"message": "boom \u{0} end", "n": 1.5, "big": u64::MAX}}, [1, [2]], "text", null]));
+    }
 }
 
 /// The trace meets the filter: the fields that `crash_ops` uses, by their plain meaning.
@@ -1130,6 +1175,8 @@ fn crash(a: &[String]) -> R<()> {
     let mut model = Model::default();
     // With `--cut`: the texts of the operations applied to the model that a store cuts, and their pieces.
     let (mut cut_texts, mut cut_pieces, mut cutter) = (0u64, 0u64, internals::Cutter::new(internals::TARGET));
+    // Spans applied to the model with attributes, with events, and with a reserved key of `serde_json` in them.
+    let mut with_values = [0u64; 3];
     let mut pos = (1u64, 0usize); // the next operation: operation j of group k
     let mut cur: (u64, Vec<Op>) = (1, crash_ops(1));
     let mut step = |model: &mut Model, pos: &mut (u64, usize)| {
@@ -1137,6 +1184,14 @@ fn crash(a: &[String]) -> R<()> {
             cur = (pos.0, crash_ops(pos.0));
         }
         model.apply_op(&cur.1[pos.1]);
+        if let Op::Write(v) | Op::Upsert(v) = &cur.1[pos.1] {
+            for s in v {
+                let reserved = |v: &Option<Value>| v.as_ref().is_some_and(|v| v.to_string().contains(RESERVED[0]) || v.to_string().contains(RESERVED[1]));
+                with_values[0] += s.attributes.is_some() as u64;
+                with_values[1] += s.events.is_some() as u64;
+                with_values[2] += (reserved(&s.attributes) || reserved(&s.events)) as u64;
+            }
+        }
         if let (true, Op::Write(v) | Op::Upsert(v)) = (cut(), &cur.1[pos.1]) {
             for t in v.iter().flat_map(|s| [&s.input, &s.output]).filter(|t| t.len() >= internals::CUT_FROM) {
                 (cut_texts, cut_pieces) = (cut_texts + 1, cut_pieces + cutter.cut(t).pieces.len() as u64);
@@ -1309,6 +1364,7 @@ fn crash(a: &[String]) -> R<()> {
         .collect();
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
         "cut_texts": if cut() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
+        "spans_written_with": {"attributes": with_values[0], "events": with_values[1], "a_reserved_key_of_serde_json": with_values[2], "build_reads_the_key_its_own_way": serde_json::from_str::<Value>("{\"$serde_json::private::RawValue\":\"1\"}").is_ok_and(|v| v == json!(1))},
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
         "kills_between_the_two_commits": between,

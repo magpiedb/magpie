@@ -82,6 +82,7 @@ What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC, with
 OTLP behavior:
 - Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
 - The response has the content type of the request. A span that cannot be stored (bad ids, no start time, end before start) is refused alone: the response is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
+- Depth: the store refuses a span whose `attributes` or `events` are nested deeper than 64 levels (a list or an object inside another is one level): `400`, with the reason. An OTLP body does not get that far: its own readers stop a deeper value first (protobuf at 100 levels, where a list in a list is two; JSON at 128, where it is three), also with `400`. A delete by a filter deeper than 64 levels (`/v1/traces/delete`) is `400` too.
 - A body that cannot be decoded: `400` with a `google.rpc.Status` body. Do not retry. Unknown content type or encoding: `415`.
 - The store cannot write (for example, the disk is full): `503`, gRPC `UNAVAILABLE`. OTLP clients retry these.
 - With API keys: no key or an unknown one: `401` (gRPC `UNAUTHENTICATED`); a key without the `write` right, or an `x-magpie-tenant` that is not the key's tenant: `403` (gRPC `PERMISSION_DENIED`). OTLP clients do not retry these.
@@ -124,7 +125,7 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 - A file with spans that the store already has (from live traffic, or from an earlier import) replaces them.
 - The same span twice in the input: the copy with the later start time stays; of copies with one start time, the later one in the input.
 
-**Bad lines.** A line that is not JSON, is of another format, or holds a span the store refuses (no ids, no start time, an end before the start) is skipped. The import goes on, counts it, and names the first 10 with file, line number and reason in its summary. In an OTLP line a refused span is skipped alone, as in live ingest. With `--strict` the first bad line ends the import. Bad lines are found while the files are read, before the store is written to; only a score that the store refuses is found later, when it is written.
+**Bad lines.** A line that is not JSON, is of another format, or holds a span the store refuses (no ids, no start time, an end before the start, `attributes` or `events` nested deeper than 64 levels) is skipped. The import goes on, counts it, and names the first 10 with file, line number and reason in its summary. In an OTLP line a refused span is skipped alone, as in live ingest. With `--strict` the first bad line ends the import. Bad lines are found while the files are read, before the store is written to; only a score that the store refuses is found later, when it is written.
 
 **Output.** Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2). At the end one line of JSON goes to stdout:
 

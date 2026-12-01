@@ -1192,11 +1192,14 @@ impl Writer {
     /// One pending span, read back whole by its reference, through the file handle of the read-back (3.8). The
     /// record holds the span after `normalize`, `settle_cost` and the mask: none of the three runs again here.
     ///
-    /// An error fails the store (the caller reports it). A read call that failed two times: no mark; the bytes
-    /// may be good, and the next `open` applies the log again. Bytes that are not what was written (the checksum,
-    /// a file that ends before them or is gone), two times: for the write log the mark `wal/DAMAGED` is written
-    /// and flushed HERE, before the error leaves this function, so before the store is failed and before any
-    /// caller knows. For the spool no mark: nothing of it was promised over a restart.
+    /// A read has two tries (`ReadBack::read`, D99). A second try that reads the span gives the span. Else an error,
+    /// which fails the store (the caller reports it):
+    /// - bytes that are not what was written (the checksum, a file that ends before them or is gone) in ONE try
+    ///   at least, whatever the other try did: for the write log the mark `wal/DAMAGED` is written and flushed
+    ///   HERE, before the error leaves this function, so before the store is failed and before any caller knows.
+    ///   For the spool no mark: nothing of it was promised over a restart;
+    /// - both tries failed in the read call itself: no mark; the bytes may be good, and the next `open` applies
+    ///   the log again.
     fn read_span(&mut self, at: &Ref) -> Result<Span> {
         let back = self.back.as_mut().ok_or_else(|| refuse("this store keeps no references to its pending spans (it has no pieces and makes none)".into()))?;
         let (got, again) = back.read(at);

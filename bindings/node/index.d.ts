@@ -31,9 +31,12 @@ export interface Span {
   error?: string | null
   input?: string
   output?: string
-  /** A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). */
+  /**
+   * A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). At most 64 levels deep (a
+   * list or an object inside another is one level): `write` and `upsert` refuse a span with a deeper value.
+   */
   attributes?: Record<string, unknown> | null
-  /** A JSON array of span events. Stored, not indexed. */
+  /** A JSON array of span events. Stored, not indexed. At most 64 levels deep, as `attributes`. */
   events?: unknown[] | null
   /**
    * Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
@@ -806,7 +809,7 @@ export interface DropReport {
 }
 
 /**
- * Which traces `deleteTraces` removes. Exactly one of:
+ * Which traces `deleteTraces` removes. Exactly one of (a filter nested deeper than 64 levels is refused):
  * - `{ userId }`: every trace that has a span with this `userId`. A trace with spans of two users goes whole.
  * - `{ sessionId }`: every trace that has a span with this `sessionId`.
  * - `{ traceIds }`: these traces. Scores of a listed trace go also when the trace has no span.
