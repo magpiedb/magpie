@@ -461,7 +461,7 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
                 }
                 if mode.f && p.words.len() == 1 {
                     let fields = [(f.input, f.w_in.expect("an index of step 1d has the words fields")), (f.output, f.w_out.unwrap())];
-                    return if p.contains { Box::new(Inside { letters: p.words[0].1.clone(), fields, w_only: ctx.w_only.clone() }) as Box<dyn Query> } else { Box::new(Word { word: p.words[0].1.clone(), fields }) };
+                    return if p.contains { Box::new(Inside::new(&p.words[0].1, fields, ctx.w_only.clone())) as Box<dyn Query> } else { Box::new(Word { word: p.words[0].1.clone(), fields }) };
                 }
                 let words = word_fields(f, p, mode);
                 let mut qs: Vec<Box<dyn Query>> = if !words.is_empty() && plant("words-not-inline") { Vec::new() } else { vec![text_query(f.input, p), text_query(f.output, p)] };
@@ -552,15 +552,26 @@ impl Weight for WordWeight {
 /// Letters inside a word (`contains` with one piece of letters) on an index of step 1d.
 ///
 /// Step 1d asked four regex queries: each walks the whole word list of its field (`input`, `output`, `w_in`,
-/// `w_out`), where today walks two. Here, for each text field: ONE walk of the word list of the text field; a word
-/// with the letters gives its list there, and one look-up of that word in the word list of the words field gives
-/// its list there. A word that only the words field has (`Ctx::w_only`: made at open) is tested from that list.
+/// `w_out`), where today walks two. Here, for each text field: ONE walk of the word list of the text field, with
+/// the automaton of Tantivy's regex query (the same pattern as today's query, `text_query`); a word with the
+/// letters gives its list there, and one look-up of that word in the word list of the words field gives its list
+/// there. A word that only the words field has (`Ctx::w_only`: made at open) is tested from that list.
+/// (Tantivy's own walk asks for no keys (`AutomatonWeight`: `without_keys`); this one needs the word for the
+/// look-up.)
 #[derive(Clone)]
 pub struct Inside {
     pub letters: String,
+    /// `.*<letters>.*`
+    pub regex: Arc<tantivy_fst::Regex>,
     pub fields: [(Field, Field); 2],
     /// `Ctx::w_only`. (For an index with no words fields, the control: an empty list for each segment.)
     pub w_only: Arc<Vec<[Vec<Box<[u8]>>; 2]>>,
+}
+
+impl Inside {
+    pub fn new(letters: &str, fields: [(Field, Field); 2], w_only: Arc<Vec<[Vec<Box<[u8]>>; 2]>>) -> Inside {
+        Inside { letters: letters.to_string(), regex: Arc::new(tantivy_fst::Regex::new(&format!(".*{letters}.*")).expect("a pattern of letters")), fields, w_only }
+    }
 }
 
 impl fmt::Debug for Inside {
@@ -598,13 +609,11 @@ impl Weight for InsideWeight {
         };
         for (fi, (own, w)) in self.q.fields.iter().enumerate() {
             let (inv, winv) = (reader.inverted_index(*own)?, reader.inverted_index(*w)?);
-            let mut st = inv.terms().stream()?;
+            let mut st = inv.terms().search(&*self.q.regex).into_stream()?;
             while st.advance() {
-                if has(st.key()) {
-                    add(&inv, st.value())?;
-                    if let Some(info) = winv.terms().get(st.key())?.filter(|_| !plant("1f-inside-no-words-field")) {
-                        add(&winv, &info)?;
-                    }
+                add(&inv, st.value())?;
+                if let Some(info) = winv.terms().get(st.key())?.filter(|_| !plant("1f-inside-no-words-field")) {
+                    add(&winv, &info)?;
                 }
             }
             for word in self.q.w_only[ord][fi].iter().filter(|x| has(x) && !plant("1f-inside-words-of-the-text-field-only")) {

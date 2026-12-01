@@ -433,7 +433,7 @@ fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts
 ///                      list of a text field is as long as the segment (Tantivy then answers "all documents"
 ///                      and reads no list), and in how many the two lists of the pieces index sum to it.
 ///   letters in a word  the count: today (2 regex queries); 4 regex queries (steps 1d, 1e); `join::Inside`
-///                      (step 1f); `join::Inside` on the control (how its walk compares with Tantivy's regex);
+///                      (step 1f); `join::Inside` on the control (what its walk costs against today's query);
 ///                      and the walk of the word lists alone, with no list read.
 /// Every answer of every run is compared with the scan. Sums for each kind of needle: no needle is written.
 pub fn words_main(args: &[String]) {
@@ -513,7 +513,7 @@ pub fn words_main(args: &[String]) {
         } else if needle.kind == "contains" {
             (letters.needles, letters.spans) = (letters.needles + 1, letters.spans + n);
             let part = &needle.parts[0];
-            let inside_today = || join::Inside { letters: part.words[0].1.clone(), fields: pairs, w_only: none_today.clone() };
+            let inside_today = || join::Inside::new(&part.words[0].1, pairs, none_today.clone());
             let runs_of = [
                 timed(runs, || ts.search(&*join::today_query(&f, needle), &Count).unwrap() as u64 == n),
                 timed(runs, || ps.search(&*q(Mode::E), &Count).unwrap() as u64 == n),
@@ -558,7 +558,7 @@ pub fn words_main(args: &[String]) {
     let w_only: usize = ctx.w_only.iter().flatten().map(Vec::len).sum();
     let w_words: usize = ps.segment_readers().iter().map(|r| pairs.iter().map(|(_, w)| r.inverted_index(*w).unwrap().terms().num_terms()).sum::<usize>()).sum();
     let report = json!({
-        "what": "magpie-bench pieces-words (bench/magpie/src/pieces/time.rs, `words_main`): ANU-72 step 1f, part B. One word: the count and the 50 newest spans, today (control index), with the union of the four lists (the query of steps 1d and 1e), and with `join::Word` (step 1f: the lengths of the lists say when every span of a segment has the word, and when the count is a sum). Letters inside a word: the count, today (2 regex queries), with 4 regex queries (steps 1d and 1e), with `join::Inside` (step 1f: one walk of the word list of each text field, a look-up in the words field for each word with the letters, and the words that only the words field of a segment has from a list made at open), and `join::Inside` on the control (its walk is a stream of every word with a test of the letters; Tantivy's regex query walks with an automaton). `walk_alone_ms_sum`: every word of the word lists tested for the letters, no list read. Each time is the median of the warm runs of one needle, in ms, summed over the needles of a kind. One thread. Every answer of every run is compared with the scan of the raw texts.",
+        "what": "magpie-bench pieces-words (bench/magpie/src/pieces/time.rs, `words_main`): ANU-72 step 1f, part B. One word: the count and the 50 newest spans, today (control index), with the union of the four lists (the query of steps 1d and 1e), and with `join::Word` (step 1f: the lengths of the lists say when every span of a segment has the word, and when the count is a sum). Letters inside a word: the count, today (2 regex queries), with 4 regex queries (steps 1d and 1e), with `join::Inside` (step 1f: one walk of the word list of each text field, a look-up in the words field for each word with the letters, and the words that only the words field of a segment has from a list made at open), and `join::Inside` on the control (the same walk of two word lists as today's query, but with the keys, and a look-up in an empty words field for each word with the letters). `walk_alone_ms_sum`: every word of the word lists tested for the letters, no list read. Each time is the median of the warm runs of one needle, in ms, summed over the needles of a kind. One thread. Every answer of every run is compared with the scan of the raw texts.",
         "timed_result": if busy { json!("NO: a busy machine (other programs were running). For the direction of the work only.") } else { json!("yes, if the machine was quiet and on AC power (AGENTS.md, rule 2)") },
         "data": side.data, "warm_runs": runs, "stitch_positions_on_each_side_of_a_seam": side.stitch, "a_stitch_only_for_the_first_seam_of_two_pieces": side.seam_first,
         "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "spans": ps.num_docs(),
