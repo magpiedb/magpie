@@ -156,6 +156,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "get_session" => out(s.get_session(&parse::<String>(arg)?).map_err(e)?),
         // aggregate_query, not aggregate(filter, group_by, metrics): that one ignores percentiles, sort and limit
         "aggregate" => out(s.aggregate_query(&parse(arg)?).map_err(e)?),
+        "mask_counts" => out(s.mask_counts()),
         "span_count" => out(s.span_count()),
         "trace_count" => out(s.trace_count()),
         "segment_count" => out(s.segment_count()),
@@ -226,6 +227,8 @@ struct OptionsPy {
     retention_ms: Option<u64>,
     /// A price table, in the JSON shape of the core's `Prices`. Absent or `None`: no cost is computed.
     prices: Option<mc::Prices>,
+    /// A mask policy, in the JSON shape of the core's `MaskPolicy`. Absent or null: nothing is masked.
+    mask: Option<mc::MaskPolicy>,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -261,6 +264,7 @@ impl OptionsPy {
             read_only: self.read_only.unwrap_or(d.read_only),
             retention: self.retention_ms.map(Duration::from_millis),
             prices: self.prices,
+            mask: self.mask,
         })
     }
 }

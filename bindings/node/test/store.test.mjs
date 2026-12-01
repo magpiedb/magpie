@@ -610,3 +610,63 @@ test('usage fields, error text, and a price table: the cost is computed at write
   await s.close()
   await assert.rejects(Store.open(newDir(), { ...quiet, prices: { perMillionTokens: { m: { input: 1 } } } }), /output/)
 })
+
+test('a mask policy: private data is replaced before it is stored, and counted', async () => {
+  // Made-up values. The card number is a public test number.
+  const mask = {
+    rules: [{ builtin: 'email' }, { builtin: 'credit_card', replace: '<card>' }, { name: 'order', pattern: 'ORD-[0-9]{8}' }],
+    dropAttributes: ['user.address'],
+  }
+  const dir = newDir()
+  const s = await Store.open(dir, { durability: 'os', commitInterval: null, mask })
+  assert.deepEqual(await s.maskCounts(), { rules: [{ name: 'email', masked: 0 }, { name: 'credit_card', masked: 0 }, { name: 'order', masked: 0 }], droppedAttributes: 0 })
+  await s.write([{ traceId: 't', spanId: 'a', kind: 'agent_run', name: 'qzxjvw@example.com', userId: 'qzxjvw@example.com', sessionId: 's', startedAt: 100,
+    input: 'Mail qzxjvw@example.com about ORD-20261201', output: 'card 4111 1111 1111 1111', error: 'no mail to qzxjvw@example.com',
+    attributes: { user: { address: { street: '12 Qzxjvw Lane' }, contact: ['qzxjvw@example.com'] }, n: 4111111111111111 },
+    events: [{ name: 'exception', message: 'qzxjvw@example.com' }] }])
+  await s.upsert([{ traceId: 't', spanId: 'b', parentSpanId: 'a', kind: 'tool_call', startedAt: 200, input: 'second qzxjvw@example.com' }])
+  await s.writeScores([{ traceId: 't', name: 'quality', value: 1, comment: 'from qzxjvw@example.com', at: 300 }])
+  // Before the commit: the write log is on disk, and no file of the store holds the address.
+  const files = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)])
+  // (A temporary file of the index can go between the listing and the read: it is skipped.)
+  const bytes = (f) => { try { return fs.readFileSync(f) } catch { return Buffer.alloc(0) } }
+  const data = files(dir).map((f) => [f, bytes(f)])
+  assert.ok(data.some(([f, b]) => f.endsWith('.log') && b.includes('[EMAIL]')), 'the write log holds the masked spans')
+  // The span name and the user id are not masked (and they are in the log): only the masked places count here.
+  for (const secret of ['Mail qzxjvw', 'ORD-2026', 'Qzxjvw Lane', '4111 1111']) {
+    assert.ok(!data.some(([, b]) => b.includes(secret)), secret)
+  }
+  await s.commit()
+  // No search finds it in a masked place; the replacement is found.
+  for (const text of [{ words: 'qzxjvw' }, { contains: 'xjv' }, { prefix: 'qzx' }, { phrase: 'ORD-20261201' }, { contains: '1111' }]) {
+    assert.equal(await s.count({ text }), 0, JSON.stringify(text))
+    assert.equal(await s.count({ errorText: text }), 0)
+  }
+  assert.equal(await s.count({ attributes: { 'user.contact': 'qzxjvw@example.com' } }), 0)
+  assert.equal(await s.count({ attributes: { 'user.contact': '[EMAIL]' } }), 1)
+  assert.equal(await s.count({ text: { words: 'EMAIL' } }), 2)
+  const a = await s.getSpan({ traceId: 't', spanId: 'a' })
+  assert.deepEqual([a.input, a.output, a.error], ['Mail [EMAIL] about [ORDER]', 'card <card>', 'no mail to [EMAIL]'])
+  assert.deepEqual(a.attributes, { user: { contact: ['[EMAIL]'] }, n: 4111111111111111 })
+  assert.deepEqual(a.events, [{ name: 'exception', message: '[EMAIL]' }])
+  // Not masked: ids and the span name.
+  assert.deepEqual([a.name, a.userId], ['qzxjvw@example.com', 'qzxjvw@example.com'])
+  assert.equal((await s.getSpan({ traceId: 't', spanId: 'b' })).input, 'second [EMAIL]')
+  assert.equal((await s.getScores('t'))[0].comment, 'from [EMAIL]')
+  const [t] = (await s.findTraces({ previewChars: 100 })).traces
+  assert.deepEqual([t.inputPreview, t.outputPreview], ['Mail [EMAIL] about [ORDER]', 'card <card>'])
+  assert.equal((await s.findSessions({})).sessions[0].firstInput, 'Mail [EMAIL] about [ORDER]')
+  let lines = ''
+  for await (const chunk of s.export({})) lines += chunk
+  for await (const chunk of s.exportScores({})) lines += chunk
+  assert.ok(!lines.includes('Mail qzxjvw') && !lines.includes('4111 1111') && !lines.includes('Lane') && lines.includes('from [EMAIL]'))
+  assert.deepEqual(await s.maskCounts(), { rules: [{ name: 'email', masked: 6 }, { name: 'credit_card', masked: 1 }, { name: 'order', masked: 1 }], droppedAttributes: 1 })
+  await s.close()
+  // No policy: no counts. A wrong rule rejects the open.
+  const plain = await Store.open(newDir(), quiet)
+  assert.equal(await plain.maskCounts(), null)
+  await plain.close()
+  await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ builtin: 'person_name' }] } }), /invalid mask policy: rule 1 .*no built-in rule/)
+  await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ name: 'x', pattern: '(' }] } }), /invalid mask policy: rule 1 \("x"\): pattern/)
+  await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ builtin: 'email', action: 'hash' }] } }), /unknown field `action`/)
+})

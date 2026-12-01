@@ -182,6 +182,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             rows.iter().flat_map(|r| [Some(&r.key), r.key2.as_ref()]).flatten().try_for_each(key_exact)?;
             out(rows)
         }
+        "maskCounts" => out(s.mask_counts()),
         "spanCount" => out(s.span_count()),
         "traceCount" => out(s.trace_count()),
         "segmentCount" => out(s.segment_count()),
@@ -265,6 +266,8 @@ struct OptionsJs {
     retention_ms: Option<u64>,
     /// A price table, in the JSON shape of the core's `Prices`. Absent or `null`: no cost is computed.
     prices: Option<mc::Prices>,
+    /// A mask policy, in the JSON shape of the core's `MaskPolicy`. Absent or null: nothing is masked.
+    mask: Option<mc::MaskPolicy>,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -300,6 +303,7 @@ impl OptionsJs {
             read_only: self.read_only.unwrap_or(d.read_only),
             retention: self.retention_ms.map(Duration::from_millis),
             prices: self.prices,
+            mask: self.mask,
         })
     }
 }

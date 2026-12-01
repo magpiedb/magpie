@@ -715,6 +715,54 @@ export interface Options {
    * set, no cost is computed.
    */
   prices?: Prices | null
+  /**
+   * Mask private data. With a policy, `write`, `upsert` and `writeScores` replace every match of its rules before
+   * the write goes into the write log: no file of the store holds the original text, and no search finds it.
+   * Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the
+   * `label` and `comment` of a score. Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`,
+   * attribute keys, numbers. A wrong rule rejects `open`. A new policy changes new writes only. Default: not set,
+   * nothing is masked.
+   */
+  mask?: MaskPolicy | null
+}
+
+/** What to mask (`Options.mask`). `{ rules: [{ builtin: 'email' }], dropAttributes: ['user.address'] }` */
+export interface MaskPolicy {
+  /** Where two matches start at one place and are equally long, the first rule wins. */
+  rules?: MaskRule[]
+  /**
+   * Attribute paths whose values are removed whole. A dot is a path step, as in an attribute filter, and a path
+   * names everything below it.
+   */
+  dropAttributes?: string[]
+}
+
+/**
+ * One rule: `builtin` or `pattern`. The built-in rules are narrow on purpose, and none finds names of people:
+ * - `email`: ASCII addresses.
+ * - `credit_card`: 13 to 19 digits (in one run, in four groups of four, or as 4-6-4 or 4-6-5 with spaces or
+ *   dashes) that start with 2 to 6 and pass the Luhn check.
+ * - `ipv4`: four numbers of 0 to 255 with dots.
+ * - `phone`: `+` and 8 to 15 digits, with spaces, dots, dashes or brackets between them. No `+`: not found.
+ * - `secret`: `sk-` keys (OpenAI and others), Stripe live keys, AWS access key ids, GitHub tokens, Slack tokens,
+ *   Google API keys, JWTs, `Bearer <token>`, PEM private key blocks.
+ */
+export interface MaskRule {
+  /** The name in `maskCounts` and in the default `replace`. Needed with `pattern`; default: the name of the built-in. */
+  name?: string
+  builtin?: 'email' | 'credit_card' | 'ipv4' | 'phone' | 'secret'
+  /** A regex in the syntax of the Rust `regex` crate (no look-around, no back-references). */
+  pattern?: string
+  /** The text that goes in the place of a match, as it is. Not empty. Default: the name in upper case, `[EMAIL]`. */
+  replace?: string
+}
+
+/** What the mask policy replaced since the store opened. Counts only, never a value. */
+export interface MaskCounts {
+  /** One row per rule, in the order of the policy: matches replaced. */
+  rules: { name: string, masked: number }[]
+  /** Attribute values that `dropAttributes` removed. */
+  droppedAttributes: number
 }
 
 /**
@@ -871,6 +919,8 @@ export declare class Store {
   getSession(sessionId: string): Promise<SessionTraces | null>
   /** Count, exact integer sums and duration percentiles per group, over matching spans. Rows by key, or by `sort`, cut to `limit`. */
   aggregate(query: AggregateQuery): Promise<GroupRow[]>
+  /** What `Options.mask` replaced since this store opened. null: the store has no mask policy, or is read-only. */
+  maskCounts(): Promise<MaskCounts | null>
   spanCount(): Promise<number>
   traceCount(): Promise<number>
   segmentCount(): Promise<number>

@@ -44,6 +44,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/traces/delete", post(delete_traces))
         .route("/v1/purge", post(purge_deleted))
         .route("/v1/storage", get(storage))
+        .route("/v1/mask", get(mask_counts))
 }
 
 pub(crate) struct ApiError(StatusCode, String);
@@ -230,6 +231,16 @@ fn json_lines(chunks: impl Iterator<Item = Result<String, Error>> + Send + 'stat
 /// Where the store is. With `--s3`: the newest manifest, what was uploaded or fetched, and "fenced" (README "S3").
 async fn storage(State(srv): State<Server>) -> Json<Value> {
     Json(srv.storage())
+}
+
+/// What the mask policy (`--mask`) replaced in this store since the store opened: counts per rule, never a value.
+/// `{"enabled": false, ..}`: the server has no policy. With tenants, the counts are of the tenant's store, and a
+/// store that closed (idle, or `--max-open-tenants`) starts at 0 again.
+async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
+    let counts = srv.blocking(tenant(&h)?, false, |s| s.mask_counts()).await?;
+    let mut out = serde_json::to_value(counts.clone().unwrap_or_default()).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    out["enabled"] = counts.is_some().into();
+    Ok(Json(out))
 }
 
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {

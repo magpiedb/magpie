@@ -37,6 +37,7 @@ use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
+use crate::mask::{Mask, MaskCounts, MaskPolicy};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
@@ -119,6 +120,11 @@ pub struct Options {
     /// the table and tokens and comes with no cost, and store it with the span (`cost_computed`). A change of the
     /// table changes the cost of new spans only. None: a span has the cost it comes with, or none.
     pub prices: Option<Prices>,
+    /// Mask private data (mask.rs): `write`, `upsert` and `write_scores` then replace every match of the rules
+    /// before the write goes into the write log, so no file of the store holds the original text. A policy with a
+    /// wrong rule fails `open`, never a write. A change of the policy changes new writes only. None (the default):
+    /// nothing is masked, and a write does no extra work.
+    pub mask: Option<MaskPolicy>,
 }
 
 impl Default for Options {
@@ -139,6 +145,7 @@ impl Default for Options {
             read_only: false,
             retention: None,
             prices: None,
+            mask: None,
         }
     }
 }
@@ -1913,6 +1920,8 @@ pub struct Store {
     path: Option<PathBuf>,
     /// `Options::prices`, for `write` and `upsert`.
     prices: Option<Prices>,
+    /// `Options::mask`, compiled: for `write`, `upsert` and `write_scores`.
+    mask: Option<Mask>,
 }
 
 /// The caller's side of the writer: the log, the queue to the writer thread, and the thread itself.
@@ -1944,6 +1953,8 @@ impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
         let tpath = path.join(TRACES_DIR);
+        // First: a wrong rule stops the open before anything is made on disk.
+        let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
             if !path.join("meta.json").exists() {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
@@ -2043,6 +2054,7 @@ impl Store {
                     executor: executor.clone(),
                     path: None,
                     prices: None,
+                    mask: None,
                 },
                 opts: opts.clone(),
             };
@@ -2104,6 +2116,7 @@ impl Store {
             executor,
             path: Some(path),
             prices: opts.prices,
+            mask,
         })
     }
 
@@ -2144,6 +2157,7 @@ impl Store {
             executor: search_executor()?,
             path,
             prices: None,
+            mask: None,
         })
     }
 
@@ -2247,6 +2261,12 @@ impl Store {
         spans.iter_mut().for_each(Span::normalize);
         // Before the log record is made: the log and the index hold the cost as it was computed now.
         spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));
+        // Also before the log record: the log, the index and everything made from the spans hold masked text only.
+        let masked = self.mask.as_ref().map(|m| {
+            let mut tally = m.tally();
+            spans.iter_mut().for_each(|s| m.span(s, &mut tally));
+            (m, tally)
+        });
         let n = spans.len();
         if n == 0 {
             return Ok(0);
@@ -2255,7 +2275,17 @@ impl Store {
         let record = self.record(&OpRef::Spans { replace, spans: &spans })?;
         let (bytes, op) = prepare_spans(&self.fields, spans, replace)?;
         self.submit(bytes, record, op)?;
+        // Counted when the write is accepted: a batch that was refused masked nothing in the store.
+        if let Some((m, tally)) = masked {
+            m.count(&tally);
+        }
         Ok(n)
+    }
+
+    /// How much `Options::mask` masked since this store opened: matches replaced per rule, and attribute values
+    /// removed. Counts only, never a value. None: the store has no mask policy (or is read-only).
+    pub fn mask_counts(&self) -> Option<MaskCounts> {
+        self.mask.as_ref().map(Mask::counts)
     }
 
     /// Adds scores. A score replaces the stored score with the same target (trace, span or session), name, source,
@@ -2265,11 +2295,20 @@ impl Store {
             return Err(Error::ReadOnly);
         }
         // Normalized before the log record is made: the record then holds what the index holds (and no NaN).
-        let scores: Vec<Score> = scores.into_iter().map(Score::normalized).collect::<Result<_>>()?;
+        let mut scores: Vec<Score> = scores.into_iter().map(Score::normalized).collect::<Result<_>>()?;
+        // Masked before the log record too (`Options::mask`): the label and the comment.
+        let masked = self.mask.as_ref().map(|m| {
+            let mut tally = m.tally();
+            scores.iter_mut().for_each(|s| m.score(s, &mut tally));
+            (m, tally)
+        });
         let docs = scores.iter().cloned().map(|s| self.fields.score_to_doc(s)).collect::<Result<Vec<_>>>()?;
         let n = docs.len();
         if n > 0 {
             self.submit(0, self.record(&OpRef::Scores(&scores))?, Prepared::Scores(docs))?;
+        }
+        if let Some((m, tally)) = masked {
+            m.count(&tally);
         }
         Ok(n)
     }

@@ -26,6 +26,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
   [--prices <json file>]         a price table: the cost of a span that comes with tokens and no cost is computed
                                  from it when the span is written (README: Cost); default: no cost is computed
+  [--mask <json file>]           a mask policy: private data is replaced in every span and score before it is
+                                 stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
   [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
@@ -56,7 +58,11 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
          [--strict]              stop at the first bad line (default: skip it and report it at the end)
          [--durability none|os|disk]  default none: after a crash, run the import again
          [--prices <json file>]  the price table of the server, so a span with tokens and no cost gets the cost
-                                 that live ingest gives it";
+                                 that live ingest gives it
+         [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
+   or: magpie-server mask-test --mask <json file>
+                                 reads a text on the standard input and prints it masked (stdout) and the count of
+                                 matches per rule (stderr, JSON). Stores nothing";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
@@ -82,6 +88,8 @@ struct Args {
     retention: Option<Duration>,
     /// A price table file (`Options::prices`), for every store.
     prices: Option<PathBuf>,
+    /// A mask policy file (`Options::mask`), for every store.
+    mask: Option<PathBuf>,
     max_body: usize,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
@@ -162,12 +170,13 @@ struct ImportArgs {
     strict: bool,
     durability: Durability,
     prices: Option<PathBuf>,
+    mask: Option<PathBuf>,
     files: Vec<String>,
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
     let mut it = args;
-    let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices) = (None, None, None, None, None, None);
+    let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
     let (mut memory_mb, mut strict, mut dur, mut files) = (1024usize, false, Durability::None, Vec::new());
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -199,6 +208,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--temp-dir" => temp = Some(PathBuf::from(&value)),
             "--durability" => dur = durability(&value)?,
             "--prices" => prices = Some(PathBuf::from(&value)),
+            "--mask" => mask = Some(PathBuf::from(&value)),
             _ => return Err(format!("import: unknown flag {flag}")),
         }
     }
@@ -225,8 +235,27 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         strict,
         durability: dur,
         prices,
+        mask,
         files,
     })
+}
+
+/// `magpie-server mask-test`: the standard input as one text, masked as the `input` of a span would be. The masked
+/// text goes to stdout, the counts per rule to stderr (one line of JSON). Nothing is stored.
+fn mask_test(args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut file = None;
+    for (flag, value) in flags(args)? {
+        match flag.as_str() {
+            "--mask" => file = Some(PathBuf::from(value)),
+            _ => return Err(format!("mask-test: unknown flag {flag}")),
+        }
+    }
+    let policy = magpie_server::mask(&file.ok_or("mask-test: --mask <json file> is required")?)?;
+    let mask = magpiedb::Mask::new(&policy).map_err(|e| e.to_string())?;
+    let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("mask-test: the standard input: {e}"))?;
+    print!("{}", mask.text(&text));
+    eprintln!("{}", serde_json::to_string(&mask.counts()).expect("counts"));
+    Ok(())
 }
 
 /// 1234567 -> "1,234,567".
@@ -260,8 +289,12 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
+    let mask = match a.mask.as_deref().map(magpie_server::mask).transpose() {
+        Ok(m) => m,
+        Err(e) => return fail(e),
+    };
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
-    let store = match Store::open(&a.dir, Options { prices, ..import::store_options(a.memory, a.durability) }) {
+    let store = match Store::open(&a.dir, Options { prices, mask, ..import::store_options(a.memory, a.durability) }) {
         Ok(s) => s,
         Err(e) => return fail(format!("cannot open store {}: {e}. (A server on the same store must be stopped for an import.)", a.dir.display())),
     };
@@ -341,6 +374,7 @@ fn parse_args() -> Result<Args, String> {
         durability: Durability::Disk,
         retention: None,
         prices: None,
+        mask: None,
         max_body: 16 << 20,
         auth: AuthMode::None,
         keys_file: None,
@@ -371,6 +405,7 @@ fn parse_args() -> Result<Args, String> {
             "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
+            "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--auth" => {
                 a.auth = match value.as_str() {
                     "keys" => AuthMode::Keys,
@@ -403,6 +438,7 @@ fn parse_args() -> Result<Args, String> {
         (Some(_), true) if dir.is_some() => return Err("--read-only reads the store from the bucket: give --cache-dir, not --dir".into()),
         (Some(_), true) if a.cache_dir.is_none() => return Err("--read-only needs --cache-dir <directory>".into()),
         (Some(_), true) if a.retention.is_some() => return Err("--retention is for the writer: a read-only server drops nothing".into()),
+        (Some(_), true) if a.mask.is_some() => return Err("--mask is for the writer: a read-only server stores nothing".into()),
         (Some(_), false) if a.cache_dir.is_some() => return Err("--cache-dir is for --read-only; a writer keeps its store in --dir".into()),
         // While writes wait for the next upload, no other manifest is made: a longer wait would let the lease end.
         (Some(_), false) if a.writer.upload_interval > a.writer.lease / 2 => return Err("--s3-upload-interval must be at most half of --s3-lease".into()),
@@ -487,6 +523,15 @@ async fn main() -> ExitCode {
             }
         };
     }
+    if std::env::args().nth(1).as_deref() == Some("mask-test") {
+        return match mask_test(std::env::args().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("import") {
         return match import_args(std::env::args().skip(2)) {
             Ok(a) => import_cmd(a).await,
@@ -532,11 +577,20 @@ async fn main() -> ExitCode {
         }
     };
     let priced = prices.as_ref().map_or("no price table".to_string(), |p| format!("price table: {} model names", p.len()));
+    // A wrong rule stops the server here, not at the first write (and not at the first request of a tenant).
+    let mask = match a.mask.as_deref().map(magpie_server::mask).transpose() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("magpie-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let masked = mask.as_ref().map_or("no mask policy".to_string(), |m| format!("mask policy: {} rules, {} dropped attribute paths", m.rules.len(), m.drop_attributes.len()));
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
     let (mut uploader, mut reader) = (None, None);
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
                 let t = Arc::new(t);
@@ -548,7 +602,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, ..Options::default() };
         let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), a.cache.clone())));
         // The requests to the bucket block: not on the threads that serve.
         let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");
@@ -649,7 +703,7 @@ async fn main() -> ExitCode {
         _ => "no API keys".into(),
     };
     eprintln!(
-        "magpie-server: {what}; {auth}; {priced}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
+        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
         if tls.is_some() { "https" } else { "http" },
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),

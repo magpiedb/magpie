@@ -747,6 +747,51 @@ class Options(TypedDict, total=False):
     #: a new table changes the cost of new spans only. A model that is not in the table gets no cost. Default: not
     #: set, no cost is computed.
     prices: Optional[Prices]
+    #: Mask private data. With a policy, `write`, `upsert` and `write_scores` replace every match of its rules before
+    #: the write goes into the write log: no file of the store holds the original text, and no search finds it.
+    #: Masked: `input`, `output`, `error`, every string value in `attributes` and `events` (all depths), and the
+    #: `label` and `comment` of a score. Not masked: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`,
+    #: attribute keys, numbers. A wrong rule makes `open` raise. A new policy changes new writes only. Default: not
+    #: set, nothing is masked.
+    mask: Optional[MaskPolicy]
+
+class MaskRule(TypedDict, total=False):
+    """One rule: `builtin` or `pattern`. The built-in rules are narrow on purpose, and none finds names of people:
+    `email` (ASCII addresses); `credit_card` (13 to 19 digits, in one run, in four groups of four, or as 4-6-4 or
+    4-6-5 with spaces or dashes, that start with 2 to 6 and pass the Luhn check); `ipv4` (four numbers of 0 to 255
+    with dots); `phone` (`+` and 8 to 15 digits, with spaces, dots, dashes or brackets between them; no `+`: not
+    found); `secret` (`sk-` keys, Stripe live keys, AWS access key ids, GitHub tokens, Slack tokens, Google API
+    keys, JWTs, `Bearer <token>`, PEM private key blocks)."""
+
+    #: The name in `mask_counts` and in the default `replace`. Needed with `pattern`; default: the name of the built-in.
+    name: str
+    builtin: Literal["email", "credit_card", "ipv4", "phone", "secret"]
+    #: A regex in the syntax of the Rust `regex` crate (no look-around, no back-references).
+    pattern: str
+    #: The text that goes in the place of a match, as it is. Not empty. Default: the name in upper case, `[EMAIL]`.
+    replace: str
+
+class MaskPolicy(TypedDict, total=False):
+    """What to mask (the `mask` option). {"rules": [{"builtin": "email"}], "dropAttributes": ["user.address"]}"""
+
+    #: Where two matches start at one place and are equally long, the first rule wins.
+    rules: List[MaskRule]
+    #: Attribute paths whose values are removed whole. A dot is a path step, as in an attribute filter, and a path
+    #: names everything below it.
+    dropAttributes: List[str]
+
+class MaskRuleCount(TypedDict):
+    name: str
+    #: Matches of this rule that were replaced.
+    masked: int
+
+class MaskCounts(TypedDict):
+    """What the mask policy replaced since the store opened. Counts only, never a value."""
+
+    #: One row per rule, in the order of the policy.
+    rules: List[MaskRuleCount]
+    #: Attribute values that `dropAttributes` removed.
+    droppedAttributes: int
 
 class _ModelPriceRequired(TypedDict):
     input: float
@@ -905,6 +950,8 @@ class Store:
         """One session and its traces, oldest first. None: no trace has this session id."""
     def aggregate(self, query: AggregateQuery) -> List[GroupRow]:
         """Count and exact integer sums per group, over matching spans. Rows sorted by key."""
+    def mask_counts(self) -> Optional[MaskCounts]:
+        """What the `mask` option replaced since this store opened. None: the store has no mask policy, or is read-only."""
     def span_count(self) -> int: ...
     def trace_count(self) -> int: ...
     def segment_count(self) -> int: ...

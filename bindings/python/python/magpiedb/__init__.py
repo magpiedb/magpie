@@ -124,6 +124,9 @@ class Store:
     def aggregate(self, query):
         return self._call("aggregate", query)
 
+    def mask_counts(self):
+        return self._call("mask_counts")
+
     def span_count(self):
         return self._call("span_count")
 

@@ -50,6 +50,7 @@ class Store {
   findSessions(query) { return this.#call('findSessions', query) }
   getSession(sessionId) { return this.#call('getSession', sessionId) }
   aggregate(query) { return this.#call('aggregate', query) }
+  maskCounts() { return this.#call('maskCounts') }
   spanCount() { return this.#call('spanCount') }
   traceCount() { return this.#call('traceCount') }
   segmentCount() { return this.#call('segmentCount') }

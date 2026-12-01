@@ -670,6 +670,71 @@ class StoreTest(unittest.TestCase):
         with self.assertRaisesRegex(MagpieError, "output"):
             Store.open(new_dir(), prices={"perMillionTokens": {"m": {"input": 1}}}, **QUIET)
 
+    def test_a_mask_policy(self):
+        # Private data is replaced before it is stored, and counted. Made-up values; the card number is a public test number.
+        mask = {
+            "rules": [{"builtin": "email"}, {"builtin": "credit_card", "replace": "<card>"}, {"name": "order", "pattern": "ORD-[0-9]{8}"}],
+            "dropAttributes": ["user.address"],
+        }
+        path = new_dir()
+        with Store.open(path, durability="os", commit_interval=None, mask=mask) as s:
+            zero = {"rules": [{"name": "email", "masked": 0}, {"name": "credit_card", "masked": 0}, {"name": "order", "masked": 0}], "droppedAttributes": 0}
+            self.assertEqual(s.mask_counts(), zero)
+            s.write([{"traceId": "t", "spanId": "a", "kind": "agent_run", "name": "qzxjvw@example.com", "userId": "qzxjvw@example.com", "sessionId": "s",
+                      "startedAt": 100, "input": "Mail qzxjvw@example.com about ORD-20261201", "output": "card 4111 1111 1111 1111",
+                      "error": "no mail to qzxjvw@example.com",
+                      "attributes": {"user": {"address": {"street": "12 Qzxjvw Lane"}, "contact": ["qzxjvw@example.com"]}, "n": 4111111111111111},
+                      "events": [{"name": "exception", "message": "qzxjvw@example.com"}]}])
+            s.upsert([{"traceId": "t", "spanId": "b", "parentSpanId": "a", "kind": "tool_call", "startedAt": 200, "input": "second qzxjvw@example.com"}])
+            s.write_scores([{"traceId": "t", "name": "quality", "value": 1, "comment": "from qzxjvw@example.com", "at": 300}])
+            # Before the commit: the write log is on disk, and no file of the store holds the text of a masked place.
+            # (The span name and the user id are not masked, and they are in the log.)
+            data = {}
+            for folder, _, names in os.walk(path):
+                for name in names:
+                    try:
+                        with open(os.path.join(folder, name), "rb") as f:
+                            data[name] = f.read()
+                    except FileNotFoundError:
+                        pass  # a temporary file of the index that went between the listing and the read
+            self.assertTrue(any(name.endswith(".log") and b"[EMAIL]" in b for name, b in data.items()), "the write log holds the masked spans")
+            for secret in (b"Mail qzxjvw", b"ORD-2026", b"Qzxjvw Lane", b"4111 1111"):
+                self.assertFalse(any(secret in b for b in data.values()), secret)
+            s.commit()
+            # No search finds it in a masked place; the replacement is found.
+            for text in ({"words": "qzxjvw"}, {"contains": "xjv"}, {"prefix": "qzx"}, {"phrase": "ORD-20261201"}, {"contains": "1111"}):
+                self.assertEqual(s.count({"text": text}), 0, text)
+                self.assertEqual(s.count({"errorText": text}), 0, text)
+            self.assertEqual(s.count({"attributes": {"user.contact": "qzxjvw@example.com"}}), 0)
+            self.assertEqual(s.count({"attributes": {"user.contact": "[EMAIL]"}}), 1)
+            self.assertEqual(s.count({"text": {"words": "EMAIL"}}), 2)
+            a = s.get_span({"traceId": "t", "spanId": "a"})
+            self.assertEqual([a["input"], a["output"], a["error"]], ["Mail [EMAIL] about [ORDER]", "card <card>", "no mail to [EMAIL]"])
+            self.assertEqual(a["attributes"], {"user": {"contact": ["[EMAIL]"]}, "n": 4111111111111111})
+            self.assertEqual(a["events"], [{"name": "exception", "message": "[EMAIL]"}])
+            # Not masked: ids and the span name.
+            self.assertEqual([a["name"], a["userId"]], ["qzxjvw@example.com", "qzxjvw@example.com"])
+            self.assertEqual(s.get_span({"traceId": "t", "spanId": "b"})["input"], "second [EMAIL]")
+            self.assertEqual(s.get_scores("t")[0]["comment"], "from [EMAIL]")
+            t = s.find_traces({"previewChars": 100})["traces"][0]
+            self.assertEqual([t["inputPreview"], t["outputPreview"]], ["Mail [EMAIL] about [ORDER]", "card <card>"])
+            self.assertEqual(s.find_sessions({})["sessions"][0]["firstInput"], "Mail [EMAIL] about [ORDER]")
+            lines = "".join(s.export({})) + "".join(s.export_scores({}))
+            self.assertTrue("Mail qzxjvw" not in lines and "4111 1111" not in lines and "Lane" not in lines and "from [EMAIL]" in lines)
+            self.assertEqual(
+                s.mask_counts(),
+                {"rules": [{"name": "email", "masked": 6}, {"name": "credit_card", "masked": 1}, {"name": "order", "masked": 1}], "droppedAttributes": 1},
+            )
+        # No policy: no counts. A wrong rule makes the open raise.
+        with Store.open(new_dir(), **QUIET) as plain:
+            self.assertIsNone(plain.mask_counts())
+        with self.assertRaisesRegex(MagpieError, "invalid mask policy: rule 1 .*no built-in rule"):
+            Store.open(new_dir(), mask={"rules": [{"builtin": "person_name"}]}, **QUIET)
+        with self.assertRaisesRegex(MagpieError, r'invalid mask policy: rule 1 \("x"\): pattern'):
+            Store.open(new_dir(), mask={"rules": [{"name": "x", "pattern": "("}]}, **QUIET)
+        with self.assertRaisesRegex(MagpieError, "unknown field `action`"):
+            Store.open(new_dir(), mask={"rules": [{"builtin": "email", "action": "hash"}]}, **QUIET)
+
 
 if __name__ == "__main__":
     unittest.main()

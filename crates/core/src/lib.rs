@@ -20,6 +20,7 @@ mod dir;
 #[cfg(test)]
 mod disk;
 mod export;
+mod mask;
 mod merge;
 mod percentile;
 mod prices;
@@ -39,6 +40,7 @@ pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
     SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
+pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
 pub use prices::Prices;
 pub use score::{Score, ScoreType};
 pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, ScoreSortBy, TraceField};
@@ -86,6 +88,9 @@ pub enum Error {
     InvalidSpan(String),
     #[error("invalid query: {0}")]
     InvalidQuery(String),
+    /// A mask policy with a wrong rule (`Options::mask`): the store does not open.
+    #[error("invalid mask policy: {0}")]
+    InvalidMask(String),
     #[error("store is read-only")]
     ReadOnly,
 }

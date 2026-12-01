@@ -40,6 +40,15 @@ pub fn prices(path: &std::path::Path) -> Result<magpiedb::Prices, String> {
     serde_json::from_str(&text).map_err(|e| format!("price table {}: {e}", path.display()))
 }
 
+/// The mask policy of `--mask <file>`: the JSON of `magpiedb::MaskPolicy`. A wrong rule is an error here, when the
+/// server starts: a tenant's store opens only at its first request.
+pub fn mask(path: &std::path::Path) -> Result<magpiedb::MaskPolicy, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("mask policy {}: {e}", path.display()))?;
+    let policy: magpiedb::MaskPolicy = serde_json::from_str(&text).map_err(|e| format!("mask policy {}: {e}", path.display()))?;
+    magpiedb::Mask::new(&policy).map_err(|e| format!("mask policy {}: {e}", path.display()))?;
+    Ok(policy)
+}
+
 /// The time span of a flag: a whole number above 0 and `s`, `m`, `h` or `d` (`90m`, `12h`, `30d`).
 pub fn duration(s: &str) -> Result<std::time::Duration, String> {
     let bad = || format!("{s:?} is not a time span: a whole number above 0 and s, m, h or d (30d, 12h)");

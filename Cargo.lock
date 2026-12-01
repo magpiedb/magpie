@@ -1365,6 +1365,7 @@ dependencies = [
  "crc32fast",
  "hashbrown",
  "libc",
+ "regex",
  "serde",
  "serde_json",
  "tantivy",
