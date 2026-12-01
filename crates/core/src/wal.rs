@@ -107,6 +107,14 @@ pub(crate) struct Wal {
 
 const HEADER: usize = 16;
 
+/// The length of a record's JSON, as the header holds it. A batch that does not fit is refused before it is
+/// appended: as a `u32` the length would wrap, and replay would take the record for damage.
+fn record_len(json_bytes: usize) -> Result<u32> {
+    u32::try_from(json_bytes).map_err(|_| {
+        crate::Error::InvalidSpan(format!("a batch of {json_bytes} bytes of JSON is too large for one record of the write log (at most {} bytes): write it in parts", u32::MAX))
+    })
+}
+
 fn file_for(dir: &Path, first_seq: u64) -> PathBuf {
     dir.join(format!("{first_seq:020}.log"))
 }
@@ -186,7 +194,7 @@ impl Wal {
     pub fn encode(op: &OpRef<'_>) -> Result<Vec<u8>> {
         let mut buf = vec![0u8; HEADER];
         serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?;
-        let (len, crc) = ((buf.len() - HEADER) as u32, crc32fast::hash(&buf[HEADER..]));
+        let (len, crc) = (record_len(buf.len() - HEADER)?, crc32fast::hash(&buf[HEADER..]));
         buf[0..4].copy_from_slice(&len.to_le_bytes());
         buf[4..8].copy_from_slice(&crc.to_le_bytes());
         Ok(buf)
@@ -301,6 +309,20 @@ mod tests {
         // null = not set, also for fields that are not optional
         let s: Span = serde_json::from_str(r#"{"traceId": "t", "spanId": "s", "kind": "k", "startedAt": 1, "name": null, "tags": null, "inputTokens": null, "status": null, "input": null}"#).unwrap();
         assert_eq!(s, Span::new("t", "s", "k", 1));
+    }
+
+    /// A batch whose JSON does not fit the `u32` length of a record is refused before it is appended. Before, the
+    /// length wrapped (4 GiB of JSON got the length 0): replay then read the record as damage and dropped it and
+    /// every accepted write after it, without a word.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_record_too_long_for_its_length_field_is_refused() {
+        assert_eq!(record_len(0).unwrap(), 0);
+        assert_eq!(record_len(u32::MAX as usize).unwrap(), u32::MAX);
+        for n in [u32::MAX as usize + 1, u32::MAX as usize + 17, usize::MAX] {
+            let e = record_len(n).err().unwrap_or_else(|| panic!("{n} bytes must be refused")).to_string();
+            assert!(e.contains("too large") && e.contains(&n.to_string()), "{e}");
+        }
     }
 
     /// A whole record (good checksum) that does not parse is not crash damage. Open must fail and name it; before,
