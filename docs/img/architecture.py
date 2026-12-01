@@ -89,7 +89,7 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 30 Nov 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 1 Dec 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
@@ -103,7 +103,7 @@ def overview():
         p.arrow(x + 175, 310, x + 175, 368)
     p.frame(40, 372, 1520, 250, "2   The engine: magpiedb (Rust, on Tantivy). One store = one folder = one writer.")
     parts = [
-        ("Write", "Write log first (safe after a crash), then a queue, then one writer thread, then a commit."),
+        ("Write", "Private data can be masked first. Then the write log (safe after a crash), a queue, one writer thread, a commit."),
         ("Store", "Span index: every word of every prompt and reply. Traces index: one row per trace, one row per session, scores, saved sums."),
         ("Read", "Search words and phrases. Questions on a whole trace. Sessions. Sums and percentiles. Page by page, with previews."),
     ]
@@ -124,18 +124,18 @@ def overview():
             p.arrow(400 + i * 520, 622, 400 + i * 520, 694)
     p.label(40, 876, "4   Next")
     p.box(40, 894, 1520, 110, "Planned",
-          "Hide private data. Compare two test runs item by item. "
+          "Compare two test runs item by item. "
           "Publish to npm, PyPI and crates.io. Public README with numbers.", "planned")
     p.legend(1056)
     p.save("overview.svg")
 
 
 def engine():
-    p = Pic(1400, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 30 Nov 2026.")
+    p = Pic(1400, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 1 Dec 2026.")
     p.frame(40, 120, 470, 1040, "Write path")
     steps = [
         ("write / upsert / scores / delete", "The app or the server gives spans. upsert replaces a span. A delete removes all data of a user, a session or a filter."),
-        ("Write log", "Saved on disk first. After a crash, no accepted write is lost."),
+        ("Write log", "Private data can be masked before this point. Then saved on disk. After a crash, no accepted write is lost."),
         ("Queue", "Has a byte limit, so memory stays small. The caller does not wait for a commit."),
         ("One writer thread", "Adds the spans to the span index. Makes the row of each trace and session it touched again."),
         ("Commit", "Traces index first, then span index. If the process stops between the two, the next open repairs it."),
@@ -169,7 +169,7 @@ def engine():
         p.box(1114, y, 422, h, title, body, "built", size=18)
         y += h + 14
     p.box(40, 1200, 1520, 115, "Next in the engine (planned)",
-          "Masking of private data at ingest. A join of two test runs by item. Fewer threads per open store. Less disk space.", "planned")
+          "A join of two test runs by item. Fewer threads per open store. Less disk space.", "planned")
     p.legend(1366)
     p.save("engine.svg")
 
