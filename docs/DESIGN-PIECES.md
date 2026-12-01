@@ -1,6 +1,6 @@
 # Design: keep a repeated piece of text once, in the real store (ANU-72)
 
-**Status: DESIGN. Build step 1 of section 10 (the file format, with nothing in it) is in the store: F56, D80 to D82. Bench step 1e (the phrase search) is done: F57, D83, section 6.1. Nothing else is built.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
+**Status: DESIGN. Build step 1 of section 10 (the file format, with nothing in it) is in the store: F56, D80 to D82. Bench step 1e (the phrase search) is done: F57, D83, section 6.1. Build step 2 (the cut, every piece own) is in the store behind a test switch: F58, D84 to D88. No pointer is built: no store is smaller yet, and `Options::pieces` still does nothing.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
 
 **What changed.** This text replaces the first design (a piece was a document of its own). Four bench steps chose another shape (F48, F51, F52, F54; D75, D76, D78): a new piece stays in its span, a repeat is a pointer.
 **The old text** is in git: `git show a4f9bf8:docs/DESIGN-PIECES.md`. Kept from it: the cut rule, the scope "one trace and one hour", the privacy argument. Its documents, its search and its build plan are gone.
@@ -67,7 +67,7 @@ All in one hour. A to G are pieces of about 1 KB.
 - The text of S3's input is read back as: pieces 1, 2, 3 from S1's document, 4 and 5 from S2's document (5 is in S2's `output`), 6 from its own.
 - If S3's input were A F B H, with F and H new: `input` has the values F, an empty value (the gap), H. `o_in` says "a gap follows F".
 
-### 1.3 The cut (kept from the first design; code: `bench/magpie/src/pieces.rs`, `Cutter`)
+### 1.3 The cut (kept from the first design; code: `crates/core/src/cut.rs`, `Cutter`; rule 2 is still in the bench only: `bench/magpie/src/pieces.rs`)
 
 1. **End bytes.** The bytes after the last word, at most 256, are taken off.
 2. **A known end piece first.** If a piece that ended an earlier text of this trace and hour starts here (same first 16 bytes, same hash, at least 8 positions, a safe border after it), take it.
@@ -545,6 +545,15 @@ Each step ends with all tests green and `Options::pieces` off by default. A time
 - Tests: the model test with the switch on (answers and texts). The cutter's planted bugs.
 - Measured: bytes by field (`disk::parts`): what `p_in` / `p_out` and the recipes cost with no gain.
 - **Stop rule**: a text that does not read back, or an answer that differs, with a cause in Tantivy's handling of many values: stop and write it up.
+- **Built (F58, D84 to D88). The stop rule did not fire:** every text reads back and every answer is today's, in the tests of F58. The times are not measured yet. What differs from this text:
+  1. The switch is `testing::CUT_TEXTS` (per thread, taken at `open`), and its start value is the environment variable `MAGPIE_TESTING_CUT_TEXTS=1`, so that the stress tool, the bench and the packages reach it. It is not `Options::pieces`.
+  2. Rule 2 of the cut (a known end piece) is NOT in the core: it needs the table of the trace, which comes with the pointers. The core has rules 1, 3 and 4. The bench keeps rule 2 and calls the core for the rest. So in this step the cut of a text depends on the text alone.
+  3. The caller's thread does more than section 3.2 says, and the writer thread less: with no table, the caller's thread makes the values of `input` / `output`, `o_in` and the end bytes; the writer thread adds only the numbers (`p_in`, `r_in`). Step 3 moves the values to the writer thread, as 3.2 says.
+  4. An `upsert` gives the new version new piece numbers. The rule of 4.2 (the same numbers again) needs the old version's numbers, and has no use before a span can point to a piece.
+  5. The bench still has its own field `p_first`. The store's `p_in` and `p_out` are in the bench's schema and stay empty there. `Table::num` of the bench does not read runs yet (section 2.1 asks for it): it is needed when the store's search is built from the bench's, in step 3.
+  6. The three planted bugs of the cutter have no switch in the bench any more (`PIECES_PLANT=cut-inside-word` and the two others): the cutter is in the core. A script plants them in the source (`results/anu72-step2/plant.py`) and runs the core's tests and the bench's `cut_rules`.
+  7. The model test has the cut in seeds of its own (`model_cut`), not in the old seeds: the old cases keep their random numbers, so the planted bugs of the earlier tickets need no new run. Its checks 2 and 3 of section 9.1 (no pointer to nothing, the words list) have nothing to check before step 3.
+  8. A text of 256 bytes or more always has a recipe, also when the cut gives one piece. A text of 4 GB or more is not cut (a word place is 32 bits in the cutter).
 
 **Step 3. Pointers.**
 - The table in `Facts`, `SpanFact::own`, the words list, the rule of 4.2, adoption (4.3), the miss path (4.4), the reset after `delete_trace`, the byte counts of 3.8, the limit of section 8, the reads through owners (section 5), the export's open segments, the search (word; phrase and `contains` from step 1e).

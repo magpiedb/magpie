@@ -2667,3 +2667,157 @@ Files: bytes, checks, counted work: `results/pieces-1e-*.json`, table `results/p
 **Limits.** One machine. Throw-away indexes with 1 to 19 segments, no deletes, no `upsert`, no merge that changes the order of documents. The bench's needles. No store, no commit every 500 ms.
 
 **Decision: D83.**
+
+## F58. Pieces, build step 2: the store can cut a long text into pieces, behind a test switch. Every text reads back and every answer is today's. With no pointer the store is 0.87 points larger
+
+**Status: BUILT and TESTED. Bytes MEASURED. Times NOT measured** (the commands are at the end). Date: 2026-12-01. Ticket ANU-72. Base: `main` at `7e3904b`. Design: `docs/DESIGN-PIECES.md` section 10 (step 2). Decisions D84 to D88. One machine.
+
+**What it is.** The second build step of "keep a repeated piece of text once". The real store cuts a text of 256 bytes or more into pieces of about 1 KB. Every piece stays in its own span: there is no pointer, so no store gets smaller. The step is there to prove two things in the real store before the pointers come: the index of a text that is kept as many values holds the words and positions of the whole text, and every read gives the text back byte for byte. The cut is behind a test switch. A store of the product cuts nothing, and `Options::pieces` still does nothing.
+
+**What was built.**
+
+| Part | Where | What it does |
+|---|---|---|
+| The cut rules, one copy | `crates/core/src/cut.rs` (`Cutter`, `Places`, `words_end`, `runs`) | Rule 1 (the end bytes with no word, at most 256, are kept apart), rule 3 (a gear hash; a cut from 256 bytes on where its top 10 bits are zero; forced at 8,192 bytes), rule 4 (the cut moves to a safe place where the piece has 8 positions). The words come from the store's tokenizer. The bench takes all of this from `magpiedb::internals`; it keeps rule 2 (a known end piece), the table of a trace, R and the seams |
+| The switch | `testing::CUT_TEXTS` | Per thread, taken at `open`. Its start value is the environment variable `MAGPIE_TESTING_CUT_TEXTS=1`, read in that one place. `testing::PIECES_PER_SPAN` is gone |
+| The write, caller's thread | `prepare_spans`, `Fields::to_doc` | With the switch on, a text of 256 bytes or more: one value of `input` / `output` for each piece; `o_in` / `o_out` (for each piece `end position << 1`, the gap bit 0); the end bytes in `r_in_end` / `r_out_end` |
+| The write, writer thread | `Writer::apply`, `Fields::number_pieces` | The piece numbers from the counter of the store (`next_piece`, D81): `p_in` / `p_out` (own numbers) and `r_in` / `r_out` (the recipe), the same runs, the input first. A run is `first << 8 \| (count - 1)`, at most 256 numbers |
+| The reads | `Fields::text`, `Fields::text_start` | A text is all values of its field, then the end bytes. A preview copies only the values that hold its characters. `get_span`, `get_trace`, `export`, the previews of `search_query`, and `stored_texts` (the previews that a list or the writer reads from a stored span) go through these two |
+| The bench's schema | `bench/magpie/src/pieces/index.rs` | The store's schema (`internals::store_schema`) with the bench's own fields after it. `internals::schema()` is gone. So `Fields` has handles for the fields of pieces (F56, note 1) |
+| Runs with the switch | `CUT=1 bench/magpie/run.sh`, `magpie-stress crash --cut` | The store and the result file get `-cut` in their names; the result says `"cut_texts": true` |
+| `disk::parts` | `crates/core/src/disk.rs` | Also: how many values each stored field has, and how many texts are cut into how many pieces |
+
+**Why no answer changes.** The analyzer of the text fields (F56) puts the words of a value right after the last word of the value before it. Rule 4 of the cut never cuts inside a word, inside a character or right after a backslash, and a piece that is not the last has 8 positions or more, so it is never a value with no word. So the words of the pieces, one after the other, are the words of the text at the same positions. Measured on `small`: the word lists, the span lists and the positions of `input`, `output` and `error` have the same number of bytes with the switch on and off, for each of the 9 numbers (299,420,036 bytes together). One thing is new in the index: a PIECE that ends with a word too long to index has the end mark at the position of that word (the whole text has the mark only at its own end). No query can name the mark.
+
+**Tests, the switch OFF** (every store of the product). All on the final code of this step, on this machine. Each result was read, not only the exit code.
+
+| Suite | Command | Result |
+|---|---|---|
+| Core: unit, smoke, model, the others | `cargo test --release -p magpiedb -- --test-threads=4` | 171 passed, 0 failed, 10 ignored (the ignored ones are tools that need a store or a file). The model test: 19 of 19 (18 as before, and `model_cut`). `tests/pieces.rs`: 13 of 13 |
+| Server | `cargo test --release -p magpie-server` | 54 passed, 0 failed (the 8 S3 tests print SKIPPED: no MinIO on this machine. S3 on MinIO was NOT run for this step) |
+| Node package | `(cd bindings/node && npm ci && npm run build && npm test)` | 270 passed, 0 failed |
+| Python package | the command of `AGENTS.md` | 24 tests, OK |
+| The 8 checks through Node and Python | `node bench/node/run.mjs dev`, `python bench/python/run.py dev` | 9 lines `ok=true` each, 0 `ok=false` |
+| Benchmark answers, `dev` | `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks right (Q1 to Q8, Q12 to Q23) |
+| Benchmark answers, `dev`, live | `bench/magpie/run.sh dev zstd9-b1048576 live` | 8 of 8 queries and 4 of 4 live checks right |
+| Benchmark answers, `small` | `bench/magpie/run.sh small zstd9-b1048576` | 22 of 22 right |
+| Import proof | `bench/import/run.sh dev 256` | 8 of 8 checks right, the export of the imported store equal to the export of the direct load (same sha256), 0 lines refused |
+| The bench of ANU-72 | `cargo test --release -p magpie-bench`; `DATA=$PWD/data bench/magpie/pieces1e.sh dev` | 9 passed, 0 failed; exit 0. Against the same run with the binary of `7e3904b` on the same data folder: every count and every checked answer of the result file is equal; 23 numbers differ, all of them bytes, by 416 of 2,714,535 (the larger schema in `meta.json` and the two empty columns) |
+| No warning | `cargo check --workspace --all-targets` | 0 warnings, 0 errors |
+
+**Tests, the switch ON.**
+
+| Suite | Command | Result |
+|---|---|---|
+| The first test of this step | `a_cut_text_reads_back_everywhere` in `crates/core/tests/pieces.rs` | pass. Below |
+| The model test with long texts | `cargo test --release -p magpiedb --test model model_cut -- --nocapture` | pass. Below |
+| Core, the whole suite with the switch on | `MAGPIE_TESTING_CUT_TEXTS=1 cargo test --release -p magpiedb -- --test-threads=4` | 171 passed, 0 failed, 10 ignored. Every store of every test then cuts its texts of 256 bytes or more: the privacy test (`tests/delete.rs`: no byte of a secret in any file after a purge), the mask test, the previews, the exports, the 19 model tests |
+| Server, Node, Python, the 8 checks through Node and Python | the commands above with `MAGPIE_TESTING_CUT_TEXTS=1` | 54 passed (S3: SKIPPED); 270 passed; 24 OK; 9 lines `ok=true` each |
+| Benchmark answers, `dev` | `CUT=1 bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 right |
+| Benchmark answers, `dev`, live | `CUT=1 bench/magpie/run.sh dev zstd9-b1048576 live` | 8 of 8 queries and 4 of 4 live checks right |
+| Benchmark answers, `small` | `CUT=1 bench/magpie/run.sh small zstd9-b1048576` | 22 of 22 right (914,622 texts cut into 1,354,354 pieces) |
+| Import proof | `MAGPIE_TESTING_CUT_TEXTS=1 bench/import/run.sh dev 256` | 8 of 8 right, the two exports equal, 0 lines refused. The sha256 of the export is the one of the run with the switch off: a store that cuts exports the same bytes. (The stores of a second run with `KEEP=1` were read: `next_piece` 3,654 after the direct load, 7,308 after the second import of the same file) |
+| Crash test, disk | `magpie-stress crash --cut --durability disk --n 20 --tag anu72-step2-disk` | pass: 20 kills (4 between the two commits), 0 of 137 acknowledged writes lost; 961 texts cut into 3,277 pieces. `results/stress-crash-anu72-step2-disk.json` |
+| Crash test, os | `... --durability os --n 20 --tag anu72-step2-os` | pass: 20 kills (4 between the two commits), 0 of 139 lost; 961 texts, 3,277 pieces. `results/stress-crash-anu72-step2-os.json` |
+| Crash test, every trace a big one | `... --cut --big-from 2 --durability disk --n 20 --tag anu72-step2-big-disk` | pass: 20 kills (7 between the two commits), 0 of 284 lost; 1,960 texts, 7,101 pieces. `results/stress-crash-anu72-step2-big-disk.json` |
+
+The crash test checks every span of a sample of traces and every summary after each kill (`Model::verify`), so a text that reads back wrong fails it. The result files of the benchmark runs and of the import proof were written outside `results/`: their times are from a busy machine and are not results.
+
+**The first test: a stored span of several values, through every read** (`a_cut_text_reads_back_everywhere`). This is the gap that the second review of step 1 left open. Two stores get the same writes: one cuts, one does not. After each stage, 52 to 57 read calls must give the same answer in both, to the byte: the export, `get_trace` and `trace_spans` of each trace, `get_span` of each span, `search_query` and `find_traces` with previews of 0, 1, 149, 150, 151, 199, 200, 201, 300, 1,500 and 1,000,000 characters, `find_sessions` and `get_session`. The stages: the first commit; a reopen; then an `upsert` of a span whose trace the writer does not remember (the commit reads the previews of the root from its stored span: counted), an `upsert` of a span with cut texts, two copies of one span id by `write`, a `delete_trace`; then a drop by time that takes the root of a trace (its previews then come from a child with cut texts) and a `delete_traces` with a purge; then a close, a writer with the switch off, and a read-only store. The texts: 14 pieces with end bytes; Han text whose first piece is under 150 characters, so that the 200 characters of a summary's preview are in two values; one piece with end bytes; 600 bytes with no word; a last word too long to index; short and empty texts. The files of the store that cuts hold texts of several values and end bytes (asserted); the files of the other hold none.
+
+**The other new tests.**
+- `crates/core/src/cut.rs`: `the_pieces_have_the_words_of_the_text` (C1 and C2 of the design on about 600 mixed texts, for pieces of 64, 256 and 1,024 bytes: the pieces and the end bytes are the text; the words of the pieces, each tokenized alone, are the words of the text at the same positions; a middle piece has 8 positions and a quarter of the target size; the end position of each piece), `end_bytes_and_texts_with_no_word`, `the_cut_follows_the_content`, `the_cut_is_forced_at_eight_times_the_target`, `runs_of_numbers`.
+- `crates/core/src/span.rs`: `a_text_is_all_its_values` (now with end bytes and with previews of every length), `a_long_text_is_cut_into_values`.
+- `crates/core/tests/pieces.rs`: `the_index_of_a_cut_text_is_the_index_of_the_whole_text` (122 spans in both stores, 5 commits: the (field, word, span, position) entries of the two span indexes are equal, more than 200,000 of them, but for the end marks of pieces, and each of those is at a word too long to index; and more than 400 phrases over a cut, each as `phrase`, `contains` and `prefix`, count the same in both stores), `the_columns_say_what_the_document_has` (for each span of a store that cuts: one number for each value, the recipe equal to the own numbers, the output after the input, the end positions that the cutter gives, no number twice in the store and none at or above `next_piece`, a text of more than 256 pieces in two runs, a text that is not cut with no column value, `r_piece` and the words fields empty), `the_switch_is_taken_at_open`. The counter tests of step 1 (`next_piece_survives_a_reopen`, `..._a_crash`, `..._missing_or_wrong_in_a_payload`) now count real pieces: the numbers they expect come from the store's cutter. The crash test also reads every span, the export and the summary after each crash, against a store that had no crash and cut nothing.
+- `crates/core/tests/model.rs`: `model_cut`. 24 new seeds (5000 to 5023) with the switch on, with drops, deletes, traces that grow, reopens (one in four with the switch off: the store then holds texts of both kinds), crashes with a replay of the write log, read-only stores and exports loaded into a new store. The reference knows nothing of pieces and did not change. The generator makes long texts (`Gen::cut_text`) and, at each commit, queries for the words on the two sides of a cut of a live text (`Gen::cut_needles`: the store's cutter says where the cuts are). One run alone:
+
+| What `model_cut` made and asked | Count |
+|---|---|
+| Long texts made by the generator | 845 |
+| Of them cut into 2 pieces or more | 505 |
+| Pieces of all of them | 2,112 |
+| Of them with end bytes | 336 |
+| Of them that start with an earlier long text | 219 |
+| Of them that end with a word too long to index | 139 |
+| A phrase over a cut: asked, found a span | 496, 496 |
+| Words over a cut (each part a phrase): asked, found | 240, 240 |
+| `contains` over a cut (inside a word at both ends): asked, found | 257, 251 |
+| `prefix` over a cut: asked, found | 241, 240 |
+
+Every one of the 1,234 counts was the count of the reference. These queries also go into the filter trees, the trace queries and the aggregates of the case (one text query in five). The counts move by about 1% from run to run (837 long texts in an earlier run of the same code); the cause was not looked for.
+
+The test fails when a count is under its floor. The other tests of the file take the same random numbers as before (`Cfg::cut` is off for them), so their cases did not change (D88).
+
+**Planted bugs.** 38 bugs, planted one at a time by a script (`results/anu72-step2/plant.py`, 62 minutes); the result is `results/planted-bugs-anu72-step2.jsonl`. **All 38 failed a test.** Each bug ran four sets of tests: `unit` (the unit tests of `cut.rs`, `span.rs`, `tokenizer.rs`), `pieces` (`tests/pieces.rs`), `model_cut`, and for a bug in the cutter also the bench's `cut_rules` (the bench has no copy of the cutter, so its test must fail too).
+
+| Bugs | What | Caught by |
+|---|---|---|
+| 1 to 3 | The three cutter bugs of the bench: a cut inside a word, a cut right after a backslash, a middle piece of 7 positions | 1 and 2: all four sets. 3: `unit` and the bench's `cut_rules` (7 positions change no answer today; the rule is for the stitches of step 3) |
+| 4 to 9 | A cut inside a character; an end of 257 bytes taken off; the end position of a piece one too high; no forced cut; a cut before a quarter of the target; a run of 257 numbers | all by `unit`; 4 also by `model_cut` and the bench; 6, 8, 9 also by `pieces` |
+| 10 to 16 | The write: no end bytes stored; `o_in` says "a gap follows"; a text under 256 bytes is cut; the output takes the numbers of the input; no recipe; the counter does not move; the replay of the write log does not cut | all by `pieces` (the columns test, the counter tests, the crash test); 10 to 14 also by `unit`; 10 also by `model_cut` |
+| 17 to 22 | The read: a text is its first value only; **a preview is read from the first value only** (bug 15 of step 1, NOT caught then); a text or a preview without the end bytes; a preview that counts bytes, not characters; a preview that does not stop | each by `unit`, by `a_cut_text_reads_back_everywhere` and by `model_cut` |
+| 23 to 25 | The positions over many values: a word 1 position long; no end mark; the store indexes with the plain analyzer | 23 and 24 by all three sets, 25 by `pieces` and `model_cut`. In step 1 only unit tests could see these: no store held two values of one text |
+| 26 to 38 | The other 13 bugs of build step 1, planted again (this step changed the code around them) | all, by the tests that caught them in step 1 |
+
+- The first run found one weak test: bug 6 (the end position of a middle piece one too high) failed only the unit test. `the_columns_say_what_the_document_has` took the end positions it expects from the cutter itself, so the wrong number was on both sides. It now tokenizes each stored value alone and adds up the positions. The bug was planted again: the test fails.
+- `model_cut` alone catches 13 of the 25: every bug that changes a text, a preview or an answer. It cannot see a wrong column value (bugs 6, 9, 11 to 15): nothing reads these columns before step 3. The columns test is what holds them until then.
+- The script of step 1 (`results/anu72-step1/plant.py`) does not fit the code any more (three of its code lines changed). `results/planted-bugs-anu72-step1.jsonl` stays as the record of that step.
+
+**Bytes.** One load each of `bench/magpie/run.sh <data> zstd9-b1048576` (the load, then the extra load) with the switch off and on, then `disk::parts` on each store. Source: `results/anu72-step2/parts-<data>-<off|cut>.json`, summed in `results/anu72-step2/bytes.json` (made by `bytes.py` in that folder). Points are percent of the raw bytes.
+
+| | `small`, off | `small`, cut | `dev`, off | `dev`, cut |
+|---|---|---|---|---|
+| Raw bytes | 1,132,541,551 | | 3,147,583 | |
+| Store bytes | 604,991,998 | 614,884,799 | 2,604,121 | 2,640,565 |
+| Store / raw | 0.5342 | 0.5429 | 0.8273 | 0.8389 |
+| Texts cut (with a recipe): input, output | 0 | 388,942 and 525,680 | 0 | 719 and 1,235 |
+| Of them one piece | 0 | 180,363 and 458,437 | 0 | 220 and 851 |
+| Pieces | 0 | 1,354,354 | 0 | 3,654 |
+| Texts with end bytes | 0 | 3,249 (1 byte each) | 0 | 9 |
+| Values of `input`, of `output` | 809,982 and 809,982 | 1,182,440 and 877,256 | 1,331 and 1,331 | 2,614 and 1,748 |
+| Word lists, span lists, positions of `input`, `output`, `error` | 299,420,036 | 299,420,036 | 1,810,118 | 1,810,118 |
+| `p_in` + `p_out` (own piece numbers) | 150 | 2,159,179 | 28 | 7,667 |
+| `o_in` + `o_out` (end positions) | 150 | 3,538,306 | 28 | 9,620 |
+| `r_in` + `r_out` (recipes) | 150 | 2,159,179 | 28 | 7,667 |
+| Stored spans on disk | 183,767,515 | 185,794,340 | 463,691 | 475,174 |
+
+What the cut costs with no gain, switch on minus off:
+
+| | `small` | `dev` |
+|---|---|---|
+| The store | +9,892,801 bytes, **+0.87 points** | +36,444 bytes, +1.16 points |
+| Own piece numbers (`p_in`, `p_out`) | +2,159,029, 0.19 points | +7,639, 0.24 points |
+| End positions (`o_in`, `o_out`) | +3,538,156, 0.31 points | +9,592, 0.30 points |
+| Recipes (`r_in`, `r_out`) | +2,159,029, 0.19 points | +7,639, 0.24 points |
+| All columns of pieces | +7,856,214, 0.69 points; 5.8 bytes for each piece | +24,870, 0.79 points; 6.8 bytes for each piece |
+| The many values (stored spans on disk) | +2,026,825, 0.18 points; 1.5 bytes for each piece | +11,483, 0.36 points; 3.1 bytes for each piece |
+| The index of the text | 0 | 0 |
+| The rest (the traces index: other blocks from load to load) | +9,762 | +91 |
+
+- **The recipe costs what the own numbers cost, to the byte**, because the two columns hold the same values in this step. With pointers the recipe is longer than the own numbers; the bench measured it (design 2.4).
+- **`o_in` and `o_out` are the largest part**: one value for each piece, and no two are equal. The piece numbers are one value for each text (a run).
+- **Half of the cut texts of `small` are one piece** (638,800 of 914,622). Each still has three column values and a number. A text of one piece can be a pointer in step 3 (the same output again), so it keeps its recipe; if that shows to be rare, "one piece and no pointer: no recipe" would save a part of the 0.69 points. Not decided.
+- The estimate of the design (2.4: `p_in` + `p_out` "at most as many values again as `p_first`") is now measured: 0.19 points on `small`, where the bench had 0.29 points for `o_in`, `o_out` and `p_first` together. The two are not the same thing to compare: the bench counts only NEW pieces, this step counts every piece.
+- **So step 3 starts 0.87 points behind on `small`** before a pointer saves anything. The bench had `small` at 0.457 to 0.430 with pointers and no stitches (F54), and 0.5 points larger than today with stitches of 8 positions (F57). The numbers of this step do not change that picture: they are the same columns, now measured in the real store with every piece counted.
+
+**Times: not measured.** The rule of the step: with the switch OFF, no load and no query more than 5% slower than `main` at `7e3904b`. The code that a store of the product runs changed in four small places: `to_doc` takes one more argument (no cutter), the writer calls `number_pieces` for each span (two empty loops), a read of a text also asks the document for its end bytes (one more pass over the field values of the document), and a queued span holds 8 bytes more. The run, on a quiet machine on AC power, in one session: `results/anu72-step2/timed.sh <this checkout> <a checkout of 7e3904b> [<a checkout of 010ccec>]`. It reads `heavy` first, 5 rounds (Q8 and Q21b: F56 says why), then `small`, `real-swe-smith`, `real-wildchat` and `small live`, 2 rounds each; then the switch on against off, for information. The script was checked for syntax only. The loads of this section ran on a busy machine: no time of them is a result.
+
+**What did not hold in the design.** The eight differences are in `docs/DESIGN-PIECES.md` section 10, under step 2. The ones that matter most:
+1. Rule 2 of the cut (a known end piece) is not in the core. It needs the table of the trace, which comes with the pointers. The bench keeps it.
+2. With no table, the caller's thread makes the values of the text fields; the writer thread adds only the numbers. The design has the values on the writer thread: that is for step 3.
+3. An `upsert` gives the new version new piece numbers. "The same numbers again" has no use before a span can point to a piece.
+4. The model test has the cut in seeds of its own, so that the old cases and their planted bugs stand (D88).
+5. The switch is reached by an environment variable, so that the stress tool, the bench and the packages can run with it.
+
+**The stop rule of the step did not fire.** No text read back wrong and no answer differed, in any of the runs above. Nothing was found in Tantivy's handling of many values of one field: the next value starts at the largest end of the one before plus 1 (`index_text`), a stored document gives its values in the order they were added, and a merge keeps the order of the values of a column (F48). The tests commit several times and close the store, which waits for its merges, before they read the files; how many merges ran in them was not counted.
+
+**Not done.**
+- No time measured.
+- S3 on MinIO: not run (no binary on this machine). The server's other tests ran with the switch off and on.
+- Bytes on `heavy` and on the real data sets: not measured (the data sets are not on this checkout). `small` and `dev` are made-up text.
+- The bench still has `p_first` (design 2.1 asks for the runs of `p_in` / `p_out` in `Table::num`).
+- Nothing of step 3: no table, no pointer, no words list, no `r_piece`, no stitch, no adoption.
+
+**Limits.** One machine, busy during the runs. Bytes from one load each (two loads of one build differ by 4 to 11 KB, F56). The crash runs had fewer acknowledged writes than those of step 1 (137 to 284 against 416 and 487): the texts are 8 times longer and the machine was busy. The long texts of the model test and of the crash test are made-up words; the mixed texts of `tests/pieces.rs` and `cut.rs` have 13 fixed parts in 9 scripts.
+
+**Decisions: D84 to D88.**
