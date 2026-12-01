@@ -3,6 +3,8 @@
 // `words` (W) and `filter` (the first filter of a phrase) need indexes built with `words` (step 1c, join.rs).
 // R is not a switch here: it is in the indexes (`pieces ... repeat=<share>`).
 // Step 1d is not a switch either: on indexes built with `stay` the search is `Mode::STAY` (join.rs, stay.rs).
+// `search=1e`: on indexes built with `stay`, the phrase search of step 1e (one.rs) in place of that of step 1d.
+// `split [rows]`: not the timed run: where the time of a phrase goes (`split_main`).
 //
 // The needles of `magpie-bench pieces` with a clock, on the two indexes that a run with `keep` left in its work
 // folder: the control (the queries of today) and the pieces index (`PieceJoin`, join.rs). For each needle:
@@ -207,9 +209,9 @@ fn timed(runs: usize, mut f: impl FnMut() -> bool) -> (f64, f64, bool) {
 }
 
 pub fn main(args: &[String]) {
-    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=3] [no-window] [words] [filter] [only=<part of a group name>] [max=<needles>]";
+    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=3] [no-window] [words] [filter] [only=<part of a group name>] [max=<needles>] [search=1d|1e] [split [rows]]";
     let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
-    let (mut runs, mut mode, mut only, mut max, mut split, mut search) = (7usize, Mode::NEW, String::new(), usize::MAX, false, "1d".to_string());
+    let (mut runs, mut mode, mut only, mut max, mut split, mut search, mut with_rows) = (7usize, Mode::NEW, String::new(), usize::MAX, false, "1d".to_string(), false);
     for a in &args[2..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("runs", v) => runs = v.parse().unwrap(),
@@ -221,6 +223,7 @@ pub fn main(args: &[String]) {
             ("only", v) => only = v.to_string(),
             ("max", v) => max = v.parse().unwrap(),
             ("split", _) => split = true,
+            ("rows", _) => with_rows = true,
             ("search", v) => search = v.to_string(),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
@@ -239,7 +242,7 @@ pub fn main(args: &[String]) {
     let ctx = join::Ctx::new(ps, &f);
     let ids = |hits: Vec<(i64, String, String)>| -> Vec<String> { hits.into_iter().take(50).map(|h| h.1).collect() };
     if split {
-        return split_main(&side, &f, &ctx, ps, ts, mode, runs, &only, max, &out);
+        return split_main(&side, &f, &ctx, ps, ts, mode, runs, &only, max, &out, with_rows);
     }
 
     const OPS: [&str; 4] = ["count", "spans", "traces", "traces_short_way"];
@@ -326,7 +329,7 @@ pub fn main(args: &[String]) {
         "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
         "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
         "data": side.data, "work_dir": work.display().to_string(),
-        "settings": {"warm_runs": runs, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "new_pieces_stay_on_their_span": side.stay, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
+        "settings": {"warm_runs": runs, "search": if !side.stay { "pieces as documents (steps 1b, 1c)" } else if mode.e { "1e" } else { "1d" }, "stitch_positions_on_each_side_of_a_seam": side.stitch, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "new_pieces_stay_on_their_span": side.stay, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
         "needles": rows.len(), "runs_with_a_wrong_answer": failed,
         "by_group": by_group,
         "rows": rows,
@@ -347,7 +350,7 @@ pub fn main(args: &[String]) {
 /// The median of `runs` warm runs each; the clocks are the mean of the runs. Sums by kind of needle on stdout, one
 /// row for each needle in the file (the needle of a real data set as a hash).
 #[allow(clippy::too_many_arguments)]
-fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts: &Searcher, mode: Mode, runs: usize, only: &str, max: usize, out: &str) {
+fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts: &Searcher, mode: Mode, runs: usize, only: &str, max: usize, out: &str, with_rows: bool) {
     use tantivy::query::BooleanQuery;
     let mode = Mode { clock: true, ..mode };
     #[derive(Default)]
@@ -358,9 +361,8 @@ fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts
         w: Work,
     }
     let mut groups: BTreeMap<String, G> = BTreeMap::new();
-    // Step 1e on an index with stitches: the clocks of `Short` (a phrase of 10 positions or more goes to `Phrase`, whose clocks are then in the same three places: the pass, the tests of the candidates, of which the owners).
-    let names = if mode.e && f.stitch > 0 { super::one::CLOCKS_SHORT } else if mode.e { super::one::CLOCKS } else { join::CLOCKS };
-    let (mut rows, mut failed, mut done) = (Vec::new(), 0u64, 0usize);
+    let names = if mode.e { super::one::CLOCKS } else { join::CLOCKS };
+    let (mut rows, mut failed, mut done, mut answers) = (Vec::new(), 0u64, 0usize, 0u64);
     for (needle, want) in side.needles.iter().zip(&side.want) {
         if !needle.one_phrase() || !only.is_empty() && !want.group.contains(only) || done >= max {
             continue;
@@ -388,6 +390,7 @@ fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts
             *x /= per;
         }
         g.w.add(&one);
+        answers += n;
         rows.push(json!({"needle": shown(true, &needle.why, &needle.text), "group": want.group, "words": part.words.len(), "len": part.len, "spans": n,
             "today_ms": today.1, "plain_ms": pl.1, "pointers_ms": po.1, "full_ms": full.1, "right": today.2 && pl.2 && po.2 && full.2,
             "clocks_ms": names.iter().zip(w.ns).map(|(k, v)| (k.to_string(), json!((v / per) as f64 / 1e6))).collect::<serde_json::Map<String, Value>>(), "work": one.json(true)}));
@@ -401,8 +404,12 @@ fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts
         by.insert(k.clone(), json!({"needles": g.n, "today_ms": g.ms[0], "plain_ms": g.ms[1], "pointers_ms": g.ms[2], "full_ms": g.ms[3],
             "clocks_ms": names.iter().zip(g.ns).map(|(k, v)| (k.to_string(), json!(v as f64 / 1e6))).collect::<serde_json::Map<String, Value>>(), "work": g.w.json(true)}));
     }
-    let report = json!({"what": "pieces-time split: where the time of a phrase goes (the count of its spans). NOT a result: the clocks are inside the search and the machine was not quiet.",
-        "data": side.data, "mode": format!("{mode:?}"), "warm_runs": runs, "needles": rows.len(), "runs_with_a_wrong_answer": failed, "by_group": by, "rows": rows});
+    let mut report = json!({"what": "magpie-bench pieces-time ... split (bench/magpie/src/pieces/time.rs): where the time of a phrase goes. For each needle that is one phrase, the COUNT of its spans, the median of the warm runs, in ms summed over the needles of a kind: `today_ms` (the query of today on the control index), `plain_ms` (on the pieces index: Tantivy's plain phrase query on `input` and `output` alone), `pointers_ms` (search=1d: the pointer search `PieceJoin` alone; search=1e: the pass alone, with no candidate tested and no piece list read), `full_ms` (the whole query on the pieces index). `clocks_ms`: clocks inside the search, the mean of the runs (1d: the clocks are of the pointer search alone; 1e: of the whole query). `work`: the counted work of the same query, for one run. NOT a timed result: the clocks are inside the search, and the machine was NOT quiet (other programs were running). For the direction of the work only.",
+        "data": side.data, "search": if mode.e { "1e" } else { "1d" }, "stitch_positions_on_each_side_of_a_seam": side.stitch, "mode": format!("{mode:?}"), "warm_runs": runs, "needles": rows.len(), "spans_in_all_answers": answers,
+        "needle_runs_with_a_wrong_count": failed, "by_group": by});
+    if with_rows {
+        report["rows"] = json!(rows);
+    }
     fs::write(out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
     if failed > 0 {
         eprintln!("FAIL: {failed} needles with a wrong answer");

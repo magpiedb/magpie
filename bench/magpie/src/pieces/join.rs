@@ -401,7 +401,7 @@ impl Ctx {
             for doc in 0..r.max_doc() {
                 if let Some(first) = cols[o].p_first.first(doc) {
                     let n: u32 = cols[o].o.iter().map(|c| c.index.value_row_ids(doc).len() as u32).sum();
-                    if (first as u32..first as u32 + n).any(|p| pointed.has(p)) {
+                    if (first as u32..first as u32 + if plant("1e-owner-bit-by-the-first-piece") { 1 } else { n }).any(|p| pointed.has(p)) {
                         owners.set(doc as usize);
                     }
                 }

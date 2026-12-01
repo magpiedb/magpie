@@ -1133,13 +1133,16 @@ pub fn queries(work: &Path) -> Value {
     // What a reader keeps in memory for the searches, made once and not counted in the work of a query.
     let segments = all_p.len();
     let reader_state = json!({
-        "what": "What a reader keeps in memory for the phrase searches, made once at open and not counted in the work of a query. Bytes as held by this program. Step 1d: `pieces_that_a_span_points_to` (one bit for each piece number; from the word lists of `r_piece`) and `spans_that_step_1_reads` (one bit for each span of each segment). Step 1e uses the first only (`Short`: to skip the lists of pieces that no span points to), and for each segment: the first and the last piece number that its spans bring, the first and the last piece number that its spans point to, if its piece numbers grow with the document number (`Phrase` finds the owner of a piece by a binary search in the column `p_first`; where they do not, it needs a sorted list of the owner spans of that segment), and if it has a word in each words field and each stitch field.",
-        "1d_and_1e_pieces_that_a_span_points_to_bytes": ctx.pointed.pieces.0.len() * 8,
-        "1d_spans_that_step_1_reads_bytes": ctx.pointed.spans.iter().map(|b| b.0.len() * 8).sum::<usize>(),
+        "what": "What a reader keeps in memory for the phrase searches, made once at open and not counted in the work of a query. Bytes as held by this program. Step 1d: `pieces_that_a_span_points_to` (one bit for each piece number of the index; from the word lists of `r_piece`) and `spans_that_step_1_reads` (one bit for each span of each segment: it has a pointer, or it brings a piece that is pointed to). Step 1e, for each segment: `pieces_that_its_spans_point_to` (one bit for each piece number between the first and the last word of its `r_piece` word list: `Short` asks a list only for a piece with the bit), `spans_that_bring_a_pointed_piece` (one bit for each span: `Short` looks at the pieces of a match only in such a span), and a few numbers: the first and the last piece number that its spans bring, the first and the last piece number that its spans point to, if its piece numbers grow with the document number (`Phrase` finds the owner of a piece by a binary search in the column `p_first`; where they do not, it needs a sorted list of the owner spans of that segment), and if it has a word in each words field and each stitch field. Step 1e also keeps the columns of a segment open (step 1d opened them in each query).",
+        "1d_pieces_that_a_span_points_to_bytes": ctx.pointed.pieces.bytes(),
+        "1d_spans_that_step_1_reads_bytes": ctx.pointed.spans.iter().map(Bits::bytes).sum::<usize>(),
+        "1e_pieces_that_its_spans_point_to_bytes": ctx.points_to.iter().map(Bits::bytes).sum::<usize>(),
+        "1e_spans_that_bring_a_pointed_piece_bytes": ctx.pointed_owner.iter().map(Bits::bytes).sum::<usize>(),
         "1e_numbers_for_each_segment_bytes": segments * (8 + 16 + 1 + 4),
         "segments": segments, "segments_whose_piece_numbers_grow_with_the_document_number": ctx.in_order.iter().filter(|x| **x).count(),
         "1e_sorted_owner_lists_bytes": ctx.owner_list.iter().flatten().map(|l| l.len() * 8).sum::<usize>(),
-        "what_a_commit_must_do": "A new segment (of a commit or of a merge): its numbers are read from its columns and word lists when it is opened; for each word of its `r_piece` word list, the bit of that piece number is set. A piece number is never used again, so a bit is never cleared for a correct answer: a bit that stays set after a delete costs one empty list look-up. A segment whose piece numbers do not grow with the document number (a merge that does not keep the order, or an `upsert` that keeps the piece numbers of the old version) needs its sorted owner list, or step 1e must find the owner through the list of the trace.",
+        "what_a_commit_must_do": "Nothing of this changes in a segment that is not replaced, but one thing: the bit of a span (`spans_that_bring_a_pointed_piece`) must be set when a LATER segment brings a span that points to one of its pieces. So when a new segment is opened (after a commit or a merge): (1) its own numbers and its `pieces_that_its_spans_point_to` are read from its columns and from one walk of its `r_piece` word list; (2) for each word of that word list (a piece number), the owner span of the piece is found (the segment by the piece numbers that its spans bring, the span by the binary search in `p_first`) and its bit is set; (3) for a segment made by a merge, the bits of its spans are made again: a span has the bit when one of its piece numbers has a bit in some segment's `pieces_that_its_spans_point_to`. A bit that stays set after a delete of the pointing span is not wrong: it costs one look-up that finds no list. A missing bit loses answers. A segment whose piece numbers do not grow with the document number (a merge that does not keep the order, or an `upsert` that keeps the piece numbers of the old version) needs its sorted owner list.",
+        "ponytail": "The bench makes all of this once, from the whole index, in `Ctx::new` (join.rs). The steps (2) and (3) of a commit are not built or tested here.",
     });
     json!({
         "what": "Each needle run on both indexes: on the control with the queries of today, on the index of step 1d with `Mode::STAY` (bench/magpie/src/pieces/join.rs, stay.rs): one word asks the lists of the span's own text and of the words fields; a phrase is the plain phrase query on the span's own text and, next to it, `PieceJoin` (part 2). The truth of each needle is a scan of every raw text with the store's analyzer. An answer is right when its set of spans is the set of the scan. `steps` = list entries + positions + words of word lists walked + column values of the piece tables + trace list entries + piece list entries + scan list entries + recipe values. A look-up of a word in a word list is not a step: it is counted apart (`word_list_lookups`). Two bit sets are made once for a reader and are not counted: the pieces that a span points to, and the spans that step 1 must read (a span with a pointer, or with a piece that is pointed to). No times.",
@@ -1247,5 +1250,62 @@ mod tests {
         assert_eq!((found(&[(0, "c"), (2, "d")]), found(&[(0, "g"), (3, "h")]), found(&[(0, "f"), (2, "g")])), (1, 1, 1));
         assert_eq!((found(&[(0, "e"), (1, "f")]), found(&[(0, "e"), (2, "f")]), found(&[(0, "h"), (1, "i")]), found(&[(0, "c"), (1, "d")])), (0, 0, 0, 0));
         let _: &dyn Query = &tantivy::query::EmptyQuery;
+    }
+
+    /// A stitch (step 1e) whose first word is right after a JSON escape (`\nfirst`): the tokenizer counts the
+    /// backslashes before a word, so the stitch starts at the backslash, and its words alone are the words of the
+    /// text at that place. `PIECES_PLANT=1e-stitch-from-its-first-word cargo test -p magpie-bench
+    /// a_stitch_after_a_backslash` must fail.
+    #[test]
+    fn a_stitch_after_a_backslash() {
+        // Piece 0 (a pointer): positions 0 ..= 8. Piece 1 (new): from position 9. The stitch starts at position 1.
+        let left = "zz \\nfirst w2 w3 w4 w5 w6 w7 w8 ";
+        let text = format!("{left}p1 p2 p3 p4 p5 p6 p7 p8 p9 p10");
+        let mut an = super::super::tapped();
+        let (mut arena, mut arena_toks) = (String::new(), Vec::new());
+        {
+            let mut ts = an.token_stream(&text);
+            while ts.advance() {
+                arena_toks.push((ts.token().position as u32, arena.len() as u32, (arena.len() + ts.token().text.len()) as u32));
+                arena.push_str(&ts.token().text);
+            }
+        }
+        let raw: Vec<Tok> = super::super::RAW.with(|r| r.borrow().clone());
+        let seam_pos = raw.iter().find(|t| t.from as usize == left.len()).expect("a word starts the second piece").pos;
+        assert_eq!(seam_pos, 9, "the words of the test text: {raw:?}");
+        let cut = CutText {
+            ords: vec![5, 9], first_pos: vec![0, seam_pos], end: text.len(), new: vec![(9, left.len()..text.len(), raw.last().unwrap().pos + 1 - seam_pos)],
+            ranges: vec![0..left.len(), left.len()..text.len()], own: vec![false, true], seam: vec![true], ..Default::default()
+        };
+        let mut cutter = Cutter::new(1024, true);
+        let k = Kept::new(&text, &cut, &arena, &arena_toks, &raw, 8, &mut cutter);
+        assert_eq!((k.seams, k.stitches.len(), k.stitch_bad), (1, 1, 0), "the stitch: {:?}", k.stitches);
+        assert!(k.stitches[0].starts_with("\\nfirst w2") && k.stitches[0].ends_with("p7 p8"), "the stitch: {:?}", k.stitches);
+    }
+
+    /// The stitches of a text (step 1e), put into a Tantivy index with the tokenizer of `x_in` / `x_out`: a phrase
+    /// inside a stitch is found; no phrase of 9 positions or fewer is found across two stitches, also when the
+    /// phrase has a place with no word (a word too long to index) and when the first stitch ends with such a word.
+    /// `PIECES_PLANT=1e-stitches-with-no-gap cargo test -p magpie-bench the_gap_between_two_stitches` must fail.
+    #[test]
+    fn the_gap_between_two_stitches() {
+        let long = "x".repeat(300);
+        let mut b = Schema::builder();
+        let text = b.add_text_field("text", TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("t").set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions)));
+        let index = Index::create_in_ram(b.build());
+        index.tokenizers().register("t", super::super::stitch_analyzer());
+        let mut w: IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+        let mut d = TantivyDocument::default();
+        for stitch in ["a b c", "d e f", &format!("g h {long}"), "i j"] {
+            d.add_text(text, stitch);
+        }
+        w.add_document(d).unwrap();
+        w.commit().unwrap();
+        let s = index.reader().unwrap().searcher();
+        let found = |words: &[(usize, &str)]| s.search(&PhraseQuery::new_with_offset(words.iter().map(|(o, x)| (*o, Term::from_field_text(text, x))).collect()), &tantivy::collector::Count).unwrap();
+        assert_eq!((found(&[(0, "a"), (1, "b"), (2, "c")]), found(&[(0, "d"), (2, "f")]), found(&[(0, "i"), (1, "j")])), (1, 1, 1));
+        for hole in 1..=8 {
+            assert_eq!((found(&[(0, "c"), (hole, "d")]), found(&[(0, "f"), (hole, "g")]), found(&[(0, "h"), (hole, "i")])), (0, 0, 0), "a phrase over {hole} positions, from one stitch into the next");
+        }
     }
 }

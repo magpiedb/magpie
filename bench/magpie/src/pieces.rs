@@ -1278,8 +1278,11 @@ const APART: &str = "three words, each from another sample text";
 
 /// Why a needle of step 1d was taken (a group of its own for each). The places are those of the real cut: a pass
 /// over a share of the traces of the file, with the cutter and the table of each trace.
-/// The last two are made only for an index with stitches (step 1e): the stitch must hold 8 positions on each side.
-pub const STAY_KINDS: [&str; 8] = [
+/// The last four are made only for an index with stitches (step 1e). Two of them: the stitch must hold 8
+/// positions on each side. The third: a match that lies in two pieces of its owner is an answer only for a span
+/// that names BOTH pieces, one after the other. The last: a seam is also where the numbers of two pieces follow
+/// each other and the two were not made together (a pointer to the newest piece, then a new piece).
+pub const STAY_KINDS: [&str; 10] = [
     "1d: three words from inside a pointer piece",
     "1d: over the border of two pointer pieces",
     "1d: from an own piece into a pointer piece",
@@ -1288,6 +1291,8 @@ pub const STAY_KINDS: [&str; 8] = [
     "1d: over a whole own piece, with an own piece on one side and a pointer piece on the other",
     "1e: eight words before a seam and one after",
     "1e: one word before a seam and eight after",
+    "1e: over two pieces of an owner, where another span points to the first and goes on with other words",
+    "1e: over a seam of two pieces whose numbers follow each other",
 ];
 
 /// The needles of step 1d, after all the others (so those stay the same): phrases at the places that the new
@@ -1298,11 +1303,15 @@ fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
     let rate = (size / (400 << 20)).max(1) * if opt.full { 4 } else { 1 };
     let (mut an, mut cutter, mut table, mut rng) = (tapped(), Cutter::new(opt.target, opt.known_end), TraceTable::default(), Rng(0x1D00_0072));
     let (mut toks, mut take): (Vec<Tok>, bool) = (Vec::new(), false);
-    let mut found: [(Vec<String>, usize); 8] = Default::default();
+    let mut found: [(Vec<String>, usize); 10] = Default::default();
+    // Step 1e, for the last kind: a piece that its text made together with the next one -> (the phrase over the
+    // two, the first two words of the next piece).
+    let mut glued: HashMap<u32, (String, String)> = HashMap::new();
     read(&opt.file, opt.full, |row| {
         if row.new_trace {
             take = hash64(&row.span.trace_id) % rate == 0;
             table = TraceTable::default();
+            glued.clear();
         }
         if !take {
             return;
@@ -1348,6 +1357,20 @@ fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
                     let m = (a + z) / 2;
                     add(0, phrase(&[m - 1, m, m + 1]), &mut rng);
                 }
+                // Step 1e: the phrase over two pieces that this text makes; and a pointer to the first of two such
+                // pieces, with other words after it.
+                if opt.stitch > 0 && i + 1 < n && z - a >= 2 && first(i + 2) - z >= 2 && dense(z - 2, z + 2) {
+                    let next2 = text[toks[z].from as usize..toks[z + 1].to as usize].to_lowercase();
+                    if cut.own[i] && cut.own[i + 1] {
+                        if let Some(p) = phrase(&[z - 2, z - 1, z, z + 1]) {
+                            glued.insert(cut.ords[i], (p, next2));
+                        }
+                    } else if !cut.own[i] && cut.ords[i + 1] != cut.ords[i] + 1 {
+                        if let Some((p, _)) = glued.get(&cut.ords[i]).filter(|g| g.1 != next2) {
+                            add(8, Some(p.clone()), &mut rng);
+                        }
+                    }
+                }
                 if i + 1 < n && z - a >= 2 && first(i + 2) - z >= 2 && dense(z - 2, z + 2) {
                     let kind = match (cut.own[i], cut.own[i + 1]) {
                         (false, false) => 1,
@@ -1357,8 +1380,12 @@ fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
                     };
                     add(kind, phrase(&[z - 2, z - 1, z, z + 1]), &mut rng);
                 }
-                // Step 1e: nine words over a seam, eight of them on one side.
+                // Step 1e: nine words over a seam, eight of them on one side; and a seam of two pieces whose
+                // numbers follow each other.
                 if opt.stitch > 0 && i + 1 < n && cut.seam[i] {
+                    if cut.ords[i + 1] == cut.ords[i] + 1 && z - a >= 2 && first(i + 2) - z >= 2 && dense(z - 2, z + 2) {
+                        add(9, phrase(&[z - 2, z - 1, z, z + 1]), &mut rng);
+                    }
                     if z - a >= 8 && first(i + 2) > z && dense(z - 8, z + 1) {
                         add(6, phrase(&(z - 8..z + 1).collect::<Vec<_>>()), &mut rng);
                     }
@@ -1880,6 +1907,94 @@ pub fn count_main(args: &[String]) {
         eprintln!("STOP: {wrong} needle runs with a wrong answer");
         std::process::exit(1);
     }
+}
+
+/// `pieces-forks <spans.ndjson> <out.ndjson> [every=2]`: a data file for the tests of step 1e. The spans of the
+/// file, and more spans of the same trace after some of them:
+///   - after every `every`-th span whose input or output has two new pieces next to each other (span id +
+///     `-fork`): its input is that text up to the end of the first of the two pieces, then the words of the rest
+///     of the text in the opposite order. In the index it points to the first piece and goes on with other words:
+///     a phrase over the two pieces is in the first span and not in the fork;
+///   - after every `every`-th span whose output is new pieces only, two spans. `-next`: its output is a space and
+///     the words of that output in the opposite order (new pieces, with the numbers that follow). `-join`: its
+///     input is the two outputs one after the other. In the index its recipe has ONE run of piece numbers over
+///     the pieces of two owners;
+///   - after the other spans whose output is new pieces only (span id + `-tail`): its text is that output, then
+///     the words of that output in the opposite order. In the index it points to the newest piece and goes on
+///     with a new piece, which gets the next number: a seam of two pieces whose numbers follow each other. Every
+///     word of its pointer pieces is in its own text too.
+/// The text of a `-fork` and of a `-tail` is the input of the new span, and for every second one its output.
+pub fn forks_main(args: &[String]) {
+    let [file, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: pieces-forks <spans.ndjson> <out.ndjson> [every=2]")).clone());
+    let every: usize = args.get(2).and_then(|a| a.strip_prefix("every=")).map_or(2, |v| v.parse().unwrap());
+    let (mut an, mut cutter, mut table) = (tapped(), Cutter::new(1024, true), TraceTable::default());
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut w = io::BufWriter::new(File::create(&out).unwrap());
+    let (mut trace, mut seen, mut joins, mut made) = (String::new(), 0usize, 0usize, 0u64);
+    for line in BufReader::new(File::open(&file).unwrap()).lines().map(Result::unwrap).filter(|l| !l.trim().is_empty()) {
+        let v: Value = serde_json::from_str(&line).unwrap();
+        writeln!(w, "{line}").unwrap();
+        if v["traceId"].as_str().unwrap() != trace {
+            trace = v["traceId"].as_str().unwrap().to_string();
+            table = TraceTable { next_ord: table.next_ord, ..Default::default() };
+        }
+        let hour = v["startedAt"].as_i64().unwrap().div_euclid(HOUR_MS);
+        let mut fork: Option<String> = None;
+        let mut all_new = false;
+        for (which, text) in [v["input"].as_str().unwrap_or(""), v["output"].as_str().unwrap_or("")].into_iter().enumerate() {
+            if text.len() < INLINE_UNDER {
+                continue;
+            }
+            {
+                let mut ts = an.token_stream(text);
+                while ts.advance() {}
+            }
+            RAW.with(|r| std::mem::swap(&mut *r.borrow_mut(), &mut toks));
+            let cut = cutter.cut(&mut table, hour, text, &toks, None);
+            all_new = which == 1 && cut.own.len() >= 2 && cut.own.iter().all(|o| *o) && cut.end == text.len();
+            if let Some(i) = (1..cut.ords.len()).find(|i| cut.own[i - 1] && cut.own[*i]).filter(|_| fork.is_none()) {
+                let at = cut.ranges[i - 1].end;
+                let mut rest: Vec<&str> = text[at..].split_whitespace().collect();
+                rest.reverse();
+                fork = Some(format!("{} {}", &text[..at], rest.join(" ")));
+            }
+        }
+        // The text of a new span: its input, and for every second one its output.
+        let with_text = |v: &Value, name: &str, text: String, k: u64| -> Value {
+            let mut f = v.clone();
+            f["spanId"] = json!(format!("{}-{name}", v["spanId"].as_str().unwrap()));
+            (f["input"], f["output"]) = if k % 2 == 0 { (json!(text), json!("")) } else { (json!(""), json!(text)) };
+            f
+        };
+        if all_new {
+            joins += 1;
+            let out = v["output"].as_str().unwrap();
+            let mut words: Vec<&str> = out.split_whitespace().collect();
+            words.reverse();
+            let next = format!(" {}", words.join(" "));
+            if joins % every != 0 {
+                writeln!(w, "{}", with_text(&v, "tail", format!("{out}{next}"), made)).unwrap();
+                made += 1;
+            } else {
+                let (mut a, mut b) = (v.clone(), v.clone());
+                a["spanId"] = json!(format!("{}-next", v["spanId"].as_str().unwrap()));
+                (a["input"], a["output"]) = (json!(""), json!(next));
+                b["spanId"] = json!(format!("{}-join", v["spanId"].as_str().unwrap()));
+                (b["input"], b["output"]) = (json!(format!("{out}{next}")), json!(""));
+                writeln!(w, "{a}\n{b}").unwrap();
+                made += 2;
+            }
+        }
+        if let Some(text) = fork {
+            seen += 1;
+            if seen % every == 0 {
+                writeln!(w, "{}", with_text(&v, "fork", text, made)).unwrap();
+                made += 1;
+            }
+        }
+    }
+    w.flush().unwrap();
+    eprintln!("{made} more spans");
 }
 
 pub fn time_main(args: &[String]) {

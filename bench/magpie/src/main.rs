@@ -876,6 +876,7 @@ fn main() -> magpiedb::Result<()> {
         Some("pieces") => Ok(pieces::main(&a[2..])),
         Some("pieces-count") => Ok(pieces::count_main(&a[2..])),
         Some("pieces-time") => Ok(pieces::time_main(&a[2..])),
+        Some("pieces-forks") => Ok(pieces::forks_main(&a[2..])),
         Some("repeats") => {
             repeats::run(&a[2], &a[3], a.get(4).is_some_and(|m| m == "full-history"));
             Ok(())

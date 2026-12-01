@@ -64,8 +64,11 @@ use super::join::{tick, Ctx, Docs, Work};
 use super::stay::{Cols, Table};
 use super::{plant, run_of, Part, MIN_WORDS};
 
-/// The clocks of `Mode::clock` in this search (`Work::ns`).
-pub const CLOCKS: [&str; 6] = ["pass", "candidate_tests", "of_which_owners", "-", "-", "-"];
+/// The clocks of `Mode::clock` in the search of step 1e (`Work::ns`). The first three are of `Short`: the plain
+/// match on `input` / `output` with the pieces of each match; the plain match on `x_in` / `x_out`; the lists
+/// "piece -> spans". The last three are of `Phrase`: the pass; the tests of the candidates; of those, the time to
+/// find and read the owners.
+pub const CLOCKS: [&str; 6] = ["own_text", "stitches", "piece_lists", "long_pass", "long_candidate_tests", "long_of_which_owners"];
 
 /// The spans whose input or output has the phrase: in their own text, or with a word in a pointer piece.
 #[derive(Clone)]
@@ -609,7 +612,7 @@ impl Weight for PhraseWeight {
             }
         }
         if self.q.clock {
-            clock = tick(pass.w, 0, clock);
+            clock = tick(pass.w, 3, clock);
         }
         if cands.len() > 1 || plain.len() > 1 {
             plain.sort_unstable();
@@ -635,8 +638,8 @@ impl Weight for PhraseWeight {
                 plain.dedup();
             }
             if self.q.clock {
-                pass.w.ns[2] += pass.owners_ns;
-                tick(pass.w, 1, clock);
+                pass.w.ns[5] += pass.owners_ns;
+                tick(pass.w, 4, clock);
             }
         }
         drop(sh);
@@ -655,9 +658,6 @@ impl Weight for PhraseWeight {
 }
 
 // ---------- a phrase of 9 positions or fewer, on an index with stitches ----------
-
-/// The clocks of `Mode::clock` in `Short` (`Work::ns`).
-pub const CLOCKS_SHORT: [&str; 6] = ["own_text", "stitches", "piece_lists", "-", "-", "-"];
 
 #[derive(Clone)]
 pub struct Short {

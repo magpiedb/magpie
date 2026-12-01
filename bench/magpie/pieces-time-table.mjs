@@ -36,6 +36,49 @@ if (process.argv[2] === '1d') {
   console.log(out.join('\n'))
   process.exit(0)
 }
+//        node bench/magpie/pieces-time-table.mjs 1e > results/pieces-time-1e-TABLES.md   (step 1e next to step 1d)
+if (process.argv[2] === '1e') {
+  const get = f => { try { return JSON.parse(fs.readFileSync(`results/${f}`, 'utf8')) } catch { return null } }
+  // [step 1d in its own session (F54), step 1d on the index of step 1e in the session of step 1e, step 1e]
+  const runs = Object.fromEntries(DATA.map(d => [d, [get(`pieces-time-1d-${d}.json`), get(`pieces-time-1e-${d}-search-1d.json`), get(`pieces-time-1e-${d}.json`)]]))
+  const have = DATA.filter(d => runs[d][2])
+  let wrong = 0
+  for (const d of have) wrong += (runs[d][2].runs_with_a_wrong_answer ?? 0) + (runs[d][1]?.runs_with_a_wrong_answer ?? 0)
+  const kinds = [...new Set(have.flatMap(d => Object.keys(runs[d][2].by_group)))].sort()
+  const cell = g => g ? String(g.pieces_per_today_of_the_sums) : '-'
+  const out = [
+    '# Search times of step 1e against today, next to step 1d (ANU-72, step 1e)',
+    '',
+    'Made by `node bench/magpie/pieces-time-table.mjs 1e` from `results/pieces-time-1e-*.json` (runs of `bench/magpie/pieces1e-time.sh`) and `results/pieces-time-1d-*.json` (F54).',
+    'One machine, AC power, nothing else running, one thread, throw-away indexes (not a store). Each time is the median of 7 warm runs of one needle; a cell is from the sums over the needles of a kind.',
+    'A cell: time with pieces / time today, for `step 1d in its own session (F54, the index with no stitches)` / `the search of step 1d on the index of step 1e, in the session of step 1e` / `step 1e`. Above 1: slower than today. Compare the second with the third: they have the "today" of one session (AGENTS.md, rule 2). The kinds that start with `1e:` are new needles: the files of F54 do not have them.',
+    '',
+  ]
+  for (const [kind, title] of [['spans', 'The 50 newest spans that match'], ['count', 'The count of the spans that match'], ['traces', 'The count and the 50 newest traces with a span that matches']]) {
+    out.push(`## ${title}`, '', `| Kind of search | ${have.join(' | ')} |`, `|---|${have.map(() => '---').join('|')}|`)
+    for (const k of kinds) out.push(`| ${k} | ${have.map(d => runs[d].map(r => cell(r?.by_group?.[k]?.[kind])).join(' / ')).join(' | ')} |`)
+    out.push('')
+  }
+  out.push('## Step 1e: ms for one needle (the 50 newest spans), today and with step 1e', '', `| Kind of search | ${have.join(' | ')} |`, `|---|${have.map(() => '---').join('|')}|`)
+  for (const k of kinds) out.push(`| ${k} | ${have.map(d => { const g = runs[d][2].by_group[k]?.spans; return g ? `${ms(g, 'today')} / ${ms(g, 'pieces')}` : '-' }).join(' | ')} |`)
+  // The targets of step 1e, for the list of the 50 newest spans.
+  const HISTORY = ['real-lmcache', 'real-swe-smith-full-history']
+  const over = []
+  for (const d of have) for (const k of kinds) {
+    const [, same, e] = runs[d].map(r => r?.by_group?.[k]?.spans?.pieces_per_today_of_the_sums)
+    if (e == null) continue
+    const isNew = k.startsWith('1d:') || k.startsWith('1e:'), phrase = isNew || k.startsWith('phrase:')
+    const limit = !phrase ? null : HISTORY.includes(d) ? 2 : isNew ? 2 : 1.3
+    if (limit != null && e > limit) over.push(`- \`${d}\`, ${k}: ${e} (target: at most ${limit})`)
+    if (phrase && !isNew && HISTORY.includes(d) && same != null && e > same * 1.05) over.push(`- \`${d}\`, ${k}: ${e}, the search of step 1d in the same session: ${same} (target: not slower)`)
+  }
+  out.push('', '## The targets of step 1e (the list of the 50 newest spans)', '',
+    'On `heavy`, `small`, `real-swe-smith`, `real-wildchat`, `real-lmcache-new`: a phrase kind of the earlier steps (`phrase: ...`) at most 1.3 times today, a new kind (`1d: ...`, `1e: ...`) at most 2 times. On `real-lmcache` and `real-swe-smith-full-history`: no phrase kind above 2 times, and a kind of the earlier steps not slower than the search of step 1d (here: more than 5% over it in the same session).',
+    '', over.length ? 'Not met:' : 'All met in these files.', ...over)
+  out.push('', `Runs with a wrong answer, all files of step 1e: ${wrong}.`, '')
+  console.log(out.join('\n'))
+  process.exit(0)
+}
 if (C) {
   // Step 1c: one table for each kind of answer; a cell is `1b / W / W with the filter`, time with pieces / time today.
   let wrong = 0
