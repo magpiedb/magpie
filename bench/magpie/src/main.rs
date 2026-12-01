@@ -101,12 +101,20 @@ fn doc_store(variant: &str) -> (Compression, usize) {
     }
 }
 
+/// MAGPIE_MASK=<file>: the mask policy of the loads (`bench/magpie/run.sh` sets it from `MASK`). Not set: no mask.
+fn mask_policy() -> Option<magpiedb::MaskPolicy> {
+    let file = std::env::var("MAGPIE_MASK").ok().filter(|f| !f.is_empty())?;
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("MAGPIE_MASK {file}: {e}"));
+    Some(serde_json::from_str(&text).unwrap_or_else(|e| panic!("MAGPIE_MASK {file}: {e}")))
+}
+
 fn opts(variant: &str, read_only: bool) -> Options {
     let (compression, docstore_block_bytes) = doc_store(variant);
     Options {
         compression,
         docstore_block_bytes,
         read_only,
+        mask: if read_only { None } else { mask_policy() },
         cluster_by_trace: variant == "zstd-cluster",
         indexing_threads: if variant == "zstd-t4" { 4 } else { Options::default().indexing_threads },
         // The harness commits by itself. MAGPIE_DURABILITY=none|os|disk; "none" (no write log) is the default
@@ -153,6 +161,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     spans += store.write(batch)? as u64;
     store.commit()?;
     commits += 1;
+    let masked = store.mask_counts(); // with MAGPIE_MASK: what the policy replaced in this load
     store.close()?; // waits for merges
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -161,7 +170,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
-        "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss,
+        "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -274,6 +283,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     commit(&mut commit_ms)?;
     store.write_scores(scored.iter().enumerate().filter(|(k, _)| k % 2 == 0).map(|(_, t)| Score::new(t.as_str(), SCORE_NAME, SCORE_NEW, at + 1)))?;
     commit(&mut commit_ms)?;
+    let masked = store.mask_counts();
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -294,7 +304,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "upserts_per_sec": upserts as f64 / secs, "spans": ro.span_count(), "traces": ro.trace_count(),
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
-        "window": window, "commit_every": commit_every, "scores": finals,
+        "window": window, "commit_every": commit_every, "scores": finals, "mask": masked,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -357,12 +367,14 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     }
     flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
     store.commit()?;
+    let masked = store.mask_counts();
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let ro = Store::open(dir, opts(variant, true))?;
     let stats = json!({
         "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
         "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
+        "mask": masked,
     });
     println!("extra {stats}");
     fs::write(dir.with_extension("extra.json"), stats.to_string())?;
@@ -517,6 +529,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         checks.push(("any_score".into(), l.count == want && got == exp, format!("find_traces(any_score {SCORE_NAME} >= {SCORE_MIN}) count={} want {want}", l.count)));
     }
     let label = if is_live { format!("live-{variant}") } else { variant.to_string() };
+    // A load with a mask policy (MAGPIE_MASK) is a row of its own in the tables.
+    let label = if ing["mask"].is_null() { label } else { format!("{label}+mask") };
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
@@ -541,6 +555,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         }) } else { Value::Null },
         "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
         "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "queries": q,
+        // null: no mask policy. Else the rules of the policy and how many matches each replaced in the load.
+        "mask": ing["mask"],
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
@@ -831,6 +847,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     result["extra"] = json!({
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
+        "mask": ext["mask"], // as "mask" of the first load: null, or the counts per rule of this load
         "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;

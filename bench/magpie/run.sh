@@ -2,7 +2,17 @@
 # usage: bench/magpie/run.sh <dev|small|heavy> [lz4|zstd|zstd-cluster|zstd-t4] [live]  (live: zstd | zstd-cluster)
 # Not live: ingest, Q1..Q8, then the extra load and Q12..Q23 (bench/SPEC.md). Live, and the real-* profiles: Q1..Q8 only.
 # RESULTS=<absolute dir> writes the result file there instead of results/ (for runs that are not results).
+# MASK=<mask policy file> (ANU-46): the loads mask with it. The store and the result file then have "-mask" in their
+# names (magpie-<variant>-mask-<profile>.json), and the result file holds the counts per rule. The answers are
+# checked as always: with a policy that matches nothing in the data they must all hold.
 set -eu
+TAG=
+if [ -n "${MASK:-}" ]; then
+  [ -f "$MASK" ] || { echo "MASK=$MASK: no such file" >&2; exit 2; }
+  MAGPIE_MASK=$(cd "$(dirname "$MASK")" && pwd)/$(basename "$MASK") # absolute: the next line changes the folder
+  export MAGPIE_MASK
+  TAG=-mask
+fi
 cd "$(dirname "$0")"
 P=${1:?profile}
 V=${2:-lz4}
@@ -25,14 +35,14 @@ cargo build --release -p magpie-bench
 BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/magpie-bench
 mkdir -p index "$OUT"
 if [ "$MODE" = live ]; then
-  "$BIN" live "../../data/$P" "index/live-$P-$V" "$V"
-  "$BIN" query "../../data/$P" "index/live-$P-$V" "$V" "$P" "$OUT/magpie-live-$V-$P.json"
+  "$BIN" live "../../data/$P" "index/live-$P-$V$TAG" "$V"
+  "$BIN" query "../../data/$P" "index/live-$P-$V$TAG" "$V" "$P" "$OUT/magpie-live-$V$TAG-$P.json"
 else
-  "$BIN" ingest "../../data/$P" "index/$P-$V" "$V"
+  "$BIN" ingest "../../data/$P" "index/$P-$V$TAG" "$V"
   # new process for the queries
-  "$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "$OUT/magpie-$V-$P.json"
+  "$BIN" query "../../data/$P" "index/$P-$V$TAG" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
   if [ $EXTRA = 1 ]; then
-    "$BIN" extra "../../data/$P" "index/$P-$V" "$V"
-    "$BIN" query-extra "../../data/$P" "index/$P-$V" "$V" "$P" "$OUT/magpie-$V-$P.json"
+    "$BIN" extra "../../data/$P" "index/$P-$V$TAG" "$V"
+    "$BIN" query-extra "../../data/$P" "index/$P-$V$TAG" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
   fi
 fi
