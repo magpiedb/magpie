@@ -134,6 +134,11 @@ impl Sorter {
     }
 }
 
+/// The length of a trace id as a run file holds it (4 bytes).
+fn id_len(bytes: usize) -> io::Result<u32> {
+    u32::try_from(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("a trace id of {bytes} bytes is too long to import (at most {} bytes)", u32::MAX)))
+}
+
 /// One record in a run: slot, at, seq (8 bytes each, little endian), 1 byte (1: a score), the length of the trace
 /// id (4 bytes) and the id, the length of the line (8 bytes) and the line.
 fn write_rec(w: &mut impl Write, r: &Rec) -> io::Result<u64> {
@@ -141,7 +146,7 @@ fn write_rec(w: &mut impl Write, r: &Rec) -> io::Result<u64> {
     w.write_all(&r.key.at.to_le_bytes())?;
     w.write_all(&r.key.seq.to_le_bytes())?;
     w.write_all(&[r.score as u8])?;
-    w.write_all(&(r.key.trace.len() as u32).to_le_bytes())?;
+    w.write_all(&id_len(r.key.trace.len())?.to_le_bytes())?;
     w.write_all(r.key.trace.as_bytes())?;
     w.write_all(&(r.line.len() as u64).to_le_bytes())?;
     w.write_all(r.line.as_bytes())?;
@@ -228,6 +233,16 @@ mod tests {
 
     /// 5,000 records in a made-up order, with a budget so small that there are more runs than one merge takes:
     /// every record comes back once, in key order, and no file is left.
+    /// A trace id too long for the 4 bytes of its length is refused. Before, the length wrapped, and the reader of
+    /// the run file then took the rest of the id for the next fields.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn a_trace_id_too_long_for_its_length_field_is_refused() {
+        assert_eq!(id_len(u32::MAX as usize).unwrap(), u32::MAX);
+        let e = id_len(u32::MAX as usize + 1).expect_err("must be refused");
+        assert!(e.kind() == io::ErrorKind::InvalidInput && e.to_string().contains("trace id"), "{e}");
+    }
+
     #[test]
     fn many_runs_come_back_in_order() {
         let dir = std::env::temp_dir().join(format!("magpie-import-sort-test-{}", std::process::id()));

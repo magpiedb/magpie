@@ -315,6 +315,7 @@ mod tests {
     /// length wrapped (4 GiB of JSON got the length 0): replay then read the record as damage and dropped it and
     /// every accepted write after it, without a word.
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn a_record_too_long_for_its_length_field_is_refused() {
         assert_eq!(record_len(0).unwrap(), 0);
         assert_eq!(record_len(u32::MAX as usize).unwrap(), u32::MAX);
