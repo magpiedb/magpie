@@ -2499,3 +2499,85 @@ In ms for one phrase that is in the data, the list: on the four data sets with f
 - A caller that is already the slow side (many small writes from one thread, a server at its limit) pays the CPU time in full. Not measured: the server under load with a policy.
 
 **Limits.** Two rounds, one machine. Ten rules of this policy; another policy costs another time (a pattern that matches in most texts runs its own pass on them). The cost of the replace step is in the two real data sets only (27,620 values masked in 341,370 spans, 9,112 in 454,445); a policy that masks most texts was not timed. Query times are not changed by masking (the policy is not used by a read) and are not compared here.
+
+## F56. Pieces, build step 1: the file format of schema 10 is in the store, with nothing in it. No answer changes, and the store has the same size
+
+**Status: BUILT and TESTED. Bytes MEASURED. Times NOT MEASURED.** Date: 2026-12-01. Ticket ANU-72. Base: `main` at `189a126`. Design: `docs/DESIGN-PIECES.md` sections 2 and 10 (step 1). Decisions D80, D81, D82. One machine.
+
+**What it is.** The first build step of "keep a repeated piece of text once" in the real store. It changes the file format once, before any code cuts a text. No text is cut. A store of this build holds the texts, the words and the positions that a store of `main` holds, plus one mark in the index for a text that ends with a word too long to index.
+
+**What was built.**
+
+| Part | Where | What it does now |
+|---|---|---|
+| Schema 10 | `span.rs` `schema`, `SCHEMA_VERSION` | 11 new fields on span documents, the last 11 of the schema: `p_in`, `p_out`, `o_in`, `o_out`, `r_in`, `r_out` (columns), `r_in_end`, `r_out_end` (stored), `r_piece` (terms, no fieldnorms), `w_in`, `w_out` (words, no positions, tokenizer `whitespace`). All empty |
+| The analyzer of the text fields | `tokenizer.rs` `field_analyzer`, registered as `magpie` | The words of the plain analyzer at the same positions, each 0 positions long; an end mark (U+0002) at the position of a last word that is too long to index; a gap mark (U+0003, 4,096 positions) for an empty value. So the values of one text follow each other with no hole |
+| A text that is empty | `Fields::to_doc` | No value (before: an empty value). `has_input` and `has_output` are as before |
+| Query words | `tokenize` in `query.rs` | From the plain analyzer, never from the analyzer of the field |
+| The phrase limit | `Store::build`, `MAX_PHRASE_POSITIONS` | A phrase of 4,096 positions or more is refused (`InvalidQuery`; HTTP 400). New limit of the API |
+| The counter of piece numbers | `CommitInfo::next_piece`, `Writer::next_piece` | In the payload of every commit of both indexes; read from the span index at `open`. It is 0 in every store (nothing is cut) |
+| The read of a text | `span::stored_text` | All values of `input` or `output` of a document, one after the other. Today: one value or none |
+| `Options::pieces` | Rust, Node (`pieces`), Python (`pieces`) | Default off. It changes nothing; its doc text says "not built yet" |
+| Old stores | `payload_seq` | A store of schema 9 is refused at `open`: "format magpie schema 9, this build reads magpie schema 10". The way up: `export` with the old build, `magpie-server import` with this one |
+
+**Why no answer changes.** For a text field with one value, the index of the new analyzer holds the same (word, document, positions) entries as the index of the plain analyzer, and one thing more: the end mark. The test `one_value_has_the_positions_of_the_plain_analyzer` (`tokenizer.rs`) compares the two for 3,019 texts in one Tantivy index: words, words of 255, 256, 300 and 1,000 bytes at the start, in the middle and at the end, JSON escapes, Han, kana, Thai, Korean, Khmer, Hindi, signs only, and the empty text. So the reference copies of the word rules (`tests/model.rs`, `bench/real/convert.mjs`) are not changed. A query cannot name a mark: its words come from the plain analyzer.
+
+**Tests.** All run on the final code of this step, on this machine. Each result was read, not only the exit code.
+
+| Suite | Command | Result |
+|---|---|---|
+| Core: unit, smoke, model, the others | `cargo test --release -p magpiedb -- --test-threads=4` | 158 passed, 0 failed, 10 ignored (the ignored ones are tools that need a store or a file). The model test: 18 of 18 |
+| Server | `cargo test --release -p magpie-server` | 54 passed, 0 failed (the 8 S3 tests print SKIPPED in this run: no MinIO) |
+| Server on S3 (MinIO) | `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` | 8 passed, 0 failed |
+| Node package | `(cd bindings/node && npm ci && npm run build && npm test)` | 270 passed, 0 failed |
+| Python package | the command of `AGENTS.md` | 24 tests, OK |
+| The shared examples (`testdata/query-examples.json`, 248 with 3 new ones for the limit) | in the three suites above | passed in the server, Node and Python |
+| The 8 checks through Node and Python | `node bench/node/run.mjs dev`, `python bench/python/run.py dev` | every line `ok=true` (9 each), 0 `ok=false` |
+| Benchmark answers, `dev` | `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks right (Q1 to Q8, Q12 to Q23) |
+| Benchmark answers, `dev`, live | `bench/magpie/run.sh dev zstd9-b1048576 live` | 12 of 12 checks right |
+| Benchmark answers, `small` | `bench/magpie/run.sh small zstd9-b1048576`, two loads | 22 of 22 right in both |
+| Crash test, disk | `magpie-stress crash --durability disk --n 20` | pass: 20 kills (8 between the two commits), 0 of 416 acknowledged writes lost. `results/stress-crash-anu72-step1-disk.json` |
+| Crash test, os | `magpie-stress crash --durability os --n 20` | pass: 20 kills (5 between the two commits), 0 of 487 acknowledged writes lost. `results/stress-crash-anu72-step1-os.json` |
+| Import proof | `bench/import/run.sh dev 256` | 8 of 8 checks right, the export of the imported store equal to the export of the direct load (same sha256), 0 lines refused |
+| No warning | `cargo check --workspace --all-targets` | 0 warnings, 0 errors |
+
+The result files of the benchmark runs and of the import proof were written outside `results/` (`RESULTS=<a /tmp folder>`): their times are from a busy machine and are not results.
+
+**New tests.**
+- `crates/core/src/tokenizer.rs`: `field_analyzer_words` (the words, the lengths and the marks, for the 3,019 texts), `one_value_has_the_positions_of_the_plain_analyzer` (above), `values_follow_each_other` (several values, long words at the end of a value, empty values, a value with no word: the positions by hand).
+- `crates/core/src/span.rs`: `a_text_is_all_its_values`, `the_fields_of_pieces` (the 11 fields and their options).
+- `crates/core/tests/pieces.rs`: `an_empty_text_has_no_value` (reads back as before; no value and no mark in the files), `a_query_that_ends_with_a_long_word` (finds what it found before; the end marks of the store are where they must be), `a_phrase_has_a_limit` (4,095 positions pass and find the text, 4,096 are refused: words, long words between two words, Han characters, `contains`, `prefix`, `errorText`, in a filter tree, in a trace query), `next_piece_survives_a_reopen`, `next_piece_survives_a_crash` (a kill before a commit, between the two commits, and between the two commits of a drop), `the_option_changes_nothing_yet`.
+- `crates/core/tests/scores.rs`: the schema that is refused is now 9.
+
+**Planted bugs.** 18 bugs, planted one at a time by a script (`results/anu72-step1/plant.py`); the result is `results/planted-bugs-anu72-step1.jsonl`. 17 failed a test. Among them: bug 13 of the design (a query tokenized with the analyzer of the field), bug 18 of the design (`next_piece` starts at 0 after a reopen), the phrase limit off, an empty text given an empty value.
+- **1 is not caught: "a list preview takes only the first value of a text".** No store holds a text of several values until build step 2 cuts one, so the wrong code gives the right preview today. The step that cuts must catch it.
+- The first run of the script found a gap in the tests: "the commit that ends a half-done drop writes `next_piece` as 0" passed. With a write log, `open` makes one more commit after that one, with the right number. The crash test of the drop now runs with no write log, and the bug fails it.
+
+**Bytes.** `bench/magpie/run.sh small zstd9-b1048576` (809,982 spans, 1,132,541,551 raw bytes; the load, then the extra load), two loads with this build and two with `main` at `189a126`, then `disk::parts` on each store. Source: `results/anu72-step1/parts-small-*.json`, summed in `results/anu72-step1/bytes-small.json` (made by `bytes.py` in that folder).
+
+| | This build (schema 10) | `main` (schema 9) |
+|---|---|---|
+| Store, load 1 | 604,990,305 | 604,989,697 |
+| Store, load 2 | 605,001,270 | 604,993,935 |
+| Share of raw | 0.5342 | 0.5342 |
+| Word lists, span lists and positions of `input`, `output`, `error` | 299,420,036 | 299,420,036 (equal for each of the 9 numbers) |
+| Stored spans (doc store of the span index) | 183,760,197 | 183,760,197 |
+| The 11 new fields, span index (5 segments) | 675 | not there |
+| The 11 new fields, traces index (5 segments) | 888 | not there |
+| `meta.json`, each of the two | 27,707 and 27,704 | 25,605 and 25,602 |
+
+- The 11 empty fields cost **1,563 bytes** in this store: 75 bytes for each of 9 fields in the span index, 73 or 150 in the traces index (5 segments each; the two fields that are only stored have no bytes of their own). And 2,102 bytes more in each `meta.json` (the schema is in it; the design said about 2.6 KB).
+- The mean of the two loads is 3,972 bytes above `main`: **0.0004 points** of the raw bytes. Two loads of ONE build differ by 4,238 bytes (`main`) and 10,965 bytes (this build): the doc store of the traces index is not the same from load to load. So the difference between the builds is inside the noise. The stop rule of step 1 is "at most 0.1 point larger".
+- The nine numbers of the text fields are equal in the two builds, so no text of `small` ends with a word of 256 bytes or more: the end mark costs nothing here. Its cost on real data is **not measured**: one entry in the span list of one word, for each text that ends with such a word.
+
+**Times: not measured.** The stop rule of step 1 (no load and no query more than 5% slower than `main`) is open. The run, on a quiet machine on AC power, `main` and this branch back to back, in one session:
+`RESULTS=<absolute dir> bench/magpie/run.sh small zstd9-b1048576` and `... heavy zstd9-b1048576`; compare `ingest_seconds`, `extra.extra_seconds` and each `queries.*` in the two result files. The loads of this section ran on a busy machine (57 to 70 s for a load that takes 15 s on a quiet one, F55): no time of them is a result.
+
+**What did not hold in the design.**
+1. `internals::schema()` cannot have the 11 fields: the bench (`bench/magpie/src/pieces/index.rs`) adds fields with the same names, and Tantivy panics on a name twice. It still gives the schema without them; `internals::store_schema()` is the whole one. For the same reason `Fields` has no handle for the new fields yet (`internals::SpanDocs` runs on the bench's schema, which has no `p_in`). Step 2 must first move the bench to the core's schema.
+2. The design names the model test for planted bug 18. The model has no pieces yet: a test of its own catches it, with a test switch that uses up piece numbers (`testing::PIECES_PER_SPAN`).
+3. `error` has the analyzer of `input` and `output`, so it gets the end mark too. It never has an empty value (an empty error is "not set").
+4. A value with no word in it still moves the next value one position on. Read in Tantivy 0.27 (`index_text`) and tested (`values_follow_each_other`). The cut rule of the design never makes such a piece; a later step must keep it so.
+
+**Limits.** One machine. No time measured. Bytes on one data set of made-up text, two loads each. The 11 fields are empty: what they cost with values in them is a question for build step 2 (`disk::parts`). The bench of ANU-72 (`bench/magpie/src/pieces*`) was not changed and still compiles; its "today" index now gets no value for an empty text, like the store. It was not run again.
+

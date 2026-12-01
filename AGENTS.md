@@ -52,6 +52,7 @@ Mistakes already made here (do not repeat):
 - In zsh, `cmd 2>&1 >/dev/null | grep x` sends stdout to the pipe too (multios): 200 MB of text went into the tool output. Write to files: `( cmd > /dev/null ) 2> err.txt`.
 - A load with a mask policy showed 0% more time on three data sets. The masking still costs CPU: it runs on the caller's thread, and the writer thread was the slow one. A wall time of a pipeline with two threads shows only the cost on the slower one (F55).
 - A count of the steps of a search left out the look-ups of a term in a word list. The count said 2.0 to 3.6 times today's work for a word; the clock said 2.4 to 18 times (F51). A count predicts a time only when it holds every kind of work: time one case before you trust it.
+- `git checkout <file>` was used to take back one edit. It took back every edit of the session in that file. Take one edit back with the editor.
 - Two branches each added tests at the end of one file. Git put the last lines they share (`Ok(())` and `}`) after the conflict block, and "keep both sides" left the first test open. After a conflict, run `cargo check --workspace --all-targets` before the long test script.
 
 ## Rule 2: timed runs need a quiet machine
@@ -64,7 +65,7 @@ Mistakes already made here (do not repeat):
 ## Layout
 
 ```
-crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77)
+crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77); tests/pieces.rs: the file format of pieces, schema 10 (D80 to D82)
 bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, index.d.ts, test/
 bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
 bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
@@ -84,7 +85,7 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 stress/             crash, concurrency, updates, big spans, soak
 results/            raw result files. Never edit by hand.
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
-docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: not built; its sizes are estimates; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
+docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: its build step 1, the file format of schema 10, is in the store (F56); nothing is cut yet; its sizes are from the bench; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
 ```
 
 ## Commands that work (checked 2026-11-29)
@@ -131,6 +132,8 @@ RUNS=all bench/magpie/pieces1c-time.sh <data set> [full-history]   # its timed r
 DATA=<abs data dir> bench/magpie/pieces1d.sh <data set> [full-history]   # ANU-72 step 1d (new pieces stay in their span, repeats are pointers): bytes, texts read back, counted steps -> results/pieces-1d-*.json; table: node bench/magpie/pieces-table1d.mjs
 bench/magpie/pieces1d-time.sh <data set> [full-history]   # its timed run -> results/pieces-time-1d-*.json; table: node bench/magpie/pieces-time-table.mjs 1d
 MASK=bench/magpie/mask-10-rules.json RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with a mask policy (ANU-46); read `mask` in the result file before you compare
+python3 results/anu72-step1/plant.py "$PWD" /tmp/planted.json   # ANU-72 build step 1: plants its 18 bugs one at a time, runs the tests, puts each file back (ONLY=8,15 for some of them); about 15 min. Nothing else may build in the checkout while it runs
+DISK_STORE=<store> DISK_DATA=<spans.ndjson> DISK_OUT=<file> cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture && python3 results/anu72-step1/bytes.py   # the bytes of schema 10 against schema 9 (F56): bytes.py reads the four reports next to it
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -288,6 +291,19 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - `Store::segments()` lists both indexes; `segment_count()` is the span index only.
 - `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
+- Schema 10 (ANU-72 build step 1, D80 to D82, F56) is the file format of pieces with nothing in it: no text is cut, `Options::pieces` changes nothing, and the 11 fields of pieces (`f::PIECE_COLUMNS`, `PIECE_ENDS`, `R_PIECE`, `PIECE_WORDS` in `span.rs`; the last 11 of the schema) are empty. `Fields` has no handle for them yet.
+- `span::schema()` is the schema of a store. `internals::schema()` gives it WITHOUT the 11 fields of pieces: the bench (`bench/magpie/src/pieces/index.rs`) adds fields of its own with the same names, and a name twice is a panic in Tantivy (`SchemaBuilder::add_field`). `internals::SpanDocs::new` runs `Fields::new` on the bench's schema, which has no `p_in` and `p_out`: the step that gives `Fields` these handles must first make the bench use the core's schema (`internals::store_schema`).
+- Two analyzers (`tokenizer.rs`). `field_analyzer()` is the one registered under `magpie`, for `error`, `input`, `output`: the words of the plain one at the same positions, each 0 positions long, plus two marks that are words of the index: U+0002 at the position of a last word that is too long to index, and U+0003 (4,096 positions long, `GAP`) for an empty value. `analyzer()` is the plain one: queries (`tokenize` in `query.rs`), the cutter of a later step, the reference copies in `tests/model.rs` and `bench/real/convert.mjs`. For a text with one value the index has the words and positions of the plain one (test `one_value_has_the_positions_of_the_plain_analyzer`), so those copies did not change.
+- A value with no word in it (signs only) still moves the next value of its field one position on: Tantivy adds 1 after every value (`index_text`, `POSITION_GAP`), and a value with no token has no end to glue to (test `values_follow_each_other`). A piece of a cut text must never be such a value.
+- Never tokenize a query with `Index::tokenizer_for_field`: a query that ends with a word of 256 bytes or more would get the end mark as its last word.
+- A word list of `input`, `output` or `error` can hold the end mark. Code that walks the word lists (`contains.rs` counts, `disk.rs`) sees it as a word. No text query can name a mark: a query word comes from the plain analyzer.
+- A text that is empty has no value (`Fields::to_doc`). Never `add_text` an empty `input` or `output`: an empty value is a gap of 4,096 positions between two runs of pieces. `has_input` and `has_output` say what the span has.
+- Every read of `input` or `output` from a stored document goes through `span::stored_text` (all values, one after the other). Never `get_first` for these two fields: from build step 2 on a text can have several values. No test catches a list that reads only the first value until a store holds such a text (planted bug 15 of step 1: not caught, on purpose in the file).
+- A phrase of 4,096 positions or more is refused in `Store::build` (`MAX_PHRASE_POSITIONS`, D82): `phrase`, `contains`, `prefix`, each part between spaces of `words`, also for `errorText`. The limit counts positions (the last minus the first plus 1), not words. `testdata/query-examples.json` has three cases for it.
+- `next_piece` (D81) is in the payload of every commit: three calls of `payload(..)` in `store.rs` (the two commits of `commit_inner`, and `finish_spans` for a half-done drop or delete). `open` reads it from the span index (`span_sizes`). It stays 0 until texts are cut; `testing::PIECES_PER_SPAN` (per thread, taken at `open`) moves it in `tests/pieces.rs`. Take that switch out when the cutter gives the numbers.
+- `open` applies the write log again and commits: after a crash, the commit of the replayed writes is on disk when `open` returns.
+- `tests/scores.rs` (`old_scores_stay_valid`) has the schema version as text. Change it with `SCHEMA_VERSION`.
+- The planted bugs of ANU-72 build step 1 are in `results/planted-bugs-anu72-step1.jsonl` (the script that plants them is described in its first line). After a change of `field_analyzer`, of the text code of `Store::build`, of the texts in `to_doc`, or of the commit payload: plant them again.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work

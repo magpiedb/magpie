@@ -1,6 +1,6 @@
 # Design: keep a repeated piece of text once, in the real store (ANU-72)
 
-**Status: DESIGN. Nothing here is built in the store.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
+**Status: DESIGN. Build step 1 of section 10 (the file format, with nothing in it) is in the store: F56, D80 to D82. Nothing else is built.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
 
 **What changed.** This text replaces the first design (a piece was a document of its own). Four bench steps chose another shape (F48, F51, F52, F54; D75, D76, D78): a new piece stays in its span, a repeat is a pointer.
 **The old text** is in git: `git show a4f9bf8:docs/DESIGN-PIECES.md`. Kept from it: the cut rule, the scope "one trace and one hour", the privacy argument. Its documents, its search and its build plan are gone.
@@ -533,6 +533,11 @@ Each step ends with all tests green and `Options::pieces` off by default. A time
 - Tests: all of today's. Planted bugs 13 and 18.
 - Timed: `bench/magpie/run.sh small zstd9-b1048576` and `heavy`, against `main`.
 - **Stop rule**: a load or a query more than 5% slower, or a store more than 0.1 point larger: find the cause before step 2.
+- **Built (F56).** The store is 0.0004 points larger on `small` (inside the difference of two loads of one build). The times are not measured yet. Four things differ from this text:
+  1. `internals::schema()` still gives the schema WITHOUT the 11 fields. The bench adds fields of its own with the same names, and a name twice is a panic in Tantivy. `internals::store_schema()` is the whole schema. So `Fields` has no handle for the 11 fields yet: step 2 must first make the bench use the core's schema.
+  2. Planted bug 18 is caught by a test of its own (`crates/core/tests/pieces.rs`, with a test switch that uses up piece numbers), not by the model test: the model has no pieces yet.
+  3. `error` has the same analyzer as `input` and `output`, so an error text that ends with a word too long to index gets the end mark too.
+  4. A value with no word in it (signs only) still moves the next value one position on (Tantivy adds 1 after every value). A piece must never be such a value; rule 4 of the cut (8 positions or more) holds that for every piece but the last, and rule 1 for the last.
 
 **Step 2. The cut, every piece own.**
 - A test-only switch: long texts are cut, every piece is own, no table, no pointer. The cutter moves from the bench into the core (`internals` gives it to the bench: one copy). The documents get recipes, `p_in` and `o_in`. There is no gap, because there is no pointer.

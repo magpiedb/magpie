@@ -1,0 +1,417 @@
+{
+ "what": "ANU-72 build step 1 (F56): what schema 10 costs in bytes with nothing in its new fields.\nReads the four reports of `disk::parts` next to this file (parts-small-<build>-<round>.json: `new` is the build of\nschema 10, `main` is commit 189a126, schema 9; two loads each of `bench/magpie/run.sh small zstd9-b1048576`) and\nprints bytes-small.json. No times. Usage: python3 results/anu72-step1/bytes.py > results/anu72-step1/bytes-small.json",
+ "raw_bytes": 1132541551,
+ "spans": 809982,
+ "loads": {
+  "new-1": {
+   "store_bytes": 604990305,
+   "store_per_raw": 0.5341881756707397,
+   "span_index_segments": 5,
+   "traces_index_segments": 5,
+   "files": {
+    "spans": {
+     "del": 112026,
+     "fast": 27706333,
+     "fieldnorm": 8030141,
+     "idx": 192657397,
+     "other": 29171,
+     "pos": 110814815,
+     "store": 183768125,
+     "term": 34824624
+    },
+    "traces": {
+     "del": 19826,
+     "fast": 7016402,
+     "fieldnorm": 1391661,
+     "idx": 2166679,
+     "other": 29168,
+     "pos": 1382,
+     "store": 24105425,
+     "term": 12317130
+    }
+   },
+   "stored_docs_blocks": {
+    "spans": 183760197,
+    "traces": 24091978
+   },
+   "text_fields": {
+    "input": {
+     "span_lists": 122323027,
+     "word_lists": 3309472,
+     "positions": 85168918
+    },
+    "output": {
+     "span_lists": 59623740,
+     "word_lists": 3260154,
+     "positions": 25626886
+    },
+    "error": {
+     "span_lists": 88567,
+     "word_lists": 1449,
+     "positions": 17823
+    }
+   },
+   "new_fields": {
+    "spans": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 450,
+      "span_lists": 24,
+      "word_lists": 201,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 75,
+      "p_out": 75,
+      "o_in": 75,
+      "o_out": 75,
+      "r_in": 75,
+      "r_out": 75,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 75,
+      "w_in": 75,
+      "w_out": 75
+     },
+     "total": 675
+    },
+    "traces": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 438,
+      "span_lists": 48,
+      "word_lists": 402,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 73,
+      "p_out": 73,
+      "o_in": 73,
+      "o_out": 73,
+      "r_in": 73,
+      "r_out": 73,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 150,
+      "w_in": 150,
+      "w_out": 150
+     },
+     "total": 888
+    }
+   }
+  },
+  "new-2": {
+   "store_bytes": 605001270,
+   "store_per_raw": 0.5341978574347247,
+   "span_index_segments": 5,
+   "traces_index_segments": 5,
+   "files": {
+    "spans": {
+     "del": 112026,
+     "fast": 27706333,
+     "fieldnorm": 8030141,
+     "idx": 192657397,
+     "other": 29171,
+     "pos": 110814815,
+     "store": 183768125,
+     "term": 34824624
+    },
+    "traces": {
+     "del": 19824,
+     "fast": 7016173,
+     "fieldnorm": 1391661,
+     "idx": 2165278,
+     "other": 29168,
+     "pos": 1382,
+     "store": 24117991,
+     "term": 12317161
+    }
+   },
+   "stored_docs_blocks": {
+    "spans": 183760197,
+    "traces": 24104543
+   },
+   "text_fields": {
+    "input": {
+     "span_lists": 122323027,
+     "word_lists": 3309472,
+     "positions": 85168918
+    },
+    "output": {
+     "span_lists": 59623740,
+     "word_lists": 3260154,
+     "positions": 25626886
+    },
+    "error": {
+     "span_lists": 88567,
+     "word_lists": 1449,
+     "positions": 17823
+    }
+   },
+   "new_fields": {
+    "spans": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 450,
+      "span_lists": 24,
+      "word_lists": 201,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 75,
+      "p_out": 75,
+      "o_in": 75,
+      "o_out": 75,
+      "r_in": 75,
+      "r_out": 75,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 75,
+      "w_in": 75,
+      "w_out": 75
+     },
+     "total": 675
+    },
+    "traces": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 438,
+      "span_lists": 48,
+      "word_lists": 402,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 73,
+      "p_out": 73,
+      "o_in": 73,
+      "o_out": 73,
+      "r_in": 73,
+      "r_out": 73,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 150,
+      "w_in": 150,
+      "w_out": 150
+     },
+     "total": 888
+    }
+   }
+  },
+  "main-1": {
+   "store_bytes": 604989697,
+   "store_per_raw": 0.5341876388250942,
+   "span_index_segments": 5,
+   "traces_index_segments": 5,
+   "files": {
+    "spans": {
+     "del": 112026,
+     "fast": 27705668,
+     "fieldnorm": 8030141,
+     "idx": 192657355,
+     "other": 27069,
+     "pos": 110814796,
+     "store": 183768125,
+     "term": 34824405
+    },
+    "traces": {
+     "del": 19825,
+     "fast": 7015128,
+     "fieldnorm": 1391661,
+     "idx": 2166669,
+     "other": 27066,
+     "pos": 1344,
+     "store": 24111728,
+     "term": 12316691
+    }
+   },
+   "stored_docs_blocks": {
+    "spans": 183760197,
+    "traces": 24098296
+   },
+   "text_fields": {
+    "input": {
+     "span_lists": 122323027,
+     "word_lists": 3309472,
+     "positions": 85168918
+    },
+    "output": {
+     "span_lists": 59623740,
+     "word_lists": 3260154,
+     "positions": 25626886
+    },
+    "error": {
+     "span_lists": 88567,
+     "word_lists": 1449,
+     "positions": 17823
+    }
+   },
+   "new_fields": {
+    "spans": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 0,
+      "span_lists": 0,
+      "word_lists": 0,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 0,
+      "p_out": 0,
+      "o_in": 0,
+      "o_out": 0,
+      "r_in": 0,
+      "r_out": 0,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "total": 0
+    },
+    "traces": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 0,
+      "span_lists": 0,
+      "word_lists": 0,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 0,
+      "p_out": 0,
+      "o_in": 0,
+      "o_out": 0,
+      "r_in": 0,
+      "r_out": 0,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "total": 0
+    }
+   }
+  },
+  "main-2": {
+   "store_bytes": 604993935,
+   "store_per_raw": 0.534191380851156,
+   "span_index_segments": 5,
+   "traces_index_segments": 5,
+   "files": {
+    "spans": {
+     "del": 112026,
+     "fast": 27705668,
+     "fieldnorm": 8030141,
+     "idx": 192657355,
+     "other": 27069,
+     "pos": 110814796,
+     "store": 183768125,
+     "term": 34824405
+    },
+    "traces": {
+     "del": 19825,
+     "fast": 7015205,
+     "fieldnorm": 1391661,
+     "idx": 2164172,
+     "other": 27066,
+     "pos": 1344,
+     "store": 24118384,
+     "term": 12316693
+    }
+   },
+   "stored_docs_blocks": {
+    "spans": 183760197,
+    "traces": 24104936
+   },
+   "text_fields": {
+    "input": {
+     "span_lists": 122323027,
+     "word_lists": 3309472,
+     "positions": 85168918
+    },
+    "output": {
+     "span_lists": 59623740,
+     "word_lists": 3260154,
+     "positions": 25626886
+    },
+    "error": {
+     "span_lists": 88567,
+     "word_lists": 1449,
+     "positions": 17823
+    }
+   },
+   "new_fields": {
+    "spans": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 0,
+      "span_lists": 0,
+      "word_lists": 0,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 0,
+      "p_out": 0,
+      "o_in": 0,
+      "o_out": 0,
+      "r_in": 0,
+      "r_out": 0,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "total": 0
+    },
+    "traces": {
+     "segments": 5,
+     "by_kind": {
+      "columns": 0,
+      "span_lists": 0,
+      "word_lists": 0,
+      "positions": 0,
+      "fieldnorms": 0
+     },
+     "by_field": {
+      "p_in": 0,
+      "p_out": 0,
+      "o_in": 0,
+      "o_out": 0,
+      "r_in": 0,
+      "r_out": 0,
+      "r_in_end": 0,
+      "r_out_end": 0,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "total": 0
+    }
+   }
+  }
+ },
+ "store_bytes_mean_of_2": {
+  "new": 604995787.5,
+  "main": 604991816.0
+ },
+ "new_minus_main_bytes": 3971.5,
+ "new_minus_main_points_of_raw": 0.000350671460706522,
+ "difference_of_the_two_loads_of_one_build_bytes": {
+  "new": 10965,
+  "main": 4238
+ },
+ "new_fields_bytes_all_kinds_both_indexes": {
+  "new-1": 1563,
+  "new-2": 1563
+ }
+}
