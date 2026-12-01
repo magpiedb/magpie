@@ -919,10 +919,20 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
                 for n in numbers {
                     assert!(n < limit && seen.insert(n), "piece number {n} of {id}: twice in the store, or not below next_piece {limit}");
                 }
-                // the end positions: where the cutter says each piece ends, and the last one is the positions of the text
+                // The end positions: the positions of the values up to each piece, each value tokenized alone (not what
+                // the cutter says of its own pieces); the last one is the positions of the whole text.
+                let mut at = 0u64;
+                let ends: Vec<u64> = values
+                    .iter()
+                    .map(|v| {
+                        cutter.words(v, &mut toks);
+                        at += toks.last().map_or(0, |t| t.pos as u64 + 1);
+                        at << 1
+                    })
+                    .collect();
+                assert_eq!(table, ends, "the {} of {id}", names[2]);
                 let cut = cutter.cut(text);
                 cutter.words(text, &mut toks);
-                assert_eq!(table, cut.pieces.iter().map(|p| (p.1 as u64) << 1).collect::<Vec<_>>(), "the {} of {id}", names[2]);
                 assert_eq!(table.last().map(|v| v >> 1), Some(toks.last().map_or(0, |t| t.pos as u64 + 1)));
                 assert_eq!(values.iter().map(|v| v.len()).scan(0, |at, n| { *at += n; Some(*at) }).collect::<Vec<_>>(), cut.pieces.iter().map(|p| p.0).collect::<Vec<_>>());
                 (cut_texts, two_runs) = (cut_texts + 1, two_runs + (own.len() > 1) as usize);

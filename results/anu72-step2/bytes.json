@@ -1,0 +1,461 @@
+{
+ "what": "ANU-72 build step 2 (F58): what the cut costs in bytes when every piece is the span's own (no pointer, no gain).\nReads the reports of `disk::parts` next to this file: parts-<data set>-off.json (the switch off: every store of the\nproduct) and parts-<data set>-cut.json (the test switch on), each of one load of\n`[CUT=1] bench/magpie/run.sh <data set> zstd9-b1048576` (the load, then the extra load). Prints bytes.json.\nNo times. Usage: python3 results/anu72-step2/bytes.py > results/anu72-step2/bytes.json",
+ "data_sets": {
+  "small": {
+   "raw_bytes": 1132541551,
+   "spans": 809982,
+   "loads": {
+    "off": {
+     "store_bytes": 604991998,
+     "store_per_raw": 0.5341896705386309,
+     "segments": {
+      "spans": 5,
+      "traces": 5
+     },
+     "span_documents": 809982,
+     "cut_texts": {
+      "r_in": {
+       "pieces": 0,
+       "texts_of_one_piece": 0,
+       "texts_with_a_recipe": 0
+      },
+      "r_out": {
+       "pieces": 0,
+       "texts_of_one_piece": 0,
+       "texts_with_a_recipe": 0
+      }
+     },
+     "values_of_input_and_output": {
+      "input": 809982,
+      "output": 809982
+     },
+     "texts_with_end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 0
+     },
+     "end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 0
+     },
+     "text_bytes_stored": {
+      "input": 610784634,
+      "output": 262539709
+     },
+     "stored_documents_before_compression": 1044724120,
+     "stored_documents_on_disk": 183767515,
+     "text_index": {
+      "input": {
+       "span_lists": 122323027,
+       "word_lists": 3309472,
+       "positions": 85168918
+      },
+      "output": {
+       "span_lists": 59623740,
+       "word_lists": 3260154,
+       "positions": 25626886
+      },
+      "error": {
+       "span_lists": 88567,
+       "word_lists": 1449,
+       "positions": 17823
+      }
+     },
+     "text_index_total": 299420036,
+     "fields_of_pieces": {
+      "own piece numbers (p_in, p_out)": 150,
+      "end positions (o_in, o_out)": 150,
+      "recipes (r_in, r_out)": 150,
+      "pointer terms and words fields (r_piece, w_in, w_out): empty": 225
+     },
+     "fields_of_pieces_by_field": {
+      "p_in": 75,
+      "p_out": 75,
+      "o_in": 75,
+      "o_out": 75,
+      "r_in": 75,
+      "r_out": 75,
+      "r_piece": 75,
+      "w_in": 75,
+      "w_out": 75
+     },
+     "columns_total": 27699089,
+     "traces_index_bytes": 47006638,
+     "files": {
+      "spans": {
+       "del": 112026,
+       "fast": 27706333,
+       "fieldnorm": 8030141,
+       "idx": 192657397,
+       "other": 29171,
+       "pos": 110814815,
+       "store": 183768125,
+       "term": 34824624
+      },
+      "traces": {
+       "del": 19825,
+       "fast": 7017006,
+       "fieldnorm": 1391661,
+       "idx": 2165169,
+       "other": 29168,
+       "pos": 1382,
+       "store": 24108026,
+       "term": 12317129
+      }
+     }
+    },
+    "cut": {
+     "store_bytes": 614884799,
+     "store_per_raw": 0.542924715174534,
+     "segments": {
+      "spans": 5,
+      "traces": 5
+     },
+     "span_documents": 809982,
+     "cut_texts": {
+      "r_in": {
+       "pieces": 761400,
+       "texts_of_one_piece": 180363,
+       "texts_with_a_recipe": 388942
+      },
+      "r_out": {
+       "pieces": 592954,
+       "texts_of_one_piece": 458437,
+       "texts_with_a_recipe": 525680
+      }
+     },
+     "values_of_input_and_output": {
+      "input": 1182440,
+      "output": 877256
+     },
+     "texts_with_end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 3249
+     },
+     "end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 3249
+     },
+     "text_bytes_stored": {
+      "input": 610784634,
+      "output": 262536460
+     },
+     "stored_documents_before_compression": 1047741594,
+     "stored_documents_on_disk": 185794340,
+     "text_index": {
+      "input": {
+       "span_lists": 122323027,
+       "word_lists": 3309472,
+       "positions": 85168918
+      },
+      "output": {
+       "span_lists": 59623740,
+       "word_lists": 3260154,
+       "positions": 25626886
+      },
+      "error": {
+       "span_lists": 88567,
+       "word_lists": 1449,
+       "positions": 17823
+      }
+     },
+     "text_index_total": 299420036,
+     "fields_of_pieces": {
+      "own piece numbers (p_in, p_out)": 2159179,
+      "end positions (o_in, o_out)": 3538306,
+      "recipes (r_in, r_out)": 2159179,
+      "pointer terms and words fields (r_piece, w_in, w_out): empty": 225
+     },
+     "fields_of_pieces_by_field": {
+      "p_in": 955351,
+      "p_out": 1203828,
+      "o_in": 2010155,
+      "o_out": 1528151,
+      "r_in": 955351,
+      "r_out": 1203828,
+      "r_piece": 75,
+      "w_in": 75,
+      "w_out": 75
+     },
+     "columns_total": 35555303,
+     "traces_index_bytes": 47016332,
+     "files": {
+      "spans": {
+       "del": 112026,
+       "fast": 35562606,
+       "fieldnorm": 8030141,
+       "idx": 192657397,
+       "other": 29177,
+       "pos": 110814815,
+       "store": 185794949,
+       "term": 34824624
+      },
+      "traces": {
+       "del": 19825,
+       "fast": 7015359,
+       "fieldnorm": 1391661,
+       "idx": 2166815,
+       "other": 29174,
+       "pos": 1382,
+       "store": 24117717,
+       "term": 12317131
+      }
+     }
+    }
+   },
+   "cut_minus_off": {
+    "store_bytes": 9892801,
+    "store_points_of_raw": 0.8735,
+    "stored_documents_on_disk": 2026825,
+    "stored_documents_on_disk_points_of_raw": 0.179,
+    "stored_documents_before_compression": 3017474,
+    "text_index_total": 0,
+    "fields_of_pieces": {
+     "own piece numbers (p_in, p_out)": 2159029,
+     "end positions (o_in, o_out)": 3538156,
+     "recipes (r_in, r_out)": 2159029,
+     "pointer terms and words fields (r_piece, w_in, w_out): empty": 0
+    },
+    "fields_of_pieces_points_of_raw": {
+     "own piece numbers (p_in, p_out)": 0.1906,
+     "end positions (o_in, o_out)": 0.3124,
+     "recipes (r_in, r_out)": 0.1906,
+     "pointer terms and words fields (r_piece, w_in, w_out): empty": 0.0
+    },
+    "all_fields_of_pieces": 7856214,
+    "all_fields_of_pieces_points_of_raw": 0.6937,
+    "pieces": 1354354,
+    "texts_cut": 914622,
+    "fields_of_pieces_bytes_for_each_piece": 5.8,
+    "stored_documents_on_disk_bytes_for_each_piece": 1.5
+   }
+  },
+  "dev": {
+   "raw_bytes": 3147583,
+   "spans": 1331,
+   "loads": {
+    "off": {
+     "store_bytes": 2604121,
+     "store_per_raw": 0.8273398985824997,
+     "segments": {
+      "spans": 1,
+      "traces": 1
+     },
+     "span_documents": 1331,
+     "cut_texts": {
+      "r_in": {
+       "pieces": 0,
+       "texts_of_one_piece": 0,
+       "texts_with_a_recipe": 0
+      },
+      "r_out": {
+       "pieces": 0,
+       "texts_of_one_piece": 0,
+       "texts_with_a_recipe": 0
+      }
+     },
+     "values_of_input_and_output": {
+      "input": 1331,
+      "output": 1331
+     },
+     "texts_with_end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 0
+     },
+     "end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 0
+     },
+     "text_bytes_stored": {
+      "input": 1885945,
+      "output": 835930
+     },
+     "stored_documents_before_compression": 3052012,
+     "stored_documents_on_disk": 463691,
+     "text_index": {
+      "input": {
+       "span_lists": 421115,
+       "word_lists": 347543,
+       "positions": 347618
+      },
+      "output": {
+       "span_lists": 222612,
+       "word_lists": 346853,
+       "positions": 123738
+      },
+      "error": {
+       "span_lists": 236,
+       "word_lists": 287,
+       "positions": 116
+      }
+     },
+     "text_index_total": 1810118,
+     "fields_of_pieces": {
+      "own piece numbers (p_in, p_out)": 28,
+      "end positions (o_in, o_out)": 28,
+      "recipes (r_in, r_out)": 28,
+      "pointer terms and words fields (r_piece, w_in, w_out): empty": 0
+     },
+     "fields_of_pieces_by_field": {
+      "p_in": 14,
+      "p_out": 14,
+      "o_in": 14,
+      "o_out": 14,
+      "r_in": 14,
+      "r_out": 14,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "columns_total": 50523,
+     "traces_index_bytes": 143159,
+     "files": {
+      "spans": {
+       "del": 265,
+       "fast": 51961,
+       "fieldnorm": 12248,
+       "idx": 659476,
+       "other": 27260,
+       "pos": 471683,
+       "store": 463813,
+       "term": 744435
+      },
+      "traces": {
+       "del": 201,
+       "fast": 41926,
+       "fieldnorm": 7161,
+       "idx": 8584,
+       "other": 27257,
+       "pos": 231,
+       "store": 44974,
+       "term": 42646
+      }
+     }
+    },
+    "cut": {
+     "store_bytes": 2640565,
+     "store_per_raw": 0.8389183065228145,
+     "segments": {
+      "spans": 1,
+      "traces": 1
+     },
+     "span_documents": 1331,
+     "cut_texts": {
+      "r_in": {
+       "pieces": 2002,
+       "texts_of_one_piece": 220,
+       "texts_with_a_recipe": 719
+      },
+      "r_out": {
+       "pieces": 1652,
+       "texts_of_one_piece": 851,
+       "texts_with_a_recipe": 1235
+      }
+     },
+     "values_of_input_and_output": {
+      "input": 2614,
+      "output": 1748
+     },
+     "texts_with_end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 9
+     },
+     "end_bytes": {
+      "r_in_end": 0,
+      "r_out_end": 9
+     },
+     "text_bytes_stored": {
+      "input": 1885945,
+      "output": 835921
+     },
+     "stored_documents_before_compression": 3063790,
+     "stored_documents_on_disk": 475174,
+     "text_index": {
+      "input": {
+       "span_lists": 421115,
+       "word_lists": 347543,
+       "positions": 347618
+      },
+      "output": {
+       "span_lists": 222612,
+       "word_lists": 346853,
+       "positions": 123738
+      },
+      "error": {
+       "span_lists": 236,
+       "word_lists": 287,
+       "positions": 116
+      }
+     },
+     "text_index_total": 1810118,
+     "fields_of_pieces": {
+      "own piece numbers (p_in, p_out)": 7667,
+      "end positions (o_in, o_out)": 9620,
+      "recipes (r_in, r_out)": 7667,
+      "pointer terms and words fields (r_piece, w_in, w_out): empty": 0
+     },
+     "fields_of_pieces_by_field": {
+      "p_in": 2862,
+      "p_out": 4805,
+      "o_in": 4687,
+      "o_out": 4933,
+      "r_in": 2862,
+      "r_out": 4805,
+      "r_piece": 0,
+      "w_in": 0,
+      "w_out": 0
+     },
+     "columns_total": 75393,
+     "traces_index_bytes": 143237,
+     "files": {
+      "spans": {
+       "del": 265,
+       "fast": 76836,
+       "fieldnorm": 12248,
+       "idx": 659476,
+       "other": 27263,
+       "pos": 471683,
+       "store": 475295,
+       "term": 744435
+      },
+      "traces": {
+       "del": 201,
+       "fast": 41926,
+       "fieldnorm": 7161,
+       "idx": 8582,
+       "other": 27260,
+       "pos": 231,
+       "store": 45055,
+       "term": 42648
+      }
+     }
+    }
+   },
+   "cut_minus_off": {
+    "store_bytes": 36444,
+    "store_points_of_raw": 1.1578,
+    "stored_documents_on_disk": 11483,
+    "stored_documents_on_disk_points_of_raw": 0.3648,
+    "stored_documents_before_compression": 11778,
+    "text_index_total": 0,
+    "fields_of_pieces": {
+     "own piece numbers (p_in, p_out)": 7639,
+     "end positions (o_in, o_out)": 9592,
+     "recipes (r_in, r_out)": 7639,
+     "pointer terms and words fields (r_piece, w_in, w_out): empty": 0
+    },
+    "fields_of_pieces_points_of_raw": {
+     "own piece numbers (p_in, p_out)": 0.2427,
+     "end positions (o_in, o_out)": 0.3047,
+     "recipes (r_in, r_out)": 0.2427,
+     "pointer terms and words fields (r_piece, w_in, w_out): empty": 0.0
+    },
+    "all_fields_of_pieces": 24870,
+    "all_fields_of_pieces_points_of_raw": 0.7901,
+    "pieces": 3654,
+    "texts_cut": 1954,
+    "fields_of_pieces_bytes_for_each_piece": 6.81,
+    "stored_documents_on_disk_bytes_for_each_piece": 3.14
+   }
+  }
+ }
+}
