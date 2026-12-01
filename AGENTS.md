@@ -22,6 +22,7 @@ Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main 
 - A product, not a project: a company must be able to run it for years (failure, upgrades, security).
 - A measured loss gets a plan to win, never "close".
 - If you need a resource (a machine, an account, a key), ask for it.
+- A bug: first reproduce it (a test that fails), then fix it, then a review by another model, then merge. Never fix a bug you did not see fail.
 
 ## Rule 1: no claim without proof
 
