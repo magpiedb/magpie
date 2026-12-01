@@ -47,9 +47,11 @@
 //       owner of such a piece is found by its number, the segment by `Ctx::own`, and in it the span by a binary
 //       search in the column `p_first` (in a segment the piece numbers grow with the document number:
 //       `Ctx::in_order`). No list of a trace is read.
-// On an index with no stitches `Phrase` is exact for every phrase, but a span that has all the words of the phrase
-// is a candidate, and on real chat data that is most of what today's query reads: measured, it is slower than
-// step 1d there (results/pieces-1e-split-*.json, `search_only`). That is why the stitches are in the index.
+// On an index with no stitches `Phrase` is exact for every phrase, but every span with a pointer that has all the
+// words of the phrase is a candidate: that is most of what today's query reads, and each needs its recipe and the
+// pieces of its trace. With own rough timers (results/pieces-1e-split-*-search-only.json, a busy machine) the
+// count of a phrase took 2.2 to 3.6 times today's time on five of the seven data sets. That is why the stitches
+// are in the index.
 //
 // The work is counted here while the query runs (`Work`): every list entry and look-up of the pass too (step 1d
 // counted Tantivy's plain query by a second walk).
