@@ -195,8 +195,11 @@ struct Cfg {
     /// `Gen::cut_needles`). Only `model_cut` has it on. With it off the generator takes the same random numbers as
     /// before it was there, so the cases of the other tests did not change.
     cut: bool,
+    /// Spans get the keys that `serde_json` itself reads in another way in some builds (`Gen::reserved`): in their
+    /// attributes and in their events. Only `model_json` has it on; with it off the generator is as before.
+    json: bool,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -1722,7 +1725,62 @@ impl Gen {
             _ => Some(self.object(0)),
         };
         self.events(&mut s);
+        if self.cfg.json {
+            self.reserved(&mut s);
+        }
         s
+    }
+
+    /// `Cfg::json`. A key that `serde_json` reads in its own way when one of its features is on in the build:
+    /// with `raw_value`, an object whose FIRST key is `$serde_json::private::RawValue` is read as the JSON that
+    /// the string under the key holds (or is an error); `arbitrary_precision` has `$serde_json::private::Number`.
+    /// The tests of this crate are built with `raw_value` on (Cargo.toml), as `magpie-server` is through axum.
+    /// The store must give such a span back as it was written: from the index, from a replay of the write log
+    /// (the crash copies), from an export that is loaded again. The reference never reads JSON, so it holds the
+    /// span as written. Before, the generator made no such key (its keys are `KEYS`), and a store that read the
+    /// key in the other way passed every test.
+    fn reserved(&mut self, s: &mut Span) {
+        const RESERVED: [&str; 2] = ["$serde_json::private::RawValue", "$serde_json::private::Number"];
+        let mut under = |g: &mut Gen| -> (String, Value) {
+            let v = match g.r.below(7) {
+                0 => json!("1"),
+                1 => json!("{\"a\":[1,2.5]}"),
+                2 => json!("not JSON {"),
+                3 => json!(5),
+                4 => json!({"deep": [1.5, null, 0.30000000000000004]}),
+                5 => json!("12.50"),
+                _ => json!("null"),
+            };
+            (g.r.pick(&RESERVED).to_string(), v)
+        };
+        if self.r.chance(60) {
+            let (key, v) = under(self);
+            let mut attrs = match s.attributes.take() {
+                Some(Value::Object(m)) => m,
+                _ => serde_json::Map::new(),
+            };
+            match self.r.below(3) {
+                // the key at the top (it sorts before every other key of the generator but "$x": the first key)
+                0 => drop(attrs.insert(key, v)),
+                // under a plain key, alone, and with a key after it
+                1 => drop(attrs.insert("wrapped".into(), Value::Object([(key, v)].into_iter().collect()))),
+                _ => drop(attrs.insert("wrapped".into(), Value::Object([(key, v), ("z after".to_string(), json!(true))].into_iter().collect()))),
+            }
+            s.attributes = Some(Value::Object(attrs));
+            JSON_MADE[0].fetch_add(1, Ordering::Relaxed);
+        }
+        if self.r.chance(60) {
+            let (key, v) = under(self);
+            let mut events = match s.events.take() {
+                Some(Value::Array(list)) => list,
+                _ => Vec::new(),
+            };
+            let (key2, v2) = under(self);
+            events.push(Value::Object([(key, v), ("name".to_string(), json!("log"))].into_iter().collect()));
+            events.push(json!({"name": "nested", "attributes": Value::Object([(key2, v2)].into_iter().collect())}));
+            s.events = Some(Value::Array(events));
+            JSON_MADE[1].fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn end(&mut self, s: &mut Span) {
@@ -3847,7 +3905,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 m.vis = m.cur.clone();
                 verify(&ctx(c, "reopened with uncommitted writes"), &st, &m.vis, &g.tids, &[]);
             }
-            1 => crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g),
+            1 => {
+                JSON_MADE[2].fetch_add(cfg.json as usize, Ordering::Relaxed);
+                crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g)
+            }
             _ => {}
         }
         log!("C");
@@ -4068,6 +4129,10 @@ fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
 }
 
 /// What the drops of all cases did: calls, spans dropped, traces dropped, traces cut, segments removed whole.
+/// `Cfg::json`: spans made with a reserved key in their attributes, in their events; crash checks of such a case
+/// (each opens a copy of the store, which applies the write log again).
+static JSON_MADE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
 /// The least number of spans read back and compared, for each of the first five names of `READ_BACK_NAMES`, in
 /// `model_small` and in `model_cut`.
 const READ_BACK_FLOOR: u64 = 30;
@@ -4354,7 +4419,7 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -4399,7 +4464,7 @@ fn model_small() {
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false }, 12, 20, 40));
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
@@ -4409,7 +4474,7 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
     print_moves("model_retention");
     let n = print_session_scores("model_retention");
@@ -4423,7 +4488,7 @@ fn model_retention() {
 fn model_big_traces() {
     // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
-    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false }, 1 + seed as usize % 3, 20, 8));
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
     let largest = LARGEST_TRACE.load(Ordering::Relaxed);
     // This test alone (2026-11-30): see the line it prints.
@@ -4438,7 +4503,7 @@ fn model_big_traces() {
 #[test]
 fn model_cut() {
     par(seeds(5000..5024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n: Vec<usize> = CUTS.iter().map(|n| n.load(Ordering::Relaxed)).collect();
@@ -4461,10 +4526,27 @@ fn model_cut() {
     }
 }
 
+/// JSON that a build can read in two ways (finding 1 of the review of ANU-72 change 3a-1). The spans carry the
+/// keys that `serde_json` reads in its own way with one of its features on, in their attributes and their events
+/// (`Gen::reserved`); the tests of this crate are built with that feature on. Every span must come back as it was
+/// written: after a commit, after a reopen, from a crash copy (a replay of the write log), read-only, and from an
+/// export loaded into a new store. With and without cut texts (references).
+#[test]
+fn model_json() {
+    par(seeds(6000..6016), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true };
+        run_case(seed, cfg, 2 + seed as usize % 4, 8, 15)
+    });
+    let n = [0, 1, 2].map(|i| JSON_MADE[i].load(Ordering::Relaxed));
+    eprintln!("model_json: spans with a reserved key in their attributes: {}, in their events: {}; crash checks (a replay of the log): {}", n[0], n[1], n[2]);
+    // This test alone (2026-12-02): see the line it prints.
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] >= 200 && n[1] >= 200 && n[2] >= 6), "the generator makes too few spans with a reserved key, or too few crash checks: {n:?}");
+}
+
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
     print_moves("model_deletes");
     let n = print_session_scores("model_deletes");

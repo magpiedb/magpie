@@ -299,7 +299,7 @@ fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, Stri
             // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
             let req: ExportTraceServiceRequest = serde_json::from_str(line).map_err(|e| format!("not an OTLP/JSON trace request: {e}"))?;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.
-            if req.resource_spans.is_empty() && serde_json::from_str::<Value>(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
+            if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
             }
             let (spans, reasons) = genai::spans(req);
@@ -312,7 +312,8 @@ fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, Stri
             }
         }
         Format::Langsmith => {
-            let run: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
+            // The plain reader: a key of a run is a key (magpiedb json.rs).
+            let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {e}"))?;
             let (span, scores) = langsmith::map(&run)?;
             span.validate().map_err(|e| e.to_string())?;
             for s in scores {
@@ -330,7 +331,7 @@ fn json_of<T: Serialize>(v: &T) -> String {
 
 /// Why a line is not a Magpie span and not a score: the error of the kind it looks like.
 fn not_magpie(line: &str, not_span: &serde_json::Error, not_score: &serde_json::Error) -> String {
-    let v = match serde_json::from_str::<Value>(line) {
+    let v = match magpiedb::internals::plain_json(line) {
         Err(e) => return format!("not JSON: {e}"),
         Ok(v) => v,
     };

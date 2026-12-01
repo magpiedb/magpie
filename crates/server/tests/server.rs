@@ -406,3 +406,28 @@ async fn store_that_cannot_write_gets_503() {
     assert_eq!(serde_json::from_slice::<Value>(&resp).unwrap()["code"], 14);
     e.finish();
 }
+
+/// The server is built with the feature `raw_value` of `serde_json` on (axum asks for it), and with it
+/// `serde_json` reads an object whose first key is `$serde_json::private::RawValue` in its own way. A span that
+/// comes with such a key, as an attribute and as an attribute of an event, must be stored and given back as it
+/// came. Before, every read of the span gave it with no events at all (the stored events could not be read), and
+/// a replay of the write log gave other attributes. The answers are compared as text: this test is built with
+/// the same feature, so its own reader of `Value` would change them.
+#[tokio::test]
+async fn a_reserved_json_key_is_a_plain_key() {
+    let e = env("reserved-key", 16 << 20);
+    let key = "$serde_json::private::RawValue";
+    let mut sp = span(0x21, 1, None, "chat", 0, vec![s(key, "1"), s("plain", "x")]);
+    sp.events = vec![Event { name: "log".into(), time_unix_nano: T0, attributes: vec![s(key, "{\"a\":1}"), i("n", 2)], ..Default::default() }];
+    let (status, _, _) = e.otlp(request(vec![sp]).encode_to_vec(), "application/x-protobuf", false).await;
+    assert_eq!(status, StatusCode::OK);
+    e.store.commit().unwrap();
+    let (status, _, body) = e.call(Request::get(format!("/v1/traces/{}", hexid(0x21, 16))).body(Body::empty()).unwrap()).await;
+    let text = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains(r#""$serde_json::private::RawValue":"1""#), "the attribute is not in the answer as it came: {text}");
+    assert!(text.contains(r#""$serde_json::private::RawValue":"{\"a\":1}""#), "the attribute of the event is not in the answer as it came (are the events there at all?): {text}");
+    let (_, _, body) = e.call(Request::post("/v1/count").header("content-type", "application/json").body(Body::from(r#"{"filter":{"attributes":{"$serde_json::private::RawValue":"1"}}}"#)).unwrap()).await;
+    assert_eq!(String::from_utf8(body).unwrap(), r#"{"count":1}"#);
+    e.finish();
+}

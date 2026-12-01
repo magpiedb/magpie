@@ -48,11 +48,28 @@ pub(crate) fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::
 
 /// `[["path", value], ...]` or `{"path": value, ...}`.
 fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(String, serde_json::Value)>, D::Error> {
-    match Option::<serde_json::Value>::deserialize(d)? {
+    match crate::json::optional(d)? {
         None => Ok(vec![]),
         Some(serde_json::Value::Object(m)) => Ok(m.into_iter().collect()),
-        Some(v) => serde_json::from_value(v)
-            .map_err(|e| serde::de::Error::custom(format!("attributes must be an object or an array of [path, value] pairs: {e}"))),
+        // The pairs are taken apart by hand: `from_value` would read each value with the reader of `Value`, which
+        // reads a reserved key in its own way in some builds (json.rs).
+        Some(v) => {
+            let bad = |what: String| serde::de::Error::custom(format!("attributes must be an object or an array of [path, value] pairs: {what}"));
+            let serde_json::Value::Array(pairs) = v else { return Err(bad(format!("it is {v}"))) };
+            pairs
+                .into_iter()
+                .map(|pair| match pair {
+                    serde_json::Value::Array(mut p) if p.len() == 2 && p[0].is_string() => {
+                        let value = p.pop().expect("two values");
+                        match p.pop() {
+                            Some(serde_json::Value::String(path)) => Ok((path, value)),
+                            _ => unreachable!("checked above"),
+                        }
+                    }
+                    other => Err(bad(format!("{other} is not a [path, value] pair"))),
+                })
+                .collect()
+        }
     }
 }
 

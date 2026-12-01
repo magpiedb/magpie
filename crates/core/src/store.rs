@@ -2539,6 +2539,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
         let tpath = path.join(TRACES_DIR);
+        crate::json::check_build()?;
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
@@ -2765,6 +2766,7 @@ impl Store {
 
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
     fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<PathBuf>) -> Result<Store> {
+        crate::json::check_build()?;
         let what = path.as_ref().map_or("the store".to_string(), |p| p.display().to_string());
         // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
         // folder. (A folder that does not know the name says "not there".)

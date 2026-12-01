@@ -469,7 +469,7 @@ fn parse_json(s: &str) -> Option<Value> {
     if !(t.starts_with('{') || t.starts_with('[')) {
         return None;
     }
-    serde_json::from_str::<Value>(s).ok().filter(|v| v.is_object() || v.is_array())
+    magpiedb::internals::plain_json(s).ok().filter(|v| v.is_object() || v.is_array())
 }
 
 pub(crate) fn obj(kvs: Vec<KeyValue>) -> Attrs {
@@ -587,6 +587,15 @@ fn ms(ns: u64) -> i64 {
 mod tests {
     use super::*;
     use opentelemetry_proto::tonic::trace::v1::{span::Event, Status as OtelStatus};
+
+    /// A JSON string of a client with a key that `serde_json` reads in its own way in this build (axum turns the
+    /// feature `raw_value` on): the value is the value of the text.
+    #[test]
+    fn a_json_string_is_read_as_it_is() {
+        let text = r#"[{"content":{"$serde_json::private::RawValue":"1"},"role":"user"},{"$serde_json::private::RawValue":"x {","k":2}]"#; // keys in order
+        let v = parse_json(text).expect("a JSON list");
+        assert_eq!(serde_json::to_string(&v).unwrap(), text);
+    }
 
     fn kv(k: &str, v: Value) -> KeyValue {
         let value = match v {

@@ -683,3 +683,117 @@ fn a_span_read_back_is_not_priced_or_masked_again() -> Result<()> {
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- after the review of change 3a-1
+
+/// Spans whose `attributes` and `events` hold every kind of JSON value: nested objects and lists, integers, large
+/// integers, floats that need an exact round trip, `null`, booleans, strings with escapes. And the two keys that
+/// `serde_json` itself reads in another way when one of its features is on in the build (`raw_value`: an object
+/// whose first key is `$serde_json::private::RawValue` is read as the JSON that the value holds;
+/// `arbitrary_precision` has `$serde_json::private::Number`). Cargo turns a feature on for every crate of a build
+/// when one crate asks for it (axum asks for `raw_value`), so the store must read such a key as any other key.
+fn json_spans() -> Vec<Span> {
+    let mut a = sp("j", "a", 1, "one");
+    a.attributes = Some(serde_json::json!({
+        "nested": {"$serde_json::private::RawValue": "1"},
+        "deep": {"list": [1, -2, 0.1, [true, false, null, {"x": {"y": "z"}}], "text"], "int": 9007199254740993u64, "neg": -9007199254740993i64, "float": 0.30000000000000004, "tiny": 5e-324, "third": 1.0000000000000002},
+        "escapes": "quote \" back \\ slash / tab \t line \n sep \u{2028} nul \u{0} é 日本 🙂",
+        "none": null, "yes": true, "no": false,
+        "$serde_json::private::Number": "12.50",
+        "num": {"$serde_json::private::Number": "7"},
+    }));
+    a.events = Some(serde_json::json!([
+        {"name": "exception", "attributes": {"$serde_json::private::RawValue": "{\"a\":[1,2]}", "n": 1.5}},
+        {"$serde_json::private::RawValue": "null"},
+        [1, {"k": {"$serde_json::private::Number": "7"}}],
+        "text", 3, null, 0.30000000000000004
+    ]));
+    // The whole value is an object with the key first.
+    let mut b = sp("j", "b", 2, "two");
+    b.attributes = Some(serde_json::json!({"$serde_json::private::RawValue": "[1,2]"}));
+    b.events = Some(serde_json::json!([{"$serde_json::private::RawValue": "true"}]));
+    // Not a string under the key, and more keys after it: a build that reads the key in its own way cannot read the
+    // record at all.
+    let mut c = sp("k", "c", 3, "three");
+    c.attributes = Some(serde_json::json!({"$serde_json::private::RawValue": 5, "z": {"$serde_json::private::RawValue": {"deep": [1.5]}}}));
+    c.events = Some(serde_json::json!([{"$serde_json::private::RawValue": "not JSON {", "after": 1}]));
+    vec![a, b, c]
+}
+
+/// What a store gives for the spans of `json_spans`: the two traces, each span alone, the export, and counts of
+/// filters on attribute paths.
+#[derive(Debug, PartialEq)]
+struct JsonView {
+    traces: Vec<Span>,
+    alone: Vec<Option<Span>>,
+    export: String,
+    counts: Vec<u64>,
+}
+
+fn json_view(st: &Store) -> Result<JsonView> {
+    let mut traces = st.get_trace("j")?;
+    traces.extend(st.get_trace("k")?);
+    let alone = [("j", "a"), ("j", "b"), ("k", "c")].iter().map(|(t, s)| st.get_span(t, s)).collect::<Result<Vec<_>>>()?;
+    let mut export = String::new();
+    for chunk in st.export(&ExportQuery::default())? {
+        export.push_str(&chunk?);
+    }
+    let paths = [
+        ("nested.$serde_json::private::RawValue", serde_json::json!("1")),
+        ("$serde_json::private::RawValue", serde_json::json!("[1,2]")),
+        ("$serde_json::private::RawValue", serde_json::json!(5)),
+        ("$serde_json::private::Number", serde_json::json!("12.50")),
+        ("num.$serde_json::private::Number", serde_json::json!("7")),
+        ("deep.float", serde_json::json!(0.30000000000000004)),
+        ("deep.third", serde_json::json!(1.0000000000000002)),
+        ("yes", serde_json::json!(true)),
+        ("nested", serde_json::json!(1)),
+    ];
+    let counts = paths.into_iter().map(|(path, v)| st.count(&Filter { attributes: vec![(path.to_string(), v)], ..Default::default() })).collect::<Result<Vec<_>>>()?;
+    Ok(JsonView { traces, alone, export, counts })
+}
+
+/// Finding 1 of the review. An accepted span must be the same span after a crash: the store that applies its write
+/// log again gives, for every span, `get_trace`, `get_span`, the export and the filters on attribute paths as the
+/// store that committed without a crash, and both give the spans that were written. With `Disk` and `Os`, with
+/// references (the cut switch) and without. With the feature `raw_value` of `serde_json` on in the build, the
+/// replay read `{"nested": {"$serde_json::private::RawValue": "1"}}` as `{"nested": 1}`.
+#[test]
+fn json_values_survive_recovery() -> Result<()> {
+    let _together = together();
+    let written = json_spans();
+    for (durability, name) in [(Durability::Disk, "disk"), (Durability::Os, "os")] {
+        for cut in [false, true] {
+            let ctx = format!("{name}, cut {cut}");
+            let d = dir(&format!("json-{name}-{cut}"));
+            testing::CUT_TEXTS.set(cut);
+            testing::READ_BACK.set(false);
+            let st = Store::open(&d, opts(durability))?;
+            st.write(written[..2].to_vec())?;
+            st.upsert(written[2..].to_vec())?;
+            let stopped = d.with_extension("stopped");
+            let _ = std::fs::remove_dir_all(&stopped);
+            copy_dir(&d, &stopped);
+            st.commit()?;
+            let before = json_view(&st)?;
+            st.close()?;
+            for (got, want) in before.traces.iter().zip(&written) {
+                assert!(got.attributes == want.attributes, "{ctx}: span {}: the store that committed does not give the span that was written:\n attributes written {:?}\n attributes read    {:?}", want.span_id, want.attributes, got.attributes);
+                assert!(got.events == want.events, "{ctx}: span {}: the store that committed does not give the span that was written:\n events written {:?}\n events read    {:?}", want.span_id, want.events, got.events);
+            }
+            assert!(before.traces == written, "{ctx}: the store that committed does not give the spans that were written");
+            assert_eq!(before.counts, [1, 1, 1, 1, 1, 1, 1, 1, 0], "{ctx}");
+            let again = Store::open(&stopped, opts(durability)).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after the crash: {e}")))?;
+            let after = json_view(&again)?;
+            again.close()?;
+            for (got, want) in after.traces.iter().zip(&before.traces) {
+                assert!(got.attributes == want.attributes, "{ctx}: span {}: an accepted span changed at recovery:\n attributes before {:?}\n attributes after  {:?}", want.span_id, want.attributes, got.attributes);
+                assert!(got.events == want.events, "{ctx}: span {}: an accepted span changed at recovery:\n events before {:?}\n events after  {:?}", want.span_id, want.events, got.events);
+            }
+            assert!(after == before, "{ctx}: the store after the crash is not the store that committed (get_trace, get_span, the export, or a count of an attribute filter)");
+            std::fs::remove_dir_all(&stopped)?;
+            std::fs::remove_dir_all(&d)?;
+        }
+    }
+    Ok(())
+}

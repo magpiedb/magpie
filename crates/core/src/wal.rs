@@ -233,33 +233,37 @@ pub(crate) fn empty_spool(store_dir: &Path) {
     }
 }
 
-/// The op of a record. With `refs`, for a record of spans: also the place of each span in the record. The spans are
-/// then read one by one from their own bytes (one fast pass finds the bytes), not two times.
-fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
-    use serde::de::IgnoredAny;
-    use serde_json::value::RawValue;
-    #[derive(Deserialize)]
-    enum At<'a> {
-        Spans {
-            replace: bool,
-            #[serde(borrow)]
-            spans: Vec<&'a RawValue>,
-        },
-        Scores(IgnoredAny),
-        DeleteTrace(IgnoredAny),
-        DropBefore(IgnoredAny),
-        Delete(IgnoredAny),
-    }
-    if refs {
-        if let Ok(At::Spans { replace, spans: raw }) = serde_json::from_slice::<At>(body) {
-            let (mut spans, mut places) = (Vec::with_capacity(raw.len()), Vec::with_capacity(raw.len()));
-            for r in raw {
-                let text = r.get();
-                spans.push(serde_json::from_str::<Span>(text)?);
-                let at = HEADER + (text.as_ptr() as usize - body.as_ptr() as usize);
-                let len = u32::try_from(text.len()).map_err(serde::de::Error::custom)?;
-                places.push(Place { at: at as u64, len, crc: crc32fast::hash(text.as_bytes()) });
+/// The two ways a record of spans starts (`Wal::encode`; the same bytes as serde writes for `OpRef::Spans`).
+const SPANS_HEAD: [(&[u8], bool); 2] = [(br#"{"Spans":{"replace":false,"spans":["#, false), (br#"{"Spans":{"replace":true,"spans":["#, true)];
+const SPANS_END: &[u8] = b"]}}";
+
+/// The spans of a record of spans, each with its place in the record: a walk over the list, one span after the
+/// other, with the plain reader of `serde_json` (it says where each value ends). None: the record is not laid out
+/// as `encode` writes it, or a span cannot be read; the caller then reads the record whole, which gives the error.
+fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
+    let (head, replace) = SPANS_HEAD.iter().find(|(head, _)| body.starts_with(head))?;
+    let (mut at, mut spans, mut places) = (head.len(), Vec::new(), Vec::new());
+    if body[at..] != *SPANS_END {
+        loop {
+            let mut one = serde_json::Deserializer::from_slice(&body[at..]).into_iter::<Span>();
+            spans.push(one.next()?.ok()?);
+            let end = at + one.byte_offset();
+            places.push(Place { at: (HEADER + at) as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });
+            match body.get(end)? {
+                b',' => at = end + 1,
+                _ if body[end..] == *SPANS_END => break,
+                _ => return None,
             }
+        }
+    }
+    Some((*replace, spans, places))
+}
+
+/// The op of a record. With `refs`, for a record of spans: also the place of each span in the record (a record
+/// in another layout than `encode` writes gives its spans and no place: no code makes one).
+fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
+    if refs {
+        if let Some((replace, spans, places)) = spans_with_places(body) {
             return Ok((Op::Spans { replace, spans }, places));
         }
     }
@@ -363,8 +367,7 @@ impl Wal {
             // The bytes that `serde_json::to_writer(op)` writes (test `a_record_of_spans_is_coded_span_by_span`),
             // made span by span: so the place of each span is known.
             OpRef::Spans { replace, spans } => {
-                let head: &[u8] = if *replace { br#"{"Spans":{"replace":true,"spans":["# } else { br#"{"Spans":{"replace":false,"spans":["# };
-                buf.extend_from_slice(head);
+                buf.extend_from_slice(SPANS_HEAD[usize::from(*replace)].0);
                 places.reserve(if refs { spans.len() } else { 0 });
                 for (i, span) in spans.iter().enumerate() {
                     if i > 0 {
@@ -378,7 +381,7 @@ impl Wal {
                         places.push(Place { at: at as u64, len: record_len(buf.len() - at)?, crc: crc32fast::hash(&buf[at..]) });
                     }
                 }
-                buf.extend_from_slice(b"]}}");
+                buf.extend_from_slice(SPANS_END);
             }
             _ => serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?,
         }
@@ -740,14 +743,38 @@ mod tests {
         }
         let rec = Wal::encode(&OpRef::DeleteTrace("t"), true).unwrap();
         assert!(matches!(decode(&rec.bytes[HEADER..], true).unwrap(), (Op::DeleteTrace(t), p) if t == "t" && p.is_empty()));
-        // A record of spans in another layout (spaces, the fields in another order): the same spans, and places
-        // that are the bytes of each span.
+        // A record of spans in another layout (spaces, the fields in another order; no code writes one): the same
+        // spans, read as a whole record, and no place.
         let body = br#" { "Spans" : { "spans" : [ {"traceId":"t","spanId":"a","kind":"k","startedAt":1} , {"traceId":"t","spanId":"b","kind":"k","startedAt":2} ], "replace" : true } } "#;
         let (Op::Spans { replace: true, spans }, places) = decode(body, true).unwrap() else { panic!("not spans") };
-        assert_eq!(spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-        for (place, span) in places.iter().zip(&spans) {
-            let at = place.at as usize - HEADER;
-            assert_eq!(&serde_json::from_slice::<Span>(&body[at..at + place.len as usize]).unwrap(), span);
+        assert_eq!((spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), places.len()), (vec!["a", "b"], 0));
+    }
+
+    /// The bytes of a record of spans are the bytes that `main` at 4adb084 wrote (it gave the whole `OpRef` to
+    /// serde: `old` below is that code), for a fixed batch whose text is written out here. And a record that
+    /// `main` wrote, with the keys that `serde_json` reads in its own way in some builds, is read back as the same
+    /// spans, with references and without: every value as its text says.
+    #[test]
+    fn a_record_has_the_bytes_of_main_and_a_record_of_main_reads_back() {
+        const PLAIN: &str = r#"{"traceId":"t2","spanId":"s2","parentSpanId":"p","name":"n","kind":"k","model":null,"userId":null,"sessionId":null,"service":null,"environment":null,"tags":["a"],"startedAt":-5,"endedAt":7,"inputTokens":3,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"","output":"out ] } ,","attributes":null,"events":null}"#;
+        let fixed = format!(r#"{{"Spans":{{"replace":true,"spans":[{},{PLAIN}]}}}}"#, crate::json::PROBE);
+        let spans: Vec<Span> = [crate::json::PROBE, PLAIN].iter().map(|text| serde_json::from_str(text).unwrap()).collect();
+        // The spans are what the text says (the first one: `json::tests`).
+        assert_eq!((spans[1].span_id.as_str(), spans[1].started_at, spans[1].ended_at, spans[1].output.as_str(), &spans[1].attributes), ("s2", -5, Some(7), "out ] } ,", &None));
+        assert_eq!(spans[0].attributes.as_ref().unwrap()["n"]["$serde_json::private::RawValue"], serde_json::Value::String("1".into()));
+        let op = OpRef::Spans { replace: true, spans: &spans };
+        let old = serde_json::to_vec(&op).unwrap();
+        for refs in [false, true] {
+            let rec = Wal::encode(&op, refs).unwrap();
+            assert_eq!(std::str::from_utf8(&rec.bytes[HEADER..]).unwrap(), fixed, "refs {refs}: the bytes of a record changed");
+            assert_eq!(&rec.bytes[HEADER..], &old[..]);
+            let (Op::Spans { replace: true, spans: back }, places) = decode(fixed.as_bytes(), refs).unwrap() else { panic!("not spans") };
+            assert_eq!(back, spans, "refs {refs}: a record of `main` is not read back as its spans");
+            assert_eq!(places, rec.spans);
+            if refs {
+                let texts: Vec<&str> = places.iter().map(|p| &fixed[p.at as usize - HEADER..p.at as usize - HEADER + p.len as usize]).collect();
+                assert_eq!(texts, [crate::json::PROBE, PLAIN]);
+            }
         }
     }
 
