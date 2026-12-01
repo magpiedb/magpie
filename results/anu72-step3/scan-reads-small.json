@@ -1,0 +1,85 @@
+{
+  "queries": [
+    {
+      "answer": 102,
+      "query": "words, one rare word",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 20054,
+      "query": "words, one common word",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 836,
+      "query": "words, the three words of the phrase (three parts)",
+      "stored_spans_read_by_the_scan": 2743866,
+      "text_bytes_read_by_the_scan": 2353486119,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 381,
+      "query": "phrase of three words",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 102,
+      "query": "contains, one piece (the rare word without its first and last letter)",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 381,
+      "query": "contains, several pieces (the phrase without its first and last letter)",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 102,
+      "query": "prefix, one piece (the rare word without its last letter)",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 381,
+      "query": "prefix, several pieces (the phrase without its last letter)",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 0,
+      "query": "errorText, one common word (the error text is never cut)",
+      "stored_spans_read_by_the_scan": 0,
+      "text_bytes_read_by_the_scan": 0,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 3677,
+      "query": "words, one common word, and a kind",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    },
+    {
+      "answer": 0,
+      "query": "words, one common word, and a trace id that no span has",
+      "stored_spans_read_by_the_scan": 914622,
+      "text_bytes_read_by_the_scan": 784495373,
+      "the_same_answer_by_both_searches": true
+    }
+  ],
+  "segments_of_the_span_index": 5,
+  "spans": 809982,
+  "store": "../../bench/magpie/index/small-zstd9-b1048576-cut",
+  "what": "What the scan search of pieces reads (crates/core/tests/scan_reads.rs, ANU-72 build step 3, gate 2). Counts, no times. A store that cut its texts, every piece own. One part of a text condition reads each live span with a cut input once and each with a cut output once: the first row is the count of cut texts of the store. In an AND, Tantivy does not ask a later part or condition for a segment where an earlier one has no span."
+}

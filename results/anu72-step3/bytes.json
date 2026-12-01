@@ -1,0 +1,270 @@
+{
+ "what": "ANU-72 build step 3, gate 1 (F60): what the four empty fields of schema 11 cost in bytes (`x_in`, `x_out`,\n`pv_in`, `pv_out`). Reads the reports of `disk::parts` next to this file: parts-<data set>-main.json (`main` at\n5220396, schema 10) and parts-<data set>-new.json (this branch, schema 11, both test switches off), each of one load\nof `bench/magpie/run.sh <data set> zstd9-b1048576` (the load, then the extra load), back to back. Prints bytes.json.\nNo times. Usage: python3 results/anu72-step3/bytes.py > results/anu72-step3/bytes.json",
+ "data_sets": {
+  "small": {
+   "raw_bytes": 1132541551,
+   "spans": 809982,
+   "loads": {
+    "main": {
+     "store_bytes": 604997308,
+     "store_per_raw": 0.5341943591083309,
+     "segments": {
+      "spans": 5,
+      "traces": 5
+     },
+     "index_bytes": {
+      "spans": 557900530,
+      "traces": 47011946
+     },
+     "meta_json_and_other_small_files": {
+      "spans": 29171,
+      "traces": 29168
+     },
+     "the_four_new_fields": {
+      "spans": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      },
+      "traces": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      }
+     },
+     "files": {
+      "spans": {
+       "del": 112026,
+       "fast": 27706333,
+       "fieldnorm": 8030141,
+       "idx": 192657397,
+       "other": 29171,
+       "pos": 110814815,
+       "store": 183768125,
+       "term": 34824624
+      },
+      "traces": {
+       "del": 19826,
+       "fast": 7016362,
+       "fieldnorm": 1391661,
+       "idx": 2166217,
+       "other": 29168,
+       "pos": 1382,
+       "store": 24112929,
+       "term": 12317131
+      }
+     }
+    },
+    "new": {
+     "store_bytes": 605005971,
+     "store_per_raw": 0.5342020082758094,
+     "segments": {
+      "spans": 5,
+      "traces": 5
+     },
+     "index_bytes": {
+      "spans": 557900680,
+      "traces": 47018800
+     },
+     "meta_json_and_other_small_files": {
+      "spans": 29947,
+      "traces": 29944
+     },
+     "the_four_new_fields": {
+      "spans": {
+       "x_in": 75,
+       "x_out": 75,
+       "pv_in": 0,
+       "pv_out": 0
+      },
+      "traces": {
+       "x_in": 150,
+       "x_out": 150,
+       "pv_in": 0,
+       "pv_out": 0
+      }
+     },
+     "files": {
+      "spans": {
+       "del": 112026,
+       "fast": 27706333,
+       "fieldnorm": 8030141,
+       "idx": 192657425,
+       "other": 29947,
+       "pos": 110814827,
+       "store": 183768125,
+       "term": 34824770
+      },
+      "traces": {
+       "del": 19825,
+       "fast": 7016205,
+       "fieldnorm": 1391661,
+       "idx": 2167212,
+       "other": 29944,
+       "pos": 1404,
+       "store": 24118703,
+       "term": 12317423
+      }
+     }
+    }
+   },
+   "new_minus_main": {
+    "store_bytes": 8663,
+    "store_points_of_raw": 0.00076,
+    "span_index_bytes": 926,
+    "the_four_new_fields_in_both_indexes": 450,
+    "meta_json_of_both_indexes": 1552,
+    "the_rest": 6661,
+    "the_rest_is": "bytes of fields that this step did not change, almost all in the traces index (summaries, their lists, their stored documents): see by_field. The order of the summaries follows the times of the commits of a load. A second load of the same build was not made to show how much two loads differ",
+    "by_field": {
+     "spans.span_lists.x_in": 8,
+     "spans.span_lists.x_out": 8,
+     "spans.word_lists.x_in": 67,
+     "spans.word_lists.x_out": 67,
+     "traces.columns.tr_error_count": 21,
+     "traces.columns.tr_span_count": -122,
+     "traces.columns.trace_num": -56,
+     "traces.span_lists.tr_facts": 496,
+     "traces.span_lists.tr_has_error": 464,
+     "traces.span_lists.tr_session": 7,
+     "traces.span_lists.tr_user": -28,
+     "traces.span_lists.trace_id": -2,
+     "traces.span_lists.x_in": 16,
+     "traces.span_lists.x_out": 16,
+     "traces.word_lists.x_in": 134,
+     "traces.word_lists.x_out": 134,
+     "traces.stored_docs.blocks": 5760,
+     "traces.stored_docs.places_of_blocks": 14
+    }
+   }
+  },
+  "dev": {
+   "raw_bytes": 3147583,
+   "spans": 1331,
+   "loads": {
+    "main": {
+     "store_bytes": 2604209,
+     "store_per_raw": 0.8273678565426233,
+     "segments": {
+      "spans": 1,
+      "traces": 1
+     },
+     "index_bytes": {
+      "spans": 2401403,
+      "traces": 143247
+     },
+     "meta_json_and_other_small_files": {
+      "spans": 27260,
+      "traces": 27257
+     },
+     "the_four_new_fields": {
+      "spans": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      },
+      "traces": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      }
+     },
+     "files": {
+      "spans": {
+       "del": 265,
+       "fast": 51961,
+       "fieldnorm": 12248,
+       "idx": 659476,
+       "other": 27260,
+       "pos": 471683,
+       "store": 463813,
+       "term": 744435
+      },
+      "traces": {
+       "del": 201,
+       "fast": 41925,
+       "fieldnorm": 7161,
+       "idx": 8599,
+       "other": 27257,
+       "pos": 231,
+       "store": 45047,
+       "term": 42647
+      }
+     }
+    },
+    "new": {
+     "store_bytes": 2605666,
+     "store_per_raw": 0.8278307514051257,
+     "segments": {
+      "spans": 1,
+      "traces": 1
+     },
+     "index_bytes": {
+      "spans": 2401403,
+      "traces": 143151
+     },
+     "meta_json_and_other_small_files": {
+      "spans": 28036,
+      "traces": 28033
+     },
+     "the_four_new_fields": {
+      "spans": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      },
+      "traces": {
+       "x_in": 0,
+       "x_out": 0,
+       "pv_in": 0,
+       "pv_out": 0
+      }
+     },
+     "files": {
+      "spans": {
+       "del": 265,
+       "fast": 51961,
+       "fieldnorm": 12248,
+       "idx": 659476,
+       "other": 28036,
+       "pos": 471683,
+       "store": 463813,
+       "term": 744435
+      },
+      "traces": {
+       "del": 201,
+       "fast": 41926,
+       "fieldnorm": 7161,
+       "idx": 8583,
+       "other": 28033,
+       "pos": 231,
+       "store": 44966,
+       "term": 42648
+      }
+     }
+    }
+   },
+   "new_minus_main": {
+    "store_bytes": 1457,
+    "store_points_of_raw": 0.04629,
+    "span_index_bytes": 776,
+    "the_four_new_fields_in_both_indexes": 0,
+    "meta_json_of_both_indexes": 1552,
+    "the_rest": -95,
+    "the_rest_is": "bytes of fields that this step did not change, almost all in the traces index (summaries, their lists, their stored documents): see by_field. The order of the summaries follows the times of the commits of a load. A second load of the same build was not made to show how much two loads differ",
+    "by_field": {
+     "traces.span_lists.tr_has_error": -16,
+     "traces.span_lists.tr_session": 1,
+     "traces.span_lists.tr_user": 3,
+     "traces.span_lists.trace_id": -3,
+     "traces.stored_docs.blocks": -81
+    }
+   }
+  }
+ }
+}
