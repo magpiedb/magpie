@@ -596,6 +596,11 @@ pub mod testing {
     pub static PURGE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// How often a merge of `purge_deleted` lost such a race, in this process.
     pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// `Store::open` of a writer stops after it has read the commit numbers of the two indexes, and waits there
+    /// while this is true (`WAITING_IN_OPEN` then says that an open is there). For the test of a second writer on a
+    /// live store: its own test file, because every open of the process waits.
+    pub static HOLD_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub static WAITING_IN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The purge as it was before ANU-65, to count the difference: every segment is written again alone.
     pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
@@ -2027,13 +2032,29 @@ impl Store {
         let (reader, treader) = (reader(&index)?, reader(&tindex)?);
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
+        if testing::HOLD_OPEN.load(Relaxed) {
+            testing::WAITING_IN_OPEN.store(true, Relaxed);
+            while testing::HOLD_OPEN.load(Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
         let front = {
-            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
+            // The writer locks FIRST. `Wal::open` deletes log files that the last commit covers and starts a new one:
+            // a second writer on a live store must be refused before it gets there. It once opened the log with
+            // the commit number it had read a moment before, saw a gap, and deleted the log file of the live store.
+            let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
+            let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
+            let (wal, replay) = match Wal::open(&path, span_seq, opts.durability == Durability::Disk) {
+                Ok(log) => log,
+                Err(e) => {
+                    // never drop an index writer without this (F24)
+                    let (_, _) = (traces.wait_merging_threads(), spans.wait_merging_threads());
+                    return Err(e);
+                }
+            };
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
             let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
-            let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
-            let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
             remove_unfinished(&tindex, &tpath)?;
             remove_unfinished(&index, &path)?;
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
