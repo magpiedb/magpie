@@ -2309,3 +2309,51 @@ In ms, a common word, list of spans, each needle: today 0.52 to 1.5, with pieces
 2. only a text that repeats goes to pieces, so data with few repeats keeps today's index and today's times.
 
 **Limits.** The bench's indexes, not a store: no write log, no deletes, 1 to 19 segments, and on these data sets every segment covers the whole time range, so a list reads every segment today and with pieces. Warm runs only in the ratios (cold runs are in the files). One thread. `real-lmcache` and `real-lmcache-new` hold the same runs (F47): they are not two independent measurements. The data set `real-swe-smith` with full history is made by the bench from `real-swe-smith`, not recorded that way.
+
+## F52. Pieces, step 1c: a list of words on the span makes a word search as fast as today; "pieces only for text that repeats" costs bytes; phrases stay slow where text does not repeat
+
+**Status: MEASURED** (bytes, counted steps and checked answers: `results/pieces-1c-*.json`, table `results/pieces-1c-TABLES.md`, planted bugs `results/pieces-planted-bugs-step1c.jsonl`; times: `results/pieces-time-1c-*.json`, table `results/pieces-time-1c-TABLES.md`, script and order of the runs `results/pieces-time-1c-run.sh`, `-run.log`). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, step 1c. One machine; the times on AC power with nothing else running, one thread.
+
+**What was tried** (bench only, each behind a switch, on the seven data sets of F51).
+- **W, words per span.** Each span also has the words of its text that is in pieces, in a field with span ids only (no positions, no counts). A word search, and each one-word part of a words query, reads the span documents only.
+- **The first filter of a phrase.** Before the search in the pieces, the spans that hold every word of the phrase (from W).
+- **R, pieces only for text that repeats.** A long text goes to pieces only when a share of its bytes (0.25, 0.5, 0.75) is in pieces that the trace has seen before; else it stays on the span as today.
+
+Every answer of every config equals a scan of the raw texts: 0 wrong, in the counted runs (28 indexes) and in the 21 timed files. 23 planted bugs, all caught.
+
+**Times with W** (every long text as pieces; time with pieces / time today; a cell is `step 1b / W`; the list of the 50 newest spans, and for the count where named).
+
+| Kind of search | `heavy` | `small` | `real-swe-smith` | `real-wildchat` | `real-lmcache-new` | `real-lmcache` | `real-swe-smith`, full history |
+|---|---|---|---|---|---|---|---|
+| word: common, list | 14.3 / **1.18** | 18.4 / **1.05** | 17.1 / **1.08** | 13.0 / **1.14** | 5.0 / **1.02** | 2.4 / **1.03** | 6.4 / **1.11** |
+| word: common, count | 259 / **0.88** | 153 / **0.91** | 212 / **0.86** | 175 / **0.86** | 238 / **0.96** | 69.9 / **1.07** | 66.4 / **1.00** |
+| two words, list | 27.5 / **1.07** | 34.6 / **0.98** | 32.2 / **0.99** | 29.8 / **1.07** | 13.9 / **1.00** | 6.88 / **1.15** | 13.5 / **1.04** |
+| word: rare, list | 1.85 / 1.74 | 2.61 / 1.02 | 1.52 / 1.08 | 1.77 / 1.08 | 1.12 / 1.05 | 1.07 / 1.05 | 1.15 / 1.09 |
+| phrase: every match inside a piece or inline, list | 1.82 / 1.82 | 3.61 / 3.64 | 2.87 / 2.87 | 3.05 / 3.06 | 2.52 / 2.52 | 0.64 / 0.64 | 0.66 / 0.66 |
+| phrase: not in the data, list | 5.11 / 5.08 | 7.25 / 7.25 | 2.33 / 2.35 | 3.55 / 3.54 | 4.40 / 4.33 | 1.55 / 1.55 | 0.69 / 0.69 |
+| letters inside a word, list | 1.18 / 1.29 | 3.03 / 1.91 | 1.05 / 1.10 | 1.15 / 1.13 | 0.97 / 1.10 | 0.77 / 1.09 | 0.82 / 1.09 |
+
+- **W repairs the word search**: 0.98 to 1.18 of today's time for the list of a common word or of two words, 0.86 to 1.07 for the count of a common word. Counted steps: exactly today's (x1.00 on all 28 indexes).
+- One needle stands out: the one word that is in most spans of `real-wildchat`. Its count takes 0.002 ms today and 0.71 ms with W (356 times); its list 7.6 ms and 9.8 ms. One needle; not looked into.
+- **W does not change a phrase**, as expected: a phrase that is in the data takes 0.15 to 0.95 of today's time where text repeats, and 1.5 to 10 times today's time on the other five data sets.
+- **The filter is mixed.** It makes every phrase kind slower on `heavy`, `real-wildchat` (but one), `real-lmcache` and the full-history set (for example `heavy`, a phrase of 10 positions: 1.49 to 2.15). It helps six of seven phrase kinds on `real-lmcache-new` by 8 to 23% and one kind on `small` (three words from three texts: 10.2 to 3.24). It is off; a rule for when to use it is open.
+
+**Bytes** (store bytes / raw bytes; zstd 9 and 1 MB blocks, today's default; `results/pieces-1c-TABLES.md` section 1).
+
+| Data set | Today | Step 1b | W | R 0.25 | W + R 0.25 |
+|---|---|---|---|---|---|
+| `heavy` | 0.424 | 0.177 | **0.304** | 0.251 | 0.339 |
+| `small` | 0.457 | 0.397 | 0.521 | 0.405 | 0.484 |
+| `real-swe-smith` | 0.332 | 0.279 | 0.335 | 0.344 | 0.367 |
+| `real-wildchat` | 0.618 | 0.608 | 0.721 | 0.649 | 0.675 |
+| `real-lmcache-new` | 0.373 | 0.332 | 0.397 | 0.388 | 0.410 |
+| `real-lmcache` | 0.268 | 0.028 | **0.051** | 0.037 | 0.057 |
+| `real-swe-smith`, full history | 0.247 | 0.033 | **0.057** | 0.041 | 0.062 |
+
+- With W, `heavy` is at 0.304: under the smallest rival of our own runs (OpenObserve 0.33, MARKET.md section 5; its run is older and on other code of ours, so this is not a claim yet). Real agent traces with the whole history are 4 to 5 times smaller than today.
+- **W costs what today's span lists cost**: 2.3 to 12.6% of raw, because it holds the same (word, span) pairs a second time next to the lists of the pieces. So on the four data sets with few repeats W is larger than today, by 0.3 to 10.3 points.
+- **R does not work.** A text that repeats is kept and indexed two times (on the span when first seen, then as pieces): 2.7 to 26.7% of the text bytes at share 0.25 (`results/pieces-1c-TABLES.md`, section 4). R alone is larger than today on three data sets, and W + R is larger than today on all four with few repeats. No share is best.
+
+**What it says, and the next shape.** The two losses of pieces have one cause: text that is new, and that only one span has, is taken off its span. Then its words need a second list (bytes) and its phrases need the step back to the span (time). So the next shape (step 1d, not measured) keeps a new piece of text in the span that brings it, indexed with positions as today, and only a piece that an earlier span of the trace holds becomes a pointer, with its words in the W list. A store with no repeats is then today's index. The search of the pointers is the search of F51, which is faster than today where text repeats.
+
+**Limits.** As F51: the bench's indexes, not a store; warm runs; one thread; one round. The zstd 9 bytes are the stored documents written again, not a second index (checked against step 1b: at most 0.008% of raw apart). `real-lmcache` and `real-lmcache-new` hold the same runs.

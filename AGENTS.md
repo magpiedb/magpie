@@ -121,7 +121,9 @@ node bench/magpie/pieces-scrub.mjs results/pieces-real-real-*.json results/piece
 DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture   # what a page of 50 rows with previews reads: stored spans, summaries, MB to unpack
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 3 --block-bytes 16384   # a scale run with other doc store settings (here: the old default; the scale results before F50 have it)
 target/release/magpie-bench pieces <spans.ndjson> <work dir> <out.json> keep no-count && target/release/magpie-bench pieces-time <work dir> <out.json> [join=piece|scan]   # ANU-72: timed searches with pieces against today (quiet machine, AC power); the work dir holds real text: delete it
-node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md   # the table of those files
+node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md   # the table of those files (`... pieces-time-table.mjs 1c > results/pieces-time-1c-TABLES.md` for step 1c)
+DATA=<abs data dir> bench/magpie/pieces1c.sh <data set> [full-history]   # ANU-72 step 1c: bytes, counted steps, checked answers for W and R (no times) -> results/pieces-1c-*.json; table: node bench/magpie/pieces-table1c.mjs
+RUNS=all bench/magpie/pieces1c-time.sh <data set> [full-history]   # its timed run (quiet machine, AC power): the search of step 1b, W, W with the filter
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer

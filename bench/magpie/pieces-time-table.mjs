@@ -1,11 +1,36 @@
 // The table of the timed pieces searches (ANU-72): results/pieces-time-<data>-<run>.json -> markdown on stdout.
 // usage: node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md
 import fs from 'node:fs'
+//        node bench/magpie/pieces-time-table.mjs 1c > results/pieces-time-1c-TABLES.md   (step 1c: the search of step 1b, W, W with the first filter)
 const DATA = ['heavy', 'small', 'real-swe-smith', 'real-wildchat', 'real-lmcache-new', 'real-lmcache', 'real-swe-smith-full-history']
-const RUNS = ['auto-r1', 'auto-r2', 'piece', 'scan']
-const load = (d, r) => { try { return JSON.parse(fs.readFileSync(`results/pieces-time-${d}-${r}.json`, 'utf8')) } catch { return null } }
+const C = process.argv[2] === '1c'
+const RUNS = C ? ['all-1b', 'all-w', 'all-w-filter'] : ['auto-r1', 'auto-r2', 'piece', 'scan']
+const load = (d, r) => { try { return JSON.parse(fs.readFileSync(`results/pieces-time-${C ? '1c-' : ''}${d}-${r}.json`, 'utf8')) } catch { return null } }
 const ms = (g, side) => g ? (g[`${side}_ms_sum`] / g.needles).toFixed(3) : '-'
 const ratio = g => g ? String(g.pieces_per_today_of_the_sums) : '-'
+if (C) {
+  // Step 1c: one table for each kind of answer; a cell is `1b / W / W with the filter`, time with pieces / time today.
+  let wrong = 0
+  const runs = Object.fromEntries(DATA.map(d => [d, RUNS.map(r => load(d, r))]))
+  for (const d of DATA) for (const r of runs[d]) wrong += r?.runs_with_a_wrong_answer ?? 0
+  const kinds = [...new Set(DATA.flatMap(d => Object.keys(runs[d][0]?.by_group ?? {})))].sort()
+  const out = [
+    '# Search times with pieces against today: step 1b, W, W with the first filter (ANU-72, step 1c)',
+    '',
+    'Made by `node bench/magpie/pieces-time-table.mjs 1c` from `results/pieces-time-1c-*.json` (runs of `bench/magpie/pieces1c-time.sh` with `RUNS=all`: every long text as pieces; script and order of the runs: `results/pieces-time-1c-run.sh`, `-run.log`).',
+    'One machine, AC power, nothing else running, one thread, throw-away indexes (not a store). Each time is the median of 7 warm runs of one needle; a cell is from the sums over the needles of a kind.',
+    'A cell: time with pieces / time today, for `the search of step 1b` / `W` (the words of the pieced texts in a list on the span) / `W with the first filter of a phrase`. Above 1: slower than today.',
+    '',
+  ]
+  for (const [kind, title] of [['spans', 'The 50 newest spans that match'], ['count', 'The count of the spans that match'], ['traces', 'The count and the 50 newest traces with a span that matches']]) {
+    out.push(`## ${title}`, '', `| Kind of search | ${DATA.join(' | ')} |`, `|---|${DATA.map(() => '---').join('|')}|`)
+    for (const k of kinds) out.push(`| ${k} | ${DATA.map(d => runs[d].map(r => ratio(r?.by_group?.[k]?.[kind])).join(' / ')).join(' | ')} |`)
+    out.push('')
+  }
+  out.push(`Runs with a wrong answer, all files: ${wrong}.`, '')
+  console.log(out.join('\n'))
+  process.exit(0)
+}
 let wrong = 0
 const out = [
   '# Search times with pieces against today (ANU-72, step 1b)',
