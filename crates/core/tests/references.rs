@@ -172,6 +172,11 @@ fn pending_spans_are_read_back() -> Result<()> {
         st.write(vec![sp("v", "z", 7, "seven")])?;
         let back = testing::read_back(&st)?;
         assert_eq!(ids(&back), [("t", "c"), ("t", "a"), ("u", "b"), ("u", "b"), ("v", "z")], "{name}");
+        // A write after a read-back goes to the end of the file, and the next read-back gives it too. (A read
+        // through the handle that appends would move the place of the next record.)
+        st.write(vec![sp("w", "s", 8, "eight")])?;
+        let mut back = testing::read_back(&st)?;
+        assert_eq!(back.pop().map(|s| (s.trace_id, s.span_id)), Some(("w".to_string(), "s".to_string())), "{name}");
         assert!(back[0].input.contains("four again") && back[1].input.contains("one again"), "{name}: the version that an upsert replaced was read back");
         assert_eq!((back[0].cost, back[0].cost_computed), (Some(3.0873075), true), "{name}: the cost as it was settled before the log record");
         st.commit()?;
@@ -181,8 +186,8 @@ fn pending_spans_are_read_back() -> Result<()> {
         }
         let n = testing::read_back_counts(&st);
         let place = [(Durability::Os, 0), (Durability::Disk, 1), (Durability::None, 2)].iter().find(|p| p.0 == durability).unwrap().1;
-        // 3 + 5 by the check of the two commits, 5 by the call of the test.
-        assert_eq!((n[place], n.iter().sum::<u64>()), (13, 13), "{name}: {n:?}");
+        // 3 + 6 by the check of the two commits, 5 + 6 by the two calls of the test.
+        assert_eq!((n[place], n.iter().sum::<u64>()), (20, 20), "{name}: {n:?}");
         st.close()?;
         std::fs::remove_dir_all(&d)?;
         // One batch larger than `max_queued_bytes`: it goes in alone, and the store commits right after it. The
@@ -519,6 +524,67 @@ fn an_interrupted_spool_record() -> Result<()> {
         std::fs::remove_dir_all(&killed)?;
     }
     drop(st);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Bytes of the spool that changed under the running store: the read-back fails and the store fails, with NO mark
+/// (the mark is for the write log: nothing of the spool was promised over a restart). The next open is the plain
+/// open of a store with no log: its last commit.
+#[test]
+fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
+    let d = dir("spool-damaged");
+    let st = open(&d, opts(Durability::None), false)?;
+    st.write(vec![sp("c", "s", 1, "committed")])?;
+    st.commit()?;
+    st.write(vec![sp("a", "s", 2, "SPOOLEDTEXT")])?;
+    let (name, bytes) = files(&d, "spool").into_iter().find(|f| !f.1.is_empty()).expect("a record in the spool");
+    let at = bytes.windows(11).position(|w| w == b"SPOOLEDTEXT").expect("the text is in the spool");
+    {
+        use std::io::{Seek, Write};
+        let mut f = std::fs::OpenOptions::new().write(true).open(d.join("spool").join(&name))?;
+        f.seek(std::io::SeekFrom::Start(at as u64))?;
+        f.write_all(b"T")?;
+    }
+    let e = err(testing::read_back(&st));
+    assert!(e.contains("read back from the spool is damaged") && e.contains(&name), "{e}");
+    assert!(err(st.write(vec![sp("x", "s", 9, "late")])).contains("failed earlier"));
+    drop(st);
+    assert!(!d.join("wal/DAMAGED").exists(), "damaged bytes in the spool left the mark of the write log");
+    let st = open(&d, opts(Durability::None), true)?;
+    assert_eq!((st.span_count(), st.get_trace("c")?.len()), (1, 1));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A store that failed commits nothing more, also not on its commit timer. Here the writer thread gets an error in
+/// a batch of three spans after the first of them is in the index. The write was answered (its record is in the
+/// log). A commit on the timer after that would hold one span of the three and the number of their record: the
+/// log file would go, and the other two spans with it.
+#[test]
+fn a_failed_store_does_not_commit_on_the_timer() -> Result<()> {
+    let d = dir("failed-timer");
+    testing::FAIL_APPLY.set(true);
+    let st = open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(50)), ..opts(Durability::Os) }, false);
+    testing::FAIL_APPLY.set(false);
+    let st = st?;
+    st.write(vec![sp("a", "s", 1, "one"), sp("a", "t", 2, "two"), sp("a", "u", 3, "three")])?;
+    // Until the store has failed (the writer thread came to the batch), then many times the commit interval.
+    let start = std::time::Instant::now();
+    while st.write(vec![sp("probe", "s", 9, "probe")]).is_ok() {
+        assert!(start.elapsed().as_secs() < 60, "the store did not fail");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let stopped = d.with_extension("stopped");
+    let _ = std::fs::remove_dir_all(&stopped);
+    copy_dir(&d, &stopped);
+    drop(st);
+    let again = open(&stopped, opts(Durability::Os), true)?;
+    assert_eq!(again.get_trace("a")?.len(), 3, "an answered write of three spans has not all its spans after the store failed and was opened again: the failed store committed a part of it");
+    again.close()?;
+    std::fs::remove_dir_all(&stopped)?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

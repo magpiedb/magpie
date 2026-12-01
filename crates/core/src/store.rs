@@ -843,6 +843,9 @@ pub mod testing {
         /// The next append of a record to a write log or a spool that this thread makes (its next write) writes
         /// the first half of the record and fails.
         pub static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The writer thread of a store that this thread opens gets an error (not a panic) in its first batch of
+        /// spans, after it gave the first span of the batch to the index.
+        pub static FAIL_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Where a thread waits on a `Hold`, once. Place 1: the writer thread of the next store that this thread
         /// opens, at the start of its next commit that a caller asked for or the timer started. Place 2: this
         /// thread, in its next write, after its first look at the failed state of the store and before it takes
@@ -968,6 +971,8 @@ struct Writer {
     replaying: bool,
     /// `testing::HOLD`, place 1.
     hold: Option<Arc<testing::Hold>>,
+    /// `testing::FAIL_APPLY`.
+    fail_apply: bool,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1102,6 +1107,9 @@ impl Writer {
                     }
                     p.facts.push(fact, self.big_from);
                     self.index.add_document(doc)?;
+                    if std::mem::take(&mut self.fail_apply) {
+                        return Err(refuse("testing::FAIL_APPLY".into()));
+                    }
                 }
             }
             Prepared::Scores(docs) => {
@@ -1788,13 +1796,17 @@ impl Writer {
                         deadline = None;
                     }
                 }
-                // the commit timer (the retention timer is at the top of the loop)
-                None if deadline.is_some_and(|d| Instant::now() >= d) => {
+                // the commit timer (the retention timer is at the top of the loop). Never for a store that failed
+                // (D68): after an error in `apply` a part of a batch is in the index, and a commit would hold that
+                // part with the number of the whole record: the log file would go, and the rest of the batch with
+                // it (test `a_failed_store_does_not_commit_on_the_timer`).
+                None if deadline.is_some_and(|d| Instant::now() >= d) && shared.failed.lock().unwrap().is_none() => {
                     if let Err(e) = self.commit() {
                         fail(&shared, &e);
                     }
                     deadline = None;
                 }
+                None if deadline.is_some() && shared.failed.lock().unwrap().is_some() => deadline = None,
                 None => {}
                 Some(Msg::Drop { seq, cutoff, ack }) => {
                     let res = match failed(&shared) {
@@ -2653,6 +2665,7 @@ impl Store {
                 read_back: read_back.clone(),
                 replaying: true,
                 hold: None,
+                fail_apply: false,
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the
@@ -2686,7 +2699,9 @@ impl Store {
                 w.commit()?;
             }
             w.replaying = false;
-            w.hold = testing::take_hold(1); // after the commits of this open: it is for a commit of the writer thread
+            // After the commits of this open: the two are for the writer thread.
+            w.hold = testing::take_hold(1);
+            w.fail_apply = testing::FAIL_APPLY.get();
             *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);

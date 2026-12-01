@@ -480,12 +480,17 @@ impl Wal {
         self.broken.get_or_insert_with(|| "the write log is marked as damaged".into());
         let mut mark = File::create(self.dir.join(DAMAGED))?;
         mark.write_all(what.as_bytes())?;
-        mark.sync_all()?;
-        testing::MARK_FLUSHES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        File::open(&self.dir)?.sync_all()?; // the name of the mark
-        testing::MARK_FLUSHES[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        flushed(&mark, 0)?;
+        flushed(&File::open(&self.dir)?, 1)?; // the name of the mark
         Ok(())
     }
+}
+
+/// A flush of the mark (0) or of its folder (1) to the drive, counted for a test (`testing::MARK_FLUSHES`).
+fn flushed(f: &File, which: usize) -> std::io::Result<()> {
+    f.sync_all()?;
+    testing::MARK_FLUSHES[which].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
 }
 
 /// Why a read-back gave no span.
