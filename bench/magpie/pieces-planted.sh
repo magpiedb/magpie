@@ -6,6 +6,9 @@
 # (retime, commit-anywhere, small commits), and pieces with the time of their span: so a span and its pieces are
 # in two segments often, and step 1 "only in the segments that overlap in time" is tested. Counts only.
 # Exit 1 when a bug is not caught, or when the run with no bug fails.
+# The three bugs of the cutter (cut-inside-word, cut-after-backslash, seven-words) are not in this list any more:
+# the cutter is in the core (crates/core/src/cut.rs, ANU-72 build step 2), with no switch. They are planted there by
+# results/anu72-step2/plant.py, which also runs the test `cut_rules` of the bench.
 set -u
 cd "$(dirname "$0")"
 OUT=${1:-../../results/pieces-planted-bugs-step1b.jsonl}
@@ -19,7 +22,6 @@ mkdir -p "$WORK"
 : > "$OUT"
 STATUS=0
 for BUG in none end-mark-early left-without-end-mark right-without-start-mark no-run-border no-middle recipe-order \
-  cut-inside-word cut-after-backslash seven-words \
   anchor-border-early anchor-no-own-words piece-join-no-test lazy-input-only window-without-the-hour; do
   PIECES_PLANT=$BUG "$BIN" pieces ../../data/dev/spans.ndjson "$WORK/idx" "$WORK/$BUG.json" \
     retime=20000 commit-kb=200 group-kb=600 commit-anywhere span-time >"$WORK/$BUG.log" 2>&1

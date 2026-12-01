@@ -16,6 +16,7 @@
 //! ```
 
 mod contains;
+mod cut;
 mod dir;
 #[cfg(test)]
 mod disk;
@@ -51,27 +52,25 @@ pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability
 #[doc(hidden)]
 pub use store::testing;
 
-/// Not an API. The tokenizer and the schema of the store, for `magpie-bench pieces` (ANU-72): it measures a design
-/// with the store's own word rules and fields, in an index of its own. Nothing here changes what the store does.
+/// Not an API. The tokenizer, the cutter and the schema of the store, for `magpie-bench pieces` (ANU-72): it
+/// measures a design with the store's own word rules, cut rules and fields, in an index of its own. Nothing here
+/// changes what the store does.
 #[doc(hidden)]
 pub mod internals {
+    /// The cut of a long text into pieces: the one copy of the rules (cut.rs).
+    pub use crate::cut::{run_of, words_end, Cutter, Places, Tok, CUT_FROM, MIN_POSITIONS, TARGET};
     pub use crate::tokenizer::{analyzer, WordTokenizer, MAX_WORD_BYTES, NAME as TOKENIZER};
     /// The analyzer of the store's text fields, and its marks (schema 10; before: only in the bench, as `stay_analyzer`).
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
 
-    /// The fields of both indexes of a store, without the fields of pieces that schema 10 added (`p_in` to
-    /// `w_out`): the bench adds fields of its own with these names, and a name twice is a panic in Tantivy.
-    pub fn schema() -> tantivy::schema::Schema {
-        crate::span::before_pieces().build()
-    }
-
-    /// The schema of both indexes of a store, with every field.
+    /// The schema of both indexes of a store, with every field. The bench puts its own fields after these (and
+    /// takes the store's fields of pieces where it has the same field).
     pub fn store_schema() -> tantivy::schema::Schema {
         crate::span::schema()
     }
 
-    /// Makes the document of a span as the writer makes it, but for the trace number (`trace_num`), which the
-    /// writer adds. The schema can have more fields than the store's.
+    /// Makes the document of a span as the writer makes it when it cuts no text, but for the trace number
+    /// (`trace_num`), which the writer adds. The schema can have more fields than the store's.
     pub struct SpanDocs(crate::span::Fields);
 
     impl SpanDocs {
@@ -81,7 +80,7 @@ pub mod internals {
 
         pub fn doc(&self, mut span: crate::Span) -> crate::Result<tantivy::TantivyDocument> {
             span.normalize();
-            self.0.to_doc(span)
+            Ok(self.0.to_doc(span, None)?.0)
         }
     }
 }

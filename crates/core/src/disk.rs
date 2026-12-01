@@ -98,11 +98,13 @@ fn usage(s: &Searcher) -> Value {
     })
 }
 
-/// The stored documents of one index before compression: bytes of each stored field's values, and of the
+/// The stored documents of one index before compression: bytes of each stored field's values, how many values
+/// each field has (a text that is cut has one value of `input` or `output` for each piece), and the bytes of the
 /// documents as the doc store holds them (values plus field numbers and lengths).
 fn stored(s: &Searcher) -> Value {
     let schema = s.schema();
     let mut by: BTreeMap<String, u64> = BTreeMap::new();
+    let mut values: BTreeMap<String, u64> = BTreeMap::new();
     let (mut docs, mut doc_bytes) = (0u64, 0u64);
     for seg in s.segment_readers() {
         let store = seg.get_store_reader(2).unwrap();
@@ -116,10 +118,30 @@ fn stored(s: &Searcher) -> Value {
                     None => 8,
                 };
                 *by.entry(schema.get_field_name(field).to_string()).or_insert(0) += n as u64;
+                *values.entry(schema.get_field_name(field).to_string()).or_insert(0) += 1;
             }
         }
     }
-    json!({"docs": docs, "doc_bytes": doc_bytes, "value_bytes_by_field": by})
+    json!({"docs": docs, "doc_bytes": doc_bytes, "value_bytes_by_field": by, "values_by_field": values})
+}
+
+/// The texts of the span index that are cut into pieces (ANU-72; only a store written with the test switch
+/// `testing::CUT_TEXTS` has any): for the input and for the output, how many texts have a recipe, how many pieces
+/// they have, and how many of these texts are one piece. From the columns `r_in` and `r_out`, of the live spans.
+fn cut_texts(s: &Searcher) -> Value {
+    let mut by = Map::new();
+    for name in [f::PIECE_COLUMNS[4], f::PIECE_COLUMNS[5]] {
+        let (mut texts, mut pieces, mut of_one_piece) = (0u64, 0u64, 0u64);
+        for seg in s.segment_readers() {
+            let col = seg.fast_fields().u64(name).unwrap();
+            for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+                let n: u64 = col.values_for_doc(doc).map(|run| crate::cut::run_of(run).count() as u64).sum();
+                (texts, pieces, of_one_piece) = (texts + (n > 0) as u64, pieces + n, of_one_piece + (n == 1) as u64);
+            }
+        }
+        by.insert(name.to_string(), json!({"texts_with_a_recipe": texts, "pieces": pieces, "texts_of_one_piece": of_one_piece}));
+    }
+    Value::Object(by)
 }
 
 /// The text fields of the span index: words in the word lists, entries in the span lists (one per word and span),
@@ -167,13 +189,14 @@ fn parts() {
     let disk = st.disk_bytes().unwrap();
     let raw = std::env::var("DISK_DATA").ok().map(|p| raw(&p));
     out(&json!({
-        "what": "Bytes of a magpie store by part (crates/core/src/disk.rs, test `parts`). No times. `files`: sizes of the files, by the end of the file name. `tantivy`: Searcher::space_usage of each index, per kind of data and per field, summed over the segments. `stored_before_compression`: the stored documents as the doc store holds them before compression.",
+        "what": "Bytes of a magpie store by part (crates/core/src/disk.rs, test `parts`). No times. `files`: sizes of the files, by the end of the file name. `tantivy`: Searcher::space_usage of each index, per kind of data and per field, summed over the segments. `stored_before_compression`: the stored documents as the doc store holds them before compression, and how many values each stored field has. `cut_texts`: the texts that are cut into pieces (only with the test switch of ANU-72 build step 2), from the recipe columns.",
         "store": dir, "disk_bytes": disk, "raw": raw,
         "disk_per_raw": raw.as_ref().map(|r| disk as f64 / r["file_bytes"].as_u64().unwrap() as f64),
         "files": by_file,
         "tantivy": {"spans": usage(&spans), "traces": usage(&traces)},
         "stored_before_compression": {"spans": stored(&spans), "traces": stored(&traces)},
         "text_fields": text_counts(&st),
+        "cut_texts": cut_texts(&spans),
     }));
 }
 

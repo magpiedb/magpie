@@ -10,6 +10,9 @@
 # One line for each bug in results/pieces-planted-bugs-step1c.jsonl. Counts only.
 # Exit 1 when a bug is not caught, when a run with no bug fails, or when a kind of needle that a new rule needs is
 # made under 12 times.
+# The three bugs of the cutter (cut-inside-word, cut-after-backslash, seven-words) are not in this list any more:
+# the cutter is in the core (crates/core/src/cut.rs, ANU-72 build step 2), with no switch. They are planted there by
+# results/anu72-step2/plant.py, which also runs the test `cut_rules` of the bench.
 set -u
 cd "$(dirname "$0")"
 OUT=${1:-../../results/pieces-planted-bugs-step1c.jsonl}
@@ -24,7 +27,6 @@ mkdir -p "$WORK"
 : > "$OUT"
 STATUS=0
 for BUG in none end-mark-early left-without-end-mark right-without-start-mark no-run-border no-middle recipe-order \
-  cut-inside-word cut-after-backslash seven-words \
   anchor-border-early anchor-no-own-words piece-join-no-test lazy-input-only window-without-the-hour \
   words-input-only words-not-inline words-new-pieces-only \
   prefilter-input-only prefilter-both-fields prefilter-candidates-sure \

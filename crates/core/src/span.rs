@@ -13,6 +13,7 @@ use tantivy::schema::{
 };
 use tantivy::TantivyDocument;
 
+use crate::cut::{self, Cutter};
 use crate::prices::Prices;
 use crate::{tokenizer, Error, Result};
 
@@ -398,8 +399,9 @@ pub(crate) mod f {
     pub const SC_AT: &str = "sc_at";
     // commit record
     pub const CM_UNDO: &str = "cm_undo";
-    // Pieces (ANU-72, docs/DESIGN-PIECES.md 2.1), on span documents. The format has them from schema 10 on;
-    // nothing writes them yet (build step 1).
+    // Pieces (ANU-72, docs/DESIGN-PIECES.md 2.1), on span documents. The format has them from schema 10 on. A
+    // writer fills the first eight for a text that it cuts (build step 2: only with the test switch
+    // `testing::CUT_TEXTS`); nothing writes `r_piece` and the words fields yet (no pointers).
     /// The numbers of the span's own pieces of the input / the output, as runs; for each own piece its end
     /// position and if a gap follows it; the recipe: all pieces of the text in order, as runs.
     pub const PIECE_COLUMNS: [&str; 6] = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out"];
@@ -539,6 +541,15 @@ pub(crate) struct Fields {
     pub sc_type: Field,
     pub sc_author: Field,
     pub sc_eval: Field,
+    // Pieces, each for the input and for the output (`f::PIECE_COLUMNS`, `f::PIECE_ENDS`).
+    /// The numbers of the span's own pieces, as runs (`cut::runs`).
+    pub p: [Field; 2],
+    /// For each own piece: `end position << 1 | gap`.
+    pub o: [Field; 2],
+    /// The recipe: the numbers of all pieces of the text in order, as runs.
+    pub r: [Field; 2],
+    /// The end bytes of a text that is cut.
+    pub r_end: [Field; 2],
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -561,8 +572,7 @@ pub(crate) fn schema() -> Schema {
 }
 
 /// The schema without the fields of pieces (`f::PIECE_COLUMNS` and the three after it), which come last.
-/// `internals::schema` gives it to the bench, which adds fields of its own with the same names.
-pub(crate) fn before_pieces() -> SchemaBuilder {
+fn before_pieces() -> SchemaBuilder {
     // One untokenized term, no fieldnorms (never scored).
     let raw = TextFieldIndexing::default().set_tokenizer("raw").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic);
     let term_only = TextOptions::default().set_indexing_options(raw.clone());
@@ -797,11 +807,23 @@ impl Fields {
             sc_type: g(f::SC_TYPE)?,
             sc_author: g(f::SC_AUTHOR)?,
             sc_eval: g(f::SC_EVAL)?,
+            p: [g(f::PIECE_COLUMNS[0])?, g(f::PIECE_COLUMNS[1])?],
+            o: [g(f::PIECE_COLUMNS[2])?, g(f::PIECE_COLUMNS[3])?],
+            r: [g(f::PIECE_COLUMNS[4])?, g(f::PIECE_COLUMNS[5])?],
+            r_end: [g(f::PIECE_ENDS[0])?, g(f::PIECE_ENDS[1])?],
         })
     }
 
-    /// `s` must be normalized (`Span::normalize`).
-    pub fn to_doc(&self, s: Span) -> Result<TantivyDocument> {
+    /// The document of a span, but for what only the writer thread knows: the number of its trace (`trace_num`)
+    /// and the numbers of its pieces (`number_pieces`). Also: how many pieces its input and its output have (0: the
+    /// text is not cut). `s` must be normalized (`Span::normalize`).
+    ///
+    /// `cutter`: a text of `cut::CUT_FROM` bytes or more is cut into pieces (ANU-72, docs/DESIGN-PIECES.md 1.3,
+    /// build step 2: every piece is the span's own). The text field then has one value for each piece, in order.
+    /// The analyzer of the field makes the words of a value follow the last word of the value before it
+    /// (`tokenizer::field_analyzer`), so the index holds the words and positions of the whole text (C1 of
+    /// `cut.rs`). The end bytes (no word in them) are stored apart. None: every text is one value, as before.
+    pub fn to_doc(&self, s: Span, mut cutter: Option<&mut Cutter>) -> Result<(TantivyDocument, [u32; 2])> {
         s.validate()?;
         let mut d = TantivyDocument::default();
         d.add_u64(self.doc_type, DOC_SPAN);
@@ -866,10 +888,27 @@ impl Fields {
         }
         // A text that is empty has no value: an empty value is a gap between two runs of pieces
         // (`tokenizer::field_analyzer`), 4,096 positions long. `has_input` and `has_output` say what the span has.
-        for (has, field, text) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)] {
+        let mut pieces = [0u32; 2];
+        for (i, (has, field, text)) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)].into_iter().enumerate() {
             d.add_bool(has, !text.is_empty());
-            if !text.is_empty() {
-                d.add_text(field, text);
+            // (A word place is 32 bits in the cutter: a text of 4 GB or more is not cut.)
+            match cutter.as_deref_mut().filter(|_| text.len() >= cut::CUT_FROM && text.len() < u32::MAX as usize) {
+                Some(cutter) => {
+                    let cut = cutter.cut(&text);
+                    let mut start = 0;
+                    for &(end, end_position) in &cut.pieces {
+                        d.add_text(field, &text[start..end]);
+                        // No gap follows a piece: every piece of the text is here (no pointers yet).
+                        d.add_u64(self.o[i], (end_position as u64) << 1);
+                        start = end;
+                    }
+                    if cut.end < text.len() {
+                        d.add_text(self.r_end[i], &text[cut.end..]);
+                    }
+                    pieces[i] = cut.pieces.len() as u32;
+                }
+                None if !text.is_empty() => d.add_text(field, text),
+                None => {}
             }
         }
         if let Some(serde_json::Value::Object(m)) = s.attributes {
@@ -878,7 +917,42 @@ impl Fields {
         if let Some(e @ serde_json::Value::Array(_)) = s.events {
             d.add_text(self.events, e.to_string());
         }
-        Ok(d)
+        Ok((d, pieces))
+    }
+
+    /// The numbers of the pieces of a span that `to_doc` cut into `pieces` pieces (input, output): the numbers
+    /// from `next` on, those of the input first (docs/DESIGN-PIECES.md 3.5). Every piece is the span's own, so its
+    /// own numbers (`p_in`, `p_out`) and its recipes (`r_in`, `r_out`) are the same runs. Returns the number that
+    /// the next new piece gets. Only the writer thread calls this: it has the counter.
+    pub fn number_pieces(&self, d: &mut TantivyDocument, pieces: [u32; 2], mut next: u64) -> u64 {
+        for (i, n) in pieces.into_iter().enumerate() {
+            for run in cut::runs(next..next + n as u64) {
+                d.add_u64(self.p[i], run);
+                d.add_u64(self.r[i], run);
+            }
+            next += n as u64;
+        }
+        next
+    }
+
+    /// The input (`which` 0) or the output (1) of a stored span.
+    pub fn text<'a>(&self, d: &'a TantivyDocument, which: usize) -> std::borrow::Cow<'a, str> {
+        stored_text(d, [self.input, self.output][which], self.r_end[which])
+    }
+
+    /// The first `n` characters of the input (`which` 0) or the output (1) of a stored span. Of a text with many
+    /// values, only the values that hold these characters are copied.
+    pub fn text_start(&self, d: &TantivyDocument, which: usize, n: usize) -> String {
+        let (mut out, mut left) = (String::new(), n);
+        for v in d.get_all([self.input, self.output][which]).chain(d.get_all(self.r_end[which])).filter_map(|v| v.as_str()) {
+            let end = v.char_indices().nth(left).map_or(v.len(), |(i, _)| i);
+            out.push_str(&v[..end]);
+            if end < v.len() {
+                break;
+            }
+            left -= v.chars().count();
+        }
+        out
     }
 
     pub fn from_doc(&self, d: &TantivyDocument) -> Span {
@@ -908,8 +982,8 @@ impl Fields {
                 _ => Status::Unset,
             },
             error: s(self.error),
-            input: stored_text(d, self.input).into_owned(),
-            output: stored_text(d, self.output).into_owned(),
+            input: self.text(d, 0).into_owned(),
+            output: self.text(d, 1).into_owned(),
             attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
             events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),
             cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
@@ -923,14 +997,15 @@ impl Fields {
     }
 }
 
-/// The input or the output of a stored span: all values of `field` in the document, one after the other. No
-/// value: the text is empty. Every read of these two texts from a document goes through here.
+/// The input or the output of a stored span: all values of `field` in the document, one after the other, and
+/// then its end bytes (the value of `end`: `r_in_end`, `r_out_end`). No value: the text is empty. Every read of
+/// these two texts from a document goes through here, or through `Fields::text_start`.
 ///
-/// Today a text has one value or none. With pieces (ANU-72, docs/DESIGN-PIECES.md 5.1) a text that is cut has
-/// one value for each own piece; the later build steps add here what the values alone do not give: the end
-/// bytes, and the pieces that another span holds.
-pub(crate) fn stored_text(d: &TantivyDocument, field: Field) -> std::borrow::Cow<'_, str> {
-    let mut values = d.get_all(field).filter_map(|v| v.as_str());
+/// A text that is not cut has one value or none. A text that is cut (ANU-72, docs/DESIGN-PIECES.md 5.1) has one
+/// value for each own piece, and its end bytes apart. Build step 3 adds here what a document alone does not
+/// give: the pieces that another span holds.
+fn stored_text(d: &TantivyDocument, field: Field, end: Field) -> std::borrow::Cow<'_, str> {
+    let mut values = d.get_all(field).chain(d.get_all(end)).filter_map(|v| v.as_str());
     match (values.next(), values.next()) {
         (None, _) => "".into(),
         (Some(one), None) => one.into(),
@@ -942,29 +1017,83 @@ pub(crate) fn stored_text(d: &TantivyDocument, field: Field) -> std::borrow::Cow
 mod tests {
     use super::*;
 
-    /// `stored_text` gives all values of a text, in order; `from_doc` reads the two texts through it. A text that is
-    /// empty has no value in the document of a span, and reads back empty.
+    /// `Fields::text` gives all values of a text, in order, and then its end bytes; `from_doc` reads the two texts
+    /// through it. A text that is empty has no value in the document of a span, and reads back empty.
     #[test]
     fn a_text_is_all_its_values() {
         let fields = Fields::new(&schema()).unwrap();
         let mut span = Span::new("t", "s", "tool_call", 1);
         span.output = "one value".into();
-        let d = fields.to_doc(span.clone()).unwrap();
-        assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count()), (0, 1));
+        let (d, pieces) = fields.to_doc(span.clone(), None).unwrap();
+        assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count(), pieces), (0, 1, [0, 0]));
         let flag = |f: Field| d.get_first(f).and_then(|v| v.as_bool());
         assert_eq!((flag(fields.has_input), flag(fields.has_output)), (Some(false), Some(true)));
-        assert_eq!((stored_text(&d, fields.input), stored_text(&d, fields.output)), ("".into(), "one value".into()));
+        assert_eq!((fields.text(&d, 0), fields.text(&d, 1)), ("".into(), "one value".into()));
         assert_eq!(serde_json::to_string(&fields.from_doc(&d)).unwrap(), serde_json::to_string(&span).unwrap());
-        // several values (a text that is cut, from build step 2 on): one after the other, nothing between them
+        // several values (a text that is cut): one after the other, nothing between them, then the end bytes
         let mut d = TantivyDocument::default();
-        for v in ["first piece, ", "second\n", "", "third"] {
+        for v in ["first piece, ", "second\n", "", "thírd"] {
             d.add_text(fields.input, v);
         }
+        d.add_text(fields.r_end[0], " ...\n");
         d.add_text(fields.output, "a");
         d.add_text(fields.output, "b");
-        assert_eq!((stored_text(&d, fields.input), stored_text(&d, fields.output)), ("first piece, second\nthird".into(), "ab".into()));
+        assert_eq!((fields.text(&d, 0), fields.text(&d, 1)), ("first piece, second\nthírd ...\n".into(), "ab".into()));
         let read = fields.from_doc(&d);
-        assert_eq!((read.input.as_str(), read.output.as_str()), ("first piece, second\nthird", "ab"));
+        assert_eq!((read.input.as_str(), read.output.as_str()), ("first piece, second\nthírd ...\n", "ab"));
+        // the first characters of a text: from as many values as they need, the end bytes too
+        let whole = read.input.clone();
+        for n in 0..whole.chars().count() + 3 {
+            assert_eq!(fields.text_start(&d, 0, n), whole.chars().take(n).collect::<String>(), "{n} characters");
+        }
+        assert_eq!((fields.text_start(&d, 1, 1), fields.text_start(&d, 1, 2), fields.text_start(&d, 1, 9)), ("a".into(), "ab".into(), "ab".into()));
+        // an end with no input value before it is still the text (a document that a later build step can make)
+        let mut d = TantivyDocument::default();
+        d.add_text(fields.r_end[1], "!!");
+        assert_eq!((fields.text(&d, 0), fields.text(&d, 1), fields.text_start(&d, 1, 1)), ("".into(), "!!".into(), "!".into()));
+    }
+
+    /// `to_doc` with a cutter: a text of 256 bytes or more has one value for each piece, one `o` value for each
+    /// piece (its end position, no gap), and its end bytes apart; a shorter text and an empty one are as before.
+    /// The pieces get their numbers from `number_pieces`: the input first, own numbers and recipe the same runs.
+    #[test]
+    fn a_long_text_is_cut_into_values() {
+        let fields = Fields::new(&schema()).unwrap();
+        let mut cutter = Cutter::new(cut::TARGET);
+        let long: String = (0..2000).map(|i| format!("word{} ", i * 7 % 311)).collect();
+        let end = " ...\n\n";
+        let mut span = Span::new("t", "s", "tool_call", 1);
+        (span.input, span.output) = (format!("{long}{end}"), "short".into());
+        let (mut d, pieces) = fields.to_doc(span.clone(), Some(&mut cutter)).unwrap();
+        let cut = cutter.cut(&span.input);
+        assert!(cut.pieces.len() > 5 && cut.end == long.len() - 1, "{} pieces", cut.pieces.len());
+        assert_eq!(pieces, [cut.pieces.len() as u32, 0]);
+        let values: Vec<&str> = d.get_all(fields.input).filter_map(|v| v.as_str()).collect();
+        assert_eq!(values.len(), cut.pieces.len());
+        assert_eq!(values.concat(), span.input[..cut.end]);
+        assert_eq!(d.get_all(fields.r_end[0]).filter_map(|v| v.as_str()).collect::<Vec<_>>(), [&span.input[cut.end..]]);
+        let u = |d: &TantivyDocument, f: Field| d.get_all(f).filter_map(|v| v.as_u64()).collect::<Vec<_>>();
+        assert_eq!(u(&d, fields.o[0]), cut.pieces.iter().map(|p| (p.1 as u64) << 1).collect::<Vec<_>>());
+        assert_eq!(u(&d, fields.o[0]).last(), Some(&(2000 << 1)));
+        // the short text: one value, nothing of pieces
+        assert_eq!(d.get_all(fields.output).count(), 1);
+        assert!(u(&d, fields.o[1]).is_empty() && d.get_all(fields.r_end[1]).count() == 0);
+        assert_eq!(fields.from_doc(&d), span);
+        // the numbers
+        assert!(u(&d, fields.p[0]).is_empty() && u(&d, fields.r[0]).is_empty());
+        assert_eq!(fields.number_pieces(&mut d, pieces, 1000), 1000 + pieces[0] as u64);
+        assert_eq!(u(&d, fields.p[0]), [1000 << 8 | (pieces[0] as u64 - 1)]);
+        assert_eq!((u(&d, fields.r[0]), u(&d, fields.p[1]), u(&d, fields.r[1])), (u(&d, fields.p[0]), vec![], vec![]));
+        // both texts long: the output takes the numbers after the input
+        span.output = span.input[..3000].to_string();
+        let (mut d, pieces) = fields.to_doc(span.clone(), Some(&mut cutter)).unwrap();
+        assert!(pieces[1] > 1 && fields.from_doc(&d) == span);
+        assert_eq!(fields.number_pieces(&mut d, pieces, 7), 7 + (pieces[0] + pieces[1]) as u64);
+        assert_eq!(u(&d, fields.p[1]), [(7 + pieces[0] as u64) << 8 | (pieces[1] as u64 - 1)]);
+        // without a cutter: one value, as before
+        let (d, pieces) = fields.to_doc(span.clone(), None).unwrap();
+        assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count(), pieces), (1, 1, [0, 0]));
+        assert!(fields.from_doc(&d) == span && u(&d, fields.o[0]).is_empty());
     }
 
     /// The fields of pieces are the last 11 of the schema, with the options of the design (2.1): no fieldnorms,

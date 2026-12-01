@@ -13,7 +13,7 @@ use tantivy::directory::{AntiCallToken, TerminatingWrite};
 use tantivy::index::SegmentId;
 use tantivy::merge_policy::NoMergePolicy;
 use tantivy::postings::Postings;
-use tantivy::schema::{Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, STORED, STRING};
+use tantivy::schema::{Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, STRING};
 use tantivy::space_usage::PerFieldSpaceUsage;
 use tantivy::store::{Compressor, StoreWriter, ZstdCompressor};
 use tantivy::{DocAddress, DocSet, Index, IndexSettings, IndexWriter, Searcher, TantivyDocument, Term, TERMINATED};
@@ -70,53 +70,56 @@ pub struct F {
     pub stitch: u32,
 }
 
-/// The schema of the store, and after it the fields of the design (1.2, 1.3). `words`: also the two fields of W.
-/// `stay` (step 1d): the fields of pieces/stay.rs; the words fields then hold words that are given one by one.
+/// The schema of the store (`internals::store_schema`: with its fields of pieces, schema 10), and after it the
+/// fields that only the bench has. A field of pieces that the store has too is the store's field: `r_piece`,
+/// `r_in`, `r_out`, `r_in_end`, `r_out_end`, `o_in`, `o_out`, and with `stay` the words fields. The store's `p_in`
+/// and `p_out` stay empty here (the bench has `p_first`: one number for a span). `words`: the two fields of W.
+/// `stay` (step 1d): the fields of pieces/stay.rs; the words fields then hold words that are given one by one
+/// (the store's fields). Without `stay` (step 1c) the words fields get a whole text and the store's tokenizer: for
+/// that the bench changes the options of these two fields, in their place.
 pub fn schema(run_bits: u32, words: bool, stay: bool, stitch: u32) -> (Schema, F) {
-    let core = internals::schema();
+    let core = internals::store_schema();
     let mut b = Schema::builder();
     for (_, entry) in core.fields() {
-        b.add_field(entry.clone());
+        if words && !stay && (entry.name() == "w_in" || entry.name() == "w_out") {
+            let ids_only = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(internals::TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
+            b.add_text_field(entry.name(), ids_only);
+        } else {
+            b.add_field(entry.clone());
+        }
     }
     let piece_text = TextOptions::default()
         .set_indexing_options(TextFieldIndexing::default().set_tokenizer(PIECE_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions))
         .set_stored();
-    let f = F {
-        doc_type: core.get_field("doc_type").unwrap(),
-        started_at: core.get_field("started_at").unwrap(),
-        trace_num: core.get_field("trace_num").unwrap(),
-        input: core.get_field("input").unwrap(),
-        output: core.get_field("output").unwrap(),
+    let of = |name: &str| core.get_field(name).unwrap();
+    let mut f = F {
+        doc_type: of("doc_type"),
+        started_at: of("started_at"),
+        trace_num: of("trace_num"),
+        input: of("input"),
+        output: of("output"),
         p_trace: b.add_u64_field("p_trace", NumericOptions::default().set_indexed()),
         s_trace: b.add_u64_field("s_trace", NumericOptions::default().set_indexed()),
         p_num: b.add_u64_field("p_num", FAST),
         p_len: b.add_u64_field("p_len", FAST),
-        r_piece: b.add_u64_field("r_piece", NumericOptions::default().set_indexed()),
+        r_piece: of("r_piece"),
         p_text: b.add_text_field("p_text", piece_text),
-        r_in: b.add_u64_field("r_in", FAST),
-        r_out: b.add_u64_field("r_out", FAST),
-        r_in_end: b.add_text_field("r_in_end", STORED),
-        r_out_end: b.add_text_field("r_out_end", STORED),
-        w_in: None,
-        w_out: None,
+        r_in: of("r_in"),
+        r_out: of("r_out"),
+        r_in_end: of("r_in_end"),
+        r_out_end: of("r_out_end"),
+        w_in: words.then(|| of("w_in")),
+        w_out: words.then(|| of("w_out")),
         run_bits,
-        trace_id: core.get_field("trace_id").unwrap(),
+        trace_id: of("trace_id"),
         p_first: b.add_u64_field("p_first", FAST),
-        o_in: b.add_u64_field("o_in", FAST),
-        o_out: b.add_u64_field("o_out", FAST),
+        o_in: of("o_in"),
+        o_out: of("o_out"),
         stay,
         x_in: None,
         x_out: None,
         stitch,
     };
-    let mut f = f;
-    if words {
-        // Step 1d gives the words fields a list of words (the words of the pointer pieces that the span's own
-        // text does not have): Tantivy's `whitespace` tokenizer takes each as it is.
-        let tokenizer = if stay { "whitespace" } else { internals::TOKENIZER };
-        let ids_only = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(tokenizer).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
-        (f.w_in, f.w_out) = (Some(b.add_text_field("w_in", ids_only())), Some(b.add_text_field("w_out", ids_only())));
-    }
     if stitch > 0 {
         let with_places = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(super::STITCH_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions));
         (f.x_in, f.x_out) = (Some(b.add_text_field("x_in", with_places())), Some(b.add_text_field("x_out", with_places())));

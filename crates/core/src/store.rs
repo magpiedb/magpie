@@ -33,6 +33,7 @@ use tantivy::{
     TERMINATED,
 };
 
+use crate::cut::Cutter;
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Want};
@@ -647,9 +648,15 @@ pub mod testing {
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// The writer of a store that this thread opens uses up this many piece numbers for each span it writes
-        /// (`Writer::next_piece`). Until texts are cut (ANU-72), only this moves the counter.
-        pub static PIECES_PER_SPAN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The switch of build step 2 of pieces (ANU-72, docs/DESIGN-PIECES.md section 10). A store that this
+        /// thread opens cuts each input and output of `cut::CUT_FROM` bytes or more into pieces, and every piece
+        /// is the span's own: one value of the text field for each piece, the numbers of the pieces (`p_in`,
+        /// `r_in`, ...), their end positions (`o_in`, ...), the end bytes apart. No pointer: nothing gets smaller.
+        /// It is not `Options::pieces` (that one will make pointers), and it is for tests and measurements only.
+        /// The start value of a thread comes from the environment: `MAGPIE_TESTING_CUT_TEXTS=1` turns it on for
+        /// every store of the process (`magpie-stress`, `bench/magpie`, the packages). A store reads texts that
+        /// are cut with the switch on or off.
+        pub static CUT_TEXTS: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("MAGPIE_TESTING_CUT_TEXTS").is_some_and(|v| v == "1"));
     }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -660,7 +667,9 @@ pub mod testing {
 
 /// A write, ready for the index: validated, documents built.
 enum Prepared {
-    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument)> },
+    /// Per span: its trace id, its fact, its text bytes, its document, and how many pieces its input and its
+    /// output have (`Fields::to_doc`; the writer thread gives them their numbers).
+    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2])> },
     Scores(Vec<(Term, TantivyDocument)>),
     DeleteTrace(String),
 }
@@ -717,11 +726,9 @@ struct Writer {
     spans: u64,
     /// The number that the next new piece gets (ANU-72, docs/DESIGN-PIECES.md 2.5). In every commit payload of
     /// both indexes; `open` reads it from the span index. A crash loses only the numbers of pieces that were never
-    /// committed: the replay of the log takes them again. Nothing is cut yet, so it stays 0 but in a test
-    /// (`testing::PIECES_PER_SPAN`).
+    /// committed: the replay of the log takes them again. It moves only when a text is cut (build step 2: the
+    /// test switch `testing::CUT_TEXTS`).
     next_piece: u64,
-    /// `testing::PIECES_PER_SPAN`.
-    pieces_per_span: u64,
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
     /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
@@ -824,10 +831,11 @@ impl Writer {
         match op {
             Prepared::Spans { replace, items } => {
                 self.number(items.iter().map(|(id, ..)| id.as_str()))?;
-                for (trace_id, fact, text, mut doc) in items {
+                for (trace_id, fact, text, mut doc, pieces) in items {
                     self.text_bytes += text;
                     self.spans += 1;
-                    self.next_piece += self.pieces_per_span;
+                    // An `upsert` gives new numbers too: the old version and its pieces go (no pointers yet).
+                    self.next_piece = self.fields.number_pieces(&mut doc, pieces, self.next_piece);
                     // Until the commit, the fact also holds the start of the span's input and output: the summary of
                     // its trace may need them, and the index cannot give them back before the commit.
                     self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
@@ -1945,6 +1953,8 @@ pub struct Store {
     prices: Option<Prices>,
     /// `Options::mask`, compiled: for `write`, `upsert` and `write_scores`.
     mask: Option<Mask>,
+    /// `testing::CUT_TEXTS` of the thread that opened the store: its writes cut long texts into pieces.
+    cut: bool,
 }
 
 /// The caller's side of the writer: the log, the queue to the writer thread, and the thread itself.
@@ -1988,6 +1998,7 @@ impl Store {
             let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
             return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
         }
+        let cut = testing::CUT_TEXTS.get();
         let commits = Arc::new(Commits::default());
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
@@ -2050,7 +2061,6 @@ impl Store {
                 text_bytes,
                 spans: spans_sized,
                 next_piece,
-                pieces_per_span: testing::PIECES_PER_SPAN.get(),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()),
@@ -2080,6 +2090,7 @@ impl Store {
                     path: None,
                     prices: None,
                     mask: None,
+                    cut: false,
                 },
                 opts: opts.clone(),
             };
@@ -2096,7 +2107,7 @@ impl Store {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
-                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace)?.1,
+                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, cut)?.1,
                     Op::Scores(scores) => Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?),
                     Op::DeleteTrace(id) => Prepared::DeleteTrace(id),
                     Op::DropBefore(cutoff) => {
@@ -2142,6 +2153,7 @@ impl Store {
             path: Some(path),
             prices: opts.prices,
             mask,
+            cut,
         })
     }
 
@@ -2183,6 +2195,7 @@ impl Store {
             path,
             prices: None,
             mask: None,
+            cut: false,
         })
     }
 
@@ -2298,7 +2311,7 @@ impl Store {
         }
         // The log record is made from the spans before they are turned into documents (which uses them up).
         let record = self.record(&OpRef::Spans { replace, spans: &spans })?;
-        let (bytes, op) = prepare_spans(&self.fields, spans, replace)?;
+        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.cut)?;
         self.submit(bytes, record, op)?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let Some((m, tally)) = masked {
@@ -2492,9 +2505,11 @@ impl Drop for Store {
     }
 }
 
-/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized.
-fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool) -> Result<(usize, Prepared)> {
+/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `cut`: long
+/// texts are cut into pieces (`testing::CUT_TEXTS`), here on the caller's thread.
+fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
+    let mut cutter = cut.then(|| Cutter::new(crate::cut::TARGET));
     let items = spans
         .into_iter()
         .map(|s| {
@@ -2502,7 +2517,9 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool) -> Result<(us
             // What one queued span holds in memory: its text once (in the document), plus the document's own
             // structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`).
             bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
-            Ok((s.trace_id.clone(), SpanFact::of(&s), text, fields.to_doc(s)?))
+            let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
+            let (doc, pieces) = fields.to_doc(s, cutter.as_mut())?;
+            Ok((trace_id, fact, text, doc, pieces))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items }))

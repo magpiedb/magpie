@@ -190,8 +190,13 @@ struct Cfg {
     /// Traces that grow: four in five of the `delete_trace` operations are an `upsert` in their place, and four in
     /// ten of the replaced spans are the one that holds a value of the summary (`Gen::aim`).
     big_traces: bool,
+    /// The stores cut long texts into pieces (`testing::CUT_TEXTS`, ANU-72 build step 2), the generator makes texts
+    /// long enough to be cut, and queries for the words on the two sides of a cut (`Gen::cut_text`,
+    /// `Gen::cut_needles`). Only `model_cut` has it on. With it off the generator takes the same random numbers as
+    /// before it was there, so the cases of the other tests did not change.
+    cut: bool,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -1363,7 +1368,33 @@ struct Gen {
     score_sessions: String,
     /// How many contains and prefix queries of each kind this generator made.
     inside: [usize; 18],
+    /// `cfg.cut`: long texts made before (a new one can start with one of them), queries for the words over a cut
+    /// of a live text (made again for each list of queries), and the store's cutter: it says where the cuts are.
+    /// The test has no copy of the cut rules: it checks them from the outside, by texts and answers.
+    longs: Vec<String>,
+    needles: Vec<(usize, Text)>,
+    cutter: magpiedb::internals::Cutter,
 }
+
+/// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
+/// under a floor.
+static CUTS: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
+const CUT_NAMES: [&str; 14] = [
+    "long texts made",
+    "of them cut into 2 pieces or more",
+    "pieces of all of them",
+    "of them with end bytes (no word after the last piece)",
+    "of them that start with an earlier long text",
+    "of them that end with a word too long to index",
+    "a phrase over a cut: asked",
+    "a phrase over a cut: found a span",
+    "words over a cut (each part a phrase): asked",
+    "words over a cut: found a span",
+    "contains over a cut (inside a word at both ends): asked",
+    "contains over a cut: found a span",
+    "prefix over a cut: asked",
+    "prefix over a cut: found a span",
+];
 
 impl Gen {
     fn new(seed: u64, cfg: Cfg, n_traces: usize) -> Gen {
@@ -1377,7 +1408,96 @@ impl Gen {
             })
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18] }
+        let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter }
+    }
+
+    /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
+    /// separators with JSON escapes, the needle, the phrase, words too long to index, and made-up words (the cutter
+    /// is a hash of the last 32 bytes: with the 36 words alone a text has few places for a cut). One in four starts
+    /// with an earlier long text, as an agent sends its history again. Some end with bytes that hold no word, some
+    /// with a word too long to index.
+    fn cut_text(&mut self) -> String {
+        let longs = long_words();
+        let history = !self.longs.is_empty() && self.r.chance(25);
+        let mut s = if history { self.r.pick(&self.longs).clone() } else { String::new() };
+        let target = s.len() + *self.r.pick(&[300usize, 700, 1500, 3000, 6000]);
+        let mut word_end = s.len();
+        while s.len() < target {
+            match self.r.below(40) {
+                0 => s.push_str(self.r.pick(&longs)),
+                1 => s.push_str(NEEDLE),
+                2 => s.push_str(&PHRASE.join(self.r.pick(SEPS))),
+                3..=14 => s.push_str(self.r.pick(WORDS)),
+                _ => s.push_str(&format!("w{}", self.r.below(3000))),
+            }
+            word_end = s.len();
+            s.push_str(self.r.pick(SEPS));
+        }
+        let long_end = match self.r.below(6) {
+            0 => {
+                s.push_str(" ...\n");
+                false
+            }
+            1 => {
+                s.push_str(&"-".repeat(1 + self.r.below(400) as usize));
+                false
+            }
+            2 => {
+                s.push_str(&longs[1]); // 256 bytes: never indexed
+                true
+            }
+            // the text ends with its last word: no end bytes
+            3 | 4 => {
+                s.truncate(word_end);
+                false
+            }
+            _ => false,
+        };
+        let cut = self.cutter.cut(&s);
+        for (i, n) in [1, (cut.pieces.len() >= 2) as usize, cut.pieces.len(), (cut.end < s.len()) as usize, history as usize, long_end as usize].into_iter().enumerate() {
+            CUTS[i].fetch_add(n, Ordering::Relaxed);
+        }
+        if self.longs.len() < 8 {
+            self.longs.push(s.clone());
+        } else {
+            let i = self.r.below(8) as usize;
+            self.longs[i] = s.clone();
+        }
+        s
+    }
+
+    /// Queries for the words on the two sides of a cut of a live text: 1 to 3 words before the cut and 1 to 3
+    /// after it, as they are in the text. Kind 0: a phrase. 1: words (each part between spaces is a phrase of its
+    /// own). 2: contains (the same text without its first and its last character: inside a word at both ends).
+    /// 3: prefix (without its last character). The reference knows nothing of cuts: it says what must match.
+    fn cut_needles(&mut self, s: &State) {
+        self.needles.clear();
+        let texts: Vec<&str> = s.spans.iter().flat_map(|sp| [sp.input.as_str(), sp.output.as_str()]).filter(|t| t.len() >= magpiedb::internals::CUT_FROM).collect();
+        let mut toks = Vec::new();
+        for _ in 0..if texts.is_empty() { 0 } else { 16 } {
+            let text = *self.r.pick(&texts);
+            let cut = self.cutter.cut(text);
+            if cut.pieces.len() < 2 {
+                continue;
+            }
+            self.cutter.words(text, &mut toks);
+            let at = cut.pieces[self.r.below(cut.pieces.len() as u64 - 1) as usize].0;
+            let next = toks.partition_point(|t| (t.from as usize) < at);
+            let (before, after) = (1 + self.r.below(3) as usize, 1 + self.r.below(3) as usize);
+            if next < before || next + after > toks.len() {
+                continue;
+            }
+            let raw = &text[toks[next - before].from as usize..toks[next + after - 1].to as usize];
+            let (first, last) = (raw.chars().next().unwrap().len_utf8(), raw.chars().next_back().unwrap().len_utf8());
+            let kind = self.r.below(5) as usize;
+            self.needles.push(match kind {
+                0 | 4 => (0, Text::phrase(raw)),
+                1 => (1, Text::words(raw)),
+                2 => (2, Text::contains(&raw[first..raw.len() - last])),
+                _ => (3, Text::prefix(&raw[..raw.len() - last])),
+            });
+        }
     }
 
     fn val(&mut self, vocab: &[&str]) -> String {
@@ -1436,6 +1556,9 @@ impl Gen {
     /// length, one or two more), or much longer. At the cut, most characters have 2, 3 or 4 bytes: a cut at a byte
     /// count, or in the middle of a character, gives another text.
     fn long_text(&mut self) -> String {
+        if self.cfg.cut && self.r.chance(50) {
+            return self.cut_text();
+        }
         let chars = KEPT_PREVIEW_CHARS - 1 + *self.r.pick(&[0usize, 1, 2, 3, 60, 400]);
         let mut t: Vec<char> = Vec::new();
         while t.len() < chars {
@@ -1452,6 +1575,9 @@ impl Gen {
     }
 
     fn text(&mut self) -> String {
+        if self.cfg.cut && self.r.chance(35) {
+            return self.cut_text();
+        }
         if self.r.chance(10) {
             return String::new();
         }
@@ -2028,6 +2154,11 @@ impl Gen {
     }
 
     fn query_text(&mut self) -> Text {
+        // One text query in five is for the words over a cut of a live text (`cut_needles`): they go into filter
+        // trees, span conditions of trace queries and aggregates like any other text.
+        if self.cfg.cut && !self.needles.is_empty() && self.r.chance(20) {
+            return self.r.pick(&self.needles).1.clone();
+        }
         let longs = long_words();
         match self.r.below(24) {
             0 => Text::words(*self.r.pick(WORDS)),
@@ -3495,8 +3626,27 @@ fn big_from(seed: u64) -> usize {
     [1, 6, 256][(seed / 4 % 3) as usize]
 }
 
+/// `Cfg::cut`: each query of `Gen::cut_needles` alone, as a count, against the reference.
+fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]) {
+    for (kind, t) in needles {
+        let f = Filter { text: Some(t.clone()), ..Default::default() };
+        let (got, want) = (st.count(&f).ok(), m.search(&f, Sort::Newest).map(|v| v.len() as u64));
+        if got != want {
+            let shown: String = text_of(t).0.chars().take(300).collect();
+            panic!("{ctx}: {} ({shown:?}): the store counts {got:?}, the reference {want:?}", CUT_NAMES[6 + 2 * kind]);
+        }
+        CUTS[6 + 2 * kind].fetch_add(1, Ordering::Relaxed);
+        CUTS[7 + 2 * kind].fetch_add((want.unwrap_or(0) > 0) as usize, Ordering::Relaxed);
+    }
+}
+
 fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usize) {
     testing::BIG_TRACE_SPANS.set(big_from(seed)); // every store that this thread opens from here on
+    // (With `cut` off the switch stays as the thread has it: off, or on when the whole suite runs with
+    // MAGPIE_TESTING_CUT_TEXTS=1. Then every case of this file cuts its texts of 256 bytes or more.)
+    if cfg.cut {
+        testing::CUT_TEXTS.set(true);
+    }
     let opts = opts_for(seed);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
@@ -3536,6 +3686,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     log!("REOPEN after drop");
                     drop(st);
                 }
+                if cfg.cut {
+                    // One reopen in four writes whole texts from here on: the store then holds texts of both kinds.
+                    testing::CUT_TEXTS.set(g.r.chance(75));
+                }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
                 count_moves(&opts, &m.vis, &m.cur);
                 count_previews(&m.vis, &m.cur);
@@ -3550,6 +3704,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         count_moves(&opts, &m.vis, &m.cur);
         count_previews(&m.vis, &m.cur);
         m.vis = m.cur.clone();
+        if cfg.cut {
+            g.cut_needles(&m.vis);
+            check_cut_needles(&ctx(c, "after commit"), &st, &m.vis, &g.needles);
+        }
         let qs = g.queries(&m.vis, n_queries);
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
         if (seed + c as u64) % 3 == 0 {
@@ -3559,6 +3717,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             0 => {
                 log!("REOPEN");
                 st.close().unwrap();
+                if cfg.cut {
+                    testing::CUT_TEXTS.set(g.r.chance(75));
+                }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
                 verify(&ctx(c, "reopened"), &st, &m.vis, &g.tids, &qs);
             }
@@ -4029,7 +4190,7 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -4070,7 +4231,7 @@ fn model_small() {
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false }, 12, 20, 40));
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
@@ -4080,7 +4241,7 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
     print_moves("model_retention");
     let n = print_session_scores("model_retention");
@@ -4094,17 +4255,41 @@ fn model_retention() {
 fn model_big_traces() {
     // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
-    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true }, 1 + seed as usize % 3, 20, 8));
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
     let largest = LARGEST_TRACE.load(Ordering::Relaxed);
     // This test alone (2026-11-30): see the line it prints.
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n.iter().all(|n| *n >= 12) && largest >= 30), "the generator makes too few moves of a kept summary, or its traces are too small: {n:?}, largest trace {largest}");
 }
 
+/// The cut, every piece own (ANU-72 build step 2): the stores cut long texts into pieces, and every answer and
+/// every text must be what the reference says, which knows nothing of pieces. With drops, deletes, traces that
+/// grow, reopens (one in four with the switch off), crashes with a replay of the write log, read-only stores and
+/// exports loaded into a new store. The texts are long enough to be cut, and each commit asks for the words on
+/// the two sides of cuts of live texts (`Gen::cut_needles`).
+#[test]
+fn model_cut() {
+    par(seeds(5000..5024), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true };
+        run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
+    });
+    let n: Vec<usize> = CUTS.iter().map(|n| n.load(Ordering::Relaxed)).collect();
+    for (name, n) in CUT_NAMES.iter().zip(&n) {
+        eprintln!("model_cut, {name}: {n}");
+    }
+    print_drops("model_cut");
+    print_deletes("model_cut");
+    if std::env::var_os("MODEL_SEED").is_none() {
+        // This test alone (2026-12-01): see the lines it prints.
+        assert!(n[0] >= 500 && n[1] * 2 >= n[0] && n[2] >= 2 * n[0] && n[3] >= 100 && n[0] - n[3] >= 100 && n[4] >= 100 && n[5] >= 80, "the generator makes too few long texts of a kind: {n:?}");
+        assert!((6..14).step_by(2).all(|i| n[i] >= 100 && n[i + 1] * 2 >= n[i]), "too few queries over a cut of a kind, or too few of them find a span: {n:?}");
+    }
+}
+
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
     print_moves("model_deletes");
     let n = print_session_scores("model_deletes");

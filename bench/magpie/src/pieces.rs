@@ -66,12 +66,13 @@ mod query;
 mod stay;
 mod time;
 
-/// A text under this many bytes stays on the span, as today.
-const INLINE_UNDER: usize = 256;
-/// A piece that is not the last of its text has this many positions or more (C2).
-pub const MIN_WORDS: u32 = 8;
-/// The end of a text with no word in it stays in the recipe, up to this many bytes.
-const END_BYTES: usize = 256;
+// The cut rules are the store's (`crates/core/src/cut.rs`, one copy, from ANU-72 build step 2 on): a text under
+// `INLINE_UNDER` bytes stays on the span; a piece that is not the last of its text has `MIN_WORDS` positions or
+// more (C2); the end of a text with no word in it stays in the recipe, up to 256 bytes (`internals::words_end`).
+pub(crate) use magpiedb::internals::CUT_FROM as INLINE_UNDER;
+pub use magpiedb::internals::MIN_POSITIONS as MIN_WORDS;
+use magpiedb::internals::Places;
+pub use magpiedb::internals::Tok;
 const HOUR_MS: i64 = 3_600_000;
 /// Both indexes commit after this much text, and the commits of this much text are merged into one segment.
 /// The stores of today have 3 to 8 segments on these data sets (`results/disk-parts-*.json`).
@@ -149,8 +150,8 @@ fn hash128(b: &[u8]) -> u128 {
 }
 
 /// `PIECES_PLANT=<name>` plants one bug, to see that a check catches it (AGENTS.md). Never set it for a result.
-/// The names: end-mark-early, left-without-end-mark, right-without-start-mark, no-run-border, no-middle (the search); cut-inside-word,
-/// cut-after-backslash, seven-words (the cutter); recipe-order (the recipe column); anchor-border-early,
+/// The names: end-mark-early, left-without-end-mark, right-without-start-mark, no-run-border, no-middle (the search);
+/// recipe-order (the recipe column); anchor-border-early,
 /// anchor-no-own-words, piece-join-no-test, lazy-input-only, window-without-the-hour (the search of step 1b);
 /// words-input-only, words-not-inline, words-new-pieces-only (W); prefilter-input-only, prefilter-both-fields,
 /// prefilter-candidates-sure (the first filter of a phrase); repeat-forget-inline, repeat-ignore-known,
@@ -160,6 +161,9 @@ fn hash128(b: &[u8]) -> u128 {
 /// stay-owner-segment-without-pointers, stay-no-pointer-at-the-ends, stay-own-run-rule-for-long-parts,
 /// stay-read-owners-of-pointed-pieces-only (the search);
 /// stay-drop-second-run (the writer).
+/// The three bugs of the cutter (cut-inside-word, cut-after-backslash, seven-words) have no switch any more: the
+/// cutter is in the core. `results/anu72-step2/plant.py` plants them in `crates/core/src/cut.rs` and runs the
+/// core's tests and the test `cut_rules` of this file.
 pub fn plant(name: &str) -> bool {
     static PLANT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PLANT.get_or_init(|| std::env::var("PIECES_PLANT").unwrap_or_default()) == name
@@ -179,14 +183,6 @@ impl Rng {
 }
 
 // ---------- the tokenizers ----------
-
-/// A word of the store's tokenizer before the filters: its position and its bytes in the text.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Tok {
-    pos: u32,
-    from: u32,
-    to: u32,
-}
 
 thread_local! {
     /// The words that `Tap` saw in the last text of this thread.
@@ -472,11 +468,10 @@ pub fn read(file: &str, full: bool, mut f: impl FnMut(Row)) {
 
 // ---------- the cutter (design 2.1) ----------
 
+/// The store's cutter (`internals::Cutter`: rules 1, 3 and 4), and what the store does not have yet: rule 2 (a
+/// piece that ended an earlier text of the trace starts here), the table of the trace, R, and the seams.
 pub struct Cutter {
-    gear: [u32; 256],
-    shift: u32,
-    min: usize,
-    max: usize,
+    rules: internals::Cutter,
     known_end: bool,
     raw: WordTokenizer,
     scratch: Vec<Tok>,
@@ -550,38 +545,11 @@ impl TraceTable {
     }
 }
 
-/// The words of a text and the places where a cut changes no word.
-struct Places<'a> {
-    b: &'a [u8],
-    text: &'a str,
-    toks: &'a [Tok],
-    positions: u32,
-}
-
-impl Places<'_> {
-    /// The position of the first word that starts at or after byte `p`.
-    fn pos_at(&self, p: usize) -> u32 {
-        self.toks.get(self.first_from(p)).map_or(self.positions, |t| t.pos)
-    }
-    fn first_from(&self, p: usize) -> usize {
-        self.toks.partition_point(|t| (t.from as usize) < p)
-    }
-    /// `p` is strictly inside a word: the end of that word. The words are in the order of their starts, and their
-    /// ends never go back (the pairs of Thai or Korean overlap; an escape variant ends where its word ends).
-    fn inside(&self, p: usize) -> Option<usize> {
-        self.toks.get(self.toks.partition_point(|t| t.to as usize <= p)).filter(|t| (t.from as usize) < p).map(|t| t.to as usize)
-    }
-    /// A cut at `p` changes no word and no position: between two characters, inside no word, and not right after a
-    /// backslash (the tokenizer counts the backslashes before a word, for JSON escapes).
-    fn safe(&self, p: usize) -> bool {
-        p == 0 || p == self.b.len() || (self.text.is_char_boundary(p) && self.inside(p).is_none() && self.b[p - 1] != b'\\')
-    }
-    /// The words of `[s, e)` as they are in the whole text, relative to the piece: (positions, words, hash).
-    fn sig(&self, s: usize, e: usize) -> (u32, u32, u64) {
-        let (a, z) = (self.first_from(s), self.first_from(e));
-        let base = self.pos_at(s);
-        (self.pos_at(e) - base, (z - a) as u32, sig_hash(self.toks[a..z].iter().map(|t| (t.pos - base, t.from - s as u32, t.to - s as u32))))
-    }
+/// The words of `[s, e)` as they are in the whole text, relative to the piece: (positions, words, hash).
+fn sig(pl: &Places, s: usize, e: usize) -> (u32, u32, u64) {
+    let (a, z) = (pl.first_from(s), pl.first_from(e));
+    let base = pl.pos_at(s);
+    (pl.pos_at(e) - base, (z - a) as u32, sig_hash(pl.toks[a..z].iter().map(|t| (t.pos - base, t.from - s as u32, t.to - s as u32))))
 }
 
 fn sig_hash(toks: impl Iterator<Item = (u32, u32, u32)>) -> u64 {
@@ -592,49 +560,7 @@ fn sig_hash(toks: impl Iterator<Item = (u32, u32, u32)>) -> u64 {
 
 impl Cutter {
     pub fn new(target: usize, known_end: bool) -> Cutter {
-        // The 256 numbers of the gear hash: the same as the counting program (bench/pieces-estimate/cut.mjs).
-        let mut s = 0x9e37_79b9u32;
-        let gear = std::array::from_fn(|_| {
-            s = s.wrapping_add(0x6d2b_79f5);
-            let mut t = (s ^ (s >> 15)).wrapping_mul(1 | s);
-            t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
-            t ^ (t >> 14)
-        });
-        assert!(target.is_power_of_two() && target >= 64, "target must be a power of two");
-        Cutter { gear, shift: 32 - target.trailing_zeros(), min: target / 4, max: target * 8, known_end, raw: WordTokenizer::default(), scratch: Vec::new() }
-    }
-
-    /// The end of the piece that starts at `s`: where the content says so (a gear hash over 32 bytes whose top
-    /// bits are zero, or `max` bytes), moved forward to the first safe place where the piece has 8 positions.
-    fn piece_end(&self, pl: &Places, s: usize, end: usize) -> usize {
-        let mut h = 0u32;
-        let mut p = end;
-        for (i, byte) in pl.b[s..end].iter().enumerate() {
-            h = (h << 1).wrapping_add(self.gear[*byte as usize]);
-            if (i + 1 >= self.min && h >> self.shift == 0) || i + 1 >= self.max {
-                p = s + i + 1;
-                break;
-            }
-        }
-        let first = pl.pos_at(s);
-        while p < end {
-            if !pl.text.is_char_boundary(p) {
-                p += 1;
-            } else if let Some(word_end) = pl.inside(p).filter(|_| !plant("cut-inside-word")) {
-                p = word_end;
-            } else if pl.b[p - 1] == b'\\' && !plant("cut-after-backslash") {
-                p += 1;
-            } else if pl.pos_at(p) - first < MIN_WORDS - plant("seven-words") as u32 {
-                // to the end of the next word
-                match pl.toks.get(pl.first_from(p)) {
-                    Some(t) => p = t.to as usize,
-                    None => return end,
-                }
-            } else {
-                return p;
-            }
-        }
-        end
+        Cutter { rules: internals::Cutter::new(target), known_end, raw: WordTokenizer::default(), scratch: Vec::new() }
     }
 
     /// The words of a piece tokenized alone: (positions, words, hash).
@@ -653,13 +579,9 @@ impl Cutter {
     /// trace has seen before in this hour; else nothing is made, and the hashes of its pieces are remembered.
     pub fn cut(&mut self, table: &mut TraceTable, hour: i64, text: &str, toks: &[Tok], repeat: Option<f64>) -> CutText {
         let b = text.as_bytes();
-        let pl = Places { b, text, toks, positions: toks.last().map_or(0, |t| t.pos + 1) };
-        let mut out = CutText { end: b.len(), ..Default::default() };
+        let pl = Places::new(text, toks);
         // 1. The end with no word in it.
-        let last_word_end = toks.last().map_or(0, |t| t.to as usize);
-        if last_word_end > 0 && b.len() - last_word_end <= END_BYTES {
-            out.end = last_word_end;
-        }
+        let mut out = CutText { end: internals::words_end(b.len(), toks), ..Default::default() };
         let end = out.end;
         // The pieces of the text: (start, end, hash, found by its start). The table is only read here: a piece of
         // this text cannot change where a later piece of this text is cut.
@@ -688,7 +610,7 @@ impl Cutter {
                 Some((len, hash)) => (s + len, hash),
                 // 3. and 4. Cut by content, at a safe place.
                 None => {
-                    let e = self.piece_end(&pl, s, end);
+                    let e = self.rules.piece_end(&pl, s, end);
                     (e, hash128(&b[s..e]))
                 }
             };
@@ -706,7 +628,7 @@ impl Cutter {
                 for &(s, e, hash, _) in &plan {
                     let new = !table.known.contains_key(&(hour, hash)) && !plant("repeat-forget-inline") && table.seen.insert((hour, hash));
                     if new && self.known_end && e == end && e - s >= 16 {
-                        table.tail(hour, &b[s..e], hash, pl.sig(s, e).0);
+                        table.tail(hour, &b[s..e], hash, sig(&pl, s, e).0);
                     }
                 }
                 return out;
@@ -714,7 +636,7 @@ impl Cutter {
         }
         for (s, e, hash, by_start) in plan {
             out.taken_by_start += by_start as u32;
-            let in_text = pl.sig(s, e);
+            let in_text = sig(&pl, s, e);
             if e < end && in_text.0 < MIN_WORDS {
                 out.c2_bad += 1;
             }
@@ -2031,8 +1953,8 @@ mod tests {
     /// Texts in every kind of script of the tokenizer, with JSON escapes, a word that is too long and a zero width
     /// space, cut into small pieces: the pieces and the end bytes are the text, the words of the pieces are the
     /// words of the text at the same positions (C1), a middle piece has 8 positions (C2), and a piece has its two
-    /// marks. `PIECES_PLANT=cut-inside-word|cut-after-backslash|seven-words cargo test -p magpie-bench cut_rules`
-    /// must fail.
+    /// marks. The three bugs of the cutter (inside a word, after a backslash, seven positions), planted in the
+    /// core's `cut.rs`, must fail it (`results/anu72-step2/plant.py`).
     #[test]
     fn cut_rules() {
         let long = "b".repeat(300);

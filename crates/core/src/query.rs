@@ -17,7 +17,7 @@ use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, Segme
 
 use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
-use crate::span::{f, stored_text, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
+use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
 use crate::trace::{fact, preview, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
@@ -726,8 +726,8 @@ impl Store {
             for (addr, i) in by_addr {
                 let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
-                spans[i].input_preview = Some(preview(&stored_text(&d, self.fields.input), n).to_string());
-                spans[i].output_preview = Some(preview(&stored_text(&d, self.fields.output), n).to_string());
+                spans[i].input_preview = Some(self.fields.text_start(&d, 0, n));
+                spans[i].output_preview = Some(self.fields.text_start(&d, 1, n));
             }
         }
         Ok(SpanList { spans, next_cursor })
@@ -1770,8 +1770,7 @@ pub(crate) fn stored_texts(s: &Searcher, fs: &Fields, wanted: &[Want], n: usize)
     addrs.sort_unstable();
     addrs.dedup();
     let docs = addrs.iter().map(|a| Ok((*a, s.doc::<TantivyDocument>(*a)?))).collect::<Result<HashMap<_, _>>>()?;
-    let field = [fs.input, fs.output];
-    let texts = wanted.iter().zip(&at).map(|(w, a)| a.map_or_else(String::new, |a| preview(&stored_text(&docs[&a], field[w.which]), n).to_string())).collect();
+    let texts = wanted.iter().zip(&at).map(|(w, a)| a.map_or_else(String::new, |a| fs.text_start(&docs[&a], w.which, n))).collect();
     Ok((texts, addrs.len() as u64))
 }
 
