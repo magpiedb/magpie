@@ -114,6 +114,8 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
         let back = testing::read_back(&st).map(|v| v.len());
         assert_eq!(back.as_ref().ok().copied(), cut.then_some(3), "cut {cut}: {}", err(back));
         let log: Vec<Vec<u8>> = files(&d, "wal").into_iter().map(|f| f.1).filter(|b| !b.is_empty()).collect();
+        st.commit()?; // a store with no references is not failed by the question
+        assert_eq!(st.span_count(), 3);
         drop(st);
         std::fs::remove_dir_all(&d)?;
         Ok(log)
@@ -481,6 +483,9 @@ fn cut_spool(tag: &str) -> Result<(Store, PathBuf)> {
     st.write(vec![sp("c", "s", 1, "committed")])?;
     st.commit()?;
     st.write(vec![sp("a", "s", 2, "one"), sp("a", "t", 3, "two")])?;
+    // The writer thread has the two spans (it answers the question after it took them): it takes no batch any
+    // more once the store has failed.
+    assert_eq!(testing::read_back(&st)?.len(), 2);
     let whole = record_bytes(&d, "spool");
     testing::FAIL_APPEND.set(true);
     let e = err(st.write(vec![sp("b", "s", 4, "three")]));

@@ -1228,28 +1228,36 @@ impl Writer {
         Ok(span)
     }
 
-    /// The reference of every pending span, in the order of the queue (the order of the log).
-    fn pending_refs(&self) -> Result<Vec<Ref>> {
+    /// The reference of every pending span, in the order of the queue (the order of the log), with the trace id,
+    /// the span id and the start of the fact that holds it.
+    fn pending_refs(&self) -> Result<Vec<(Ref, String, String, i64)>> {
         let mut refs = Vec::new();
         for (trace_id, p) in &self.pending {
             for x in p.facts.iter() {
                 let at = x.at.as_deref().ok_or_else(|| refuse(format!("the pending span {:?} of trace {trace_id:?} has no reference into the write log or the spool", x.span_id)))?;
-                refs.push(*at);
+                refs.push((*at, trace_id.clone(), x.span_id.clone(), x.started_at));
             }
         }
-        refs.sort_unstable_by_key(|r| (r.file, r.at));
+        refs.sort_unstable_by_key(|(r, ..)| (r.file, r.at));
         Ok(refs)
     }
 
     /// `testing::read_back`.
     fn read_pending(&mut self) -> Result<Vec<Span>> {
-        self.pending_refs()?.iter().map(|r| self.read_span(r)).collect()
+        self.pending_refs()?.iter().map(|(r, ..)| self.read_span(r)).collect()
     }
 
-    /// `testing::READ_BACK`: every pending span, read back by its reference, is the span that `apply` got.
+    /// `testing::READ_BACK`: every pending span, read back by its reference, is the span that `apply` got, and it
+    /// is the span of the fact that holds the reference.
     fn check_read_back(&mut self) -> Result<()> {
-        for r in self.pending_refs()? {
+        for (r, trace_id, span_id, started_at) in self.pending_refs()? {
             let got = self.read_span(&r)?;
+            if (got.trace_id.as_str(), got.span_id.as_str(), got.started_at) != (trace_id.as_str(), span_id.as_str(), started_at) {
+                return Err(refuse(format!(
+                    "READ-BACK DIFFERS: the pending span {span_id:?} of trace {trace_id:?} (start {started_at}) holds the reference {r:?}, which is the span {:?} of trace {:?} (start {})",
+                    got.span_id, got.trace_id, got.started_at
+                )));
+            }
             let Some((want, oversized)) = self.kept.remove(&(r.file, r.at)) else {
                 return Err(refuse(format!("READ-BACK: the reference {r:?} of a pending span is the reference of no span that was applied")));
             };
@@ -1674,6 +1682,9 @@ impl Writer {
         self.dirty = false;
         self.uncommitted_bytes = 0;
         self.wal.lock().unwrap().committed(seq)?; // the log up to here is no longer needed
+        if self.check && now.iter().any(|(_, facts, _)| facts.iter().any(|x| x.at.is_some())) {
+            return Err(refuse("READ-BACK: a reference stayed on a fact that goes into the cache (the commit takes every reference away)".into()));
+        }
         for (trace_id, facts, num) in now {
             self.cache.put(trace_id, facts, num);
         }
@@ -1844,8 +1855,12 @@ impl Writer {
                     let _ = ack.send(res);
                 }
                 Some(Msg::ReadBack(ack)) => {
-                    // Also for a store that has failed: a test reads what is still pending then.
-                    let res = self.read_pending().inspect_err(|e| fail(&shared, e));
+                    // Also for a store that has failed: a test reads what is still pending then. A span that
+                    // cannot be read back fails the store; a store that keeps no references only says so.
+                    let res = match self.back {
+                        Some(_) => self.read_pending().inspect_err(|e| fail(&shared, e)),
+                        None => Err(refuse("this store keeps no references to its pending spans (it has no pieces and makes none)".into())),
+                    };
                     let _ = ack.send(res);
                 }
                 Some(Msg::Flush(ack)) => {

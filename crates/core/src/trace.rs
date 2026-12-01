@@ -119,6 +119,7 @@ impl SpanFact {
             + self.tags.capacity() * size_of::<String>()
             + self.tags.iter().map(String::capacity).sum::<usize>()
             + self.texts.as_ref().map_or(0, |t| size_of::<[Box<str>; 2]>() + t[0].len() + t[1].len())
+            + self.at.as_ref().map_or(0, |_| size_of::<crate::wal::Ref>())
     }
     /// Bytes of the two previews that came with the span (0 for a span of an earlier commit).
     pub fn text_bytes(&self) -> usize {
