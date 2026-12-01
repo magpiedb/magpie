@@ -27,6 +27,7 @@ mod percentile;
 mod prices;
 mod query;
 mod rollup;
+mod scan;
 mod score;
 mod score_agg;
 mod session;
@@ -58,9 +59,12 @@ pub use store::testing;
 #[doc(hidden)]
 pub mod internals {
     /// The cut of a long text into pieces: the one copy of the rules (cut.rs).
-    pub use crate::cut::{run_of, words_end, Cutter, Places, Tok, CUT_FROM, MIN_POSITIONS, TARGET};
+    pub use crate::cut::{run_of, words_end, Cutter, Places, Tok, CUT_FROM, MIN_POSITIONS, SLOT_POSITIONS, TARGET};
+    /// The identity of a piece and of a cut text (docs/DESIGN-PIECES.md 3.3). No writer uses it yet.
+    pub use crate::cut::{PieceHasher, PieceId};
     pub use crate::tokenizer::{analyzer, WordTokenizer, MAX_WORD_BYTES, NAME as TOKENIZER};
-    /// The analyzer of the store's text fields, and its marks (schema 10; before: only in the bench, as `stay_analyzer`).
+    /// The analyzer of the store's text fields, and its marks (since schema 10; before: only in the bench, as
+    /// `stay_analyzer`). `GAP` is 64 since schema 11.
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.

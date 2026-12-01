@@ -9,6 +9,9 @@ export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Ma
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
 cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with long texts that the store cuts (ANU-72 build step 2): prints how many long texts it made and how many queries over a cut it asked; fails under a floor
 MAGPIE_TESTING_CUT_TEXTS=1 cargo test --release -p magpiedb -- --test-threads=4   # the whole core suite with the test switch on: every store cuts its texts of 256 bytes or more (a second run, not in place of the run with the switch off)
+MAGPIE_TESTING_CUT_TEXTS=1 MAGPIE_TESTING_SCAN_SEARCH=1 cargo test --release -p magpiedb -- --test-threads=4   # the same, and every text condition on a cut text is answered by the scan search (ANU-72 build step 3, gate 2): a third run. The same two variables work for the server tests, the package tests and `CUT=1 bench/magpie/run.sh`
+cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true and every store cuts (for a package: `--features magpiedb/pieces-default`). NEVER in a release
+.github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
 ```
 
 ## Server
@@ -113,6 +116,7 @@ bench/magpie/pieces1d-time.sh <data set> [full-history]   # its timed run -> res
 DATA=<abs data dir> bench/magpie/pieces1e.sh <data set> [full-history]   # ANU-72 step 1e (step 1d with stitches at the seams, the phrase search in one pass): bytes, checked answers, counted work -> results/pieces-1e-*.json; STITCH=<positions>; table: node bench/magpie/pieces-table1e.mjs
 DATA=<abs data dir> results/pieces-time-1e-run.sh   # its timed run on all seven data sets (30 min; quiet machine, AC power) -> results/pieces-time-1e-*.json and -TABLES.md; one data set: bench/magpie/pieces1e-time.sh <data set>
 python3 results/anu72-step2/plant.py "$PWD" /tmp/planted.json   # ANU-72 build steps 1 and 2: plants 38 bugs one at a time (25 of step 2, 13 of step 1 again), runs the tests, puts each file back (ONLY=8,15 for some of them); 62 min on 2026-12-01. Nothing else may build in the checkout while it runs. The script of step 1 (results/anu72-step1/plant.py) does not fit the code any more
+python3 results/anu72-step3/plant.py "$PWD" /tmp/planted3.json   # ANU-72 build step 3, gates 1 and 2: plants 25 bugs one at a time, runs the unit tests, tests/pieces.rs and model_cut for each, puts each file back (ONLY=4,13 for some). Nothing else may build in the checkout while it runs
 python3 results/anu72-step2/bytes.py > results/anu72-step2/bytes.json   # the bytes of a store that cuts against one that does not (F58): reads the reports of `disk::parts` next to it (parts-<data set>-off.json, -cut.json)
 results/anu72-step2/timed.sh <this checkout> <a checkout of main at 7e3904b> [<a checkout of 010ccec>]   # the timed runs of build step 2 (quiet machine, AC power, about 2 hours): the switch off against main, then on against off. NOT run when it was written
 DISK_STORE=<store> DISK_DATA=<spans.ndjson> DISK_OUT=<file> cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture && python3 results/anu72-step1/bytes.py   # the bytes of schema 10 against schema 9 (F56): bytes.py reads the four reports next to it

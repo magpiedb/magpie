@@ -1,13 +1,13 @@
 # Design: keep a repeated piece of text once, in the real store (ANU-72). Version 7, for build step 3
 
-**Status: DESIGN of build step 3 (pointers). Gates 1 and 2 are being built by another agent. Nothing of gates 3a to 6 is built.** Date: 2026-12-01. Base: `main` at `e2eccd3`. One machine.
+**Status: DESIGN of build step 3 (pointers). Gates 1 and 2 are built (F60). Nothing of gates 3a to 6 is built.** Date: 2026-12-01. Base: `main` at `e2eccd3`. One machine.
 
 | Step | What | Status |
 |---|---|---|
 | Build step 1 | The file format of schema 10, with nothing in it | **In the store** (F56, D80 to D82) |
 | Build step 2 | The cut, every piece own, behind the test switch `testing::CUT_TEXTS` | **In the store**, timed (F58, D84 to D88) |
 | Bench steps 1e, 1f | Stitches; one stitch for the first seam; small repeats stay own | **Measured and timed in the bench** (F57, F59, D83, D89) |
-| Build step 3 | Pointers: this document | DESIGN; gates 1 and 2 may be built |
+| Build step 3 | Pointers: this document | Gates 1 and 2 are **in the store** (F60, D90 to D96): schema 11, the gap of 64 with its guard, the exact scan search behind a test switch. Gates 3a to 6: DESIGN, reviewed; 3a-1 and 3a-2 may be built |
 
 **The short review of version 7 (2026-12-01): gates 3a-1 and 3a-2 may be built.** The blocker of version 6 is closed (only the trace number and the piece numbers are added outside `to_doc`). Three small points of that review are in this text now: a scan batch closes before the text that would pass 4 MB; the scan lock is first come, first served; the failed state of an append is set while the lock of the log is held. When the documents of a rebuild are compared with a control store, two documents of one span id are compared as a multiset.
 
@@ -848,6 +848,7 @@ Gates 1 and 2 are the text of version 4 (another agent builds them). Then: 3a in
 - **Planted bugs**: the guard counts positions that are not distinct; the guard allows 64; the size limit follows the gap; the hash has no length; the hash has no hour.
 - **Measured**: the store bytes of `small` and `heavy` against `main` (the four empty fields). Timed: `bench/magpie/run.sh small zstd9-b1048576` against `main`.
 - **Stop rule**: a load or a query more than 5% slower, or a store more than 0.1 point larger.
+- **Built (2026-12-01, F60, D90 to D92, D95).** Schema 11, the gap of 64 and the guard, the size limit as its own number, `cut::PieceHasher` with the hook `testing::PIECE_HASH`, `testing::pieces_of`, the feature `pieces-default` with `.github/release-check.sh`, the test of a value given as tokens. The store is 0.0008 points larger on `small` and 0.046 on `dev` (3 MB of raw). 12 planted bugs, all caught. **Not timed**: `results/anu72-step3/timed.sh`. What differs: the hasher is not called by the write path (no table yet); `an_equal_hash_is_not_an_equal_piece` is there in its form for the helper (`cut::tests::the_identity_of_a_piece`); a cut text still has `r_in` (2.2 is not built); the bytes are of `small` and `dev`; the feature also turns the cut switch on; the crate has no publish workflow, so its check is the mode `--manifests` of the script.
 
 ### Gate 2. The scan search, every piece still own
 
@@ -856,6 +857,7 @@ Gates 1 and 2 are the text of version 4 (another agent builds them). Then: 3a in
 - **Planted bugs**: the scan drops the end bytes; it joins two values with a space; it takes the analyzer of the field for the query; `prefix` is run as `contains`; a candidate is left out when a query word is not in its word list.
 - **Measured**: nothing timed. The count of stored spans read.
 - **Stop rule**: one answer that differs from today's: stop.
+- **Built (2026-12-01, F60, D93, D94, D96).** `crates/core/src/scan.rs`, behind `testing::SCAN_SEARCH`. No answer differed: the model test asks every text query two times (about 5,000 text conditions in `model_cut`, of them about 2,700 with a scan that read a stored span), the whole core suite, the server, the packages, the benchmark answers and the crash test ran with the scan on, and the 11 queries of the count on `small` (914,622 cut texts) agree. 13 planted bugs, all caught. What differs: the count of what the scan read is for each store (`testing::scan_read`), not in `testing::WORK`; the bugs "drops the end bytes" and "joins two values with a space" change no answer and are caught only by that count; one small index (a batch) takes the texts of a segment that fit in 4 MB together, not one text: a text that would pass 4 MB closes the batch before it, and a text over 4 MB is a batch alone (the rule of version 7, 6.7 point 5; the first code closed a batch after the text that reached 4 MB, a second review found it, test `scan_batches_are_closed_by_text_bytes`); the scan reads no dead document.
 
 ### Gate 3a. References, the spool and the rebuild, with every piece still own
 

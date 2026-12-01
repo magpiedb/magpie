@@ -42,9 +42,11 @@ pub fn analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(WordTokenizer::default()).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
 }
 
-/// The positions that an empty value of a text field takes (`GAP_MARK`). A phrase of this many positions or
-/// more is refused (`Store::build`): it could match over a gap.
-pub const GAP: usize = 1 << 12;
+/// The positions that an empty value of a text field takes (`GAP_MARK`): 64 since schema 11 (4,096 in schema 10,
+/// where it cost 0.56 points of raw on `real-swe-smith`; docs/DESIGN-PIECES.md 2.3). A phrase can match over a
+/// gap only when it leaves out this many positions or more between two of its words: such a query is refused
+/// (the guard in `Store::build`). No store writes an empty value yet.
+pub const GAP: usize = 64;
 /// The word at the last position of a value that ends with a word too long to index.
 pub const END_MARK: &str = "\u{2}";
 /// The one word of an empty value: a gap of `GAP` positions.

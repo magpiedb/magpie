@@ -68,9 +68,11 @@ fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(Strin
 /// `Contains` and `Prefix` also find a part of a word. They read the list of the different words of each segment
 /// (contains.rs): the cost follows the number of different words, and a short piece matches many of them.
 ///
-/// A limit: a phrase of 4,096 positions or more is refused (`Error::InvalidQuery`). A position is a word, or a
-/// word too long to index (256 bytes or more) between two words. A `Phrase`, a `Contains` and a `Prefix` text are
-/// one phrase; in `Words` each part between spaces is a phrase of its own, so `Words` takes any number of words.
+/// Two limits (`Error::InvalidQuery`). A phrase of 4,096 positions or more is refused. A position is a word, or a
+/// word too long to index (256 bytes or more) between two words. And a phrase with 64 or more words too long to
+/// index in a row between two of its words is refused (63 are answered). A `Phrase`, a `Contains` and a `Prefix`
+/// text are one phrase; in `Words` each part between spaces is a phrase of its own, so `Words` takes any number of
+/// words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Text {
@@ -1248,6 +1250,7 @@ impl Store {
     /// Filter -> index query.
     pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
+        let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
         let mut must: Vec<Box<dyn Query>> = Vec::new();
         for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
             let Some(text) = text else { continue };
@@ -1262,27 +1265,46 @@ impl Store {
             let before = must.len();
             for part in parts {
                 let words = tokenize(part); // (position, word): dropped long words leave a gap in positions
-                // An empty value of a text field is a gap of `GAP` positions between two runs of pieces of one
-                // text (`tokenizer::field_analyzer`): a longer phrase could match over text that is not there.
+                // The size limit: it bounds the work of one query.
                 let positions = words.last().map_or(0, |last| last.0 - words[0].0 + 1);
                 if positions >= MAX_PHRASE_POSITIONS {
                     return Err(Error::InvalidQuery(format!(
                         "text: a phrase of {MAX_PHRASE_POSITIONS} positions or more cannot be searched (this one has {positions}: its words, and the words too long to index between them). Search a part of it"
                     )));
                 }
-                let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
-                    any_of(fields.iter().map(|fld| make(*fld)).collect())
-                };
-                match (&words[..], inside) {
-                    ([], _) => {}
-                    (_, Some(inside)) => must.push(any_of(fields.iter().map(|fld| crate::contains::query(*fld, &words, inside)).collect::<Result<_>>()?)),
-                    ([(_, w)], None) => must.push(in_either(&|fld| term(fld, w))),
-                    ([(first, _), ..], None) => must.push(in_either(&|fld| {
-                        Box::new(PhraseQuery::new_with_offset(
-                            words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect(),
-                        ))
-                    })),
+                // The guard. An empty value of a text field is a gap of `GAP` positions between two runs of pieces
+                // of one text (`tokenizer::field_analyzer`). A phrase matches over a gap only when it leaves out
+                // `GAP` positions or more between two words that follow each other: it would find text that is
+                // not there. Words at one position (the two forms of a word after a JSON escape) are not two
+                // neighbours, so the compare is "more than", never a difference minus 1.
+                if words.windows(2).any(|w| w[1].0 > w[0].0 + crate::tokenizer::GAP) {
+                    return Err(Error::InvalidQuery(format!(
+                        "text: a phrase with {} or more words too long to index (256 bytes or more) in a row between two of its words cannot be searched. Search the part before them or the part after them",
+                        crate::tokenizer::GAP
+                    )));
                 }
+                if words.is_empty() {
+                    continue;
+                }
+                // Today's query of this part on one field.
+                let today = |fld: Field| -> Result<Box<dyn Query>> {
+                    Ok(match (&words[..], inside) {
+                        (_, Some(inside)) => crate::contains::query(fld, &words, inside)?,
+                        ([(_, w)], None) => term(fld, w),
+                        ([(first, _), ..], None) => Box::new(PhraseQuery::new_with_offset(words.iter().map(|(pos, w)| (pos - first, Term::from_field_text(fld, w))).collect())),
+                        ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out above
+                    })
+                };
+                // With the scan search on (a test switch, scan.rs): the same query, and a span with a cut text in
+                // the field is answered by a scan of its whole text. `error` is never cut.
+                let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
+                    let which = [fs.input, fs.output].iter().position(|cut| cut == fld).filter(|_| scan);
+                    Ok(match which {
+                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone() }),
+                        None => today(*fld)?,
+                    })
+                };
+                must.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
             }
             if must.len() == before {
                 return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
@@ -1369,8 +1391,10 @@ impl Store {
 }
 
 /// A text query may hold fewer positions than this in one phrase (each part between spaces of `Text::Words` is a
-/// phrase of its own; `contains` and `prefix` are phrases too). See `Store::build`.
-pub(crate) const MAX_PHRASE_POSITIONS: usize = crate::tokenizer::GAP;
+/// phrase of its own; `contains` and `prefix` are phrases too). See `Store::build`. A number of its own (D82): it
+/// bounds the work of one query, and it does not follow the gap (`tokenizer::GAP`, 64 since schema 11), which has
+/// its own check there.
+pub(crate) const MAX_PHRASE_POSITIONS: usize = 1 << 12;
 
 /// The words of a query text with their positions, in the order of the positions. The plain analyzer, never the
 /// analyzer of the field (`tokenizer::field_analyzer`): a query that ends with a word too long to index would get

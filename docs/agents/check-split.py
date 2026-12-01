@@ -23,6 +23,12 @@ FILES = (["AGENTS.md", "CLAUDE.md"]
 ALLOW = {
     '3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).':
         "the variant `zstd` is the old default (zstd 3, 16 KB blocks); the step now names the default, zstd9-b1048576",
+    "- Schema 10 (ANU-72 build step 1, D80 to D82, F56) is the file format of pieces. In every store of the product its 11 fields of pieces (`f::PIECE_COLUMNS`, `PIECE_ENDS`, `R_PIECE`, `PIECE_WORDS` in `span.rs`; the last 11 of the schema) are empty, no text is cut, and `Options::pieces` changes nothing. `Fields` has handles for the eight that build step 2 fills (`p`, `o`, `r`, `r_end`: input, output), none yet for `r_piece` and the words fields.":
+        "the file format is schema 11 since ANU-72 build step 3, gate 1 (F60): 15 fields of pieces, and `Fields` has a handle for each",
+    "- A text that is empty has no value (`Fields::to_doc`). Never `add_text` an empty `input` or `output`: an empty value is a gap of 4,096 positions between two runs of pieces. `has_input` and `has_output` say what the span has.":
+        "the gap of an empty value is 64 positions since schema 11 (D91)",
+    "- Two analyzers (`tokenizer.rs`). `field_analyzer()` is the one registered under `magpie`, for `error`, `input`, `output`: the words of the plain one at the same positions, each 0 positions long, plus two marks that are words of the index: U+0002 at the position of a last word that is too long to index, and U+0003 (4,096 positions long, `GAP`) for an empty value. `analyzer()` is the plain one: queries (`tokenize` in `query.rs`), the cutter of a later step, the reference copies in `tests/model.rs` and `bench/real/convert.mjs`. For a text with one value the index has the words and positions of the plain one (test `one_value_has_the_positions_of_the_plain_analyzer`), so those copies did not change.":
+        "the gap mark is 64 positions long since schema 11 (D91)",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

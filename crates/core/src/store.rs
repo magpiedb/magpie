@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -127,10 +127,11 @@ pub struct Options {
     /// nothing is masked, and a write does no extra work.
     pub mask: Option<MaskPolicy>,
     /// NOT BUILT YET: today this option changes nothing, and a store is not smaller with it. It is here so that
-    /// the option and the file format (schema 10) come before the code that uses them (ANU-72,
+    /// the option and the file format (schema 10, then 11) come before the code that uses them (ANU-72,
     /// docs/DESIGN-PIECES.md). What it will do: a long text of a span is cut into pieces of about 1 KB, and a
     /// piece that an earlier span of the same trace and hour holds is kept once, as a pointer. Like
-    /// `docstore_block_bytes` it will not be a part of the file format: a store opens with either value. Default: false.
+    /// `docstore_block_bytes` it will not be a part of the file format: a store opens with either value. Default: false
+    /// (true only in a build with the test feature `pieces-default`, which no release has).
     pub pieces: bool,
 }
 
@@ -153,7 +154,7 @@ impl Default for Options {
             retention: None,
             prices: None,
             mask: None,
-            pieces: false,
+            pieces: testing::pieces_default(),
         }
     }
 }
@@ -714,7 +715,64 @@ pub mod testing {
         /// The start value of a thread comes from the environment: `MAGPIE_TESTING_CUT_TEXTS=1` turns it on for
         /// every store of the process (`magpie-stress`, `bench/magpie`, the packages). A store reads texts that
         /// are cut with the switch on or off.
-        pub static CUT_TEXTS: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("MAGPIE_TESTING_CUT_TEXTS").is_some_and(|v| v == "1"));
+        ///
+        /// A build with the test feature `pieces-default` (`PIECES_DEFAULT`) starts with the switch on too.
+        pub static CUT_TEXTS: std::cell::Cell<bool> = std::cell::Cell::new(pieces_default() || std::env::var_os("MAGPIE_TESTING_CUT_TEXTS").is_some_and(|v| v == "1"));
+        /// The scan search (ANU-72 build step 3, gate 2; docs/DESIGN-PIECES.md 6.6): the exact and slow search
+        /// that is the reference of the fast search of pointers. A store that this thread opens answers a text
+        /// condition on `input` and `output` for every span with a cut text by a scan: the text is put together
+        /// from its stored values, and today's query runs on the whole text. No word list picks the spans. The
+        /// answers must be today's. `scan_search` changes it for one open store. The start value of a thread:
+        /// `MAGPIE_TESTING_SCAN_SEARCH=1`, read here only (it goes away with the variable of `CUT_TEXTS`).
+        pub static SCAN_SEARCH: std::cell::Cell<bool> = std::cell::Cell::new(std::env::var_os("MAGPIE_TESTING_SCAN_SEARCH").is_some_and(|v| v == "1"));
+        /// A hasher of pieces that this thread makes (`cut::PieceHasher`) asks this first: `Some(hash)` is the
+        /// hash of the piece with these bytes. A test gives two unequal pieces one hash with it (3.3).
+        pub static PIECE_HASH: std::cell::Cell<Option<fn(&[u8]) -> Option<u128>>> = const { std::cell::Cell::new(None) };
+    }
+    /// The test feature `pieces-default` of this crate is on: `Options::default().pieces` is true, and every store
+    /// starts with `CUT_TEXTS` on. For runs of whole test suites only. A release must never have it:
+    /// `.github/release-check.sh` looks for `TEST_FEATURE_MARK` in the built library.
+    pub const PIECES_DEFAULT: bool = cfg!(feature = "pieces-default");
+    /// The words that only a build with the test feature has in its file.
+    #[cfg(feature = "pieces-default")]
+    pub static TEST_FEATURE_MARK: &str = "magpiedb-built-with-test-feature:pieces-default";
+    /// `PIECES_DEFAULT`, read where every store passes (`Options::default`, the start value of `CUT_TEXTS`): that
+    /// keeps the mark in the built library.
+    pub(crate) fn pieces_default() -> bool {
+        #[cfg(feature = "pieces-default")]
+        return !std::hint::black_box(TEST_FEATURE_MARK).is_empty();
+        #[cfg(not(feature = "pieces-default"))]
+        false
+    }
+    pub use crate::scan::{pieces_of, SpanPieces, TextPieces};
+    /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
+    /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
+    /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
+    pub fn query(store: &super::Store, filter: &crate::Filter) -> crate::Result<Box<dyn tantivy::query::Query>> {
+        store.build(filter)
+    }
+    /// Turns the scan search on or off for one open store (`SCAN_SEARCH`), also for the queries that its writer
+    /// thread runs (a delete by filter). Returns what it was.
+    pub fn scan_search(store: &super::Store, on: bool) -> bool {
+        store.scan.on.swap(on, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their
+    /// texts, the sum of `text_sum` of these texts]. Counts, not times. One scan is one part of a text condition
+    /// on one field in one segment: a query with two words reads each span with two cut texts four times.
+    pub fn scan_read(store: &super::Store) -> [u64; 3] {
+        std::array::from_fn(|i| store.scan.read[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The small indexes (batches) that the scan search of one store made since the last call of this, in the
+    /// order it searched them: [the bytes of the texts of the batch, how many texts]. The list is empty after
+    /// the call. A batch has at most 4 MB of text, or one text (`scan::BATCH_BYTES`).
+    pub fn scan_batches(store: &super::Store) -> Vec<[u64; 2]> {
+        std::mem::take(&mut *store.scan.batches.lock().unwrap())
+    }
+    /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
+    /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
+    /// too many, which no answer shows (the end bytes of a text hold no word).
+    pub fn text_sum(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
     }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2087,6 +2145,26 @@ pub struct Store {
     mask: Option<Mask>,
     /// `testing::CUT_TEXTS` of the thread that opened the store: its writes cut long texts into pieces.
     cut: bool,
+    /// `testing::SCAN_SEARCH`: a text condition is answered by the scan search for every span with a cut text
+    /// (query.rs `build`). The writer's view of the store has the same switch.
+    pub(crate) scan: Arc<ScanState>,
+}
+
+/// The scan search of one store (`testing::SCAN_SEARCH`, scan.rs): if it is on, and what it read
+/// (`testing::scan_read`).
+#[derive(Default)]
+pub(crate) struct ScanState {
+    pub on: AtomicBool,
+    pub read: [std::sync::atomic::AtomicU64; 3],
+    /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
+    /// (`testing::scan_batches`, which also empties the list).
+    pub batches: Mutex<Vec<[u64; 2]>>,
+}
+
+impl ScanState {
+    fn new() -> Arc<ScanState> {
+        Arc::new(ScanState { on: AtomicBool::new(testing::SCAN_SEARCH.get()), ..Default::default() })
+    }
 }
 
 /// The caller's side of the writer: the log, the queue to the writer thread, and the thread itself.
@@ -2194,6 +2272,7 @@ impl Store {
         let mut lock = WriterLock::acquire(&path)?;
         refuse_unfinished_download(&path)?; // under the lock: a download holds the lock while it runs
         let cut = testing::CUT_TEXTS.get();
+        let scan = ScanState::new();
         let commits = Arc::new(Commits::default());
         // From here on, however this open or this store ends: the fence is closed before the folder is free.
         lock.fence = Some(commits.clone());
@@ -2292,6 +2371,7 @@ impl Store {
                     prices: None,
                     mask: None,
                     cut: false,
+                    scan: scan.clone(),
                 },
                 opts: opts.clone(),
             };
@@ -2356,6 +2436,7 @@ impl Store {
             prices: opts.prices,
             mask,
             cut,
+            scan,
         })
     }
 
@@ -2403,6 +2484,7 @@ impl Store {
             prices: None,
             mask: None,
             cut: false,
+            scan: ScanState::new(),
         })
     }
 

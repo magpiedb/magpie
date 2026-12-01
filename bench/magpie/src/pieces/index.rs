@@ -74,20 +74,26 @@ pub struct F {
     pub seam_first: bool,
 }
 
-/// The schema of the store (`internals::store_schema`: with its fields of pieces, schema 10), and after it the
+/// The schema of the store (`internals::store_schema`: with its fields of pieces, schema 11), and after it the
 /// fields that only the bench has. A field of pieces that the store has too is the store's field: `r_piece`,
-/// `r_in`, `r_out`, `r_in_end`, `r_out_end`, `o_in`, `o_out`, and with `stay` the words fields. The store's `p_in`
-/// and `p_out` stay empty here (the bench has `p_first`: one number for a span). `words`: the two fields of W.
+/// `r_in`, `r_out`, `r_in_end`, `r_out_end`, `o_in`, `o_out`, with `stay` the words fields, and with `stitch` the
+/// stitches (`x_in`, `x_out`, in the store since schema 11: the bench changes their options in their place, to its
+/// own tokenizer, because step 1e gives a stitch as a text; the store gives it as tokens only). The store's `p_in`,
+/// `p_out`, `pv_in` and `pv_out` stay empty here (the bench has `p_first`: one number for a span, and no stored
+/// preview). `words`: the two fields of W.
 /// `stay` (step 1d): the fields of pieces/stay.rs; the words fields then hold words that are given one by one
 /// (the store's fields). Without `stay` (step 1c) the words fields get a whole text and the store's tokenizer: for
 /// that the bench changes the options of these two fields, in their place.
 pub fn schema(run_bits: u32, words: bool, stay: bool, stitch: u32) -> (Schema, F) {
     let core = internals::store_schema();
     let mut b = Schema::builder();
+    let with_places = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(super::STITCH_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions));
     for (_, entry) in core.fields() {
         if words && !stay && (entry.name() == "w_in" || entry.name() == "w_out") {
             let ids_only = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(internals::TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
             b.add_text_field(entry.name(), ids_only);
+        } else if stitch > 0 && (entry.name() == "x_in" || entry.name() == "x_out") {
+            b.add_text_field(entry.name(), with_places());
         } else {
             b.add_field(entry.clone());
         }
@@ -126,8 +132,7 @@ pub fn schema(run_bits: u32, words: bool, stay: bool, stitch: u32) -> (Schema, F
         seam_first: false,
     };
     if stitch > 0 {
-        let with_places = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(super::STITCH_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions));
-        (f.x_in, f.x_out) = (Some(b.add_text_field("x_in", with_places())), Some(b.add_text_field("x_out", with_places())));
+        (f.x_in, f.x_out) = (Some(of("x_in")), Some(of("x_out")));
     }
     (b.build(), f)
 }
