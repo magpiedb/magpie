@@ -36,10 +36,11 @@
 //         - else, or no match: the span is a CANDIDATE when it has a pointer in that text. Only a candidate can
 //           have a match with a word in a pointer piece. No candidate: the search ends here.
 //   (2) The candidates, each tested against the pieces that its recipe names. The pieces are read where they are:
-//       in the text of their owners. Once for a search and for each segment that can own a piece that a candidate
-//       names (the candidate's own segment, and the segments whose spans bring a piece number that its spans point
-//       to: `Ctx::own`, `Ctx::piece_terms`): the list of the rarest word of the phrase (the anchor) with its
-//       positions, in the spans that bring pieces (`walk`). A place of the anchor gives a piece that has the phrase
+//       in the text of their owners, which are spans of the same trace. For the traces of the candidates of a
+//       segment, once for a search, in each segment that can own a piece that a candidate names (the candidate's
+//       own segment, and the segments whose spans bring a piece number that its spans point to: `Ctx::own`,
+//       `Ctx::piece_terms`): the list of the rarest word of the phrase (the anchor), and its positions in the
+//       spans of those traces that bring pieces (`walk`). A place of the anchor gives a piece that has the phrase
 //       inside, or a piece at a border of the phrase. A recipe holds the phrase when it names a piece with the
 //       phrase inside, or a piece at a border whose neighbours IN THE RECIPE end with the words before and start
 //       with the words after. The neighbours are asked for those pieces only, when a recipe needs it (`side`): the
@@ -132,8 +133,9 @@ struct Shared {
     /// Pieces that have the anchor near a border: (the offset of the phrase where the piece starts, or 0 when the
     /// phrase starts inside it; the offset where the next piece starts, or the length when it ends inside).
     borders: BTreeMap<u32, Vec<(u32, u32)>>,
-    /// The segments whose list of the anchor was read (`walk`).
-    walked: Vec<SegmentOrdinal>,
+    /// (trace number, segment): the places of the anchor in the spans of the trace in that segment were read
+    /// (`walk`).
+    walked: std::collections::HashSet<(u64, SegmentOrdinal)>,
     /// (piece, offset, forward) -> what `side` said.
     sides: HashMap<(u32, u32, bool), Side>,
 }
@@ -446,19 +448,15 @@ impl<'a> Pass<'a> {
             .collect()
     }
 
-    /// The list of the anchor in one segment, read once for a search: its places in each span that brings
-    /// pieces. Let the anchor be at position `q` of a text, in the piece of positions `s .. e`, and at offset `o`
+    /// The list of the anchor in one segment: its places in each span of the traces `traces` that brings pieces
+    /// (a span uses pieces of its own trace only). Let the anchor be at position `q` of a text, in the piece of positions `s .. e`, and at offset `o`
     /// of the phrase. Then offset 0 of the phrase is at `a = q - o` and its last offset at `b = a + len - 1` (as
     /// `stay::Step1::one`):
     ///   - s <= a and b < e: the phrase is inside the piece, when its other words are at their places;
     ///   - else the piece is at a border: it starts at offset `k_in = s - a` of the phrase (0: the phrase starts
     ///     in it) and the next piece starts at offset `k_out = e - a` (the length: the phrase ends in it). It is
     ///     kept when the words of the phrase that it must hold are at their places.
-    fn walk(&mut self, o: SegmentOrdinal) {
-        if self.sh.walked.contains(&o) {
-            return;
-        }
-        self.sh.walked.push(o);
+    fn walk(&mut self, o: SegmentOrdinal, traces: &[u64]) {
         let clock = Instant::now();
         let wt = self.wt;
         let (part, f) = (&wt.q.part, &wt.q.ctx.f);
@@ -475,8 +473,9 @@ impl<'a> Pass<'a> {
             while p.doc() != TERMINATED {
                 let doc = p.doc();
                 self.w.entries += 1;
-                // Only a text that is cut: its span brings pieces in this text field.
-                if cols.o[fi].index.value_row_ids(doc).is_empty() {
+                // Only a span of these traces, and only a text that is cut: its span brings pieces in this field.
+                self.w.piece_columns += 1;
+                if traces.binary_search(&cols.trace.first(doc).unwrap_or(u64::MAX)).is_err() || cols.o[fi].index.value_row_ids(doc).is_empty() {
                     p.advance();
                     continue;
                 }
@@ -670,14 +669,29 @@ impl Weight for PhraseWeight {
                 // The rarest word in the own text of this segment (the first segment with a candidate).
                 pass.sh.anchor = (0..self.q.part.words.len()).min_by_key(|i| (df[self.word_u[*i]], *i));
             }
-            // The anchor, in each segment that can own a piece that a span of this segment names.
+            // The candidates that are not answers yet, and their traces that this search has not read.
             let ctx = &self.q.ctx;
+            cands.retain(|c| plain.binary_search(&c.0).is_err());
+            let trace = &ctx.cols[ord as usize].trace;
+            let mut of_cands: Vec<u64> = cands.iter().map(|(doc, _)| trace.first(*doc).expect("a span has the number of its trace")).collect();
+            pass.w.piece_columns += of_cands.len() as u64;
+            of_cands.sort_unstable();
+            of_cands.dedup();
+            // The anchor in those traces, in each segment that can own a piece that a span of this segment names.
             let mut owners = vec![ord];
             if let Some((lo, hi)) = ctx.piece_terms[ord as usize] {
                 owners.extend(pass.owner_segments(ord, lo, hi).into_iter().filter(|o| *o != ord));
             }
             for o in owners {
-                pass.walk(o);
+                let mut traces: Vec<u64> = Vec::new();
+                for &t in &of_cands {
+                    if pass.sh.walked.insert((t, if plant("1e-anchor-of-a-trace-in-one-segment") { 0 } else { o })) && !(plant("1e-anchor-in-the-first-trace-only") && !traces.is_empty()) {
+                        traces.push(t);
+                    }
+                }
+                if !traces.is_empty() {
+                    pass.walk(o, &traces);
+                }
             }
             let (mut more, mut runs) = (Vec::new(), Vec::new());
             for (doc, fi) in cands {

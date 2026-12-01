@@ -50,7 +50,8 @@ for BUG in none 1e-variant-owner-lists 1e-long-phrase-tests-every-candidate \
   1e-pieces-of-the-span-s-segment 1e-a-match-by-its-first-piece 1e-owner-bit-by-the-first-piece 1e-short-search-for-long-phrases \
   1e-phrase-first-place-only 1e-candidates-input-only 1e-lead-own-only 1e-candidates-own-only 1e-candidate-needs-a-word-in-w \
   1e-owner-segments-by-the-first-piece 1e-owners-in-the-span-s-segment \
-  1e-owners-of-the-first-run 1e-no-test-before-the-anchor 1e-long-phrase-by-the-piece-lists-only \
+  1e-owners-of-the-first-run 1e-no-test-before-the-anchor 1e-long-phrase-by-the-piece-lists-only 1e-anchor-in-the-first-trace-only \
+  1e-anchor-of-a-trace-in-one-segment \
   anchor-border-early anchor-no-own-words no-middle no-run-border stay-table-without-gaps stay-output-numbers-from-first; do
   for RUN in a b c d g h; do
     case $RUN in
