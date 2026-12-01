@@ -1,77 +1,96 @@
-# Design: keep a repeated piece of text once, in the real store (ANU-72). Version 4, for build step 3
+# Design: keep a repeated piece of text once, in the real store (ANU-72). Version 7, for build step 3
 
-**Status: DESIGN of build step 3 (pointers). Nothing of step 3 is built.** Date: 2026-12-01. Base: `main` at `cecfdc3`. One machine.
+**Status: DESIGN of build step 3 (pointers). Gates 1 and 2 are being built by another agent. Nothing of gates 3a to 6 is built.** Date: 2026-12-01. Base: `main` at `e2eccd3`. One machine.
 
 | Step | What | Status |
 |---|---|---|
 | Build step 1 | The file format of schema 10, with nothing in it | **In the store** (F56, D80 to D82) |
 | Build step 2 | The cut, every piece own, behind the test switch `testing::CUT_TEXTS` | **In the store**, timed (F58, D84 to D88) |
 | Bench steps 1e, 1f | Stitches; one stitch for the first seam; small repeats stay own | **Measured and timed in the bench** (F57, F59, D83, D89) |
-| Build step 3 | Pointers: this document | DESIGN |
+| Build step 3 | Pointers: this document | DESIGN; gates 1 and 2 may be built |
 
-**The old texts** are in git. Version 3: `git show 4671f4f:docs/DESIGN-PIECES.md`. Version 2: `git show d14c920:docs/DESIGN-PIECES.md`.
+**The old texts** are in git. Version 6: `git show 868f2b3:docs/DESIGN-PIECES.md`. Version 5: `git show d8bc33a:docs/DESIGN-PIECES.md`. Version 4: `git show 5220396:docs/DESIGN-PIECES.md`.
 
-**Why version 4.** A second model reviewed version 3 and blocked it (8 findings, 4 other claims). Ten decisions were then made (2026-12-01, by the main session of the project: Anurag leaves the technical decisions to it). The largest: no commit inside a log record, no adoption, no hand-over of an owner. Every hard case is solved by one rule: at an ordinary commit, the trace and hour is written again from its committed documents and the new writes.
+## The review of version 6, and what version 7 changed
 
-**The review of version 4 (2026-12-01, a second model, with scratch tests): gates 1 and 2 may be built. Gates 3 and 4 are BLOCKED.** All 12 items of the first review are closed in the design (two with a condition). Seven new findings, which version 5 must answer before gate 3:
+Version 7 is a patch of version 6: the same document, with the changes of this table and no other. The review found the simplifications sound (a stitch in the span's own document covers every short phrase over a seam: 564 cases in its scratch test; only the last piece of a text can have fewer than eight positions; the physical copy keeps stored values, the eight columns and the terms; PLAIN is an end state). **Gate 3a-1 may be built. Gate 3a-2 was blocked by one finding (R1).**
 
-| # | Finding | Certain? |
-|---|---|---|
-| 1 | Writing the held writes hour by hour can delete a pending document that must stay: `upsert(s, hour 1)` then `write(s, hour 0)`; today's upsert delete has no hour (`store.rs`, the delete of an upsert). The plan must be made over the whole trace, with the deletes before the final adds | Certain, shown with a scratch test |
-| 2 | A short phrase misses a stitch that is in a segment which owns no piece (a span with pointers only): the source segments are chosen by their OWNED numbers. The bench chooses by owned OR pointer ranges (`one.rs`) | Certain, shown with a scratch test |
-| 3 | The memory bound of the held writes is false: `uncommitted_bytes` does not count error text and the overhead of a prepared document; one oversized batch is accepted; replay does not go through the limit | Certain from the accounting |
-| 4 | "At most two rebuilds" has no end: an upsert of a span id with two live copies always rebuilds, also in an hour that is PLAIN | Certain, a contradiction in the text |
-| 5 | Writing by trace and hour undoes the time order of an import (D53): segments then cover the same time | The reorder is certain; the cost is not measured |
-| 6 | "Each document is read once" in a rebuild is not supported: an owner that was read and released is needed again by the next pointer | Certain cost gap |
-| 7 | The 64 MB budget of the reader has no rule for state that a running query still holds, and the fallback "scan Y" does not give the answers of X | Suspicion |
-
-Also asked: gate 3 is too large (split: staging and emission with all pieces own; pointers with a conservative rebuild and exact reads; then "an unchanged text keeps its part"); a test of a filtered export whose owner has no matching row; and the reviewer's simpler way: do not hold EVERY write in memory; a rebuild needs only a copy of the pending writes of its trace and hour that can be read back (the write log by reference, or a spool where there is no log).
-
-A number here is **measured** (a file in `results/` or a FINDINGS section is next to it), **run** (a scratch test of this document, section 17), an **estimate** (the method is next to it), or **OPEN**. Every claim about the code names the file and the function that was read.
-
-## The findings of the review, and what version 4 does
-
-| # | Finding | What version 4 does | The test that proves it (section 12) |
+| # | Finding or condition | What version 7 changed | The test |
 |---|---|---|---|
-| 1 | A forced commit can publish two states with one `wal_seq` | **No commit inside a record.** A write is kept in memory until the next ordinary commit; all piece decisions are made there (3.2). A commit always holds whole records | `a_batch_with_a_pointer_another_trace_and_an_owner_update` in the crash test, killed between the two commits; again with two hard cases in one batch |
-| 2 | Adoption can delete a live copy of the adopter | **No adoption.** A rebuild reads every live document of the trace and hour by document, not by span id, and writes each again (3.7) | `two_copies_of_one_span_id_survive_a_rebuild` |
-| 3 | Table entries can go while the span facts stay; then a pointer names nothing | No entry is ever removed for room: a full table stops learning (3.4). An old own number with no entry is "not known": rebuild (3.7) | `an_upsert_after_the_table_is_full_or_gone` |
-| 4 | The search references are not exact for all text modes | `prefix` and `contains` take today's patterns (`contains.rs`). The scan search has no word filter and runs today's query on the whole text. Tokens at one position stay separate (6.4 to 6.6) | `pointer_only_refund_policy`, `escape_variants_at_one_position` |
-| 5 | Seam upkeep is skipped for own-only texts; old numbers in a new order break I3 | **A changed text gets fresh numbers**, so the own pieces of a text always follow each other. The seam rule runs for every cut text (3.5) | `an_own_only_text_in_a_new_order` |
-| 6 | Column headers do not give the range of owned numbers | The range comes from one pass over the column: the largest END of a run (6.7) | `a_long_live_run_and_a_dead_run_with_a_larger_start` |
-| 7 | The memory limits are not limits for a store | One byte budget for the reader state of a store; a bound for the owner cache of a search; a table that never grows over its limit, also inside one batch (section 11) | `many_segments_under_one_budget`, `one_batch_over_the_table_limit` |
-| 8 | The preview fallback does not give one document for a row | A stored preview whenever a pointer starts inside the first 200 characters, in the same gate as the pointers (5.3) | `fifty_rows_with_an_own_han_start_and_a_pointer` |
-| a | Privacy: "no file" is too wide with S3 | The scope is today's scope, said exactly (section 8) | `the_bytes_are_gone_after_a_purge` with pieces on |
-| b | The regex limit counts all patterns of a field query | The same count, in the same order, with the same early end (6.5) | `the_limit_counts_all_patterns` |
-| c | A hash does not prove equal bytes | Identity is the hash and the length, and the document says so with the chance. Bytes are compared when they are in memory (3.3) | `an_equal_hash_is_not_an_equal_piece` |
-| d | The bench search has `u32` piece numbers | `u64` everywhere (6.3) | `piece_numbers_above_u32` |
+| R1 | **A pending span that a rebuild writes again loses `trace_num`**: `apply` adds it apart from `to_doc` | 3.7, step 3: the rebuild adds the number the trace already has (`PendingTrace::num`). A list of everything that today's write path adds to a document outside `Fields::to_doc` (two things), and where a rebuild gets each. The equivalence test of gate 3a-2 compares every stored value, every column and every term | `pending_rebuild_keeps_trace_num`; check 5 of 12.1, by document |
+| R2 | The memory of the scan was a measured batch: no bound for any text | 6.7, points 5 to 8: **one scan batch at a time for a store**; a batch is closed by the bytes of its texts, counted before one of them is indexed; a text over that size is a batch alone. No number of this rule comes from a measurement. The scan is outside the 64 MB count. One query that falls back in several segments at once: the lock is held for one batch only | `scan_batches_are_closed_by_text_bytes`, `parallel_segment_fallback_releases_query_leases` |
+| R3 | The stop rule of gate 3b named a remedy before the cause | Gate 3b and risk 1: first measure where the bytes are; the remedy follows the largest part. A shared stitch cannot win back the bytes of a PLAIN hour. Gate 6 compares the bytes of the store with pieces off for a restart, a small cache and a trace over the cache | |
+| R4 | The option that turns itself off before the limit was not in any commit | 3.5, step 1: the counter moves to the exhausted value, 2^56, and that is in the commit payload | `exhaustion_survives_a_reopen` |
+| V1 | (condition) the mark must be on disk before the failure is known; where `open` looks | 3.8: the mark is written and flushed before the store reports the failure. A writer `open` looks after it has the writer lock and before anything touches the log; a read-only open only reads the mark | as in version 6 |
+| V7, N6 | (condition) one owner asked for three times was read three times | 5.1: the requests of one text, and of one rebuild step, are grouped by owner document: one read for a group | `one_text_repeats_one_owner_beyond_cache` |
+| N5 | (condition) | 3.7 and gate 3a-2: the overlap after rebuilds is counted, with a stop rule; its cost is not measured, and the text says so | `magpie-scale segments` |
+| N7, old 7 | (condition) | 6.7, point 2: said in one sentence more | as in version 6 |
+| Spool | (condition) a caller that already waits when an append fails | 3.8: `submit` looks at the failed state again under the lock of the log, before it appends | `inflight_submit_after_partial_append_is_refused` |
+| Code | `Wal::open`'s rule is per file | 3.8, section 7: corrected. The test of that rule is in the list | `torn_record_does_not_hide_later_log_files` (`tests/model.rs`), `tear_log` |
+| Code | A store folder has a writer lock of its own (`WriterLock`, commit `a3c7f83`, on its way to `main`) | 3.8, gate 3a-1: the check of the mark, the cleanup of the spool and every file change of a writer `open` come after `WriterLock::acquire`. The open item about the order of today's code is gone | `tests/second_writer.rs` (in the product) |
+| also | Two small conditions of the review that are not in the list above | 3.6: the trial of a keep leaves no trace when it fails. 3.7: the copy of a committed document leaves out every field of pieces, also the stored ones | `failed_keep_has_no_side_effects`; check 5 of 12.1 |
 
-**What the review found sound, and version 4 keeps:** tables for one trace and owners for one hour (the floor hour, negative times too: `started_at.div_euclid(HOUR_MS)`, as `whole_hour` in `store.rs`); a change of `trace_id` is another span; the bytes of a piece never change, so a dead owner is valid evidence for a search; Tantivy keeps the positions of a value given as tokens; the count shortcut of one word; merges and `cluster_by_trace` break the order of piece numbers.
+**Gate 3a-1 changed in three small places** (its references, its spool and its read-back test are as in version 6): `open` looks for the mark and empties the spool after `WriterLock::acquire` (so 3a-1 needs commit `a3c7f83` first); one more test for a caller that waits (`inflight_submit_after_partial_append_is_refused`); one test of today is named in its list (`torn_record_does_not_hide_later_log_files`).
+
+
+**Why version 6.** Three reviews each found new holes in the most complex parts. The review of version 5 closed N1 to N4 and item c, closed N5, N6, N7, old 7 and d with conditions, and found seven new things (V1 to V7). So this version is **simpler**, by two decisions of the main session (2026-12-01), and two that follow from them:
+
+1. **A stitch at every seam, in the span that has the seam** (bench step 1e, F57). No span depends on the stitch of another span.
+2. **The first hard case makes its trace and hour PLAIN.** One rebuild, no counter.
+3. (follows) **A PLAIN text is written whole**, as a store with no pieces writes it. A PLAIN hour is today's format.
+4. (follows) **A trace shares only while the writer has known it from its first span.** A trace that was not in the cache is PLAIN for its new writes. There is no table that knows a part of a trace.
+
+**What is gone against version 5**: the set of stitched seams and its flag RELIED; the list "seams this span made the first stitch for" on the facts; the rule "a span that owns the second piece has the stitch"; the search of a stitch in another segment (and with it finding N2); the table state SINCE; the count of rebuilds; the rebuild with a new deduplication (a rebuild now writes whole texts: no table, no hash, no cut); the PLAIN hour with piece numbers.
+
+**For the agent that builds gates 1 and 2: schema 11 has the same four fields, and what gates 1 and 2 build did not change.** One sentence of 2.1 has other words (why there is no `s_in` column).
+
+A number here is **measured** (a file in `results/` or a FINDINGS section is next to it), **run** (a scratch test, section 17), an **estimate** (the method is next to it), or **OPEN**. Every claim about the code names the file and the function that was read.
+
+## The findings of the third review, and what version 6 does
+
+| # | Finding | What version 6 does | The test (section 12) |
+|---|---|---|---|
+| V1 | A bad checksum at a read-back was "recovered by a reopen": today's reopen drops the record with no word | `Wal::open` keeps today's rule (a record that is cut or damaged ends its file; `tear_log` in `tests/model.rs` is that contract). But a bad checksum that the RUNNING writer finds in a record it appended itself is not a crash tail: the commit fails, the store fails, and the writer leaves a durable mark (`wal/DAMAGED`). `open` refuses a store with the mark, before anything touches the log (a writer: after it has the writer lock). A read that fails with good bytes on disk is tried again; then the store fails with no mark and the next open replays (3.8) | `a_bad_checksum_at_read_back_marks_the_store`, `a_marked_store_opens_after_the_mark_is_removed`, `a_transient_read_failure_replays`; `tear_log` unchanged |
+| V2 | A committed span that goes through `from_doc` and `to_doc` can change its cost by one nano-dollar | A rebuild is a **physical** rewrite: each stored value that is not a text goes into the new document as it is stored, and the eight fields that are not stored are copied from their columns. No `Span`, no float, no check of the span (3.7) | `rebuild_preserves_exact_cost_columns` |
+| V3 | The guard of the 56 bits could take away the owner of a kept text | When the numbers run out, the writer makes no piece any more: the option acts as off, and that is decided for a span BEFORE anything of it is kept. The checks of 3.7 then run as for any replaced text (3.5) | `kept_owner_at_piece_number_exhaustion` |
+| V4 | "The bytes of the dictionary" is not the size of the words list | A reservation grows with the list, in steps, before the list grows, with its containers (6.7). The scan: version 7, R2 | `compressed_dictionary_reservation_counts_live_capacity` |
+| V5 | A scan can wait for ever when its map is larger than the budget | Version 7: a scan reserves nothing in the budget and waits for the scan lock only, which a batch in work always gives back; nothing waits for a release that cannot come (6.7) | `scan_workspace_larger_than_budget`, and a query that falls back after it filled cells |
+| V6 | "A trace over `trace_cache_spans` is PLAIN" had no operation that made it true | Decision 4 above: a trace that is not in the cache when a write comes is PLAIN for that write. A trace too big for the cache is never in the cache. No mark on disk is needed: a PLAIN text has no piece, and an old hour with pointers is found by the look of 3.7 (3.7) | `crossing_trace_cache_limit`, `uncached_plain_trace_never_restarts_sharing` |
+| V7 | "Owner documents read are at most the pointer runs" is false: one run can cross 256 owners | The work count is in pointer-piece occurrences and in owner documents after the runs are resolved; cache misses are counted apart (5.1) | `one_pointer_run_crosses_many_owners`; `a_trace_of_100000_spans_work_count` with the new counts |
+| N5 | (condition) a rebuilt hour is written at the commit: it still disturbs the time order | Counted, with a stop rule against the same run with pieces off (gate 3a, gate 3b) | `magpie-scale segments` after rebuilds |
+| N6 | (condition) | As V7 | |
+| N7, old 7 | (condition) | As V4 and V5 | |
+| d | (condition) | As V3 | |
+| Spool | (condition) its folder, a failure before the answer, who may clean it | 3.8: a folder of its own; a failed append fails the write and the store; only the process that holds the writer lock empties it; it is never replayed and never uploaded | `second_writer_cannot_clear_spool`, `spool_full_disk_before_ack`, `spool_cleanup_after_kill`, `an_interrupted_spool_record` |
+| Ends of time | (condition) an hour at the ends of `i64` | The delete of a rebuild has an open end where the hour line would pass `i64` (3.7) | `rebuild_extreme_timestamp_hours` |
+| Soft claims | (condition) | A last piece can be under 256 bytes; the size of the tables is counted, not derived; the spool adds one coded batch in memory (3.10) | |
 
 ## What cannot work in the real store as the bench has it (kept from version 3)
 
 | # | The bench said | What the code says | What this design does |
 |---|---|---|---|
 | 1 | "In a segment the piece numbers grow with the document number" (`bench/magpie/src/pieces/one.rs`, `Pass::find`) | A merge puts its segments one after the other in the order of TIME (`crates/core/src/merge.rs`, `CappedMerges::order`; Tantivy 0.27 `src/indexer/merger.rs`, `get_doc_id_from_concatenated_data`). `cluster_by_trace` sorts by trace id. A text that an `upsert` keeps puts old numbers into a new document | The reader checks each segment once; if not in order, it finds an owner among the spans of the trace (6.7) |
-| 2 | One stitch, in the first span with the seam; the set of stitched seams is in memory only | An `upsert` can replace that span | Invariant I3; a span that owns the second piece of a seam always has the stitch; the facts of a span name the stitches it made first; a lost stitch that another span needs is a hard case (3.7) |
+| 2 | Step 1f: one stitch, in the first span with the seam | An `upsert` can replace that span; three reviews found holes in the upkeep | **Not in step 3.** A stitch at every seam (step 1e). "One stitch for the first seam" is a later optimization with a design of its own (section 14, "later") |
 | 3 | The reader state is made once for the whole index; `Ctx::pointed_owner` depends on other segments (`join.rs`) | A store gets a segment every 500 ms | The state of a segment comes from that segment alone. `pointed_owner` is not built (6.7) |
-| 4 | A phrase alone is timed | The bench makes the whole answer of a segment first and holds one lock for a search | Risks 2 and 3 (section 14) |
+| 4 | A phrase alone is timed | The bench makes the whole answer of a segment first and holds one lock for a search | Risks 3 and 4 (section 14) |
 
 ## Summary
 
 1. A text of 256 bytes or more is cut into pieces of about 1 KB. A new piece stays in its span. A piece that an earlier span of the same trace and hour holds is a pointer. No piece documents. (Kept.)
-2. **Three invariants** say what a correct store is: I1 pieces, I2 words, I3 seams (1.5).
-3. **Schema 11**: schema 10, plus the stitches (`x_in`, `x_out`) and a stored preview (`pv_in`, `pv_out`). A text with no pointer has no recipe column. The gap is 64 positions, with a guard for the query and the size limit of today.
-4. **A write waits in memory until the ordinary commit.** There the writer thread makes every decision for a trace and hour in one pass, in the order of the log (3.2, 3.5).
-5. **A changed text gets fresh piece numbers. A text that did not change keeps its part of the document**, numbers and all (3.6). So the common pattern (a span written at its start and again at its end with the same input) costs no other document.
-6. **A hard case is any write after which the three invariants cannot be proved from memory.** Its trace and hour is written again in the same commit: the same pass, from an empty table, with the committed documents in front (3.7). Not known always means rebuild.
-7. **Identity of a piece is a 128-bit hash and the length.** Bytes are compared when the owner's bytes are in memory (3.3).
-8. **Reads**: `get_trace` reads no other document; `get_span` and `export` read owners; a preview of 200 characters or fewer reads one document for a row.
-9. **Search**: an exact scan search first (today's query on the whole text of every span with a pointer). Then the fast search, which must give the same answers on the same store.
-10. **Limits**: one byte budget for the reader state, with the scan search as the way out; a table that stops learning at its limit.
-11. **Build**: six gates. The store is correct with pieces on after each.
+2. **Three invariants**: I1 pieces, I2 words, I3 seams (1.5). I3 is now a matter of one document: a span has the stitch of each of its own seams.
+3. **Schema 11**: as in versions 4 and 5 (gate 1).
+4. **The writer thread decides for each span when it takes it from the queue, and gives the document to the index at once**, with today's delete of an `upsert` in today's place (3.2).
+5. **One flag can make a hard case: POINTED.** An `upsert` that loses an own piece which another span points to (or may point to: not known) marks its trace and hour dirty (3.7).
+6. **A dirty hour is rebuilt at the ordinary commit, once, and is PLAIN after it**: one delete of the trace and hour, then every document of it again with its texts whole. A committed document is copied field by field as it is stored; a pending span is read back from the write log by a reference of 24 bytes (3.7, 3.8).
+7. **A trace and hour is rebuilt at most once**: a PLAIN hour has no piece, so nothing in it can be lost (3.7).
+8. **A trace shares only while the writer has known it from its first span** (3.4).
+9. **A text that did not change keeps its part of the document** (3.6, gate 3c).
+10. **Identity of a piece is a 128-bit hash and the length** (3.3).
+11. **Reads**: one resolver of owners with a byte limit and counts (5.1).
+12. **Search**: the exact scan search first; then the fast search. A short phrase over a seam is a plain phrase query on the span's own stitches. The reader budget counts what is really allocated (6.7).
+13. **Build**: gates 1, 2, 3a (two changes), 3b (two changes), 3c, 4, 5, 6.
 
-**The three biggest risks.** (1) A write is held until the commit: more memory in a bulk load, and the index work of a commit moves into the commit. (2) The rebuild writes a whole trace and hour again: its rate is not measured. (3) A phrase next to a filter that picks few spans can cost more than today.
+**The three biggest risks.** (1) The bytes: a stitch at every seam costs 0 to 2.4 points of raw against step 1f (**estimate**, 1.6); `small` is then 0.4 to 0.8 points under today, before the other differences of the store. (2) Sharing is lost on every hour that gets a hard case, and for every trace after a restart: how much is not measured. (3) With `Durability::None` every write goes to a spool file.
 
 ---
 
@@ -80,14 +99,16 @@ A number here is **measured** (a file in `results/` or a FINDINGS section is nex
 - **Piece**, **own piece**, **pointer**, **owner**, **recipe**, **run**: as before. A recipe is the numbers of all pieces of one text, in order.
 - **Glued pair**: two pieces whose numbers follow each other (n, n+1) and that are next to each other in the own text of one span.
 - **Seam**: two pieces that follow each other in a recipe and are not a glued pair.
-- **Stitch**: the words of the 8 positions before a seam and the 8 after it, with positions, not stored.
+- **Stitch**: the words of the 8 positions before a seam and the 8 after it, with positions, not stored, in the span that has the seam.
 - **Table**: the writer's memory of one trace and hour: hash of a piece to its number.
 - **Hour** of a span: `started_at.div_euclid(3,600,000)`.
 - **W**: the words fields `w_in`, `w_out`.
-- **Held write**: a write that the writer thread took and has not yet given to the index.
-- **The pass**: the work of one commit for one trace and hour.
-- **Hard case**: a write after which I1 to I3 cannot be proved from memory.
-- **Rebuild**: the pass from an empty table, over the committed documents of the trace and hour and its held writes.
+- **Pending span**: a span that the writer took since the last commit. Its document is in Tantivy's buffer and cannot be read back.
+- **Reference**: where the JSON of one pending span is in the write log or in the spool: 24 bytes.
+- **Hard case**: a write after which I1 cannot be proved from memory.
+- **Dirty**: a trace and hour that has a hard case in this commit.
+- **Rebuild**: at the commit, a dirty hour is deleted and every document of it is written again, whole.
+- **PLAIN**: a trace and hour whose texts are written whole: no piece, no pointer, today's format.
 
 ## 1. The shape
 
@@ -99,7 +120,7 @@ A number here is **measured** (a file in `results/` or a FINDINGS section is nex
   - Known: a **pointer**. The span keeps the number (in the recipe, and as a term `r_piece`). The words of its pointer pieces that its own text of that field does not have go into W.
 - **The copy rule** (F59, D89): a run of repeated pieces under 512 bytes, in a text that has other pieces too, stays own text.
 - The own pieces of one text have numbers that follow each other. Own pieces that are next to each other in the text have positions that follow each other. Between two runs of own pieces is a gap (an empty value).
-- At a seam the span keeps a stitch, when no span of the trace and hour has one for these two pieces, or when the span owns the second piece.
+- At each of its seams the span keeps a stitch, in its own document.
 - The bytes at the end of a text that hold no word (at most 256) are kept apart (`r_in_end`, `r_out_end`).
 
 ### 1.2 Example: three spans of one trace, one hour
@@ -109,11 +130,11 @@ A to G are pieces of about 1 KB. Numbers in brackets.
 | Write | Text | What the document gets |
 |---|---|---|
 | S1, the root, `upsert` at its start | input = A B C | `input`: 3 values. `p_in`: run 1..3. `o_in`: 3 values. No `r_in`. No stitch: (1,2) and (2,3) are glued |
-| S2, a model call | input = A B C D, output = E | `input`: D [4]. `p_in`: 4. `r_in`: 1..4. `r_piece`: 1, 2, 3. `w_in`: the words of A, B, C that D does not have. Seam (3,4): S2 owns 4: a stitch in `x_in`. `output`: E [5] |
-| S3, a model call | input = A B C D E F | `input`: F [6]. `r_in`: 1..6. `r_piece`: 1..5. (3,4) has a stitch in S2: none here. (4,5): 4 is of S2's input, 5 of its output: not glued, no stitch yet: a stitch here. (5,6): S3 owns 6: a stitch here |
-| S1 again, `upsert` at its end | input = A B C, output = G | The input did not change: it keeps 1, 2, 3. The output is new: G [7]. The old document goes. S2 and S3 are not touched, and nothing is rebuilt |
+| S2, a model call | input = A B C D, output = E | `input`: D [4]. `p_in`: 4. `r_in`: 1..4. `r_piece`: 1, 2, 3. `w_in`: the words of A, B, C that D does not have. One seam, (3,4): a stitch in `x_in`. (1,2) and (2,3) are glued in S1: no stitch. `output`: E [5] |
+| S3, a model call | input = A B C D E F | `input`: F [6]. `r_in`: 1..6. `r_piece`: 1..5. Three seams, three stitches here: (3,4), though S2 has one for it too; (4,5): 4 is of S2's input, 5 of its output: not glued; (5,6) |
+| S1 again, `upsert` at its end | input = A B C, output = G | The input did not change: it keeps 1, 2, 3 (3.6, from gate 3c). The output is new: G [7]. The old document goes. S2 and S3 are not touched, and nothing is rebuilt |
 
-A phrase of 5 words over the end of C and the start of D is found in the stitch of S2. S2 is an answer. S3 is found by the list `r_piece = 4` and its recipe (3 right before 4).
+A phrase of 5 words over the end of C and the start of D is found in the stitch of S2 and in the stitch of S3, each in its own document. A phrase inside A is found in S1's own text; S2 and S3 are found by the list `r_piece = 1`.
 
 ### 1.3 The cut (code: `crates/core/src/cut.rs`, `Cutter`; in the store since step 2)
 
@@ -123,8 +144,8 @@ A phrase of 5 words over the end of C and the start of D is found in the stitch 
 4. **Move the cut forward to a safe border** where the piece has 8 positions or more.
 
 - **C1** and **C2**: measured on 2,169,737 spans (`results/pieces-1d-TABLES.md` section 7), tested in `cut.rs`.
-- **The cut depends on the text alone.** The rule "an unchanged text keeps its part" (3.6) and the rebuild need that.
-- **What rule 2 is worth, measured** in the first bench step (`results/pieces-real-TABLES.md`, section 7): 0.73 points of raw on `heavy`, 0.40 on `real-lmcache`, 0.47 on the full history, 0.05 on `real-swe-smith`. The numbers of F59 are WITH rule 2: a store without it is larger by about that much (**estimate**: another index shape). To measure in gate 3.
+- **The cut depends on the text alone.** The rule "an unchanged text keeps its part" (3.6) needs that.
+- **What rule 2 is worth, measured** in the first bench step (`results/pieces-real-TABLES.md`, section 7): 0.73 points of raw on `heavy`, 0.40 on `real-lmcache`, 0.47 on the full history, 0.05 on `real-swe-smith`. The numbers of F59 are WITH rule 2: a store without it is larger by about that much (**estimate**: another index shape). To measure in gate 3b.
 
 ### 1.4 The scope: one trace and one hour (kept)
 
@@ -137,23 +158,28 @@ After every commit, for every live span E:
 
 - **I1, pieces.** Each number in a recipe of E has exactly one live document that owns it, of E's trace and hour.
 - **I2, words.** For each text field of E: W holds exactly the words of E's pointer pieces of that field that E's own text of that field does not have.
-- **I3, seams.** For each two pieces (x, y) that follow each other in a recipe of E: they are a glued pair in a live document, or a live document of the trace has a stitch for (x, y). And a span that has a seam (x, y) and owns y has the stitch itself.
+- **I3, seams.** For each two pieces (x, y) that follow each other in a recipe of E: they are a glued pair in a live document, or E's own document has the stitch of that seam.
 
-A number names the same bytes for ever: it is never used again (D81), and a text keeps a number only when the text is equal (3.6). So a stitch or a piece in a dead document still says the truth. The search may use it. It must never need it.
+A number names the same bytes for ever: it is never used again (D81), and a text keeps a number only when the text is equal (3.6). So a piece in a dead document still says the truth. The search may use it. It must never need it.
 
-### 1.6 The bytes (measured and timed in the bench, F59; store / raw, zstd 9, 1 MB blocks)
+### 1.6 The bytes: measured in the bench, and an estimate for a stitch at every seam
 
-| Data set | Today | 1e | 1f | Stitches, % of raw | W, % of raw |
-|---|---|---|---|---|---|
-| `heavy` | 0.423 | 0.253 | 0.246 | 0.39 | 6.57 |
-| `small` | 0.440 | 0.445 | 0.420 | 1.45 | 5.10 |
-| `real-swe-smith` | 0.330 | 0.295 | 0.292 | 0.42 | 1.51 |
-| `real-wildchat` | 0.591 | 0.581 | 0.578 | 0.18 | 2.05 |
-| `real-lmcache-new` | 0.372 | 0.345 | 0.343 | 0.40 | 1.51 |
-| `real-lmcache` | 0.268 | 0.051 | 0.041 | 0.10 | 1.27 |
-| full history | 0.247 | 0.066 | 0.051 | 0.14 | 1.60 |
+Store / raw, zstd 9, 1 MB blocks. Throw-away indexes, not a store.
 
-Source: F59, `results/pieces-1f-TABLES.md` section 1. Throw-away indexes, not a store. **The store will differ** in known ways: no rule 2 (larger); the stored previews (larger, 5.3); no recipe for a text with no pointer (smaller); the gap of 64 (smaller: 0.56 points on `real-swe-smith`, measured, 2.3). The real sizes are the first result of gate 3.
+| Data set | Today | Step 1e: a stitch at every seam, no copy rule (**measured**, F57) | Step 1f: the first seam only, with the copy rule (**measured**, F59) | **Step 3: a stitch at every seam, with the copy rule (estimate)** | Its stitches, % of raw (estimate) | Against 1f, points | Under today, points |
+|---|---|---|---|---|---|---|---|
+| `heavy` | 0.423 | 0.253 | 0.246 | 0.252 to 0.257 | 1.01 to 1.45 | 0.6 to 1.1 | 16.6 to 17.1 |
+| `small` | 0.440 | 0.445 | 0.420 | 0.432 to 0.436 | 2.68 to 3.05 | 1.2 to 1.6 | **0.4 to 0.8** |
+| `real-swe-smith` | 0.330 | 0.295 | 0.292 | 0.292 to 0.293 | 0.44 to 0.52 | 0.0 to 0.1 | 3.7 to 3.8 |
+| `real-wildchat` | 0.591 | 0.581 | 0.578 | 0.578 | 0.16 to 0.19 | 0.0 | 1.3 |
+| `real-lmcache-new` | 0.372 | 0.345 | 0.343 | 0.343 to 0.344 | 0.40 to 0.45 | 0.0 to 0.1 | 2.8 to 2.9 |
+| `real-lmcache` | 0.268 | 0.051 | 0.041 | 0.050 to 0.058 | 1.02 to 1.78 | 0.9 to 1.7 | 21.0 to 21.8 |
+| full history | 0.247 | 0.066 | 0.051 | 0.066 to 0.075 | 1.59 to 2.56 | 1.5 to 2.4 | 17.2 to 18.1 |
+
+- **The method of the estimate.** The copy rule (a run of repeats under 512 bytes stays own) is kept; it removes seams. So: the seams of the run of step 1f (`counts.seams` in `results/pieces-1f-<data>.json`: 734,730 on `heavy`, 535,725 on `small`, 881,082 on `real-lmcache`, 6,267,620 on the full history) times the bytes of one stitch. The low end takes the bytes of a stitch of step 1e (the bytes of `x_in` and `x_out` in `results/pieces-1e-<data>.json` over its stitches: every seam, most of them repeats of a seam of an earlier span). The high end takes the bytes of a stitch of step 1f (first seams only: each has new words). The store value is the value of step 1f, minus its stitches, plus the estimate. **It is an estimate: the real number is a measure of gate 3b.**
+- **`small` is the thin one**: 0.4 to 0.8 points under today, before the other differences.
+- **The store will differ from this estimate** in known ways: no rule 2 (larger: 0.05 to 0.73 points, 1.3); the stored previews (larger, 5.3); no recipe for a text with no pointer (smaller, 2.2); the gap of 64 (smaller: 0.56 points on `real-swe-smith`, measured, 2.3); hours that end PLAIN and traces that do not share (larger: today's bytes for them).
+- W is the largest cost of a pointer: 5.10% of raw on `small`, 6.57% on `heavy`, 1.27 to 2.05% on the others (**measured**, `results/pieces-1f-TABLES.md`).
 
 ## 2. The schema of step 3: schema 11
 
@@ -172,7 +198,7 @@ Source: F59, `results/pieces-1f-TABLES.md` section 1. Throw-away indexes, not a 
 
 - Value j (not empty) of `input` is own piece j: number `first + j`, value j of `o_in`. An empty value of `input` is a gap.
 - A pointer is in `r_in` and in `r_piece` only.
-- Version 3 had two more columns (`s_in`, `s_out`: which seams have a stitch) for the writer after a restart. Version 4 does not need them: after a restart the writer does not look; it rebuilds (3.7). The reader gets the two pieces of a stitch from the slot and the recipe, as the bench does.
+- Version 3 had two more columns (`s_in`, `s_out`: which seams have a stitch) for the writer after a restart. They are not needed: every seam of a span has its stitch in that span, so no code asks which seams have one. The reader gets the two pieces of a stitch from the slot and the recipe, as the bench does.
 - The size of a stitch is 8 positions (D89). With 8, a phrase of 9 positions or fewer over a seam is whole inside the stitch.
 - That a value given as tokens keeps its positions: tested in the bench (`stay.rs`, `the_slots_of_stitches`), and the review read it in Tantivy's source. To test on a store in gate 1.
 - `meta.json` and each S3 manifest grow by 4 fields: **estimate** 1 KB (2.6 KB for the 11 fields of schema 10).
@@ -201,246 +227,349 @@ Today an empty value is 4,096 positions (`tokenizer::GAP`, D80), and a phrase of
 
 ### 3.1 `Store::add`: no change
 
-`Store::add` (`store.rs`): `normalize`, `settle_cost`, the mask (`Mask::span`), the log record, then `prepare_spans`. The cut and the hash see masked text only (D77).
+`Store::add` (`store.rs`): `normalize`, `settle_cost`, the mask (`Mask::span`), the log record (`self.record`), then `prepare_spans`. The cut and the hash see masked text only (D77). **Run** (version 5): the record in the log file holds the masked text and the settled cost.
 
-### 3.2 The threads, and the held writes
+### 3.2 The threads. Documents go to the index in the order of the queue
 
 | Where | Today (step 2 with the test switch) | Step 3, for a store that has or makes pieces |
 |---|---|---|
-| Caller's thread, `prepare_spans`, `Fields::to_doc` | validate, `SpanFact::of`, the cut, the values | validate, `SpanFact::of`, the cut (one tokenizer pass), a hash of each piece and of each text. `to_doc` leaves a cut text out of the document |
-| Writer thread, `Writer::apply` | the trace number, the piece numbers, the delete of an `upsert`, `add_document` | the trace number, the facts, the counters, as today. **The write is put into `PendingTrace::held`. No delete and no document goes to the index** |
-| Writer thread, `Writer::commit_inner`, at its start | | **The pass** for each trace and hour with held writes (3.5): the table, the values, W, the stitches, the deletes, `add_document` |
-| Tantivy's indexing thread | tokenizes all text, between two commits | tokenizes own text and W, while the pass runs |
+| Caller's thread, `Store::add`, `prepare_spans`, `Fields::to_doc` | the log record; validate, `SpanFact::of`, the cut, the values | The log record, with the byte range of each span in it (3.8). Validate, `SpanFact::of`, the cut (one tokenizer pass), a hash of each piece and of each text. `to_doc` leaves a cut text out of the document |
+| Writer thread, `Writer::apply`, for each span in the order of the queue | the trace number, the piece numbers, the delete of an `upsert`, `add_document` | The same, and before `add_document`: the check of the old version (3.7), the table look-up of each piece, the values, W, the stitches (3.5). **The document goes to the index at once**, after the delete of an `upsert`, as today |
+| Writer thread, `Writer::commit_inner`, at its start | | The rebuild of each dirty trace and hour (3.7) |
+| Tantivy's indexing thread | tokenizes all text, between two commits | tokenizes own text and W, between two commits |
 
-- **Why held.** A rebuild must write the new writes of the trace and hour again, and a document that is in Tantivy's buffer cannot be read back. Anurag's decision 1 forbids a commit inside a record. So the writes of a commit stay in memory until its pass. Then every decision has the whole commit in front of it.
-- **The order.** `prepare_spans` runs before `submit` takes the log's lock: nothing on the caller's thread may depend on another span. The pass takes the held writes of a trace in the order of the queue, which is the order of the log. A replay makes the same decisions.
-- **Several writes of one span id in one commit.** Only what is left counts: an `upsert` takes away every held write of that id before it; a `write` adds one. A version that a later `upsert` of the same commit replaces is never given to the index. (The facts are handled in `apply` as today: `Facts::take`.)
-- **`delete_trace`** puts a new `PendingTrace { reset: true }` in place (`apply`): the held writes before it go with the old one.
-- **A commit holds whole records.** `commit_inner` takes `self.applied_seq`; every write up to that record is in `held` and goes through the pass of this commit. So the forced commit of version 3 is gone, and with it finding 1.
-- **A store with no piece and the option off** (`next_piece` is 0) runs today's `apply`. Nothing is held.
-- **What it costs**: 3.10 and risk 1.
+- **The order of decisions** is the order of the queue, which is the order of the log (`Store::submit` appends the record and sends the message under the log's lock).
+- **Today's delete of an `upsert` stays as it is and where it is**: the two terms `trace_id` and `span_id`, with no hour, right before the `add_document` of that span. So `upsert(s, hour 1)` then `write(s, hour 0)` leaves two documents, and the other order one (**run**, version 5).
+- **The time order of an import stays** (D53), and D55 (no delete for a span of a new trace). The memory model stays (3.10).
+- A write to a trace and hour that is already dirty is not given to the index: the rebuild adds it. Its facts, its delete (for an `upsert`) and its reference are made as for any write.
+- A text with no pointer costs no tokenizer pass on the writer thread.
+- A store with no piece and the option off (`next_piece` is 0) runs today's `apply`, with no reference and no spool.
 
 ### 3.3 The identity of a piece
 
 **A piece is known by a hash of 128 bits and its length. This is identity by chance, not by proof.**
 
 - The hash: two SipHash values of the standard library (`RandomState`), with keys made at `open`, kept in memory only. The input: the hour, the length, the bytes. The caller's thread makes it.
-- **A table hit compares the bytes when the owner's bytes are in memory**: the owner is a held write of this commit. A hit with other bytes is not a hit: the piece is own, gets a fresh number, and is not put in the table (the place is taken). It is counted.
-- **When the owner is a committed document, the hash is trusted**, also for a document that a rebuild reads (a rebuild has one document in memory at a time). A compare would read a stored document for each pointer.
+- **A table hit compares the bytes when the owner's bytes are in memory**: the owner is a span of the same batch (`apply` keeps the texts of a batch until it has done the whole batch; the queue counts them until then), or the same span. A hit with other bytes is not a hit: the piece is own, gets a fresh number, and is not put in the table. It is counted.
+- **Else the hash is trusted.**
 - **The chance** that two unequal pieces of one length have one hash: 2^-128, if the two values act as random numbers (an **assumption**: SipHash is a keyed function, and the keys never leave the process). For a table at its limit of 65,536 pieces: at most 2^-97 (n² / 2^129). For 10^12 such tables: under 10^-17 (**estimate**).
-- **The test hook stays**: `testing::PIECE_HASH` gives two unequal pieces one hash. In one commit they must stay two pieces. Over two commits the second span points to the first piece: the test writes this down, so that a change of the rule shows.
-- Also a hash of each cut text (over its piece hashes and its end bytes), for 3.6.
+- **The hash of a text** (over its piece hashes and its end bytes) is used in 3.6. Two texts with one such hash are **equal by the hash**, with the same chance. They are not proved equal.
+- **The test hook stays**: `testing::PIECE_HASH` gives two unequal pieces one hash. In one batch they must stay two pieces. Over two batches the second span points to the first piece: the test writes this down. The same for the hash of a text.
 
-### 3.4 The table
+### 3.4 The table, and which traces share
 
-In `Facts` (`store.rs`): one table for each hour of the trace that has a cut text.
+**A trace shares only while the writer has known it from its first span**: it was new when its first write came (`PendingTrace::new`: no summary in the index, so no span there; or a `delete_trace` in this commit emptied it), and its facts never left the cache since. Its hours then have tables that know EVERY live piece.
+
+**Every other trace is PLAIN for its new writes**: a trace that was not in the cache when a write came (after a restart, after `FactCache::shrink` let it go, a trace with more spans than `trace_cache_spans`, which is never in the cache), and a store with the option off. A PLAIN text is written whole.
+
+- This is decided in `apply`, at the first write to the trace in a commit, before any text of that write is planned: the trace is new, or its cached facts say "shares", or it is PLAIN. The mark "shares" is a part of the cached `Facts`; a trace whose facts were read back from the index (`committed_facts`) does not have it.
+- **Nothing on disk says PLAIN, and nothing needs to.** A PLAIN text has no piece: a later `upsert` finds no piece value in its columns (3.7, row 2). An old hour of such a trace that still has pointers (made while the trace shared) stays correct as it is; if a write ever loses one of its pointed pieces, the look of row 2 finds the pointer and the hour is rebuilt.
+- **What it costs**: a trace that goes on after a restart or after it left the cache stores its later texts as today. **To count** in gates 3b and 6 ("texts written whole because the trace was not in the cache", in bytes).
+
+In `Facts` (`store.rs`), for a trace that shares: one table for each hour that has a cut text. `apply` moves the tables from the cached `Facts` into the `PendingTrace` at the first write to the trace in a commit; `commit_inner` puts them back with the facts (`self.cache.put`).
 
 | Part | What it holds | Bytes |
 |---|---|---|
 | An entry | hash (16), number (8), length (4), flags (1): POINTED, GLUED | 32 |
 | The index of the entries by hash | places (as `Big::places`) | about 6 |
-| `stitched` | the seams that have a stitch: (x, y) to one flag: RELIED | about 30 |
-| On `SpanFact` | one pointer more. Behind it, for each cut text: its hash (16), its first own number (8), its count of own pieces (4); and the seams this span made the first stitch for (16 each) | 8 for each span; about 32 for each cut text |
+| On `SpanFact` | one pointer more. Behind it, for each cut text: its hash (16), its first own number (8), its count of own pieces (4) | 8 for each span; about 28 for each cut text |
+| On a pending span | its reference (3.8) | 24 |
 
 All byte numbers: **estimates** from the structs. To measure with a test like `cache_memory`.
 
-- POINTED: a pointer was made from this entry. RELIED: a later span has this seam and made no stitch. GLUED: this piece and the next number are a glued pair. **The two first flags only ever say "rebuild".** No piece changes its owner but in a rebuild.
-- **A table has one of three states.** WHOLE: it knows every live piece of the trace and hour (a trace that is new, or after a rebuild). SINCE: it knows every piece made since it started, and older pieces exist (a trace that was not in the cache). PLAIN: this trace and hour makes no pointer (3.7).
-- **The piece part of a span fact is known or not known.** Known: the pass or a rebuild set it. Not known: the fact was read back from the index (`committed_facts` in `trace.rs` reads columns; it has no hash of a text). Not known is never guessed (3.7, row 3).
-- **What is in a table is exact.** An entry is made when its piece is made and is never read back from the index one by one. A flag is set when its fact happens.
-- **The limit is hard: 65,536 entries for a trace.** At the limit the table stops learning: a later new piece is own and is not put in. The table keeps the piece number at which it stopped. An own number at or above it has no entry and no pointer: that is known, not guessed. Nothing is removed for room, in a commit or in one batch (finding 7). The same for `stitched`: at 65,536 seams it stops, and every later seam gets a stitch in its own span.
+- POINTED: a pointer was made from this entry. It is never cleared, and **it only ever says "dirty"**. GLUED: this piece and the next number are a glued pair.
+- **The state of an hour of a trace that shares**: it has a table, or it is PLAIN (after its rebuild). A dirty hour has no table until its rebuild.
+- **The piece part of a span fact is known or not known.** Known: `apply` set it (also "this span has no piece"). Not known: the fact was read back from the index.
+- **What is in a table is exact.** An entry is made when its piece is made. A flag is set when its fact happens. No entry is read back from the index.
+- **The limit is hard: 65,536 entries for a trace.** At the limit the table stops learning: a later new piece is own and is not put in. The table keeps the piece number at which it stopped (the stop place). An own number at or above it has no entry and no pointer: that is known. Nothing is removed for room, in a commit or in one batch. An old entry can still give a pointer after the stop, and then gets POINTED; the table does not start to learn again.
+- An entry goes only with: its text, when 3.7 proves that nothing points to it; its hour, when the hour gets dirty; its trace.
 
-| Event | Code read | What happens to the table |
+| Event | Code read | What happens to the tables |
 |---|---|---|
-| The pass of a commit | `commit_inner`: the cached facts are taken there (`self.cache.take`) and put back (`self.cache.put`) | The table goes with the facts |
-| `delete_trace` | `apply`: a new `PendingTrace { reset: true }`; `commit_inner` then makes the facts new (`Facts::default()`) | The tables go with the old facts |
-| `delete_traces` | `delete.rs`: `self.cache.forget_nums` | Goes with the facts |
-| `drop_before` | `drop_inner`: `self.cache.forget_before(cutoff)` | Goes with the facts of every trace that starts before the cutoff |
-| A commit fails | `Writer::forget`; the store then refuses every write (`Shared::failed`) | The whole cache goes |
-| A trace leaves the cache | `FactCache::shrink` | Its tables go with it |
-| `open`, `repair`, replay | | No table |
+| A commit | `commit_inner`: `self.cache.take`, `self.cache.put` | They go back with the facts |
+| `delete_trace` | `apply`: `delete_term(trace_id)` on both indexes, then a new `PendingTrace { reset: true }` | The pending tables go with the old `PendingTrace`; the cached ones are not taken after a reset. The trace is new again: it shares |
+| `delete_traces` | `delete.rs`: the commit before it, then `self.cache.forget_nums` | Go with the facts |
+| `drop_before` | `drop_old`: the commit before it; `drop_inner`: `self.cache.forget_before(cutoff)` | Go with the facts of every trace that starts before the cutoff. Such a trace is PLAIN for its later writes |
+| A commit fails | `Writer::forget`; the store refuses every write (`Shared::failed`) | The whole cache goes |
+| A trace leaves the cache | `FactCache::shrink` | Its tables go with it. It is PLAIN from then on |
+| `open`, `repair`, replay | | No table. Every trace that the index holds is PLAIN for its new writes |
 
-### 3.5 The pass: one trace and hour in one commit
+### 3.5 One span on the writer thread
 
-In `commit_inner`, before the summaries and before the first of the two commits. An error stops the commit before anything is committed.
+In `apply`:
 
-1. **What is left** of the held writes of the hour (3.2), in the order of the queue.
-2. **The plan**, in memory, nothing goes to the index yet. For each write:
-   a. An `upsert`: its old version (3.6). A text that did not change keeps its part. A hard case (3.7): the plan is thrown away and the hour is rebuilt. Else the entries of each old text that is changed or gone are taken out of the table, and the seams it made the first stitch for out of `stitched`, BEFORE the new text is planned: a new text must never point to a piece of the version it replaces.
-   b. For each cut text that is new or changed, for each piece by its hash: no entry: **new**. An entry: a **pointer**; the entry gets POINTED.
-   c. The copy rule: a run of pointers under 512 bytes, in a text that has other pieces, becomes own. A second time of one piece in one text is a pointer to the span itself.
-   d. Numbers: the own pieces of the text (new pieces and copies) get numbers that follow each other, from `Writer::next_piece`. New pieces go into the table; copies do not.
-   e. **For every cut text, also one with no pointer**: the glued pairs and the seams. Two pieces that follow each other in the text are glued when both are own here and next to each other (their numbers then follow each other): the first gets GLUED. A pair of two pointers is glued when the table says GLUED for the first and the second is the next number. Every other pair is a seam.
-   f. A seam (x, y) gets a stitch here when y is own here, or when `stitched` does not have (x, y) (this span is then the first, and its facts say so), or when `stitched` stopped learning. Else the entry gets RELIED.
-   g. For a text with a pointer: one tokenizer pass for W (I2), the words of the stitches, and the stored preview (5.3).
-3. **Give it to the index**: for an `upsert` that may replace a committed document, the delete of today (the terms `trace_id` and `span_id`); then `add_document` for each planned document.
-4. The facts of the spans get their piece part (3.4).
+1. **Do the numbers run out?** A run holds its first number in 56 bits (`cut::runs`: `first << 8`). When `next_piece` plus the pieces of this span would pass 2^56, the writer makes no piece from now on: **the option acts as off** for this span and for every later one (also after a reopen: `next_piece` is in the commit). This is decided first, before anything of the span is kept or planned. No number wraps. **The off state is in the commit**: at that moment `next_piece` is set to 2^56, the exhausted value, and `payload` writes it as any value of the counter. A store whose `next_piece` is 2^56 or more makes no piece, at every open. (Else: a span that needs two numbers when one is left turns the option off and takes none; after a reopen a span that needs one number would be cut again.)
+2. **An `upsert`: the old versions** (3.7). The pending version first (`PendingTrace::facts`), then the committed one; a pending fact whose piece part is not known (it was written to a dirty hour) is not looked up in the index: its hour is dirty already. A text that did not change keeps its part (3.6, from gate 3c; never when the option is or acts as off). A hard case: the hour of the old version gets dirty. Else the entries of each old text that is changed or gone are taken out of the table BEFORE the new text is planned: a new text must never point to a piece of the version it replaces.
+3. If the hour of the new span is dirty: stop here (3.2).
+4. **A PLAIN trace or hour, or the option off**: each text is one value, as today. No piece column. Go to 9.
+5. For each cut text that is new or changed, for each piece by its hash: no entry: **new**. An entry: a **pointer**; the entry gets POINTED.
+6. The copy rule (F59): a run of pointers under 512 bytes, in a text that has other pieces, becomes own. A second time of one piece in one text is a pointer to the span itself.
+7. Numbers: the own pieces of the text (new pieces and copies) get numbers that follow each other, from `Writer::next_piece`. New pieces go into the table; copies do not.
+8. **For every cut text**: two pieces that follow each other in the text are glued when both are own here and next to each other (their numbers then follow each other): the first gets GLUED. A pair of two pointers is glued when the table says GLUED for the first and the second is the next number. Every other pair is a seam, and **each seam gets its stitch in this document**. For a text with a pointer: one tokenizer pass for W (I2), the words of the stitches, and the stored preview (5.3).
+9. The delete of an `upsert` as today, then `add_document`. The facts of the span get their piece part.
 
-A text with no pointer costs no tokenizer pass on the writer thread.
+### 3.6 A text that did not change keeps its part of the document (gate 3c)
 
-### 3.6 A text that did not change keeps its part of the document
+Without this rule the common pattern is a hard case: a parent span is written at its start, its children point to its input, the parent is written again at its end with the same input. Its hour would be rebuilt and be PLAIN.
 
-**This is the one refinement of the rule "an upsert gives fresh numbers".** Without it the common pattern is a hard case each time: a parent span is written at its start, its children point to its input, the parent is written again at its end with the same input. Its pieces would get fresh numbers and every child would point to nothing.
+The rule. A text of the new version **keeps its part** when all of this holds:
+1. the old version is **one** document (pending or committed), in the **same hour**, of a trace that shares, and its facts are in memory with their piece part known;
+2. the hash of the text is the hash of that text of the old version (the two texts are equal by the hash, 3.3; the cut is then the same);
+3. the table has every piece of it, and steps 5 to 8 of 3.5, run with "a piece whose entry has a number of the old own run is own", give the old own run again: the same count, and for each own piece with an entry, the same number at the same place.
 
-The rule, for an `upsert` of a span whose old version is one committed document, in the same hour, with its facts in memory and their piece part known (3.4). A text of the new version **keeps its part** when all of this holds:
-1. its hash is the hash of that text of the old version (so every byte is equal, and the cut is the same);
-2. the table has every piece of it, and the plan of 3.5 (b to f), run with "a piece whose entry has a number of the old own run is own", gives the old own run again: the same count, and for each own piece with an entry, the same number at the same place.
+Then the new document gets, for that text, the same own numbers and the same recipe, and its values, its end bytes, its W and its stitches are made again from the text that came and written whole into the new document. Every other text of the span is new or changed: fresh numbers.
 
-Then the new document gets, for that text, the same own numbers, the same recipe and the same stitches. (The seams this span made the first stitch for are taken out of `stitched` before the plan and come back in step f, with their RELIED flag.) Every other text of the span is new or changed: fresh numbers.
+**The check of point 3 is a trial.** Steps 5 to 8 of 3.5 set POINTED and GLUED, put entries into the table and take numbers. A trial does none of this for real: it works on a list of its own and is put into the table only when the text is kept AND no text of the same span made its hour dirty. A keep that fails, or a span whose other text is a hard case, leaves the table, the flags and `next_piece` as they were. Test: `failed_keep_has_no_side_effects` (a copy in the text; one kept text and one hard text in one span).
 
-**Why this keeps I1 to I3.** For that text the piece fields of the new document are the piece fields of the old one. The old document goes and the new one comes in one commit. So every pointer to its pieces has its one live owner (I1), W is made from the same text and the same pointers (I2), and every glued pair and every stitch is there as before (I3). No other document is read or written.
+**Why this keeps I1 to I3.** For that text the piece fields of the new document are the piece fields of the old one. The old document goes and the new one comes in one commit. So every pointer to its pieces has its one live owner (I1), W is made from the same text and the same pointers (I2), every glued pair is there as before and the span has the stitches of its own seams (I3). No other document is read or written, and nothing of another span changes.
 
-**Why it is not "the same numbers for kept pieces".** Anurag's example of a refinement was: the new version owns every old piece that is still in its text, with fresh numbers only for what is new. Rejected: then the own numbers of one text need not follow each other, a pair that was glued can come apart, and a pair of old numbers in a new order is a seam with no stitch. That is finding 5. Here a text keeps all of its part or none of it. A piece never keeps a number on its own. The own numbers of every text follow each other, always, and the seam rule (3.5 e, f) is one rule for every text. A text in a new order is a changed text: fresh numbers.
+**When it does not apply** (the text is then changed, and 3.7 decides):
 
-**Against the four findings.** 1: no commit is made for it; it is decided in the pass. 2: no other document is touched; and with two live copies of the span id the rule is off (3.7). 3: it needs a table entry for every piece under the old number; a missing entry makes the text "changed", and then "not known" (3.7). 5: above.
+| Case | Why |
+|---|---|
+| The trace does not share (after a restart, after it left the cache, too big, the option off, the numbers ran out) | Its texts are whole; nothing to keep, and nothing can be lost |
+| The table stopped learning before the text was written | No entries for its pieces. Nothing points to them either: fresh numbers |
+| Two or more live copies of the span id | Not one old document |
+| The span moves to another hour | The pieces are of the old hour |
+| The hour is dirty or PLAIN | No table |
+| A later build with other cut rules | The pieces differ: the check of point 3 fails |
 
-**Why the hash of the text, and not only the entries**: a copy (3.5 c) has no entry of its own. Two texts that differ only in a copy would pass the check of the entries, and a number would name two different byte strings.
+**Why it is not "the same numbers for kept pieces".** A text keeps all of its part or none of it. A piece never keeps a number on its own. So the own numbers of every text follow each other, always, and a pair of old numbers never stands in a new order (finding 5 of the first review).
 
-### 3.7 The hard cases, and the rebuild
+**Why the hash of the text, and not only the entries**: a copy (3.5, step 6) has no entry of its own. Two texts that differ only in a copy would pass the check of the entries, and a number would name two different byte strings.
 
-**A hard case is a write after which I1 to I3 cannot be proved from what is in memory.** Not known always means rebuild.
+### 3.7 The hard cases, the dirty mark, and the rebuild
 
-| # | The write | What memory must prove, else rebuild |
+**A hard case is a write after which I1 cannot be proved from what is in memory.** I2 and I3 are matters of one document now: no write to one span can break them for another. Not known always means dirty.
+
+| # | The write | What must be proved, else the hour of the old version is dirty |
 |---|---|---|
-| 1 | An `upsert` whose old version has a text that is changed, gone, or in another hour | For each own number of that old text: an entry (or the number is at or above the place where the table stopped), and it is not POINTED. For each seam the old version made the first stitch for: not RELIED |
-| 2 | An `upsert` of a span id with two or more live copies | Never proved: rebuild |
-| 3 | An `upsert` of a span whose piece part the writer does not have: it did not write or rebuild the old version while the trace was in the cache (after a restart, an eviction, a trace too big for the cache) | **Read only what is needed**, from the last commit. The columns of the old version: no value in `p_in`, `p_out`, `r_in`, `r_out`: a plain replace. A value in `r_in` or `r_out` (it has a pointer, so it can have a stitch that another span needs): rebuild. Own pieces only: one look in the word list of `r_piece` of each segment for a term inside its own run. None: nothing points to it: a plain replace with fresh numbers. One (also of a dead document): rebuild |
-| 4 | An old own number below the stop place with no entry | Never proved: rebuild |
-| 5 | A new span (`write`, or an `upsert` of an id that is not there) | Always proved: a new document changes no other. In a trace that was not in the cache it starts a SINCE table |
+| 1 | An `upsert`; an old version has its piece part known, and a text of it is lost (changed, gone, in another hour; before gate 3c: every text) | For each own number of that text: an entry that is not POINTED, or the number is at or above the stop place of the table |
+| 2 | An `upsert`; the piece part of an old version is not known (the trace does not share) | **Read only what is needed**, from the last commit. The columns of the old document: no value in `p_in`, `p_out`: nothing to prove (a text that is whole, or a span that only points). Own pieces: a look in the word list of `r_piece` of each segment for a term inside its own run (**run**, version 5: the terms are in the order of the numbers). None: nothing points to it. One (also of a dead document: a false alarm is safe): dirty |
+| 3 | A new span (`write`, or an `upsert` of an id that is not there) | Always proved: a new document changes no other |
 
-In row 3 no held write of this commit can point to a piece of the old version: a pointer is only made from a table entry, and the table has none for it. So the last commit is the whole truth there.
+- A span id with two or more live copies has one fact for each copy. An `upsert` checks each copy. No text is kept (3.6).
+- In row 2 no pending span can point to a piece of the old version: a pointer is only made from a table entry, and a trace that does not share has no table. So the last commit is the whole truth there. Its cost: the two terms of the old document in each segment, its columns, and one range look for each own run in each segment.
+- `delete_trace`, `delete_traces` and `drop_before` are not hard cases: owner and pointers go together (1.4). No call deletes one span.
 
-`delete_trace`, `delete_traces` and `drop_before` are not hard cases: owner, pointers and stitches go together (1.4). No call deletes one span.
+**The dirty mark.** `PendingTrace` gets the set of its dirty hours. Several hard cases of one hour in one commit are one mark and one rebuild. At the mark the table of that hour is dropped. From then on a write to that hour is not planned and not given to the index. No pointer goes over an hour line, so a rebuild cannot make another hour dirty.
 
-**The rebuild of a trace and hour**, in the pass of the same commit:
-1. **Read every live document** of the trace that starts in the hour, from the last commit (`Writer::view`): the term `trace_id`, each document by its address, the time from the column. By document, not by span id: two live copies of one id are two documents. Each is read whole, through its owners (section 5); all its owners are among these documents.
-2. **The list**: these documents in the order of the index; without every copy of a span id that an `upsert` of this commit replaces; then the held writes of the hour that are left, in the order of the queue.
-3. **Delete** every document of the trace in the hour: one delete of "the term `trace_id` and `started_at` in the hour". Tantivy applies a delete to every document with a lower operation number. **Run** (section 17): this delete kills a document of the last commit and one added before it in the same commit, and not one added after it, and not one of another trace or hour.
-4. **The pass from an empty table** over the list: fresh numbers, a new deduplication. A document read from the index is cut and hashed on the writer thread (the cut needs the text alone, 1.3).
-5. The table is WHOLE. The facts of every span of the hour get their piece part again. The facts themselves do not change: the summary and the saved sums of a span that was only written again must not move.
-6. **A second rebuild of the same trace and hour while its table lives makes it PLAIN**: every piece own, no table, no pointer again while the facts of the trace are in the cache. So one trace and hour costs at most two rebuilds for each life of its table.
+**The rebuild of a dirty hour**, in `commit_inner`, before the summaries and before the first of the two commits. **It writes every text whole, and the hour is PLAIN after it.**
 
-- One function does the plain pass and the rebuild: the pass, with another start.
-- **A trace with more spans than `trace_cache_spans`** has no table that lives. Its tables are PLAIN from the first commit that sees it so large: it makes no pointer, and a rebuild writes it with every piece own. After that every one of its documents is own-only and nothing points to it, so row 3 never asks for a rebuild again.
-- **With the option off**, a rebuild writes every span of the hour whole, as a store with no pieces does (no cut).
-- The fields of a document that is written again go through `from_doc` and `to_doc`, with the exact costs as the export writes them (`Export::line`). The round trip is the one of export and import (D53).
-- A rebuild counts: `testing::WORK` gets "hard cases" (one number for each row of the table above), "trace hours rebuilt", "documents written by a rebuild", "trace hours made plain", "texts kept".
+1. **The final documents of the hour**, from the whole trace:
+   - **committed**: every live document of the trace in the last commit (`Writer::view`: one searcher, held for the whole rebuild) that starts in the hour: the term `trace_id`, each document by its address, the time and the span id from the columns. By document, not by span id. Without the span ids in `PendingTrace::replaced`. None at all after a `delete_trace` (`reset`);
+   - **pending**: every fact in `PendingTrace::facts` that starts in the hour, with its reference. These are exactly the spans of this commit that are left (`Facts::take` already took the replaced ones).
+2. **One delete**: "the term `trace_id` and `started_at` in the hour". The hour is the half-open range from `hour * 3,600,000` to the next hour line (the floor rule, negative times too). Where a line would pass the ends of `i64`, that end of the range is open (`time_range` takes an end that is not set, as `finish_drop` uses it). `started_at` is indexed (`span.rs`, `schema`): no new field. **Run** (version 4; and the review, with 1 and 4 indexing threads, sorted and not, two hours, a second rebuild): this delete kills the committed documents of the hour and the ones this commit already gave to the index, and nothing else.
+3. **The adds**, after the delete:
+   - **a committed document, as a physical copy.** Each stored value goes into the new document as it is stored, but for the fields of pieces: `input`, `output` and **every other field of pieces, also the stored ones** (`r_in_end`, `r_out_end`, `pv_in`, `pv_out`): the whole text that is added below already has the end bytes, and a copy of them would put them there two times. A text that is empty gets no value. Of the copied values: an integer as an integer (the three costs are stored as `u64` nano-dollars: `cost_nanos`, `input_cost_nanos`, `output_cost_nanos`), the attributes as the stored object, in the stored order (the parent id stays before the texts: `ParentOf`). The eight fields of a span that are not stored (`doc_type`, `trace_num`, `is_root`, `has_error`, `has_input`, `has_output`, `duration_ms`, `total_tokens`; `span.rs`, `before_pieces`) are copied from their columns. The two texts are read whole through the resolver (5.1), which reads the last commit and its live owners, also an owner that is not a final document (it is in `replaced`); each text is added as one value. **Not through `from_doc`, `Span` and `to_doc`**: that path divides a cost by 1e9 and multiplies it again (the review showed 4300341406454789 become 4300341406454790), and it checks a span (`validate`) that was accepted long ago;
+   - **a pending span**: read back by its reference (3.8), then `to_doc` with no cutter, **and then the trace number is added, as `apply` adds it**: `doc.add_u64(trace_num, PendingTrace::num)`. The number is the one the trace already has in this commit (`Writer::number` gave it when the span was first applied); no new number is taken. The record holds the span after `normalize`, `settle_cost` and the mask: none of the three runs again.
+   - The order: the committed documents in the order of the index, then the pending spans in the order of the queue.
+   - **Everything that today's write path adds to a document outside `Fields::to_doc`** (read: `prepare_spans` calls `to_doc` and nothing else; `Writer::apply`; the path of a big trace, `Big`, keeps facts only; `cluster_by_trace` is a setting of the index, `create_index`: `sort_by_field`, not a value of a document):
 
-### 3.8 A miss
+     | Value | Where today | In a rebuild |
+     |---|---|---|
+     | `trace_num` | `apply`: `doc.add_u64(self.fields.trace_num, p.num)` | A pending span: `PendingTrace::num`. A committed document: its column |
+     | The piece numbers: `p_in`, `p_out`, `r_in`, `r_out` | `apply`: `Fields::number_pieces` | None: a rebuilt text is whole and has no piece |
 
-- A new span of a trace that is not in the cache: a SINCE table. Its repeats of older pieces are stored once more. **OPEN**: the bytes (gate 6).
-- An `upsert`: row 3 above. After a rebuild the table is WHOLE and the facts have their piece part.
-- So after a restart a trace and hour is rebuilt once, at the first `upsert` of a span that has a pointer or that another span points to. An `upsert` of a span that nobody points to costs one look in a word list. **OPEN**: the counts (4.3).
+     Nothing else. So a rebuilt document must be, field for field, the document that today's path writes for the same span with no cut. **The test of gate 3a-2 holds exactly that** (check 5 of 12.1): a control store gets the same writes with no rebuild and no cut; for every span the two documents have the same stored values in the same order, the same value in every column, and the same terms with the same counts and positions in every indexed field. For pending spans and for committed ones. `pending_rebuild_keeps_trace_num` is the short form of it: an hour with pending spans only, and one with both kinds, in two traces; then a trace query with a text condition on a span (`find_traces` joins by `trace_num`), a drop, a reopen and a purge.
+4. **The facts are not touched.** A rebuild is not a logical write: it never calls `apply`, `Facts::take`, `Running` or `rollup::Taken` for a span that stays. Only the piece part of the facts of the hour changes ("no piece"). The saved sums, the summary and the session rows are made from the facts as in any commit, and `Writer::text_bytes` and `Writer::spans` (D42) do not count a document that is only written again.
+5. The hour is PLAIN for as long as the facts of its trace are in the cache; after that the trace is PLAIN as a whole (3.4).
+
+- **Why the plan covers the whole trace**: `PendingTrace::facts` and `PendingTrace::replaced` are of the trace, not of an hour.
+- **The order of the operations.** Every delete of this commit for the trace has a lower operation number than the adds of the rebuild, and Tantivy applies a delete to documents with a lower number only (`index_writer.rs`, `delete_query`; the numbers are given before the indexing threads run). `new_index_writer` keeps using up one number first (`store.rs`).
+- **A trace and hour is rebuilt at most once.** After its rebuild no document of the hour has a piece, and no later write to it makes one (PLAIN while cached; PLAIN as a trace after). So row 1 and row 2 find nothing to prove there, for ever. (A `delete_trace` and a new trace under the same id is a new life.)
+- **What is lost**: sharing on every hour that is changed after another span pointed into it, and it does not come back. **Gate 3b counts it** (trace hours made plain, and their bytes).
+- **Where the rebuilt documents land**: in the newest segment, at the commit, as the new version of an old span does today. **To count**, with a stop rule (gate 3a-2), against the same run with plain upserts of old spans. What the overlap costs (lists that stop early, retention by whole files) is **not measured**.
+- **An error in a rebuild** fails the commit before the traces commit; the store then refuses every write (`Shared::failed`, D68). What the next `open` does: 3.8.
+- Counts: `testing::WORK` gets "hard cases" (one number for each row), "trace hours rebuilt", "documents written by a rebuild", "documents given to the index and then deleted by a rebuild", "spans read back from the log", "texts kept", "texts written whole because the trace does not share".
+
+### 3.8 The pending spans, read back from the write log or from a spool
+
+A rebuild needs every pending span of its hour again, whole. Its document is in Tantivy's buffer. Its text is in the write log.
+
+- **A record today** (`wal.rs`): `len u32 | crc32 u32 | seq u64 | JSON`, and the JSON is one `Op::Spans { replace, spans }` for a whole call. A batch whose JSON does not fit `u32` is refused before it is appended (fixed in the product now, apart from this design).
+- **The reference of a span: 24 bytes.** The file (the number of its first record, 8), the byte place of the span's JSON in the file (8), its length (4, by the same checked helper), a checksum of these bytes (4).
+  - `Wal::encode` writes the same bytes as today, span by span, and notes where each span starts and ends, with its checksum.
+  - `Wal::append` gives back the file and the place of the record. `Store::submit` sends them with the message.
+- **The records of a commit are there at its commit, and they do not move.** `append` writes each record to the file at once. A file goes only in `Wal::committed`, when a commit holds all its records; a later batch that is still in the queue keeps its file alive. `commit_inner` calls `committed` after both commits. **Run** (version 5, and the review: append, a new file at a commit, a reopen, a `repair` commit at the old number, the commit of the replay: every reference stayed readable until its commit).
+- **Reading back**: with a file handle of its own and a read at a given place; never a seek on the handle that appends. The bytes at the reference, the checksum, `serde_json::from_slice::<Span>`. One span is in memory at a time.
+- **A replay** (`Store::open`): `Wal::open` reads each record whole, as today, and also gives the byte range of each span in it. The files of replayed records stay until their commit (`sealed`). `repair` commits the traces index alone, at the old number: it deletes no log file that a later record is in.
+- **`Wal::open` keeps today's rule, which is per file**: a record that is cut or has a bad checksum ends ITS FILE: the rest of that file is dropped. Later files are still read, and their records are taken when they go on exactly at the next record number (after such a crash the store wrote on in a new file); a gap in the numbers stops all replay (`wal.rs`, `Wal::open`; `crates/core/docs/agent-storage.md`). After a power loss with `Durability::Os` the tail of a log file can hold a damaged page before a whole record; neither was promised. Two tests of the model hold this and must pass unchanged: `tear_log` (a cut at any byte, or one flipped bit in the last record: the store opens as a prefix of the accepted writes) and `torn_record_does_not_hide_later_log_files` (a torn record, then an answered write in the next file, then a second crash: that write is still there).
+
+**A bad checksum at a read-back is not a crash tail.** The process that reads appended that record itself and answered the caller.
+
+1. The read is tried a second time, with a new file handle.
+2. **The read call fails both times** (the bytes may be good): the commit fails and the store fails (D68), **with no mark**. The next `open` replays the log as today. If the bytes are good, nothing is lost.
+3. **The bytes come back and the checksum or the length is wrong both times**: the commit fails, the store fails, and before the writer stops it writes a **mark**: the file `wal/DAMAGED`, with the name of the log file, the record number and the byte range; written and flushed to the drive, the folder too, **before the store reports the failure**: before `Shared::failed` is set and before any caller gets the error. So nobody can see the failure and reopen the store while the mark is not yet there.
+4. **`Store::open` refuses a store that has the mark**, as a writer and read-only. The error names the mark and says what an operator can do: keep the files (the log file is whole on disk but for the damaged bytes); or remove the mark, and the store then opens by today's rule of `Wal::open`: the damaged record ends its file, and the records after it are given up (a later file then does not go on at the next record number: a gap stops the replay).
+5. **Where `open` looks.** A writer `open` takes the writer lock of the store folder first (`WriterLock::acquire` in `store.rs`: a lock of the operating system on `.magpie-writer.lock`, the first thing of a writer `open`, before anything is read or changed; commit `a3c7f83`). **Then it looks for the mark, before `Wal::open` and before anything else touches the log**; `Wal::open` looks again itself. A second writer is refused at the lock and has touched nothing. **A read-only open only reads the mark**, and refuses; it never writes or removes a file of the log folder. No code removes the mark. While the mark is there, no log file is deleted or cut.
+6. **No promise that the damaged record comes back.** The promise is: an answered write is never dropped with no word, **as long as the mark could be written** (point 7).
+7. If the mark itself cannot be written, the error of the store says so; the next `open` is then today's.
+8. A store on S3: the mark is a local file of the writer; a reader on S3 sees commits only.
+
+**`Durability::None`**: no record is written today (`Store::record`; **run**). A store that has or makes pieces then writes a **spool**.
+
+| | The rule |
+|---|---|
+| Where | A folder of its own in the store folder: `spool/`. The same record and the same code as the log; no flush |
+| A failed append (a full disk, a part of a record written) | The write is refused before it is answered (`submit` appends before it sends the message, as for the log). The store then fails: after a part of a record the place of the next one is not known. The same holds for the log of a store with references. **A caller that already waits is refused too**: `submit` looks at `Shared::failed` before it waits for the lock of the log (today), and a second time under that lock, right before it appends; a caller that got past the first look while another caller's append failed does not append after the part of a record and is not answered with success. Test: `inflight_submit_after_partial_append_is_refused`, for the log and for the spool |
+| Cleanup | A file goes at the commit that holds its records. At `open` the folder is emptied **only after `WriterLock::acquire`**, as every other file change of a writer `open`: never by a read-only open, and a second writer is refused at the lock before it touches a file. (Version 6 found by a scratch test that a refused second writer had already run `Wal::open` in the live store's log folder. That is fixed in the product by the writer lock, commit `a3c7f83`, with four cases in `tests/second_writer.rs`.) |
+| After a crash | The spool is thrown away: with no log, what was not committed is lost, as today. It is never replayed |
+| S3 | It is not a file of an index: never uploaded |
+| A bad checksum at a read-back | The commit and the store fail. No mark: nothing of it was promised over a restart |
+| Cost | Each write is coded as JSON (one more buffer of the size of the batch, in `Store::record`, as with a log) and written to a file. No bound on the disk it takes but the commit. `magpie-server import` has `none` as its default. **Not measured**: gate 3a |
+
+The review looked at one way to do without a spool ("no pointer to an owner that is not committed") and showed it is not enough: a pending span with new text of its own is deleted by the rebuild too. No way without a copy of the pending spans is designed.
 
 ### 3.9 The write log, commits, `next_piece`
 
-- A log record holds the whole span (`wal.rs`, `Op::Spans`). Nothing about pieces is in the log or in the traces index. `Undo`, `repair`, `finish_drop`, `finish_delete`, `finish_spans` get no new case.
-- Everything of pieces is in the span index, and one store commit is one Tantivy commit of it.
+- A log record holds the whole span. Nothing about pieces is in the log or in the traces index. `Undo`, `repair`, `finish_drop`, `finish_delete`, `finish_spans` get no new case.
+- Everything of pieces is in the span index, and one store commit is one Tantivy commit of it. There is no commit inside a record. The snapshot and the commit points are published as today, with one number in both indexes.
 
-### 3.10 The byte counts and the memory of held writes
+### 3.10 The memory of the write path: what is true
 
-| Count | With pieces | Why |
+Today (code read): a caller waits when `Shared::queued` plus its batch is over `max_queued_bytes`, but one batch goes in alone when the queue is empty, however large (`Store::submit`). A queued span counts its text, its error text and 4,096 bytes. When `apply` has taken a batch, its documents are Tantivy's. `uncommitted_bytes` starts a commit at `max_queued_bytes`; it does not count error text, attributes or events. A replay reads every record that is not committed into memory at once (`Wal::open`) and commits once at its end. The log has no limit of its size on disk.
+
+**Version 6 changes none of this.** It adds:
+
+| What | Bytes | The bound |
 |---|---|---|
-| Queue (`prepare_spans`: text + error + 4,096) | plus 24 bytes for each piece | |
-| `uncommitted_bytes` (`apply`: text + `FACT_BYTES` + previews) | **no change** | It now counts the held writes. A commit comes at `max_queued_bytes` of them, as often as today |
-| `Writer::text_bytes` (the merge limit, D42) | no change | A segment is finished at the same number of spans as today |
+| In the queue | 24 for each piece, 16 for each cut text | Counted in the bytes of the queue |
+| A reference for each pending span | 24 | With the fact of the span; `FACT_BYTES` grows by 24 |
+| The tables of the traces that share | about 38 for each new piece | **Counted, not derived**: a middle piece has 256 bytes or more, but the last piece of a text can be shorter (`cut.rs`, `piece_end`), so "a share of the own text" is no hard bound. The hard bound is 65,536 entries for a trace; the tables of a commit are counted in `uncommitted_bytes` |
+| The byte ranges of the spans of a batch | 16 for each span | With the message of the batch, until `apply` has done it |
+| The coded batch for the spool, with `Durability::None` | the JSON of one batch, until it is appended | As the log has it with the other durabilities |
+| A rebuild | one span whole (the largest of the hour); the resolver (5.1); no table | One rebuild at a time |
+| The spool | on disk: the JSON of the writes that are not committed | Gone at the commit |
 
-- **Memory.** Today a write that the writer thread took is in Tantivy's buffer, which goes to disk when it is full. With pieces it stays in memory until the commit: at most `max_queued_bytes` (256 MB by default) more in a bulk load. With a commit each 500 ms it is half a second of traffic. **Not measured** (risk 1).
-- **The commit takes longer**: the documents of the commit are given to the index inside it. Tantivy's indexing thread works while the pass runs, and the callers fill the queue meanwhile. **Not measured.**
-- If one of the two is over its stop rule (gate 3): on paper first, (a) read the held writes back from the write log where the store has one, or (b) give the documents to the index in `apply` and keep only a copy for a rebuild.
+- **One oversized batch**: accepted as today. Its spans are read back one by one in a rebuild.
+- **A replay**: as today, all records at once; then one commit with its rebuilds, one at a time.
+- `Writer::text_bytes` (the merge limit, D42): no change; a rebuild does not count.
 
 ### 3.11 Merges
 
-A recipe holds numbers of the store, never document numbers. A merge keeps the order of the values of a number column (F48). Owner and pointer can be in two segments for ever. `CappedMerges` needs to know nothing. A merge does not keep piece numbers in the order of the documents.
+A recipe holds numbers of the store, never document numbers. A merge keeps the order of the values of a number column (F48). Owner and pointer can be in two segments for ever. A merge does not keep piece numbers in the order of the documents.
 
-## 4. The cases, the four sequences of the review, and the cost of the rule
+## 4. The cases, the sequences of the reviews, and the cost of the rules
 
 ### 4.1 Every case
 
-| Case | What the pass does | Rebuild? |
+| Case | What happens | Rebuild? |
 |---|---|---|
-| A span written again with the same input and a new output | The input keeps its part; the output is new | No |
+| A span written again with the same input and a new output | From gate 3c: the input keeps its part. Gate 3b: the input counts as changed | 3c: no. 3b: yes, when a span points to the input; the hour is PLAIN after |
 | A span whose output grows, and nothing points to the old output | Fresh numbers for the output; the old entries go | No |
-| An owner's text changed, a span points to a lost piece | Hard case 1 | Yes |
-| The span with the first stitch of a seam changed its text, a later span needs the stitch | Hard case 1 | Yes |
-| A span moves to another hour | The old hour: as a text that is gone (hard case 1). The new hour: a new span | Only when the old hour needs it |
-| A pointer span replaced, it owns nothing that is pointed to | Fresh numbers | No |
-| A span id written twice with `write` | Two documents; the second points to the first | No |
-| An `upsert` of a span id with two copies | Hard case 2 | Yes |
-| Two versions of one span in one commit | Only the last is given to the index | As the last one |
-| `delete_trace`, then new spans of the trace in one commit | The held writes before it go; the trace starts again, table WHOLE | No |
-| `delete_traces` (D46); a drop by hour (D40) | No code change: whole traces, whole hours | No |
-| An `upsert` after a restart, the old version has a pointer or is pointed to | Hard case 3 | Yes, once for the trace and hour |
-| An `upsert` after a restart, the old version owns pieces that nothing points to | Hard case 3: one look in the word list of `r_piece` | No |
-| The option is off, the store has pieces | No new span is cut. An `upsert` is checked as above (no text is kept: nothing is hashed); a rebuild writes every span of the hour whole | As above |
+| A span whose output grows, and another span quotes it | Hard case 1 at the first update that loses a pointed piece | Once; the hour is PLAIN after |
+| An owner's text changed, a span points to a lost piece | Hard case 1 | Once |
+| A span moves to another hour | The old hour: every text is lost (row 1 or 2). The new hour: a new span | Only when a span points into the old one |
+| A span that only points, replaced | Nothing of it can be lost | No |
+| A retry by `write`: the same span a second time | Two documents; the second points to the pieces of the first (POINTED) | No |
+| Then an `upsert` of that id | Both copies are checked; the first copy's pieces are POINTED | Once |
+| A retry by `upsert` with the same text, the trace shares | 3c: every text keeps its part. 3b: as a changed text | 3c: no |
+| Any `upsert` in a trace that does not share | Row 2: one look in a word list when the old version owns pieces; else nothing | Only when the old hour still has a pointer to it |
+| Two versions of one span in one commit | Each goes to the index in its turn; the second replaces the first as today | As the second |
+| `delete_trace`, then new spans of the trace in one commit | As today; the trace is new: it shares | No |
+| `delete_traces` (D46); a drop by hour (D40) | No code change: whole traces, whole hours. Both commit what is pending first | No |
+| The option is off, the store has pieces | New texts are whole. An `upsert` is checked by row 1 or 2 | As above |
 | A purge (`purge_deleted`) | Segments with dead documents are written again | No |
-| A big trace (`Big`) | The facts are found by span id, the entries by number | As above |
-| A trace with more spans than `trace_cache_spans` | Never in the cache. PLAIN: no pointer. An `upsert` is hard case 3 | Once for each hour that still has pointers; then never |
-| The import (`upsert`, time order; D53) | New traces: no old version, no read. A second import over a store: hard case 3 once for each trace and hour | The second import: yes |
+| A trace with more spans than `trace_cache_spans` | It is never in the cache: PLAIN for its writes from the commit after it grew over the limit | Only an old hour with pointers, once |
+| The import (`upsert`, time order; D53) | New traces share. A second import over a store: the traces are not in the cache: row 2 | For each hour with a pointer that it replaces an owner of, once |
 
-### 4.2 The four sequences of the review
+### 4.2 The sequences of the reviews
 
-1. **Finding 1.** Owner O (piece A) is committed at record N. One `upsert` batch, record N+1: a new span B with A in its text, a new span Z of another trace, a new version of O without A. Version 4: `apply` holds the three writes. At the next commit the pass of O's trace and hour plans B (a pointer to A; A gets POINTED), then O: its text changed and A is POINTED: hard case 1. The plan goes. The rebuild reads O, takes O's old copy out, and writes B and the new O from an empty table: B owns A. Z is written in its own pass. One commit, with the payload of record N+1 in both indexes. A kill between the two commits leaves the traces index at N+1 and the span index at N: `open` repairs it as today (`trace_seq > span_seq`), and the replay holds and writes the batch again. No state exists that has B or Z under the number N. **Left of it:** nothing; no commit is made inside a record.
-2. **Finding 2.** O owns A. `write` two times for (t, b): B1 with A and U, B2 with V. Commit. `upsert` O without A. Version 4: A is POINTED: rebuild. Step 1 reads three documents: O, B1, B2. Step 2 takes out the copies of O's id only. B1 and B2 are both written again, each with all its fields. **Left of it:** an `upsert` of b itself still replaces both copies; that is what `upsert` does today (`Facts::take`, the delete by the two terms).
-3. **Finding 3.** The review's sequence needs an entry that goes for room while the facts stay. Version 4 removes no entry for room. Three ways are left to have facts and no entry, and each is covered: the table stopped learning before the piece was made (the number is at or above the stop place: known as not pointed); the trace left the cache (the facts go too: hard case 3); a bug (hard case 4). **Left of it:** the rule "no entry below the stop place means rebuild", and its test.
-4. **Finding 5.** An owner with [A1, B2] is written again with [B, A]. Its text changed: fresh numbers [B3, A4], glued (3, 4). Step e runs for this text though it has no pointer. If a span points to 1 or 2: rebuild. A later span with A then B has the pair (4, 3): a seam, and it makes the stitch (it is the first). **Left of it:** nothing; old numbers never stand in a new order.
+**N1.** One committed (t, s). `upsert(s, hour 1)`, then `write(s, hour 0)`. With no hard case: the delete of the upsert, the document of hour 1, the document of hour 0: two documents, as today (**run**). With a hard case (the old version is in hour 0 and B points to its piece): hour 0 is dirty; the delete is given; the document of hour 1 goes to the index; the `write` into hour 0 is not given to the index. At the commit `replaced` has s, so the old document is no final document; the pending fact of the `write` is. The rebuild deletes hour 0 and adds B and the new s of hour 0, whole. The document of hour 1 is of another hour: it stays.
 
-### 4.3 What the rebuild rule costs
+**Finding 1 of the first review.** Owner O (piece A) at record N. One batch, N+1: a new B with A, a span Z of another trace, a new O without A. `apply`: B points to A and goes to the index; Z goes to the index; O: A is POINTED: dirty. At the commit of N+1 the final documents are B and the new O, both read back from the log, both written whole. One commit with the payload N+1 in both indexes.
 
-**The common agent pattern is not a hard case.** A parent written at its start, children that point to its input, the parent written again at its end with the same input and a new output: the input keeps its part (3.6), the output had no old text. In the live scenario of the bench every span is written two times just so: the start version has the input and no output, the end version the same input and the output (`bench/magpie/src/main.rs`, `to_span_v`). **Estimate from the rule: 0 hard cases there.** Not measured.
+**V3.** O owns input piece 2^56 - 1; P points to it; `next_piece` is 2^56. `upsert` O with the same input and a new output. Step 1 of 3.5: the numbers run out: the option acts as off. No text is kept. Row 1: the input is lost, its entry is POINTED: the hour is dirty. The rebuild writes O and P whole. P's text is right; nothing points to nothing.
 
-**What is a hard case in real traffic** (to count, not known): a span whose text changes between two writes while another span points to it (a stream that a child quotes; an input that the client edits); the first `upsert` of each trace and hour after a restart or after the trace left the cache; a span id written two times and then replaced.
+**V6.** A trace with K spans in the cache (K is the limit), owner O and pointer P in hour 0. A new span in hour 1 makes it K + 1. The trace shares in this commit (it was known from its first span): the new span is planned as usual. At the end of the commit `FactCache::shrink` lets the trace go. Every later write finds it not in the cache: PLAIN, whole texts. Hour 0 keeps O and P as they are: correct. An `upsert` of O later: row 2: the look finds P's pointer: hour 0 is rebuilt, once. A drop that makes the trace small again does not make it share: it is not new.
 
-**To measure in gate 3**, with `pieces` on:
+### 4.3 What the rules cost
+
+**The bytes of a stitch at every seam: 1.6.**
+
+**The common agent pattern**: a parent written at its start, children that point to its input, the parent written again at its end with the same input and a new output.
+- **Gate 3b (no text is kept): one rebuild of the hour, and the hour is PLAIN.** Correct, and the worst form for the size: such an hour has today's bytes. Gate 3b measures it.
+- **From gate 3c: no hard case**, under the limits of 3.6. In the live scenario of the bench every span is written two times just so (`bench/magpie/src/main.rs`, `to_span_v`). **Estimate from the rule: 0 hard cases there while the traces share. Not measured.**
+
+**What is lost, said plainly:**
+
+| Case | What is lost |
+|---|---|
+| An hour that is changed after another span pointed into it | Its sharing, for good: one rebuild, then today's bytes for that hour |
+| A trace that goes on after a restart, or after it left the cache, or that is too big for the cache | Sharing for all its later texts |
+| A POINTED flag whose pointer is gone | A needless rebuild (the flag is never cleared) |
+| A growing output that nobody points to | Nothing of the sharing. The whole span is cut, hashed and indexed again at each update, as today's `upsert` indexes it again |
+| A span that crosses an hour | No pointer over the hour line |
+
+**What one rebuild costs** (counts from the rule, not times): for an hour of n final documents: n documents given to the index, plus the documents of the hour that this commit gave to the index before the mark and that the delete kills. Each committed document is read once for itself; each pointer piece of it comes from the cache of the resolver or costs a read of its owner (5.1). The bytes put together are the bytes of the whole texts. A trace where each call holds its history has pointer pieces in the order of the square of its calls, until its table stops learning.
+
+**To measure, with `pieces` on**, in gate 3b (no keep) and again in gate 3c:
 
 | Run | What is counted |
 |---|---|
-| `PIECES=1 bench/magpie/run.sh small zstd9-b1048576 live` | upserts; texts kept; hard cases by row of 3.7; trace hours rebuilt; documents written by a rebuild; the largest rebuild; trace hours made plain |
+| `PIECES=1 bench/magpie/run.sh small zstd9-b1048576 live` | upserts; texts kept; hard cases by row; trace hours rebuilt; documents written by a rebuild; the largest rebuild; the bytes of the texts of PLAIN hours; texts written whole because the trace does not share |
 | `magpie-stress updates` | the same, and the commit time with and without a rebuild in it |
-| `magpie-stress soak` | the same over hours, with evictions |
-| The same live run with one close and reopen in its middle | the rebuilds after a restart |
+| `magpie-stress soak` | the same over hours, with a small cache: traces that leave it |
+| The same live run with one close and reopen in its middle | what is written whole after a restart |
 | `bench/import/run.sh` two times on one store | the rebuilds of a second import |
 
-**Stop rule.** In the live scenario and in `updates`: more than 5% more span documents given to the index than without the rebuilds (documents written by a rebuild / upserts above 0.05), or a commit that takes more than two times as long with its rebuilds: stop, and design a faster path on paper first.
-
-**The faster paths, in the order to think about them** (none is designed):
-1. A rebuild leaves a document with no pointer as it is (it needs nobody, and after the rebuild nobody needs it). Fewer documents written; one more copy of its pieces.
-2. A text that starts with its old text keeps the part that is equal. The own numbers of a text are then two runs: the seam rule must be shown again for it.
-
-**The worst case, from the rule:** one rebuild writes every document of one trace and hour, and reads each once. One trace and hour is rebuilt at most two times for each life of its table (3.7, step 6). A table lives as long as the facts of its trace are in the cache. A trace that leaves the cache and comes back can be rebuilt once more for each time it comes back: **to count in `soak`**.
+**Stop rule (gate 3c).** In the live scenario and in `updates`: more than 5% of the trace hours with a pointer end PLAIN, or more than 5% more span documents given to the index than upserts made, or a commit that takes more than two times as long with its rebuilds: stop, and design on paper first.
 
 ## 5. Reads through owners
 
-### 5.1 One helper
+### 5.1 The resolver of owners
 
-`Fields::text` and `Fields::text_start` (`span.rs`, D87) take a document, its segment, and a finder of owners.
+One piece of code for `get_span`, `export`, a long preview, the scan search and the rebuild: **the resolver of one trace and hour**, on one searcher that it holds from its start to its end.
 
-- No `r_in` value: the values of the field in order, then the end bytes. As today.
-- Else, for each number of the recipe: own (in the run of `p_in`): the value at that place. A pointer: from its owner.
-- **Finding owners.** In each segment whose `started_at` range covers the hour of the span: the list of the term `trace_id`; for each live document, the runs of `p_in` and `p_out`. Columns only. Then the owner documents that are needed are read, in doc store order, and only the values that are needed are copied out (a reader of chosen values, as `ParentOf` in `export.rs`).
-- A piece with no live owner is an **error** ("the store is damaged"), never a shorter text.
+1. **The map**, made once: in each segment whose `started_at` range covers the hour, the list of the term `trace_id`; for each live document, its own runs (`p_in`, `p_out`). Columns only. The map: own run to document, 16 bytes for each run. One visit of the columns for each document of the trace and hour, once for a resolver.
+2. **The bytes of a piece**: from a cache with a byte limit, else from the stored document of its owner: only the values that are asked for are copied out (a reader of chosen values, as `ParentOf` in `export.rs`), in doc store order when several are asked at once. **The requests are grouped by owner document**: all pieces that one text needs from one owner (and, in a rebuild, all that the document in work needs) are taken in ONE read of that owner and put where they go, also when the cache is smaller than one piece. So one owner is read once for a group, not once for each pointer piece ([A, B, A] from one owner is one read).
+3. **Over the limit** the pieces used longest ago go. A piece that is asked for again is read again. The bound is on memory, not on reads.
+4. A piece with no live owner is an **error** ("the store is damaged"), never a shorter text. After a purge a dead owner cannot be read: I1 gives a live one.
+
+| Caller | Limit of the cache |
+|---|---|
+| `get_span`, a long preview, the writer's `stored_texts` | 4 MB for a call |
+| `get_trace` | none needed (5.2) |
+| `export` | 64 MB for the export |
+| A rebuild | 32 MB |
+| The scan search | 4 MB, for the batch in work (6.7) |
+
+**The counts**, in `testing::WORK`, each apart:
+
+| Count | What |
+|---|---|
+| Column visits | documents whose own runs were read for a map |
+| Pointer-piece occurrences | pieces of recipes that are not own, after each run is opened to its numbers. One run can name 256 pieces of 256 owners |
+| Owner documents asked for | for each text, the different owner documents of its pointer pieces |
+| Cache misses | owner documents that were read from the doc store |
+| Bytes put together | the bytes of the texts that were built |
+
+**No rule says that owner reads are under the pointer runs** (version 5 said so; one run [1, 2] with two owners needs two reads). What the test `a_trace_of_100000_spans_work_count` holds: column visits are the documents of the hour, once for a resolver; cache misses are at most the owner documents asked for (this holds by the grouping above; `one_text_repeats_one_owner_beyond_cache` tests it with a cache of a few bytes); with a cache that holds the own text of the hour, cache misses are at most the documents of the hour; nothing is asked for a text with no pointer.
 
 ### 5.2 Each read call
 
 | Call | Today (code read) | With pieces | Other documents read |
 |---|---|---|---|
-| `get_trace` (`query.rs`) | every stored document of the trace | The same documents. Every owner is one of them | **None** |
-| `get_span` (`export.rs`) | one stored document | The document and its owners, with a store reader that keeps a few blocks (`doc_cache_blocks`) | **Measured** in the bench, step 1d (`results/pieces-1d-TABLES.md` section 4): median 0 to 2, 99th percentile up to 90. Blocks unpacked: **OPEN** (gate 3) |
+| `get_trace` (`query.rs`) | every stored document of the trace, in address order | **Two steps**: read every document of the trace in address order, as today, and keep the own values; then build each text from them. Every owner is one of these documents | **None** |
+| `get_span` (`export.rs`) | one stored document | The document, a resolver, its owners | **Measured** in the bench, step 1d (`results/pieces-1d-TABLES.md` section 4): median 0 to 2, 99th percentile up to 90. Blocks unpacked and column visits: **OPEN** (gate 3b) |
 | `trace_spans` | columns, and the parent id (`ParentOf`) | No change | None |
-| `export` | a segment is opened at its earliest start and dropped after its last span (`Export::next_row`) | Owners are looked for in every segment the export holds, opened or waiting. A segment is let go only after the export has passed the end of the hour of its last span. A cache of own pieces by number, 64 MB | **Not measured** |
+| `export` | a segment is opened at its earliest start; **a segment with no matching row is dropped at once** (`Export::open_segment`) | **Owners are looked for in a list of ALL segments of the commit, kept apart from the rows.** A segment leaves that list only when every row that starts in an hour it covers has been made into a line; not when `next_row` has only handed such a row out (`Export::chunk` builds the lines later) | **Not measured** |
 | `search_query` with `preview_chars` up to 200 | one stored document for each row (D73) | **One stored document for each row** (5.3) | None |
-| `search_query` with more than 200 | one whole stored document for each row | The owners of the pieces that hold the characters asked for | Counted (`testing::PREVIEW_READS` gets a third number) |
-| `find_traces`, `find_sessions`, `get_session` with previews up to 200 | from the summaries (D71) | No change: `SpanFact::of` takes the previews from the whole span | None |
-| The same with more than 200 | one stored span for each text that is longer than the kept part (`trace_texts`, `stored_texts` in `query.rs`) | That span and the owners of the pieces asked for | Counted |
-| The writer's `stored_texts` (`commit_inner`: a preview of 200 characters of an old span) | one stored document | One stored document (5.3) | None |
-| The writer's rebuild (3.7) | | Every document of the trace and hour | Counted |
+| `search_query` with more than 200 | one whole stored document for each row | The owners of the pieces that hold the characters asked for | Counted |
+| `find_traces`, `find_sessions`, `get_session` with previews up to 200 | from the summaries (D71) | No change | None |
+| The same with more than 200 | one stored span for each text that is longer than the kept part (`trace_texts`, `stored_texts`) | That span and the owners of the pieces asked for | Counted |
+| The writer's `stored_texts` (`commit_inner`) | one stored document | One stored document (5.3) | None |
+| The writer's rebuild (3.7) | | Every committed document of the trace and hour, through one resolver on the last commit | Counted |
 
-### 5.3 The stored preview (in gate 3, with the pointers)
+A PLAIN text and a text with no pointer are read as today: the resolver is not made for them.
 
-**Rule: when a pointer piece starts inside the first 200 characters of a text (`KEPT_PREVIEW_CHARS`), the span stores those 200 characters in `pv_in` / `pv_out`.** Not only when the text starts with a pointer: a text of Han characters can start with an own piece of fewer than 150 characters and go on with a pointer (the fixture is there: `tests/pieces.rs`, `han_with_an_early_cut`).
+### 5.3 The stored preview (in gate 3b, with the pointers)
 
-- `text_start` for 200 characters or fewer: from `pv_*` when it is there; else the own values hold them. So a page of 50 rows reads 50 stored documents, as today (2.9 to 6.2 ms, D74), on every data set.
-- **The bytes: to count in gate 3** with `disk::parts`, on all seven data sets. It is stored only (no index). The same start repeats in the block of a trace, so it packs well. **Estimate of the most it can be**: 200 characters for each text with a pointer, before compression: 271,853 such texts on `small` (`results/pieces-1f-small.json`), so under 4.8% of raw before zstd. Stop rule: more than 0.3 points of raw on a data set: look at that data set before gate 4.
+**Rule: when a pointer piece starts inside the first 200 characters of a text (`KEPT_PREVIEW_CHARS`), the span stores those 200 characters in `pv_in` / `pv_out`.** Characters, not bytes. A pointer that starts at character 200 exactly needs none.
+
+- `text_start` for 200 characters or fewer: from `pv_*` when it is there; else the own values hold them. So a page of 50 rows reads 50 stored documents, as today (2.9 to 6.2 ms, D74).
+- **The bytes: to count in gate 3b** with `disk::parts`, on all seven data sets. **Estimate of the most it can be**: 200 characters for each text with a pointer, before compression: 271,853 such texts on `small` (`results/pieces-1f-small.json`), so under 4.8% of raw before zstd. Stop rule: more than 0.3 points of raw on a data set: look at that data set before gate 4.
 
 ## 6. Search in the store
 
@@ -448,7 +577,7 @@ A recipe holds numbers of the store, never document numbers. A merge keeps the o
 
 ### 6.1 What `build` makes for `text`
 
-| The text | No segment has an `r_piece` term | Gate 3 (pointers, no fast search) | From gate 4 |
+| The text | No segment has an `r_piece` term | Gates 3b and 3c (pointers, no fast search) | From gate 4 |
 |---|---|---|---|
 | One word | today's query, the same code | today's query on the own text OR the scan search (6.6) | `Word` (6.2) |
 | A phrase; each part of `words` | today's | the same | `PiecePhrase` (6.3) |
@@ -468,20 +597,22 @@ The union of four lists. The list of a word in `input` and its list in `w_in` ne
 
 One `Query`. Its `Weight` holds the searcher. For a segment X the answer is A, B, C, and for a long phrase D:
 
-| Part | What |
-|---|---|
-| A | The plain match in the own text of X (`input`, `output`) |
-| B | A match of A in a span of a segment Y, inside pieces `lo ..= hi` of one own run with no gap between them: the spans of X in the list `r_piece = lo` whose recipe names the run |
-| C | A phrase of 9 positions or fewer over a seam: the match of its words in a slot of `x_in` / `x_out` of Y. The slot and the recipe give (x, y). The span with the stitch is an answer. The spans of X in the list `r_piece = y` whose recipe has x right before y are answers |
-| D | A phrase of 10 positions or more: the spans of X with every word in the own text or in W and a pointer, that are not in A or B, are tested against their recipes; the pieces are read in the text of their owners (`Pass::field`, `walk`, `side`). Needs the owner of a piece by its number (6.7) |
+| Part | What | Other segments it reads |
+|---|---|---|
+| A | The plain match in the own text of X (`input`, `output`). Every whole text is here | None |
+| B | A match of A in a span of a segment Y, inside pieces `lo ..= hi` of one own run with no gap between them: the spans of X in the list `r_piece = lo` whose recipe names the run | Y: the segments that OWN a number X points to |
+| C | **The plain phrase query on the stitches of X itself** (`x_in`, `x_out`), today's `PhraseQuery`. A span with a match is an answer | **None.** Every span has the stitches of its own seams |
+| D | A phrase of 10 positions or more: the spans of X with every word in the own text or in W and a pointer, that are not in A or B, are tested against their recipes; the pieces are read in the text of their owners (`Pass::field`, `walk`, `side`). Needs the owner of a piece by its number (6.7) | Y, as B |
 
-- Y: X itself, and each segment whose owned numbers overlap the numbers X points to (6.7).
-- **Why A, B, C are all answers for 9 positions or fewer.** A middle piece has 8 positions or more (C2), so such a phrase lies in one piece or over one border. In one piece: A for the owner, B for the pointers. Over a border: a glued pair gives A and B; else it is a seam, and I3 gives a live stitch. A span with the seam points to y, or owns y and has the stitch itself.
-- **Each word at each place is a requirement of its own.** The tokenizer can give several words at one position (the variants of a JSON escape). Today each is a term of the phrase at that offset (`PhraseQuery::new_with_offset`). The store's match keeps the list of (offset, word) as it is; words are not joined by position.
-- Every document read in another segment can be dead: sound (1.5). An answer is checked by the collector.
-- The memory of one search is one cell for each segment, not one lock. The owners a search keeps are bounded (section 11).
+- **Why C is sound**: a stitch holds real words of the span's text at their true order. Its slot has 32 positions and a stitch at most 16, so the words of two slots are 17 positions apart or more: a phrase of 9 positions or fewer cannot match over two slots (tested in the bench: `stay.rs`, `the_slots_of_stitches`). For a longer phrase C is not asked.
+- **Why A, B, C are all answers for 9 positions or fewer.** A middle piece has 8 positions or more (C2), so such a phrase lies in one piece or over one border. In one piece: A for the owner, B for the pointers. Over a border: a glued pair gives A and B; else it is a seam of the span, and the span's own stitch holds the 8 positions on both sides (I3): C.
+- **What is gone against version 5**: the search of a stitch in another segment, the two pieces of a stitch from its slot and the recipe, the list `r_piece` of the second piece, the test "x right before y". Finding N2 has no place here.
+- **Each word at each place is a requirement of its own** (the variants of a JSON escape at one position), as `PhraseQuery::new_with_offset` has it today.
+- Piece numbers are `u64`.
+- A document of Y that B or D reads can be dead: sound (1.5). An answer is checked by the collector.
+- The memory of one search is one cell for each segment, not one lock. What a search keeps of Y is reserved in the reader budget (6.7).
 - No `pointed_owner`: the pieces of every match in a cut text are looked up (one read of `o_in`). **Not measured** without it.
-- **Timed for this shape in the bench** (F59): phrase kinds at 0.06 to 1.38 times today for the list, 0.05 to 1.58 for the count. The store's search is not timed.
+- **Timed for this shape in the bench**, step 1e (F57: a stitch at every seam, the stitches searched in the same segment): phrase kinds at 0.10 to 1.44 times today for the list, 0.07 to 1.56 for the count. The store's search is not timed.
 
 ### 6.4 `contains` and `prefix` with one word: `Within`
 
@@ -507,69 +638,91 @@ For one part of a text condition and one text field:
 
 So the rule of a match is today's code, for every mode. A pointer-only text `refund policy` is found by `contains("fund pol")` and by `prefix("ref")`, and not by `prefix("fund")`.
 
-Three uses: (1) the search of gate 3; (2) the reference of the fast search in the model test (`testing::SCAN_SEARCH`): the same store, the same queries, the same answers; (3) the way out for a segment whose reader state does not fit the budget (6.7). It reads a stored span for each span with a pointer: counted (`testing::WORK`).
+Three uses: (1) the search of gates 3b and 3c; (2) the reference of the fast search in the model test (`testing::SCAN_SEARCH`): the same store, the same queries, the same answers; (3) the way out for a target segment when the reader budget has no room (6.7). It reads a stored span for each span with a pointer: counted (`testing::WORK`).
 
 One limit of the reference: the word limit of 6.5 is per segment today; a small index in memory has fewer words. A query that is refused for the limit is compared by its error, not by its answer.
 
-### 6.7 The reader state of a segment
+### 6.7 The reader state of a segment, and its budget
 
 | Part | Made from | Bytes |
 |---|---|---|
-| The range of the numbers its spans own | **one pass over `p_in`, `p_out`: the smallest start and the largest END of a run** (a column value is a coded run, `cut::runs`; the header's largest value is not the largest end) | 16 |
+| The range of the numbers its spans own | **one pass over `p_in`, `p_out`: the smallest start and the largest END of a run** | 16 |
 | Are its own numbers in the order of its documents | the same pass | 1 |
 | The range of the numbers its spans point to | the first and the last term of `r_piece` | 16 |
 | Has W, has stitches, for each text field | "the word list is not empty" | 4 |
-| The pieces its spans point to: one bit for each number of that range | one walk of the word list of `r_piece` | the range / 8. **Measured** in the bench: 15 to 131 KB for a data set (F57) |
-| The words that only its words field has, for each text field | one look-up for each word of the words field | **Measured** in the bench: 0 to 0.19% of raw (`results/pieces-1f-rough-words-<data>.json`); up to 125,706 of 264,688 words on `real-swe-smith` (F59) |
+| The pieces its spans point to: one bit for each number of that range | one walk of the word list of `r_piece` | the range / 8: known before it is made |
+| The words that only its words field has, for each text field | one look-up for each word of the words field | **Not known before it is made.** The word list on disk is a compressed list: the review made 1,000 words of 204 bytes that take 527 bytes there and 220,384 bytes as a list in memory |
 
-- **A function of one segment**, made once, when a text query first needs the part. Nothing is done at a commit or in `on_commit`.
-- **One byte budget for the reader state of a store: 64 MB** (a constant; an option when someone needs it). Over it, the state of the segment used longest ago goes; it is made again when asked for. **A part that does not fit the budget alone is not made: that segment is searched by the scan search** (6.6), exact and slow, and counted. No answer is lost to memory.
-- **What it costs to make: OPEN.** To measure on the 10 M store: the first phrase after a merge.
+- **A function of one segment**, made when a text query first needs the part. Nothing is done at a commit or in `on_commit`.
+
+**The budget: 64 MB for a store** (a constant; an option when someone needs it). **It counts bytes that are really allocated**, by reservation.
+
+1. **Reserve before each allocation, for what is allocated.** A part of known size: its size. A list that grows (the words list, the map of a resolver, the matches of a search): the reservation grows before the list does, in steps, and counts the capacity of the container and of each element, not the bytes of the source. A part that cannot get its next step is thrown away, and its bytes go back.
+2. **A part is counted until the last holder lets go**: the cache, and each running query that uses it. The lease of a query lives as long as the query, also when a commit has replaced the searcher meanwhile. So the count is of what is allocated and of the leases of running queries, never of what a cache lists.
+3. **What a search keeps for itself** (the matches of the segments Y for B, the owners for D) is reserved in the same counter: at most 16 MB for a search; over it, its entries used longest ago go and are made again.
+4. **When a reservation of the fast search does not fit**: first the parts that no query holds go, the one used longest ago first. Still no room: **the query makes nothing and does not wait. It answers for its target segment X with the scan search**, whether the part that does not fit is of X or of a source segment Y. A scan of Y would not give the answers of X.
+5. **The scan search has a rule of its own, and no number of it comes from a measurement: one scan batch at a time for a store.**
+   - One lock of the store. A scan takes it for ONE batch and lets it go after the batch: the small index of the batch (6.6) is thrown away before the lock goes.
+   - **A batch is closed by the bytes of its texts**: the texts of the candidates are built one after the other, and their bytes are counted as they are built, BEFORE one of them is given to the small index. When the count reaches 4 MB the batch is closed. **A text over 4 MB is a batch alone.**
+   - So at any moment a store has at most one batch in work: at most 4 MB of text, or one text, with its small index, one resolver (the map of one trace and hour, a cache of 4 MB) and the result of the segment (one bit for each document).
+   - **The scan is not under the 64 MB count.** How many bytes the small index of one batch takes is not promised by a number: Tantivy gives none (`index_writer.rs`: a writer adds a document and looks at its memory after). What is promised: one batch at a time, however many queries and segments scan. Gate 3b-1 measures the bytes of batches of the same text size and of different kinds (few words many times, many different words, Han, escape variants, one text over the batch size, a large map) and writes them down; a result that is too large makes the batch size smaller, it does not change the rule.
+6. **A scan waits for the scan lock only.** It reserves nothing in the 64 MB count, so it never waits for a lease. The holder of the lock is a batch in work, which always ends: **no scan waits for a release that cannot come**, also when nothing else runs and the map of its trace is very large (finding V5).
+7. **One query that falls back in several segments at once** (the segments of one query are searched on the search threads: `Store::run`, `query.rs`): each of its segment workers takes the scan lock for its own batches, one batch at a time. A worker that waits holds no lock, and the worker that scans needs nothing from the waiting ones: the leases of the query (the cells of Y it filled before) are not asked for by a scan. So the workers of one query go one after the other through the lock, and the query ends. Before a worker starts to scan it lets go of the parts that only it holds. Test: `parallel_segment_fallback_releases_query_leases`.
+8. **Two searches at once.** Q1 holds the state of A. Q2 needs B and no room can be freed: Q2 makes nothing in the count and scans its target, batch by batch under the scan lock. Q1 is not touched. Two queries that want the same part: one makes it, the other waits for that one cell and reserves nothing twice.
+9. No query ever gives a part of the answer.
+10. **An operation of the fast search larger than the whole budget** (one part that alone is over 64 MB) is not made: its target is scanned (point 4).
+
+- **How many bytes one scan batch takes: OPEN, and not a part of the rule** (point 5).
+- Plain reads (`get_span`, `get_trace`, `export`, a preview) are not under this budget: they have the limits of 5.1 and never wait.
+- **What it costs to make a part: OPEN.** To measure on the 10 M store: the first phrase after a merge.
 - **Deleted documents**: the state counts them. A bit can say "maybe": time, never an answer.
-- **The owner of a piece by its number** (D of 6.3): numbers in order: a binary search in the column. Not in order: among the spans of the trace of the span that is tested (the term `trace_id`, then `p_in` / `p_out`), once for each trace of a search. A text that an `upsert` keeps puts old numbers into a new document, so the common pattern of 4.3 gives such segments. **Not measured.**
-- **Read-only stores and the S3 reader**: the same state, from the files of the segment. On S3 a walk of a word list is a range read: **not measured**.
+- **The owner of a piece by its number** (D of 6.3): numbers in order: a binary search in the column. Not in order: among the spans of the trace of the span that is tested, once for each trace of a search. A text that an `upsert` keeps puts old numbers into a new document. **Not measured.**
+- **Read-only stores and the S3 reader**: the same state and the same budget. On S3 a walk of a word list is a range read: **not measured**.
 
 ### 6.8 Lists, aggregates
 
-- **Lists that stop early** (D36): the same collector. The answer of a segment needs the stitches and the plain matches of the segments Y: with segments in time order, its neighbours. Kept for the search.
+- **Lists that stop early** (D36): the same collector. The answer of a segment needs the plain matches of the segments Y (B and D of 6.3): with segments in time order, its neighbours. Kept for the search.
 - **Aggregates with a text filter**: `GroupSum` over the same query; on the search threads each segment has its own cell.
 - A text condition never goes into `delete_query` (no searcher there). Today none does.
 - An export with a text filter keeps the whole searcher (the query holds it).
 
 ## 7. Crash safety
 
-- **Every commit is an ordinary commit of whole records.** The pass adds and deletes documents of the span index inside one Tantivy commit. A crash before the span commit leaves the span index at the commit before: `remove_unfinished` deletes the files, and `repair` takes the traces commit back if it was made.
-- **The log** keeps whole spans, masked. A replay sends each record through `prepare_spans` and `apply` (held again), then `open` commits: the pass runs.
-- **Claim: after a replay I1 to I3 hold and every text reads back equal. Owners and numbers can differ from the run that crashed.** At the last commit C the invariants hold. Nothing of the crashed run after C is in the index. The replay starts with no table. The pass then proves each write or rebuilds: a new span makes new pieces (a SINCE table); an `upsert` of a span with a cut text is hard case 3. So the result is a correct store.
-- **`next_piece`** is in the payload of every commit of both indexes (`payload`); `open` reads it from the span index (`span_sizes`). The numbers the crashed run gave after C were never committed.
-- **A rebuild that is cut by a crash** is inside one commit: all or nothing.
-- **A held write is not lost by a crash more than today**: it is in the log from `submit` on (with `Durability::None` there is no log, and what is not committed is lost, as today).
-- **An error in the pass** (a read fails in a rebuild) fails the commit before the traces commit. The store then refuses every write (`Shared::failed`), as for any failed commit. A reopen replays the log.
+- **Every commit is an ordinary commit of whole records.** A rebuild is a part of it.
+- **A crash in the middle of a rebuild, or anywhere before the span commit**: the span index is at the commit before (`remove_unfinished`). If the traces commit was made, `open` takes it back (`repair`); that commit of the traces index alone deletes no log file that a later record is in. Then the replay.
+- **The log** keeps whole spans, masked. A replay sends each record through `prepare_spans` and `apply`, in the order of the log, with references into the log files; then `open` commits, with its rebuilds. A replay does not normalize, price or mask again.
+- **Claim: after a replay of a whole log I1 to I3 hold and every text reads back equal.** At the last commit C the invariants hold. Nothing of the crashed run after C is in the index. In the replay every trace that the index holds does not share: its new texts are whole (no pointer, no seam: nothing to prove), and an `upsert` is checked by row 2 of 3.7 against C or marks its hour dirty; a rebuild gives a PLAIN hour from any correct start. A trace that is new in the replay shares, with a table that starts empty and is exact. So the result is a correct store. Its owners and numbers can differ from the run that crashed; the numbers that run gave after C were never committed.
+- **This proof needs an intact log.** A log file with a cut or damaged record after a crash: `Wal::open` ends that file there and goes on with later files that continue at the next record number, as today (3.8); the store opens as a prefix of the accepted writes (`tear_log`, `torn_record_does_not_hide_later_log_files`). A record that the running writer finds damaged: the mark of 3.8.
+- **`next_piece`** is in the payload of every commit of both indexes; `open` reads it from the span index.
+- **An error or a panic in a rebuild**: an error fails the commit before the traces commit; the store refuses every write (D68). A panic is caught by the guard of the writer loop (`Panicked` in `Writer::run`), which wakes the callers. Both need tests of their own: today's test hook panics in `apply` only.
+- **The commit points that `on_commit` gets, the read-only stores and S3**: every commit has one `wal_seq` in both indexes, as today.
 
 ## 8. Privacy and masking
 
-**Masking (D77).** `Mask::span` runs in `Store::add` before the log record and before the cut. The pieces, the hashes, W, the stitches, the stored previews and the held writes are masked text. No new write path.
+**Masking (D77).** `Mask::span` runs in `Store::add` before the log record and before the cut. The pieces, the hashes, W, the stitches, the stored previews, the log records and the spool hold masked text. A span that a rebuild reads back is the masked span; nothing masks it again.
 
 **Deletes: the scope is today's scope, no wider and no narrower.**
 
 | Place | Today (`Store::purge_deleted`, `store/delete.rs`) | With pieces |
 |---|---|---|
-| The local files of the store | After `purge_deleted` returns `segments_with_deleted` 0, no file holds a document deleted before the call. Three limits: files are unlinked, not overwritten; a read-only store in another process and a running query hold old files for a moment; copies outside the folder are not touched | **The same.** Every piece, pointer, stitch, word of W and stored preview is a field of a span document of one trace, in the same segment files. A piece is never shared between two traces. No new file kind |
-| Objects on S3 | Old objects stay until no kept manifest names them and `gc_grace` has passed (30 minutes by default; `crates/s3/src/writer.rs`, `gc`) | The same |
-| The block cache of an S3 reader (`crates/s3/src/reader.rs`: blocks on local disk, with a byte limit) | Old blocks stay until they are the ones used longest ago | The same |
-| The memory of the writer | | The table: hashes and numbers, no text. Held writes: until the commit. Both go with a delete of the trace |
+| The local files of the store | After `purge_deleted` returns `segments_with_deleted` 0, no file holds a document deleted before the call. Three limits: files are unlinked, not overwritten; a read-only store in another process and a running query hold old files for a moment; copies outside the folder are not touched | **The same.** Every piece, pointer, stitch, word of W and stored preview is a field of a span document of one trace. A piece is never shared between two traces |
+| The write log | A log file goes at the first commit that holds all its records; `purge_deleted` commits first | The same. **One case more: a store with the mark `wal/DAMAGED` keeps its log files until an operator acts** |
+| The spool (`Durability::None`, a store with pieces) | | One new file kind, with the rule of the log: it holds the spans that are not committed and goes at the commit; a new writer empties its folder. `purge_deleted` commits first |
+| Objects on S3 | Old objects stay until no kept manifest names them and `gc_grace` has passed (`crates/s3/src/writer.rs`, `gc`) | The same. The spool and the mark are never uploaded |
+| The block cache of an S3 reader | Old blocks stay until they are the ones used longest ago | The same |
+| The memory of the writer | | The tables: hashes and numbers, no text. References: places in files |
 | The memory of a reader | | The words of a segment (6.7): they go with the segment |
 
-**Pieces add no place where the text of a deleted user can stay.** The proof is the test that reads every local file: `the_bytes_are_gone_after_a_purge` (`tests/delete.rs`), with pieces on and the cases of 12.3. It says nothing about S3 and reader caches, with or without pieces.
+**Pieces add no place where the text of a deleted user can stay after a purge.** The proof is the test that reads every local file: `the_bytes_are_gone_after_a_purge` (`tests/delete.rs`), with pieces on and the cases of 12.3, also with `Durability::None` (the spool folder is read too).
 
 An old version that an `upsert` replaced, and the old documents of a rebuild, stay in their segments as dead documents until a merge or a purge, as a replaced span does today.
 
 ## 9. The switch
 
 - **`Options::pieces: bool`, default false, per open.** It says if this writer makes pointers. Not a part of the file format (D69). The value can change between two opens.
-- **`next_piece > 0` says "this store has pieces".** Then reads, searches and the rules of 3.7 handle them, with the option on or off. Off: no new span is cut, nothing is hashed, and a rebuild writes every span of the hour whole.
-- **`testing::CUT_TEXTS` and `MAGPIE_TESTING_CUT_TEXTS` go away in gate 3.** The library reads no environment variable. `magpie-stress` gets `--pieces` and gives it to its children; `bench/magpie/run.sh` gets `PIECES=1`; Node and Python have the option (`bindings/node/src/lib.rs`, `bindings/python/src/lib.rs`); the server gets a flag `--pieces`.
-- **The whole test suites with every store making pointers**: a cargo feature `pieces-default` that makes `Options::default().pieces` true. **A release must refuse it**: the two release workflows (`node-release.yml`, `python-release.yml`) and the publish check of the crate get a step that fails when the built library says the feature is on; `ci.yml` has a job that proves the step fails with the feature. (As `planted-bugs` in `crates/server/Cargo.toml`: never in a release.)
+- **`next_piece > 0` says "this store has pieces".** Then reads, searches and the rules of 3.7 handle them, with the option on or off. Off: every new text is whole, and nothing is hashed. A store that has pieces or makes them keeps references, and with `Durability::None` a spool.
+- **`testing::CUT_TEXTS` and `MAGPIE_TESTING_CUT_TEXTS` go away in gate 3b.** The library reads no environment variable. `magpie-stress` gets `--pieces` and gives it to its children; `bench/magpie/run.sh` gets `PIECES=1`; Node and Python have the option (`bindings/node/src/lib.rs`, `bindings/python/src/lib.rs`); the server gets a flag `--pieces`.
+- **The whole test suites with every store making pointers**: a cargo feature `pieces-default` that makes `Options::default().pieces` true. **A release must refuse it**: the two release workflows (`node-release.yml`, `python-release.yml`) and the publish check of the crate get a step that fails when the built library says the feature is on; `ci.yml` has a job that proves the step fails with the feature. (As `planted-bugs` in `crates/server/Cargo.toml`: never in a release.) Gate 1.
 
 ## 10. S3 mode and read-only stores
 
@@ -582,78 +735,109 @@ An old version that an `upsert` replaced, and the old documents of a rebuild, st
 
 | What | The bound | When it is reached |
 |---|---|---|
-| The table of a trace | 65,536 entries and 65,536 stitched seams (about 2.5 MB and 2 MB, **estimate**) | It stops learning: later pieces are own. Nothing is removed. Also inside one batch |
-| All tables | A piece and a stitch count as an eighth of a span against `trace_cache_spans` (500,000) in `FactCache` | The trace used longest ago leaves the cache, with its facts and tables |
-| The piece part of a span fact | about 32 bytes for each cut text, 16 for each first stitch (**estimate**) | Goes with the fact |
-| Held writes | `max_queued_bytes`, through `uncommitted_bytes` | A commit |
-| The queue | plus 24 bytes for each piece | As today |
-| A rebuild | one span at a time, the table of the hour, the planned documents of the held writes | |
-| The reader state of a store | 64 MB | 6.7: the oldest state goes; a part that does not fit: the scan search |
-| The owners that one search keeps (D of 6.3, the stitches of the segments Y) | 16 MB for a search | The entries used longest ago go and are made again when asked for |
-| The export's cache of own pieces | 64 MB | The pieces used longest ago go |
+| The write path | Today's (3.10), plus the rows below | |
+| The table of a trace | 65,536 entries (about 2.5 MB, **estimate**). Hard, also inside one batch | It stops learning: later pieces are own. Nothing is removed |
+| The tables of the traces of one commit | counted in `uncommitted_bytes` | A commit |
+| All tables in the cache | A piece counts as an eighth of a span against `trace_cache_spans` (500,000) in `FactCache` | The trace used longest ago leaves the cache; it is PLAIN from then on |
+| The piece part of a span fact | about 28 bytes for each cut text (**estimate**) | Goes with the fact |
+| A reference | 24 bytes for each pending span | Goes at the commit |
+| A rebuild | one span whole; the resolver: 16 bytes for each own run of the hour and a cache of 32 MB | One rebuild at a time, on the writer thread |
+| The reader state of a store, with what running queries hold and what is being made | 64 MB, by reservation of what is allocated (6.7) | The target segment is scanned |
+| The scan search | one batch at a time for a store: at most 4 MB of text or one text, its small index, one resolver. Not a number of bytes (6.7, point 5) | The next batch waits for the lock |
+| What one search keeps | 16 MB, inside the 64 MB | Its oldest entries go and are made again |
+| The resolver of a plain read | 4 MB of cache for a call, 64 MB for an export; its map is 16 bytes for each own run of the trace and hour | The pieces used longest ago go; they are read again |
+| The spool (disk) | the JSON of the writes that are not committed; no other limit | Gone at the commit |
 
-A bound that is reached costs time or space, never an answer and never knowledge that a later `upsert` needs: a table that stopped learning still says which numbers have no pointer (3.4).
+A bound that is reached costs time or space, never an answer and never knowledge that a later `upsert` needs.
 
 ## 12. The tests that make it done
 
 ### 12.1 The model test (`crates/core/tests/model.rs`)
 
-The reference of the answers (`matches`, `phrase_in`, `State`) knows nothing of pieces and does not change. With `pieces` on every answer must be the answer of today. After every commit and every reopen:
+The reference of the answers (`matches`, `phrase_in`, `State`) knows nothing of pieces and does not change. `tear_log` and `torn_record_does_not_hide_later_log_files` do not change. With `pieces` on every answer must be the answer of today. After every commit and every reopen:
 
 1. **Texts**: `get_trace`, `get_span` and `export` against `State`.
-2. **I1, I2, I3** from a test-only list of the index (`testing::pieces_of`: for every live span and text field the recipe, the own run, the slots with a stitch, the words of W; made by reading the index, not the table).
+2. **I1, I2, I3** from a test-only list of the index (`testing::pieces_of`: for every live span and text field the recipe, the own run, the slots with a stitch, the words of W; made by reading the index, not the table). I3 is checked for each span alone: every seam of its recipes has its slot.
 3. **The fast search against the scan search** (from gate 4): each text query of the case two times on the same store, the same answers.
-4. **Floors**: a store that makes no pointer passes 1 to 3. A seed fails under a floor of: pointer pieces, stitches, texts kept, hard cases of each row of 3.7, rebuilds, trace hours made plain.
+4. **Floors**: a store that makes no pointer passes 1 to 3. A seed fails under a floor of: pointer pieces, stitches, hard cases of each row of 3.7, rebuilds, spans read back from the log, texts written whole because the trace does not share, and from gate 3c texts kept.
+5. **A forced rebuild changes nothing** (from gate 3a-2): in seeds of their own a test hook marks hours dirty at random; the answers, the texts, the summaries, the saved sums and the session rows are those of the reference. **And by document**: a control store gets the same writes with no rebuild and no cut; every span has the same stored values in the same order, the same value in every column (`trace_num` too) and the same terms, counts and positions in every indexed field, for a span that was pending at its rebuild and for one that was committed.
 
 The shapes the generator must make, with a count printed and a floor:
 - a text that starts with an earlier text of the trace; the same block twice in one text; the input of one span as the output of another; a run of repeats under 512 bytes;
-- a pointer text whose W is empty; a text of pointers only;
-- a phrase inside an own run, inside a pointer piece, over a glued pair, over a seam with its stitch in this span and in an earlier span, over a gap, of 10 positions or more over two seams;
-- an `upsert` with the same input and a new output (the parent pattern); with a changed text that nothing points to; with a changed text that a span points to; with its pieces in a new order; in another hour;
-- an `upsert` of the span with the first stitch, with and without the seam in the new text;
-- two versions of a span in one commit; a pointer, another trace and the owner's update in one batch;
-- a span id written twice with `write`, then a rebuild of its hour, then an `upsert` of the id;
+- a pointer text whose W is empty; a text of pointers only; one pointer run whose pieces have several owners;
+- a phrase inside an own run, inside a pointer piece, over a glued pair, over a seam, over a seam that an earlier span has too, over a gap, of 10 positions or more over two seams;
+- an `upsert` with the same input and a new output (the parent pattern); with a changed text that nothing points to; with a changed text that a span points to; with its pieces in a new order; in another hour, earlier and later;
+- an output that grows over several commits, with and without a span that quotes it;
+- writes to an hour after it is PLAIN: new spans, upserts, a second copy of an id and an `upsert` of it, many times;
+- two versions of a span in one commit; a pointer, another trace and the owner's update in one batch; `upsert(s, hour 1)` then `write(s, hour 0)`, and the other order;
 - `delete_trace` and then new spans of the trace in one commit;
-- a trace over two hours with the same text in both; a drop that cuts it; negative times;
-- a reopen between an owner and its pointers; after a reopen an `upsert` of a span that nothing points to (no rebuild) and of one that is pointed to (a rebuild); a reopen with the option off, then upserts;
-- big traces (`testing::BIG_TRACE_SPANS` at 1, 6, 256); `indexing_threads` 4; a small table limit (`testing::TABLE_LIMIT`);
+- a trace over two hours with the same text in both; a drop that cuts it; negative times; times at the two ends of `i64`;
+- a reopen between an owner and its pointers; after a reopen new spans of an old trace (whole), an `upsert` of a span that nothing points to (no rebuild) and of one that is pointed to (a rebuild); a reopen with the option off, then upserts;
+- each durability (`None`: the spool); one batch larger than `max_queued_bytes` with a hard case in it;
+- big traces (`testing::BIG_TRACE_SPANS` at 1, 6, 256); `indexing_threads` 4; a small table limit (`testing::TABLE_LIMIT`); a small trace cache, so that a trace leaves it while it is updated, and a trace that grows over it;
 - merges that change the order of the documents; dead owners with no merge;
 - pair scripts, Han and JSON escapes next to a cut.
 
-### 12.2 The tests the review asked for, by name
+### 12.2 The tests the reviews asked for, by name
 
 | Test | Where | What it does |
 |---|---|---|
-| `a_batch_with_a_pointer_another_trace_and_an_owner_update` | `magpie-stress crash`, and a child-process test as `crash_between_the_two_commits` | The batch of finding 1, killed between the two commits (`ABORT_BETWEEN_COMMITS`). After the reopen: spans, summaries, saved sums, sessions, a read-only open, and the commit points that `on_commit` got before the kill. Again with two hard cases in one batch |
-| `two_copies_of_one_span_id_survive_a_rebuild` | `tests/pieces.rs` | Finding 2: the two documents, all their fields, the sums, the owned pieces; after a reopen; after a purge |
-| `an_upsert_after_the_table_is_full_or_gone` | `tests/pieces.rs` | Finding 3 with a small table limit: H0 with an owner and a pointer, then many pieces in H1, then the owner again unchanged, and changed. Also with a reopen in place of the limit. I1 and the exact text of the pointer span |
-| `pointer_only_refund_policy` | `tests/pieces.rs`, both searches | `contains("fund pol")` and `prefix("ref")` find it; `prefix("fund")` does not |
-| `escape_variants_at_one_position` | `tests/pieces.rs`, both searches | A query with a JSON escape against today's query on a store that cut nothing |
-| `an_own_only_text_in_a_new_order` | `tests/pieces.rs` | Finding 5: I3 at once; then a span that names the pieces; phrases over the border |
-| `a_long_live_run_and_a_dead_run_with_a_larger_start` | `tests/pieces.rs` | Finding 6, with a pointer to the end of the long run in another segment |
-| `many_segments_under_one_budget` | `tests/pieces.rs` | Finding 7: many segments, a small budget (`testing::STATE_BUDGET`): the bytes stay under it and every answer is right |
-| `one_batch_over_the_table_limit` | `tests/pieces.rs` | Finding 7: one batch with more pieces than the limit; then upserts of spans from before and after the stop place |
-| `fifty_rows_with_an_own_han_start_and_a_pointer` | `tests/previews.rs` | Finding 8: 50 stored documents read for the page (`PREVIEW_READS`) |
-| `the_limit_counts_all_patterns` | `tests/pieces.rs` | Patterns that are under the limit one by one and over it together; a pattern twice; an empty pattern before a large one |
-| `an_equal_hash_is_not_an_equal_piece` | `tests/pieces.rs` | The hook: in one commit two pieces; over two commits the written-down behaviour; unequal lengths: two pieces |
-| `piece_numbers_above_u32` | `tests/pieces.rs` | A store whose `next_piece` starts above `u32::MAX` (a test hook): the writes, the reads, every search kind |
-| `a_hole_of_63_64_65` | `tests/pieces.rs`, `testdata/query-examples.json` | 63 left out: answered, no match over a gap. 64 and 65: refused. As a phrase, as `contains` and as `prefix` |
-| `long_words_on_both_sides_of_a_seam` | `tests/pieces.rs` | A word too long to index ends one own run and starts the next: no phrase crosses; the fast and the scan search agree |
-| `a_release_refuses_the_test_feature` | CI | The step of section 9 fails with `pieces-default` |
+| `a_bad_checksum_at_read_back_marks_the_store` | `tests/pieces.rs` | V1: two answered writes with `Durability::Disk`; a byte of the first record is changed on disk; a forced rebuild reads it. The commit fails; the store refuses writes; `wal/DAMAGED` is there and names the record; the log file is still on disk with every byte of the second record; `Store::open`, as a writer and read-only, is refused with an error that names the mark; no file of the log folder changed by these opens |
+| `a_marked_store_opens_after_the_mark_is_removed` | `tests/pieces.rs` | After the test above the mark is removed: the store opens by today's rule of `Wal::open` (the damaged record ends its file; what is after it is given up) |
+| `a_transient_read_failure_replays` | `tests/pieces.rs` | A test hook makes the read call fail two times; the bytes on disk are good. The commit and the store fail, there is no mark, the next open replays every answered write |
+| `pending_rebuild_keeps_trace_num` | `tests/pieces.rs` | R1: a forced rebuild of an hour with pending spans only, and of one with committed and pending spans, in two traces. Every rebuilt document has the trace number of its summary. `find_traces` with a text condition on a span finds both traces; a drop takes the right spans; after a reopen and a purge |
+| `exhaustion_survives_a_reopen` | `tests/pieces.rs` | R4: `next_piece` one under 2^56 (a test hook); a span that needs two numbers: it is written whole and the counter is 2^56. After a commit and a reopen a span that needs one number is written whole too |
+| `inflight_submit_after_partial_append_is_refused` | `tests/pieces.rs` | Two callers; a test hook holds the second one between its first look at the failed state and the lock of the log, and makes the append of the first one fail after a part of a record. The second is refused and appends nothing. For the log and for the spool |
+| `one_text_repeats_one_owner_beyond_cache` | `tests/pieces.rs` | One owner with pieces A and B; a text [A, B, A]; a cache smaller than one piece: one owner document is read, the text is right |
+| `scan_batches_are_closed_by_text_bytes`, `parallel_segment_fallback_releases_query_leases` | `tests/pieces.rs` | R2: a small batch size (a test hook): no batch has more text than the size but a batch of one text; a hook counts the batches in work: never two in a store. One query with several segments that all fall back, on the search threads, with cells of Y filled before: it ends and its answers are those of the scan |
+| `failed_keep_has_no_side_effects` | `tests/pieces.rs` | Gate 3c: a keep that fails at the last piece, and a span with one kept text and one hard text: the table, the flags and `next_piece` are as before the span |
+| `rebuild_preserves_exact_cost_columns` | `tests/pieces.rs` | V2: spans whose three costs do not come back through a float (4300341406454789 nano-dollars is one), a forced rebuild with no logical update. The three cost columns and the stored values are the same integers; a sum by a scan of the spans, a sum from the saved rows, the summary and the session row agree; after a reopen and after a purge |
+| `kept_owner_at_piece_number_exhaustion` | `tests/pieces.rs` | V3: `next_piece` set just under 2^56 by a test hook; an owner with a pointed input is written again with the same input and a new output. Then `get_span`, `export`, every search kind, a purge: every text is right |
+| `compressed_dictionary_reservation_counts_live_capacity` | `tests/pieces.rs` | V4: 1,000 words of 204 bytes with one start of 200 bytes, only in the words field. The bytes reserved for the words list are at least the capacity of the list in memory |
+| `scan_workspace_larger_than_budget` | `tests/pieces.rs` | V5: a small budget (`testing::STATE_BUDGET`) and a trace and hour whose map alone is larger. One scan, nothing else running: it takes the scan lock at once and ends (a test hook shows that it did not wait). Then a query that filled cells of Y and falls back: it scans and ends while it holds them. Then a query on an old searcher over a commit |
+| `two_searches_under_one_budget`, `a_source_segment_over_the_budget` | `tests/pieces.rs` | Two searches held on two segments by a test hook: the allocated bytes of the state (counted by the test from the real capacities) never pass the budget, and both answers are right. Y alone over the budget while X fits: the answers of X are those of the scan |
+| `crossing_trace_cache_limit` | `tests/pieces.rs` | V6: a small trace cache; a trace with an owner and a pointer in hour 0 grows over the limit with a span in hour 1. The next writes are whole (no piece column). Hour 0 reads and searches right. An `upsert` of the owner rebuilds hour 0, once |
+| `uncached_plain_trace_never_restarts_sharing` | `tests/pieces.rs` | V6: after the trace left the cache: two new spans with the same long text: two whole texts, no pointer. The same after a reopen, and after a drop that makes the trace small again |
+| `one_pointer_run_crosses_many_owners` | `tests/pieces.rs` | V7: A owns piece 1, B owns piece 2, P has the run [1, 2]; a resolver cache of a few bytes; documents in an order with P first. Two owner documents are asked for and two are read; the text is right |
+| `a_trace_of_100000_spans_work_count` | `magpie-stress bigtrace-work` | One rebuild of one hour of 100,000 spans. Gate 3a (no pointer): column visits and documents read are the documents; no owner is asked for. Gate 3b: the counts of 5.1 with a small and with a large cache: the rules of 5.1 |
+| `rebuild_extreme_timestamp_hours` | `tests/pieces.rs` | Spans at `i64::MIN`, just above it, at -1, 0, just under `i64::MAX` and at it; a forced rebuild of each of their hours: only the documents of that hour are written again |
+| `second_writer_cannot_clear_spool`, `spool_full_disk_before_ack`, `spool_cleanup_after_kill`, `an_interrupted_spool_record` | `tests/pieces.rs`, a child process | A second open of a live store with `Durability::None` leaves every spool file as it is, and a rebuild of the live store still reads them. An append that fails (a test hook) refuses the write before it is answered, and the store fails. After a kill the next writer empties the folder and replays nothing. A part of a record at the end of the spool is never read as a span |
+| `log_rotation_with_a_queued_tail`, `repair_keeps_the_references` | `tests/pieces.rs` | A commit while a later batch is in the queue: the references of that batch are read in the next commit's rebuild. A crash between the two commits, then a replay with a forced rebuild: every reference of the replay is read |
+| `upsert_then_write_in_two_hours` | `tests/pieces.rs` | N1: both orders, with and without a dirty hour; the documents, the summary, the saved sums, the session row; after the commit, a replay, a purge |
+| `a_batch_with_a_pointer_another_trace_and_an_owner_update` | `magpie-stress crash`, and a child-process test | Killed between the two commits. After the reopen: spans, summaries, saved sums, sessions, a read-only open, the commit points that `on_commit` got. Again with two dirty hours in one batch |
+| `two_copies_of_one_span_id_survive_a_rebuild` | `tests/pieces.rs` | The two documents, all their fields, the sums; after a reopen; after a purge |
+| `plain_is_the_end` | `tests/pieces.rs` | A hard update makes an hour PLAIN; then many times `write` a copy of an id, commit, `upsert` it; and new spans with repeated text. "Trace hours rebuilt" stays at 1, and no document of the hour has a piece column |
+| `an_upsert_after_the_table_is_full` | `tests/pieces.rs` | A small table limit: an owner and a pointer, then many pieces, then the owner again unchanged, and changed; then spans from after the stop place. I1 and the exact text of the pointer span |
+| `error_heavy_batches`, `one_oversized_batch_and_a_rebuild`, `a_replay_with_a_rebuild` | `tests/pieces.rs` | Counts of the writer (references, spans read back, the largest span in a rebuild), never a footprint and never a time |
+| `a_filtered_export_needs_an_owner_it_does_not_match` | `tests/export.rs` | A filter that matches a pointer span and not its owner; the owner in a segment with no matching row; the owner with a later start than the pointer; an owner whose segment the export has passed while a row of its hour is not yet a line. The lines are the lines of a store that cut nothing |
+| `pointer_only_refund_policy`, `escape_variants_at_one_position` | `tests/pieces.rs`, both searches | `contains("fund pol")` and `prefix("ref")` find it; `prefix("fund")` does not. A query with a JSON escape against today's query |
+| `an_own_only_text_in_a_new_order` | `tests/pieces.rs` | I3 at once; then a span that names the pieces; phrases over the border |
+| `a_long_live_run_and_a_dead_run_with_a_larger_start` | `tests/pieces.rs` | With a pointer to the end of the long run in another segment |
+| `one_batch_over_the_table_limit` | `tests/pieces.rs` | One batch with more pieces than the limit; then upserts of spans from before and after the stop place |
+| `fifty_rows_with_an_own_han_start_and_a_pointer` | `tests/previews.rs` | 50 stored documents read for the page. Also a pointer that starts at character 199, 200 and 201 |
+| `the_limit_counts_all_patterns` | `tests/pieces.rs` | Gate 5 |
+| `an_equal_hash_is_not_an_equal_piece` | `tests/pieces.rs` | The hook: in one batch two pieces; over two batches the written-down behaviour; unequal lengths: two pieces. The same for the hash of a text |
+| `piece_numbers_above_u32` | `tests/pieces.rs` | A store whose `next_piece` starts above `u32::MAX`: writes, reads, every search kind |
+| `a_panic_in_a_rebuild`, `a_read_error_in_a_rebuild` | `tests/pieces.rs` | A caller that waits for room is woken; the store refuses writes; a reopen replays and is correct |
+| `a_hole_of_63_64_65`, `long_words_on_both_sides_of_a_seam`, `a_release_refuses_the_test_feature` | gate 1, as in version 4 | |
 
 ### 12.3 Privacy and masking
 
-`the_bytes_are_gone_after_a_purge` with `pieces` on. The secret is: in an own piece; in a piece that other spans point to; at a cut; in a piece of an old version that an `upsert` replaced; in a document that a rebuild wrote again and its old copy; a word only in W; a word only in a stitch; in a stored preview. After the delete, `purge_deleted` returns `segments_with_deleted` 0.
+`the_bytes_are_gone_after_a_purge` with `pieces` on, for each durability. The secret is: in an own piece; in a piece that other spans point to; at a cut; in a piece of an old version that an `upsert` replaced; in a document that a rebuild wrote again and its old copy; a word only in W; a word only in a stitch; in a stored preview; in a span that was in the spool when the delete came. After the delete, `purge_deleted` returns `segments_with_deleted` 0, and the folders of the log and of the spool are read too.
 
-`nothing_private_reaches_the_store` (`tests/mask.rs`) with `pieces` on: the same places. The planted bugs of `results/planted-bugs-anu46.jsonl` again, and one new: the cut runs before the mask.
+`nothing_private_reaches_the_store` (`tests/mask.rs`) with `pieces` on: the same places, and the spool. The planted bugs of `results/planted-bugs-anu46.jsonl` again, and two new: the cut runs before the mask; a span read back from the log is masked a second time.
 
 ### 12.4 The others
 
-`testdata/query-examples.json` through Node, Python and the server with `pieces` on. `bench/magpie/run.sh dev zstd9-b1048576` and `... live` with `PIECES=1`. `tests/previews.rs`, `tests/export.rs`. `magpie-stress crash --pieces` (disk, os, `--big-from 2`), `bigtrace`, `bigtrace-work`. S3: `S3_TESTS=require cargo test --release -p magpie-server --test s3` with `pieces` on, and `s3-planted.sh`.
+`testdata/query-examples.json` through Node, Python and the server with `pieces` on. `bench/magpie/run.sh dev zstd9-b1048576` and `... live` with `PIECES=1`. `tests/previews.rs`, `tests/export.rs`. `magpie-stress crash --pieces` (disk, os, `--big-from 2`), with kill points of its own inside a rebuild (after its delete; between two of its adds); `bigtrace`, `bigtrace-work`. S3: `S3_TESTS=require cargo test --release -p magpie-server --test s3` with `pieces` on, and `s3-planted.sh`.
 
-## 13. The build order: six gates
+## 13. The build order
 
 After each gate every test is green, `Options::pieces` is off by default, and **a store with pieces on is correct**. Planted bugs go into `results/planted-bugs-anu72-step3.jsonl`; after a change of the generator, plant them again. A timed run is on a quiet machine, on AC power, back to back.
+
+Gates 1 and 2 are the text of version 4 (another agent builds them). Then: 3a in two changes, 3b in two changes, 3c, 4, 5, 6.
+
+**What decisions 1 to 4 took out of the gates.** 3b: no set of stitched seams, no RELIED, no list of first stitches on the facts, no SINCE table, no count of rebuilds, no rebuild with a table (a rebuild writes whole texts). 3c: the keep rule has nothing to do for stitches. 4: no search of a stitch in another segment.
 
 ### Gate 1. Schema 11 and helpers. No pointer, no change of behaviour
 
@@ -671,135 +855,214 @@ After each gate every test is green, `Options::pieces` is off by default, and **
 - **Measured**: nothing timed. The count of stored spans read.
 - **Stop rule**: one answer that differs from today's: stop.
 
-### Gate 3. Pointers, with the rebuild rule, the reads and the stored preview
+### Gate 3a. References, the spool and the rebuild, with every piece still own
 
-- **Built**: `Options::pieces` is real; the test switch and the variable go. The held writes and the pass (3.2, 3.5). The table (3.4). The copy rule, W, the stitches. "An unchanged text keeps its part" (3.6). The hard cases and the rebuild (3.7). The reads through owners (5.1, 5.2). The stored preview (5.3). The search: today's query on the own text OR the scan search over the spans with a pointer.
-- **Tests**: 12.1 (checks 1, 2, 4), every test of 12.2 that needs no fast search, 12.3, 12.4.
+No pointer yet: step 2's test switch still makes the cut texts, and every piece is own. Two changes, each reviewed alone.
+
+**Change 3a-1. References and the spool. No rebuild yet.**
+- **Built**: the byte range and the checksum of each span in a log record (the checked `u32` helper); `Wal::append` gives the place; the reference on each pending span; the read-back of one span with a handle of its own; the retry, the mark `wal/DAMAGED` (written and flushed before the failure is reported), and the check of the mark: a writer `open` after `WriterLock::acquire` and before `Wal::open`, a read-only open as a read only, and in `Wal::open`. The second look at the failed state in `submit`, under the lock of the log. The spool for `Durability::None`: its folder, the failed append, the cleanup after `WriterLock::acquire`. **Needs the writer lock of the product first (commit `a3c7f83`).** A test-only call that reads every pending span back.
+- **Tests**: **read-back equivalence**: in the model test, before each commit, every pending span is read back by its reference and is equal to the span that `apply` got (every field, the costs bit for bit), for each durability, for one oversized batch, and in a replay. `a_bad_checksum_at_read_back_marks_the_store`, `a_marked_store_opens_after_the_mark_is_removed`, `a_transient_read_failure_replays`, `tear_log` and `torn_record_does_not_hide_later_log_files` unchanged. `inflight_submit_after_partial_append_is_refused`. `log_rotation_with_a_queued_tail`, `repair_keeps_the_references`. The four spool tests. The checked length at `u32::MAX` and one more.
+- **Planted bugs**: a reference points to the record, not to the span; the checksum of a span read back is not checked; the read uses the handle that appends; a reference into a file that `committed` already deleted (the file of a queued tail is deleted with the commit before it); the mark is written and not flushed; `open` looks for the mark after `Wal::open`; a read-only open ignores the mark; a failed read call writes the mark; with `Durability::None` no spool is written; the spool is replayed at `open`; a second writer that is refused empties the spool; a span read back is masked again, or its cost is settled again.
+- **Measured**: timed against `main`, the switch on and off: the load of `small` and `heavy` (the reference and the coding of a record span by span), and `bench/import/run.sh` with `Durability::None` (the spool).
+- **Stop rules**: a span read back that differs: stop. A load more than 5% slower, or an import with the spool more than 10% slower: stop and look for a cheaper copy of the pending spans, on paper first.
+
+**Change 3a-2. The dirty mark and the rebuild, forced, with every piece own.**
+- **Built**: the dirty set of a pending trace; "a write to a dirty hour is not given to the index"; the rebuild in `commit_inner` (3.7): the final documents from the facts of the whole trace, one delete of the trace and hour with open ends at the ends of time, the physical copy of a committed document, a pending span through `to_doc` with no cutter, the texts whole. A test hook (`testing::DIRTY`) that marks hours dirty: all of them, or by a seed. The counts of 3.7 and 5.1.
+- **Tests**: check 5 of 12.1 (a forced rebuild changes nothing; every stored value, column and term of every rebuilt document against the control store), with the switch on and off. `pending_rebuild_keeps_trace_num`. `rebuild_preserves_exact_cost_columns`. `rebuild_extreme_timestamp_hours`. `upsert_then_write_in_two_hours` (the hard case by the hook). `two_copies_of_one_span_id_survive_a_rebuild`. `error_heavy_batches`, `one_oversized_batch_and_a_rebuild`, `a_replay_with_a_rebuild`. `a_panic_in_a_rebuild`, `a_read_error_in_a_rebuild`. `a_trace_of_100000_spans_work_count` (no pointer). The crash test with forced rebuilds and its kill points, for each durability. `the_bytes_are_gone_after_a_purge` and `nothing_private_reaches_the_store` with forced rebuilds and the spool. The export of a store with forced rebuilds: the same bytes as without.
 - **Planted bugs**:
 
 | # | Bug | Caught by |
 |---|---|---|
-| 1 | A text that did not change gets fresh numbers and no rebuild | model, I1 |
-| 2 | A changed text keeps the numbers of the pieces it still has | model, I3; `an_own_only_text_in_a_new_order` |
-| 3 | POINTED is not set for a pointer of the same commit | model, I1 |
-| 4 | A text is kept when only its entries agree (no hash of the text) | a test with two texts that differ in a copy |
-| 5 | A span that moves to another hour keeps its part | model, with a drop |
-| 6 | The table outlives `delete_trace` | model |
-| 7 | An `upsert` on a miss is taken as a new span | model with a reopen; crash test |
-| 8 | A rebuild reads one document for each span id | `two_copies_of_one_span_id_survive_a_rebuild` |
-| 9 | A rebuild leaves out the held writes of the hour | model |
-| 10 | The delete of a rebuild is given after its documents | model |
-| 11 | A rebuild moves the saved sums or the summary | model (sums) |
-| 12 | A missing entry below the stop place is taken as "no pointer" | `an_upsert_after_the_table_is_full_or_gone` |
-| 13 | The table grows over its limit inside one batch | `one_batch_over_the_table_limit` |
-| 14 | A version that a later `upsert` of the same commit replaces is given to the index | model (two versions in one commit) |
-| 15 | No gap between two own runs | model (a phrase over a gap) |
-| 16 | W has all words, or only those of the first pointer | model, I2 |
-| 17 | A span that owns the second piece of a seam makes no stitch when one is in the table | model, I3 |
-| 18 | The seam rule is skipped for a text with no pointer | model, I3 (GLUED is then never set) |
-| 19 | A read takes a deleted document as the owner | model, after an `upsert` with no merge |
-| 20 | The export lets a segment go before its hour is passed | `tests/export.rs` |
-| 21 | The preview is stored only when the text starts with a pointer | `fifty_rows_with_an_own_han_start_and_a_pointer` |
-| 22 | A table hit in the same commit does not compare bytes | `an_equal_hash_is_not_an_equal_piece` |
-| 23 | With the option off, a rebuild makes pointers | a test of its own |
-| 24 | `r_in` is left out for a text with a pointer to the span itself | model, texts |
-| 25 | On a miss the look in the word list of `r_piece` is left out: a span that is pointed to is replaced with fresh numbers | model with a reopen, I1 |
-| 26 | A new text points to a piece of the version it replaces | `an_own_only_text_in_a_new_order`; model, I1 |
+| 1 | A rebuild reads one document for each span id | `two_copies_of_one_span_id_survive_a_rebuild` |
+| 2 | A rebuild leaves out the pending spans of the hour | model, check 5 |
+| 3 | A rebuild adds a committed document whose span id is in `replaced` | `upsert_then_write_in_two_hours`; model |
+| 4 | The delete of a rebuild is given after its adds | model, check 5 |
+| 5 | The delete of a rebuild has no hour (it kills the trace) | `upsert_then_write_in_two_hours` |
+| 6 | The hour of the delete is a closed range (it takes the first millisecond of the next hour), or it overflows at the ends of `i64` | `rebuild_extreme_timestamp_hours`; model with two hours |
+| 7 | A committed document goes through `from_doc` and `to_doc` | `rebuild_preserves_exact_cost_columns` |
+| 8 | A field that is not stored is left out of the copy (`trace_num`, `has_error`, `total_tokens`, ...) | model: a filter or a sum on that field after a forced rebuild |
+| 9 | A rebuild moves the saved sums, the summary or a session row, or calls `Facts::take` for a span that stays | model (sums) |
+| 10 | A rebuild counts its documents in `Writer::spans` or `text_bytes` | a test of the commit payload |
+| 11 | A write to a dirty hour is also given to the index after the delete of the rebuild | model, check 5: a span two times |
+| 12 | After a `delete_trace` a rebuild adds the committed documents again | model |
+| 13 | The resolver of a rebuild reads the searcher of the new commit, or leaves out an owner that is in `replaced` | gate 3b: model |
+| 14 | Two marks of one hour give two rebuilds in one commit | the count "trace hours rebuilt" |
+| 15 | A pending span that a rebuild writes again gets no `trace_num`, or a new one | `pending_rebuild_keeps_trace_num`; check 5 by document |
+| 16 | The copy of a committed document also copies `r_in_end` or `pv_in` | check 5 by document; a text with end bytes reads back with them two times |
 
-- **Measured**: the store bytes of all seven data sets from a real store, by field (`disk::parts`): the stored previews, the saving of 2.2, the cost of no rule 2. The counts of 4.3. Stored documents read for `get_span`; MB unpacked for the page of 50. Timed, pieces on against off: the load of `small`, `heavy`, `real-lmcache`, the live scenario, and the peak memory of each (`phys_footprint`).
-- **Stop rules**: a text that does not read back, or an answer that differs: stop. The stop rule of 4.3. A load more than 20% slower or peak memory more than 25% up: 3.10 on paper before gate 4. A store larger than today on a data set where the bench is smaller: find the cause.
+- **Measured**: counted: `magpie-scale segments` after an import with no rebuild (must be as today), and "segments that cover one moment" with rebuilds forced for one trace in a hundred, against the same run where those traces get a plain `upsert` of one old span each (what today does to the time order); the work count of 100,000 spans; the time of one rebuild of 100,000 spans (a rough clock: for the direction only). What the overlap costs is not measured in this gate.
+- **Stop rules**: a store after a forced rebuild that differs from the store without: stop. "Segments that cover one moment" above 1.0 with no rebuild: stop. With forced rebuilds, more than 1.1 times the value of the run with plain upserts: stop and write the rebuilt documents in an order and at a place of their own, on paper first.
 
-### Gate 4. The fast search
+### Gate 3b. Pointers, with the conservative rule
 
-- **Built**: the reader state with its budget (6.7). `Word`, `PiecePhrase` (A, B, C, D), `Within`. The text condition last.
-- **Tests**: check 3 of 12.1 on every seed. The rest of 12.2. Stores with: pointer texts with an empty W, dead owners, merges that change the order, a filter that picks few spans next to the text.
-- **Planted bugs**: the 15 of step 1f and the 31 of step 1e where their rule is in the store's code. New: a dead document is given as an answer; the state of a merged segment says "in order" when it is not; the largest end of a run is taken from the column header; a segment Y is left out; the bits of a new segment are not made; `Within` has letters before a `prefix`; two words at one position are joined into one requirement; a piece number is cut to 32 bits; a part over the budget is dropped with no scan.
-- **Measured (timed)**: the kinds of F59 on a store, with segments in time order; each kind inside an AND with a trace id and with a time range of one hour; a count on the search threads; the first phrase after a merge on the 10 M store; the segments not in order after the live scenario.
+`Options::pieces` becomes real. Two changes.
+
+**Change 3b-1. Reads through owners, against hand-made documents. The pointer writer is still off.**
+- **Built**: the resolver (5.1) and every read through it (5.2): `get_span`, `get_trace` in two steps, the export with its list of all segments, `text_start` with the stored preview, the writer's `stored_texts`, the resolver in the rebuild. The scan search over spans with a pointer, one batch at a time for a store (6.7, points 5 to 7). A test-only writer that makes documents with pointers, stitches, W and previews by hand (as the fixtures of gate 1).
+- **Tests**: on hand-made stores: every read call against the whole texts; `one_pointer_run_crosses_many_owners`; `a_filtered_export_needs_an_owner_it_does_not_match`; `fifty_rows_with_an_own_han_start_and_a_pointer`; a damaged store (a pointer with no owner) gives an error, not a short text; `scan_workspace_larger_than_budget`; `scan_batches_are_closed_by_text_bytes`; `parallel_segment_fallback_releases_query_leases`; `one_text_repeats_one_owner_beyond_cache`; `pointer_only_refund_policy`, `escape_variants_at_one_position` with the scan; a forced rebuild of a hand-made hour with pointers gives whole texts.
+- **Planted bugs**: a read takes a deleted document as the owner; the resolver visits the columns of the trace for each text; the export drops an owner segment that has no matching row, or one that starts later, or lets a segment go when its row was only handed out; the preview is taken from a pointer's owner when `pv_*` is there; the limit of the preview is counted in bytes; the scan leaves out a span whose W is empty; a scan waits when nothing is held.
+- **Measured**: stored documents read, column visits, cache misses and MB unpacked for `get_span` and for the page of 50, on hand-made stores of the shape of `real-lmcache` (rough: the real numbers come in 3b-2). The bytes of scan batches of one text size and of different kinds (6.7, point 5): written down, not a bound.
+
+**Change 3b-2. The pointer writer, the previews and the scan search together.**
+- **Built**: the test switch and the variable go. "A trace shares only while the writer has known it from its first span" (3.4). The table. The plan of a span in `apply` (3.5): the guard of the numbers, pointers, the copy rule, W, **a stitch at every seam**, the stored preview. **The conservative rule: no text is kept; every replaced text is lost; every doubt is dirty** (3.7); a rebuilt hour is PLAIN. The search: today's query on the own text OR the scan search over the spans with a pointer.
+- **Tests**: 12.1 (checks 1, 2, 4, 5), every test of 12.2 that needs no fast search and no kept text, 12.3, 12.4.
+- **Planted bugs**:
+
+| # | Bug | Caught by |
+|---|---|---|
+| 1 | A replaced text that a span points to gets fresh numbers and its hour is not dirty | model, I1 |
+| 2 | POINTED is not set for a pointer of the same commit | model, I1 |
+| 3 | A span that moves to another hour leaves its old hour clean | model, with a drop |
+| 4 | The table outlives `delete_trace` | model |
+| 5 | A trace that was not in the cache makes a pointer | `uncached_plain_trace_never_restarts_sharing` |
+| 6 | On a miss the look in the word list of `r_piece` is left out | model with a reopen, I1 |
+| 7 | A pending fact of a dirty hour is looked up in the index as an old committed version | model: two upserts of one span in one commit, the hour dirty |
+| 8 | A missing entry below the stop place is taken as "no pointer" | `an_upsert_after_the_table_is_full` |
+| 9 | The table grows over its limit inside one batch | `one_batch_over_the_table_limit` |
+| 10 | A new text points to a piece of the version it replaces | `an_own_only_text_in_a_new_order`; model, I1 |
+| 11 | The table of an hour is kept when the hour gets dirty | model, I1 |
+| 12 | A PLAIN hour gets a piece column | `plain_is_the_end` |
+| 13 | An `upsert` of a span id with two copies checks one copy | model |
+| 14 | No gap between two own runs | model (a phrase over a gap) |
+| 15 | W has all words, or only those of the first pointer | model, I2 |
+| 16 | A seam gets no stitch when an earlier span has the same seam (the rule of step 1f) | model, I3 |
+| 17 | A glued pair of two pointers gets no check of GLUED (two pieces of two owners with numbers that follow each other get no stitch) | model, I3 |
+| 18 | The preview is stored only when the text starts with a pointer | `fifty_rows_with_an_own_han_start_and_a_pointer` |
+| 19 | A table hit in the same batch does not compare bytes | `an_equal_hash_is_not_an_equal_piece` |
+| 20 | With the option off, or after the numbers ran out, a text is cut | `kept_owner_at_piece_number_exhaustion`; a test of the option |
+| 21 | `r_in` is left out for a text with a pointer to the span itself | model, texts |
+
+- **Measured**: **the store bytes of all seven data sets from a real store**, by field (`disk::parts`): the stitches at every seam (the estimate of 1.6), the stored previews, no recipe for an own text, the cost of no rule 2. The counts of 4.3 with no kept text. `magpie-scale segments` after the live scenario and after an import. Stored documents read, column visits and MB unpacked for `get_span` and for the page of 50. Timed, pieces on against off: the load of `small`, `heavy`, `real-lmcache`, and the peak memory of each (`phys_footprint`).
+- **Stop rules**: a text that does not read back, or an answer that differs: stop. A load (with no `upsert`) more than 20% slower or peak memory more than 25% up: find the cause before gate 3c. **A store that is not smaller than today on one of the seven data sets: stop, and first measure where its bytes are**, with `disk::parts` and the counts of this gate: the share of the hours that ended PLAIN and of the traces that did not share (by bytes of text, not by count), the stored previews, W, the stitches, and what the missing rule 2 of the cut costs on that data set. **The remedy follows the largest part**, on paper first. One stitch for the first seam (section 14, "later") is the remedy only when the stitches are the largest part: **a shared stitch cannot win back a byte of an hour that is PLAIN**, and before gate 3c the parent pattern makes hours PLAIN. The stored previews: 5.3.
+
+### Gate 3c. A text that did not change keeps its part
+
+- **Built**: 3.6, with the trial that leaves no trace (`failed_keep_has_no_side_effects`), and "texts kept" in the counts.
+- **Tests**: the model shapes of 12.1 with their floors (texts kept; the cases of the table in 3.6 where it does not apply). `kept_owner_at_piece_number_exhaustion` with a kept text in reach. `an_equal_hash_is_not_an_equal_piece` for the hash of a text.
+- **Planted bugs**: a text is kept when only its entries agree (no hash of the text): a test with two texts that differ in a copy; a text is kept with two live copies; over an hour line; in a trace that does not share; a kept text gets only its numbers and not its values, its W or its stitches again; the guard of the numbers runs after the keep; a text is kept in an hour that is dirty.
+- **Measured**: the counts of 4.3 again, in the live scenario, `updates`, `soak`, a restart, a second import. Timed: the live scenario and `updates`, pieces on against off.
+- **Stop rule**: 4.3.
+
+### Gate 4. The fast search (after the reader contract of 6.7)
+
+- **Built**: the reader state and its budget (6.7, points 1 to 4 and 8). `Word`, `PiecePhrase` (A, B, C, D), `Within`. The text condition last.
+- **Smaller than in version 5**: C is today's phrase query on two more fields of the same segment. No stitch is looked for in another segment, no pair is read from a slot and a recipe.
+- **Tests**: check 3 of 12.1 on every seed: the fast and the scan search on the same store and the same queries. `two_searches_under_one_budget`, `a_source_segment_over_the_budget`, `compressed_dictionary_reservation_counts_live_capacity`, a query that falls back after it filled cells, a lease over a commit that replaces the searcher. `parallel_segment_fallback_releases_query_leases` with the fast search. Stores with: pointer texts with an empty W (a long phrase must still test them: the bench's short cut "this segment has no word in W" is not taken over), dead owners, merges that change the order, a filter that picks few spans next to the text.
+- **Planted bugs**: the bugs of step 1e (`results/pieces-planted-bugs-step1e.jsonl`) where their rule is in the store's code. New: a dead document is given as an answer; the state of a merged segment says "in order" when it is not; the largest end of a run is taken from the column header; the bits of a new segment are not made; C is asked for a phrase of 10 positions; `Within` has letters before a `prefix`; two words at one position are joined into one requirement; a piece number is cut to 32 bits; a part that does not fit is dropped with no scan; Y is scanned in place of X; a part that the cache dropped is no longer counted while a query holds it; the words list reserves the bytes of the word list on disk; a query waits while it holds cells.
+- **Measured (timed)**: the kinds of F57 and F59 on a store, with segments in time order; each kind inside an AND with a trace id and with a time range of one hour; a count on the search threads; the first phrase after a merge on the 10 M store; the segments not in order after the live scenario; how often a query falls to the scan.
 - **Stop rule**: a kind more than 3 times today on real data: the option stays off where search matters, and a FINDINGS section says why. A phrase with a trace id more than 3 times today: design the search that tests the spans the filter gives, on paper first.
 
 ### Gate 5. `contains` and `prefix` with several words
 
-- **Built**: 6.5.
-- **Tests**: `INSIDE_KINDS` with pointers against the scan search; `inside_a_word_limit`; `the_limit_counts_all_patterns`; prefix that must not match; escape variants at one position.
-- **Planted bugs**: the patterns are not opened on the stitch fields; the limit is counted for each pattern alone; a pattern that comes twice counts once; the first pattern is a whole word in a stitch.
+- **Built**: 6.5. The scan search stays the way for these queries until this gate is proved, and stays as the reference after it.
+- **Tests**: `INSIDE_KINDS` with pointers against the scan search; `inside_a_word_limit`; `the_limit_counts_all_patterns`; a prefix that must not match; escape variants at one position.
+- **Planted bugs**: the patterns are not opened on the stitch fields; the limit is counted for each pattern alone; a pattern that comes twice counts once.
 - **Measured (timed)**: the kinds against today's `RegexPhraseQuery` on the seven data sets.
 - **Stop rule**: as gate 4.
 
 ### Gate 6. Times, memory, and the default
 
-Before the option can be the default, timed with `pieces` on against off, the same build, back to back: the load of all seven data sets and the live scenario; Q1 to Q8, Q12 to Q23 and every kind of gates 4 and 5 on a store; the page of 50 with previews, `get_span`, `get_trace`, `export`; an `upsert` load (a parent, its children, the parent again) in one commit and over several; a restart in the middle of a load, with the bytes lost to it; `bench/import/run.sh` two times; a 10 M span run of `magpie-scale` (`segments`, `delete --user user_0`, `retention`); `magpie-stress bigtrace` (one trace of 100,000 spans: `get_span`, a rebuild, the writer's work for a batch); peak memory of each load.
+Before the option can be the default, timed with `pieces` on against off, the same build, back to back: the load of all seven data sets and the live scenario; Q1 to Q8, Q12 to Q23 and every kind of gates 4 and 5 on a store; the page of 50 with previews, `get_span`, `get_trace`, `export`; an `upsert` load (a parent, its children, the parent again) in one commit and over several; a restart in the middle of a load, with the bytes of what is then written whole; `bench/import/run.sh` two times; a 10 M span run of `magpie-scale` (`segments`, `delete --user user_0`, `retention`); `magpie-stress bigtrace`; peak memory of each load. **And the bytes**: the size of the store with `pieces` on against off, by bytes of text, for three runs that lose sharing: a restart in the middle of the live scenario, a trace cache so small that traces leave it while they are written, and traces that grow over the cache. No number is promised for them; they are measured before the default is chosen.
 
 **Stop rules**: a load more than 20% slower on `real-wildchat`; a word search more than 1.2 times today's; any search kind more than 3 times today's on real data; peak memory of a load more than 25% up; "segments that cover one moment" above 1.0 on a 10 M store. Each one: the option stays off, and a FINDINGS section says why. Then FINDINGS, PLAN, PRODUCT, MARKET and `architecture.py`.
 
-**After the default, one thing at a time, each measured in the bench first**: rule 2 of the cut; the copy rule by cost; one words list for a span (section 14).
-
-## 14. Risks
+## 14. Risks, and what comes later
 
 | # | Risk | What would settle it |
 |---|---|---|
-| 1 | **Held writes**: up to `max_queued_bytes` more memory in a bulk load; the index work of a commit moves into the commit | Gate 3 times the loads and takes the peak memory. Over the stop rule: 3.10, (a) or (b), on paper first |
-| 2 | **The rate and the size of rebuilds** in real traffic are not known | The counts of 4.3 in gate 3, with the stop rule and the three faster paths |
+| 1 | **The bytes.** The estimate of 1.6 for a stitch at every seam: `small` is 0.4 to 0.8 points under today, `real-lmcache` at 0.050 to 0.058 where step 1f had 0.041. The store also has no rule 2 (0.05 to 0.73 points on four other data sets; not measured on `small`), stored previews, and hours that end PLAIN | Gate 3b measures all seven. Its stop rule: not smaller than today on a data set: stop, measure where the bytes are, and let the remedy follow the largest part. A shared stitch cannot win back the bytes of a PLAIN hour |
+| 2 | **Sharing that is lost**: an hour with a hard case is PLAIN for good; a trace that goes on after a restart or after it left the cache writes whole texts. Before gate 3c the parent pattern is a hard case | The counts of 4.3 in gates 3b and 3c, with the stop rule |
 | 3 | **A phrase next to a filter that picks few spans**: `PiecePhrase` makes the whole answer of a segment first | Gate 4 times it. The text condition last ends it for whole segments |
-| 4 | **The writer thread** does the table, the values and a tokenizer pass for each text with a pointer, now inside the commit | Gate 3, the loads; a profile of `real-lmcache`. If it is the slow thread: the pass for W and the stitches on a helper thread |
-| 5 | **A very big trace**: one rebuild writes every document of its hour, in one commit, on the writer thread. A trace too big for the cache is PLAIN and is rebuilt at most once for each hour (3.7). A trace that leaves the cache and comes back again and again is rebuilt each time it comes back with a hard `upsert` | Gate 6: `bigtrace` (a rebuild of 100,000 spans: its time), `soak` (rebuilds for each eviction). If it shows: faster path 1 of 4.3 |
-| 6 | **Bytes lost at a miss** | Gate 6: the restart run and the second import |
-| 7 | **The owner by number** where the numbers are not in order: kept texts make that common | Gate 4 counts such segments. Then a short sorted list of only the documents that break the order |
-| 8 | **The scan search as the way out** of a full budget is very slow | Gate 4 counts how often. If it is ever used on real data: a larger budget, as an option |
-| 9 | **The first phrase after a big merge** pays the reader state | 6.7: measure; make it after the reload |
-| 10 | **`indexing_threads` above 1**: owner and pointer of one commit in two segments | The model test with 4 threads |
-| 11 | **S3 cold reads** touch more ranges | Count requests on a cold reader on `real-lmcache` |
-| 12 | **The stored previews** cost bytes on the data sets with few repeats | Gate 3 counts them (5.3) |
-| 13 | **Hash identity**: a wrong text with a chance under 10^-17 for 10^12 full tables, if the assumption of 3.3 holds | Stated. A wider hash costs 16 bytes for each entry |
-| 14 | **Positions are 32 bits.** With a gap of 64 a text needs 67 million gaps to run out | The writer makes no pointer in a text once its positions pass 2^31. A unit test with a small limit |
+| 4 | **A count or a sum on the search threads** | One cell for each segment. Gate 4 times it |
+| 5 | **The spool with `Durability::None`**: each write is coded and written to a file; the import has that durability as its default; no limit on its disk | Gate 3a times the import |
+| 6 | **The writer thread** does the table, the values and a tokenizer pass for each text with a pointer | Gate 3b, the loads; a profile of `real-lmcache` |
+| 7 | **A very big hour**: one rebuild writes every document of it, in one commit, on the writer thread; the callers wait when the queue is full. A commit with a large rebuild takes long: the timer starts a commit, it does not end it | Gate 3a: the work count and a rough time of a rebuild of 100,000 spans; kill points inside a rebuild. It happens at most once for an hour |
+| 8 | **Rebuilt documents land in the newest segment**: it then covers the time of the rebuilt hour | Gate 3a counts it against plain upserts of old spans, with a stop rule |
+| 9 | **A read of one span of a very big trace**: the map of the resolver visits the columns of every document of the trace and hour, for each call | Gate 3b counts it. If `get_span` is more than 2 times today's: keep the map of a trace and hour in the reader, inside the budget of 6.7 |
+| 10 | **The bytes of one scan batch** are not bounded by a number: Tantivy's writer has no hard limit of its memory | 6.7, point 5: the rule is one batch at a time for a store; gate 3b-1 measures batches of different kinds and sets the batch size |
+| 11 | **The scan search as the way out** of a full budget is very slow, and scans wait for each other | Gate 4 counts how often. If it is ever used on real data: a larger budget, as an option |
+| 12 | **The owner by number** where the numbers are not in order: kept texts make that common | Gate 4 counts such segments. Then a short sorted list of only the documents that break the order |
+| 13 | **The first phrase after a big merge** pays the reader state | Measure; make it after the reload |
+| 14 | **`indexing_threads` above 1**: owner and pointer of one commit in two segments; the documents of a rebuild in two segments | The model test with 4 threads (the review ran the delete of a rebuild with 4 threads: right) |
+| 15 | **S3 cold reads** touch more ranges | Count requests on a cold reader on `real-lmcache` |
+| 16 | **The stored previews** cost bytes on the data sets with few repeats | Gate 3b counts them (5.3) |
+| 17 | **Hash identity**: a wrong text with a chance under 10^-17 for 10^12 full tables, if the assumption of 3.3 holds | Stated |
+| 18 | **A store with the mark `wal/DAMAGED`** does not open until an operator acts | By design (3.8). The error and the README of the server say what to do |
+| 19 | **Positions are 32 bits.** With a gap of 64 a text needs 67 million gaps to run out | The writer makes no pointer in a text once its positions pass 2^31 |
 
-**The words fields** (5.1% of raw on `small`, 6.6% on `heavy`; about 1 byte for each (span, word) entry, **counted** in version 3 from `results/pieces-1f-<data>.json`). A search through the pieces in place of W was measured: too slow for common words (F51, F52). Two ideas, each to measure in the bench before anything is built: a run of pointers that adds more to W than it saves stays own (the copy rule by cost); one words list for a span, not one for each text field (no query asks for the input alone; it makes the count of 6.2 weaker).
+**Later: not in step 3, each with a design of its own, each measured in the bench first.**
+
+| What | Why not now | What it is worth |
+|---|---|---|
+| **One stitch for the first seam of a trace and hour** (step 1f) | Another span then needs the stitch: three reviews found holes in its upkeep (a replaced span, a stitch in a segment that owns nothing, a restart) | **Measured** in the bench, for the two rules of step 1f together (F59 against F57): 0.2 to 2.5 points of raw; **estimate** for this rule alone (1.6): 0 to 2.4 points |
+| Rule 2 of the cut (a known end piece) | The cut must depend on the text alone while the rules of 3.6 and 3.7 are proved | **Measured** in the first bench step: 0.05 to 0.73 points |
+| A table for a trace that comes back into the cache | It needs a read of the trace, or a mark on disk | **OPEN**: gate 6 counts the bytes written whole after a restart |
+| The copy rule by cost; one words list for a span | W is the largest cost of a pointer (5.1% of raw on `small`, 6.6% on `heavy`) | **OPEN** |
+| A hard case that keeps sharing (a second rebuild with a new deduplication, or a text that keeps the part that is equal) | Version 5 had the first; it needs a table and a count | **OPEN**: gate 3c counts how many hours end PLAIN |
 
 ## 15. What is still open
 
 | # | Open | Where it is settled |
 |---|---|---|
-| 1 | The memory and the commit time of held writes | Gate 3 |
-| 2 | How often a write is a hard case; documents written by a rebuild | Gate 3 (4.3) |
-| 3 | The bytes of the stored previews | Gate 3 |
-| 4 | The real store bytes without rule 2, with the gap of 64 and with no recipe for an own text | Gate 3 |
-| 5 | Blocks unpacked for `get_span` | Gate 3 |
-| 6 | The cost of the reader state of a merged segment; segments not in order | Gate 4 |
-| 7 | A phrase next to a filter; a count on the search threads | Gate 4 |
-| 8 | `prefix`, and `contains` with several words: no time is measured anywhere | Gates 4, 5 |
-| 9 | The count of a rare word (1.17 to 2.10 times today in the bench, F59) | Gate 4 |
-| 10 | Very big traces and rebuilds | Gate 6 (risk 5) |
-| 11 | Bytes lost at a miss; rebuilds after a restart | Gate 6 |
-| 12 | S3: requests of a cold reader | Gate 6 |
-| 13 | The budget of the reader state as an option of the store | When a store needs more than 64 MB |
+| 1 | The real bytes of the store with a stitch at every seam, without rule 2, with the gap of 64 and the stored previews | Gate 3b |
+| 2 | The cost of the reference and of the coding of a record span by span; the cost of the spool | Gate 3a |
+| 3 | The time and the work of a rebuild of 100,000 spans; segments that cover one moment after rebuilds | Gate 3a |
+| 4 | How often a write is a hard case, with no kept text and with it; how many hours end PLAIN; what is written whole after a restart and after an eviction | Gates 3b, 3c, 6 |
+| 5 | Blocks unpacked and column visits for `get_span`; owner reads of an export | Gate 3b |
+| 6 | The bytes of one scan batch (not a part of the rule: 6.7, point 5) | Gate 3b-1 |
+| 7 | The cost of the reader state of a merged segment; segments not in order; how often a query is scanned | Gate 4 |
+| 8 | A phrase next to a filter; a count on the search threads | Gate 4 |
+| 9 | `prefix`, and `contains` with several words: no time is measured anywhere | Gates 4, 5 |
+| 10 | The count of a rare word (1.17 to 2.10 times today in the bench, F59) | Gate 4 |
+| 11 | S3: requests of a cold reader | Gate 6 |
+| 12 | Today's code, not changed by step 3: a replay holds every record that is not committed in memory at once; `uncommitted_bytes` does not count error text, attributes or events; the log has no limit of its size on disk | Not in step 3 |
 
 ## 16. Decisions for PLAN.md when this is built
 
 - The three invariants are what "correct" means for pieces (1.5).
-- A write is held until the ordinary commit; every piece decision is made in its pass; no commit is made inside a record (3.2).
+- A stitch at every seam, in the span that has the seam; no span depends on the stitch of another. "One stitch for the first seam" (D89) is not in step 3. This changes D89.
+- Every piece decision is made on the writer thread when it takes the span, in the order of the log; the document goes to the index at once, with today's delete of an `upsert` (3.2).
+- A trace shares only while the writer has known it from its first span; every other trace writes its texts whole (3.4).
+- A hard case marks its trace and hour dirty; a dirty hour is rebuilt at the ordinary commit, with its texts whole, and is PLAIN after it; a trace and hour is rebuilt at most once; not known means dirty; no commit is made inside a record (3.7).
+- A rebuild copies a committed document field by field as it is stored, and reads the pending spans back from the write log by a reference to one span; with no log, from a spool (3.7, 3.8).
+- A rebuilt document is, field for field, the document that today's write path writes for the same span with no cut: the trace number of a pending span is added as `apply` adds it (3.7).
+- A record that the running writer finds damaged fails the store and leaves a mark; `open` refuses a store with the mark. `Wal::open` keeps its rule, which is per file (3.8). Every file change of a writer `open` comes after the writer lock.
 - A changed text gets fresh numbers; a text that did not change keeps its part of the document; a piece never keeps a number on its own (3.6).
-- A hard case is rebuilt in the same commit from the committed documents and the held writes; not known means rebuild; two rebuilds make a trace and hour plain (3.7).
-- Identity of a piece is a 128-bit hash and the length; bytes are compared when they are in memory (3.3).
+- When the piece numbers run out, the option acts as off, and the counter in the commit moves to 2^56 (3.5).
+- Identity of a piece and of a text is a 128-bit hash (with the length for a piece); bytes are compared when they are in memory (3.3).
 - The gap is 64 positions; a part with 64 positions or more left out between two words is refused; the size limit stays 4,096 (2.3). This changes D80 and D82.
 - A stored preview whenever a pointer starts inside the first 200 characters (5.3).
-- The scan search is the reference of the fast search and the way out of a full reader budget (6.6, 6.7).
+- One resolver of owners with a byte limit for every read and for the rebuild (5.1).
+- The scan search is the reference of the fast search and the way out of a full reader budget; the budget counts what is allocated and what queries hold; the scan runs one batch at a time for a store, outside that count (6.6, 6.7).
 - `Options::pieces` is per open and not a part of the format; `next_piece > 0` turns the handling of pieces on (section 9).
 
 ## 17. What was run for this document
 
-Two scratch tests, on the code of `cecfdc3`, debug build, `cargo test -p magpiedb --test scratch_gap`. The file is not in the commit (a copy: `/tmp/magpie-v4-scratch/scratch_gap.rs`). It makes an index in memory with the store's schema (`internals::store_schema`) and the analyzer of the text fields (`internals::field_analyzer`).
+Scratch tests, debug build, never in a commit. No timed run.
+
+**For version 6**, on the code of `5220396` (`cargo test -p magpiedb --test scratch_v6`; a copy: `/tmp/magpie-v6-scratch/scratch_v6.rs`):
 
 | Test | What it does | Result |
 |---|---|---|
-| `a_phrase_crosses_a_gap_only_with_a_hole_of_the_gap` | A document with the values "alpha beta", an empty value, "gamma delta". For every count of left-out positions from 0 to GAP + 3 and every pair (a word before, a word after): a `PhraseQuery` and a `RegexPhraseQuery` with that offset. Then the same through the query tokenizer, with GAP - 1, GAP and GAP + 1 words too long to index between two words. Then a document with a word too long to index on both sides of the gap | **Passed with GAP = 4,096 (the code as it is) and with GAP = 64 (the constant changed for the run, then put back).** No match under GAP left-out positions. The first match at exactly GAP. Phrase and regex phrase gave the same count every time. The long words keep their positions in the query. With long words on both sides the first match is at GAP + 2 |
-| `a_delete_by_trace_and_time_kills_only_what_came_before_it` | `delete_query` of "the term `trace_id` and `started_at` in one hour" between two adds of one commit | **Passed**: gone are the document of the last commit in that hour and the one added before the delete; still there are the document of the next hour, the one of another trace, and the one added after the delete |
+| `a_second_open_and_the_log_folder` | A writer holds a store (`Durability::Os`), with and without a record that is not committed. A file `wal/DAMAGED` is put there by hand. Then a second `Store::open` as a writer, and one read-only; the names and sizes of the files of `wal/` before and after | **Passed, and it shows today's order.** The second writer is refused (the lock of the index is busy), but only AFTER `Wal::open` ran: with a record that is not committed it left a new empty log file (`...03.log`) in the folder of the live store; the live record stayed whole (371 bytes). The read-only open touched nothing. No open removed the file put there by hand. So: the check of the mark must be the first thing of `open`, and the cleanup of the spool must come after the writer lock |
 
-Not run: any timed benchmark; any test of the product's suites; anything of step 3 (nothing of it is built).
+This order is fixed in the product since: a store folder has a writer lock that is taken first (`WriterLock`, commit `a3c7f83`; `tests/second_writer.rs`). Version 7 builds on that lock (3.8).
+
+**Counted for version 6** from `results/pieces-1e-<data>.json` and `results/pieces-1f-<data>.json`: the bytes of the stitch fields and the counts of seams and stitches (1.6).
+
+**For version 5** (a copy: `/tmp/magpie-v5-scratch/scratch_v5.rs`): the record of a pending write is in the log file before any commit, whole, masked, with its cost, and gone after the commit; none with `Durability::None`; `upsert(s, hour 1)` then `write(s, hour 0)` leaves 2 documents on the store of today, the other order 1; a run of numbers is a range of the `r_piece` word list. **All passed.**
+
+**For version 4** (a copy: `/tmp/magpie-v4-scratch/scratch_gap.rs`): a phrase and a regex phrase cross a gap only with as many left-out positions as the gap, for 4,096 and for 64; a delete of "the term `trace_id` and `started_at` in one hour" kills the document of the last commit and the one added before it in the same commit, and nothing else. **Both passed.**
+
+**Run by the reviewer of version 5** (`/tmp/magpie-v5-review-scratch/`): the references stay readable over a queued tail, a new log file, a reopen, a `repair` commit and the commit of the replay; `Wal::open` after a changed byte gives no record and no error; a committed span through `from_doc` and `to_doc` changes its cost by one; one pointer run of two owners needs two owner documents; the delete of a rebuild is right with 1 and 4 indexing threads, sorted and not; a word list of 527 bytes on disk is 220,384 bytes as a list.
+
+Not run: any timed benchmark; the product's test suites; anything of gates 3a to 6 (nothing of them is built).
 
 ## 18. Sources and limits
 
-- **Measured**: F59 (bytes and times of step 1f), F58 (step 2 timed), F57, F48, F50 to F52, F54, F56; `results/pieces-1f-TABLES.md`, `results/pieces-1f-<data>.json`, `results/pieces-real-TABLES.md` section 7 (rule 2), `results/pieces-1d-TABLES.md` (documents read for a span); `docs/PLAN.md` D74 to D89.
-- **The review**: the second review of version 3 (2026-12-01); its file and line numbers are of `d14c920`.
-- **Read in the code for versions 3 and 4**: `crates/core/src/cut.rs`; `span.rs` (`schema`, `Fields::to_doc`, `number_pieces`, `text`, `text_start`, `from_doc`); `store.rs` (`Options`, `CommitInfo`, `PendingTrace`, `Facts`, `FactCache`, `testing`, `Prepared`, `Writer::number`, `apply`, `repair`, `forget`, `finish_drop`, `finish_spans`, `commit_inner`, `run`, `payload`, `span_sizes`, `whole_hour`, `Store::open`, `submit`, `add`, `prepare_spans`, `create_index`); `store/delete.rs` (`purge_deleted` and its three limits, `ByNum`, `forget_nums`); `trace.rs` (`SpanFact`, `FactColumns`, `committed_facts`); `query.rs` (`search_query`, `get_trace`, `build`, `tokenize`, `time_range`, `trace_texts`, `stored_texts`, `run`); `contains.rs`; `export.rs`; `tokenizer.rs` (`analyzer`, `field_analyzer`, `GAP`); `merge.rs` (`CappedMerges::order`, `compute_merge_candidates`); `lib.rs` (`internals`); `crates/s3/src/writer.rs` (`gc`, `gc_grace`), `crates/s3/src/reader.rs` (the block cache); `bench/magpie/src/main.rs` (`live`, `to_span_v`); `bench/magpie/src/pieces.rs`, `pieces/stay.rs`, `pieces/one.rs`, `pieces/join.rs`; `tests/pieces.rs` (`han_with_an_early_cut`); the release workflows.
-- **Read in Tantivy 0.27.0**: `src/indexer/merger.rs`, `segment_manager.rs`, `segment_updater.rs` (the order of a merge); `src/collector/count_collector.rs`; `src/query/weight.rs`; `src/query/phrase_query/regex_phrase_weight.rs` (`phrase_scorer`: the limit); `src/postings/postings_writer.rs` (`POSITION_GAP`).
+- **Measured**: F57 (step 1e: bytes and times with a stitch at every seam), F59 (step 1f), F58, F48, F50 to F52, F54, F56; `results/pieces-1e-TABLES.md`, `results/pieces-1f-TABLES.md`, `results/pieces-1e-<data>.json`, `results/pieces-1f-<data>.json`, `results/pieces-real-TABLES.md` section 7 (rule 2), `results/pieces-1d-TABLES.md`; `docs/PLAN.md` D74 to D89.
+- **The reviews**: of versions 3, 4 and 5 (2026-12-01, a second model); their file and line numbers are of `d14c920`, `cecfdc3` and `5220396`.
+- **Read in the code**: `crates/core/src/wal.rs` (all); `cut.rs`; `span.rs` (`schema`, `before_pieces`: which fields of a span are stored; `nanos`, `dollars`, `Fields::to_doc`, `number_pieces`, `text`, `text_start`, `from_doc`, `settle_cost`); `store.rs` (`Options`, `CommitInfo`, `PendingTrace`, `Facts`, `FactCache` with `shrink`, `testing`, `Prepared`, `Msg`, `Writer::number`, `apply`, `repair`, `forget`, `drop_old`, `finish_drop`, `finish_spans`, `commit_inner`, `run`, `payload`, `span_sizes`, `new_index_writer`, `whole_hour`, `Store::open` and the place of `Wal::open` in it, `record`, `submit`, `add`, `prepare_spans`, `create_index`); `store/delete.rs`; `trace.rs` (`SpanFact`, `FactColumns`, `committed_facts`); `query.rs` (`search_query`, `get_trace`, `build`, `tokenize`, `time_range`, `trace_texts`, `stored_texts`, `run`); `contains.rs`; `export.rs` (`ParentOf`, `get_span`, `Export::open_segment`, `next_row`, `line`, `chunk`); `tokenizer.rs`; `merge.rs`; `lib.rs` (`internals`); `tests/model.rs` (`tear_log`); `crates/server/src/import.rs`, `crates/server/src/main.rs`; `crates/s3/src/writer.rs` (`gc`), `crates/s3/src/reader.rs`; `bench/magpie/src/main.rs` (`live`, `to_span_v`); `bench/magpie/src/pieces.rs`, `pieces/stay.rs`, `pieces/one.rs`, `pieces/join.rs`.
+- **Read in Tantivy 0.27.0**: `src/indexer/index_writer.rs` (`delete_query`, `prepare_commit`); `src/indexer/merger.rs`, `segment_manager.rs`, `segment_updater.rs`; `src/collector/count_collector.rs`; `src/query/weight.rs`; `src/query/phrase_query/regex_phrase_weight.rs`; `src/postings/postings_writer.rs`.
 - **Not read again, taken from version 2**: `drop_inner`, `delete_inner`, `rollup::Taken`.
-- **Limits.** One machine. Nothing of step 3 is built. The bench numbers are from throw-away indexes with 1 to 19 segments, one thread, no deletes, no `upsert`, no merge that changes the order of documents; they have rule 2 and a gap of 4,096. The held writes, the pass, the rule of the unchanged text, the rebuild, the look for a term inside a run in the word list of `r_piece`, the stored preview, `Within`, the search with patterns and the reader budget are from reading and reasoning: no line of them has run. The two scratch tests of section 17 are the only code run for this document.
+- **Limits.** One machine. Nothing of gates 3a to 6 is built. The bench numbers are from throw-away indexes with 1 to 19 segments, one thread, no deletes, no `upsert`, no merge that changes the order of documents; they have rule 2 and a gap of 4,096. Step 1e (a stitch at every seam) was measured with no copy rule and with each stitch as a value of its own; the store has the copy rule and slots: its bytes are an estimate until gate 3b. The reference into the log, the mark, the spool, the dirty mark, the physical rebuild, the rule of the unchanged text, the resolver, the reservation of the reader budget, `Within` and the search with patterns are from reading and reasoning: no line of them has run.
