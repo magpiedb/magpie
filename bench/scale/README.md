@@ -69,8 +69,9 @@ with 200-character previews (spans not read before), and with previews again (do
 page is compared with the stored text. It prints JSON and writes only to `--out`, never to `results/` by default.
 
 Flags (defaults): `--spans` 100000, `--span-bytes` 1000 (mean input+output per span), `--spans-per-trace` 12 (mean, 2..3K),
-`--users` 1000000, `--store` bench/scale/work/NAME, `--name` SPANSxBYTES, `--threads` 8, `--cluster`, `--zstd-level` 3 and
-`--block-bytes` 16384 (how the stored spans are packed: `Options::compression`, `Options::docstore_block_bytes`), `--heap-mb` 1024,
+`--users` 1000000, `--store` bench/scale/work/NAME, `--name` SPANSxBYTES, `--threads` 8, `--cluster`, `--zstd-level` 9 and
+`--block-bytes` 1048576 (how the stored spans are packed: `Options::compression`, `Options::docstore_block_bytes`; the defaults of the
+core since F50: the scale results made before it have 3 and 16384), `--heap-mb` 1024,
 `--commit-mb` 256, `--max-rss-gb` 6, `--min-free-disk-gb` 25, `--keep`, `--query-only`, `--out` results/scale-NAME.json,
 `--interleave W` (W traces in flight, default 0), `--seed` 1, `--verify`, `--disk-factor` 1.5, `--conc-secs` 20, `--conc-threads` 8.
 Run from the repo root. Exit code 1 if any check fails.

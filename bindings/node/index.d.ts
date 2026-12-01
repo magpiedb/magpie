@@ -686,11 +686,11 @@ export interface Options {
   writerHeapBytes?: number
   /** Threads that build the index. Default 1. */
   indexingThreads?: number
-  /** Default { zstd: 3 }. */
+  /** Default { zstd: 9 }. */
   compression?: Compression
   /**
    * Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read
-   * of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 16384.
+   * of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 1048576.
    * Trace summaries (with the previews), scores and session rows are in a second index that always has small blocks.
    */
   docstoreBlockBytes?: number

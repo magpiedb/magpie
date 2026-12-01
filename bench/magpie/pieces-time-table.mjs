@@ -1,0 +1,39 @@
+// The table of the timed pieces searches (ANU-72): results/pieces-time-<data>-<run>.json -> markdown on stdout.
+// usage: node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md
+import fs from 'node:fs'
+const DATA = ['heavy', 'small', 'real-swe-smith', 'real-wildchat', 'real-lmcache-new', 'real-lmcache', 'real-swe-smith-full-history']
+const RUNS = ['auto-r1', 'auto-r2', 'piece', 'scan']
+const load = (d, r) => { try { return JSON.parse(fs.readFileSync(`results/pieces-time-${d}-${r}.json`, 'utf8')) } catch { return null } }
+const ms = (g, side) => g ? (g[`${side}_ms_sum`] / g.needles).toFixed(3) : '-'
+const ratio = g => g ? String(g.pieces_per_today_of_the_sums) : '-'
+let wrong = 0
+const out = [
+  '# Search times with pieces against today (ANU-72, step 1b)',
+  '',
+  'Made by `node bench/magpie/pieces-time-table.mjs` from `results/pieces-time-*.json` (runs of `magpie-bench pieces-time`; the order of the runs: `results/pieces-time-run.log`).',
+  'One machine, AC power, nothing else running, one thread, throw-away indexes (not a store). Each time is the median of 7 warm runs of one needle; a cell is the sum over the needles of a kind.',
+  'Ratio = time with pieces / time today: above 1, pieces are slower. `auto` is the rule of step 1b (two rounds); `piece` and `scan` are the two ways of step 2, each forced.',
+  'Count: the number of spans that match. Spans: the 50 newest spans that match. Traces: the count and the 50 newest traces with a span that matches.',
+  '',
+]
+for (const d of DATA) {
+  const runs = RUNS.map(r => load(d, r))
+  if (!runs[0]) continue
+  for (const r of runs) wrong += r?.runs_with_a_wrong_answer ?? 0
+  const s = runs[0].settings
+  out.push(`## ${d}`, '', `${s.docs_today} spans, ${s.traces} traces, ${s.segments_today} segments today, ${s.segments_pieces} with pieces, ${runs[0].needles} needles.`, '',
+    '| Kind of search | Needles | Spans: today, ms each | Spans: pieces, ms each | Count: ratio (r1 / r2) | Spans: ratio (r1 / r2) | Traces: ratio (r1 / r2) | Spans, `piece` forced | Spans, `scan` forced | Spans: worst needle |',
+    '|---|---|---|---|---|---|---|---|---|---|')
+  for (const k of Object.keys(runs[0].by_group).sort()) {
+    const g = runs.map(r => r?.by_group?.[k])
+    const two = kind => `${ratio(g[0]?.[kind])} / ${ratio(g[1]?.[kind])}`
+    out.push(`| ${k} | ${g[0].spans.needles} | ${ms(g[0].spans, 'today')} | ${ms(g[0].spans, 'pieces')} | ${two('count')} | ${two('spans')} | ${two('traces')} | ${ratio(g[2]?.spans)} | ${ratio(g[3]?.spans)} | ${g[0].spans.pieces_per_today_worst_needle} |`)
+  }
+  out.push('')
+}
+// One table over all data sets: the ratio of the list of spans and, in brackets, of the count (round 1).
+const kinds = [...new Set(DATA.flatMap(d => Object.keys(load(d, 'auto-r1')?.by_group ?? {})))].sort()
+out.push('## All data sets: spans list ratio (count ratio), round 1 of `auto`', '', `| Kind of search | ${DATA.join(' | ')} |`, `|---|${DATA.map(() => '---').join('|')}|`)
+for (const k of kinds) out.push(`| ${k} | ${DATA.map(d => { const g = load(d, 'auto-r1')?.by_group?.[k]; return g ? `${ratio(g.spans)} (${ratio(g.count)})` : '-' }).join(' | ')} |`)
+out.push('', `Runs with a wrong answer, all files: ${wrong}.`, '')
+console.log(out.join('\n'))

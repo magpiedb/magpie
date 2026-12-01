@@ -91,7 +91,8 @@ pub struct Options {
     /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
     /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
     /// block is decompressed. Like `compression`, a writer uses it for the files it writes; old files stay as
-    /// they are. 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
+    /// they are. The default is 1,048,576 with zstd level 9 (FINDINGS F50: 9 to 42% less disk than 16,384 with zstd 3,
+    /// the same write speed; a read of one span costs about 0.3 ms more). 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
     /// only: the traces index (summaries with the previews of their traces, scores, session rows) always has its
     /// own small blocks and level (`TRACES_DOC_STORE`), so a list with previews never unpacks a big block.
     pub docstore_block_bytes: usize,
@@ -128,9 +129,10 @@ impl Default for Options {
             max_queued_bytes: 256 << 20,
             writer_heap_bytes: 256 << 20,
             indexing_threads: 1,
-            // zstd(3): 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15).
-            compression: Compression::Zstd(3),
-            docstore_block_bytes: 16_384,
+            // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Level 9 with
+            // blocks of 1 MB: 9 to 42% less disk than level 3 with 16 KB blocks, the same write speed (F46, F50).
+            compression: Compression::Zstd(9),
+            docstore_block_bytes: 1 << 20,
             cluster_by_trace: false,
             final_segment_bytes: 1 << 30,
             trace_cache_spans: 500_000,

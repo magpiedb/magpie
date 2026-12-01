@@ -111,8 +111,8 @@ Options are keyword arguments of `Store.open`, in snake_case:
 |---|---|---|
 | `durability` | `"none"` (no write log), `"os"` (survives a crash of the process), `"disk"` (survives a crash of the machine) | `"disk"` |
 | `commit_interval` | milliseconds from the first uncommitted write to an automatic commit. `None`: no timer. | 500 |
-| `compression` | `"lz4"` or `{"zstd": level}` (1 to 22). A writer uses it for the files it writes: old files stay as they are and stay readable. | `{"zstd": 3}` |
-| `docstore_block_bytes` | stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read of one span decompresses its whole block. Like `compression`, for the files this writer writes. Trace summaries (with the previews), scores and session rows are in a second index that always has small blocks. | 16384 |
+| `compression` | `"lz4"` or `{"zstd": level}` (1 to 22). A writer uses it for the files it writes: old files stay as they are and stay readable. | `{"zstd": 9}` |
+| `docstore_block_bytes` | stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read of one span decompresses its whole block. Like `compression`, for the files this writer writes. Trace summaries (with the previews), scores and session rows are in a second index that always has small blocks. | 1048576 |
 | `read_only` | open without a writer. Many read-only processes can open one store. | `False` |
 | `retention_ms` | keep spans this many milliseconds: the store calls `drop_before(now - retention_ms)` itself, when it opens and then every 10 minutes. | not set: keep everything |
 | `prices` | a price table, `{"perMillionTokens": {model: {"input": .., "output": .., "cacheRead": .., "cacheWrite": ..}}}`: the store computes the cost of a span that comes with tokens and no cost (see "cost from a price table") | not set: no cost is computed |

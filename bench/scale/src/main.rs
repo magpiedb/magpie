@@ -73,7 +73,7 @@ impl Cli {
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
-            zstd_level: 3, block_bytes: Options::default().docstore_block_bytes,
+            zstd_level: 9, block_bytes: Options::default().docstore_block_bytes,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
