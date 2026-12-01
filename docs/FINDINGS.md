@@ -2502,7 +2502,7 @@ In ms for one phrase that is in the data, the list: on the four data sets with f
 
 ## F56. Pieces, build step 1: the file format of schema 10 is in the store, with nothing in it. No answer changes, and the store has the same size
 
-**Status: BUILT and TESTED. Bytes MEASURED. Times NOT MEASURED.** Date: 2026-12-01. Ticket ANU-72. Base: `main` at `189a126`. Design: `docs/DESIGN-PIECES.md` sections 2 and 10 (step 1). Decisions D80, D81, D82. One machine.
+**Status: BUILT and TESTED. Bytes MEASURED. Times MEASURED after the merge (the last paragraph of this section; the text above it is from before that run).** Date: 2026-12-01. Ticket ANU-72. Base: `main` at `189a126`. Design: `docs/DESIGN-PIECES.md` sections 2 and 10 (step 1). Decisions D80, D81, D82. One machine.
 
 **What it is.** The first build step of "keep a repeated piece of text once" in the real store. It changes the file format once, before any code cuts a text. No text is cut. A store of this build holds the texts, the words and the positions that a store of `main` holds, plus one mark in the index for a text that ends with a word too long to index.
 
@@ -2587,3 +2587,24 @@ The result files of the benchmark runs and of the import proof were written outs
 - no test for a payload with no counter or a counter that is not a count: now `next_piece_missing_or_wrong_in_a_payload` (null, a negative number, a string and a fraction refuse the open);
 - no test with a STORED span of several values (exports, previews, summaries after a reopen): not added here, because no writer makes such a span before step 2. It is the first test of step 2.
 Not checked by the review: the server over HTTP, the Node and Python suites, S3 on MinIO, the stress runs (all of these are in the 18 suites run on this step: core 158 passed, server 54, Node 270, Python 24, S3 8, crash test 20 kills each mode with 0 lost).
+
+**Times, measured after the merge** (2026-12-01; `results/anu72-step1-timed/`: the result files of each round, `run.sh`, `run3.sh`, `run.log`). The code before this step (`010ccec`) and `main` at `b06d577`, back to back in one session, `bench/magpie/run.sh <profile> zstd9-b1048576`, one machine, AC power, no build running (the log has the load of the machine at each start). Two rounds of `heavy`, `small`, `real-swe-smith`, `real-wildchat` and `small live`, then three more rounds of `heavy`. Every answer was right in every run (22 checks for `heavy` and `small`, 8 for the others, the live checks). A query time is the median of 7 warm runs; a ratio is new / old.
+
+| Data | Rounds | Load, new / old, each round | Store, new minus old | Queries | Query ratio, from the medians over the rounds | Above 1.05 in every round |
+|---|---|---|---|---|---|---|
+| `heavy` | 5 | 1.002, 1.004, 1.015, 1.040, 1.028 (extra load: 1.033, 1.009, 1.040, 1.036, 1.006) | +6,307 to +7,541 bytes of 1.99 GB | 22 | 0.879 to 1.053 | none |
+| `small` | 2 | 0.997, 0.962 (extra load: 1.018, 1.001) | +5,159 and +10,786 bytes | 22 | 0.811 to 1.029 | none |
+| `real-swe-smith` | 2 | 0.995, 1.007 | +6,187 and +6,486 bytes | 8 | 0.815 to 1.003 | none |
+| `real-wildchat` | 2 | 1.027, 1.034 | -7,591 and +14,674 bytes | 8 | 0.907 to 1.059 | none |
+| `small live` | 2 | 1.034, 1.019 (upserts each second: 19,042 and 18,323 before, 18,424 and 17,984 now) | -7.6 MB and +2.4 MB of 0.67 GB | 8 | 0.948 to 1.116 | none |
+
+What this says about the stop rule (no load and no query more than 5% slower):
+
+- **Loads: inside the rule.** 0 to 4% slower, one load 4% faster. The live writes are 2 to 3% lower in this run; an earlier reading of "2 to 12% lower" was from runs that were not back to back.
+- **Store size: equal.** A few KB more (the 11 fields in the two `meta.json` files); a live store differs more from one run to the next than from one build to the other.
+- **Queries: no query is more than 5% slower in every round. One is over the line by its median: Q8 on `heavy`** (a word AND a kind AND a time range, count 160). Its five ratios are 1.087, 1.040, 1.039, 1.145, 1.068: 0.1335 ms before, 0.1406 ms now, 7 microseconds. By the best of the 7 runs of each round it is 1 to 3% slower (0.1287 to 0.1310 ms before, 0.1304 to 0.1333 ms now). Q21b on `heavy` (sums by hour and model with an exact p95) is 2 to 10% slower in its five rounds (median 1.038; 0.83 ms before, 0.87 ms now).
+- **The cause of these two is not found.** What is known: the same two queries are not slower on `small` (Q8: 1.013 and 0.959; Q21b: 0.983 and 0.975), and Q8 is 14% faster on `real-swe-smith`. The code on their path did not change in this step, but for the words of the query, which now come from the plain analyzer (Q1, a word count, is 12 to 19% faster on three data sets, 1 microsecond). The index bytes of the words are the same (the table of bytes above). So a cause in the format is not likely, and a cause in how the compiler laid out the new binary is possible: **that is a guess, not a measurement.**
+- **Decision:** step 2 starts. The two queries stay on a list: the timed run of step 2 reads Q8 and Q21b on `heavy` first, against `010ccec` too. If they are then more than 5% slower in every round, the cause is found before step 3.
+- `small live`: the cells above 1.05 are in one round each and go the other way in the other round (Q4: 1.322 and 0.959; Q6: 1.186 and 0.798; Q1: 0.789 and 1.135). A live store has other segments in each run. Two rounds do not settle them.
+
+**Limits of the times.** One machine, one session, 2 rounds for four of the five runs. Times under 0.01 ms (Q1) move by 10 to 20% from run to run.
