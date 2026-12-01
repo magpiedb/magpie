@@ -14,6 +14,15 @@ Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main 
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
 - Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
 
+## What we believe (Anurag, 2026-12-01)
+
+- Proof, not assumption. You are a model: never assume. Read the code, read the docs, look on the internet, run it.
+- Prove the worst case for real: the data set that loses, the crash at the bad moment, the rival with its best settings.
+- Scale, not short-term happiness. Architecture and foundation, not random change.
+- A product, not a project: a company must be able to run it for years (failure, upgrades, security).
+- A measured loss gets a plan to win, never "close".
+- If you need a resource (a machine, an account, a key), ask for it.
+
 ## Rule 1: no claim without proof
 
 This repo exists to show numbers to other people. A wrong number is worse than no number.
