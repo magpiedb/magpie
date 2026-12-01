@@ -164,5 +164,76 @@ fn two_writers_on_one_folder() -> Result<()> {
         }
         std::fs::remove_dir_all(&d)?;
     }
+    // 5. A merge runs (it is about to save `meta.json`) when the writer thread panics. The store then closed with no
+    // wait for that merge: the folder was free, a new store opened it, committed and closed, and after that the
+    // old merge put its `meta.json` over the new one. The next open found files missing.
+    if only("panic") {
+        static ARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let d = dir("panic");
+        let live = Store::open(&d, opts())?;
+        testing::HOLD_WAITING.store(false, Relaxed);
+        testing::HOLD_RELEASE.store(false, Relaxed);
+        // The hook runs on the thread that saved a `meta.json` (one thread for each of the two indexes) and arms
+        // that thread: its next save of a `meta.json` that is not a commit's waits (`testing::COMMITTING`). That is
+        // the end of a merge.
+        live.on_commit(|_| {
+            if ARM.load(Relaxed) {
+                testing::HOLD_AT.set(2);
+            }
+        })?;
+        // Small commits, until the merge rule joins some of them and that merge comes to its end.
+        let mut traces = Vec::new();
+        ARM.store(true, Relaxed);
+        for i in 0..200 {
+            let t = format!("p{i}");
+            live.write((0..20).map(|j| Span::new(&t, format!("s{j}"), "k", i * 100 + j)).collect::<Vec<_>>())?;
+            live.commit()?;
+            traces.push(t);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if testing::HOLD_WAITING.load(Relaxed) {
+                break;
+            }
+        }
+        ARM.store(false, Relaxed);
+        assert!(testing::HOLD_WAITING.load(Relaxed), "panic: no merge came to its save of meta.json in 200 commits: the case needs one");
+        // The writer thread panics at this write; then the store is closed on a thread of its own.
+        testing::PANIC_WRITER_NOW.store(true, Relaxed);
+        let _ = live.write(one("lost-with-the-panic"));
+        let closing = std::thread::spawn(move || live.close());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !closing.is_finished() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        testing::PANIC_WRITER_NOW.store(false, Relaxed);
+        if closing.is_finished() {
+            // The close did not wait for the merge. What a new store then does must still be there after the old
+            // merge has ended.
+            let _ = closing.join().unwrap();
+            let next = Store::open(&d, opts())?;
+            next.write(one("after"))?;
+            next.commit()?;
+            next.close()?;
+            testing::HOLD_RELEASE.store(true, Relaxed);
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let st = Store::open(&d, opts()).map_err(|e| Error::InvalidQuery(format!("panic: the store closed while a merge of it still ran, and the merge then changed the folder of the next store: {e}")))?;
+                assert_eq!(st.get_trace("after")?.len(), 1, "panic: the commit of the next store is gone");
+                st.close()?;
+            }
+        } else {
+            // The close waits for the merge, and nobody else gets the folder until then.
+            assert!(internals::writer_lock(&d).is_err(), "panic: the folder is free while a merge of the old store runs");
+            testing::HOLD_RELEASE.store(true, Relaxed);
+            assert!(closing.join().unwrap().is_err(), "panic: the close of a store whose writer panicked said ok");
+            let next = Store::open(&d, opts())?;
+            for t in &traces {
+                assert_eq!(next.get_trace(t)?.len(), 20, "panic: the committed trace {t}");
+            }
+            next.write(one("after"))?;
+            after_a_crash("panic", &d, &["after"])?;
+            next.close()?;
+        }
+        std::fs::remove_dir_all(&d)?;
+    }
     Ok(())
 }

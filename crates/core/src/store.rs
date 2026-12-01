@@ -600,6 +600,25 @@ pub mod testing {
     /// waits until `HOLD_RELEASE` is true. For the tests of two writers on one folder (`tests/second_writer.rs`).
     /// Places: 1: the commit numbers of the two indexes are read; 2: before the first `meta.json` of a new index is
     /// written; 3: in the open of the write log, before the new log file is made.
+    /// The writer thread of every store of the process panics at its next write (`PANIC_IN_WRITER` is for the first
+    /// write of one store; this one can be set later, when a merge runs).
+    pub static PANIC_WRITER_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// How many commits of an index run now in the process. A save of `meta.json` while it is 0 is not a commit's:
+    /// it is the end of a merge, or the first save of a new index. `hold(2)` is only asked then (dir.rs), so that a
+    /// test can stop a merge at its end and still commit.
+    pub static COMMITTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub(crate) struct Committing;
+    impl Committing {
+        pub(crate) fn new() -> Committing {
+            COMMITTING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Committing
+        }
+    }
+    impl Drop for Committing {
+        fn drop(&mut self) {
+            COMMITTING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     pub static HOLD_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static HOLD_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub(crate) fn hold(at: u8) {
@@ -721,9 +740,9 @@ struct Shared {
 /// The writer thread's state. It owns the index writers: no lock is held while it indexes or commits.
 struct Writer {
     /// Spans.
-    index: IndexWriter,
+    index: Drained,
     /// Trace summaries, scores and the commit record.
-    traces: IndexWriter,
+    traces: Drained,
     fields: Fields,
     reader: IndexReader,
     treader: IndexReader,
@@ -842,7 +861,7 @@ impl Writer {
     }
 
     fn apply(&mut self, op: Prepared) -> Result<()> {
-        if self.panic_in_apply {
+        if self.panic_in_apply || testing::PANIC_WRITER_NOW.load(Relaxed) {
             panic!("testing::PANIC_IN_WRITER");
         }
         self.dirty = true;
@@ -1104,6 +1123,7 @@ impl Writer {
     /// The end of `finish_drop` and `finish_delete`: commits the span index alone, with the number of the traces
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
+        let _committing = testing::Committing::new();
         let mut prepared = self.index.prepare_commit()?;
         prepared.set_payload(&payload(seq, self.text_bytes, self.spans, self.next_piece));
         self.last_opstamp = prepared.commit()?;
@@ -1319,6 +1339,7 @@ impl Writer {
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
+        let _committing = testing::Committing::new();
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
@@ -1327,7 +1348,8 @@ impl Writer {
             std::process::abort();
         }
         if !traces_only {
-            let mut prepared = self.index.prepare_commit()?;
+            let _committing = testing::Committing::new();
+        let mut prepared = self.index.prepare_commit()?;
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
             self.reader.reload()?;
@@ -1518,10 +1540,10 @@ impl Writer {
                         None if self.dirty => self.commit().map(|_| ()),
                         None => Ok(()),
                     };
-                    if let Err(e) = self.index.wait_merging_threads() {
+                    if let Err(e) = self.index.wait() {
                         res = res.and(Err(e.into()));
                     }
-                    if let Err(e) = self.traces.wait_merging_threads() {
+                    if let Err(e) = self.traces.wait() {
                         res = res.and(Err(e.into()));
                     }
                     let _ = ack.send(res);
@@ -1536,8 +1558,8 @@ impl Writer {
         if self.dirty && shared.failed.lock().unwrap().is_none() {
             let _ = self.commit();
         }
-        let _ = self.index.wait_merging_threads();
-        let _ = self.traces.wait_merging_threads();
+        let _ = self.index.wait();
+        let _ = self.traces.wait();
     }
 }
 
@@ -1553,7 +1575,41 @@ fn span_sizes(index: &Index) -> (u64, u64, u64) {
     info.map_or((0, 0, 0), |c| (c.text_bytes, c.spans, c.next_piece))
 }
 
-fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<IndexWriter> {
+/// An index writer that waits for its merges when it goes away, however it goes: the end of the writer thread, a
+/// panic of that thread, an error in `open`. Tantivy's own drop of an index writer does not wait: a merge that is
+/// still running then ends later, writes `meta.json` and deletes files (F24). After a panic of the writer thread
+/// that happened with no wait at all: the store closed, its writer lock was free, a new store opened the folder
+/// and committed, and then the old merge put its `meta.json` over the new one (`tests/second_writer.rs`, the case
+/// `panic`). Every index writer of a store is made by `new_index_writer` and is one of these.
+pub(crate) struct Drained(Option<IndexWriter>);
+
+impl Drained {
+    /// Waits for the merges. The writer is gone after this: only as the last thing.
+    fn wait(&mut self) -> tantivy::Result<()> {
+        self.0.take().map_or(Ok(()), IndexWriter::wait_merging_threads)
+    }
+}
+
+impl std::ops::Deref for Drained {
+    type Target = IndexWriter;
+    fn deref(&self) -> &IndexWriter {
+        self.0.as_ref().expect("an index writer is used after its wait")
+    }
+}
+
+impl std::ops::DerefMut for Drained {
+    fn deref_mut(&mut self) -> &mut IndexWriter {
+        self.0.as_mut().expect("an index writer is used after its wait")
+    }
+}
+
+impl Drop for Drained {
+    fn drop(&mut self) {
+        let _ = self.wait();
+    }
+}
+
+fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<Drained> {
     // With one thread (D4), spans stay in arrival order, so the spans of a trace written together sit together.
     let w: IndexWriter = index.writer_with_num_threads(threads.max(1), heap_bytes)?;
     // Use up one operation number. Tantivy 0.27 gives the first operation of a new writer the SAME number as
@@ -1564,7 +1620,7 @@ fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<
     // document; it only takes the number.
     let no_such_type = Term::from_field_u64(index.schema().get_field(crate::span::f::DOC_TYPE)?, u64::MAX);
     w.delete_term(no_such_type);
-    Ok(w)
+    Ok(Drained(Some(w)))
 }
 
 /// Deletes the files of a commit that did not finish (a crash): segment files that the last commit does not name.
@@ -2012,8 +2068,9 @@ pub(crate) struct WriterLock(#[allow(dead_code)] fs::File);
 impl WriterLock {
     pub(crate) fn acquire(dir: &Path) -> Result<WriterLock> {
         fs::create_dir_all(dir)?;
-        // A leading dot: Tantivy never lists or deletes such a file. Never truncated: it holds nothing.
-        let file = fs::OpenOptions::new().create(true).append(true).open(dir.join(WRITER_LOCK))?;
+        // A leading dot: Tantivy never lists or deletes such a file. It holds nothing. Opened to read and write:
+        // a lock on a file that is open only to append is not given on every system.
+        let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
         match file.try_lock() {
             Ok(()) => Ok(WriterLock(file)),
             Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
@@ -2082,14 +2139,7 @@ impl Store {
             // the commit number it had read a moment before, saw a gap, and deleted the log file of the live store.
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
-            let (wal, replay) = match Wal::open(&path, span_seq, opts.durability == Durability::Disk) {
-                Ok(log) => log,
-                Err(e) => {
-                    // never drop an index writer without this (F24)
-                    let (_, _) = (traces.wait_merging_threads(), spans.wait_merging_threads());
-                    return Err(e);
-                }
-            };
+            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
             let (text_bytes, spans_sized, next_piece) = span_sizes(&index);

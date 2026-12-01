@@ -1097,7 +1097,46 @@ fn crash_loop(env: &Env) -> Res<Value> {
 
 type Test = fn(&Env) -> Res<Value>;
 
+/// A download from the bucket (`magpie_s3::restore`, the function that a start on an empty folder uses) into a
+/// folder that a store has open as a writer is refused and changes nothing. It once ran: it put the `meta.json` of
+/// the manifest over the one of the live store, and a commit of that store was gone after a crash.
+fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
+    let p = "download";
+    let d = env.dir("download-1");
+    let w = Srv::writer(env, "download-w", p, &d, &["--s3-upload-interval", "200ms", "--s3-lease", "30s"])?;
+    let mut writes = Writes::new(71, 50);
+    for _ in 0..20 {
+        send(w.port, &writes.next())?;
+    }
+    w.uploaded(20)?;
+    w.stop()?;
+    let b = env.bucket(p)?;
+    let (m, _) = b.newest().map_err(|e| e.to_string())?.ok_or("the writer left no manifest")?;
+    // The folder as a plain store (no bucket), open as a writer, with one more commit.
+    let opts = magpiedb::Options { commit_interval: None, durability: magpiedb::Durability::Os, ..Default::default() };
+    let st = magpiedb::Store::open(&d, opts.clone()).map_err(|e| e.to_string())?;
+    st.write(vec![magpiedb::Span::new("plain-trace", "s", "k", 1)]).map_err(|e| e.to_string())?;
+    st.commit().map_err(|e| e.to_string())?;
+    let metas = |d: &Path| [std::fs::read(d.join("meta.json")), std::fs::read(d.join("traces").join("meta.json"))].map(|r| r.unwrap_or_default());
+    let before = metas(&d);
+    let refused = magpie_s3::restore(&b, &d, &m).err().ok_or("a download ran into a folder that a store has open as a writer")?.to_string();
+    ensure!(refused.contains("another writer"), "the refusal does not say why: {refused}");
+    ensure!(metas(&d) == before && !d.join("s3-restoring").exists(), "a refused download changed the folder");
+    ensure!(st.get_trace("plain-trace").map_err(|e| e.to_string())?.len() == 1, "the live store lost its commit");
+    st.close().map_err(|e| e.to_string())?;
+    // With no store open, the same call downloads into a new folder, and the folder opens as the store of the manifest.
+    let d2 = env.dir("download-2");
+    magpie_s3::restore(&b, &d2, &m).map_err(|e| e.to_string())?;
+    magpie_s3::restore_done(&d2).map_err(|e| e.to_string())?;
+    let copy = magpiedb::Store::open(&d2, opts).map_err(|e| e.to_string())?;
+    let spans = copy.span_count();
+    ensure!(spans > 0 && copy.get_trace("plain-trace").map_err(|e| e.to_string())?.is_empty(), "the download is not the store of the manifest: {spans} spans");
+    copy.close().map_err(|e| e.to_string())?;
+    Ok(json!({"spans_in_the_download": spans}))
+}
+
 const TESTS: &[(&str, Test)] = &[
+    ("a_download_needs_the_folder", a_download_needs_the_folder),
     ("writer_and_reader_agree", writer_and_reader_agree),
     ("killed_writer_restarts_from_bucket", killed_writer_restarts_from_bucket),
     ("second_writer_is_refused_then_takes_over", second_writer_is_refused_then_takes_over),

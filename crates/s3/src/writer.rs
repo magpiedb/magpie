@@ -106,10 +106,11 @@ fn local_seq(dir: &Path) -> Res<u64> {
     Ok(serde_json::from_str::<serde_json::Value>(payload)?["wal_seq"].as_u64().unwrap_or(0))
 }
 
-/// Nothing in it but the lock file of `prepare`.
+/// Nothing in it but the lock file of `prepare` and the writer lock of the store folder (an empty file that
+/// `magpiedb::internals::writer_lock` makes; `prepare` holds it while it looks).
 fn is_empty(dir: &Path) -> std::io::Result<bool> {
     match std::fs::read_dir(dir) {
-        Ok(d) => Ok(d.flatten().all(|e| e.file_name() == LOCK)),
+        Ok(d) => Ok(d.flatten().all(|e| e.file_name() == LOCK || e.file_name() == ".magpie-writer.lock")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(e) => Err(e),
     }
@@ -118,7 +119,16 @@ fn is_empty(dir: &Path) -> std::io::Result<bool> {
 /// Downloads the store of manifest `m` into `dir`: every file, then both `meta.json` (the span index's last: a
 /// folder with it is whole). Safe to run again on a folder where it did not finish: a file that is there with the
 /// right size is kept. `dir` holds the file `s3-restoring` until `restore_done`.
+///
+/// It holds the writer lock of the folder while it runs: a store that is open there as a writer refuses it, and
+/// no writer can open the folder in the middle of the download.
 pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
+    let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    restore_locked(bucket, dir, m)
+}
+
+/// `restore` for a caller that holds the writer lock of the folder (`prepare`).
+fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     std::fs::create_dir_all(dir.join("traces"))?;
     File::create(dir.join(RESTORING))?;
     // A delete file of another writer can have the same name and other bytes: never keep one.
@@ -273,8 +283,8 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
                 .into());
             }
             match bucket.manifest(m.n.saturating_sub(1)) {
-                Ok(older) if plant("restore-older") => restore(bucket, dir, &older)?,
-                _ => restore(bucket, dir, &m)?,
+                Ok(older) if plant("restore-older") => restore_locked(bucket, dir, &older)?,
+                _ => restore_locked(bucket, dir, &m)?,
             }
             restored = Some(m.n);
         }
