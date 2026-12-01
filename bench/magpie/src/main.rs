@@ -8,6 +8,7 @@
 //   | zstd<level>-b<block bytes> (doc store settings, for example zstd9-b262144)
 //   magpie-bench repeats <spans.ndjson> <out.json> [full-history]   (how much of the text is a repeat: repeats.rs)
 //   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [options]   (the design of docs/DESIGN-PIECES.md measured: pieces.rs)
+//       with `stay`: step 1d, a new piece stays in the span that brings it (pieces/stay.rs)
 //   magpie-bench pieces-count <work dir> <out.json>   (the counted queries of `pieces` again, on indexes it kept)
 //   magpie-bench pieces-time <work dir> <out.json>    (the queries of `pieces` with a clock: pieces/time.rs)
 use std::collections::{BTreeMap, VecDeque};

@@ -9,6 +9,7 @@
 //   magpie-bench pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [full-history] [target=1024]
 //                       [no-known-end] [sizes-only] [name=<data set>] [run-bits=8] [span-time] [keep] [no-count]
 //                       [words] [repeat=<share>] [today=<today index of another run>]          (step 1c)
+//                       [stay]                                                                 (step 1d)
 //                       [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]     (the last four: for tests)
 //   magpie-bench pieces-count <work dir> <out.json>     the counted queries again, on the indexes of a run with `keep`
 //                             (when <out.json> is a result file of `pieces`, only its `queries` are replaced)
@@ -36,6 +37,11 @@
 // in pieces that its trace has seen before in this hour (in a piece, in an inline text, or earlier in this text).
 // Else it stays on the span as today. The writer remembers the hash of each piece of an inline text, nothing more.
 // `today=<dir>`: the control index is not built: the one of another run on the same data file is used (a link).
+// Step 1d (`stay`): a new piece stays in the span that brings it. There are no piece documents. The span has its
+// new pieces as the values of `input` / `output` (indexed with positions; the pieces that are next to each other
+// in the text follow each other in the positions, and a gap of `stay::GAP` positions is between two runs), and for
+// the pieces that an earlier span of the trace holds (pointers): their numbers as terms (`r_piece`) and their words
+// that are not in the span's own text, with span ids only (`w_in`, `w_out`). The code is in pieces/stay.rs.
 // `retime=<ms>`: span number n starts at n * ms (the file's times are in no order: this puts the segments in time
 // order, as live traffic does). `commit-anywhere`: a commit can come between two spans of one trace.
 use std::cell::RefCell;
@@ -56,6 +62,7 @@ use super::In;
 mod index;
 mod join;
 mod query;
+mod stay;
 mod time;
 
 /// A text under this many bytes stays on the span, as today.
@@ -103,6 +110,8 @@ pub struct Opt {
     pub repeat: Option<f64>,
     /// The control index of another run on the same data file: it is not built again.
     pub today_from: Option<PathBuf>,
+    /// Step 1d: a new piece stays in the span that brings it.
+    pub stay: bool,
 }
 
 // ---------- small tools ----------
@@ -141,7 +150,12 @@ fn hash128(b: &[u8]) -> u128 {
 /// anchor-no-own-words, piece-join-no-test, lazy-input-only, window-without-the-hour (the search of step 1b);
 /// words-input-only, words-not-inline, words-new-pieces-only (W); prefilter-input-only, prefilter-both-fields,
 /// prefilter-candidates-sure (the first filter of a phrase); repeat-forget-inline, repeat-ignore-known,
-/// repeat-seen-not-made (R).
+/// repeat-seen-not-made (R). Step 1d: stay-no-gap, stay-plen-one, stay-no-end-mark (the positions of the index);
+/// stay-w-all-words, stay-w-first-pointer-only (W); stay-no-part-2, stay-maybe-left-only,
+/// stay-border-of-pointed-only, stay-table-without-gaps, stay-output-numbers-from-first,
+/// stay-owner-segment-without-pointers, stay-no-pointer-at-the-ends, stay-own-run-rule-for-long-parts,
+/// stay-read-owners-of-pointed-pieces-only (the search);
+/// stay-drop-second-run (the writer).
 pub fn plant(name: &str) -> bool {
     static PLANT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PLANT.get_or_init(|| std::env::var("PIECES_PLANT").unwrap_or_default()) == name
@@ -281,6 +295,78 @@ pub fn piece_analyzer() -> TextAnalyzer {
         .build()
 }
 
+/// Step 1d: the mark of a gap between two runs of pieces of one text field of a span.
+pub const GAP_MARK: &str = "\u{3}";
+
+/// Step 1d: the tokenizer of `input` and `output` in an index where a span keeps its new pieces. Each new piece is
+/// one value of the field. Tantivy puts the words of a value after the last position of the value before it
+/// (postings_writer.rs, `index_text`: the next value starts at the largest `position + position_length`, plus 1).
+/// So that the pieces of a run follow each other with no hole:
+///   - every word has `position_length` 0;
+///   - a piece that ends with words that are too long to index (they have a position and no entry) gets the end
+///     mark at its last position.
+/// An empty value is a gap between two runs: one mark that is `stay::gap()` positions long. A text field of a
+/// span has no other empty value in such an index (`F::span_stay`).
+#[derive(Clone)]
+struct Glue<T> {
+    inner: T,
+    out: Token,
+}
+struct GlueStream<'a, S> {
+    inner: S,
+    out: &'a mut Token,
+    /// 0: words. 1: a gap. 2: done.
+    state: u8,
+    last: usize,
+    last_long: bool,
+}
+
+impl<T: Tokenizer> Tokenizer for Glue<T> {
+    type TokenStream<'a> = GlueStream<'a, T::TokenStream<'a>>;
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        GlueStream { inner: self.inner.token_stream(text), out: &mut self.out, state: text.is_empty() as u8, last: 0, last_long: false }
+    }
+}
+
+impl<S: TokenStream> TokenStream for GlueStream<'_, S> {
+    fn advance(&mut self) -> bool {
+        let mark = |out: &mut Token, text: &str, pos: usize, length: usize| {
+            out.text.clear();
+            out.text.push_str(text);
+            (out.position, out.offset_from, out.offset_to, out.position_length) = (pos, 0, 0, length);
+        };
+        match self.state {
+            0 if self.inner.advance() => {
+                let t = self.inner.token();
+                self.out.text.clear();
+                self.out.text.push_str(&t.text);
+                (self.out.position, self.out.offset_from, self.out.offset_to, self.out.position_length) = (t.position, t.offset_from, t.offset_to, plant("stay-plen-one") as usize);
+                (self.last, self.last_long) = (t.position, t.text.len() >= internals::MAX_WORD_BYTES);
+            }
+            0 if self.last_long && !plant("stay-no-end-mark") => {
+                mark(self.out, END, self.last, 0);
+                self.state = 2;
+            }
+            1 if stay::gap() > 0 => {
+                mark(self.out, GAP_MARK, 0, stay::gap() as usize - 1);
+                self.state = 2;
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn token(&self) -> &Token {
+        self.out
+    }
+    fn token_mut(&mut self) -> &mut Token {
+        self.out
+    }
+}
+
+pub fn stay_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Glue { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(internals::MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
 /// (position, word) of a text, as the store indexes it.
 pub fn words(an: &mut TextAnalyzer, text: &str) -> Vec<(u32, String)> {
     let mut ts = an.token_stream(text);
@@ -363,6 +449,8 @@ pub struct CutText {
     pub biggest: usize,
     /// The bytes of each piece in the text, in order (also when the text stays inline).
     pub ranges: Vec<std::ops::Range<usize>>,
+    /// For each piece of the text, in order: this text brings it (it is new in its trace and hour).
+    pub own: Vec<bool>,
     /// R: the text stays on the span. Then only `ranges` and `seen_before` are set.
     pub inline: bool,
     /// R: the bytes of the text in pieces that the trace has seen before in this hour.
@@ -575,6 +663,7 @@ impl Cutter {
             }
             out.biggest = out.biggest.max(e - s);
             out.first_pos.push(pl.pos_at(s));
+            out.own.push(!table.known.contains_key(&(hour, hash)));
             let ord = match table.known.get(&(hour, hash)) {
                 Some(k) => {
                     assert!(*k.bytes == b[s..e], "two different pieces with one hash");
@@ -710,7 +799,22 @@ pub struct Truth {
     /// The parts that the text read now has, and for each part the places of its matches in the span read now.
     now: Vec<u32>,
     place: Vec<u8>,
+    /// Step 1d. The hits of the `contains` parts in the text read now: (position, part).
+    chits: Vec<(u32, u32)>,
+    /// Step 1d, for each needle that is one phrase: its matches by where they are (`CASES`), and its spans that
+    /// have no match in their own text (every match of the span has a word in a pointer piece).
+    pub case_matches: Vec<[u64; 6]>,
+    pub only_pointers: Vec<u64>,
+    /// For each part: the span read now has a match in its own text.
+    own_match: Vec<bool>,
 }
+
+/// Step 1d: where a match of a phrase is. A piece of a text is the span's own (new in its trace and hour) or a
+/// pointer (an earlier span of the trace holds it).
+pub const CASES: [&str; 6] = [
+    "in the span's own text (inline, or own pieces only)", "inside one pointer piece", "across two pointer pieces", "from an own piece into a pointer piece",
+    "from a pointer piece into an own piece", "across three pieces or more, with a pointer piece",
+];
 
 /// Where a text is kept: on the span because it is short, on the span because too little of it is a repeat (R),
 /// or as pieces.
@@ -739,6 +843,10 @@ impl Truth {
             in_text: Vec::new(),
             now: Vec::new(),
             place: Vec::new(),
+            chits: Vec::new(),
+            case_matches: vec![[0; 6]; needles.len()],
+            only_pointers: vec![0; needles.len()],
+            own_match: Vec::new(),
         };
         for (n, needle) in needles.iter().enumerate() {
             let from = t.parts.len();
@@ -767,6 +875,7 @@ impl Truth {
         t.best = vec![255; t.parts.len()];
         t.in_text = vec![0; t.parts.len()];
         t.place = vec![0; t.parts.len()];
+        t.own_match = vec![false; t.parts.len()];
         t
     }
 
@@ -790,6 +899,7 @@ impl Truth {
         if inside != 0 {
             for i in (0..self.contains.len()).filter(|i| inside & 1 << i != 0) {
                 let part = self.contains[i].1;
+                self.chits.push((pos, part));
                 self.mark(part, 0);
             }
         }
@@ -808,14 +918,31 @@ impl Truth {
     }
 
     /// The end of one text (an input or an output). `first_pos`: the first position of each of its pieces; empty
-    /// for an inline text. `place`: where the text is kept.
-    pub fn end_text(&mut self, first_pos: &[u32], place: u8) {
+    /// for an inline text. `place`: where the text is kept. `own` (step 1d; else empty): for each piece, the span
+    /// brings it; then the place of a match is `LONG` (the span's own text) or `PIECES` (it has a word in a pointer).
+    pub fn end_text(&mut self, first_pos: &[u32], place: u8, own: &[bool]) {
+        let stay = !own.is_empty();
+        let piece = |pos: u32| first_pos.partition_point(|p| *p <= pos).saturating_sub(1);
+        if stay {
+            for &(pos, part) in &self.chits {
+                self.place[part as usize] |= 1 << if own[piece(pos)] { LONG } else { PIECES };
+            }
+        }
+        self.chits.clear();
         let hits = std::mem::take(&mut self.hits);
         let has = |pos: u32, id: u32| hits[hits.partition_point(|h| h.0 < pos)..].iter().take_while(|h| h.0 == pos).any(|h| h.1 == id);
         for &(x, id) in &hits {
             for i in 0..self.starts[id as usize].len() {
                 let pi = self.starts[id as usize][i];
                 let part = &self.parts[pi as usize];
+                if part.words.len() == 1 && stay {
+                    let bit = 1u8 << if own[piece(x)] { LONG } else { PIECES };
+                    if self.place[pi as usize] & bit == 0 || self.best[pi as usize] != 0 {
+                        self.mark(pi, 0);
+                        self.place[pi as usize] |= bit;
+                    }
+                    continue;
+                }
                 if part.words.len() == 1 {
                     if self.best[pi as usize] != 0 || self.in_text[pi as usize] != self.text_no {
                         self.mark(pi, 0);
@@ -829,13 +956,33 @@ impl Truth {
                 let (last, needle) = (x + part.len - 1, part.needle as usize);
                 let crossed = (first_pos.partition_point(|p| *p <= last) - first_pos.partition_point(|p| *p <= x)).min(2);
                 self.match_cross[needle][crossed] += 1;
+                let case = if !stay {
+                    0
+                } else {
+                    let (i0, i1) = (piece(x), piece(last));
+                    match (i1 - i0, own[i0], own[i1]) {
+                        _ if own[i0..=i1].iter().all(|o| *o) => 0,
+                        (0, ..) => 1,
+                        (1, false, false) => 2,
+                        (1, true, false) => 3,
+                        (1, false, true) => 4,
+                        _ => 5,
+                    }
+                };
+                self.case_matches[needle][case] += 1;
+                if stay {
+                    self.place[pi as usize] |= 1 << if case == 0 { LONG } else { PIECES };
+                }
+                self.own_match[pi as usize] |= case == 0;
                 self.mark(pi, crossed as u8);
             }
         }
         self.hits = hits;
         self.hits.clear();
         for p in self.now.drain(..) {
-            self.place[p as usize] |= 1 << place;
+            if !stay {
+                self.place[p as usize] |= 1 << place;
+            }
         }
         self.text_no += 1;
     }
@@ -851,12 +998,14 @@ impl Truth {
                 self.place_spans[n as usize][parts.clone().fold(0, |m, p| m | self.place[p]) as usize] += 1;
                 if self.one_phrase[n as usize] {
                     self.span_cross[n as usize][self.best[parts.start] as usize] += 1;
+                    self.only_pointers[n as usize] += !self.own_match[parts.start] as u64;
                 }
             }
         }
         for p in self.touched.drain(..) {
             self.best[p as usize] = 255;
             self.place[p as usize] = 0;
+            self.own_match[p as usize] = false;
         }
     }
 }
@@ -1063,6 +1212,117 @@ fn needles(opt: &Opt, texts: &[String], rng: &mut Rng) -> Vec<Needle> {
 const CHANGED: &str = "a phrase over a cut with one word changed";
 const APART: &str = "three words, each from another sample text";
 
+/// Why a needle of step 1d was taken (a group of its own for each). The places are those of the real cut: a pass
+/// over a share of the traces of the file, with the cutter and the table of each trace.
+pub const STAY_KINDS: [&str; 6] = [
+    "1d: three words from inside a pointer piece",
+    "1d: over the border of two pointer pieces",
+    "1d: from an own piece into a pointer piece",
+    "1d: from a pointer piece into an own piece",
+    "1d: the end of one own run and the start of the next (pointer pieces are between them)",
+    "1d: over a whole own piece, with an own piece on one side and a pointer piece on the other",
+];
+
+/// The needles of step 1d, after all the others (so those stay the same): phrases at the places that the new
+/// search rules are for. Up to 30 of each kind, taken at random from the texts of 1 trace in `rate`.
+fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
+    const KEEP: usize = 60;
+    let size = fs::metadata(&opt.file).unwrap().len();
+    let rate = (size / (400 << 20)).max(1) * if opt.full { 4 } else { 1 };
+    let (mut an, mut cutter, mut table, mut rng) = (tapped(), Cutter::new(opt.target, opt.known_end), TraceTable::default(), Rng(0x1D00_0072));
+    let (mut toks, mut take): (Vec<Tok>, bool) = (Vec::new(), false);
+    let mut found: [(Vec<String>, usize); 6] = Default::default();
+    read(&opt.file, opt.full, |row| {
+        if row.new_trace {
+            take = hash64(&row.span.trace_id) % rate == 0;
+            table = TraceTable::default();
+        }
+        if !take {
+            return;
+        }
+        let hour = row.span.started_at.div_euclid(HOUR_MS);
+        for text in [&row.span.input, &row.span.output] {
+            if text.len() < INLINE_UNDER {
+                continue;
+            }
+            {
+                let mut ts = an.token_stream(text);
+                while ts.advance() {}
+            }
+            RAW.with(|r| std::mem::swap(&mut *r.borrow_mut(), &mut toks));
+            let cut = cutter.cut(&mut table, hour, text, &toks, None);
+            // The words `from .. to` (indexes into `toks`) as a phrase: plain words that follow each other.
+            let phrase = |list: &[usize]| -> Option<String> {
+                let plain = |k: usize| {
+                    let t = toks[k];
+                    let w = &text.as_bytes()[t.from as usize..t.to as usize];
+                    w.len() <= 40 && w.iter().all(u8::is_ascii_alphanumeric) && (t.from == 0 || text.as_bytes()[t.from as usize - 1] != b'\\')
+                };
+                list.iter().all(|k| plain(*k)).then(|| list.iter().map(|k| &text[toks[*k].from as usize..toks[*k].to as usize]).collect::<Vec<_>>().join(" "))
+            };
+            // The words of piece i: `first(i) .. first(i + 1)`. A run of words is used only when its positions
+            // follow each other (no word that is too long, no two words at one position).
+            let first = |i: usize| toks.partition_point(|t| (t.from as usize) < cut.ranges.get(i).map_or(cut.end, |r| r.start));
+            let dense = |a: usize, z: usize| toks[a..z].windows(2).all(|w| w[1].pos == w[0].pos + 1);
+            let mut add = |kind: usize, text: Option<String>, rng: &mut Rng| {
+                let Some(text) = text else { return };
+                let (list, seen) = &mut found[kind];
+                *seen += 1;
+                if list.len() < KEEP {
+                    list.push(text);
+                } else if let Some(slot) = list.get_mut(rng.below(*seen)) {
+                    *slot = text;
+                }
+            };
+            let n = cut.ords.len();
+            for i in 0..n {
+                let (a, z) = (first(i), first(i + 1));
+                if !cut.own[i] && z - a >= 7 && dense(a, z) {
+                    let m = (a + z) / 2;
+                    add(0, phrase(&[m - 1, m, m + 1]), &mut rng);
+                }
+                if i + 1 < n && z - a >= 2 && first(i + 2) - z >= 2 && dense(z - 2, z + 2) {
+                    let kind = match (cut.own[i], cut.own[i + 1]) {
+                        (false, false) => 1,
+                        (true, false) => 2,
+                        (false, true) => 3,
+                        (true, true) => continue,
+                    };
+                    add(kind, phrase(&[z - 2, z - 1, z, z + 1]), &mut rng);
+                }
+                // Three pieces, the one in the middle short: own, own, pointer; or pointer, own, own.
+                let z2 = first(i + 2);
+                if i + 2 < n && cut.own[i + 1] && cut.own[i] != cut.own[i + 2] && z - a >= 2 && z2 - z <= 60 && first(i + 3) - z2 >= 2 && dense(z - 2, z2 + 2) {
+                    add(5, phrase(&(z - 2..z2 + 2).collect::<Vec<_>>()), &mut rng);
+                }
+            }
+            // The end of an own run, and the start of the next own run of this text.
+            let mut last_own: Option<usize> = None;
+            for i in (0..n).filter(|i| cut.own[*i]) {
+                if let Some(l) = last_own.filter(|l| l + 1 < i) {
+                    let (z, a) = (first(l + 1), first(i));
+                    if z - first(l) >= 2 && first(i + 1) - a >= 2 && dense(z - 2, z) && dense(a, a + 2) {
+                        add(4, phrase(&[z - 2, z - 1, a, a + 1]), &mut rng);
+                    }
+                }
+                last_own = Some(i);
+            }
+        }
+    });
+    let mut plain = internals::analyzer();
+    for (kind, (list, _)) in found.iter().enumerate() {
+        let mut made = 0;
+        for text in list {
+            if made < 30 && !out.iter().any(|n| n.text == *text && n.kind == "phrase") {
+                if let Some(n) = Needle::new(&mut plain, "phrase", STAY_KINDS[kind], text).filter(|n| n.one_phrase()) {
+                    out.push(n);
+                    made += 1;
+                }
+            }
+        }
+    }
+}
+
 /// The tapped analyzer must give the words of the store's analyzer: it is built here from the same parts.
 fn same_as_the_store(texts: &[String]) {
     let (mut a, mut b) = (internals::analyzer(), tapped());
@@ -1120,13 +1380,17 @@ pub struct Counts {
     pub long_inline_seen_before: u64,
     /// R: the bytes of the pieces that were first seen in an inline text.
     pub piece_bytes_seen_inline: u64,
+    /// Step 1d: gaps between two runs of own pieces, texts with a pointer, and words in the words fields.
+    pub stay_gaps: u64,
+    pub stay_texts_with_a_pointer: u64,
+    pub stay_words: u64,
 }
 
 pub fn main(args: &[String]) {
     let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [no-count] [words] [repeat=<share>] [today=<dir>] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
     let [file, work, out] = [0, 1, 2].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
     let name = Path::new(&file).parent().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().to_string());
-    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false, words: false, repeat: None, today_from: None };
+    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false, words: false, repeat: None, today_from: None, stay: false };
     for a in &args[3..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("zstd", v) => opt.zstd = v.parse().unwrap(),
@@ -1148,9 +1412,11 @@ pub fn main(args: &[String]) {
             ("words", _) => opt.words = true,
             ("repeat", v) => opt.repeat = Some(v.parse().unwrap()),
             ("today", v) => opt.today_from = Some(v.into()),
+            ("stay", _) => (opt.stay, opt.words) = (true, true),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
     }
+    assert!(!(opt.stay && (opt.repeat.is_some() || opt.sizes_only)), "`stay` does not go with `repeat` or `sizes-only`");
     run(opt);
 }
 
@@ -1168,15 +1434,22 @@ fn run(opt: Opt) {
         eprintln!("pass 1: a sample of the texts, for the needles");
         let texts = sample(&opt, &mut rng);
         same_as_the_store(&texts);
-        (needles(&opt, &texts, &mut rng), texts)
+        let mut list = needles(&opt, &texts, &mut rng);
+        if opt.stay {
+            eprintln!("pass 1b: the cut of a share of the traces, for the needles of step 1d");
+            stay_needles(&opt, &mut list);
+        }
+        (list, texts)
     };
     drop(texts);
     eprintln!("{} needles", needles.len());
 
-    let (schema, f) = index::schema(opt.run_bits, opt.words);
+    let (schema, f) = index::schema(opt.run_bits, opt.words, opt.stay);
     let docs = SpanDocs::new(&schema).unwrap();
-    let mut pieces = index::Build::new(&opt.work.join("pieces"), &schema, opt.zstd, opt.block);
-    let mut today = (!opt.sizes_only && opt.today_from.is_none()).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block));
+    let mut pieces = index::Build::new(&opt.work.join("pieces"), &schema, opt.zstd, opt.block, opt.stay);
+    let mut today = (!opt.sizes_only && opt.today_from.is_none()).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block, false));
+    // Step 1d: the words of the text read now, after the filters: (position, bytes in `arena`).
+    let (mut arena, mut arena_toks): (String, Vec<(u32, u32, u32)>) = Default::default();
     let mut cutter = Cutter::new(opt.target, opt.known_end);
     let mut truth = Truth::new(&needles);
     let mut an = tapped();
@@ -1224,31 +1497,39 @@ fn run(opt: Opt) {
         let mut recipes: [(Vec<u64>, String); 2] = Default::default();
         // Only with a planted bug: other words for the words field than the words of the text.
         let mut word_texts: [Option<String>; 2] = Default::default();
+        let mut kept: [Option<stay::Kept>; 2] = Default::default();
         for (which, text) in [&span.input, &span.output].into_iter().enumerate() {
             if text.is_empty() {
                 continue;
             }
             (c.texts, c.text_bytes) = (c.texts + 1, c.text_bytes + text.len() as u64);
             {
+                let keep_words = opt.stay && text.len() >= INLINE_UNDER;
+                arena.clear();
+                arena_toks.clear();
                 let mut ts = an.token_stream(text);
                 while ts.advance() {
                     truth.word(ts.token().position as u32, &ts.token().text);
+                    if keep_words {
+                        arena_toks.push((ts.token().position as u32, arena.len() as u32, (arena.len() + ts.token().text.len()) as u32));
+                        arena.push_str(&ts.token().text);
+                    }
                 }
             }
             RAW.with(|r| std::mem::swap(&mut *r.borrow_mut(), &mut toks));
             c.positions += toks.last().map_or(0, |t| t.pos as u64 + 1);
             if text.len() < INLINE_UNDER {
                 (c.inline_texts, c.inline_bytes) = (c.inline_texts + 1, c.inline_bytes + text.len() as u64);
-                truth.end_text(&[], SHORT);
+                truth.end_text(&[], SHORT, &[]);
                 continue;
             }
             let cut = cutter.cut(&mut table, hour, text, &toks, opt.repeat);
             if cut.inline {
                 (c.long_inline_texts, c.long_inline_bytes, c.long_inline_seen_before) = (c.long_inline_texts + 1, c.long_inline_bytes + text.len() as u64, c.long_inline_seen_before + cut.seen_before as u64);
-                truth.end_text(&[], LONG);
+                truth.end_text(&[], LONG, &[]);
                 continue;
             }
-            truth.end_text(&cut.first_pos, PIECES);
+            truth.end_text(&cut.first_pos, PIECES, if opt.stay { &cut.own } else { &[] });
             c.piece_bytes_seen_inline += cut.new_seen_inline as u64;
             if plant("words-new-pieces-only") {
                 word_texts[which] = Some(cut.new.iter().map(|n| &text[n.1.clone()]).collect::<Vec<_>>().join(" "));
@@ -1256,7 +1537,14 @@ fn run(opt: Opt) {
             for (ord, range, positions) in &cut.new {
                 (c.pieces, c.piece_bytes) = (c.pieces + 1, c.piece_bytes + range.len() as u64);
                 let at = if opt.hour_time { hour * HOUR_MS } else { span.started_at };
-                pieces.add(f.piece(trace_num, at, *ord, *positions, &text[range.clone()]));
+                if !opt.stay {
+                    pieces.add(f.piece(trace_num, at, *ord, *positions, &text[range.clone()]));
+                }
+            }
+            if opt.stay {
+                let k = stay::Kept::new(text, &cut, &arena, &arena_toks);
+                (c.stay_gaps, c.stay_texts_with_a_pointer, c.stay_words) = (c.stay_gaps + k.gaps as u64, c.stay_texts_with_a_pointer + !k.pointers.is_empty() as u64, c.stay_words + k.words_count as u64);
+                kept[which] = Some(k);
             }
             if cut.c1_bad > 0 {
                 c.c1_bad_texts += 1;
@@ -1282,7 +1570,11 @@ fn run(opt: Opt) {
         let written = |i: usize| -> Vec<u64> { if plant("recipe-order") { recipes[i].0.iter().rev().copied().collect() } else { recipes[i].0.clone() } };
         spans.recipe.push(hash64((&written(0), &written(1))));
         spans.text.push((hash64(&span.input), hash64(&span.output)));
-        pieces.add(f.span(&docs, span.clone(), trace_num, &recipes, &word_texts));
+        if opt.stay {
+            pieces.add(f.span_stay(&docs, span.clone(), trace_num, &recipes, &kept));
+        } else {
+            pieces.add(f.span(&docs, span.clone(), trace_num, &recipes, &word_texts));
+        }
         if let Some(t) = &mut today {
             t.add(f.span(&docs, span, trace_num, &Default::default(), &Default::default()));
         }
@@ -1291,7 +1583,7 @@ fn run(opt: Opt) {
         }
     });
     c.piece_positions = 0; // filled from the index
-    let mut report = index::finish(&opt, &schema, &f, pieces, today, &spans, c, bad);
+    let mut report = if opt.stay { stay::finish(&opt, &schema, &f, pieces, today, &spans, c, bad) } else { index::finish(&opt, &schema, &f, pieces, today, &spans, c, bad) };
     if !opt.sizes_only {
         eprintln!("the traces index, and the needles with the answers of the scan");
         index::write_traces(&opt.work.join("traces"), &spans);
@@ -1299,8 +1591,11 @@ fn run(opt: Opt) {
     }
     if !opt.sizes_only && !opt.no_count {
         eprintln!("queries: {} needles", needles.len());
-        let q = query::run(&opt.work);
+        let q = if opt.stay { stay::queries(&opt.work) } else { query::run(&opt.work) };
         let mut stop: Vec<Value> = Vec::new();
+        if let Some(more) = q["stop"].as_array() {
+            stop.extend(more.iter().cloned());
+        }
         let wrong = q["answers"]["needle_runs_with_a_wrong_answer"].as_u64().unwrap();
         if wrong > 0 {
             stop.push(json!(format!("{wrong} needle runs with a wrong answer")));
@@ -1316,7 +1611,11 @@ fn run(opt: Opt) {
     }
     let text = serde_json::to_string_pretty(&report).unwrap();
     fs::write(&opt.out, text + "\n").unwrap();
-    index::table(&report);
+    if opt.stay {
+        stay::table(&report);
+    } else {
+        index::table(&report);
+    }
     let _ = io::stdout().flush();
     if report["stop"].as_array().is_some_and(|s| !s.is_empty()) {
         std::process::exit(1);
@@ -1346,6 +1645,9 @@ pub struct Want {
     pub match_cross: [u64; 3],
     /// Its spans by where their matches are: the bits `SHORT`, `LONG`, `PIECES`.
     pub place_spans: [u64; 8],
+    /// Step 1d: its matches by where they are (`CASES`), and its spans with no match in their own text.
+    pub case_matches: [u64; 6],
+    pub only_pointers: u64,
     /// The ids of the 50 newest spans (start, then span id, then trace id).
     pub newest_spans: Vec<String>,
     /// The traces that have a span that matches, and the ids of the 50 newest (start, then id).
@@ -1364,6 +1666,8 @@ pub struct Side {
     /// The indexes have the words fields (W), and the share of R (None: every long text is kept as pieces).
     pub words: bool,
     pub repeat: Option<f64>,
+    /// Step 1d: the index where a span keeps its new pieces.
+    pub stay: bool,
     /// The needles are real text: a result file shows a hash.
     pub hide: bool,
     pub spans: u64,
@@ -1385,6 +1689,7 @@ impl Side {
             let group = match needle.kind {
                 _ if needle.why == CHANGED => "phrase: over a cut, one word changed (new in step 1b)",
                 _ if needle.why == APART => "phrase: three words from three texts (new in step 1c)",
+                _ if STAY_KINDS.contains(&needle.why.as_str()) => needle.why.as_str(),
                 "word" if want.is_empty() => "word: not in the data",
                 "word" if share < 0.001 => "word: rare (under 0.1% of spans)",
                 "word" if share < 0.5 => "word: common (0.1% to 50%)",
@@ -1408,6 +1713,7 @@ impl Side {
                 "kind": needle.kind, "why": needle.why, "text": needle.text, "group": group,
                 "parts": needle.parts.iter().map(|p| json!({"words": p.words, "len": p.len, "contains": p.contains})).collect::<Vec<_>>(),
                 "span_cross": cross, "match_cross": matches, "place_spans": truth.place_spans[i],
+                "case_matches": truth.case_matches[i], "only_pointers": truth.only_pointers[i],
                 "newest_spans": newest.iter().take(50).map(|s| &spans.span_id[*s as usize]).collect::<Vec<_>>(),
                 "traces": n_traces, "newest_traces": traces.iter().take(50).map(|t| &spans.trace_id[*t as usize]).collect::<Vec<_>>(),
             }));
@@ -1416,7 +1722,7 @@ impl Side {
         }
         // The whole path: `pieces-count` reads truth.json next to the data file, from any folder.
         let file = fs::canonicalize(&opt.file).map_or(opt.file.clone(), |p| p.to_string_lossy().to_string());
-        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "words": opt.words, "repeat": opt.repeat, "spans": spans.span_id.len(), "needles": rows});
+        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "words": opt.words, "repeat": opt.repeat, "stay": opt.stay, "spans": spans.span_id.len(), "needles": rows});
         fs::write(opt.work.join("needles.json"), serde_json::to_vec(&head).unwrap()).unwrap();
         fs::write(opt.work.join("answers.bin"), answers).unwrap();
         // The span of each number: the hash of its two ids.
@@ -1453,6 +1759,8 @@ impl Side {
                 span_cross: three(&row["span_cross"]),
                 match_cross: three(&row["match_cross"]),
                 place_spans: std::array::from_fn(|i| row["place_spans"][i].as_u64().unwrap_or(0)),
+                case_matches: std::array::from_fn(|i| row["case_matches"][i].as_u64().unwrap_or(0)),
+                only_pointers: row["only_pointers"].as_u64().unwrap_or(0),
                 newest_spans: strs(&row["newest_spans"]),
                 traces: row["traces"].as_u64().unwrap(),
                 newest_traces: strs(&row["newest_traces"]),
@@ -1460,19 +1768,22 @@ impl Side {
         }
         let by_id = read("ids.bin").chunks_exact(8).enumerate().map(|(seq, h)| (u64::from_le_bytes(h.try_into().unwrap()), seq as u32)).collect();
         let data = head["data"].as_str().unwrap().to_string();
-        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, words: head["words"].as_bool().unwrap_or(false), repeat: head["repeat"].as_f64(), spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
+        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, words: head["words"].as_bool().unwrap_or(false), repeat: head["repeat"].as_f64(), stay: head["stay"].as_bool().unwrap_or(false), spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
     }
 }
 
 /// `pieces-count <work dir> <out.json>`: the counted queries again, on the indexes that a run with `keep` left.
 pub fn count_main(args: &[String]) {
     let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: pieces-count <work dir> <out.json>")).clone());
-    let q = query::run(Path::new(&work));
-    query::table(&q);
+    let stay = Side::load(Path::new(&work)).stay;
+    let q = if stay { stay::queries(Path::new(&work)) } else { query::run(Path::new(&work)) };
+    if !stay {
+        query::table(&q);
+    }
     let wrong = q["answers"]["needle_runs_with_a_wrong_answer"].as_u64().unwrap();
     // A result file of `pieces` keeps its bytes and checks: only the queries are new.
     let mut report = match fs::read(&out).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-        Some(old) if old["pieces_index"].is_object() => old,
+        Some(old) if old["pieces_index"].is_object() || old["index"].is_object() => old,
         _ => json!({"what": "magpie-bench pieces-count: the counted queries of `magpie-bench pieces`, run again on its indexes. No times."}),
     };
     report["queries_run_again_by"] = json!("magpie-bench pieces-count, on the indexes of the run");

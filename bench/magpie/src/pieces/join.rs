@@ -20,6 +20,12 @@
 //     prefilter         a phrase first asks the words fields for the spans that have every word of the phrase in
 //                       one text. A segment with no such span runs no step; a few such spans are tested one by
 //                       one and the lists "piece -> spans" are not read
+//   step 1d (an index built with `stay`: a span keeps its new pieces, there are no piece documents)
+//     stay              a part of one word asks the span lists of the span's own text and of the words fields, as
+//                       `words`. A phrase is a plain phrase query on the span's own text, and next to it this
+//                       query: step 1 reads the places of the phrase in the owners' text and maps them to piece
+//                       numbers (stay.rs), step 2 is the step 2 by piece of step 1b. A segment where no span has a
+//                       pointer runs no step
 //
 // The work is counted in this file while the query runs (`Work`), and by a walk of the same lists for the parts
 // that Tantivy's own queries do (`count_phrase`), with the rule of step 1:
@@ -45,13 +51,14 @@ use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocAddress, DocId, DocSet, Score, Searcher, SegmentOrdinal, SegmentReader, Term, TERMINATED};
 
 use super::index::F;
+use super::stay;
 use super::{plant, run_of, Needle, Part, END, MIN_WORDS, START};
 
 const HOUR_MS: i64 = 3_600_000;
 
 /// A piece that step 1 found: its trace in the high half, its number (`p_num`, one counter for the whole index)
 /// in the low half. The trace is 0 when it was not read: only step 2 by trace needs it.
-fn hit(trace: u64, num: u64) -> u64 {
+pub(super) fn hit(trace: u64, num: u64) -> u64 {
     assert!(trace < 1 << 32 && num < 1 << 32, "a piece number or a trace number over 32 bits");
     trace << 32 | num
 }
@@ -174,13 +181,19 @@ pub struct Mode {
     pub words: bool,
     /// Step 1c: a phrase first asks the words fields for the spans that have all its words in one text.
     pub prefilter: bool,
+    /// Step 1d: the index has no piece documents; step 1 reads the text of the owners (stay.rs).
+    pub stay: bool,
 }
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false, stay: false };
     /// What step 1b proposed.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false };
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false, stay: false };
+    /// Step 1d, on an index built with `stay`.
+    /// Step 2 is always by piece: only a phrase comes here, and it reads the lists of the pieces that a span
+    /// points to. (The scan of step 1b was for a word that is in very many pieces.)
+    pub const STAY: Mode = Mode { join: Join::Piece, words: true, stay: true, ..Mode::NEW };
 }
 
 /// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
@@ -204,15 +217,15 @@ impl TraceHits {
 
 /// What step 1 found, as `hit` values.
 #[derive(Default)]
-struct Hits {
-    inside: Vec<u64>,
-    left: Vec<(u32, u64)>,
-    right: Vec<(u32, u64)>,
-    middle: Vec<(u32, u64, u32)>,
+pub(super) struct Hits {
+    pub inside: Vec<u64>,
+    pub left: Vec<(u32, u64)>,
+    pub right: Vec<(u32, u64)>,
+    pub middle: Vec<(u32, u64, u32)>,
     /// (k, trace): a piece of this trace starts at offset k of the phrase, so a piece that ends there is asked
     /// for; and the same for a piece that ends at offset k.
-    need_before: Vec<(u32, u64)>,
-    need_after: Vec<(u32, u64)>,
+    pub need_before: Vec<(u32, u64)>,
+    pub need_after: Vec<(u32, u64)>,
 }
 
 impl Hits {
@@ -276,6 +289,8 @@ pub struct Ctx {
     piece_terms: Vec<Option<(u64, u64)>>,
     /// Of each segment: its spans, its piece terms, and the entries of the lists of its piece terms.
     counts: Vec<[u64; 3]>,
+    /// Step 1d: the pieces that a span names as a pointer.
+    pub pointed: stay::Pointed,
 }
 
 impl Ctx {
@@ -304,7 +319,8 @@ impl Ctx {
                 [spans, inv.terms().num_terms() as u64, inv.total_num_tokens()]
             })
             .collect();
-        Arc::new(Ctx { f: *f, times, piece_terms, counts })
+        let pointed = if f.stay { stay::Pointed::new(s, f) } else { stay::Pointed::default() };
+        Arc::new(Ctx { f: *f, times, piece_terms, counts, pointed })
     }
 }
 
@@ -328,7 +344,7 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
             .map(|p| {
                 let words = word_fields(f, p, mode);
                 let mut qs: Vec<Box<dyn Query>> = if !words.is_empty() && plant("words-not-inline") { Vec::new() } else { vec![text_query(f.input, p), text_query(f.output, p)] };
-                if words.is_empty() {
+                if words.is_empty() && !(mode.stay && plant("stay-no-part-2")) {
                     qs.push(Box::new(PieceJoin { part: p.clone(), ctx: ctx.clone(), mode, stats: stats.cloned() }));
                 }
                 qs.extend(words.into_iter().map(|w| text_query(w, p)));
@@ -343,6 +359,7 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
 /// always has a live span that uses it. `None`: the needle needs the spans.
 pub fn pieces_trace_query(f: &F, needle: &Needle) -> Option<Box<dyn Query>> {
     match &needle.parts[..] {
+        _ if f.stay => None,
         [p] if p.words.len() == 1 => Some(any_of(vec![text_query(f.input, p), text_query(f.output, p), text_query(f.p_text, p)])),
         _ => None,
     }
@@ -858,7 +875,7 @@ impl Query for PieceJoin {
     fn weight(&self, es: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
         let s = es.searcher().expect("a search gives its searcher").clone();
         // (I): the query of today, on the text of the pieces.
-        let inside = text_query(self.ctx.f.p_text, &self.part).weight(EnableScoring::disabled_from_searcher(&s))?;
+        let inside = if self.mode.stay { Box::new(tantivy::query::EmptyQuery) as Box<dyn Query> } else { text_query(self.ctx.f.p_text, &self.part) }.weight(EnableScoring::disabled_from_searcher(&s))?;
         let per_seg = s.segment_readers().iter().map(|_| OnceLock::new()).collect();
         Ok(Box::new(JoinWeight { q: self.clone(), s, inside, order: OnceLock::new(), per_seg, memo: Mutex::new(HashMap::new()) }))
     }
@@ -1047,7 +1064,21 @@ impl JoinWeight {
         let (f, mode) = (&self.q.ctx.f, self.q.mode);
         assert!(mode.join != Join::Trace || mode.two_columns, "step 2 by trace needs the trace of each piece");
         let part = &self.q.part;
-        let hits = if mode.anchor || part.len == 1 {
+        let hits = if mode.stay {
+            // Step 1d: the places of the phrase in the text of the owners, as piece numbers.
+            let order = self.order.get_or_init(|| stay::order(&self.s, f, &segs, part, w));
+            let mut all = Hits::default();
+            for &o in segs.iter().filter(|o| !(plant("stay-owner-segment-without-pointers") && self.q.ctx.piece_terms[**o as usize].is_none())) {
+                all.add(self.per_seg[o as usize].get_or_init(|| {
+                    let near = self.near(o);
+                    let mut step1 = stay::Step1::new(&self.s, f, &self.q.ctx.pointed);
+                    let mut hits = step1.one(o, part, order, w);
+                    step1.borders(&near, part, &mut hits, w);
+                    hits
+                }));
+            }
+            all
+        } else if mode.anchor || part.len == 1 {
             let order = self.order.get_or_init(|| if part.len > 1 { self.step1(&segs).order(part, w) } else { vec![0] });
             let mut all = Hits::default();
             for &o in &segs {
@@ -1067,7 +1098,21 @@ impl JoinWeight {
         } else {
             self.step1(&segs).all_at_once(part, w)
         };
-        let pieces = (hits.inside.len() + hits.left.len()) as u64;
+        let sorted = |mut v: Vec<u32>| {
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        // The lists "piece -> spans" that step 2 by piece reads: of the pieces with the part inside (every span of
+        // them is an answer), and of the pieces at a border (their spans are then tested). Step 1b: a match over a
+        // border starts in a piece that ends with the start of the part, and every span names all its pieces.
+        // Step 1d: a span names its pointers only, so the pieces at every place of a border are asked, and only
+        // those that some span points to.
+        let sure_all = sorted(hits.inside.iter().map(|k| num_of(*k)).collect());
+        let every_place = mode.stay && !plant("stay-maybe-left-only");
+        let border = hits.left.iter().map(|x| num_of(x.1)).chain(hits.right.iter().filter(|_| every_place).map(|x| num_of(x.1))).chain(hits.middle.iter().filter(|_| every_place).map(|x| num_of(x.1)));
+        let maybe_all = sorted(border.filter(|k| sure_all.binary_search(k).is_err() && (!mode.stay || self.q.ctx.pointed.has(*k))).collect());
+        let pieces = if mode.stay { (sure_all.len() + maybe_all.len()) as u64 } else { (hits.inside.len() + hits.left.len()) as u64 };
         let join = match mode.join {
             Join::Auto if pieces == 0 => Join::Piece,
             Join::Auto => {
@@ -1083,13 +1128,7 @@ impl JoinWeight {
         };
         let (mut sure, mut maybe, mut sure_set, mut maybe_set) = (Vec::new(), Vec::new(), None, None);
         if join == Join::Piece {
-            let sorted = |mut v: Vec<u32>| {
-                v.sort_unstable();
-                v.dedup();
-                v
-            };
-            sure = sorted(hits.inside.iter().map(|k| num_of(*k)).collect());
-            maybe = sorted(hits.left.iter().map(|x| num_of(x.1)).filter(|k| sure.binary_search(k).is_err()).collect());
+            (sure, maybe) = (sure_all, maybe_all);
             let es = EnableScoring::disabled_from_searcher(&self.s);
             let set = |nums: &[u32]| -> tantivy::Result<Option<Box<dyn Weight>>> {
                 if nums.len() <= FEW {
@@ -1305,6 +1344,11 @@ impl Weight for JoinWeight {
     fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
         let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher") as SegmentOrdinal;
         let mut w = Work::default();
+        // Step 1d: a segment where no span has a pointer runs no step. Its spans have the part in their own text
+        // or not at all, and the plain query next to this one finds those.
+        if self.q.mode.stay && self.q.ctx.piece_terms[ord as usize].is_none() {
+            return Ok(Box::new(EmptyScorer));
+        }
         // The first filter of a phrase: a segment with no span that has all its words runs no step.
         let cands = if self.q.mode.prefilter && self.q.part.words.len() > 1 { Some(candidates(reader, &self.q.ctx.f, &self.q.part, &mut w)?) } else { None };
         if cands.as_ref().is_some_and(Vec::is_empty) {

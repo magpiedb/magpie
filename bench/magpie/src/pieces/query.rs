@@ -35,7 +35,7 @@ pub const CONFIGS: [(&str, &str, Mode); 8] = [
     ("new", "the proposal: step 2 by piece, or by scan when the lists of the pieces that match would be longer than 3 values for each span; step 1 only in the segments that overlap in time", Mode::NEW),
 ];
 
-fn ratio(a: u64, b: u64) -> Value {
+pub(super) fn ratio(a: u64, b: u64) -> Value {
     if b == 0 {
         Value::Null
     } else {
@@ -45,7 +45,7 @@ fn ratio(a: u64, b: u64) -> Value {
 }
 
 /// The spans (their numbers in the file, sorted) that a query finds.
-fn seqs(idx: &Idx, segs: &[Seg], q: &dyn Query) -> Vec<u32> {
+pub(super) fn seqs(idx: &Idx, segs: &[Seg], q: &dyn Query) -> Vec<u32> {
     let mut v: Vec<u32> = idx.searcher.search(q, &DocSetCollector).unwrap().into_iter().map(|a| segs[a.segment_ord as usize].seq[a.doc_id as usize]).collect();
     assert!(v.iter().all(|s| *s != NONE), "a text query found a piece");
     v.sort_unstable();
@@ -70,8 +70,8 @@ struct Kind {
 pub fn run(work: &Path) -> Value {
     let side = Side::load(work);
     let configs: &[(&str, &str, Mode)] = if side.words { &CONFIGS_1C } else { &CONFIGS };
-    let (schema, f) = index::schema(side.run_bits, side.words);
-    let (pieces, today) = (Idx::open(&work.join("pieces"), &schema), Idx::open(&work.join("today"), &schema));
+    let (schema, f) = index::schema(side.run_bits, side.words, false);
+    let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, false), Idx::open(&work.join("today"), &schema, false));
     let (psegs, tsegs) = (pieces.segs(&side.by_id), today.segs(&side.by_id));
     let all = |idx: &Idx| -> Vec<SegmentOrdinal> { (0..idx.searcher.segment_readers().len() as SegmentOrdinal).collect() };
     let (all_p, all_t) = (all(&pieces), all(&today));

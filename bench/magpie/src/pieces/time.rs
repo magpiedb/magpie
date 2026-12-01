@@ -2,6 +2,7 @@
 //                           [words] [filter] [only=<part of a group name>] [max=<needles>]`
 // `words` (W) and `filter` (the first filter of a phrase) need indexes built with `words` (step 1c, join.rs).
 // R is not a switch here: it is in the indexes (`pieces ... repeat=<share>`).
+// Step 1d is not a switch either: on indexes built with `stay` the search is `Mode::STAY` (join.rs, stay.rs).
 //
 // The needles of `magpie-bench pieces` with a clock, on the two indexes that a run with `keep` left in its work
 // folder: the control (the queries of today) and the pieces index (`PieceJoin`, join.rs). For each needle:
@@ -225,8 +226,11 @@ pub fn main(args: &[String]) {
     let work = Path::new(&work);
     let side = Side::load(work);
     assert!(side.words || !(mode.words || mode.prefilter), "`words` and `filter` need indexes built with `words`");
-    let (schema, f) = index::schema(side.run_bits, side.words);
-    let (pieces, today) = (Idx::open(&work.join("pieces"), &schema), Idx::open(&work.join("today"), &schema));
+    if side.stay {
+        mode = Mode { window: mode.window, ..Mode::STAY };
+    }
+    let (schema, f) = index::schema(side.run_bits, side.words, side.stay);
+    let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, side.stay), Idx::open(&work.join("today"), &schema, false));
     let traces = Index::open_in_dir(work.join("traces")).unwrap().reader().unwrap().searcher();
     let (ps, ts) = (&pieces.searcher, &today.searcher);
     let ctx = join::Ctx::new(ps, &f);
@@ -316,7 +320,7 @@ pub fn main(args: &[String]) {
         "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
         "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
         "data": side.data, "work_dir": work.display().to_string(),
-        "settings": {"warm_runs": runs, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
+        "settings": {"warm_runs": runs, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "new_pieces_stay_on_their_span": side.stay, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
         "needles": rows.len(), "runs_with_a_wrong_answer": failed,
         "by_group": by_group,
         "rows": rows,

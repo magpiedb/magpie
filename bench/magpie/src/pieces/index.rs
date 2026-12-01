@@ -53,10 +53,21 @@ pub struct F {
     pub w_out: Option<Field>,
     /// How a recipe value is coded (`super::runs`).
     pub run_bits: u32,
+    /// Step 1d (stay.rs). The id of the trace, a field of the store: the spans of a trace are found by it.
+    pub trace_id: Field,
+    /// On a span that brings new pieces: the number of its first new piece. Its new pieces have the numbers that
+    /// follow, those of the input first.
+    pub p_first: Field,
+    /// For each new piece of the input / the output of a span: `end << 1 | gap`: the position after its last one
+    /// in the index, and if a gap follows it (pointer pieces are between it and the next new piece).
+    pub o_in: Field,
+    pub o_out: Field,
+    pub stay: bool,
 }
 
 /// The schema of the store, and after it the fields of the design (1.2, 1.3). `words`: also the two fields of W.
-pub fn schema(run_bits: u32, words: bool) -> (Schema, F) {
+/// `stay` (step 1d): the fields of pieces/stay.rs; the words fields then hold words that are given one by one.
+pub fn schema(run_bits: u32, words: bool, stay: bool) -> (Schema, F) {
     let core = internals::schema();
     let mut b = Schema::builder();
     for (_, entry) in core.fields() {
@@ -84,10 +95,18 @@ pub fn schema(run_bits: u32, words: bool) -> (Schema, F) {
         w_in: None,
         w_out: None,
         run_bits,
+        trace_id: core.get_field("trace_id").unwrap(),
+        p_first: b.add_u64_field("p_first", FAST),
+        o_in: b.add_u64_field("o_in", FAST),
+        o_out: b.add_u64_field("o_out", FAST),
+        stay,
     };
     let mut f = f;
     if words {
-        let ids_only = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(internals::TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
+        // Step 1d gives the words fields a list of words (the words of the pointer pieces that the span's own
+        // text does not have): Tantivy's `whitespace` tokenizer takes each as it is.
+        let tokenizer = if stay { "whitespace" } else { internals::TOKENIZER };
+        let ids_only = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(tokenizer).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
         (f.w_in, f.w_out) = (Some(b.add_text_field("w_in", ids_only())), Some(b.add_text_field("w_out", ids_only())));
     }
     (b.build(), f)
@@ -140,9 +159,49 @@ impl F {
     }
 }
 
+impl F {
+    /// Step 1d: the document of a span that keeps its new pieces. A text that is cut has, in `input` / `output`,
+    /// one value for each new piece and an empty value for each gap between two runs; a text that is not cut has
+    /// its one value as today, but no value when it is empty (an empty value is a gap).
+    pub fn span_stay(&self, docs: &SpanDocs, span: In, trace: u64, recipes: &[(Vec<u64>, String); 2], kept: &[Option<super::stay::Kept>; 2]) -> TantivyDocument {
+        let core = docs.doc(crate::to_span(span)).expect("a span of the data file is valid");
+        let mut d = TantivyDocument::default();
+        for (field, v) in core.field_values() {
+            let which = if field == self.input { 0 } else if field == self.output { 1 } else { 2 };
+            match kept.get(which).and_then(Option::as_ref) {
+                Some(k) => k.values.iter().for_each(|x| d.add_text(field, x)),
+                None if which < 2 && v.as_str() == Some("") => {}
+                None => d.add_field_value(field, v),
+            }
+        }
+        d.add_u64(self.trace_num, trace);
+        let new: Vec<u32> = kept.iter().flatten().flat_map(|k| k.new.iter().copied()).collect();
+        assert!(new.windows(2).all(|w| w[1] == w[0] + 1), "the new pieces of a span have numbers that follow each other");
+        new.first().into_iter().for_each(|n| d.add_u64(self.p_first, *n as u64));
+        let mut pointers: Vec<u32> = kept.iter().flatten().flat_map(|k| k.pointers.iter().copied()).collect();
+        pointers.sort_unstable();
+        pointers.dedup();
+        pointers.iter().for_each(|o| d.add_u64(self.r_piece, *o as u64));
+        let fields = [(self.r_in, self.r_in_end, self.o_in, self.w_in), (self.r_out, self.r_out_end, self.o_out, self.w_out)];
+        for (which, (r, end_field, o, w)) in fields.into_iter().enumerate() {
+            recipes[which].0.iter().for_each(|v| d.add_u64(r, *v));
+            if !recipes[which].1.is_empty() {
+                d.add_text(end_field, &recipes[which].1);
+            }
+            if let Some(k) = &kept[which] {
+                k.table.iter().for_each(|v| d.add_u64(o, *v));
+                if !k.words.is_empty() {
+                    d.add_text(w.expect("an index of step 1d has the words fields"), &k.words);
+                }
+            }
+        }
+        d
+    }
+}
+
 pub struct Build {
-    dir: PathBuf,
-    index: Index,
+    pub(super) dir: PathBuf,
+    pub(super) index: Index,
     writer: IndexWriter,
     seen: HashSet<SegmentId>,
     open: Vec<SegmentId>,
@@ -150,11 +209,11 @@ pub struct Build {
 }
 
 impl Build {
-    pub fn new(dir: &Path, schema: &Schema, zstd: i32, block: usize) -> Build {
+    pub fn new(dir: &Path, schema: &Schema, zstd: i32, block: usize, stay: bool) -> Build {
         fs::create_dir_all(dir).unwrap();
         let settings = IndexSettings { docstore_compression: Compressor::Zstd(ZstdCompressor { compression_level: Some(zstd) }), docstore_blocksize: block, ..IndexSettings::default() };
         let index = Index::builder().schema(schema.clone()).settings(settings).create_in_dir(dir).unwrap();
-        register(&index);
+        register(&index, stay);
         // One thread and 256 MB, as the store's default: the documents stay in the order they came.
         let writer: IndexWriter = index.writer_with_num_threads(1, 256 << 20).unwrap();
         writer.set_merge_policy(Box::new(NoMergePolicy));
@@ -179,7 +238,7 @@ impl Build {
     }
 
     /// Merges each group into one segment. Returns the index and (segments before, groups of 2 or more).
-    fn merge(mut self) -> (Idx, u64, u64) {
+    pub(super) fn merge(mut self) -> (Idx, u64, u64) {
         let before = self.seen.len() as u64;
         let mut merged = 0;
         for g in &self.groups {
@@ -194,8 +253,9 @@ impl Build {
     }
 }
 
-fn register(index: &Index) {
-    index.tokenizers().register(internals::TOKENIZER, internals::analyzer());
+/// `stay`: the text fields of a span get the tokenizer of step 1d (`super::stay_analyzer`).
+fn register(index: &Index, stay: bool) {
+    index.tokenizers().register(internals::TOKENIZER, if stay { super::stay_analyzer() } else { internals::analyzer() });
     index.tokenizers().register(PIECE_TOKENIZER, super::piece_analyzer());
 }
 
@@ -226,10 +286,10 @@ fn strings(col: &StrColumn) -> Vec<String> {
 
 impl Idx {
     /// An index that a run of `pieces` left in its work folder.
-    pub fn open(dir: &Path, schema: &Schema) -> Idx {
+    pub fn open(dir: &Path, schema: &Schema, stay: bool) -> Idx {
         let index = Index::open_in_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
         assert!(&index.schema() == schema, "{}: the index was built with another schema (build it again)", dir.display());
-        register(&index);
+        register(&index, stay);
         Idx { dir: dir.to_path_buf(), searcher: index.reader().unwrap().searcher() }
     }
 
@@ -256,7 +316,7 @@ impl Idx {
 }
 
 /// Reads every recipe back from the columns and compares it with what was written, value by value, in order.
-fn check_recipes(segs: &[Seg], spans: &Spans) -> Value {
+pub(super) fn check_recipes(segs: &[Seg], spans: &Spans) -> Value {
     let (mut checked, mut differ, mut many) = (0u64, 0u64, 0u64);
     for seg in segs {
         for (doc, seq) in seg.seq.iter().enumerate().filter(|x| *x.1 != NONE) {
@@ -375,7 +435,7 @@ pub fn traces_schema() -> (Schema, [Field; 3]) {
 // ---------- bytes ----------
 
 /// Bytes of the files in a folder by the end of the file name (as `disk.rs` of the core).
-fn files(dir: &Path) -> BTreeMap<String, u64> {
+pub(super) fn files(dir: &Path) -> BTreeMap<String, u64> {
     let mut by = BTreeMap::new();
     for e in fs::read_dir(dir).unwrap() {
         let e = e.unwrap();
@@ -395,7 +455,7 @@ fn per_field(u: &PerFieldSpaceUsage, into: &mut BTreeMap<String, u64>) {
 }
 
 /// What Tantivy says of an index: bytes per kind of data and per field, summed over the segments (as `disk.rs`).
-fn usage(s: &Searcher) -> Value {
+pub(super) fn usage(s: &Searcher) -> Value {
     let u = s.space_usage().unwrap();
     let mut kinds: [BTreeMap<String, u64>; 5] = Default::default();
     let (mut data, mut offsets) = (0, 0);
@@ -430,12 +490,12 @@ fn kinds_small(mut v: Value) -> Value {
     v
 }
 
-fn bytes_of(u: &Value, kind: &str, field: &str) -> u64 {
+pub(super) fn bytes_of(u: &Value, kind: &str, field: &str) -> u64 {
     u[kind][field].as_u64().unwrap_or(0)
 }
 
 /// The words of a text field: different words (summed over the segments), list entries, positions.
-fn text_counts(s: &Searcher, fields: &[(&str, Field)]) -> Value {
+pub(super) fn text_counts(s: &Searcher, fields: &[(&str, Field)]) -> Value {
     let mut by = serde_json::Map::new();
     for (name, field) in fields {
         let (mut words, mut entries, mut positions) = (0u64, 0u64, 0u64);
@@ -461,7 +521,7 @@ impl TerminatingWrite for Count {
 /// The stored documents of an index written again through Tantivy's own `StoreWriter`, segment by segment, into
 /// counters: the pieces alone, the spans alone, and all in the order of the index, with each doc store setting.
 /// Also their bytes before compression.
-fn stored(idx: &Idx, segs: &[Seg]) -> Value {
+pub(super) fn stored(idx: &Idx, segs: &[Seg]) -> Value {
     // [pieces, spans, all] for each setting
     let counts: Vec<[Arc<AtomicU64>; 3]> = SETTINGS.iter().map(|_| Default::default()).collect();
     let (mut docs, mut before) = ([0u64; 2], [0u64; 2]);
@@ -513,14 +573,14 @@ fn marks(idx: &Idx, f: &F) -> Value {
     json!({"list_entries": entries, "list_bytes": lists, "position_bytes": places})
 }
 
-fn sum(m: &BTreeMap<String, u64>) -> u64 {
+pub(super) fn sum(m: &BTreeMap<String, u64>) -> u64 {
     m.values().sum()
 }
 
 /// The bytes of an index with each doc store setting, not built: its bytes, minus its .store files, plus its
 /// stored documents written again with that setting (`stored`). On the seven data sets of step 1b this was within
 /// 0.03% of an index built with zstd 9 and 1 MB blocks (results/pieces-1c-TABLES.md, section 7).
-fn other_settings(total: u64, files: &BTreeMap<String, u64>, stored: &Value) -> Value {
+pub(super) fn other_settings(total: u64, files: &BTreeMap<String, u64>, stored: &Value) -> Value {
     let store = files.get("store").copied().unwrap_or(0);
     stored["written_again"].as_array().unwrap().iter().map(|r| json!({"zstd_level": r["zstd_level"], "block_bytes": r["block_bytes"], "bytes": total - store + r["all_in_the_order_of_the_index"].as_u64().unwrap()})).collect()
 }
@@ -548,7 +608,7 @@ pub fn finish(opt: &Opt, schema: &Schema, f: &F, mut pieces: Build, mut today: O
         Some(dir) => {
             let dir = fs::canonicalize(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             std::os::unix::fs::symlink(&dir, opt.work.join("today")).unwrap();
-            let t = Idx::open(&dir, schema);
+            let t = Idx::open(&dir, schema, false);
             assert!(t.searcher.num_docs() == c.spans, "{}: {} spans, the data file has {}", dir.display(), t.searcher.num_docs(), c.spans);
             Some(t)
         }
