@@ -1,0 +1,2126 @@
+{
+  "data": "real-wildchat",
+  "full_history": false,
+  "piece_target_bytes": 1024,
+  "pointer_runs_by_class": [
+    {
+      "bytes": 36786,
+      "bytes_of_the_run": "under 256",
+      "pieces": 146,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 146,
+      "positions": 7410,
+      "runs": 146,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 5810,
+      "words_with_positions_that_are_not_indexed": 7411
+    },
+    {
+      "bytes": 7063921,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 19733,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 19733,
+      "positions": 1295496,
+      "runs": 19733,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 948656,
+      "words_with_positions_that_are_not_indexed": 1295665
+    },
+    {
+      "bytes": 7326636,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 10334,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 10334,
+      "positions": 1516736,
+      "runs": 10334,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 894411,
+      "words_with_positions_that_are_not_indexed": 1516983
+    },
+    {
+      "bytes": 3541464,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 2684,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 2684,
+      "positions": 632087,
+      "runs": 2684,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 334155,
+      "words_with_positions_that_are_not_indexed": 632154
+    },
+    {
+      "bytes": 1410590,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 537,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 537,
+      "positions": 215325,
+      "runs": 537,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 98383,
+      "words_with_positions_that_are_not_indexed": 215363
+    },
+    {
+      "bytes": 384645,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 72,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 72,
+      "positions": 32315,
+      "runs": 72,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 10751,
+      "words_with_positions_that_are_not_indexed": 32332
+    },
+    {
+      "bytes": 782470,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 3822,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 3820,
+      "positions": 150855,
+      "runs": 1911,
+      "seams": {
+        "first_seams": 5,
+        "seams": 12,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 90,
+          "5": 111,
+          "6": 130,
+          "8": 166
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 38,
+          "5": 47,
+          "6": 53,
+          "8": 65
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 105496,
+      "words_with_positions_that_are_not_indexed": 150864
+    },
+    {
+      "bytes": 4118995,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 10924,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 10922,
+      "positions": 857320,
+      "runs": 5462,
+      "seams": {
+        "first_seams": 5,
+        "seams": 36,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 286,
+          "5": 356,
+          "6": 424,
+          "8": 559
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 38,
+          "5": 47,
+          "6": 55,
+          "8": 71
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 497995,
+      "words_with_positions_that_are_not_indexed": 857378
+    },
+    {
+      "bytes": 4814351,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 6916,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 6916,
+      "positions": 859501,
+      "runs": 3458,
+      "seams": {
+        "first_seams": 1,
+        "seams": 16,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 128,
+          "5": 160,
+          "6": 192,
+          "8": 256
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 459183,
+      "words_with_positions_that_are_not_indexed": 859554
+    },
+    {
+      "bytes": 4273777,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 3034,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 3034,
+      "positions": 644723,
+      "runs": 1517,
+      "seams": {
+        "first_seams": 0,
+        "seams": 3,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 24,
+          "5": 30,
+          "6": 36,
+          "8": 48
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 298195,
+      "words_with_positions_that_are_not_indexed": 644834
+    },
+    {
+      "bytes": 1717974,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 642,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 642,
+      "positions": 257433,
+      "runs": 321,
+      "seams": {
+        "first_seams": 0,
+        "seams": 0,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 100373,
+      "words_with_positions_that_are_not_indexed": 257452
+    },
+    {
+      "bytes": 382365,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 1299,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 1297,
+      "positions": 85950,
+      "runs": 431,
+      "seams": {
+        "first_seams": 1,
+        "seams": 8,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 64,
+          "5": 80,
+          "6": 96,
+          "8": 128
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 46533,
+      "words_with_positions_that_are_not_indexed": 85950
+    },
+    {
+      "bytes": 2547175,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 5272,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 5272,
+      "positions": 425808,
+      "runs": 1678,
+      "seams": {
+        "first_seams": 2,
+        "seams": 26,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 208,
+          "5": 260,
+          "6": 312,
+          "8": 416
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 16,
+          "5": 20,
+          "6": 24,
+          "8": 32
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 224373,
+      "words_with_positions_that_are_not_indexed": 425906
+    },
+    {
+      "bytes": 7581187,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 8744,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 8742,
+      "positions": 1131438,
+      "runs": 2575,
+      "seams": {
+        "first_seams": 2,
+        "seams": 15,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 120,
+          "5": 150,
+          "6": 180,
+          "8": 240
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 16,
+          "5": 20,
+          "6": 24,
+          "8": 32
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 517526,
+      "words_with_positions_that_are_not_indexed": 1131693
+    },
+    {
+      "bytes": 6590370,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 4301,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 4301,
+      "positions": 968501,
+      "runs": 1178,
+      "seams": {
+        "first_seams": 0,
+        "seams": 2,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 16,
+          "5": 20,
+          "6": 24,
+          "8": 32
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 332696,
+      "words_with_positions_that_are_not_indexed": 968664
+    },
+    {
+      "bytes": 44473,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 126,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 125,
+      "positions": 8984,
+      "runs": 25,
+      "seams": {
+        "first_seams": 0,
+        "seams": 3,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 24,
+          "5": 30,
+          "6": 36,
+          "8": 46
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 4465,
+      "words_with_positions_that_are_not_indexed": 8984
+    },
+    {
+      "bytes": 2355346,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 3849,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 3848,
+      "positions": 359709,
+      "runs": 681,
+      "seams": {
+        "first_seams": 0,
+        "seams": 12,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 96,
+          "5": 120,
+          "6": 144,
+          "8": 192
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 0,
+          "5": 0,
+          "6": 0,
+          "8": 0
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 156060,
+      "words_with_positions_that_are_not_indexed": 359719
+    },
+    {
+      "bytes": 47812682,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 42217,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 42047,
+      "positions": 6775426,
+      "runs": 4347,
+      "seams": {
+        "first_seams": 2,
+        "seams": 224,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1789,
+          "5": 2236,
+          "6": 2682,
+          "8": 3572
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 16,
+          "5": 20,
+          "6": 24,
+          "8": 32
+        }
+      },
+      "where": "the whole text",
+      "words_in_the_words_field": 1964764,
+      "words_with_positions_that_are_not_indexed": 6776335
+    },
+    {
+      "bytes": 1949,
+      "bytes_of_the_run": "under 256",
+      "pieces": 9,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 9,
+      "positions": 215,
+      "runs": 9,
+      "seams": {
+        "first_seams": 9,
+        "seams": 9,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 72,
+          "5": 90,
+          "6": 107,
+          "8": 141
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 72,
+          "5": 90,
+          "6": 107,
+          "8": 141
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 124,
+      "words_with_positions_that_are_not_indexed": 215
+    },
+    {
+      "bytes": 9356013,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 24131,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 24131,
+      "positions": 1494880,
+      "runs": 24131,
+      "seams": {
+        "first_seams": 24131,
+        "seams": 24131,
+        "seams_with_no_word_on_one_side": 4,
+        "stitch_words_by_size": {
+          "4": 192655,
+          "5": 240627,
+          "6": 288535,
+          "8": 384156
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 192655,
+          "5": 240627,
+          "6": 288535,
+          "8": 384156
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 616144,
+      "words_with_positions_that_are_not_indexed": 1495137
+    },
+    {
+      "bytes": 3680165,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 5299,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 5299,
+      "positions": 557677,
+      "runs": 5299,
+      "seams": {
+        "first_seams": 5299,
+        "seams": 5299,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 42322,
+          "5": 52858,
+          "6": 63355,
+          "8": 84273
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 42322,
+          "5": 52858,
+          "6": 63355,
+          "8": 84273
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 219666,
+      "words_with_positions_that_are_not_indexed": 558111
+    },
+    {
+      "bytes": 2965774,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 2587,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 2587,
+      "positions": 881856,
+      "runs": 2587,
+      "seams": {
+        "first_seams": 2587,
+        "seams": 2587,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 20632,
+          "5": 25763,
+          "6": 30882,
+          "8": 41084
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 20632,
+          "5": 25763,
+          "6": 30882,
+          "8": 41084
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 268448,
+      "words_with_positions_that_are_not_indexed": 881858
+    },
+    {
+      "bytes": 12903,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 5,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 5,
+      "positions": 1676,
+      "runs": 5,
+      "seams": {
+        "first_seams": 5,
+        "seams": 5,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 40,
+          "5": 50,
+          "6": 60,
+          "8": 78
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 40,
+          "5": 50,
+          "6": 60,
+          "8": 78
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 557,
+      "words_with_positions_that_are_not_indexed": 1676
+    },
+    {
+      "bytes": 4303,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 1,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 1,
+      "positions": 463,
+      "runs": 1,
+      "seams": {
+        "first_seams": 1,
+        "seams": 1,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 46,
+      "words_with_positions_that_are_not_indexed": 464
+    },
+    {
+      "bytes": 734336,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 3620,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 3615,
+      "positions": 120837,
+      "runs": 1810,
+      "seams": {
+        "first_seams": 1817,
+        "seams": 1820,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 14527,
+          "5": 18147,
+          "6": 21765,
+          "8": 28979
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 14503,
+          "5": 18117,
+          "6": 21729,
+          "8": 28931
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 48615,
+      "words_with_positions_that_are_not_indexed": 120858
+    },
+    {
+      "bytes": 1517465,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 4044,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 4035,
+      "positions": 270211,
+      "runs": 2022,
+      "seams": {
+        "first_seams": 2043,
+        "seams": 2060,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 16432,
+          "5": 20510,
+          "6": 24578,
+          "8": 32677
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 16296,
+          "5": 20340,
+          "6": 24374,
+          "8": 32405
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 99203,
+      "words_with_positions_that_are_not_indexed": 270329
+    },
+    {
+      "bytes": 3041932,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 5298,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 5294,
+      "positions": 901286,
+      "runs": 2649,
+      "seams": {
+        "first_seams": 2660,
+        "seams": 2676,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 21337,
+          "5": 26647,
+          "6": 31945,
+          "8": 42498
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 21209,
+          "5": 26487,
+          "6": 31753,
+          "8": 42242
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 275755,
+      "words_with_positions_that_are_not_indexed": 901289
+    },
+    {
+      "bytes": 87652,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 66,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 63,
+      "positions": 11680,
+      "runs": 33,
+      "seams": {
+        "first_seams": 37,
+        "seams": 40,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 316,
+          "5": 394,
+          "6": 472,
+          "8": 628
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 292,
+          "5": 364,
+          "6": 436,
+          "8": 580
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 3997,
+      "words_with_positions_that_are_not_indexed": 11680
+    },
+    {
+      "bytes": 14169,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 6,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 6,
+      "positions": 2356,
+      "runs": 3,
+      "seams": {
+        "first_seams": 4,
+        "seams": 4,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 32,
+          "5": 39,
+          "6": 45,
+          "8": 57
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 32,
+          "5": 39,
+          "6": 45,
+          "8": 57
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 955,
+      "words_with_positions_that_are_not_indexed": 2356
+    },
+    {
+      "bytes": 75286,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 262,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 262,
+      "positions": 17703,
+      "runs": 87,
+      "seams": {
+        "first_seams": 88,
+        "seams": 91,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 723,
+          "5": 903,
+          "6": 1083,
+          "8": 1441
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 699,
+          "5": 873,
+          "6": 1047,
+          "8": 1393
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 5603,
+      "words_with_positions_that_are_not_indexed": 17705
+    },
+    {
+      "bytes": 808537,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 2100,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 2093,
+      "positions": 231465,
+      "runs": 684,
+      "seams": {
+        "first_seams": 692,
+        "seams": 719,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 5733,
+          "5": 7158,
+          "6": 8580,
+          "8": 11412
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 5517,
+          "5": 6888,
+          "6": 8256,
+          "8": 10980
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 71357,
+      "words_with_positions_that_are_not_indexed": 231465
+    },
+    {
+      "bytes": 182857,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 208,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 198,
+      "positions": 27155,
+      "runs": 63,
+      "seams": {
+        "first_seams": 75,
+        "seams": 97,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 770,
+          "5": 962,
+          "6": 1153,
+          "8": 1532
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 594,
+          "5": 742,
+          "6": 889,
+          "8": 1180
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 8441,
+      "words_with_positions_that_are_not_indexed": 27158
+    },
+    {
+      "bytes": 77154,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 57,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 55,
+      "positions": 13038,
+      "runs": 15,
+      "seams": {
+        "first_seams": 18,
+        "seams": 22,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 176,
+          "5": 220,
+          "6": 264,
+          "8": 352
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 144,
+          "5": 180,
+          "6": 216,
+          "8": 288
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 3094,
+      "words_with_positions_that_are_not_indexed": 13038
+    },
+    {
+      "bytes": 3703,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 10,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 10,
+      "positions": 507,
+      "runs": 2,
+      "seams": {
+        "first_seams": 3,
+        "seams": 3,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 21,
+          "5": 26,
+          "6": 31,
+          "8": 41
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 21,
+          "5": 26,
+          "6": 31,
+          "8": 41
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 274,
+      "words_with_positions_that_are_not_indexed": 507
+    },
+    {
+      "bytes": 35978,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 61,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 61,
+      "positions": 5574,
+      "runs": 11,
+      "seams": {
+        "first_seams": 14,
+        "seams": 24,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 192,
+          "5": 240,
+          "6": 288,
+          "8": 384
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 112,
+          "5": 140,
+          "6": 168,
+          "8": 224
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 1543,
+      "words_with_positions_that_are_not_indexed": 5574
+    },
+    {
+      "bytes": 381237,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 365,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 329,
+      "positions": 51066,
+      "runs": 45,
+      "seams": {
+        "first_seams": 56,
+        "seams": 83,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 658,
+          "5": 820,
+          "6": 981,
+          "8": 1302
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 442,
+          "5": 550,
+          "6": 657,
+          "8": 870
+        }
+      },
+      "where": "the start of the text",
+      "words_in_the_words_field": 13012,
+      "words_with_positions_that_are_not_indexed": 51066
+    },
+    {
+      "bytes": 73354,
+      "bytes_of_the_run": "under 256",
+      "pieces": 764,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 718,
+      "positions": 12616,
+      "runs": 764,
+      "seams": {
+        "first_seams": 764,
+        "seams": 764,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 5824,
+          "5": 7170,
+          "6": 8486,
+          "8": 11026
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 5824,
+          "5": 7170,
+          "6": 8486,
+          "8": 11026
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 5235,
+      "words_with_positions_that_are_not_indexed": 12617
+    },
+    {
+      "bytes": 87514,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 243,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 228,
+      "positions": 13335,
+      "runs": 243,
+      "seams": {
+        "first_seams": 243,
+        "seams": 243,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1945,
+          "5": 2431,
+          "6": 2917,
+          "8": 3889
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1945,
+          "5": 2431,
+          "6": 2917,
+          "8": 3889
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 5359,
+      "words_with_positions_that_are_not_indexed": 13336
+    },
+    {
+      "bytes": 128880,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 184,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 176,
+      "positions": 20256,
+      "runs": 184,
+      "seams": {
+        "first_seams": 184,
+        "seams": 184,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1472,
+          "5": 1840,
+          "6": 2208,
+          "8": 2944
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1472,
+          "5": 1840,
+          "6": 2208,
+          "8": 2944
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 7925,
+      "words_with_positions_that_are_not_indexed": 20256
+    },
+    {
+      "bytes": 100345,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 70,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 68,
+      "positions": 14632,
+      "runs": 70,
+      "seams": {
+        "first_seams": 70,
+        "seams": 70,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 560,
+          "5": 700,
+          "6": 840,
+          "8": 1120
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 560,
+          "5": 700,
+          "6": 840,
+          "8": 1120
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 4660,
+      "words_with_positions_that_are_not_indexed": 14640
+    },
+    {
+      "bytes": 43403,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 16,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 16,
+      "positions": 6234,
+      "runs": 16,
+      "seams": {
+        "first_seams": 16,
+        "seams": 16,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 128,
+          "5": 160,
+          "6": 192,
+          "8": 256
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 128,
+          "5": 160,
+          "6": 192,
+          "8": 256
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 1472,
+      "words_with_positions_that_are_not_indexed": 6234
+    },
+    {
+      "bytes": 4324,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 1,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 1,
+      "positions": 718,
+      "runs": 1,
+      "seams": {
+        "first_seams": 1,
+        "seams": 1,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 8,
+          "5": 10,
+          "6": 12,
+          "8": 16
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 249,
+      "words_with_positions_that_are_not_indexed": 718
+    },
+    {
+      "bytes": 14457,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 70,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 65,
+      "positions": 2215,
+      "runs": 35,
+      "seams": {
+        "first_seams": 35,
+        "seams": 42,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 336,
+          "5": 420,
+          "6": 503,
+          "8": 669
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 280,
+          "5": 350,
+          "6": 420,
+          "8": 560
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 816,
+      "words_with_positions_that_are_not_indexed": 2215
+    },
+    {
+      "bytes": 63902,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 170,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 155,
+      "positions": 9863,
+      "runs": 85,
+      "seams": {
+        "first_seams": 85,
+        "seams": 93,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 744,
+          "5": 930,
+          "6": 1116,
+          "8": 1488
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 680,
+          "5": 850,
+          "6": 1020,
+          "8": 1360
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 3326,
+      "words_with_positions_that_are_not_indexed": 9866
+    },
+    {
+      "bytes": 139323,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 194,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 175,
+      "positions": 20504,
+      "runs": 97,
+      "seams": {
+        "first_seams": 97,
+        "seams": 104,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 832,
+          "5": 1040,
+          "6": 1248,
+          "8": 1664
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 776,
+          "5": 970,
+          "6": 1164,
+          "8": 1552
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 6685,
+      "words_with_positions_that_are_not_indexed": 20504
+    },
+    {
+      "bytes": 102278,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 80,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 79,
+      "positions": 14093,
+      "runs": 40,
+      "seams": {
+        "first_seams": 40,
+        "seams": 45,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 360,
+          "5": 450,
+          "6": 540,
+          "8": 720
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 320,
+          "5": 400,
+          "6": 480,
+          "8": 640
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 4905,
+      "words_with_positions_that_are_not_indexed": 14093
+    },
+    {
+      "bytes": 18329,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 8,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 6,
+      "positions": 2842,
+      "runs": 4,
+      "seams": {
+        "first_seams": 4,
+        "seams": 5,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 40,
+          "5": 50,
+          "6": 60,
+          "8": 80
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 32,
+          "5": 40,
+          "6": 48,
+          "8": 64
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 585,
+      "words_with_positions_that_are_not_indexed": 2842
+    },
+    {
+      "bytes": 8318,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 27,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 27,
+      "positions": 1241,
+      "runs": 9,
+      "seams": {
+        "first_seams": 9,
+        "seams": 12,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 96,
+          "5": 120,
+          "6": 144,
+          "8": 192
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 72,
+          "5": 90,
+          "6": 108,
+          "8": 144
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 395,
+      "words_with_positions_that_are_not_indexed": 1241
+    },
+    {
+      "bytes": 53049,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 112,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 104,
+      "positions": 8811,
+      "runs": 34,
+      "seams": {
+        "first_seams": 34,
+        "seams": 41,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 328,
+          "5": 410,
+          "6": 492,
+          "8": 656
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 272,
+          "5": 340,
+          "6": 408,
+          "8": 544
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 2756,
+      "words_with_positions_that_are_not_indexed": 8814
+    },
+    {
+      "bytes": 147064,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 170,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 157,
+      "positions": 20904,
+      "runs": 51,
+      "seams": {
+        "first_seams": 51,
+        "seams": 64,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 512,
+          "5": 640,
+          "6": 768,
+          "8": 1024
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 408,
+          "5": 510,
+          "6": 612,
+          "8": 816
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 6478,
+      "words_with_positions_that_are_not_indexed": 20904
+    },
+    {
+      "bytes": 122477,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 85,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 74,
+      "positions": 16958,
+      "runs": 22,
+      "seams": {
+        "first_seams": 22,
+        "seams": 25,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 200,
+          "5": 250,
+          "6": 300,
+          "8": 400
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 176,
+          "5": 220,
+          "6": 264,
+          "8": 352
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 4609,
+      "words_with_positions_that_are_not_indexed": 16958
+    },
+    {
+      "bytes": 35296,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 59,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 47,
+      "positions": 5094,
+      "runs": 11,
+      "seams": {
+        "first_seams": 11,
+        "seams": 13,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 104,
+          "5": 130,
+          "6": 156,
+          "8": 208
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 88,
+          "5": 110,
+          "6": 132,
+          "8": 176
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 1187,
+      "words_with_positions_that_are_not_indexed": 5094
+    },
+    {
+      "bytes": 381690,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 353,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 335,
+      "positions": 51787,
+      "runs": 46,
+      "seams": {
+        "first_seams": 47,
+        "seams": 59,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 472,
+          "5": 590,
+          "6": 708,
+          "8": 944
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 376,
+          "5": 470,
+          "6": 564,
+          "8": 752
+        }
+      },
+      "where": "the end of the text",
+      "words_in_the_words_field": 13328,
+      "words_with_positions_that_are_not_indexed": 51789
+    },
+    {
+      "bytes": 33461,
+      "bytes_of_the_run": "under 256",
+      "pieces": 277,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 242,
+      "positions": 5364,
+      "runs": 277,
+      "seams": {
+        "first_seams": 554,
+        "seams": 554,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 4411,
+          "5": 5503,
+          "6": 6590,
+          "8": 8753
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 4411,
+          "5": 5503,
+          "6": 6590,
+          "8": 8753
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 1488,
+      "words_with_positions_that_are_not_indexed": 5364
+    },
+    {
+      "bytes": 193850,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 532,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 427,
+      "positions": 26430,
+      "runs": 532,
+      "seams": {
+        "first_seams": 1064,
+        "seams": 1064,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 8482,
+          "5": 10593,
+          "6": 12705,
+          "8": 16916
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 8482,
+          "5": 10593,
+          "6": 12705,
+          "8": 16916
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 5434,
+      "words_with_positions_that_are_not_indexed": 26439
+    },
+    {
+      "bytes": 196238,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 281,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 221,
+      "positions": 24707,
+      "runs": 281,
+      "seams": {
+        "first_seams": 562,
+        "seams": 562,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 4493,
+          "5": 5615,
+          "6": 6735,
+          "8": 8967
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 4493,
+          "5": 5615,
+          "6": 6735,
+          "8": 8967
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 5730,
+      "words_with_positions_that_are_not_indexed": 24713
+    },
+    {
+      "bytes": 185161,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 133,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 107,
+      "positions": 23233,
+      "runs": 133,
+      "seams": {
+        "first_seams": 266,
+        "seams": 266,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 2126,
+          "5": 2656,
+          "6": 3184,
+          "8": 4235
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 2126,
+          "5": 2656,
+          "6": 3184,
+          "8": 4235
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 4603,
+      "words_with_positions_that_are_not_indexed": 23235
+    },
+    {
+      "bytes": 63276,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 26,
+      "pieces_in_the_run": "1",
+      "pointer_terms": 21,
+      "positions": 8245,
+      "runs": 26,
+      "seams": {
+        "first_seams": 52,
+        "seams": 52,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 413,
+          "5": 516,
+          "6": 619,
+          "8": 825
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 413,
+          "5": 516,
+          "6": 619,
+          "8": 825
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 1208,
+      "words_with_positions_that_are_not_indexed": 8245
+    },
+    {
+      "bytes": 2158,
+      "bytes_of_the_run": "256 to 511",
+      "pieces": 10,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 10,
+      "positions": 380,
+      "runs": 5,
+      "seams": {
+        "first_seams": 10,
+        "seams": 12,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 96,
+          "5": 120,
+          "6": 144,
+          "8": 192
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 80,
+          "5": 100,
+          "6": 120,
+          "8": 160
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 173,
+      "words_with_positions_that_are_not_indexed": 380
+    },
+    {
+      "bytes": 68057,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 178,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 164,
+      "positions": 8884,
+      "runs": 89,
+      "seams": {
+        "first_seams": 179,
+        "seams": 189,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1512,
+          "5": 1889,
+          "6": 2266,
+          "8": 3017
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1432,
+          "5": 1789,
+          "6": 2146,
+          "8": 2857
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 1971,
+      "words_with_positions_that_are_not_indexed": 8885
+    },
+    {
+      "bytes": 171777,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 230,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 180,
+      "positions": 22143,
+      "runs": 115,
+      "seams": {
+        "first_seams": 233,
+        "seams": 247,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1974,
+          "5": 2466,
+          "6": 2957,
+          "8": 3938
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1862,
+          "5": 2326,
+          "6": 2789,
+          "8": 3714
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 5006,
+      "words_with_positions_that_are_not_indexed": 22147
+    },
+    {
+      "bytes": 200339,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 152,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 111,
+      "positions": 25117,
+      "runs": 76,
+      "seams": {
+        "first_seams": 152,
+        "seams": 160,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1280,
+          "5": 1600,
+          "6": 1919,
+          "8": 2556
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1216,
+          "5": 1520,
+          "6": 1823,
+          "8": 2428
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 5436,
+      "words_with_positions_that_are_not_indexed": 25118
+    },
+    {
+      "bytes": 14799,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 6,
+      "pieces_in_the_run": "2",
+      "pointer_terms": 4,
+      "positions": 1658,
+      "runs": 3,
+      "seams": {
+        "first_seams": 6,
+        "seams": 7,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 56,
+          "5": 70,
+          "6": 84,
+          "8": 112
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 48,
+          "5": 60,
+          "6": 72,
+          "8": 96
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 408,
+      "words_with_positions_that_are_not_indexed": 1658
+    },
+    {
+      "bytes": 2604,
+      "bytes_of_the_run": "512 to 1,023",
+      "pieces": 9,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 3,
+      "positions": 185,
+      "runs": 3,
+      "seams": {
+        "first_seams": 6,
+        "seams": 6,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 48,
+          "5": 60,
+          "6": 72,
+          "8": 96
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 48,
+          "5": 60,
+          "6": 72,
+          "8": 96
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 60,
+      "words_with_positions_that_are_not_indexed": 185
+    },
+    {
+      "bytes": 80272,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 159,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 128,
+      "positions": 10955,
+      "runs": 51,
+      "seams": {
+        "first_seams": 102,
+        "seams": 108,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 861,
+          "5": 1075,
+          "6": 1288,
+          "8": 1712
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 813,
+          "5": 1015,
+          "6": 1216,
+          "8": 1616
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 2413,
+      "words_with_positions_that_are_not_indexed": 10956
+    },
+    {
+      "bytes": 217130,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 255,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 191,
+      "positions": 28193,
+      "runs": 78,
+      "seams": {
+        "first_seams": 156,
+        "seams": 166,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 1326,
+          "5": 1656,
+          "6": 1985,
+          "8": 2643
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 1246,
+          "5": 1556,
+          "6": 1865,
+          "8": 2483
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 4631,
+      "words_with_positions_that_are_not_indexed": 28195
+    },
+    {
+      "bytes": 73354,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 53,
+      "pieces_in_the_run": "3 to 4",
+      "pointer_terms": 46,
+      "positions": 8850,
+      "runs": 14,
+      "seams": {
+        "first_seams": 28,
+        "seams": 34,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 272,
+          "5": 339,
+          "6": 406,
+          "8": 538
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 224,
+          "5": 279,
+          "6": 334,
+          "8": 442
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 1371,
+      "words_with_positions_that_are_not_indexed": 8850
+    },
+    {
+      "bytes": 3155,
+      "bytes_of_the_run": "1,024 to 2,047",
+      "pieces": 10,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 7,
+      "positions": 438,
+      "runs": 2,
+      "seams": {
+        "first_seams": 4,
+        "seams": 6,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 48,
+          "5": 60,
+          "6": 72,
+          "8": 96
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 32,
+          "5": 40,
+          "6": 48,
+          "8": 64
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 51,
+      "words_with_positions_that_are_not_indexed": 438
+    },
+    {
+      "bytes": 42369,
+      "bytes_of_the_run": "2,048 to 4,095",
+      "pieces": 82,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 40,
+      "positions": 6306,
+      "runs": 15,
+      "seams": {
+        "first_seams": 30,
+        "seams": 67,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 533,
+          "5": 666,
+          "6": 799,
+          "8": 1065
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 237,
+          "5": 296,
+          "6": 355,
+          "8": 473
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 550,
+      "words_with_positions_that_are_not_indexed": 6306
+    },
+    {
+      "bytes": 192050,
+      "bytes_of_the_run": "4,096 or more",
+      "pieces": 212,
+      "pieces_in_the_run": "5 or more",
+      "pointer_terms": 130,
+      "positions": 25548,
+      "runs": 28,
+      "seams": {
+        "first_seams": 56,
+        "seams": 117,
+        "seams_with_no_word_on_one_side": 0,
+        "stitch_words_by_size": {
+          "4": 936,
+          "5": 1169,
+          "6": 1402,
+          "8": 1868
+        },
+        "stitch_words_of_the_first_seams_by_size": {
+          "4": 448,
+          "5": 559,
+          "6": 670,
+          "8": 892
+        }
+      },
+      "where": "between two own pieces",
+      "words_in_the_words_field": 5138,
+      "words_with_positions_that_are_not_indexed": 25548
+    }
+  ],
+  "seams": {
+    "all": {
+      "first_seams": 44730,
+      "seams": 45426,
+      "seams_with_no_word_on_one_side": 4,
+      "stitch_words_by_size": {
+        "4": 362319,
+        "5": 452411,
+        "6": 542309,
+        "8": 721531
+      },
+      "stitch_words_of_the_first_seams_by_size": {
+        "4": 356758,
+        "5": 445462,
+        "6": 533974,
+        "8": 710431
+      }
+    },
+    "between_two_pointer_pieces": {
+      "first_seams": 106,
+      "seams": 802,
+      "seams_with_no_word_on_one_side": 0,
+      "stitch_words_by_size": {
+        "4": 6405,
+        "5": 8003,
+        "6": 9595,
+        "8": 12772
+      },
+      "stitch_words_of_the_first_seams_by_size": {
+        "4": 844,
+        "5": 1054,
+        "6": 1260,
+        "8": 1672
+      }
+    },
+    "from_a_pointer_piece_to_an_own_piece": {
+      "first_seams": 41184,
+      "seams": 41184,
+      "seams_with_no_word_on_one_side": 4,
+      "stitch_words_by_size": {
+        "4": 328679,
+        "5": 410475,
+        "6": 492113,
+        "8": 654911
+      },
+      "stitch_words_of_the_first_seams_by_size": {
+        "4": 328679,
+        "5": 410475,
+        "6": 492113,
+        "8": 654911
+      }
+    },
+    "from_an_own_piece_to_a_pointer_piece": {
+      "first_seams": 3440,
+      "seams": 3440,
+      "seams_with_no_word_on_one_side": 0,
+      "stitch_words_by_size": {
+        "4": 27235,
+        "5": 33933,
+        "6": 40601,
+        "8": 53848
+      },
+      "stitch_words_of_the_first_seams_by_size": {
+        "4": 27235,
+        "5": 33933,
+        "6": 40601,
+        "8": 53848
+      }
+    }
+  },
+  "stitch_sizes": [
+    4,
+    5,
+    6,
+    8
+  ],
+  "totals": {
+    "bytes_of_new_pieces": 575667830,
+    "bytes_of_texts_cut": 705497247,
+    "different_words": 921473,
+    "new_pieces": 800002,
+    "pieces_named_by_recipes": 977994,
+    "pointers_named_by_recipes": 177992,
+    "spans": 454445,
+    "texts_cut": 501323,
+    "texts_with_a_pointer": 99405,
+    "words_of_own_pieces": 96029428
+  },
+  "what": "magpie-bench pieces-classes (bench/magpie/src/pieces/classes.rs): ANU-72 step 1f, the measurement before a rule. One pass over the data file with the cutter and the table of each trace, as `magpie-bench pieces ... stay` makes them. Counts only: no index, no bytes, no times. A run is the pointer pieces of a text that follow each other with no own piece between them. `words_with_positions_that_are_not_indexed`: the words of the run (a word twice counts twice): the index of today has each with a position. `words_in_the_words_field`: the words of the run that the own text of that text field does not have, each once for a text. `pointer_terms`: the pieces of the run that the span does not point to yet. `seams`: the seams inside the run and at its ends (where an own piece is). A seam is FIRST when no earlier text of the trace and hour has the same two pieces one after the other. `stitch_words_by_size`: the words that a stitch of that many positions on each side of the seam holds."
+}
