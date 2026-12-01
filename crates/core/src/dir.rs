@@ -115,6 +115,7 @@ impl Directory for IndexDir {
         // is only left behind: no drive flush for it.
         let quick = path == Path::new(".managed.json");
         if path == Path::new(META) {
+            crate::store::testing::hold(2);
             let pause = crate::store::testing::META_SAVE_PAUSE_MS.load(Ordering::Relaxed);
             if pause > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(pause));

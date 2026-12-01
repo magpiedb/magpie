@@ -63,6 +63,13 @@ pub mod internals {
     /// The analyzer of the store's text fields, and its marks (schema 10; before: only in the bench, as `stay_analyzer`).
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
 
+    /// The writer lock of a store folder (`store::WriterLock`), for code of this repo that changes files of a
+    /// store folder before it opens the store (the S3 writer when it downloads a store). It is free again when the
+    /// value is dropped; `Store::open` takes it by itself.
+    pub fn writer_lock(dir: &std::path::Path) -> crate::Result<impl Sized> {
+        crate::store::WriterLock::acquire(dir)
+    }
+
     /// The schema of both indexes of a store, with every field. The bench puts its own fields after these (and
     /// takes the store's fields of pieces where it has the same field).
     pub fn store_schema() -> tantivy::schema::Schema {

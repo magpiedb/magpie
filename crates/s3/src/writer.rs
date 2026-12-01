@@ -208,6 +208,9 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     std::fs::create_dir_all(dir)?;
     let lock = File::create(dir.join(LOCK))?;
     lock.try_lock().map_err(|_| format!("{show}: another process writes this folder to a bucket"))?;
+    // And no store may be open on the folder as a writer while this decides and downloads: a plain writer (no
+    // bucket) does not know the lock above. Free again at the end of this function: `Store::open` then takes it.
+    let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{show}: {e}"))?;
     if !bucket.refuses_a_second_create(&id)? {
         return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
     }

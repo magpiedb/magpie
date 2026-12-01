@@ -176,6 +176,7 @@ impl Wal {
         // or a commit would delete the file that new records are going into.
         let next_seq = last_seq + 1;
         let current = file_for(&dir, next_seq);
+        crate::store::testing::hold(3);
         let file = Arc::new(OpenOptions::new().create(true).write(true).truncate(true).open(&current)?);
         let flusher = Arc::new(Flusher::default());
         flusher.mark(last_seq); // everything read back from the files is on disk

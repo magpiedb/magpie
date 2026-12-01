@@ -596,11 +596,22 @@ pub mod testing {
     pub static PURGE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// How often a merge of `purge_deleted` lost such a race, in this process.
     pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    /// `Store::open` of a writer stops after it has read the commit numbers of the two indexes, and waits there
-    /// while this is true (`WAITING_IN_OPEN` then says that an open is there). For the test of a second writer on a
-    /// live store: its own test file, because every open of the process waits.
-    pub static HOLD_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    pub static WAITING_IN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// A thread that sets `HOLD_AT` stops at that place of its next `Store::open` (once): it sets `HOLD_WAITING` and
+    /// waits until `HOLD_RELEASE` is true. For the tests of two writers on one folder (`tests/second_writer.rs`).
+    /// Places: 1: the commit numbers of the two indexes are read; 2: before the first `meta.json` of a new index is
+    /// written; 3: in the open of the write log, before the new log file is made.
+    pub static HOLD_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub static HOLD_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub(crate) fn hold(at: u8) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if HOLD_AT.get() == at {
+            HOLD_AT.set(0);
+            HOLD_WAITING.store(true, Relaxed);
+            while !HOLD_RELEASE.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
     /// The purge as it was before ANU-65, to count the difference: every segment is written again alone.
     pub static PURGE_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Every save of a `meta.json` takes this much longer (ms). Tantivy takes a merged segment out of its list
@@ -644,6 +655,8 @@ pub mod testing {
         std::array::from_fn(|i| WORK[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     thread_local! {
+        /// See `hold`.
+        pub static HOLD_AT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         /// Stored documents that the lists called on this thread read for previews (`search_query`, `find_traces`,
         /// `find_sessions`, `get_session`): [stored spans (the span index: a read unpacks a block of
         /// `Options::docstore_block_bytes`), summaries (the traces index: small blocks)]. Counts, not times (ANU-71).
@@ -1971,6 +1984,8 @@ struct Front {
     thread: Mutex<Option<JoinHandle<()>>>,
     durability: Durability,
     max_queued_bytes: usize,
+    /// The last field: freed after everything above (`Store::stop` has joined the writer thread before).
+    _lock: WriterLock,
 }
 
 /// The callers' end of the queue to the writer thread. The thread ends when this is empty and the queue is too, so
@@ -1979,6 +1994,32 @@ type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
 
 fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
+}
+
+/// The file of `WriterLock`, in the store folder.
+const WRITER_LOCK: &str = ".magpie-writer.lock";
+
+/// One writer for a store folder, across processes and inside one: a lock of the operating system on a file in
+/// the folder. A writer `open` takes it BEFORE it reads or changes anything in the folder, and the store holds it
+/// until its writer thread has ended. The system frees it when the process ends, however it ends.
+///
+/// The two writer locks of Tantivy are not enough: an open has work to do before it can ask for them (it makes
+/// the indexes of a new store, it reads the commit numbers, it opens the write log). A second writer that was
+/// refused only there had already changed files of the live store, or went on with numbers that were old by the
+/// time it got the locks (`tests/second_writer.rs`: four ways to lose an accepted write).
+pub(crate) struct WriterLock(#[allow(dead_code)] fs::File);
+
+impl WriterLock {
+    pub(crate) fn acquire(dir: &Path) -> Result<WriterLock> {
+        fs::create_dir_all(dir)?;
+        // A leading dot: Tantivy never lists or deletes such a file. Never truncated: it holds nothing.
+        let file = fs::OpenOptions::new().create(true).append(true).open(dir.join(WRITER_LOCK))?;
+        match file.try_lock() {
+            Ok(()) => Ok(WriterLock(file)),
+            Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
 }
 
 /// Threads for queries that visit many documents in many segments.
@@ -2003,6 +2044,8 @@ impl Store {
             let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
             return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
         }
+        // One writer, before this open reads or changes anything in the folder.
+        let lock = WriterLock::acquire(&path)?;
         let cut = testing::CUT_TEXTS.get();
         let commits = Arc::new(Commits::default());
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
@@ -2032,12 +2075,7 @@ impl Store {
         let (reader, treader) = (reader(&index)?, reader(&tindex)?);
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
-        if testing::HOLD_OPEN.load(Relaxed) {
-            testing::WAITING_IN_OPEN.store(true, Relaxed);
-            while testing::HOLD_OPEN.load(Relaxed) {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
+        testing::hold(1);
         let front = {
             // The writer locks FIRST. `Wal::open` deletes log files that the last commit covers and starts a new one:
             // a second writer on a live store must be refused before it gets there. It once opened the log with
@@ -2159,6 +2197,7 @@ impl Store {
                 thread: Mutex::new(Some(thread)),
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
+                _lock: lock,
             })
         };
         Ok(Store {
