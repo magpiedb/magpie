@@ -48,6 +48,12 @@ impl IndexDir {
         self.commits = Some((commits.clone(), index));
         self
     }
+
+    /// For one change of a file of the folder: refused when the writer store of this folder is closed
+    /// (`store::Fence`). The guard is held until the change is done. A folder of a read-only store has no fence.
+    fn enter(&self) -> io::Result<Option<std::sync::RwLockReadGuard<'_, bool>>> {
+        self.commits.as_ref().map(|(c, _)| c.fence().enter()).transpose()
+    }
 }
 
 /// Moves a file's data to the disk. On macOS without flushing the drive's cache (`fsync`, not `F_FULLFSYNC`).
@@ -91,6 +97,7 @@ impl Directory for IndexDir {
     }
 
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        let _open = self.enter().map_err(|e| DeleteError::IoError { io_error: Arc::new(e), filepath: path.to_path_buf() })?;
         self.inner.delete(path)
     }
 
@@ -99,6 +106,9 @@ impl Directory for IndexDir {
     }
 
     fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        // Only the making of the file is fenced: an old thread that has a file open can still write into it. Such a
+        // file is in no `meta.json`; the next open of the folder deletes it (`remove_unfinished`).
+        let _open = self.enter().map_err(|e| OpenWriteError::wrap_io_error(e, path.to_path_buf()))?;
         let file = OpenOptions::new().write(true).create_new(true).open(self.root.join(path)).map_err(|e| match e.kind() {
             io::ErrorKind::AlreadyExists => OpenWriteError::FileAlreadyExists(path.to_path_buf()),
             _ => OpenWriteError::wrap_io_error(e, path.to_path_buf()),
@@ -115,12 +125,14 @@ impl Directory for IndexDir {
         // is only left behind: no drive flush for it.
         let quick = path == Path::new(".managed.json");
         if path == Path::new(META) {
-            crate::store::testing::before_meta_save();
+            crate::store::testing::before_meta_save(self.commits.as_ref().is_some_and(|(_, i)| *i == 0));
             let pause = crate::store::testing::META_SAVE_PAUSE_MS.load(Ordering::Relaxed);
             if pause > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(pause));
             }
         }
+        // After the test switches above: a merge that a test holds there is not yet in the fence.
+        let _open = self.enter()?;
         // A leading dot: Tantivy never deletes such a file. ponytail: one is left behind after a crash here.
         let tmp = self.root.join(format!(".{}.{}.{}.tmp", path.display(), std::process::id(), TMP.fetch_add(1, Ordering::Relaxed)));
         let res = (|| {

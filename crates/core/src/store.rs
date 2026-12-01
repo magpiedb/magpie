@@ -619,18 +619,21 @@ pub mod testing {
             COMMITTING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
-    /// The next save of a `meta.json` that is not a commit's (the end of a merge) waits as `hold` does, once.
+    /// The next save of a `meta.json` of the SPAN index that is not a commit's (the end of a merge) waits as `hold`
+    /// does, once. (Not the traces index: a test that commits after it would wait for ever behind that merge.)
     pub static HOLD_MERGE_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    /// The merges that the merge rule of this process has started (`CappedMerges`, both indexes).
+    /// The merges that the merge rule of this process has started in span indexes (`CappedMerges`).
     pub static MERGES_STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    /// How often a change of a file was refused because its store was closed (`Fence`).
+    pub static FENCED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// Called before a `meta.json` is saved.
-    pub(crate) fn before_meta_save() {
+    pub(crate) fn before_meta_save(span_index: bool) {
         use std::sync::atomic::Ordering::Relaxed;
         if COMMITTING.load(Relaxed) > 0 {
             return;
         }
         hold(2);
-        if HOLD_MERGE_END.swap(false, Relaxed) {
+        if span_index && HOLD_MERGE_END.load(Relaxed) && HOLD_MERGE_END.swap(false, Relaxed) {
             HOLD_WAITING.store(true, Relaxed);
             while !HOLD_RELEASE.load(Relaxed) {
                 std::thread::sleep(std::time::Duration::from_millis(2));
@@ -1606,6 +1609,10 @@ pub(crate) struct Drained(Option<IndexWriter>);
 
 impl Drained {
     /// Waits for the merges. The writer is gone after this: only as the last thing.
+    ///
+    /// Tantivy's wait can return early, with merges still running: when an indexing worker failed (a full or
+    /// read-only disk), it returns that error before it waits (`index_writer.rs`, `wait_merging_threads`). The
+    /// fence of the store is what keeps such a merge from the folder then (`Fence`).
     fn wait(&mut self) -> tantivy::Result<()> {
         self.0.take().map_or(Ok(()), IndexWriter::wait_merging_threads)
     }
@@ -1819,7 +1826,37 @@ type Hook = Box<dyn Fn(&CommitPoint) + Send + Sync>;
 /// (`Store::on_commit`). Both folders tell it of each `meta.json` they write (`IndexDir::telling`): at a commit,
 /// and when a merge changes the segment list (same commit, other files).
 #[derive(Default)]
-pub(crate) struct Commits(Mutex<CommitsInner>);
+pub(crate) struct Commits(Mutex<CommitsInner>, Fence);
+
+/// The end of a writer store, for its two index folders (`IndexDir`): after `close`, nothing of that store may
+/// change a file of the folder any more. A thread of the old store can still run then (a merge after an indexing
+/// error: Tantivy's wait for merges returns early there; its drop of an index writer never waits). Every change
+/// of a file through `IndexDir` holds the read side while it runs; `close` takes the write side (so it waits for a
+/// change that is in work) and sets the flag. `WriterLock` closes the fence before it frees the folder.
+#[derive(Default)]
+pub(crate) struct Fence(std::sync::RwLock<bool>);
+
+impl Fence {
+    /// For one change of a file: an error when the store is gone, or else a guard to hold until the change is done.
+    pub(crate) fn enter(&self) -> std::io::Result<std::sync::RwLockReadGuard<'_, bool>> {
+        let gone = self.0.read().unwrap_or_else(|e| e.into_inner());
+        if *gone {
+            testing::FENCED.fetch_add(1, Relaxed);
+            return Err(std::io::Error::other("the store that this index writer belonged to is closed: its old threads may not change the folder"));
+        }
+        Ok(gone)
+    }
+
+    fn close(&self) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = true;
+    }
+}
+
+impl Commits {
+    pub(crate) fn fence(&self) -> &Fence {
+        &self.1
+    }
+}
 
 #[derive(Default)]
 struct CommitsInner {
@@ -2084,7 +2121,21 @@ const WRITER_LOCK: &str = ".magpie-writer.lock";
 /// the indexes of a new store, it reads the commit numbers, it opens the write log). A second writer that was
 /// refused only there had already changed files of the live store, or went on with numbers that were old by the
 /// time it got the locks (`tests/second_writer.rs`: four ways to lose an accepted write).
-pub(crate) struct WriterLock(#[allow(dead_code)] fs::File);
+pub(crate) struct WriterLock {
+    /// The fence of the store that holds this lock (none for a lock that is held without a store). Closed in
+    /// `drop`, before the file below is closed and the folder is free.
+    fence: Option<Arc<Commits>>,
+    #[allow(dead_code)]
+    file: fs::File,
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        if let Some(c) = &self.fence {
+            c.fence().close();
+        }
+    }
+}
 
 impl WriterLock {
     pub(crate) fn acquire(dir: &Path) -> Result<WriterLock> {
@@ -2093,7 +2144,7 @@ impl WriterLock {
         // a lock on a file that is open only to append is not given on every system.
         let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
         match file.try_lock() {
-            Ok(()) => Ok(WriterLock(file)),
+            Ok(()) => Ok(WriterLock { fence: None, file }),
             Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
             Err(fs::TryLockError::Error(e)) => Err(e.into()),
         }
@@ -2123,9 +2174,11 @@ impl Store {
             return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
         }
         // One writer, before this open reads or changes anything in the folder.
-        let lock = WriterLock::acquire(&path)?;
+        let mut lock = WriterLock::acquire(&path)?;
         let cut = testing::CUT_TEXTS.get();
         let commits = Arc::new(Commits::default());
+        // From here on, however this open or this store ends: the fence is closed before the folder is free.
+        lock.fence = Some(commits.clone());
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
         let (index, span_seq) = if path.join("meta.json").exists() {

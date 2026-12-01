@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use magpie_s3::{prepare, restore, restore_done, Bucket, Reader, ReaderOptions, Res, WriterOptions};
+use magpie_s3::{prepare, restore, Bucket, Reader, ReaderOptions, Res, WriterOptions};
 use magpiedb::{Durability, Filter, GroupBy, Metric, Options, Score, Sort, Span, Store, StrField, Text, TraceQuery};
 use object_store::{ObjectStoreExt, PutMode, PutOptions, PutResult, UpdateVersion};
 use serde_json::{json, Value};
@@ -166,7 +166,6 @@ fn pull(prefix: &str, cache: &Path, local: &Path) -> Res<Value> {
     let t0 = Instant::now();
     let (m, _) = b.newest()?.ok_or("no manifest")?;
     restore(&b, cache, &m)?;
-    restore_done(cache)?;
     let download_ms = ms(t0);
     let t = Instant::now();
     let store = Store::open(cache, read_only())?;

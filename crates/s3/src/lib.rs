@@ -34,7 +34,7 @@ use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use serde::{Deserialize, Serialize};
 
 pub use reader::{Reader, ReaderOptions};
-pub use writer::{prepare, restore, restore_done, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{prepare, restore, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

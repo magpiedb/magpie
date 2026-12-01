@@ -169,67 +169,115 @@ fn two_writers_on_one_folder() -> Result<()> {
     // old merge put its `meta.json` over the new one. The next open found files missing.
     if only("panic") {
         let d = dir("panic");
-        let live = Store::open(&d, opts())?;
-        testing::HOLD_WAITING.store(false, Relaxed);
-        testing::HOLD_RELEASE.store(false, Relaxed);
-        // Small commits, until the merge rule starts a merge. Then no more commit: the next save of a `meta.json`
-        // is the end of that merge, and it waits there. No clock: the count of started merges says when to stop.
-        testing::HOLD_MERGE_END.store(true, Relaxed);
-        let before = testing::MERGES_STARTED.load(Relaxed);
-        let mut traces = Vec::new();
-        for i in 0..200 {
-            let t = format!("p{i}");
-            live.write((0..20).map(|j| Span::new(&t, format!("s{j}"), "k", i * 100 + j)).collect::<Vec<_>>())?;
-            live.commit()?;
-            traces.push(t);
-            if testing::MERGES_STARTED.load(Relaxed) > before {
-                break;
-            }
-        }
-        assert!(testing::MERGES_STARTED.load(Relaxed) > before, "panic: no merge started in 200 commits: the case needs one");
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
-        while !testing::HOLD_WAITING.load(Relaxed) {
-            assert!(std::time::Instant::now() < end, "panic: a merge started and did not come to its save of meta.json in 120 s");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        // The writer thread panics at this write; then the store is closed on a thread of its own.
+        let (live, traces) = with_a_merge_at_its_end(&d, opts())?;
         testing::PANIC_WRITER_NOW.store(true, Relaxed);
         let _ = live.write(one("lost-with-the-panic"));
-        let closing = std::thread::spawn(move || live.close());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !closing.is_finished() && std::time::Instant::now() < end {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        assert!(live.commit().is_err(), "panic: the writer thread did not panic");
         testing::PANIC_WRITER_NOW.store(false, Relaxed);
-        if closing.is_finished() {
-            // The close did not wait for the merge. What a new store then does must still be there after the old
-            // merge has ended.
-            let _ = closing.join().unwrap();
-            let next = Store::open(&d, opts())?;
-            next.write(one("after"))?;
-            next.commit()?;
-            next.close()?;
-            testing::HOLD_RELEASE.store(true, Relaxed);
-            for _ in 0..40 {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                let st = Store::open(&d, opts()).map_err(|e| Error::InvalidQuery(format!("panic: the store closed while a merge of it still ran, and the merge then changed the folder of the next store: {e}")))?;
-                assert_eq!(st.get_trace("after")?.len(), 1, "panic: the commit of the next store is gone");
-                st.close()?;
-            }
-        } else {
-            // The close waits for the merge, and nobody else gets the folder until then.
-            assert!(internals::writer_lock(&d).is_err(), "panic: the folder is free while a merge of the old store runs");
-            testing::HOLD_RELEASE.store(true, Relaxed);
-            assert!(closing.join().unwrap().is_err(), "panic: the close of a store whose writer panicked said ok");
-            let next = Store::open(&d, opts())?;
-            for t in &traces {
-                assert_eq!(next.get_trace(t)?.len(), 20, "panic: the committed trace {t}");
-            }
-            next.write(one("after"))?;
-            after_a_crash("panic", &d, &["after"])?;
-            next.close()?;
-        }
+        after_the_old_store("panic", &d, live, &traces)?;
         std::fs::remove_dir_all(&d)?;
     }
+    // 6. The same, but the store fails with an error of the disk: the folder cannot be written, and the indexing
+    // thread of the span index fails when its memory is full and it wants to write a segment (before any commit).
+    // Tantivy's wait for the merges then returns that error BEFORE it has waited (`wait_merging_threads` joins the
+    // indexing threads first), so the close does not wait for the merge. What keeps the old merge from the folder
+    // then is the fence of the store.
+    #[cfg(unix)]
+    if only("disk-error") {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("disk-error");
+        // the smallest memory Tantivy takes for an indexing thread: 15 MB
+        let (live, traces) = with_a_merge_at_its_end(&d, Options { writer_heap_bytes: 15_000_000, indexing_threads: 1, ..opts() })?;
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555))?;
+        // 40 MB of text with many different words: more than the indexing thread may hold
+        let mut failed = false;
+        for i in 0..40u64 {
+            let mut big = Span::new("too-much-for-the-memory", format!("s{i}"), "k", 1_000_000 + i as i64);
+            big.input = (0..150_000u64).map(|w| format!("w{} ", i * 1_000_000 + w)).collect();
+            failed |= live.write(vec![big]).is_err();
+        }
+        failed |= live.commit().is_err();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
+        assert!(failed, "disk-error: the store wrote 40 MB into a folder that cannot be written and said ok");
+        after_the_old_store("disk-error", &d, live, &traces)?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// A store with some small commits and one merge that has come to its end and waits there, before its save of
+/// `meta.json` (`testing::HOLD_MERGE_END`). No clock: the count of the merges that the merge rule started says when
+/// to stop committing, so the next save of a `meta.json` that is not a commit's is the end of that merge.
+fn with_a_merge_at_its_end(d: &Path, opts: Options) -> Result<(Store, Vec<String>)> {
+    let live = Store::open(d, opts)?;
+    testing::HOLD_WAITING.store(false, Relaxed);
+    testing::HOLD_RELEASE.store(false, Relaxed);
+    testing::HOLD_MERGE_END.store(true, Relaxed);
+    let before = testing::MERGES_STARTED.load(Relaxed);
+    let mut traces = Vec::new();
+    for i in 0..200 {
+        let t = format!("p{i}");
+        live.write((0..20).map(|j| Span::new(&t, format!("s{j}"), "k", i * 100 + j)).collect::<Vec<_>>())?;
+        live.commit()?;
+        traces.push(t);
+        if testing::MERGES_STARTED.load(Relaxed) > before {
+            break;
+        }
+    }
+    assert!(testing::MERGES_STARTED.load(Relaxed) > before, "no merge started in 200 commits: the case needs one");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !testing::HOLD_WAITING.load(Relaxed) {
+        assert!(std::time::Instant::now() < end, "a merge started and did not come to its save of meta.json in 120 s");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok((live, traces))
+}
+
+/// `live` has failed, and one merge of it waits at its end. The store is closed. Then, whatever the close did:
+/// - if the folder gets free while the old merge still waits, a new store opens it, commits and closes; then the
+///   old merge goes on. It must not change the folder: the next opens find the committed traces of the old store
+///   and the commit of the new one;
+/// - if the close waits for the merge (the folder stays taken), the merge is let go, and the store then opens with
+///   its committed traces.
+fn after_the_old_store(what: &str, d: &Path, live: Store, traces: &[String]) -> Result<()> {
+    let closing = std::thread::spawn(move || live.close());
+    // The folder is free only when the old store is gone. 10 s for that; a close that waits for the held merge
+    // keeps it taken for as long as this test holds the merge.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let next = loop {
+        match Store::open(d, opts()) {
+            Ok(st) => break Some(st),
+            Err(_) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => break None,
+        }
+    };
+    let got_the_folder = next.is_some();
+    if let Some(next) = next {
+        next.write(one("after"))?;
+        next.commit()?;
+        next.close()?;
+        // Now the old merge goes on, next to a store that has committed since. It must be refused at the fence.
+        let refused = testing::FENCED.load(Relaxed);
+        testing::HOLD_RELEASE.store(true, Relaxed);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while testing::FENCED.load(Relaxed) == refused && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(testing::FENCED.load(Relaxed) > refused, "{what}: the folder was free while a merge of the old store still ran, and that merge was not refused at its save of meta.json");
+    } else {
+        testing::HOLD_RELEASE.store(true, Relaxed);
+    }
+    assert!(closing.join().unwrap().is_err(), "{what}: the close of a failed store said ok");
+    for round in 0..3 {
+        let st = Store::open(d, opts()).map_err(|e| Error::InvalidQuery(format!("{what}: the store does not open after its old merge went on (round {round}): {e}")))?;
+        for t in traces {
+            assert_eq!(st.get_trace(t)?.len(), 20, "{what}: the committed trace {t}");
+        }
+        if got_the_folder {
+            assert_eq!(st.get_trace("after")?.len(), 1, "{what}: the commit of the store that came after");
+        }
+        st.close()?;
+    }
+    eprintln!("{what}: {}", if got_the_folder { "the folder got free while the old merge waited; the merge was refused at the fence" } else { "the close waited for the merge" });
     Ok(())
 }

@@ -116,18 +116,22 @@ fn is_empty(dir: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Downloads the store of manifest `m` into `dir`: every file, then both `meta.json` (the span index's last: a
-/// folder with it is whole). Safe to run again on a folder where it did not finish: a file that is there with the
-/// right size is kept. `dir` holds the file `s3-restoring` until `restore_done`.
-///
-/// It holds the writer lock of the folder while it runs: a store that is open there as a writer refuses it, and
-/// no writer can open the folder in the middle of the download.
+/// Downloads the store of manifest `m` into `dir`, which must be empty or hold a download that did not finish.
+/// After it the folder is a store. The whole of it runs under the writer lock of the folder: a store that is open
+/// there as a writer refuses it, no writer can open the folder in the middle, and the look at "is it empty" and the
+/// download are one step (a store that another process made in between is never written over).
 pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    restore_locked(bucket, dir, m)
+    if !is_empty(dir)? && !dir.join(RESTORING).exists() {
+        return Err(format!("{} is not empty: a download needs an empty folder, or one where a download did not finish", dir.display()).into());
+    }
+    restore_locked(bucket, dir, m)?;
+    restore_done_locked(dir)
 }
 
-/// `restore` for a caller that holds the writer lock of the folder (`prepare`).
+/// The download itself: every file, then both `meta.json` (the span index's last: a folder with it is whole).
+/// Safe to run again on a folder where it did not finish: a file that is there with the right size is kept. `dir`
+/// holds the file `s3-restoring` until `restore_done_locked`. The caller holds the writer lock of the folder.
 fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     std::fs::create_dir_all(dir.join("traces"))?;
     File::create(dir.join(RESTORING))?;
@@ -174,8 +178,9 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     Ok(())
 }
 
-/// The download into `dir` is whole: the folder is a store from now on.
-pub fn restore_done(dir: &Path) -> Res<()> {
+/// The download into `dir` is whole: the folder is a store from now on. The caller holds the writer lock of the
+/// folder (as for the download: the mark of another download must not be taken away).
+fn restore_done_locked(dir: &Path) -> Res<()> {
     File::open(dir)?.sync_all()?;
     std::fs::remove_file(dir.join(RESTORING))?;
     Ok(())
@@ -295,7 +300,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, ..m.clone() };
         if bucket.put_manifest(&claim)? {
             if !own {
-                restore_done(dir)?;
+                restore_done_locked(dir)?;
             }
             let epoch = claim.writer_epoch;
             return Ok(Prepared { bucket: bucket.clone(), dir: dir.into(), opts, id, epoch, last: Some(claim), note, restored, _lock: lock });

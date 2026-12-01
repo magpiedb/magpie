@@ -1121,13 +1121,16 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     let before = metas(&d);
     let refused = magpie_s3::restore(&b, &d, &m).err().ok_or("a download ran into a folder that a store has open as a writer")?.to_string();
     ensure!(refused.contains("another writer"), "the refusal does not say why: {refused}");
-    ensure!(metas(&d) == before && !d.join("s3-restoring").exists(), "a refused download changed the folder");
+    ensure!(metas(&d) == before && !d.join("s3-restoring").exists(), "a refused download changed the folder"); // no commit runs: no merge saves a meta.json in between
     ensure!(st.get_trace("plain-trace").map_err(|e| e.to_string())?.len() == 1, "the live store lost its commit");
     st.close().map_err(|e| e.to_string())?;
     // With no store open, the same call downloads into a new folder, and the folder opens as the store of the manifest.
     let d2 = env.dir("download-2");
     magpie_s3::restore(&b, &d2, &m).map_err(|e| e.to_string())?;
-    magpie_s3::restore_done(&d2).map_err(|e| e.to_string())?;
+    // A folder that is a store is never written over, also when no store is open on it: the look at the folder and
+    // the download are one step under the lock.
+    let again = magpie_s3::restore(&b, &d, &m).err().ok_or("a download ran over a store")?.to_string();
+    ensure!(again.contains("is not empty") && metas(&d) == before, "a download into a store: {again}");
     let copy = magpiedb::Store::open(&d2, opts).map_err(|e| e.to_string())?;
     let spans = copy.span_count();
     ensure!(spans > 0 && copy.get_trace("plain-trace").map_err(|e| e.to_string())?.is_empty(), "the download is not the store of the manifest: {spans} spans");
