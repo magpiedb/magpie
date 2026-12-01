@@ -2795,8 +2795,8 @@ What the cut costs with no gain, switch on minus off:
 | The rest (the traces index: other blocks from load to load) | +9,762 | +91 |
 
 - **The recipe costs what the own numbers cost, to the byte**, because the two columns hold the same values in this step. With pointers the recipe is longer than the own numbers; the bench measured it (design 2.4).
-- **`o_in` and `o_out` are the largest part**: one value for each piece, and no two are equal. The piece numbers are one value for each text (a run).
-- **Half of the cut texts of `small` are one piece** (638,800 of 914,622). Each still has three column values and a number. A text of one piece can be a pointer in step 3 (the same output again), so it keeps its recipe; if that shows to be rare, "one piece and no pointer: no recipe" would save a part of the 0.69 points. Not decided.
+- **`o_in` and `o_out` are the largest part**: one value for each piece, and almost no two are equal (two can be equal: a last piece with no word in it, only signs, ends at the position of the piece before it; the second review showed it with a text of 8 words and 9,000 dots; the text still reads back right). The piece numbers are one value for each text (a run).
+- **70% of the cut texts of `small` are one piece** (638,800 of 914,622). Each still has three column values and a number. A text of one piece can be a pointer in step 3 (the same output again), so it keeps its recipe; if that shows to be rare, "one piece and no pointer: no recipe" would save a part of the 0.69 points. Not decided.
 - The estimate of the design (2.4: `p_in` + `p_out` "at most as many values again as `p_first`") is now measured: 0.19 points on `small`, where the bench had 0.29 points for `o_in`, `o_out` and `p_first` together. The two are not the same thing to compare: the bench counts only NEW pieces, this step counts every piece.
 - **So step 3 starts 0.87 points behind on `small`** before a pointer saves anything. The bench had `small` at 0.457 to 0.430 with pointers and no stitches (F54), and 0.5 points larger than today with stitches of 8 positions (F57). The numbers of this step do not change that picture: they are the same columns, now measured in the real store with every piece counted.
 
@@ -2821,3 +2821,14 @@ What the cut costs with no gain, switch on minus off:
 **Limits.** One machine, busy during the runs. Bytes from one load each (two loads of one build differ by 4 to 11 KB, F56). The crash runs had fewer acknowledged writes than those of step 1 (137 to 284 against 416 and 487): the texts are 8 times longer and the machine was busy. The long texts of the model test and of the crash test are made-up words; the mixed texts of `tests/pieces.rs` and `cut.rs` have 13 fixed parts in 9 scripts.
 
 **Decisions: D84 to D88.**
+
+**After the merge into the main line: all suites again, and a second review** (2026-12-01).
+- All suites on the merged code, each log read. Switch off: core 171 passed, server 54 (S3 tests skipped there), S3 on MinIO 8 of 8, Node 270, Python 24, the end-to-end test of the server, the Mastra adapter, the bench checks (22 of 22, live 12 of 12, Node 9, Python 9), the import proof, the crash test (20 kills each, disk and os, pass), the big trace, 0 warnings. Switch on (`MAGPIE_TESTING_CUT_TEXTS=1`): core 171 passed, server 54, **S3 on MinIO 8 of 8** (not run before), the bench checks 22 of 22 and live 12 of 12, the crash test with `--cut`: 20 kills each, 0 of 727 (disk) and 0 of 927 (os) acknowledged writes lost.
+- A second review by another model (read-only, with scratch tests of its own): **no data loss and no wrong answer found.** It ran the read tests, `model_cut` (24 seeds), 1,000 mixed texts of its own, a merge of nine commits into two segments and a purge, and it planted bugs 6, 18 and 33 again: all three caught. It found two test gaps and two wrong sentences:
+  - no test said that a merge ran before the columns were read: `the_columns_say_what_the_document_has` now makes nine commits and fails when no merge ran;
+  - no test for the counter after a stop between the two commits of a delete: `next_piece_survives_a_crash` has that case now (the other trace reads back, the number stays, the next pieces take new numbers);
+  - "no two values of `o_in` are equal" was false (a last piece of signs only): corrected above;
+  - "half of the cut texts are one piece" was 70%: corrected above.
+- The review also notes: the environment variable of the switch is in every build, so a process with `MAGPIE_TESTING_CUT_TEXTS=1` cuts texts (D85 says so). Such a store reads back right with any build of this schema; it is larger, not wrong. The variable goes away when `Options::pieces` is real (build step 3).
+- Not checked by the review: HTTP, Node, Python, S3, the full crash runs (all in the suites above), texts of 4 GB or more, the bytes of a store with the switch off against the build before (the timed run compares the sizes).
+- **Times: still not measured.** `results/anu72-step2/timed.sh`, on a quiet machine.

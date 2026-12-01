@@ -289,10 +289,10 @@ fn next_piece_survives_a_reopen() -> Result<()> {
     Ok(())
 }
 
-/// The crash in a drop runs with no write log: then `open` makes no commit after the one that ends the drop, and
+/// The crash in a drop or in a delete runs with no write log: then `open` makes no commit after the one that ends the drop, and
 /// the number in that commit is the one that stays.
 fn durability_of(place: &str) -> Durability {
-    if place == "drop" { Durability::None } else { Durability::Os }
+    if place == "drop" || place == "delete" { Durability::None } else { Durability::Os }
 }
 
 /// The child half of `next_piece_survives_a_crash`. Does nothing unless that test started it.
@@ -315,6 +315,12 @@ fn next_piece_survives_a_crash_child() -> Result<()> {
             testing::ABORT_IN_DROP.store(true, std::sync::atomic::Ordering::Relaxed);
             st.drop_before(3_600_000)?;
         }
+        // a delete of one trace of two: the same, and the other trace stays
+        Ok("delete") => {
+            st.write(few("u", 20, 2))?;
+            testing::ABORT_IN_DELETE.store(true, std::sync::atomic::Ordering::Relaxed);
+            st.delete_traces(&DeleteTraces::TraceIds(vec!["t".into()]))?;
+        }
         _ => std::process::abort(),
     }
     unreachable!("the commit did not stop the process");
@@ -323,14 +329,16 @@ fn next_piece_survives_a_crash_child() -> Result<()> {
 /// A crash before a commit, and a crash between the two commits of a store commit (the traces index then holds a
 /// number that the span index does not): the store opens with the number of the last commit of the span index, and
 /// the replay of the write log takes the lost numbers again. A crash between the two commits of a drop: `open`
-/// ends the drop with a commit of the span index alone, which keeps the number. After each crash every span that
+/// ends the drop with a commit of the span index alone, which keeps the number. A crash between the two commits
+/// of a delete: the same, and the trace that was not deleted reads back. After each crash every span that
 /// was written reads back, text for text (the replay of the write log cuts again; `repair` makes the summary and
 /// its previews from the spans).
 #[test]
 fn next_piece_survives_a_crash() -> Result<()> {
     let (first, all) = (numbers(&few("t", 0, 5)), numbers(&few("t", 0, 5)) + numbers(&few("t", 10, 2)));
     assert!(first >= 20 && all > first);
-    for place in ["before", "between", "drop"] {
+    let other = all + numbers(&few("u", 20, 2));
+    for place in ["before", "between", "drop", "delete"] {
         let d = dir(&format!("crash-{place}"));
         let out = std::process::Command::new(std::env::current_exe()?)
             .args(["next_piece_survives_a_crash_child", "--exact", "--test-threads=1", "--nocapture"])
@@ -341,6 +349,7 @@ fn next_piece_survives_a_crash() -> Result<()> {
         let left = match place {
             "before" => [first, first],
             "between" => [first, all],
+            "delete" => [other, other],
             _ => [all, all],
         };
         assert_eq!(next_piece(&d), left, "{place}: what the crash left");
@@ -348,6 +357,21 @@ fn next_piece_survives_a_crash() -> Result<()> {
         // `open` applies the log again and commits; with no log (the drop) it only ends the drop
         let st = Store::open(&d, Options { commit_interval: None, durability: durability_of(place), ..Default::default() })?;
         testing::CUT_TEXTS.set(false);
+        if place == "delete" {
+            // `open` ends the delete: the spans of "t" go, the other trace reads back, and the number of the commit
+            // stays in both indexes. The next pieces take the numbers after it.
+            assert_eq!((st.span_count(), next_piece(&d)), (2, [other, other]), "{place}");
+            assert!(st.get_trace("t")?.is_empty(), "{place}: the deleted trace is back");
+            assert_eq!(st.get_trace("u")?, few("u", 20, 2), "{place}: the trace that stays");
+            let more = few("v", 30, 1);
+            st.write(more.clone())?;
+            st.commit()?;
+            assert_eq!(next_piece(&d), [other + numbers(&more); 2], "{place}: the numbers after the delete");
+            assert_eq!(st.get_trace("v")?, more, "{place}");
+            st.close()?;
+            std::fs::remove_dir_all(&d)?;
+            continue;
+        }
         assert_eq!((st.span_count(), next_piece(&d)), (if place == "drop" { 0 } else { 7 }, [all, all]), "{place}");
         if place != "drop" {
             let want: Vec<Span> = few("t", 0, 5).into_iter().chain(few("t", 10, 2)).collect();
@@ -873,7 +897,8 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
     testing::CUT_TEXTS.set(false);
     let mut spans: Vec<Span> = (0..60u64).map(|i| sp(&format!("t{}", i % 5), &format!("s{i}"), i as i64, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
     spans.push(sp("big", "more-than-256-pieces", 500, &made_up(77, 70_000), &made_up(78, 2_000)));
-    for part in spans.chunks(16) {
+    let commits = spans.chunks(7).len();
+    for part in spans.chunks(7) {
         st.write(part.to_vec())?;
         st.commit()?;
     }
@@ -889,6 +914,8 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let mut cutter = internals::Cutter::new(internals::TARGET);
     let (mut seen, mut docs, mut cut_texts, mut two_runs, mut toks) = (std::collections::BTreeSet::new(), 0, 0, 0, Vec::new());
+    // The columns below are read after merges: `close` waited for them, and fewer segments are left than commits.
+    assert!(commits >= 9 && s.segment_readers().len() < commits, "{} segments after {commits} commits: no merge ran, so the test says nothing about a merge", s.segment_readers().len());
     for seg in s.segment_readers() {
         let ff = seg.fast_fields();
         let col = |n: &str| ff.u64(n).unwrap();
