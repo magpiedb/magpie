@@ -1,0 +1,807 @@
+{
+  "by_group": {
+    "1d: from a pointer piece into an own piece": {
+      "count": {
+        "needles": 28,
+        "pieces_ms_sum": 41.04,
+        "pieces_per_today_median_of_a_needle": 0.32,
+        "pieces_per_today_of_the_sums": 0.43,
+        "pieces_per_today_worst_needle": 1.55,
+        "today_ms_sum": 96.29400000000001
+      },
+      "spans": {
+        "needles": 28,
+        "pieces_ms_sum": 53.089,
+        "pieces_per_today_median_of_a_needle": 0.52,
+        "pieces_per_today_of_the_sums": 0.49,
+        "pieces_per_today_worst_needle": 1.03,
+        "today_ms_sum": 108.35
+      },
+      "traces": {
+        "needles": 28,
+        "pieces_ms_sum": 43.650999999999996,
+        "pieces_per_today_median_of_a_needle": 0.41,
+        "pieces_per_today_of_the_sums": 0.44,
+        "pieces_per_today_worst_needle": 1.16,
+        "today_ms_sum": 98.917
+      }
+    },
+    "1d: from an own piece into a pointer piece": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 22.380000000000003,
+        "pieces_per_today_median_of_a_needle": 0.3,
+        "pieces_per_today_of_the_sums": 0.36,
+        "pieces_per_today_worst_needle": 0.89,
+        "today_ms_sum": 62.21
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 33.163,
+        "pieces_per_today_median_of_a_needle": 0.73,
+        "pieces_per_today_of_the_sums": 0.46,
+        "pieces_per_today_worst_needle": 1.01,
+        "today_ms_sum": 72.8
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 24.149,
+        "pieces_per_today_median_of_a_needle": 0.43,
+        "pieces_per_today_of_the_sums": 0.38,
+        "pieces_per_today_worst_needle": 0.91,
+        "today_ms_sum": 63.946000000000005
+      }
+    },
+    "1d: over a whole own piece, with an own piece on one side and a pointer piece on the other": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 25.387,
+        "pieces_per_today_median_of_a_needle": 1.1,
+        "pieces_per_today_of_the_sums": 1.51,
+        "pieces_per_today_worst_needle": 2.39,
+        "today_ms_sum": 16.791
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 33.707,
+        "pieces_per_today_median_of_a_needle": 1.06,
+        "pieces_per_today_of_the_sums": 1.32,
+        "pieces_per_today_worst_needle": 2.14,
+        "today_ms_sum": 25.467
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 25.657999999999998,
+        "pieces_per_today_median_of_a_needle": 1.03,
+        "pieces_per_today_of_the_sums": 1.48,
+        "pieces_per_today_worst_needle": 2.4,
+        "today_ms_sum": 17.332
+      }
+    },
+    "1d: over the border of two pointer pieces": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 21.645,
+        "pieces_per_today_median_of_a_needle": 0.17,
+        "pieces_per_today_of_the_sums": 0.2,
+        "pieces_per_today_worst_needle": 0.9,
+        "today_ms_sum": 107.00899999999999
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 37.944,
+        "pieces_per_today_median_of_a_needle": 0.36,
+        "pieces_per_today_of_the_sums": 0.31,
+        "pieces_per_today_worst_needle": 0.97,
+        "today_ms_sum": 123.519
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 26.512,
+        "pieces_per_today_median_of_a_needle": 0.23,
+        "pieces_per_today_of_the_sums": 0.24,
+        "pieces_per_today_worst_needle": 0.91,
+        "today_ms_sum": 111.679
+      }
+    },
+    "1d: the end of one own run and the start of the next (pointer pieces are between them)": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 7.0489999999999995,
+        "pieces_per_today_median_of_a_needle": 0.26,
+        "pieces_per_today_of_the_sums": 0.21,
+        "pieces_per_today_worst_needle": 0.75,
+        "today_ms_sum": 33.134
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 7.656999999999999,
+        "pieces_per_today_median_of_a_needle": 0.36,
+        "pieces_per_today_of_the_sums": 0.23,
+        "pieces_per_today_worst_needle": 0.9,
+        "today_ms_sum": 33.341
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 7.51,
+        "pieces_per_today_median_of_a_needle": 0.35,
+        "pieces_per_today_of_the_sums": 0.23,
+        "pieces_per_today_worst_needle": 0.86,
+        "today_ms_sum": 33.065
+      }
+    },
+    "1d: three words from inside a pointer piece": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 62.521,
+        "pieces_per_today_median_of_a_needle": 0.19,
+        "pieces_per_today_of_the_sums": 0.53,
+        "pieces_per_today_worst_needle": 1.52,
+        "today_ms_sum": 118.796
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 79.50399999999999,
+        "pieces_per_today_median_of_a_needle": 0.4,
+        "pieces_per_today_of_the_sums": 0.59,
+        "pieces_per_today_worst_needle": 1.48,
+        "today_ms_sum": 135.669
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 67.069,
+        "pieces_per_today_median_of_a_needle": 0.27,
+        "pieces_per_today_of_the_sums": 0.55,
+        "pieces_per_today_worst_needle": 1.5,
+        "today_ms_sum": 123.059
+      }
+    },
+    "1e: eight words before a seam and one after": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 53.164,
+        "pieces_per_today_median_of_a_needle": 0.4,
+        "pieces_per_today_of_the_sums": 0.45,
+        "pieces_per_today_worst_needle": 1.05,
+        "today_ms_sum": 117.58800000000001
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 64.179,
+        "pieces_per_today_median_of_a_needle": 0.7,
+        "pieces_per_today_of_the_sums": 0.49,
+        "pieces_per_today_worst_needle": 1.01,
+        "today_ms_sum": 130.503
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 54.174,
+        "pieces_per_today_median_of_a_needle": 0.47,
+        "pieces_per_today_of_the_sums": 0.45,
+        "pieces_per_today_worst_needle": 1.03,
+        "today_ms_sum": 119.758
+      }
+    },
+    "1e: one word before a seam and eight after": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 25.816000000000003,
+        "pieces_per_today_median_of_a_needle": 0.23,
+        "pieces_per_today_of_the_sums": 0.25,
+        "pieces_per_today_worst_needle": 0.88,
+        "today_ms_sum": 101.671
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 40.009,
+        "pieces_per_today_median_of_a_needle": 0.41,
+        "pieces_per_today_of_the_sums": 0.35,
+        "pieces_per_today_worst_needle": 0.98,
+        "today_ms_sum": 114.793
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 28.516000000000002,
+        "pieces_per_today_median_of_a_needle": 0.29,
+        "pieces_per_today_of_the_sums": 0.28,
+        "pieces_per_today_worst_needle": 1.02,
+        "today_ms_sum": 101.03099999999999
+      }
+    },
+    "1e: over a seam of two pieces whose numbers follow each other": {
+      "count": {
+        "needles": 19,
+        "pieces_ms_sum": 17.974,
+        "pieces_per_today_median_of_a_needle": 0.4,
+        "pieces_per_today_of_the_sums": 0.38,
+        "pieces_per_today_worst_needle": 1.09,
+        "today_ms_sum": 47.122
+      },
+      "spans": {
+        "needles": 19,
+        "pieces_ms_sum": 27.28,
+        "pieces_per_today_median_of_a_needle": 0.62,
+        "pieces_per_today_of_the_sums": 0.48,
+        "pieces_per_today_worst_needle": 0.99,
+        "today_ms_sum": 56.44500000000001
+      },
+      "traces": {
+        "needles": 19,
+        "pieces_ms_sum": 20.008000000000003,
+        "pieces_per_today_median_of_a_needle": 0.52,
+        "pieces_per_today_of_the_sums": 0.41,
+        "pieces_per_today_worst_needle": 1.01,
+        "today_ms_sum": 48.983999999999995
+      }
+    },
+    "1e: over two pieces of an owner, where another span points to the first and goes on with other words": {
+      "count": {
+        "needles": 3,
+        "pieces_ms_sum": 0.21600000000000003,
+        "pieces_per_today_median_of_a_needle": 0.09,
+        "pieces_per_today_of_the_sums": 0.08,
+        "pieces_per_today_worst_needle": 0.17,
+        "today_ms_sum": 2.786
+      },
+      "spans": {
+        "needles": 3,
+        "pieces_ms_sum": 1.524,
+        "pieces_per_today_median_of_a_needle": 0.49,
+        "pieces_per_today_of_the_sums": 0.39,
+        "pieces_per_today_worst_needle": 0.59,
+        "today_ms_sum": 3.9229999999999996
+      },
+      "traces": {
+        "needles": 3,
+        "pieces_ms_sum": 0.305,
+        "pieces_per_today_median_of_a_needle": 0.14,
+        "pieces_per_today_of_the_sums": 0.11,
+        "pieces_per_today_worst_needle": 0.19,
+        "today_ms_sum": 2.826
+      }
+    },
+    "1f: 5 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 67.84700000000001,
+        "pieces_per_today_median_of_a_needle": 0.38,
+        "pieces_per_today_of_the_sums": 0.42,
+        "pieces_per_today_worst_needle": 0.85,
+        "today_ms_sum": 160.03699999999998
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 83.89099999999999,
+        "pieces_per_today_median_of_a_needle": 0.57,
+        "pieces_per_today_of_the_sums": 0.48,
+        "pieces_per_today_worst_needle": 1.0,
+        "today_ms_sum": 173.755
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 73.385,
+        "pieces_per_today_median_of_a_needle": 0.46,
+        "pieces_per_today_of_the_sums": 0.45,
+        "pieces_per_today_worst_needle": 0.85,
+        "today_ms_sum": 164.196
+      }
+    },
+    "1f: 6 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 80.167,
+        "pieces_per_today_median_of_a_needle": 0.44,
+        "pieces_per_today_of_the_sums": 0.56,
+        "pieces_per_today_worst_needle": 0.86,
+        "today_ms_sum": 142.183
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 96.138,
+        "pieces_per_today_median_of_a_needle": 0.71,
+        "pieces_per_today_of_the_sums": 0.61,
+        "pieces_per_today_worst_needle": 0.96,
+        "today_ms_sum": 157.719
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 83.33,
+        "pieces_per_today_median_of_a_needle": 0.54,
+        "pieces_per_today_of_the_sums": 0.57,
+        "pieces_per_today_worst_needle": 0.83,
+        "today_ms_sum": 147.198
+      }
+    },
+    "1f: 7 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 99.85900000000001,
+        "pieces_per_today_median_of_a_needle": 0.49,
+        "pieces_per_today_of_the_sums": 0.55,
+        "pieces_per_today_worst_needle": 0.85,
+        "today_ms_sum": 180.733
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 118.36300000000001,
+        "pieces_per_today_median_of_a_needle": 0.75,
+        "pieces_per_today_of_the_sums": 0.6,
+        "pieces_per_today_worst_needle": 1.1,
+        "today_ms_sum": 197.411
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 103.595,
+        "pieces_per_today_median_of_a_needle": 0.59,
+        "pieces_per_today_of_the_sums": 0.56,
+        "pieces_per_today_worst_needle": 0.83,
+        "today_ms_sum": 186.022
+      }
+    },
+    "1f: 8 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 92.337,
+        "pieces_per_today_median_of_a_needle": 0.31,
+        "pieces_per_today_of_the_sums": 0.34,
+        "pieces_per_today_worst_needle": 0.83,
+        "today_ms_sum": 269.783
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 113.39500000000001,
+        "pieces_per_today_median_of_a_needle": 0.37,
+        "pieces_per_today_of_the_sums": 0.39,
+        "pieces_per_today_worst_needle": 0.97,
+        "today_ms_sum": 294.05100000000004
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 100.015,
+        "pieces_per_today_median_of_a_needle": 0.31,
+        "pieces_per_today_of_the_sums": 0.35,
+        "pieces_per_today_worst_needle": 0.81,
+        "today_ms_sum": 281.759
+      }
+    },
+    "1f: 9 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 73.21000000000001,
+        "pieces_per_today_median_of_a_needle": 0.43,
+        "pieces_per_today_of_the_sums": 0.36,
+        "pieces_per_today_worst_needle": 0.88,
+        "today_ms_sum": 203.91199999999998
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 84.13,
+        "pieces_per_today_median_of_a_needle": 0.66,
+        "pieces_per_today_of_the_sums": 0.42,
+        "pieces_per_today_worst_needle": 1.03,
+        "today_ms_sum": 198.60899999999998
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 72.388,
+        "pieces_per_today_median_of_a_needle": 0.51,
+        "pieces_per_today_of_the_sums": 0.4,
+        "pieces_per_today_worst_needle": 0.93,
+        "today_ms_sum": 182.99200000000002
+      }
+    },
+    "1f: 9 positions over a seam, the first or the last word changed": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 32.400999999999996,
+        "pieces_per_today_median_of_a_needle": 0.24,
+        "pieces_per_today_of_the_sums": 0.35,
+        "pieces_per_today_worst_needle": 0.88,
+        "today_ms_sum": 93.33099999999999
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 32.870999999999995,
+        "pieces_per_today_median_of_a_needle": 0.28,
+        "pieces_per_today_of_the_sums": 0.35,
+        "pieces_per_today_worst_needle": 0.89,
+        "today_ms_sum": 93.759
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 32.719,
+        "pieces_per_today_median_of_a_needle": 0.28,
+        "pieces_per_today_of_the_sums": 0.35,
+        "pieces_per_today_worst_needle": 0.89,
+        "today_ms_sum": 93.45
+      }
+    },
+    "1f: over a seam that an earlier span of the trace has": {
+      "count": {
+        "needles": 26,
+        "pieces_ms_sum": 17.081,
+        "pieces_per_today_median_of_a_needle": 0.31,
+        "pieces_per_today_of_the_sums": 0.36,
+        "pieces_per_today_worst_needle": 1.06,
+        "today_ms_sum": 47.795
+      },
+      "spans": {
+        "needles": 26,
+        "pieces_ms_sum": 28.518,
+        "pieces_per_today_median_of_a_needle": 0.62,
+        "pieces_per_today_of_the_sums": 0.43,
+        "pieces_per_today_worst_needle": 1.06,
+        "today_ms_sum": 65.607
+      },
+      "traces": {
+        "needles": 26,
+        "pieces_ms_sum": 18.687,
+        "pieces_per_today_median_of_a_needle": 0.41,
+        "pieces_per_today_of_the_sums": 0.37,
+        "pieces_per_today_worst_needle": 1.09,
+        "today_ms_sum": 49.869
+      }
+    },
+    "letters inside a word": {
+      "count": {
+        "needles": 6,
+        "pieces_ms_sum": 169.851,
+        "pieces_per_today_median_of_a_needle": 1.45,
+        "pieces_per_today_of_the_sums": 1.45,
+        "pieces_per_today_worst_needle": 1.46,
+        "today_ms_sum": 117.275
+      },
+      "spans": {
+        "needles": 6,
+        "pieces_ms_sum": 171.518,
+        "pieces_per_today_median_of_a_needle": 1.42,
+        "pieces_per_today_of_the_sums": 1.41,
+        "pieces_per_today_worst_needle": 1.43,
+        "today_ms_sum": 121.295
+      },
+      "traces": {
+        "needles": 6,
+        "pieces_ms_sum": 169.053,
+        "pieces_per_today_median_of_a_needle": 1.43,
+        "pieces_per_today_of_the_sums": 1.42,
+        "pieces_per_today_worst_needle": 1.43,
+        "today_ms_sum": 118.78
+      }
+    },
+    "phrase: 10 positions or more (the bad case of step 1)": {
+      "count": {
+        "needles": 55,
+        "pieces_ms_sum": 111.53699999999999,
+        "pieces_per_today_median_of_a_needle": 0.95,
+        "pieces_per_today_of_the_sums": 0.12,
+        "pieces_per_today_worst_needle": 2.39,
+        "today_ms_sum": 892.848
+      },
+      "spans": {
+        "needles": 55,
+        "pieces_ms_sum": 131.799,
+        "pieces_per_today_median_of_a_needle": 0.95,
+        "pieces_per_today_of_the_sums": 0.14,
+        "pieces_per_today_worst_needle": 2.14,
+        "today_ms_sum": 914.04
+      },
+      "traces": {
+        "needles": 55,
+        "pieces_ms_sum": 114.792,
+        "pieces_per_today_median_of_a_needle": 0.92,
+        "pieces_per_today_of_the_sums": 0.13,
+        "pieces_per_today_worst_needle": 2.4,
+        "today_ms_sum": 898.503
+      }
+    },
+    "phrase: every match inside a piece or inline": {
+      "count": {
+        "needles": 75,
+        "pieces_ms_sum": 40.675,
+        "pieces_per_today_median_of_a_needle": 0.16,
+        "pieces_per_today_of_the_sums": 0.27,
+        "pieces_per_today_worst_needle": 1.37,
+        "today_ms_sum": 152.994
+      },
+      "spans": {
+        "needles": 75,
+        "pieces_ms_sum": 75.51599999999999,
+        "pieces_per_today_median_of_a_needle": 0.49,
+        "pieces_per_today_of_the_sums": 0.4,
+        "pieces_per_today_worst_needle": 1.33,
+        "today_ms_sum": 188.174
+      },
+      "traces": {
+        "needles": 75,
+        "pieces_ms_sum": 48.873000000000005,
+        "pieces_per_today_median_of_a_needle": 0.27,
+        "pieces_per_today_of_the_sums": 0.3,
+        "pieces_per_today_worst_needle": 1.35,
+        "today_ms_sum": 161.18900000000002
+      }
+    },
+    "phrase: found only over a border in some span": {
+      "count": {
+        "needles": 85,
+        "pieces_ms_sum": 150.853,
+        "pieces_per_today_median_of_a_needle": 0.14,
+        "pieces_per_today_of_the_sums": 0.12,
+        "pieces_per_today_worst_needle": 1.85,
+        "today_ms_sum": 1212.051
+      },
+      "spans": {
+        "needles": 85,
+        "pieces_ms_sum": 195.397,
+        "pieces_per_today_median_of_a_needle": 0.32,
+        "pieces_per_today_of_the_sums": 0.16,
+        "pieces_per_today_worst_needle": 1.47,
+        "today_ms_sum": 1257.443
+      },
+      "traces": {
+        "needles": 85,
+        "pieces_ms_sum": 163.996,
+        "pieces_per_today_median_of_a_needle": 0.22,
+        "pieces_per_today_of_the_sums": 0.13,
+        "pieces_per_today_worst_needle": 1.74,
+        "today_ms_sum": 1226.539
+      }
+    },
+    "phrase: not in the data": {
+      "count": {
+        "needles": 46,
+        "pieces_ms_sum": 9.205,
+        "pieces_per_today_median_of_a_needle": 0.14,
+        "pieces_per_today_of_the_sums": 0.18,
+        "pieces_per_today_worst_needle": 1.08,
+        "today_ms_sum": 52.370000000000005
+      },
+      "spans": {
+        "needles": 46,
+        "pieces_ms_sum": 10.205,
+        "pieces_per_today_median_of_a_needle": 0.15,
+        "pieces_per_today_of_the_sums": 0.19,
+        "pieces_per_today_worst_needle": 1.05,
+        "today_ms_sum": 52.696000000000005
+      },
+      "traces": {
+        "needles": 46,
+        "pieces_ms_sum": 9.963,
+        "pieces_per_today_median_of_a_needle": 0.16,
+        "pieces_per_today_of_the_sums": 0.19,
+        "pieces_per_today_worst_needle": 1.04,
+        "today_ms_sum": 52.161
+      }
+    },
+    "phrase: over a cut, one word changed (new in step 1b)": {
+      "count": {
+        "needles": 40,
+        "pieces_ms_sum": 6.514,
+        "pieces_per_today_median_of_a_needle": 0.15,
+        "pieces_per_today_of_the_sums": 0.09,
+        "pieces_per_today_worst_needle": 0.74,
+        "today_ms_sum": 71.785
+      },
+      "spans": {
+        "needles": 40,
+        "pieces_ms_sum": 7.2780000000000005,
+        "pieces_per_today_median_of_a_needle": 0.18,
+        "pieces_per_today_of_the_sums": 0.1,
+        "pieces_per_today_worst_needle": 0.88,
+        "today_ms_sum": 72.563
+      },
+      "traces": {
+        "needles": 40,
+        "pieces_ms_sum": 7.1739999999999995,
+        "pieces_per_today_median_of_a_needle": 0.19,
+        "pieces_per_today_of_the_sums": 0.1,
+        "pieces_per_today_worst_needle": 0.89,
+        "today_ms_sum": 71.96000000000001
+      }
+    },
+    "phrase: some matches over a border": {
+      "count": {
+        "needles": 15,
+        "pieces_ms_sum": 70.954,
+        "pieces_per_today_median_of_a_needle": 0.69,
+        "pieces_per_today_of_the_sums": 0.84,
+        "pieces_per_today_worst_needle": 1.55,
+        "today_ms_sum": 84.675
+      },
+      "spans": {
+        "needles": 15,
+        "pieces_ms_sum": 80.28,
+        "pieces_per_today_median_of_a_needle": 0.86,
+        "pieces_per_today_of_the_sums": 0.85,
+        "pieces_per_today_worst_needle": 1.51,
+        "today_ms_sum": 94.068
+      },
+      "traces": {
+        "needles": 15,
+        "pieces_ms_sum": 74.411,
+        "pieces_per_today_median_of_a_needle": 0.85,
+        "pieces_per_today_of_the_sums": 0.84,
+        "pieces_per_today_worst_needle": 1.54,
+        "today_ms_sum": 88.354
+      }
+    },
+    "phrase: three words from three texts (new in step 1c)": {
+      "count": {
+        "needles": 40,
+        "pieces_ms_sum": 9.645,
+        "pieces_per_today_median_of_a_needle": 0.14,
+        "pieces_per_today_of_the_sums": 0.13,
+        "pieces_per_today_worst_needle": 0.75,
+        "today_ms_sum": 74.414
+      },
+      "spans": {
+        "needles": 40,
+        "pieces_ms_sum": 10.381,
+        "pieces_per_today_median_of_a_needle": 0.16,
+        "pieces_per_today_of_the_sums": 0.14,
+        "pieces_per_today_worst_needle": 0.91,
+        "today_ms_sum": 74.446
+      },
+      "traces": {
+        "needles": 40,
+        "pieces_ms_sum": 10.098,
+        "pieces_per_today_median_of_a_needle": 0.15,
+        "pieces_per_today_of_the_sums": 0.14,
+        "pieces_per_today_worst_needle": 0.9,
+        "today_ms_sum": 74.04400000000001
+      }
+    },
+    "two words": {
+      "count": {
+        "needles": 15,
+        "pieces_ms_sum": 2.366,
+        "pieces_per_today_median_of_a_needle": 1.13,
+        "pieces_per_today_of_the_sums": 1.69,
+        "pieces_per_today_worst_needle": 5.06,
+        "today_ms_sum": 1.402
+      },
+      "spans": {
+        "needles": 15,
+        "pieces_ms_sum": 11.265,
+        "pieces_per_today_median_of_a_needle": 1.02,
+        "pieces_per_today_of_the_sums": 1.13,
+        "pieces_per_today_worst_needle": 1.56,
+        "today_ms_sum": 9.949
+      },
+      "traces": {
+        "needles": 15,
+        "pieces_ms_sum": 5.946,
+        "pieces_per_today_median_of_a_needle": 1.02,
+        "pieces_per_today_of_the_sums": 1.26,
+        "pieces_per_today_worst_needle": 2.07,
+        "today_ms_sum": 4.701
+      }
+    },
+    "word: common (0.1% to 50%)": {
+      "count": {
+        "needles": 31,
+        "pieces_ms_sum": 0.417,
+        "pieces_per_today_median_of_a_needle": 1.25,
+        "pieces_per_today_of_the_sums": 1.21,
+        "pieces_per_today_worst_needle": 3.0,
+        "today_ms_sum": 0.34500000000000003
+      },
+      "spans": {
+        "needles": 31,
+        "pieces_ms_sum": 17.125999999999998,
+        "pieces_per_today_median_of_a_needle": 1.0,
+        "pieces_per_today_of_the_sums": 1.0,
+        "pieces_per_today_worst_needle": 1.04,
+        "today_ms_sum": 17.116999999999997
+      },
+      "traces": {
+        "needles": 31,
+        "pieces_ms_sum": 5.043,
+        "pieces_per_today_median_of_a_needle": 1.01,
+        "pieces_per_today_of_the_sums": 1.01,
+        "pieces_per_today_worst_needle": 1.09,
+        "today_ms_sum": 4.975
+      }
+    },
+    "word: in most spans (50% or more)": {
+      "count": {
+        "needles": 7,
+        "pieces_ms_sum": 0.718,
+        "pieces_per_today_median_of_a_needle": 1.01,
+        "pieces_per_today_of_the_sums": 1.01,
+        "pieces_per_today_worst_needle": 1.05,
+        "today_ms_sum": 0.712
+      },
+      "spans": {
+        "needles": 7,
+        "pieces_ms_sum": 5.426,
+        "pieces_per_today_median_of_a_needle": 1.0,
+        "pieces_per_today_of_the_sums": 1.0,
+        "pieces_per_today_worst_needle": 1.0,
+        "today_ms_sum": 5.451
+      },
+      "traces": {
+        "needles": 7,
+        "pieces_ms_sum": 2.725,
+        "pieces_per_today_median_of_a_needle": 0.99,
+        "pieces_per_today_of_the_sums": 0.98,
+        "pieces_per_today_worst_needle": 1.01,
+        "today_ms_sum": 2.7670000000000003
+      }
+    },
+    "word: not in the data": {
+      "count": {
+        "needles": 5,
+        "pieces_ms_sum": 0.01,
+        "pieces_per_today_median_of_a_needle": 2.0,
+        "pieces_per_today_of_the_sums": 2.0,
+        "pieces_per_today_worst_needle": 2.0,
+        "today_ms_sum": 0.005
+      },
+      "spans": {
+        "needles": 5,
+        "pieces_ms_sum": 0.123,
+        "pieces_per_today_median_of_a_needle": 1.05,
+        "pieces_per_today_of_the_sums": 1.22,
+        "pieces_per_today_worst_needle": 1.95,
+        "today_ms_sum": 0.101
+      },
+      "traces": {
+        "needles": 5,
+        "pieces_ms_sum": 0.081,
+        "pieces_per_today_median_of_a_needle": 1.07,
+        "pieces_per_today_of_the_sums": 1.05,
+        "pieces_per_today_worst_needle": 1.07,
+        "today_ms_sum": 0.077
+      }
+    },
+    "word: rare (under 0.1% of spans)": {
+      "count": {
+        "needles": 26,
+        "pieces_ms_sum": 0.088,
+        "pieces_per_today_median_of_a_needle": 1.5,
+        "pieces_per_today_of_the_sums": 1.66,
+        "pieces_per_today_worst_needle": 2.5,
+        "today_ms_sum": 0.053000000000000005
+      },
+      "spans": {
+        "needles": 26,
+        "pieces_ms_sum": 6.118,
+        "pieces_per_today_median_of_a_needle": 1.01,
+        "pieces_per_today_of_the_sums": 1.01,
+        "pieces_per_today_worst_needle": 1.07,
+        "today_ms_sum": 6.0600000000000005
+      },
+      "traces": {
+        "needles": 26,
+        "pieces_ms_sum": 0.618,
+        "pieces_per_today_median_of_a_needle": 1.05,
+        "pieces_per_today_of_the_sums": 1.05,
+        "pieces_per_today_worst_needle": 1.19,
+        "today_ms_sum": 0.589
+      }
+    }
+  },
+  "data": "real-lmcache",
+  "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
+  "needles": 857,
+  "rows": null,
+  "runs_with_a_wrong_answer": 0,
+  "settings": {
+    "a_stitch_only_for_the_first_seam_of_two_pieces": false,
+    "docs_pieces": 48034,
+    "docs_today": 48034,
+    "mode": "Mode { join: Piece, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: true, prefilter: false, stay: true, e: true, f: false, clock: false }",
+    "new_pieces_stay_on_their_span": true,
+    "repeat_share_of_the_index": null,
+    "search": "1e",
+    "segments_pieces": 4,
+    "segments_today": 4,
+    "stitch_positions_on_each_side_of_a_seam": 8,
+    "traces": 767,
+    "warm_runs": 5,
+    "words_fields_in_the_index": true
+  },
+  "timed_result": "NO: a busy machine (other programs were running). For the direction of the work only.",
+  "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
+  "work_dir": "/tmp/anu72-1f/time-rough/real-lmcache"
+}
