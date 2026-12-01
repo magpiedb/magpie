@@ -6,6 +6,11 @@ license.workspace = true
 description = "Embedded store for AI-agent traces: full-text search, whole-trace queries and sums in one engine."
 exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package
 
+[features]
+# For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
+# it): `Options::default().pieces` is true and every store cuts its long texts (`testing::PIECES_DEFAULT`).
+pieces-default = []
+
 [dependencies]
 tantivy.workspace = true
 serde.workspace = true

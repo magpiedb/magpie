@@ -552,17 +552,17 @@ fn old_scores_stay_valid() -> Result<()> {
     st.commit()?;
     assert_eq!(st.get_scores("t")?.iter().map(|s| s.value).collect::<Vec<_>>(), [0.25]);
     st.close()?;
-    // The commit of another schema version: the store is refused, with the versions in the message. Schema 9 is the
-    // one before this build's (schema 10 has the format of pieces, ANU-72): a writer and a read-only open both
-    // refuse it. The way up is `export` with the old build and `magpie-server import` with this one.
+    // The commit of another schema version: the store is refused, with the versions in the message. Schema 10 is
+    // the one before this build's (schema 11 has the stitches and the stored previews of pieces, and a gap of 64
+    // positions, ANU-72 build step 3): a writer and a read-only open both refuse it. The way up is `export` with the old build and `magpie-server import` with this one.
     for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
         let text = std::fs::read_to_string(&meta)?;
-        assert!(text.contains(r#"\"schema_version\":10"#), "{text}");
-        std::fs::write(&meta, text.replace(r#"\"schema_version\":10"#, r#"\"schema_version\":9"#))?;
+        assert!(text.contains(r#"\"schema_version\":11"#), "{text}");
+        std::fs::write(&meta, text.replace(r#"\"schema_version\":11"#, r#"\"schema_version\":10"#))?;
     }
     for read_only in [false, true] {
-        let e = Store::open(&d, Options { read_only, ..manual() }).err().expect("a store of schema 9 opened").to_string();
-        assert!(e.contains("schema 9, this build reads magpie schema 10"), "read_only {read_only}: {e}");
+        let e = Store::open(&d, Options { read_only, ..manual() }).err().expect("a store of schema 10 opened").to_string();
+        assert!(e.contains("schema 10, this build reads magpie schema 11"), "read_only {read_only}: {e}");
     }
     std::fs::remove_dir_all(&d)?;
     Ok(())

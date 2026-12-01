@@ -182,6 +182,7 @@ class _Prefix(TypedDict):
 #: slower. Several pieces that match more than 16,384 different words in one segment are an error.
 #: A phrase of 4,096 positions or more is an error (a position is a word, or a word of 256 bytes or more between
 #: two words). Phrase, contains and prefix are one phrase each; in words, each part between spaces is one.
+#: A phrase with 64 or more words of 256 bytes or more in a row between two of its words is an error too.
 Text = Union[_Words, _Phrase, _Contains, _Prefix]
 
 AttributeValue = Union[str, int, float, bool]

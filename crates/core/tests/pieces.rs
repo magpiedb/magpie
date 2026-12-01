@@ -1,5 +1,6 @@
-//! The file format of pieces (ANU-72, docs/DESIGN-PIECES.md; schema 10), and the cut with every piece own (build
-//! step 2, the test switch `testing::CUT_TEXTS`).
+//! The file format of pieces (ANU-72, docs/DESIGN-PIECES.md; schema 10, then 11), the cut with every piece own
+//! (build step 2, the test switch `testing::CUT_TEXTS`), and gates 1 and 2 of build step 3: the gap of 64 positions
+//! with its guard, the list of pieces of a store, and the scan search (`testing::SCAN_SEARCH`).
 //!
 //! Build step 1: a text that is empty has no value, a query is tokenized with the plain analyzer, a phrase has a
 //! limit, and the counter of piece numbers is in every commit. The analyzer itself is tested in `src/tokenizer.rs`.
@@ -8,6 +9,7 @@
 //! document has. The cut rules themselves are tested in `src/cut.rs`.
 
 use magpiedb::*;
+use tantivy::collector::Count;
 use tantivy::schema::{IndexRecordOption, Value as _};
 use tantivy::{postings::Postings as _, DocSet as _, TantivyDocument, Term};
 
@@ -148,8 +150,9 @@ fn a_query_that_ends_with_a_long_word() -> Result<()> {
     Ok(())
 }
 
-/// A phrase of 4,096 positions or more is refused: an empty value of a text field is a gap of 4,096 positions, and
-/// a longer phrase could match over it. 4,095 positions are searched as before.
+/// A phrase of 4,096 positions or more is refused: the limit bounds the work of one query (a number of its own
+/// since schema 11: it does not follow the gap of an empty value, which is 64 positions and has its own guard,
+/// `a_hole_of_63_64_65`). 4,095 positions are searched as before.
 #[test]
 fn a_phrase_has_a_limit() -> Result<()> {
     let d = dir("limit");
@@ -157,10 +160,20 @@ fn a_phrase_has_a_limit() -> Result<()> {
     let big = long_word();
     let words = |n: usize| (0..n).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
     let cjk = |n: usize| "错".repeat(n);
-    let over_long = |between: usize| format!("first {}last", format!("{big} ").repeat(between));
+    // Few words on many positions: a word, then 63 words too long to index (the most that the guard of the gap
+    // lets through), again and again; the last word is at the position `last`.
+    let over_long = |last: usize| {
+        let (mut t, mut at) = (String::new(), 0);
+        while at < last {
+            let skip = (last - at - 1).min(63);
+            t.push_str(&format!("s{at} {}", format!("{big} ").repeat(skip)));
+            at += skip + 1;
+        }
+        t + "last"
+    };
     let mut failed = sp("t", "e", 4, "", "");
     failed.error = Some(words(4100));
-    st.write(vec![sp("t", "a", 1, &words(4100), &cjk(4100)), sp("t", "b", 2, &over_long(4093), &over_long(4094)), failed])?;
+    st.write(vec![sp("t", "a", 1, &words(4100), &cjk(4100)), sp("t", "b", 2, &over_long(4094), &over_long(4095)), failed])?;
     st.commit()?;
     let count = |t: Text| st.count(&text(t));
     let refused = |r: Result<u64>, what: &str| {
@@ -171,13 +184,13 @@ fn a_phrase_has_a_limit() -> Result<()> {
     assert_eq!(count(Text::phrase(words(4095)))?, 1);
     refused(count(Text::phrase(words(4096))), "a phrase of 4,096 words");
     refused(count(Text::phrase(words(4100))), "a phrase of 4,100 words");
-    // two words with words too long to index between them: the positions count, not the words
-    assert_eq!(count(Text::phrase(over_long(4093)))?, 1); // 4,095 positions
-    refused(count(Text::phrase(over_long(4094))), "two words 4,095 positions apart"); // 4,096 positions: it is in the data
+    // 66 words with words too long to index between them: the positions count, not the words
+    assert_eq!(count(Text::phrase(over_long(4094)))?, 1); // 4,095 positions
+    refused(count(Text::phrase(over_long(4095))), "66 words on 4,096 positions"); // it is in the data
     // `contains` and `prefix` are phrases too
-    assert_eq!((count(Text::contains(words(4095)))?, count(Text::prefix(over_long(4093)))?), (1, 1));
+    assert_eq!((count(Text::contains(words(4095)))?, count(Text::prefix(over_long(4094)))?), (1, 1));
     refused(count(Text::contains(words(4096))), "contains");
-    refused(count(Text::prefix(over_long(4094))), "prefix");
+    refused(count(Text::prefix(over_long(4095))), "prefix");
     // `words`: each part between spaces is a phrase of its own, so any number of words is fine
     assert_eq!(count(Text::words(words(4100)))?, 1);
     // a part with no space in it is one phrase: a run of Han characters
@@ -401,7 +414,8 @@ fn next_piece_survives_a_crash() -> Result<()> {
 /// documents with it on. (The test switch that cuts texts is another thing: it is off here.)
 #[test]
 fn the_option_changes_nothing_yet() -> Result<()> {
-    assert!(!Options::default().pieces);
+    // (true only in a build with the test feature `pieces-default`: `a_release_refuses_the_test_feature`)
+    assert_eq!(Options::default().pieces, testing::PIECES_DEFAULT);
     testing::CUT_TEXTS.set(false);
     let text_of = |i: i64| (0..400).map(|w| format!("word{} ", (w * 7 + i) % 90)).collect::<String>(); // 2.6 KB, the same pieces in every span
     let mut seen = Vec::new();
@@ -417,10 +431,10 @@ fn the_option_changes_nothing_yet() -> Result<()> {
         drop(st);
         let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
         let s = index.reader().map_err(Error::Index)?.searcher();
-        // every new field of schema 10 is empty: no term, no column value, no stored value
+        // every field of pieces (schema 10 and 11) is empty: no term, no column value, no stored value
         let mut new_fields = 0;
-        for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out"] {
-            let field = index.schema().get_field(name).expect("a field of schema 10");
+        for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"] {
+            let field = index.schema().get_field(name).expect("a field of schema 11");
             for seg in s.segment_readers() {
                 let schema = index.schema();
                 let entry = schema.get_field_entry(field);
@@ -450,7 +464,7 @@ fn the_option_changes_nothing_yet() -> Result<()> {
         std::fs::remove_dir_all(&d)?;
     }
     assert_eq!(seen[0], seen[1]);
-    assert_eq!((seen[0].1, seen[0].2, seen[0].3), ((20, 20, 20), 11, 20));
+    assert_eq!((seen[0].1, seen[0].2, seen[0].3), ((20, 20, 20), 15, 20));
     Ok(())
 }
 
@@ -990,5 +1004,468 @@ fn the_switch_is_taken_at_open() -> Result<()> {
     st.close()?;
     assert_eq!((next_piece(&d)[0], values_in_the_files(&d)?.0), (numbers(&few("t", 0, 3)), [3, 3]));
     std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- build step 3, gate 1: schema 11 and helpers
+
+/// An index in memory with the schema and the analyzer of a store, and documents made by hand: each is the values
+/// of its input. An empty value is a gap between two runs of own pieces: no writer makes one yet (no pointers).
+fn by_hand(docs: &[&[&str]]) -> tantivy::Searcher {
+    let schema = internals::store_schema();
+    let index = tantivy::Index::create_in_ram(schema.clone());
+    index.tokenizers().register(internals::TOKENIZER, internals::field_analyzer());
+    let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+    let input = schema.get_field("input").unwrap();
+    for values in docs {
+        let mut d = TantivyDocument::default();
+        values.iter().for_each(|v| d.add_text(input, *v));
+        w.add_document(d).unwrap();
+    }
+    w.commit().unwrap();
+    index.reader().unwrap().searcher()
+}
+
+/// How many documents of an index made by hand the store's query for a filter finds (`testing::query`: the query
+/// that the searches of the store run).
+fn found(st: &Store, by_hand: &tantivy::Searcher, f: &Filter) -> Result<usize> {
+    by_hand.search(&*testing::query(st, f)?, &Count).map_err(Error::Index)
+}
+
+/// `a`, then `n` words too long to index, then `b`: a query made of it leaves out `n` positions between the two.
+fn hole(a: &str, n: usize, b: &str) -> String {
+    format!("{a} {}{b}", format!("{} ", long_word()).repeat(n))
+}
+
+/// The three modes that are one phrase, each with the words that stand on the two sides of the hole: whole words
+/// for `phrase`, the end and the start of a word for `contains`, a word and the start of a word for `prefix`.
+fn phrase_modes() -> [(&'static str, fn(String) -> Text, &'static str, &'static str); 3] {
+    [("phrase", Text::Phrase, "beta", "gamma"), ("contains", Text::Contains, "eta", "gam"), ("prefix", Text::Prefix, "beta", "gam")]
+}
+
+/// The gap between two runs of own pieces is 64 positions (schema 11; 4,096 before), and a query that leaves out
+/// 64 positions or more between two of its words is refused: it could match over a gap, over text that is not
+/// there. 63 left out: answered, and it never matches over a gap. As a phrase, as `contains` and as `prefix`.
+/// A position is left out where the query has a word too long to index.
+#[test]
+fn a_hole_of_63_64_65() -> Result<()> {
+    let d = dir("hole");
+    let st = Store::open(&d, manual())?;
+    let mut failed = sp("t", "e", 4, "", "");
+    failed.error = Some(hole("alpha beta", 63, "gamma delta"));
+    // Texts that have such runs of long words: an answered query must find them, as before schema 11.
+    st.write(vec![
+        sp("t", "h63", 1, &hole("alpha beta", 63, "gamma delta"), ""),
+        sp("t", "h64", 2, &hole("alpha beta", 64, "gamma delta"), ""),
+        sp("t", "h65", 3, "", &hole("alpha beta", 65, "gamma delta")),
+        failed,
+        sp("t", "escape", 5, r"say x\nRefund policy now", &(0..100).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ")),
+    ])?;
+    st.commit()?;
+    // By hand: two runs of own pieces with a gap between them, and the same words with no gap.
+    let gap = by_hand(&[&["alpha beta", "", "gamma delta"], &["alpha beta gamma delta"]]);
+    let refused = |r: Result<u64>, what: &str| {
+        let e = r.expect_err(what);
+        assert!(matches!(&e, Error::InvalidQuery(m) if m.contains("64 or more words too long to index")), "{what}: {e}");
+    };
+    for (mode, make, a, b) in phrase_modes() {
+        for n in 0..=63 {
+            // only where the two words are next to each other, never over the gap
+            assert_eq!(found(&st, &gap, &text(make(hole(a, n, b))))?, (n == 0) as usize, "{mode}: {n} positions left out, on the documents made by hand");
+        }
+        assert_eq!(st.count(&text(make(hole(a, 63, b))))?, 1, "{mode}: 63 left out is answered, and finds the text with 63 long words");
+        assert_eq!(st.count(&text(make(hole(a, 62, b))))?, 0, "{mode}: 62 left out");
+        for n in [64, 65, 66, 300] {
+            refused(st.count(&text(make(hole(a, n, b)))), &format!("{mode}: {n} left out"));
+            assert!(found(&st, &gap, &text(make(hole(a, n, b)))).is_err(), "{mode}: {n} left out, on the documents made by hand");
+        }
+        // the error text has the same guard
+        let in_error = |n: usize| st.count(&Filter { error_text: Some(make(hole(a, n, b))), ..Default::default() });
+        assert_eq!(in_error(63)?, 1, "{mode}: errorText, 63 left out");
+        refused(in_error(64), &format!("{mode}: errorText, 64 left out"));
+        // two holes of 63 in one phrase are two holes: answered
+        assert_eq!(st.count(&text(make(format!("{} {}", hole(a, 63, b), hole("delta", 63, "omega")))))?, 0, "{mode}: two holes of 63");
+    }
+    // `words`: each part between spaces is a phrase of its own, so no part has a hole
+    assert_eq!(st.count(&text(Text::words(hole("beta", 64, "gamma"))))?, 3);
+    // a refused text refuses the whole filter tree, and a trace query
+    refused(st.count(&Filter { or: Some(vec![text(Text::words("alpha")), text(Text::phrase(hole("beta", 64, "gamma")))]), ..Default::default() }), "in a tree");
+    let any_span = TraceFilter { any_span: vec![text(Text::phrase(hole("beta", 64, "gamma")))], ..Default::default() };
+    assert!(matches!(st.find_traces(&TraceQuery { filter: any_span, limit: 1, ..Default::default() }), Err(Error::InvalidQuery(_))));
+    // Two words of the query at ONE position (a word after a JSON escape, as written and without the escape) are
+    // not two neighbours with a hole between them.
+    for t in [Text::phrase(r"x\nRefund policy"), Text::contains(r"x\nRefund pol"), Text::prefix(r"x\nRefund pol"), Text::words(r"x\nRefund")] {
+        assert_eq!(st.count(&text(t.clone()))?, 1, "{t:?}");
+    }
+    // The size limit is a number of its own: a phrase of 100 positions (more than the gap) is answered.
+    assert_eq!(st.count(&text(Text::phrase((0..100).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" "))))?, 1);
+    // Why 64 is refused: Tantivy's own phrase, with 64 positions left out, matches over the gap. Not with fewer.
+    let input = internals::store_schema().get_field("input").unwrap();
+    for n in 0..70usize {
+        let phrase = tantivy::query::PhraseQuery::new_with_offset(vec![(0, Term::from_field_text(input, "beta")), (n + 1, Term::from_field_text(input, "gamma"))]);
+        let mut regex = tantivy::query::RegexPhraseQuery::new_with_offset(input, vec![(0, ".*eta".to_string()), (n + 1, "gam.*".to_string())]);
+        regex.set_max_expansions(100);
+        let want = (n == 0 || n == internals::GAP) as usize;
+        assert_eq!((gap.search(&phrase, &Count).map_err(Error::Index)?, gap.search(&regex, &Count).map_err(Error::Index)?), (want, want), "{n} positions left out");
+    }
+    assert_eq!(internals::GAP, 64);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A word too long to index ends one run of own pieces and starts the next (pieces of another span are between
+/// them: a gap). No phrase that the store answers crosses the gap. Each side is found alone.
+#[test]
+fn long_words_on_both_sides_of_a_seam() -> Result<()> {
+    let d = dir("seam");
+    let st = Store::open(&d, manual())?;
+    let big = long_word();
+    // Document 0: the two runs. Document 1: the same words in one run (two long words between `beta` and `gamma`).
+    let hand = by_hand(&[&[&format!("alpha beta {big}"), "", &format!("{big} gamma delta")], &[&format!("alpha beta {big} {big} gamma delta")]]);
+    for (mode, make, a, b) in phrase_modes() {
+        for n in 0..=63 {
+            assert_eq!(found(&st, &hand, &text(make(hole(a, n, b))))?, (n == 2) as usize, "{mode}: {n} positions left out");
+        }
+    }
+    for side in ["alpha beta".to_string(), format!("beta {big}"), format!("alpha beta {big}"), format!("{big} gamma"), format!("{big} gamma delta"), "gamma delta".to_string()] {
+        for t in [Text::phrase(side.clone()), Text::contains(side.clone()), Text::prefix(side.clone()), Text::words(side.clone())] {
+            assert_eq!(found(&st, &hand, &text(t.clone()))?, 2, "one side alone: {:?}", &format!("{t:?}")[..30]);
+        }
+    }
+    // Tantivy's own phrase finds the two words of document 0 only with 66 positions left out: the gap and the two
+    // long words. The guard refuses every query from 64 on.
+    let input = internals::store_schema().get_field("input").unwrap();
+    for n in 0..70usize {
+        let phrase = tantivy::query::PhraseQuery::new_with_offset(vec![(0, Term::from_field_text(input, "beta")), (n + 1, Term::from_field_text(input, "gamma"))]);
+        assert_eq!(hand.search(&phrase, &Count).map_err(Error::Index)?, (n == 2 || n == internals::GAP + 2) as usize, "{n} positions left out");
+    }
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// `testing::pieces_of` reads from the index what each live span has of pieces. With every piece own (the test
+/// switch): the own numbers follow each other, the recipe is the own numbers, each own piece has its end position
+/// and no gap, the values are the pieces, the end bytes are apart; no pointer, no word of W, no stitch, no stored
+/// preview. A text that is not cut has nothing. A span that was replaced is there once, with its new numbers.
+#[test]
+fn the_list_of_pieces_of_a_store() -> Result<()> {
+    let d = dir("list");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    let mut spans: Vec<Span> = (0..40u64).map(|i| sp(&format!("t{}", i % 4), &format!("s{i}"), i as i64 * 1000, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
+    spans.push(sp("t0", "ends", 50_000, &format!("{} ...\n\n", made_up(7, 300)), &"-- ".repeat(200)));
+    for part in spans.chunks(9) {
+        st.write(part.to_vec())?;
+        st.commit()?;
+    }
+    for s in spans.iter_mut().take(6) {
+        (s.input, s.output) = (std::mem::take(&mut s.output), mixed(900, 60));
+    }
+    st.upsert(spans[..6].to_vec())?;
+    st.commit()?;
+    let list = testing::pieces_of(&st)?;
+    assert_eq!(list.len(), spans.len(), "one row for each live span");
+    let mut cutter = internals::Cutter::new(internals::TARGET);
+    let (mut cut_texts, mut with_end, mut numbers) = (0, 0, std::collections::BTreeSet::new());
+    for want in &spans {
+        let rows: Vec<&testing::SpanPieces> = list.iter().filter(|r| r.trace_id == want.trace_id && r.span_id == want.span_id).collect();
+        assert_eq!(rows.len(), 1, "{} {}", want.trace_id, want.span_id);
+        let row = rows[0];
+        assert!(row.started_at == want.started_at && row.pointers.is_empty(), "{row:?}");
+        for (t, text) in row.texts.iter().zip([&want.input, &want.output]) {
+            assert!(t.stitches.is_empty() && t.words.is_empty() && t.preview.is_none(), "nothing writes these yet: {t:?}");
+            if text.len() < internals::CUT_FROM {
+                assert_eq!(*t, testing::TextPieces { values: if text.is_empty() { vec![] } else { vec![text.len()] }, ..Default::default() }, "a text that is not cut");
+                continue;
+            }
+            let cut = cutter.cut(text);
+            assert!(t.has_recipe && t.recipe == t.own && t.own.len() == cut.pieces.len() && t.own.windows(2).all(|w| w[1] == w[0] + 1), "{} of {}: {t:?}", cut.pieces.len(), want.span_id);
+            assert_eq!(t.ends, cut.pieces.iter().map(|p| (p.1 as u64, false)).collect::<Vec<_>>());
+            assert_eq!(t.values.iter().scan(0, |at, n| { *at += n; Some(*at) }).collect::<Vec<_>>(), cut.pieces.iter().map(|p| p.0).collect::<Vec<_>>());
+            assert_eq!(t.end, text[cut.end..]);
+            assert!(t.own.iter().all(|n| numbers.insert(*n)), "a piece number twice");
+            (cut_texts, with_end) = (cut_texts + 1, with_end + !t.end.is_empty() as usize);
+        }
+    }
+    assert!(cut_texts > 50 && with_end >= 2, "{cut_texts} cut texts, {with_end} with end bytes");
+    // a store that cuts nothing: every row is plain
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    let st = Store::open(&d, manual())?;
+    st.write(spans.clone())?;
+    st.commit()?;
+    let plain = testing::pieces_of(&st)?;
+    assert!(plain.len() == spans.len() && plain.iter().all(|r| r.pointers.is_empty() && r.texts.iter().all(|t| t.own.is_empty() && t.recipe.is_empty() && t.ends.is_empty() && t.values.len() <= 1)));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- build step 3, gate 2: the scan search
+
+/// The answer of a count by today's search and by the scan search (`testing::SCAN_SEARCH`: every span with a cut
+/// text is answered by a scan of its whole text). They must be the same, a refused query too.
+fn both(st: &Store, f: &Filter) -> std::result::Result<u64, String> {
+    testing::scan_search(st, false);
+    let today = st.count(f).map_err(|e| e.to_string());
+    testing::scan_search(st, true);
+    let scan = st.count(f).map_err(|e| e.to_string());
+    testing::scan_search(st, false);
+    assert_eq!(scan, today, "the scan search and today's search differ for {:?}", &format!("{f:?}")[..200.min(format!("{f:?}").len())]);
+    today
+}
+
+/// A text of made-up words that a store cuts right between `refund` and `policy`: the first is the last word of
+/// one piece, the second the first word of the next.
+fn refund_policy_over_a_cut() -> String {
+    let mut cutter = internals::Cutter::new(internals::TARGET);
+    for seed in 0..40u64 {
+        let words: Vec<String> = made_up(seed, 500).split(' ').map(str::to_string).collect();
+        for at in 60..words.len() - 60 {
+            let text = format!("{} refund policy {}", words[..at].join(" "), words[at..].join(" "));
+            let split = text.find(" policy ").unwrap();
+            if cutter.cut(&text).pieces.iter().any(|p| p.0 == split || p.0 == split + 1) {
+                return text;
+            }
+        }
+    }
+    panic!("no text with a cut between the two words");
+}
+
+/// The review's case in its form with no pointer: `refund policy` with a cut between the two words, so the two
+/// are in two values of the stored span. Found by `contains("fund pol")` and by `prefix("ref")`, not by
+/// `prefix("fund")`. By today's search and by the scan search, which reads every cut text and puts it together.
+#[test]
+fn pointer_only_refund_policy() -> Result<()> {
+    let d = dir("refund");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    let over = refund_policy_over_a_cut();
+    let apart = format!("{} policy {} refund {}", made_up(1, 200), made_up(2, 200), made_up(3, 200));
+    let other = format!("{} refunded policies {}", made_up(4, 300), made_up(5, 300));
+    assert!([&over, &apart, &other].iter().all(|t| pieces_of(t) >= 2));
+    st.write(vec![
+        sp("t", "in", 1, &over, ""),
+        sp("t", "out", 2, "", &over),
+        sp("t", "apart", 3, &apart, &made_up(6, 400)),
+        sp("t", "other", 4, &other, ""),
+        sp("t", "short", 5, "the refund policy", ""), // not cut: today's query answers it in both searches
+        sp("t", "none", 6, &made_up(8, 500), &made_up(9, 500)),
+    ])?;
+    st.commit()?;
+    let read = testing::scan_read(&st)[0];
+    let count = |t: Text| both(&st, &text(t)).unwrap();
+    assert_eq!(count(Text::contains("fund pol")), 3, "in, out, short (`refunded` does not end with `fund`)");
+    assert_eq!(count(Text::prefix("ref")), 5, "every span with a word that starts with ref");
+    assert_eq!(count(Text::prefix("fund")), 0, "no word starts with fund");
+    assert_eq!(count(Text::contains("fund")), 5);
+    assert_eq!(count(Text::phrase("refund policy")), 3, "in, out, short");
+    assert_eq!(count(Text::prefix("refund pol")), 3);
+    assert_eq!(count(Text::prefix("refunded pol")), 1);
+    assert_eq!(count(Text::contains("efund policy")), 3);
+    assert_eq!(count(Text::words("policy refund")), 4, "apart too");
+    assert_eq!(count(Text::words("refund")), 4);
+    assert_eq!(count(Text::phrase("policy refund")), 0);
+    // A query that ends with a word too long to index: the word is no word of the query (the plain analyzer; the
+    // analyzer of the text fields would add its end mark, and the query would find only a text that ends so).
+    assert_eq!(count(Text::phrase(format!("refund policy {}", long_word()))), 3);
+    assert_eq!(count(Text::prefix(format!("refund pol {}", long_word()))), 3);
+    // 7 cut texts: each query with one part read each once, the one with two parts twice
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The tokenizer gives two words at one position for a word after a JSON escape (`\nRefund`: `nrefund` and
+/// `refund`). A query with such an escape asks for both at that place. Three answers must be the same: today's
+/// search on a store that cut nothing, today's search on a store that cuts, the scan search on that store.
+#[test]
+fn escape_variants_at_one_position() -> Result<()> {
+    let (stores, dirs) = pair("escape", &manual())?;
+    let spans: Vec<Span> = (0..80u64).map(|i| sp(&format!("t{}", i % 5), &format!("s{i}"), i as i64, &mixed(i, 20 + (i as usize * 7) % 90), &mixed(500 + i, 5 + (i as usize * 13) % 60))).collect();
+    for st in &stores {
+        for part in spans.chunks(30) {
+            st.write(part.to_vec())?;
+            st.commit()?;
+        }
+    }
+    let queries = [
+        (Text::phrase(r"x\nRefund policy"), true),
+        (Text::phrase(r#""a":"x\nRefund policy\\n \u00e9t\u00e9""#), true),
+        (Text::phrase("x refund policy"), true),   // without the escape: the word is there too
+        (Text::phrase("x nrefund policy"), true),  // as written
+        (Text::phrase(r"the\nRefund policy"), false), // `nrefund` is not there after `the`
+        (Text::contains(r"x\nRefund pol"), true),
+        (Text::contains(r"\nRefund policy\\n \u00e9"), true),
+        (Text::prefix(r"x\nRef"), true),
+        (Text::prefix(r"a x\nRefund policy n \u00e9t"), true),
+        (Text::words(r"\nRefund \u00e9t\u00e9 \nword\u0041b"), true),
+        (Text::phrase(r"n t n nword\u0041b"), true),
+        (Text::prefix(r"\tRefund"), false),
+    ];
+    for (t, finds) in queries {
+        let whole = stores[1].count(&text(t.clone())).map_err(|e| e.to_string());
+        let cut = both(&stores[0], &text(t.clone()));
+        assert_eq!(cut, whole, "{t:?}: a store that cuts and one that does not");
+        assert_eq!(matches!(whole, Ok(1..)), finds, "{t:?}: {whole:?}");
+    }
+    let [cut, whole] = stores;
+    assert!(testing::scan_read(&cut)[0] > 1000 && testing::scan_read(&whole) == [0; 3]);
+    cut.close()?;
+    whole.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The scan puts every cut text together whole: all its values, then its end bytes, nothing between them. No
+/// answer shows a text with a byte too few or too many (the end bytes hold no word, and a cut is never inside a
+/// word), so the scan counts what it read: the spans, the bytes of their texts, and a sum over the texts
+/// (`testing::scan_read`). One part of a text condition reads each live cut text once. A text that is not cut, a
+/// dead version of a span, a condition on the error text and a store with the switch off read nothing.
+#[test]
+fn the_scan_reads_each_cut_text_whole() -> Result<()> {
+    let d = dir("scan-reads");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    let mut spans: Vec<Span> = (0..50u64).map(|i| sp(&format!("t{}", i % 4), &format!("s{i}"), i as i64, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
+    spans.push(sp("t0", "ends", 500, &format!("{} ...\n\n", made_up(7, 300)), &format!("{}{}", made_up(8, 300), "-".repeat(256))));
+    spans.push(sp("t0", "no-word", 501, &"-- ".repeat(200), &format!("{} {}", made_up(9, 500), long_word())));
+    spans.push(sp("t0", "short", 502, "a short text", ""));
+    spans.last_mut().unwrap().error = Some(made_up(10, 400)); // an error text is never cut
+    for part in spans.chunks(20) {
+        st.write(part.to_vec())?;
+        st.commit()?;
+    }
+    for s in spans.iter_mut().take(8) {
+        (s.input, s.output) = (std::mem::take(&mut s.output), mixed(900, 60));
+    }
+    st.upsert(spans[..8].to_vec())?; // the old versions are dead documents: the scan must not read them
+    st.commit()?;
+    assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "no dead document is left: the test says nothing about them");
+    let cut: Vec<&String> = spans.iter().flat_map(|s| [&s.input, &s.output]).filter(|t| t.len() >= internals::CUT_FROM).collect();
+    let once = [cut.len() as u64, cut.iter().map(|t| t.len() as u64).sum(), cut.iter().fold(0u64, |sum, t| sum.wrapping_add(testing::text_sum(t)))];
+    assert!(cut.len() > 80 && cut.iter().filter(|t| pieces_of(t) >= 2).count() > 60);
+    let read = |f: &Filter| -> Result<[u64; 3]> {
+        let before = testing::scan_read(&st);
+        st.count(f)?;
+        let after = testing::scan_read(&st);
+        Ok(std::array::from_fn(|i| after[i].wrapping_sub(before[i])))
+    };
+    testing::scan_search(&st, false); // (on from the start when the whole suite runs with MAGPIE_TESTING_SCAN_SEARCH=1)
+    assert_eq!(read(&text(Text::words("w1")))?, [0; 3], "the switch is off");
+    testing::scan_search(&st, true);
+    for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {
+        assert_eq!(read(&text(t.clone()))?, once, "{t:?}: one part reads each live cut text once, whole");
+    }
+    // Two parts: each reads the cut texts of a segment, but Tantivy does not ask the second part for a segment
+    // where the first has no span (F51).
+    let two = read(&text(Text::words("w1 w2")))?;
+    assert!(two[0] > once[0] && two[0] <= 2 * once[0] && two[1] > once[1] && two[1] <= 2 * once[1], "two parts: {two:?}, one part {once:?}");
+    assert_eq!(read(&Filter { error_text: Some(Text::words("w1")), ..Default::default() })?, [0; 3], "the error text is not cut");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A segment with more cut text than one small index of the scan takes (4 MB): the scan goes on with a second
+/// small index, and no answer is lost. Words that only the first spans have, that only the last have, and that
+/// all have.
+#[test]
+fn a_scan_of_more_text_than_one_small_index() -> Result<()> {
+    let d = dir("scan-big");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    // 60 spans of about 100 KB each, in one commit: one segment with 6 MB of cut text
+    let spans: Vec<Span> = (0..60u64).map(|i| sp("t", &format!("s{i}"), i as i64, &format!("early{} {} late{} every", i / 10, made_up(i, 17_000), i / 10), "")).collect();
+    st.write(spans.clone())?;
+    st.commit()?;
+    assert!(spans.iter().map(|s| s.input.len()).sum::<usize>() > 5 << 20 && st.segments()?.iter().filter(|s| s.index == "spans").count() == 1);
+    let count = |t: Text| both(&st, &text(t)).unwrap();
+    assert_eq!((count(Text::words("early0")), count(Text::words("late5")), count(Text::contains("ate5")), count(Text::prefix("ever"))), (10, 10, 10, 60));
+    assert_eq!((count(Text::phrase("late2 every")), count(Text::words("early3 late3")), count(Text::words("early3 late4"))), (10, 10, 0));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Every call that takes a text condition gives the same answer with the scan search as with today's search:
+/// lists with pages, counts, trace queries with span conditions and with a root condition, aggregates with a text
+/// filter, the export with a filter, and a delete by filter (the writer thread runs its query).
+#[test]
+fn the_scan_search_answers_every_call() -> Result<()> {
+    let dirs = [dir("calls-scan"), dir("calls-today")];
+    testing::CUT_TEXTS.set(true);
+    let stores = [Store::open(&dirs[0], manual())?, Store::open(&dirs[1], manual())?];
+    testing::CUT_TEXTS.set(false);
+    testing::scan_search(&stores[0], true);
+    testing::scan_search(&stores[1], false);
+    let spans: Vec<Span> = (0..90u64)
+        .map(|i| {
+            let mut s = sp(&format!("t{}", i % 15), &format!("s{i}"), i as i64 * 10, &mixed(i, 10 + (i as usize * 7) % 90), &made_up(i % 7, 100 + (i as usize * 29) % 500));
+            (s.kind, s.parent_span_id) = (["model_generation", "tool_call"][i as usize % 2].to_string(), (i >= 15).then(|| format!("s{}", i % 15)));
+            s.error = (i % 6 == 0).then(|| format!("timeout after refund policy {i}"));
+            s
+        })
+        .collect();
+    for st in &stores {
+        for part in spans.chunks(40) {
+            st.write(part.to_vec())?;
+            st.commit()?;
+        }
+    }
+    let texts = [Text::words("refund w7"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("invoice 20"), Text::contains("ipped"), Text::prefix("w1"), Text::words("人人生而自由"), Text::phrase("no such words here")];
+    let mut answers = 0;
+    for t in &texts {
+        let f = text(t.clone());
+        let with_error = Filter { error_text: Some(Text::prefix("timeout after ref")), ..f.clone() };
+        let tree = Filter { or: Some(vec![f.clone(), Filter { kind: Some("tool_call".into()), not: Some(Box::new(f.clone())), ..Default::default() }]), ..Default::default() };
+        let run = |st: &Store| -> Result<Vec<String>> {
+            let mut out = vec![format!("{:?}", (st.count(&f)?, st.count(&with_error)?, st.count(&tree)?))];
+            let mut q = SearchQuery { filter: f.clone(), limit: 7, sort: Sort::Newest, preview_chars: Some(40), ..Default::default() };
+            loop {
+                let page = st.search_query(&q)?;
+                out.push(format!("{:?}", page.spans));
+                match page.next_cursor {
+                    Some(c) => q.cursor = Some(c),
+                    None => break,
+                }
+            }
+            for filter in [TraceFilter { any_span: vec![f.clone()], ..Default::default() }, TraceFilter { root: Some(f.clone()), ..Default::default() }, TraceFilter { any_span: vec![f.clone(), with_error.clone()], ..Default::default() }] {
+                out.push(format!("{:?}", st.find_traces(&TraceQuery { filter, limit: 100, ..Default::default() })?));
+            }
+            let sums = AggregateQuery { filter: f.clone(), group_by: GroupBy::Field(StrField::Kind), metrics: vec![Metric::TotalTokens, Metric::ErrorCount], ..Default::default() };
+            out.push(format!("{:?}", st.aggregate_query(&sums)?));
+            out.push(st.export(&ExportQuery { filter: f.clone(), ..Default::default() })?.collect::<Result<String>>()?);
+            Ok(out)
+        };
+        let (scan, today) = (run(&stores[0])?, run(&stores[1])?);
+        assert_eq!(scan.len(), today.len(), "{t:?}");
+        for (i, (a, b)) in scan.iter().zip(&today).enumerate() {
+            assert!(a == b, "{t:?}: answer {i} differs: {} and {} bytes", a.len(), b.len());
+        }
+        answers += scan.len();
+    }
+    assert!(answers > 60 && testing::scan_read(&stores[0])[0] > 3000 && testing::scan_read(&stores[1]) == [0; 3], "{answers} answers, {:?} read", testing::scan_read(&stores[0]));
+    // A delete by filter: the traces with a span that has the words. The same report, and the same spans stay.
+    let gone = DeleteTraces::Filter(TraceFilter { any_span: vec![text(Text::contains("fund pol"))], ..Default::default() });
+    let read = testing::scan_read(&stores[0])[0];
+    let reports = [stores[0].delete_traces(&gone)?, stores[1].delete_traces(&gone)?];
+    assert_eq!(format!("{:?}", reports[0]), format!("{:?}", reports[1]));
+    assert!(reports[0].traces_deleted > 0 && testing::scan_read(&stores[0])[0] > read, "{:?}", reports[0]);
+    let left = |st: &Store| -> Result<String> { st.export(&ExportQuery::default())?.collect() };
+    assert!(left(&stores[0])? == left(&stores[1])? && stores[0].span_count() == stores[1].span_count() && stores[0].span_count() < 90);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
     Ok(())
 }

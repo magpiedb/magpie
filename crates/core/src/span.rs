@@ -411,6 +411,12 @@ pub(crate) mod f {
     pub const R_PIECE: &str = "r_piece";
     /// The words of the pointer pieces that the span's own text does not have.
     pub const PIECE_WORDS: [&str; 2] = ["w_in", "w_out"];
+    // Schema 11 (docs/DESIGN-PIECES.md 2.1). Nothing writes these four yet (no pointers).
+    /// The stitches of a text: the words of the 8 positions before and after a seam, with positions, not stored.
+    /// One value, given as tokens: the stitch of slot `s` has the positions `s * 32 .. s * 32 + 31`.
+    pub const PIECE_STITCHES: [&str; 2] = ["x_in", "x_out"];
+    /// The first 200 characters of a text, when a pointer piece starts inside them. Stored only.
+    pub const PIECE_PREVIEWS: [&str; 2] = ["pv_in", "pv_out"];
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
@@ -550,6 +556,12 @@ pub(crate) struct Fields {
     pub r: [Field; 2],
     /// The end bytes of a text that is cut.
     pub r_end: [Field; 2],
+    /// The pointer terms (`r_piece`), the words fields (`w_in`, `w_out`), the stitches (`x_in`, `x_out`) and the
+    /// stored previews (`pv_in`, `pv_out`). No writer fills them yet: `testing::pieces_of` reads them.
+    pub r_piece: Field,
+    pub w: [Field; 2],
+    pub x: [Field; 2],
+    pub pv: [Field; 2],
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -568,10 +580,20 @@ pub(crate) fn schema() -> Schema {
     for name in f::PIECE_WORDS {
         b.add_text_field(name, TextOptions::default().set_indexing_options(words.clone()));
     }
+    // Words with positions, no fieldnorms, not stored. Every value is given as tokens (`add_pre_tokenized_text`):
+    // Tantivy takes their positions as they are, and never calls the tokenizer of the field (`raw`: a name that
+    // every index has).
+    let stitches = TextFieldIndexing::default().set_tokenizer("raw").set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions);
+    for name in f::PIECE_STITCHES {
+        b.add_text_field(name, TextOptions::default().set_indexing_options(stitches.clone()));
+    }
+    for name in f::PIECE_PREVIEWS {
+        b.add_text_field(name, STORED);
+    }
     b.build()
 }
 
-/// The schema without the fields of pieces (`f::PIECE_COLUMNS` and the three after it), which come last.
+/// The schema without the fields of pieces (`f::PIECE_COLUMNS` and the five names after it), which come last.
 fn before_pieces() -> SchemaBuilder {
     // One untokenized term, no fieldnorms (never scored).
     let raw = TextFieldIndexing::default().set_tokenizer("raw").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic);
@@ -686,7 +708,10 @@ fn before_pieces() -> SchemaBuilder {
 /// 10: the format of pieces (ANU-72, docs/DESIGN-PIECES.md section 2): the 11 fields of `f::PIECE_COLUMNS` and after;
 /// the analyzer of the text fields is `tokenizer::field_analyzer` (an end mark after a last word that is too long);
 /// a text that is empty has no value.
-pub(crate) const SCHEMA_VERSION: u32 = 10;
+/// 11: the stitches and the stored previews of pieces (`f::PIECE_STITCHES`, `f::PIECE_PREVIEWS`: four fields, empty
+/// in every store until a writer makes pointers); an empty value of a text field is a gap of 64 positions (4,096 in
+/// schema 10; no store has one).
+pub(crate) const SCHEMA_VERSION: u32 = 11;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -811,6 +836,10 @@ impl Fields {
             o: [g(f::PIECE_COLUMNS[2])?, g(f::PIECE_COLUMNS[3])?],
             r: [g(f::PIECE_COLUMNS[4])?, g(f::PIECE_COLUMNS[5])?],
             r_end: [g(f::PIECE_ENDS[0])?, g(f::PIECE_ENDS[1])?],
+            r_piece: g(f::R_PIECE)?,
+            w: [g(f::PIECE_WORDS[0])?, g(f::PIECE_WORDS[1])?],
+            x: [g(f::PIECE_STITCHES[0])?, g(f::PIECE_STITCHES[1])?],
+            pv: [g(f::PIECE_PREVIEWS[0])?, g(f::PIECE_PREVIEWS[1])?],
         })
     }
 
@@ -887,7 +916,7 @@ impl Fields {
             d.add_text(self.error, e);
         }
         // A text that is empty has no value: an empty value is a gap between two runs of pieces
-        // (`tokenizer::field_analyzer`), 4,096 positions long. `has_input` and `has_output` say what the span has.
+        // (`tokenizer::field_analyzer`), 64 positions long. `has_input` and `has_output` say what the span has.
         let mut pieces = [0u32; 2];
         for (i, (has, field, text)) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)].into_iter().enumerate() {
             d.add_bool(has, !text.is_empty());
@@ -1096,20 +1125,22 @@ mod tests {
         assert!(fields.from_doc(&d) == span && u(&d, fields.o[0]).is_empty());
     }
 
-    /// The fields of pieces are the last 11 of the schema, with the options of the design (2.1): no fieldnorms,
-    /// `r_piece` as terms only, the words fields with no positions.
+    /// The fields of pieces are the last 15 of the schema, with the options of the design (2.1): no fieldnorms,
+    /// `r_piece` as terms only, the words fields with no positions, the stitches with positions and not stored,
+    /// the previews stored only.
     #[test]
     fn the_fields_of_pieces() {
         let (all, before) = (schema(), before_pieces().build());
         let names = |s: &Schema| s.fields().map(|(_, e)| e.name().to_string()).collect::<Vec<_>>();
-        let new = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out"];
+        let new = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
         assert_eq!(names(&all), names(&before).into_iter().chain(new.map(str::to_string)).collect::<Vec<_>>());
         let options: Vec<serde_json::Value> = all.fields().skip(before.fields().count()).map(|(_, e)| serde_json::to_value(e).unwrap()["options"].clone()).collect();
         let column = serde_json::json!({"indexed": false, "fieldnorms": false, "fast": true, "stored": false});
         let end = serde_json::json!({"stored": true, "fast": false});
         let words = serde_json::json!({"indexing": {"record": "basic", "fieldnorms": false, "tokenizer": "whitespace"}, "stored": false, "fast": false});
         let terms = serde_json::json!({"indexed": true, "fieldnorms": false, "fast": false, "stored": false});
-        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end; 2], vec![terms], vec![words; 2]].concat();
+        let stitches = serde_json::json!({"indexing": {"record": "position", "fieldnorms": false, "tokenizer": "raw"}, "stored": false, "fast": false});
+        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2]].concat();
         assert_eq!(options, want);
     }
 }

@@ -31,6 +31,10 @@ pub const END_BYTES: usize = 256;
 pub const TARGET: usize = 1024;
 /// The low bits of a run value (`runs`) that hold the count of its pieces, minus 1.
 pub const RUN_BITS: u32 = 8;
+/// The positions that the stitch of one seam has for itself in `x_in` / `x_out` (schema 11, docs/DESIGN-PIECES.md
+/// 2.1): the stitch of slot `s` has the positions `s * SLOT_POSITIONS .. (s + 1) * SLOT_POSITIONS`, and the first
+/// word after the seam is at `s * SLOT_POSITIONS + SLOT_POSITIONS / 2`. No writer makes a stitch yet.
+pub const SLOT_POSITIONS: u32 = 32;
 
 /// The 256 numbers of the gear hash: the same as the counting program (`bench/pieces-estimate/cut.mjs`).
 const GEAR: [u32; 256] = {
@@ -195,10 +199,117 @@ pub fn run_of(v: u64) -> std::ops::Range<u64> {
     first..first + (v & ((1 << RUN_BITS) - 1)) + 1
 }
 
+/// What a piece is known by (docs/DESIGN-PIECES.md 3.3): a hash of 128 bits and the length. Identity by chance,
+/// not by proof: two unequal pieces of one length have one hash with a chance of 2^-128, if the two halves act as
+/// random numbers. Two pieces of unequal length are never one piece, whatever the hash says.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct PieceId {
+    pub hash: u128,
+    pub len: u32,
+}
+
+/// Makes the identity of a piece and of a cut text. Two SipHash values of the standard library, each with keys
+/// of its own. The keys are made here (a store makes one hasher at `open`) and are in memory only: a hash is never
+/// written to a file, and the hashes of two opens do not compare.
+///
+/// Nothing in the write path calls this yet: the table of a trace comes with the pointers (build step 3, gate 3).
+pub struct PieceHasher {
+    keys: [std::collections::hash_map::RandomState; 2],
+    /// `testing::PIECE_HASH` of the thread that made the hasher.
+    hook: Option<fn(&[u8]) -> Option<u128>>,
+}
+
+impl Default for PieceHasher {
+    fn default() -> PieceHasher {
+        PieceHasher { keys: Default::default(), hook: crate::store::testing::PIECE_HASH.get() }
+    }
+}
+
+impl PieceHasher {
+    /// The 128 bits of two hashes that take the same input.
+    fn wide(&self, input: impl Fn(&mut std::collections::hash_map::DefaultHasher)) -> u128 {
+        use std::hash::{BuildHasher, Hasher};
+        let half = |key: &std::collections::hash_map::RandomState| {
+            let mut h = key.build_hasher();
+            input(&mut h);
+            h.finish() as u128
+        };
+        half(&self.keys[0]) << 64 | half(&self.keys[1])
+    }
+
+    /// A piece of a span that starts in `hour` (`started_at.div_euclid(3,600,000)`). The hour is in the hash: a
+    /// span points only to a piece of its own hour (1.4), so the same bytes in two hours are two pieces.
+    pub fn piece(&self, hour: i64, bytes: &[u8]) -> PieceId {
+        use std::hash::Hasher;
+        let hash = self.hook.and_then(|hook| hook(bytes)).unwrap_or_else(|| {
+            self.wide(|h| {
+                h.write_i64(hour);
+                h.write_u64(bytes.len() as u64);
+                h.write(bytes);
+            })
+        });
+        PieceId { hash, len: bytes.len() as u32 }
+    }
+
+    /// A cut text: its pieces in order, then its end bytes (3.6: a text that did not change keeps its part of
+    /// the document). The hour is in each piece.
+    pub fn text(&self, pieces: &[PieceId], end: &[u8]) -> u128 {
+        use std::hash::Hasher;
+        self.wide(|h| {
+            h.write_u64(pieces.len() as u64);
+            for p in pieces {
+                h.write_u128(p.hash);
+                h.write_u32(p.len);
+            }
+            h.write(end);
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tokenizer::analyzer;
+
+    /// The identity of a piece: the same bytes in the same hour are one piece; other bytes, another hour or
+    /// another length are another piece. With the test hook two unequal pieces get one hash: they are one piece
+    /// when their lengths are equal (identity by chance: this is what a collision does, written down), and two
+    /// when the lengths differ. The keys are per hasher. A text: its pieces in order and its end bytes.
+    #[test]
+    fn the_identity_of_a_piece() {
+        let h = PieceHasher::default();
+        let (a, b) = (h.piece(7, b"the refund policy"), h.piece(7, b"the refund policy"));
+        assert_eq!(a, b);
+        assert_eq!(a.len, 17);
+        assert_ne!(a, h.piece(7, b"the refund polocy"), "other bytes of the same length");
+        assert_ne!(a.hash, h.piece(8, b"the refund policy").hash, "the same bytes in another hour");
+        assert_ne!(a.hash, h.piece(-1, b"the refund policy").hash, "an hour before 1970");
+        assert_ne!(a.hash >> 64, a.hash & u64::MAX as u128, "the two halves have keys of their own");
+        assert_ne!(a.hash, PieceHasher::default().piece(7, b"the refund policy").hash, "another hasher has other keys");
+        // many pieces: no two with one hash
+        let many: std::collections::HashSet<u128> = (0..20_000u32).map(|i| h.piece((i % 3) as i64, format!("piece {}", i / 3).as_bytes()).hash).collect();
+        assert_eq!(many.len(), 20_000);
+        // a text
+        let (x, y, z) = (h.piece(7, b"one "), h.piece(7, b"two "), h.piece(7, b"three"));
+        let t = h.text(&[x, y, z], b" .\n");
+        assert_eq!(t, h.text(&[x, y, z], b" .\n"));
+        for (other, what) in [(h.text(&[y, x, z], b" .\n"), "another order"), (h.text(&[x, y], b" .\n"), "a piece less"), (h.text(&[x, y, z], b" ."), "other end bytes"), (h.text(&[x, y, z], b""), "no end bytes")] {
+            assert_ne!(t, other, "{what}");
+        }
+        let later = [h.piece(8, b"one "), h.piece(8, b"two "), h.piece(8, b"three")];
+        assert_ne!(t, h.text(&later, b" .\n"), "the same text in another hour");
+        // the hook: every piece that starts with "same" has the hash 5
+        crate::store::testing::PIECE_HASH.set(Some(|bytes| bytes.starts_with(b"same").then_some(5)));
+        let hooked = PieceHasher::default();
+        crate::store::testing::PIECE_HASH.set(None);
+        let (p, q, longer) = (hooked.piece(7, b"same one"), hooked.piece(7, b"same two"), hooked.piece(7, b"same three"));
+        assert_eq!((p.hash, q.hash, longer.hash), (5, 5, 5));
+        assert_eq!(p, q, "two unequal pieces of one length and one hash are one piece: identity by chance");
+        assert_ne!(p, longer, "unequal lengths are two pieces, whatever the hash");
+        assert_ne!(hooked.piece(7, b"other"), hooked.piece(7, b"wards"), "the hook leaves the other pieces alone");
+        assert_ne!(hooked.text(&[p], b""), hooked.text(&[longer], b""), "the length is in the hash of a text");
+        assert!(PieceHasher::default().hook.is_none(), "the hook is off again");
+    }
 
     /// (position, word) of a text, as the plain analyzer gives them.
     fn words(text: &str) -> Vec<(usize, String)> {

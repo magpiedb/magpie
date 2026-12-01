@@ -1374,12 +1374,15 @@ struct Gen {
     longs: Vec<String>,
     needles: Vec<(usize, Text)>,
     cutter: magpiedb::internals::Cutter,
+    /// Random numbers for the queries that build step 3 added to `cut_needles` (one word of a cut text). An `Rng`
+    /// of their own: `r` gives every case of build step 2 the numbers it had.
+    r2: Rng,
 }
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
-const CUT_NAMES: [&str; 14] = [
+static CUTS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
+const CUT_NAMES: [&str; 18] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1394,6 +1397,10 @@ const CUT_NAMES: [&str; 14] = [
     "contains over a cut: found a span",
     "prefix over a cut: asked",
     "prefix over a cut: found a span",
+    "prefix of one word of a cut text (the word without its last character): asked",
+    "prefix of one word of a cut text: found a span",
+    "contains of one word of a cut text (without its first and last character): asked",
+    "contains of one word of a cut text: found a span",
 ];
 
 impl Gen {
@@ -1409,7 +1416,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9) }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -1471,6 +1478,8 @@ impl Gen {
     /// after it, as they are in the text. Kind 0: a phrase. 1: words (each part between spaces is a phrase of its
     /// own). 2: contains (the same text without its first and its last character: inside a word at both ends).
     /// 3: prefix (without its last character). The reference knows nothing of cuts: it says what must match.
+    /// Then (build step 3, the scan search) one word of a cut text, 4 times. Kind 4: prefix, the word without its
+    /// last character. 5: contains, without its first and its last character. Each is one piece of a word.
     fn cut_needles(&mut self, s: &State) {
         self.needles.clear();
         let texts: Vec<&str> = s.spans.iter().flat_map(|sp| [sp.input.as_str(), sp.output.as_str()]).filter(|t| t.len() >= magpiedb::internals::CUT_FROM).collect();
@@ -1497,6 +1506,21 @@ impl Gen {
                 2 => (2, Text::contains(&raw[first..raw.len() - last])),
                 _ => (3, Text::prefix(&raw[..raw.len() - last])),
             });
+        }
+        for _ in 0..if texts.is_empty() { 0 } else { 4 } {
+            let text = *self.r2.pick(&texts);
+            self.cutter.words(text, &mut toks);
+            if toks.is_empty() {
+                continue;
+            }
+            let t = toks[self.r2.below(toks.len() as u64) as usize];
+            let raw = &text[t.from as usize..t.to as usize];
+            // (a word too long to index is in no word list; a word of one or two characters leaves nothing)
+            if raw.len() >= 256 || raw.chars().count() < 3 {
+                continue;
+            }
+            let (first, last) = (raw.chars().next().unwrap().len_utf8(), raw.chars().next_back().unwrap().len_utf8());
+            self.needles.push(if self.r2.chance(50) { (4, Text::prefix(&raw[..raw.len() - last])) } else { (5, Text::contains(&raw[first..raw.len() - last])) });
         }
     }
 
@@ -2916,6 +2940,9 @@ static SCORE_SHAPES: [(&str, AtomicUsize, AtomicUsize); 16] = [
 ];
 
 fn count_score_shape(q: &ScoreAggregateQuery, want: &[ScoreRow], m: &State) {
+    if !COUNTING.get() {
+        return;
+    }
     let key = q.then_by.as_ref().unwrap_or(&q.group_by);
     let (field, attr) = (matches!(key, ScoreGroupBy::TraceField(_)), matches!(key, ScoreGroupBy::RootAttribute(_)));
     let two = q.then_by.is_some();
@@ -3104,6 +3131,105 @@ static SHAPES: [(&str, AtomicUsize, AtomicUsize); 14] = [
     ("percentile of another usage field", AtomicUsize::new(0), AtomicUsize::new(0)),
 ];
 
+thread_local! {
+    /// Off while a query is checked a second time, with the scan search (`check_scan`): the counts of the shapes
+    /// that the generator made count each query once.
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The text conditions that were checked two times, with today's search and with the scan search (ANU-72 build
+/// step 3, gate 2), by mode: [asked, of them with a scan that read a stored span (the store had a cut text where
+/// the query looked)]. A condition on the error text is one mode: the error text is never cut, so its scan reads
+/// nothing by itself. `model_cut` fails when a mode is under its floor.
+static SCANS: [[AtomicUsize; 2]; 13] = [const { [const { AtomicUsize::new(0) }; 2] }; 13];
+const SCAN_NAMES: [&str; 13] = [
+    "words",
+    "phrase",
+    "contains, one piece",
+    "contains, several pieces",
+    "prefix, one piece",
+    "prefix, several pieces",
+    "errorText",
+    "over a cut: phrase",
+    "over a cut: words",
+    "over a cut: contains",
+    "over a cut: prefix",
+    "one word of a cut text: prefix",
+    "one word of a cut text: contains",
+];
+
+/// The mode (`SCAN_NAMES`) of every text condition of a query, wherever it is: read from the JSON of the query,
+/// so that no place of a filter tree, of a trace query or of a sum can be left out.
+fn text_modes(q: &Q) -> Vec<usize> {
+    fn walk(v: &Value, out: &mut Vec<usize>) {
+        match v {
+            Value::Object(m) => {
+                for (key, v) in m {
+                    match (key.as_str(), v.as_object().and_then(|t| t.iter().next())) {
+                        ("errorText", Some(_)) => out.push(6),
+                        ("text", Some((mode, Value::String(raw)))) => {
+                            let several = tokens(raw).iter().map(|t| t.0).collect::<BTreeSet<_>>().len() > 1;
+                            out.push(match mode.as_str() {
+                                "words" => 0,
+                                "phrase" => 1,
+                                "contains" => 2 + several as usize,
+                                _ => 4 + several as usize,
+                            });
+                        }
+                        _ => walk(v, out),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let json = match q {
+        Q::Count(f) | Q::Search(f, ..) => serde_json::to_value(f),
+        Q::Find(q) | Q::FindPages(q) => serde_json::to_value(q),
+        Q::Agg(q) => serde_json::to_value(q),
+        Q::SearchPages(q) => serde_json::to_value(q),
+        Q::Sessions(q) => serde_json::to_value(q),
+        Q::ScoreAgg(q) => serde_json::to_value(q),
+    };
+    let mut out = Vec::new();
+    walk(&json.unwrap(), &mut out);
+    out
+}
+
+/// A query with a text condition, checked again with the scan search on (`testing::SCAN_SEARCH`): every span with
+/// a cut text is then answered by a scan of its whole text, and the answer must again be the reference's. Today's
+/// search gave that answer just before (`check`), so one answer that differs is a difference between the two.
+fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
+    let modes = text_modes(q);
+    if modes.is_empty() {
+        return Ok(());
+    }
+    let (was, before) = (testing::scan_search(st, true), testing::scan_read(st)[0]);
+    COUNTING.set(false);
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(st, m, q)));
+    COUNTING.set(true);
+    testing::scan_search(st, was);
+    let read = testing::scan_read(st)[0] - before;
+    match res {
+        Ok(res) => res.map_err(|e| format!("THE SCAN SEARCH gives another answer than today's search\n{e}"))?,
+        Err(p) => std::panic::resume_unwind(p),
+    }
+    for mode in modes {
+        SCANS[mode][0].fetch_add(1, Ordering::Relaxed);
+        SCANS[mode][1].fetch_add((read > 0) as usize, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+fn print_scans(test: &str) -> Vec<[usize; 2]> {
+    let n: Vec<[usize; 2]> = SCANS.iter().map(|n| [n[0].load(Ordering::Relaxed), n[1].load(Ordering::Relaxed)]).collect();
+    for (name, n) in SCAN_NAMES.iter().zip(&n) {
+        eprintln!("{test}, checked with today's search and with the scan search, {name}: {} ({} with a scan that read a stored span)", n[0], n[1]);
+    }
+    n
+}
+
 /// Span filters with an `error_text` somewhere that count and search checked, and those that matched a span.
 static ERROR_TEXT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
@@ -3112,7 +3238,7 @@ fn has_error_text(f: &Filter) -> bool {
 }
 
 fn count_error_text(f: &Filter, matched: usize) {
-    if has_error_text(f) {
+    if COUNTING.get() && has_error_text(f) {
         ERROR_TEXT[0].fetch_add(1, Ordering::Relaxed);
         ERROR_TEXT[1].fetch_add(usize::from(matched > 0), Ordering::Relaxed);
     }
@@ -3128,6 +3254,9 @@ fn kind_model_only(f: &Filter, top: bool) -> bool {
 
 /// `got`: the rows of the store, for a query with a usage field (empty for the others).
 fn count_shape(q: &AggregateQuery, rows: usize, got: &[GroupRow]) {
+    if !COUNTING.get() {
+        return;
+    }
     let key = q.then_by.as_ref().unwrap_or(&q.group_by);
     let usage_sum = |r: &GroupRow| q.metrics.iter().zip(&r.sums).any(|(m, v)| USAGE.contains(m) && *v > 0);
     let pct = |ttft: bool| move |r: &GroupRow| q.percentiles.iter().zip(&r.percentiles).any(|(p, v)| p.of.is_some_and(|m| USAGE.contains(&m) && (m == Metric::TimeToFirstTokenMs) == ttft) && v.is_some());
@@ -3253,6 +3382,7 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
     exported(st, m)?;
     for q in qs {
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
+        check_scan(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
     }
     Ok(())
 }
@@ -3637,6 +3767,21 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]
         }
         CUTS[6 + 2 * kind].fetch_add(1, Ordering::Relaxed);
         CUTS[7 + 2 * kind].fetch_add((want.unwrap_or(0) > 0) as usize, Ordering::Relaxed);
+        // The same query with the scan search: the words on the two sides of a cut are in two values of the stored
+        // span, and the scan must put them together.
+        let (was, before) = (testing::scan_search(st, true), testing::scan_read(st)[0]);
+        let scan = st.count(&f).ok();
+        testing::scan_search(st, was);
+        if scan != want {
+            let shown: String = text_of(t).0.chars().take(300).collect();
+            panic!("{ctx}: {} ({shown:?}): THE SCAN SEARCH counts {scan:?}, today's search and the reference {want:?}", CUT_NAMES[6 + 2 * kind]);
+        }
+        // counted by its kind, and by the mode of its text as every other query
+        let read = (testing::scan_read(st)[0] > before) as usize;
+        for row in [7 + kind].into_iter().chain(text_modes(&Q::Count(f.clone()))) {
+            SCANS[row][0].fetch_add(1, Ordering::Relaxed);
+            SCANS[row][1].fetch_add(read, Ordering::Relaxed);
+        }
     }
 }
 
@@ -4279,10 +4424,15 @@ fn model_cut() {
     }
     print_drops("model_cut");
     print_deletes("model_cut");
+    let scans = print_scans("model_cut");
     if std::env::var_os("MODEL_SEED").is_none() {
+        // Each mode of a text condition was answered by the scan search of a store with cut texts, and the answer
+        // was the reference's. (Other tests of this file that run at the same time add to the counts; their stores
+        // cut nothing, so they add to "asked" only.) This test alone (2026-12-01): see the lines it prints.
+        assert!(scans.iter().all(|n| n[1] >= 12), "a mode of a text condition was checked with the scan search fewer than 12 times on a store with cut texts: {scans:?}");
         // This test alone (2026-12-01): see the lines it prints.
         assert!(n[0] >= 500 && n[1] * 2 >= n[0] && n[2] >= 2 * n[0] && n[3] >= 100 && n[0] - n[3] >= 100 && n[4] >= 100 && n[5] >= 80, "the generator makes too few long texts of a kind: {n:?}");
-        assert!((6..14).step_by(2).all(|i| n[i] >= 100 && n[i + 1] * 2 >= n[i]), "too few queries over a cut of a kind, or too few of them find a span: {n:?}");
+        assert!((6..18).step_by(2).all(|i| n[i] >= 100 && n[i + 1] * 2 >= n[i]), "too few queries over a cut of a kind, or too few of them find a span: {n:?}");
     }
 }
 
