@@ -1741,7 +1741,7 @@ impl Gen {
     /// key in the other way passed every test.
     fn reserved(&mut self, s: &mut Span) {
         const RESERVED: [&str; 2] = ["$serde_json::private::RawValue", "$serde_json::private::Number"];
-        let mut under = |g: &mut Gen| -> (String, Value) {
+        let under = |g: &mut Gen| -> (String, Value) {
             let v = match g.r.below(7) {
                 0 => json!("1"),
                 1 => json!("{\"a\":[1,2.5]}"),
