@@ -46,9 +46,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::{json, Value};
 use tantivy::columnar::Column;
 use tantivy::postings::{Postings, SegmentPostings};
-use tantivy::query::{BooleanQuery, ConstScorer, EmptyScorer, EnableScoring, Explanation, Occur, PhraseQuery, Query, RegexQuery, Scorer, TermQuery, TermSetQuery, Weight};
+use tantivy::query::{AllScorer, BitSetDocSet, BooleanQuery, ConstScorer, EmptyScorer, EnableScoring, Explanation, Occur, PhraseQuery, Query, RegexQuery, Scorer, TermQuery, TermSetQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::{DocAddress, DocId, DocSet, Score, Searcher, SegmentOrdinal, SegmentReader, Term, TERMINATED};
+use tantivy::{BitSet, DocAddress, DocId, DocSet, Score, Searcher, SegmentOrdinal, SegmentReader, Term, TERMINATED};
 
 use super::index::F;
 use super::stay;
@@ -198,21 +198,27 @@ pub struct Mode {
     pub stay: bool,
     /// Step 1e: a phrase is one query that reads each segment once (one.rs). Needs `stay`.
     pub e: bool,
+    /// Step 1f: one word is `Word` (its count needs no walk of a list when the lengths of its lists say it), and
+    /// letters inside a word are `Inside` (one walk of the word list of a text field serves its words field too).
+    pub f: bool,
     /// The stats take the time of each part (`Work::ns`), and the second walks that count Tantivy's work are off.
     pub clock: bool,
 }
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false, stay: false, e: false, clock: false };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false, stay: false, e: false, f: false, clock: false };
     /// What step 1b proposed.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false, stay: false, e: false, clock: false };
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false, stay: false, e: false, f: false, clock: false };
     /// Step 1d, on an index built with `stay`.
     /// Step 2 is always by piece: only a phrase comes here, and it reads the lists of the pieces that a span
     /// points to. (The scan of step 1b was for a word that is in very many pieces.)
     pub const STAY: Mode = Mode { join: Join::Piece, words: true, stay: true, ..Mode::NEW };
     /// Step 1e, on an index built with `stay`: the word search of step 1d, and the phrase search of one.rs.
     pub const E: Mode = Mode { e: true, ..Mode::STAY };
+    /// Step 1f: the phrase search of step 1e (on an index with `first-seams`: the search of the slots), and the
+    /// two queries of `Mode::f`.
+    pub const F: Mode = Mode { f: true, ..Mode::E };
 }
 
 /// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
@@ -332,6 +338,11 @@ pub struct Ctx {
     /// Step 1e: the open columns of each segment (the tables of the pieces, the recipes, `p_first`). Opened once
     /// for a reader, as the store keeps the columns of a segment open. (Step 1d opened them in each query.)
     pub(super) cols: Vec<Arc<stay::Cols>>,
+    /// Step 1f, for `Inside`, for each segment and text field: the words of the words field (`w_in`, `w_out`)
+    /// that the word list of the text field itself (`input`, `output`) does not have. Such a word is in the
+    /// segment only in pointer pieces whose owners are in other segments. Made at open: one look-up for each word
+    /// of the words field.
+    pub w_only: Arc<Vec<[Vec<Box<[u8]>>; 2]>>,
 }
 
 impl Ctx {
@@ -408,7 +419,22 @@ impl Ctx {
             }
             pointed_owner.push(owners);
         }
-        Arc::new(Ctx { f: *f, times, piece_terms, counts, pointed, own, own_first_last, in_order, owner_list, has_words, has_stitches, points_to, pointed_owner, cols })
+        let mut w_only = Vec::new();
+        for r in s.segment_readers().iter().filter(|_| f.stay) {
+            let pairs = [(f.input, f.w_in.unwrap()), (f.output, f.w_out.unwrap())];
+            w_only.push(pairs.map(|(own, w)| {
+                let (own, w) = (r.inverted_index(own).unwrap(), r.inverted_index(w).unwrap());
+                let mut st = w.terms().stream().unwrap();
+                let mut only = Vec::new();
+                while st.advance() {
+                    if own.terms().get(st.key()).unwrap().is_none() {
+                        only.push(st.key().into());
+                    }
+                }
+                only
+            }));
+        }
+        Arc::new(Ctx { f: *f, times, piece_terms, counts, pointed, own, own_first_last, in_order, owner_list, has_words, has_stitches, points_to, pointed_owner, cols, w_only: Arc::new(w_only) })
     }
 }
 
@@ -433,6 +459,10 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
                 if mode.e && p.words.len() > 1 && !p.contains {
                     return phrase_1e(ctx, p, mode, stats, false);
                 }
+                if mode.f && p.words.len() == 1 {
+                    let fields = [(f.input, f.w_in.expect("an index of step 1d has the words fields")), (f.output, f.w_out.unwrap())];
+                    return if p.contains { Box::new(Inside { letters: p.words[0].1.clone(), fields, w_only: ctx.w_only.clone() }) as Box<dyn Query> } else { Box::new(Word { word: p.words[0].1.clone(), fields }) };
+                }
                 let words = word_fields(f, p, mode);
                 let mut qs: Vec<Box<dyn Query>> = if !words.is_empty() && plant("words-not-inline") { Vec::new() } else { vec![text_query(f.input, p), text_query(f.output, p)] };
                 if words.is_empty() && !(mode.stay && plant("stay-no-part-2")) {
@@ -445,9 +475,184 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
     )
 }
 
+// ---------- step 1f: one word, and letters inside a word ----------
+
+/// One word on an index of step 1d: the spans of its four lists (`input`, `w_in`, `output`, `w_out`).
+///
+/// Why: the COUNT of a word that is in the input of every span took 0.002 ms today and 0.76 ms with pieces
+/// (F57). Tantivy 0.27 answers today's count with no walk: `TermWeight::specialized_scorer` gives "all documents"
+/// for a list that is as long as its segment, and a union with "all documents" is "all documents"
+/// (`boolean_weight.rs`, `effective_should_scorer_for_union`). With pieces the word is in the own text of some
+/// spans and in the words field of the others: two lists, none as long as the segment, and the union walks all.
+///
+/// The list of a word in a text field and its list in the words field of that field never share a span, and
+/// together they are today's list of the word (stay.rs). So the sum of the two lengths is the length of today's
+/// list: when it is the number of spans of the segment, the answer is "all documents", as today. And when the
+/// word is in one text field only, the sum is the count (today walks that one list).
+#[derive(Clone, Debug)]
+pub struct Word {
+    pub word: String,
+    /// (the text field, its words field)
+    pub fields: [(Field, Field); 2],
+}
+
+struct WordWeight {
+    q: Word,
+    /// The union of the four lists, as step 1d asks it.
+    union: Box<dyn Weight>,
+}
+
+impl Query for Word {
+    fn weight(&self, es: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        let lists = self.fields.iter().flat_map(|(a, b)| [*a, *b]).map(|field| Box::new(TermQuery::new(Term::from_field_text(field, &self.word), IndexRecordOption::Basic)) as Box<dyn Query>).collect();
+        Ok(Box::new(WordWeight { q: self.clone(), union: BooleanQuery::union(lists).weight(es)? }))
+    }
+}
+
+impl WordWeight {
+    /// For each text field: the spans of the segment that have the word in that text (its own text or a pointer
+    /// piece).
+    fn lengths(&self, reader: &SegmentReader) -> tantivy::Result<[u32; 2]> {
+        let mut out = [0; 2];
+        for (k, (own, w)) in self.q.fields.iter().enumerate() {
+            for field in [*own, *w].into_iter().take(if plant("1f-word-length-of-the-own-list") { 1 } else { 2 }) {
+                out[k] += reader.inverted_index(field)?.doc_freq(&Term::from_field_text(field, &self.q.word))?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Weight for WordWeight {
+    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
+        if self.lengths(reader)?.contains(&reader.max_doc()) && !plant("1f-word-always-the-union") {
+            return Ok(Box::new(AllScorer::new(reader.max_doc())));
+        }
+        self.union.scorer(reader, boost)
+    }
+
+    fn count(&self, reader: &SegmentReader) -> tantivy::Result<u32> {
+        if reader.alive_bitset().is_none() && !plant("1f-word-always-the-union") {
+            let n = self.lengths(reader)?;
+            if n.contains(&reader.max_doc()) {
+                return Ok(reader.max_doc());
+            }
+            if n[0] == 0 || n[1] == 0 || plant("1f-word-count-is-the-sum-of-its-lists") {
+                return Ok(n[0] + n[1]);
+            }
+        }
+        self.union.count(reader)
+    }
+
+    fn explain(&self, _: &SegmentReader, _: DocId) -> tantivy::Result<Explanation> {
+        Ok(Explanation::new("the word is in the span's own text or in a pointer piece", 1.0))
+    }
+}
+
+/// Letters inside a word (`contains` with one piece of letters) on an index of step 1d.
+///
+/// Step 1d asked four regex queries: each walks the whole word list of its field (`input`, `output`, `w_in`,
+/// `w_out`), where today walks two. Here, for each text field: ONE walk of the word list of the text field; a word
+/// with the letters gives its list there, and one look-up of that word in the word list of the words field gives
+/// its list there. A word that only the words field has (`Ctx::w_only`: made at open) is tested from that list.
+#[derive(Clone)]
+pub struct Inside {
+    pub letters: String,
+    pub fields: [(Field, Field); 2],
+    /// `Ctx::w_only`. (For an index with no words fields, the control: an empty list for each segment.)
+    pub w_only: Arc<Vec<[Vec<Box<[u8]>>; 2]>>,
+}
+
+impl fmt::Debug for Inside {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        write!(out, "Inside1f({:?})", self.letters)
+    }
+}
+
+struct InsideWeight {
+    q: Inside,
+    s: Searcher,
+}
+
+impl Query for Inside {
+    fn weight(&self, es: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(InsideWeight { q: self.clone(), s: es.searcher().expect("a search gives its searcher").clone() }))
+    }
+}
+
+impl Weight for InsideWeight {
+    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
+        let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher");
+        let letters = self.q.letters.as_bytes();
+        let has = |word: &[u8]| word.windows(letters.len()).any(|x| x == letters);
+        let mut docs = BitSet::with_max_value(reader.max_doc());
+        let mut add = |inv: &tantivy::InvertedIndexReader, info: &tantivy::postings::TermInfo| -> tantivy::Result<()> {
+            let mut list = inv.read_block_postings_from_terminfo(info, IndexRecordOption::Basic)?;
+            while !list.docs().is_empty() {
+                list.docs().iter().for_each(|d| {
+                    docs.insert(*d);
+                });
+                list.advance();
+            }
+            Ok(())
+        };
+        for (fi, (own, w)) in self.q.fields.iter().enumerate() {
+            let (inv, winv) = (reader.inverted_index(*own)?, reader.inverted_index(*w)?);
+            let mut st = inv.terms().stream()?;
+            while st.advance() {
+                if has(st.key()) {
+                    add(&inv, st.value())?;
+                    if let Some(info) = winv.terms().get(st.key())?.filter(|_| !plant("1f-inside-no-words-field")) {
+                        add(&winv, &info)?;
+                    }
+                }
+            }
+            for word in self.q.w_only[ord][fi].iter().filter(|x| has(x) && !plant("1f-inside-words-of-the-text-field-only")) {
+                if let Some(info) = winv.terms().get(word)? {
+                    add(&winv, &info)?;
+                }
+            }
+        }
+        Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
+    }
+
+    fn explain(&self, _: &SegmentReader, _: DocId) -> tantivy::Result<Explanation> {
+        Ok(Explanation::new("a word of the span's own text or of a pointer piece has the letters", 1.0))
+    }
+}
+
+/// The counted work of `Inside` on the words field of text field `fi`: one look-up for each word of the text
+/// field that has the letters, the entries of the lists found, and the words of `Ctx::w_only` (each is tested).
+pub fn count_inside(s: &Searcher, ctx: &Ctx, segs: &[SegmentOrdinal], fi: usize, part: &Part, w: &mut Work) {
+    let letters = part.words[0].1.as_bytes();
+    let has = |word: &[u8]| word.windows(letters.len()).any(|x| x == letters);
+    let (own, wf) = [(ctx.f.input, ctx.f.w_in.unwrap()), (ctx.f.output, ctx.f.w_out.unwrap())][fi];
+    for &ord in segs {
+        let (inv, winv) = (s.segment_reader(ord).inverted_index(own).unwrap(), s.segment_reader(ord).inverted_index(wf).unwrap());
+        let mut st = inv.terms().stream().unwrap();
+        while st.advance() {
+            if has(st.key()) {
+                w.lookups += 1;
+                w.entries += winv.terms().get(st.key()).unwrap().map_or(0, |i| i.doc_freq as u64);
+            }
+        }
+        for word in &ctx.w_only[ord as usize][fi] {
+            w.words_walked += 1;
+            if has(word) {
+                w.lookups += 1;
+                w.entries += winv.terms().get(word).unwrap().map_or(0, |i| i.doc_freq as u64);
+            }
+        }
+    }
+}
+
 /// Step 1e, a phrase: `Short` when a stitch holds every match over a seam (the phrase has `stitch + 1` positions
 /// or fewer), else `Phrase` (one.rs).
 pub fn short_1e(f: &F, part: &Part) -> bool {
+    // Step 1f (an index with a stitch for the first seam only): every phrase is `Phrase`, which reads the slots.
+    if f.seam_first {
+        return false;
+    }
     f.stitch > 0 && part.len <= f.stitch + 1 && !plant("1e-short-search-for-long-phrases")
         || (f.stitch > 0 && plant("1e-short-search-for-long-phrases"))
 }

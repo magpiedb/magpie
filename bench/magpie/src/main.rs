@@ -11,6 +11,8 @@
 //       with `stay`: step 1d, a new piece stays in the span that brings it (pieces/stay.rs)
 //   magpie-bench pieces-count <work dir> <out.json>   (the counted queries of `pieces` again, on indexes it kept)
 //   magpie-bench pieces-time <work dir> <out.json>    (the queries of `pieces` with a clock: pieces/time.rs)
+//   magpie-bench pieces-classes <spans.ndjson> <out.json>   (step 1f: the pointers and the seams by class, counts only: pieces/classes.rs)
+//   magpie-bench pieces-words <work dir> <out.json>   (step 1f: one word and letters inside a word, with a clock: pieces/time.rs)
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -889,6 +891,8 @@ fn main() -> magpiedb::Result<()> {
         Some("pieces-count") => Ok(pieces::count_main(&a[2..])),
         Some("pieces-time") => Ok(pieces::time_main(&a[2..])),
         Some("pieces-forks") => Ok(pieces::forks_main(&a[2..])),
+        Some("pieces-classes") => Ok(pieces::classes_main(&a[2..])),
+        Some("pieces-words") => Ok(pieces::words_main(&a[2..])),
         Some("repeats") => {
             repeats::run(&a[2], &a[3], a.get(4).is_some_and(|m| m == "full-history"));
             Ok(())

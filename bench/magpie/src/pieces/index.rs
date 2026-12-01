@@ -16,6 +16,7 @@ use tantivy::postings::Postings;
 use tantivy::schema::{Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, STRING};
 use tantivy::space_usage::PerFieldSpaceUsage;
 use tantivy::store::{Compressor, StoreWriter, ZstdCompressor};
+use tantivy::tokenizer::{PreTokenizedString, Token};
 use tantivy::{DocAddress, DocSet, Index, IndexSettings, IndexWriter, Searcher, TantivyDocument, Term, TERMINATED};
 
 use super::{hash64, Count, Counts, Opt, Rng, Spans, END, NONE, PIECE_TOKENIZER, START};
@@ -68,6 +69,9 @@ pub struct F {
     pub x_in: Option<Field>,
     pub x_out: Option<Field>,
     pub stitch: u32,
+    /// Step 1f: the stitches are in slots, one for the first seam of two pieces only (`Opt::seam_first`). Not a
+    /// part of the schema: the one who makes the schema sets it.
+    pub seam_first: bool,
 }
 
 /// The schema of the store (`internals::store_schema`: with its fields of pieces, schema 10), and after it the
@@ -119,6 +123,7 @@ pub fn schema(run_bits: u32, words: bool, stay: bool, stitch: u32) -> (Schema, F
         x_in: None,
         x_out: None,
         stitch,
+        seam_first: false,
     };
     if stitch > 0 {
         let with_places = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(super::STITCH_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions));
@@ -209,6 +214,11 @@ impl F {
                     d.add_text(w.expect("an index of step 1d has the words fields"), &k.words);
                 }
                 k.stitches.iter().for_each(|s| d.add_text(x.expect("an index with stitches has their fields"), s));
+                if !k.slots.is_empty() {
+                    // Step 1f: one value, each word at its given position (Tantivy takes the tokens as they are).
+                    let tokens = k.slots.iter().map(|(pos, word)| Token { offset_from: 0, offset_to: 0, position: *pos as usize, text: word.clone(), position_length: 1 }).collect();
+                    d.add_pre_tokenized_text(x.expect("an index with stitches has their fields"), PreTokenizedString { text: String::new(), tokens });
+                }
             }
         }
         d

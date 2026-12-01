@@ -36,6 +36,60 @@ if (process.argv[2] === '1d') {
   console.log(out.join('\n'))
   process.exit(0)
 }
+//        node bench/magpie/pieces-time-table.mjs 1f > results/pieces-1f-time-TABLES.md   (step 1f next to step 1e, one session)
+//        node bench/magpie/pieces-time-table.mjs 1f rough > results/pieces-1f-rough-time-TABLES.md   (the same from runs on a busy machine: NOT timed results)
+if (process.argv[2] === '1f') {
+  const pre = process.argv[3] === 'rough' ? 'pieces-1f-rough' : 'pieces-1f'
+  const get = f => { try { return JSON.parse(fs.readFileSync(`results/${f}`, 'utf8')) } catch { return null } }
+  // [the index and the search of step 1e, the index and the search of step 1f], of one session
+  const runs = Object.fromEntries(DATA.map(d => [d, [get(`${pre}-time-${d}-index-1e.json`), get(`${pre}-time-${d}.json`)]]))
+  const words = Object.fromEntries(DATA.map(d => [d, get(`${pre}-words-${d}.json`)]))
+  const have = DATA.filter(d => runs[d][1])
+  let wrong = 0
+  for (const d of have) wrong += (runs[d][1].runs_with_a_wrong_answer ?? 0) + (runs[d][0]?.runs_with_a_wrong_answer ?? 0) + (words[d]?.runs_with_a_wrong_answer ?? 0)
+  const busy = have.filter(d => String(runs[d][1].timed_result).startsWith('NO'))
+  const kinds = [...new Set(have.flatMap(d => Object.keys(runs[d][1].by_group)))].sort()
+  const cell = g => g ? String(g.pieces_per_today_of_the_sums) : '-'
+  const out = [
+    `# Search times of step 1f against today, next to step 1e (ANU-72, step 1f)${busy.length ? ': ROUGH CLOCKS, NOT TIMED RESULTS' : ''}`,
+    '',
+    `Made by \`node bench/magpie/pieces-time-table.mjs 1f${pre.endsWith('rough') ? ' rough' : ''}\` from \`results/${pre}-time-*.json\` and \`results/${pre}-words-*.json\` (runs of \`bench/magpie/pieces1f-time.sh\`).`,
+    busy.length ? `**A busy machine: other programs were running (the files say so in \`timed_result\`). These numbers are for the direction of the work only. Do not quote them as times.** Data sets: ${busy.join(', ')}.` : 'One machine, AC power, nothing else running, one thread, throw-away indexes (not a store).',
+    'Each time is the median of the warm runs of one needle; a cell is from the sums over the needles of a kind.',
+    'A cell: time with pieces / time today, for `the index and the search of step 1e (a stitch of 8 positions for every seam)` / `the index and the search of step 1f`. Above 1: slower than today. Both are of one session, each with its own control index (the two controls are the same spans). The kinds that start with `1f:` are needles of step 1f; the index of step 1e has them too in this run (`kinds-1f`).',
+    '',
+  ]
+  for (const [kind, title] of [['spans', 'The 50 newest spans that match'], ['count', 'The count of the spans that match'], ['traces', 'The count and the 50 newest traces with a span that matches']]) {
+    out.push(`## ${title}`, '', `| Kind of search | ${have.join(' | ')} |`, `|---|${have.map(() => '---').join('|')}|`)
+    for (const k of kinds) out.push(`| ${k} | ${have.map(d => runs[d].map(r => cell(r?.by_group?.[k]?.[kind])).join(' / ')).join(' | ')} |`)
+    out.push('')
+  }
+  out.push('## Step 1f: ms for one needle (the 50 newest spans), today and with step 1f', '', `| Kind of search | ${have.join(' | ')} |`, `|---|${have.map(() => '---').join('|')}|`)
+  for (const k of kinds) out.push(`| ${k} | ${have.map(d => { const g = runs[d][1].by_group[k]?.spans; return g ? `${ms(g, 'today')} / ${ms(g, 'pieces')}` : '-' }).join(' | ')} |`)
+  const phrase = k => k.startsWith('phrase:') || /^1[def]:/.test(k)
+  const worst = (i, kind) => have.map(d => { const v = kinds.filter(phrase).map(k => [runs[d][i]?.by_group?.[k]?.[kind]?.pieces_per_today_of_the_sums, k]).filter(x => x[0] != null).sort((a, b) => b[0] - a[0])[0]; return v ? `${v[0]} (${v[1]})` : '-' })
+  out.push('', '## The slowest phrase kind of each data set', '', `| | ${have.join(' | ')} |`, `|---|${have.map(() => '---').join('|')}|`,
+    `| the 50 newest spans, step 1e | ${worst(0, 'spans').join(' | ')} |`, `| the 50 newest spans, step 1f | ${worst(1, 'spans').join(' | ')} |`, `| the count, step 1e | ${worst(0, 'count').join(' | ')} |`, `| the count, step 1f | ${worst(1, 'count').join(' | ')} |`)
+  const hw = have.filter(d => words[d])
+  if (hw.length) {
+    out.push('', '## One word, and letters inside a word: the query of steps 1d and 1e, and the query of step 1f, back to back on the index of step 1f', '',
+      'A cell: time / time today, for `the query of steps 1d and 1e` / `the query of step 1f`; in brackets the ms of today, summed over the needles. One word, steps 1d and 1e: the union of four lists. Step 1f (`Word`): the same union, but the lengths of the lists say when every span of a segment has the word (today Tantivy does that for a list as long as its segment), and when the count is a sum of two lengths. Letters inside a word, steps 1d and 1e: four regex queries. Step 1f (`Inside`): one walk of the word list of each text field. `step 1f on the control`: the walk of step 1f on the index of today (it is a stream of every word with a test, where Tantivy walks with an automaton): how much of the difference is the walk itself.',
+      '', `| | ${hw.join(' | ')} |`, `|---|${hw.map(() => '---').join('|')}|`)
+    const groups = [...new Set(hw.flatMap(d => Object.keys(words[d].one_word)))].sort()
+    for (const g of groups) for (const [key, title] of [['count_ms_sum', 'the count'], ['newest_50_spans_ms_sum', 'the 50 newest spans']]) {
+      out.push(`| ${g}, ${title} | ${hw.map(d => { const v = words[d].one_word[g]?.[key]; return v ? `${v.four_lists_per_today ?? '-'} / ${v.step_1f_per_today ?? '-'} (${v.today})` : '-' }).join(' | ')} |`)
+    }
+    out.push(`| word: in most spans: needles / of them, today has a list as long as the segment in every segment / the two lists of the pieces index sum to it | ${hw.map(d => { const v = words[d].one_word['word: in most spans (50% or more)']; return v ? `${v.needles} / ${v.needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment} / ${v.needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment}` : '-' }).join(' | ')} |`)
+    const L = d => words[d].letters_inside_a_word
+    out.push(`| letters inside a word, the count | ${hw.map(d => `${L(d).count_ms_sum.four_regex_queries_per_today} / ${L(d).count_ms_sum.step_1f_per_today} (${L(d).count_ms_sum.today})`).join(' | ')} |`,
+      `| letters inside a word: step 1f on the control / today | ${hw.map(d => L(d).count_ms_sum.step_1f_on_the_control_per_today).join(' | ')} |`,
+      `| letters inside a word, the walk of the word lists alone, ms: 2 fields of the control / 4 fields of the pieces index / 2 fields of the pieces index | ${hw.map(d => { const w = L(d).walk_alone_ms_sum; return `${w.input_and_output_of_the_control} / ${w.the_four_fields_of_the_pieces_index} / ${w.input_and_output_of_the_pieces_index}` }).join(' | ')} |`,
+      `| words of the words fields of all segments / of them, only the words field of their segment has them | ${hw.map(d => `${L(d).words_of_the_words_fields_of_all_segments.toLocaleString('en-US')} / ${L(d).of_which_only_the_words_field_of_their_segment_has.toLocaleString('en-US')}`).join(' | ')} |`)
+  }
+  out.push('', `Runs with a wrong answer, all files: ${wrong}.`, '')
+  console.log(out.join('\n'))
+  process.exit(0)
+}
 //        node bench/magpie/pieces-time-table.mjs 1e > results/pieces-time-1e-TABLES.md   (step 1e next to step 1d)
 if (process.argv[2] === '1e') {
   const get = f => { try { return JSON.parse(fs.readFileSync(`results/${f}`, 'utf8')) } catch { return null } }

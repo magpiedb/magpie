@@ -55,6 +55,23 @@
 //
 // The work is counted here while the query runs (`Work`): every list entry and look-up of the pass too (step 1d
 // counted Tantivy's plain query by a second walk).
+//
+// Step 1f (an index built with `first-seams`, pieces.rs). Measured first (`pieces-classes`): 27% to 98% of the seams
+// of five data sets are the FIRST of their two pieces in the trace and hour, and under 6% where each call holds
+// its whole history. The two pieces of a seam say what its stitch is, so the index has one stitch for a seam of a
+// trace and hour, in the first span that has it, in a slot of positions of its own (`stay::SLOT`). And a stitch can
+// be small (4 positions on each side in the runs of step 1f).
+// `Phrase` then finds a phrase of 9 positions or fewer with no candidate (`Pass::seam_answers`):
+//   - the answers of `ShortWeight` for (a), as before: the plain matches in the own text and the lists of the
+//     pieces that a match lies in;
+//   - (b), a match over a seam, with `k` positions before the seam: the stitch of the seam holds the words of the
+//     offsets `k - K .. k + K` of the phrase, with offset `k` at the middle of its slot. For each `k`, the plain
+//     match of those words in `x_in` / `x_out` at that place of a slot (`seam_pass`). The slot says which two
+//     pieces the seam is between (`pair`). The words that the stitch does not hold are tested in the text of the
+//     owners of the two pieces (`side`, the test that `Phrase` has for its candidates);
+//   - the span with the stitch is an answer; a later span with the same seam points to both pieces: it is in the
+//     list "piece -> spans" of the second, and its recipe names the first right before the second (`follows`).
+// A phrase of 10 positions or more is searched as in step 1e (the stitches are not read).
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -140,6 +157,16 @@ struct Shared {
     walked: std::collections::HashSet<(u64, SegmentOrdinal)>,
     /// (piece, offset, forward) -> what `side` said.
     sides: HashMap<(u32, u32, bool), Side>,
+    /// Step 1f: what the stitches of a segment gave (`Pass::seam_pass`).
+    seams: HashMap<SegmentOrdinal, SeamPass>,
+}
+
+/// Step 1f, of one segment: the spans that have a stitch with the phrase over its seam (in the order of their
+/// numbers), and the two pieces of each such seam.
+#[derive(Default)]
+struct SeamPass {
+    holders: Vec<DocId>,
+    pairs: Vec<(u32, u32)>,
 }
 
 struct Cursor {
@@ -611,6 +638,177 @@ impl<'a> Pass<'a> {
         false
     }
 
+    /// Step 1f. The stitches of one segment, for a phrase of 9 positions or fewer (it goes over one seam at most).
+    /// An index of step 1f has one stitch for the FIRST seam of two pieces in a trace and hour, in a slot of
+    /// positions of its own (`stay::SLOT`), with the seam in the middle of the slot.
+    /// A match over a seam has `k` positions before the seam (1 <= k < len). The stitch then holds the words of
+    /// the offsets `k - K .. k + K` of the phrase (K: the size of a stitch), with offset `k` at the middle of its
+    /// slot. For each `k`: the plain match of those words in `x_in` / `x_out`, at that place of a slot. The slot
+    /// says which two pieces the seam is between (`pair`). The words of the phrase that the stitch does not hold
+    /// (K under 8) are tested in the text of the owners of the two pieces (`side`).
+    /// Kept for the search: the spans with such a stitch, and the two pieces of each such seam.
+    fn seam_pass(&mut self, o: SegmentOrdinal) -> tantivy::Result<()> {
+        if self.sh.seams.contains_key(&o) {
+            return Ok(());
+        }
+        let wt = self.wt;
+        let (ctx, part) = (&wt.q.ctx, &wt.q.part);
+        let (f, short) = (&ctx.f, wt.known.as_ref().expect("an index with stitches"));
+        let (len, size) = (part.len, f.stitch);
+        // The words of the phrase that a stitch holds for each place `k` of the seam; the places with the same
+        // words are one match.
+        let mut windows: Vec<(Vec<usize>, Vec<u32>)> = Vec::new();
+        for k in 1..if plant("1f-seam-places-up-to-the-stitch") { (size + 1).min(len) } else { len } {
+            let idx: Vec<usize> = (0..part.words.len()).filter(|i| part.words[*i].0 + size >= k && part.words[*i].0 < k + size).collect();
+            match windows.iter_mut().find(|x| x.0 == idx) {
+                Some(x) => x.1.push(k),
+                None => windows.push((idx, vec![k])),
+            }
+        }
+        // (span, text field, slot, k)
+        let mut cands: Vec<(DocId, usize, u32, u32)> = Vec::new();
+        let reader = wt.s.segment_reader(o);
+        for (fi, field) in [f.x_in.expect("an index with stitches"), f.x_out.unwrap()].into_iter().enumerate() {
+            if !ctx.has_stitches[o as usize][fi] || (fi == 1 && plant("1f-stitches-of-the-input-only")) {
+                continue;
+            }
+            let mut infos = vec![None; wt.uniq.len()];
+            for (idx, places) in &windows {
+                short.field(reader, field, idx, &mut infos, self.w, |doc, starts, _| {
+                    for &a in starts {
+                        for &k in places {
+                            if (a + k) % super::stay::SLOT == super::stay::SLOT / 2 {
+                                cands.push((doc, fi, (a + k) / super::stay::SLOT, k));
+                            }
+                        }
+                    }
+                })?;
+            }
+        }
+        cands.sort_unstable();
+        cands.dedup();
+        self.w.filter_spans += cands.len() as u64;
+        let mut out = SeamPass::default();
+        for (doc, fi, slot, k) in cands {
+            let Some((pa, pb)) = self.pair(o, doc, fi, slot) else { continue };
+            // The words before `k - K` are in the piece before the seam, the words from `k + K` on in the one after.
+            if !plant("1f-no-test-outside-the-stitch") {
+                if k > size {
+                    self.w.spans_tested += 1;
+                    if !matches!(self.side(o, pa, k, false), Side::End) {
+                        continue;
+                    }
+                }
+                if len - k > size && !plant("1f-no-test-after-the-stitch") {
+                    self.w.spans_tested += 1;
+                    if !matches!(self.side(o, pb, k, true), Side::End) {
+                        continue;
+                    }
+                }
+            }
+            self.w.pieces_found += 1;
+            out.holders.push(doc);
+            out.pairs.push((pa, pb));
+        }
+        out.holders.dedup();
+        out.pairs.sort_unstable();
+        out.pairs.dedup();
+        self.sh.seams.insert(o, out);
+        Ok(())
+    }
+
+    /// The two pieces of the seam whose stitch is in slot `slot` of text `fi` of a span. The slots are counted
+    /// from the end of the text: the seam before the last piece is slot 0 (`stay::Kept::slots`).
+    fn pair(&mut self, o: SegmentOrdinal, doc: DocId, fi: usize, slot: u32) -> Option<(u32, u32)> {
+        let bits = self.wt.q.ctx.f.run_bits;
+        let runs: Vec<(u32, u32)> = self.cols(o).r[fi].values_for_doc(doc).map(|v| run_of(v, bits)).collect();
+        self.w.recipe_values += runs.len() as u64;
+        let n: u32 = runs.iter().map(|r| r.1).sum();
+        // The seam is before piece `i` of the text.
+        let i = if plant("1f-slots-from-the-start") { slot + 1 } else { n.checked_sub(1 + slot)? };
+        if i == 0 || i >= n {
+            return None;
+        }
+        let at = |mut j: u32| -> u32 {
+            for &(a, count) in &runs {
+                if j < count {
+                    return a + j;
+                }
+                j -= count;
+            }
+            unreachable!("piece {j} of a recipe of {n} pieces")
+        };
+        Some((at(i - 1), at(i)))
+    }
+
+    /// The recipe of the input or of the output of a span names piece `pa` and right after it piece `pb`.
+    fn follows(&mut self, cols: &Cols, doc: DocId, pa: u32, pb: u32) -> bool {
+        let bits = self.wt.q.ctx.f.run_bits;
+        for col in &cols.r {
+            // The last piece of the value before this one.
+            let mut last: Option<u32> = None;
+            for v in col.values_for_doc(doc) {
+                self.w.recipe_values += 1;
+                let (a, n) = run_of(v, bits);
+                if (last == Some(pa) && a == pb) || (pb == pa.wrapping_add(1) && a <= pa && pb < a + n) {
+                    return true;
+                }
+                last = Some(a + n - 1);
+            }
+        }
+        false
+    }
+
+    /// Step 1f: the spans of segment `ord` that have the phrase over a seam. The span with the stitch of the seam
+    /// (the first span of its trace and hour that has the two pieces one after the other) is an answer. Every
+    /// later span with that seam points to both pieces: it is in the list "piece -> spans" of the second one, and
+    /// its recipe names the first right before the second. The span with the stitch can be in another segment:
+    /// one whose spans bring or point to a piece number that the spans of this segment point to.
+    fn seam_answers(&mut self, ord: SegmentOrdinal, reader: &SegmentReader, docs: &mut Vec<DocId>) -> tantivy::Result<()> {
+        let wt = self.wt;
+        let ctx = &wt.q.ctx;
+        let terms = ctx.piece_terms[ord as usize];
+        let mut segs = vec![ord];
+        if let Some((lo, hi)) = terms.filter(|_| !plant("1f-seams-of-the-span-s-segment")) {
+            let near = |r: Option<(u64, u64)>| r.is_some_and(|(a, z)| a <= hi && z >= lo);
+            segs.extend((0..ctx.own.len() as SegmentOrdinal).filter(|o| *o != ord && (near(ctx.own[*o as usize].map(|(a, z)| (a as u64, z as u64 - 1))) || near(ctx.piece_terms[*o as usize]))));
+        }
+        for &o in &segs {
+            self.seam_pass(o)?;
+        }
+        if !plant("1f-the-span-with-the-stitch-is-no-answer") {
+            docs.extend(&self.sh.seams[&ord].holders);
+        }
+        let Some((lo_t, hi_t)) = terms else { return Ok(()) };
+        let set = &ctx.points_to[ord as usize];
+        let points = |p: u32| p as u64 >= lo_t && p as u64 <= hi_t && set.has((p as u64 - lo_t) as u32);
+        let mut pairs: Vec<(u32, u32)> = segs.iter().flat_map(|o| self.sh.seams[o].pairs.iter().copied()).filter(|(a, b)| points(*a) && points(*b)).collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        if pairs.is_empty() || plant("1f-no-spans-of-a-seam") {
+            return Ok(());
+        }
+        self.w.step2_segments += 1;
+        let inv = reader.inverted_index(ctx.f.r_piece)?;
+        let cols = self.cols(ord);
+        let mut list = tantivy::postings::BlockSegmentPostings::empty();
+        for (pa, pb) in pairs {
+            (self.w.piece_terms, self.w.lookups) = (self.w.piece_terms + 1, self.w.lookups + 1);
+            let Some(info) = inv.terms().get((pb as u64).to_be_bytes())? else { continue };
+            inv.reset_block_postings_from_terminfo(&info, &mut list)?;
+            while !list.docs().is_empty() {
+                self.w.piece_term_entries += list.docs().len() as u64;
+                for &doc in list.docs() {
+                    if plant("1f-a-seam-by-the-list-of-its-second-piece") || self.follows(cols, doc, pa, pb) {
+                        docs.push(doc);
+                    }
+                }
+                list.advance();
+            }
+        }
+        Ok(())
+    }
+
     /// (2) Text `fi` of a candidate has the phrase with a word in a pointer piece (or in two runs of the span's
     /// own pieces that follow each other in the recipe: then the plain match has it too).
     fn test(&mut self, ord: SegmentOrdinal, doc: DocId, fi: usize, runs: &mut Vec<(u32, u32)>) -> bool {
@@ -647,6 +845,33 @@ impl Weight for PhraseWeight {
         let (mut plain, mut cands) = (known, Vec::new());
         let known_any = !plain.is_empty();
         let mut clock = Instant::now();
+        // Step 1f: a phrase of 9 positions or fewer goes over one seam at most, and the matches over a seam are
+        // found in the stitches when a stitch holds a word of the phrase for every place of the seam in it. No
+        // span is a candidate then.
+        let (len, size) = (self.q.part.len, self.q.ctx.f.stitch);
+        let by_seams = self.q.ctx.f.seam_first && self.known.is_some() && len <= MIN_WORDS + 1 && !plant("1f-candidates-for-every-phrase")
+            && (1..len).all(|k| self.q.part.words.iter().any(|(o, _)| *o + size >= k && *o < k + size));
+        if by_seams {
+            pass.w.step1_segments += 1;
+            let mut more = Vec::new();
+            pass.seam_answers(ord, reader, &mut more)?;
+            if !more.is_empty() {
+                plain.extend(more);
+                plain.sort_unstable();
+                plain.dedup();
+            }
+            if self.q.clock {
+                tick(pass.w, 1, clock);
+            }
+            drop(sh);
+            if let Some(stats) = &self.q.stats {
+                stats.lock().unwrap().add(&w);
+            }
+            if plain.is_empty() {
+                return Ok(Box::new(EmptyScorer));
+            }
+            return Ok(Box::new(ConstScorer::new(Docs { docs: plain, at: 0 }, boost)));
+        }
         let mut df = vec![0u64; self.uniq.len()];
         for fi in 0..2 {
             for (u, n) in pass.field(ord, reader, fi, &mut plain, &mut cands)?.into_iter().enumerate() {
@@ -774,23 +999,39 @@ struct ShortWeight {
 }
 
 impl ShortWeight {
-    /// The plain phrase match on one field of one segment. `found`: (span, the positions where the phrase starts).
-    fn field(&self, reader: &SegmentReader, field: Field, w: &mut Work, mut found: impl FnMut(DocId, &[u32], &mut Work)) -> tantivy::Result<()> {
-        let (part, n) = (&self.q.part, self.uniq.len());
+    /// The plain phrase match on one field of one segment, of the words `idx` of the part, each at its offset
+    /// (all the words: the whole phrase; step 1f also asks for a part of them). `infos`: the look-ups of the words
+    /// of `uniq` in the word list of this field, each made when first needed. `found`: (span, the positions where
+    /// offset 0 of the phrase is).
+    fn field(&self, reader: &SegmentReader, field: Field, idx: &[usize], infos: &mut [Option<Option<TermInfo>>], w: &mut Work, mut found: impl FnMut(DocId, &[u32], &mut Work)) -> tantivy::Result<()> {
+        let part = &self.q.part;
         let inv = reader.inverted_index(field)?;
+        // The words of `uniq` that the match needs, in the order of the phrase, and the list of each.
+        let mut us: Vec<usize> = Vec::new();
+        for &i in idx {
+            if !us.contains(&self.word_u[i]) {
+                us.push(self.word_u[i]);
+            }
+        }
+        let n = us.len();
         let mut lists: Vec<SegmentPostings> = Vec::with_capacity(n);
-        for u in 0..n {
-            w.lookups += 1;
-            match inv.get_term_info(&Term::from_field_text(field, &self.uniq[u]))? {
-                Some(info) => lists.push(inv.read_postings_from_terminfo(&info, IndexRecordOption::WithFreqsAndPositions)?),
+        for &u in &us {
+            if infos[u].is_none() {
+                w.lookups += 1;
+                infos[u] = Some(inv.get_term_info(&Term::from_field_text(field, &self.uniq[u]))?);
+            }
+            match infos[u].as_ref().unwrap() {
+                Some(info) => lists.push(inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?),
                 None => return Ok(()), // a word of the phrase is not in this field of the segment
             }
         }
+        // From here on a word is its place in `us`.
+        let word_u: Vec<usize> = part.words.iter().enumerate().map(|(i, _)| us.iter().position(|u| *u == self.word_u[i]).unwrap_or(usize::MAX)).collect();
         // The rarest word leads; the places are compared from the rarest word on.
         let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by_key(|u| (lists[*u].doc_freq(), *u));
-        let mut by_rarity: Vec<usize> = (0..part.words.len()).collect();
-        by_rarity.sort_by_key(|i| order.iter().position(|u| *u == self.word_u[*i]));
+        order.sort_by_key(|l| (lists[*l].doc_freq(), us[*l]));
+        let mut by_rarity: Vec<usize> = idx.to_vec();
+        by_rarity.sort_by_key(|i| order.iter().position(|l| *l == word_u[*i]));
         let lead = order.remove(0);
         let mut places: Vec<Vec<u32>> = vec![Vec::new(); n];
         let mut read = vec![false; n];
@@ -812,7 +1053,7 @@ impl ShortWeight {
             read.iter_mut().for_each(|r| *r = false);
             starts.clear();
             for (k, &i) in by_rarity.iter().enumerate() {
-                let (u, off) = (self.word_u[i], part.words[i].0);
+                let (u, off) = (word_u[i], part.words[i].0);
                 if !read[u] {
                     read[u] = true;
                     w.positions += lists[u].term_freq() as u64;
@@ -850,9 +1091,10 @@ impl ShortWeight {
         let cols: &Cols = &ctx.cols[ord as usize];
         let len = self.q.part.len;
         let mut table = Table::default();
+        let all: Vec<usize> = (0..self.q.part.words.len()).collect();
         for (fi, field) in [f.input, f.output].into_iter().enumerate() {
             let (plain, sure) = (&mut out.plain, &mut out.sure);
-            self.field(reader, field, &mut w, |doc, starts, w| {
+            self.field(reader, field, &all, &mut vec![None; self.uniq.len()], &mut w, |doc, starts, w| {
                 plain.push(doc);
                 // The pieces that the match lies in, when a span points to a piece of this span.
                 if !ctx.pointed_owner[ord as usize].has(doc) || (fi == 1 && plant("1e-pieces-of-a-match-in-the-input-only")) {
@@ -876,9 +1118,10 @@ impl ShortWeight {
             clock = tick(&mut w, 0, clock);
         }
         // The stitches. Not for a phrase that is longer than a stitch can hold whole (`Phrase` asks for that).
-        for (fi, field) in [f.x_in.expect("an index with stitches"), f.x_out.unwrap()].into_iter().enumerate().filter(|_| len <= f.stitch + 1) {
+        // (On an index of step 1f the stitches are in slots: `Pass::seam_pass` reads them.)
+        for (fi, field) in [f.x_in.expect("an index with stitches"), f.x_out.unwrap()].into_iter().enumerate().filter(|_| len <= f.stitch + 1 && !f.seam_first) {
             if ctx.has_stitches[ord as usize][fi] && !plant("1e-no-search-in-the-stitches") && !(fi == 1 && plant("1e-stitches-of-the-input-only")) {
-                self.field(reader, field, &mut w, |doc, _, _| out.plain.push(doc))?;
+                self.field(reader, field, &all, &mut vec![None; self.uniq.len()], &mut w, |doc, _, _| out.plain.push(doc))?;
             }
         }
         if self.q.clock {

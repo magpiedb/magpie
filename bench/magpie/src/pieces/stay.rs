@@ -56,11 +56,21 @@ use super::{hash64, plant, run_of, shown, sig_hash, Counts, CutText, Cutter, Opt
 // ponytail: a phrase of 4,096 positions or more is not exact; the store would refuse such a phrase.
 pub const GAP: u32 = 1 << 12;
 
+/// Step 1f: the positions that the stitch of one seam has for itself in `x_in` / `x_out`. The seam is in the
+/// middle of its slot: the words before it are at the positions under `slot * SLOT + SLOT / 2`, the words after it
+/// from there on. A stitch holds 8 positions at most on each side, so the words of two slots are 17 positions or
+/// more apart: no phrase of 9 positions or fewer matches across two slots.
+pub const SLOT: u32 = 32;
+
+/// `PIECES_GAP=<positions>`: another gap, for a measurement of what the gap costs (step 1f: a gap makes every
+/// position after it in the text large, and Tantivy packs the positions of a word in blocks of 128 with the bits
+/// of the largest one). Never for a result of the design: a phrase of that many positions is then not exact.
 pub fn gap() -> u32 {
+    static NOW: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     if plant("stay-no-gap") {
         0
     } else {
-        GAP
+        *NOW.get_or_init(|| std::env::var("PIECES_GAP").map_or(GAP, |v| v.parse().expect("PIECES_GAP=<positions>")))
     }
 }
 
@@ -86,6 +96,12 @@ pub struct Kept {
     pub seams: u32,
     pub stitches: Vec<String>,
     pub stitch_bad: u32,
+    /// Step 1f (`first-seams`): the words of the stitches as one value of `x_in` / `x_out` with given positions,
+    /// (position, word), in the order of the positions; and how many stitches they are. The stitch of the seam
+    /// before piece `i` of a text of `n` pieces is in slot `n - 1 - i` (counted from the end of the text: a text
+    /// that is a long history and a little new text has its first seams at its end, so their positions are small).
+    pub slots: Vec<(u32, String)>,
+    pub slot_stitches: u32,
 }
 
 impl Kept {
@@ -99,7 +115,7 @@ impl Kept {
     /// the first `stitch` positions after it. A piece in the middle of a text has 8 positions or more (C2), so a
     /// stitch of 8 lies in the two pieces of its seam, and a phrase of 9 positions or fewer goes over one seam at
     /// most and is then inside the stitch of that seam.
-    pub fn new(text: &str, cut: &CutText, arena: &str, toks: &[(u32, u32, u32)], raw: &[Tok], stitch: u32, cutter: &mut Cutter) -> Kept {
+    pub fn new(text: &str, cut: &CutText, arena: &str, toks: &[(u32, u32, u32)], raw: &[Tok], stitch: u32, first_only: bool, cutter: &mut Cutter) -> Kept {
         let mut k = Kept::default();
         for i in (1..cut.ords.len()).filter(|i| cut.seam[i - 1]) {
             k.seams += 1;
@@ -108,6 +124,23 @@ impl Kept {
             }
             // The seam is before position `p`: the first position of piece `i`.
             let p = cut.first_pos[i];
+            if first_only {
+                // Step 1f. Only the first seam of these two pieces in the trace and hour, and with a word on one
+                // side or more: a phrase can have its one word of that side further away than the stitch goes.
+                if !cut.seam_first[i - 1] && !plant("1f-a-stitch-for-every-seam") {
+                    continue;
+                }
+                let size = stitch - plant("1f-stitch-of-one-less") as u32;
+                let (lo, hi) = (p.saturating_sub(size).max(cut.first_pos[i - 1]), (p + size).min(cut.first_pos.get(i + 1).copied().unwrap_or(u32::MAX)));
+                let (a, z) = (toks.partition_point(|t| t.0 < lo), toks.partition_point(|t| t.0 < hi));
+                if a == z || (plant("1f-no-stitch-after-a-pointer") && !cut.own[i - 1]) {
+                    continue;
+                }
+                let slot = (cut.ords.len() - 1 - i) as u32;
+                k.slot_stitches += 1;
+                k.slots.extend(toks[a..z].iter().map(|t| (slot * SLOT + SLOT / 2 + t.0 - p, arena[t.1 as usize..t.2 as usize].to_string())));
+                continue;
+            }
             let (lo, hi) = (p.saturating_sub(stitch - plant("1e-stitch-of-seven") as u32).max(cut.first_pos[i - 1]), (p + stitch - plant("1e-stitch-of-seven") as u32).min(cut.first_pos.get(i + 1).copied().unwrap_or(u32::MAX)));
             let (a, m, z) = (raw.partition_point(|t| t.pos < lo), raw.partition_point(|t| t.pos < p), raw.partition_point(|t| t.pos < hi));
             if a == m || m == z || (plant("1e-no-stitch-after-a-pointer") && !cut.own[i - 1]) {
@@ -124,6 +157,7 @@ impl Kept {
             k.stitch_bad += (alone != here) as u32;
             k.stitches.push(text[from..to].to_string());
         }
+        k.slots.sort_by_key(|x| x.0);
         let (mut base, mut new_at, mut last_own): (u32, usize, Option<usize>) = (0, 0, None);
         for i in 0..cut.ords.len() {
             if !cut.own[i] {
@@ -880,7 +914,7 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
     drop(unmerged);
     eprintln!("merge");
     let (pieces, segments_before, groups_merged) = pieces.merge();
-    let today = today.expect("the control index").merge().0;
+    let today = today.map(|t| t.merge().0);
     let segs = pieces.segs(&spans.by_id);
     eprintln!("check: the recipes after the merges, the gaps, and every text read back");
     let recipes_after = index::check_recipes(&segs, spans);
@@ -914,7 +948,7 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
     let mut text_fields = vec![("input", f.input), ("output", f.output), ("w_in", f.w_in.unwrap()), ("w_out", f.w_out.unwrap())];
     text_fields.extend([("x_in", f.x_in), ("x_out", f.x_out)].into_iter().filter_map(|(n, x)| x.map(|x| (n, x))));
     let mut p = measure(&pieces, &segs, &text_fields);
-    let t = measure(&today, &today.segs(&spans.by_id), &[("input", f.input), ("output", f.output)]);
+    let t = today.as_ref().map_or(Value::Null, |today| measure(today, &today.segs(&spans.by_id), &[("input", f.input), ("output", f.output)]));
     let b = |kind: &str, field: &str| index::bytes_of(&p["tantivy"], kind, field);
     let index_of = |field: &str| json!({"span_lists": b("span_lists", field), "positions": b("positions", field), "word_lists": b("word_lists", field)});
     let three = |field: &str| b("span_lists", field) + b("positions", field) + b("word_lists", field);
@@ -944,7 +978,8 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
         // The folder of the data set and the file: not the whole path of the machine.
         "data": opt.name, "file": Path::new(&opt.file).components().rev().take(2).collect::<Vec<_>>().into_iter().rev().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"), "full_history": opt.full,
         "settings": {"zstd_level": opt.zstd, "block_bytes": opt.block, "piece_target_bytes": opt.target, "inline_under_bytes": super::INLINE_UNDER, "min_positions_of_a_middle_piece": MIN_WORDS, "known_end_piece_rule": opt.known_end,
-            "recipe_value": format!("first * 2^{} + count - 1", opt.run_bits), "gap_positions": gap(), "stitch_positions_on_each_side_of_a_seam": opt.stitch, "commit_every_text_bytes": opt.commit_bytes, "one_segment_per_text_bytes": opt.group_bytes, "indexing_threads": 1},
+            "recipe_value": format!("first * 2^{} + count - 1", opt.run_bits), "gap_positions": gap(), "stitch_positions_on_each_side_of_a_seam": opt.stitch,
+            "a_stitch_only_for_the_first_seam_of_two_pieces_in_a_trace_and_hour": opt.seam_first, "a_run_of_pointer_pieces_under_these_bytes_stays_own_text": opt.own_under, "commit_every_text_bytes": opt.commit_bytes, "one_segment_per_text_bytes": opt.group_bytes, "indexing_threads": 1},
         "raw_bytes": raw,
         "stop": stop,
         "counts": {
@@ -955,6 +990,7 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
             "pieces_named_by_recipes": c.named, "pointers_named_by_recipes": c.named - c.pieces, "recipe_runs": c.runs, "pieces_found_by_their_start": c.taken_by_start,
             "pieces_that_a_span_points_to": pointed, "spans_that_step_1_of_a_phrase_reads": spans_step_1_reads, "texts_with_a_pointer": c.stay_texts_with_a_pointer, "gaps_between_two_runs_of_new_pieces": c.stay_gaps, "words_in_the_words_fields": c.stay_words,
             "seams": c.seams, "stitches": c.stitches, "stitch_text_bytes": c.stitch_bytes, "stitches_whose_words_alone_are_not_the_words_of_the_text": c.stitch_bad,
+            "words_of_the_stitches_in_slots": c.stitch_words, "repeated_pieces_that_stay_own_text": c.copies, "bytes_of_repeated_pieces_that_stay_own_text": c.copy_bytes,
         },
         "cut_check": {
             "what": "C1: for every text that is cut, each piece was tokenized alone with the store's tokenizer and compared, word by word (position, start byte, end byte), with the words of the whole text at that place. C2: a piece that is not the last of its text has 8 positions or more.",
@@ -979,7 +1015,8 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
 pub fn queries(work: &Path) -> Value {
     let side = Side::load(work);
     assert!(side.stay, "{}: not an index of step 1d (build it with `stay`)", work.display());
-    let (schema, f) = index::schema(side.run_bits, true, true, side.stitch);
+    let (schema, mut f) = index::schema(side.run_bits, true, true, side.stitch);
+    f.seam_first = side.seam_first;
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, true), Idx::open(&work.join("today"), &schema, false));
     let (psegs, tsegs) = (pieces.segs(&side.by_id), today.segs(&side.by_id));
     let all = |idx: &Idx| -> Vec<SegmentOrdinal> { (0..idx.searcher.segment_readers().len() as SegmentOrdinal).collect() };
@@ -1009,7 +1046,10 @@ pub fn queries(work: &Path) -> Value {
     }
     let mut kinds: BTreeMap<String, Kind> = BTreeMap::new();
     let (mut rows, mut differences) = (Vec::new(), Vec::new());
-    let (mut wrong_p, mut wrong_t, mut one_word, mut one_word_differs, mut wrong_e) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut wrong_p, mut wrong_t, mut one_word, mut one_word_differs, mut wrong_e, mut wrong_count) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    // On an index of step 1f the column `1e` is the search of step 1f (`Mode::F`).
+    let mode_e = if f.seam_first { Mode::F } else { Mode::E };
+    let kinds_1f = side.needles.iter().any(|n| super::SEAM_KINDS.contains(&n.why.as_str()));
     let mut right: Vec<bool> = Vec::new();
     for (i, needle) in side.needles.iter().enumerate() {
         let want = &side.want[i];
@@ -1037,9 +1077,13 @@ pub fn queries(work: &Path) -> Value {
                     join::count_text(&pieces.searcher, &all_p, field, part, &mut we);
                 }
             }
-            for field in join::word_fields(&f, part, Mode::STAY) {
+            for (fi, field) in join::word_fields(&f, part, Mode::STAY).into_iter().enumerate() {
                 join::count_text(&pieces.searcher, &all_p, field, part, &mut ws);
-                join::count_text(&pieces.searcher, &all_p, field, part, &mut we);
+                if mode_e.f && part.contains {
+                    join::count_inside(&pieces.searcher, &ctx, &all_p, fi, part, &mut we);
+                } else {
+                    join::count_text(&pieces.searcher, &all_p, field, part, &mut we);
+                }
             }
         }
         let today_ok = diff(&seqs(&today, &tsegs, &*join::today_query(&f, needle)), "today");
@@ -1048,7 +1092,9 @@ pub fn queries(work: &Path) -> Value {
         let part2 = *stats.lock().unwrap();
         ws.add(&part2);
         let stats_e = Arc::new(Mutex::new(Work::default()));
-        let ok_e = diff(&seqs(&pieces, &psegs, &*join::pieces_query(&ctx, needle, Mode::E, Some(&stats_e))), "1e");
+        let ok_e = diff(&seqs(&pieces, &psegs, &*join::pieces_query(&ctx, needle, mode_e, Some(&stats_e))), "1e");
+        // The count of the same query (a count can take another way than a list: `Weight::count`).
+        wrong_count += (pieces.searcher.search(&*join::pieces_query(&ctx, needle, mode_e, None), &tantivy::collector::Count).unwrap() != want.spans.len()) as u64;
         let in_e = *stats_e.lock().unwrap();
         we.add(&in_e);
         (wrong_t, wrong_p, wrong_e) = (wrong_t + !today_ok as u64, wrong_p + !ok as u64, wrong_e + !ok_e as u64);
@@ -1064,7 +1110,8 @@ pub fn queries(work: &Path) -> Value {
         k.part2.add(&part2);
         k.e.add(&we);
         if needle.one_phrase() {
-            let short = join::short_1e(&f, &needle.parts[0]);
+            // Step 1f: a phrase of 9 positions or fewer is found with no candidate (one.rs, `seam_pass`).
+            let short = if f.seam_first { needle.parts[0].len <= MIN_WORDS + 1 } else { join::short_1e(&f, &needle.parts[0]) };
             (k.e_short, k.e_long) = (k.e_short + short as u64, k.e_long + !short as u64);
             k.e_plain_only += (in_e.step2_segments == 0) as u64;
         }
@@ -1075,7 +1122,10 @@ pub fn queries(work: &Path) -> Value {
         (0..6).for_each(|c| k.cases[c] += want.case_matches[c]);
         let at = |bit: u8| (0..8).filter(|m| m & 1 << bit != 0).map(|m| want.place_spans[m]).sum::<u64>();
         [SHORT, LONG, PIECES].into_iter().enumerate().for_each(|(n, bit)| k.places[n] += at(bit));
-        rows.push(json!([want.group, want.spans.len(), wt.steps(), ws.steps(), wt.lookups, ws.lookups, part2.steps(), want.only_pointers, ok && today_ok, we.steps(), we.lookups, ok_e]));
+        // A result file of step 1f has sums for each kind only (no row for each needle).
+        if !f.seam_first && !kinds_1f {
+            rows.push(json!([want.group, want.spans.len(), wt.steps(), ws.steps(), wt.lookups, ws.lookups, part2.steps(), want.only_pointers, ok && today_ok, we.steps(), we.lookups, ok_e]));
+        }
         if (i + 1) % 50 == 0 {
             eprintln!("  {} needles", i + 1);
         }
@@ -1108,6 +1158,7 @@ pub fn queries(work: &Path) -> Value {
         stop.push(format!("{one_word_differs} needles of one word read another number of list entries than today (a span is in the list of its own text and in the list of the words field, or in none)"));
     }
     let new_kinds: serde_json::Map<String, Value> = STAY_KINDS.iter().map(|k| (k.to_string(), json!(kinds.get(*k).map_or(0, |x| x.needles)))).collect();
+    let seam_kinds: serde_json::Map<String, Value> = super::SEAM_KINDS.iter().map(|k| (k.to_string(), json!(kinds.get(*k).map_or(0, |x| x.needles)))).collect();
     let by_kind: serde_json::Map<String, Value> = kinds
         .into_iter()
         .map(|(kind, mut k)| {
@@ -1141,6 +1192,9 @@ pub fn queries(work: &Path) -> Value {
         "1e_numbers_for_each_segment_bytes": segments * (8 + 16 + 1 + 4),
         "segments": segments, "segments_whose_piece_numbers_grow_with_the_document_number": ctx.in_order.iter().filter(|x| **x).count(),
         "1e_sorted_owner_lists_bytes": ctx.owner_list.iter().flatten().map(|l| l.len() * 8).sum::<usize>(),
+        "1f_words_that_only_the_words_field_of_a_segment_has": ctx.w_only.iter().flatten().map(Vec::len).sum::<usize>(),
+        "1f_words_that_only_the_words_field_of_a_segment_has_bytes": ctx.w_only.iter().flatten().flatten().map(|x| x.len()).sum::<usize>(),
+        "1f_words_of_the_words_fields_of_all_segments": pieces.searcher.segment_readers().iter().map(|r| [f.w_in.unwrap(), f.w_out.unwrap()].map(|w| r.inverted_index(w).unwrap().terms().num_terms()).iter().sum::<usize>()).sum::<usize>(),
         "what_a_commit_must_do": "Nothing of this changes in a segment that is not replaced, but one thing: the bit of a span (`spans_that_bring_a_pointed_piece`) must be set when a LATER segment brings a span that points to one of its pieces. So when a new segment is opened (after a commit or a merge): (1) its own numbers and its `pieces_that_its_spans_point_to` are read from its columns and from one walk of its `r_piece` word list; (2) for each word of that word list (a piece number), the owner span of the piece is found (the segment by the piece numbers that its spans bring, the span by the binary search in `p_first`) and its bit is set; (3) for a segment made by a merge, the bits of its spans are made again: a span has the bit when one of its piece numbers has a bit in some segment's `pieces_that_its_spans_point_to`. A bit that stays set after a delete of the pointing span is not wrong: it costs one look-up that finds no list. A missing bit loses answers. A segment whose piece numbers do not grow with the document number (a merge that does not keep the order, or an `upsert` that keeps the piece numbers of the old version) needs its sorted owner list.",
         "ponytail": "The bench makes all of this once, from the whole index, in `Ctx::new` (join.rs). The steps (2) and (3) of a commit are not built or tested here.",
     });
@@ -1149,15 +1203,16 @@ pub fn queries(work: &Path) -> Value {
         "data": side.data, "mode": format!("{:?}", Mode::STAY),
         "segments": {"1d": all_p.len(), "today": all_t.len(), "1d_with_a_pointer": (0..all_p.len()).filter(|o| pieces.searcher.segment_reader(*o as u32).inverted_index(f.r_piece).unwrap().terms().num_terms() > 0).count()},
         "answers": {
-            "needles": side.needles.len(), "needles_with_a_wrong_answer_1d": wrong_p, "needles_with_a_wrong_answer_1e": wrong_e, "needles_with_a_wrong_answer_today": wrong_t, "needle_runs_with_a_wrong_answer": wrong_p + wrong_t + wrong_e,
+            "needles": side.needles.len(), "needles_with_a_wrong_answer_1d": wrong_p, "needles_with_a_wrong_answer_1e": wrong_e, "needles_with_a_wrong_answer_today": wrong_t, "needles_with_a_wrong_count_1e": wrong_count, "needle_runs_with_a_wrong_answer": wrong_p + wrong_t + wrong_e + wrong_count,
             "needles_of_one_word": one_word, "needles_of_one_word_whose_list_entries_are_not_those_of_today": one_word_differs,
             "spans_in_all_answers": side.want.iter().map(|w| w.spans.len() as u64).sum::<u64>(),
-            "needles_of_the_new_kinds": new_kinds,
+            "needles_of_the_new_kinds": new_kinds, "needles_of_the_kinds_of_step_1f": seam_kinds,
             "differences": differences,
         },
         "benchmark": bench,
         "stop": stop,
-        "step_1e": {"what": "The same needles with the search of step 1e (`Mode::E`, bench/magpie/src/pieces/one.rs) on the same index: a word as step 1d; a phrase of `stitch + 1` positions or fewer by `Short` (the plain matches in the own text and in the stitches, and the lists of the pieces that a match lies in); a longer phrase, and every phrase on an index with no stitches, by `Phrase` (the candidates). Its work is under `1e` in each kind: every step and look-up is counted inside the query.", "stitch_positions_on_each_side_of_a_seam": side.stitch},
+        "step_1e": {"what": "The same needles with the search of step 1e (`Mode::E`, bench/magpie/src/pieces/one.rs) on the same index: a word as step 1d; a phrase of `stitch + 1` positions or fewer by `Short` (the plain matches in the own text and in the stitches, and the lists of the pieces that a match lies in); a longer phrase, and every phrase on an index with no stitches, by `Phrase` (the candidates). Its work is under `1e` in each kind: every step and look-up is counted inside the query.", "stitch_positions_on_each_side_of_a_seam": side.stitch,
+            "step_1f": if side.seam_first { json!("This index has a stitch for the FIRST seam of two pieces in a trace and hour only, in slots (`first-seams`). The numbers under `1e` are then of the search of step 1f (one.rs, `Pass::seam_pass`): a phrase of 9 positions or fewer takes the plain matches in the own text, the lists of the pieces that a match lies in, and the matches in the stitches (for each place of the seam in the phrase, the words that a stitch holds; the words that it does not hold are tested in the text of the owners of the two pieces); a span that has the seam and not its stitch is found by the list of the second piece of the seam and its recipe. `candidates_of_the_long_phrases` then also counts the matches in the stitches, and `candidates_tested` the tests of the words outside a stitch. A phrase of 10 positions or more is searched as in step 1e.") } else { Value::Null }},
         "reader_state": reader_state,
         "work_by_kind": by_kind,
         "needles": {"columns": ["kind", "spans", "steps today", "steps 1d", "look-ups today", "look-ups 1d", "steps of part 2", "spans with no match in their own text", "answers of today and 1d right", "steps 1e", "look-ups 1e", "answer of 1e right"], "rows": rows},
@@ -1171,7 +1226,7 @@ pub fn table(r: &Value) {
     let (p, t) = (&r["index"], &r["today_index"]);
     println!("\n{} (step 1d; zstd {}, blocks of {} bytes)", r["data"].as_str().unwrap(), r["settings"]["zstd_level"], r["settings"]["block_bytes"]);
     println!("  raw {:.0} MB, {} spans, {} new pieces, {} pointers named", raw / 1e6, r["counts"]["spans"], r["counts"]["new_pieces"], r["counts"]["pointers_named_by_recipes"]);
-    for (name, v) in [("1d", p), ("today", t)] {
+    for (name, v) in [("1d", p), ("today", t)].into_iter().filter(|x| x.1.is_object()) {
         let other: Vec<String> = v["bytes_with_other_doc_store_settings"].as_array().unwrap().iter().map(|x| format!("zstd {} / {} bytes: {}", x["zstd_level"], x["block_bytes"], pct(&x["bytes"]).trim())).collect();
         println!("  span index, {name:6} {}   ({})", pct(&v["bytes"]), other.join(", "));
     }
@@ -1278,9 +1333,67 @@ mod tests {
             ranges: vec![0..left.len(), left.len()..text.len()], own: vec![false, true], seam: vec![true], ..Default::default()
         };
         let mut cutter = Cutter::new(1024, true);
-        let k = Kept::new(&text, &cut, &arena, &arena_toks, &raw, 8, &mut cutter);
+        let k = Kept::new(&text, &cut, &arena, &arena_toks, &raw, 8, false, &mut cutter);
         assert_eq!((k.seams, k.stitches.len(), k.stitch_bad), (1, 1, 0), "the stitch: {:?}", k.stitches);
         assert!(k.stitches[0].starts_with("\\nfirst w2") && k.stitches[0].ends_with("p7 p8"), "the stitch: {:?}", k.stitches);
+    }
+
+    /// Step 1f: the stitches of a text as one value with a slot of positions for each (`Kept::slots`). Only a first
+    /// seam has a stitch; the seam before piece `i` of `n` is in slot `n - 1 - i`, and the first word after the
+    /// seam is at the middle of the slot. In a Tantivy index a phrase over a seam is found at that place, and no
+    /// phrase of 9 positions or fewer is found across two slots.
+    /// `PIECES_PLANT=1f-stitch-of-one-less cargo test -p magpie-bench the_slots_of_stitches` must fail.
+    #[test]
+    fn the_slots_of_stitches() {
+        // Four pieces of 10 words: w0 .. w39. Pieces 0 and 2 are pointers.
+        let text: String = (0..40).map(|i| format!("w{i} ")).collect();
+        let mut an = super::super::tapped();
+        let (mut arena, mut arena_toks) = (String::new(), Vec::new());
+        {
+            let mut ts = an.token_stream(&text);
+            while ts.advance() {
+                arena_toks.push((ts.token().position as u32, arena.len() as u32, (arena.len() + ts.token().text.len()) as u32));
+                arena.push_str(&ts.token().text);
+            }
+        }
+        let raw: Vec<Tok> = super::super::RAW.with(|r| r.borrow().clone());
+        let at = |word: usize| raw.get(word).map_or(text.len(), |t| t.from as usize);
+        let ranges: Vec<std::ops::Range<usize>> = (0..4).map(|j| at(10 * j)..at(10 * j + 10)).collect();
+        let cut = |seam_first: Vec<bool>| CutText {
+            ords: vec![5, 9, 6, 10], first_pos: vec![0, 10, 20, 30], end: text.len(), new: vec![(9, ranges[1].clone(), 10), (10, ranges[3].clone(), 10)],
+            ranges: ranges.clone(), own: vec![false, true, false, true], seam: vec![true; 3], seam_first, ..Default::default()
+        };
+        let mut cutter = Cutter::new(1024, true);
+        // A stitch of 4 positions; the seam before piece 2 is not the first of its two pieces.
+        let k = Kept::new(&text, &cut(vec![true, false, true]), &arena, &arena_toks, &raw, 4, true, &mut cutter);
+        let want: Vec<(u32, String)> = (26..34).map(|i| (SLOT / 2 + i - 30, format!("w{i}"))).chain((6..14).map(|i| (2 * SLOT + SLOT / 2 + i - 10, format!("w{i}")))).collect();
+        assert_eq!((k.seams, k.slot_stitches, &k.slots), (3, 2, &want));
+        // A stitch of 8 positions for each of the three seams, in an index.
+        let k = Kept::new(&text, &cut(vec![true; 3]), &arena, &arena_toks, &raw, 8, true, &mut cutter);
+        let mut b = Schema::builder();
+        let field = b.add_text_field("text", TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("t").set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions)));
+        let index = Index::create_in_ram(b.build());
+        index.tokenizers().register("t", super::super::stitch_analyzer());
+        let mut w: IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+        let mut d = TantivyDocument::default();
+        let tokens = k.slots.iter().map(|(pos, word)| tantivy::tokenizer::Token { offset_from: 0, offset_to: 0, position: *pos as usize, text: word.clone(), position_length: 1 }).collect();
+        d.add_pre_tokenized_text(field, tantivy::tokenizer::PreTokenizedString { text: String::new(), tokens });
+        w.add_document(d).unwrap();
+        w.commit().unwrap();
+        let s = index.reader().unwrap().searcher();
+        let places = |word: &str| {
+            let mut at = Vec::new();
+            s.segment_reader(0).inverted_index(field).unwrap().read_postings(&Term::from_field_text(field, word), IndexRecordOption::WithFreqsAndPositions).unwrap().unwrap().positions(&mut at);
+            at
+        };
+        // The first word after each seam: the middle of slot 2, 1, 0. A word in two stitches is in two slots.
+        assert_eq!((places("w10"), places("w20"), places("w30"), places("w25")), (vec![2 * SLOT + SLOT / 2], vec![SLOT + SLOT / 2], vec![SLOT / 2], vec![SLOT / 2 - 5, SLOT + SLOT / 2 + 5]));
+        let found = |words: &[(usize, &str)]| s.search(&PhraseQuery::new_with_offset(words.iter().map(|(o, x)| (*o, Term::from_field_text(field, x))).collect()), &tantivy::collector::Count).unwrap();
+        assert_eq!((found(&[(0, "w2"), (8, "w10")]), found(&[(0, "w9"), (1, "w10"), (8, "w17")]), found(&[(0, "w29"), (1, "w30")])), (1, 1, 1));
+        for hole in 1..=9 {
+            // The last word of slot 0 (w37) and the first word of slot 1 (w12); the same for slots 1 and 2.
+            assert_eq!((found(&[(0, "w37"), (hole, "w12")]), found(&[(0, "w27"), (hole, "w2")])), (0, 0), "a phrase over {hole} positions, from one slot into the next");
+        }
     }
 
     /// The stitches of a text (step 1e), put into a Tantivy index with the tokenizer of `x_in` / `x_out`: a phrase

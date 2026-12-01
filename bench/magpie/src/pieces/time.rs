@@ -4,6 +4,9 @@
 // R is not a switch here: it is in the indexes (`pieces ... repeat=<share>`).
 // Step 1d is not a switch either: on indexes built with `stay` the search is `Mode::STAY` (join.rs, stay.rs).
 // `search=1e`: on indexes built with `stay`, the phrase search of step 1e (one.rs) in place of that of step 1d.
+// `search=1f`: the same, and one word and letters inside a word by the two queries of step 1f (join.rs, `Word`,
+// `Inside`). On an index built with `first-seams`, the phrase search of both is the one of step 1f (the slots).
+// `no-rows`: the result file has the sums of each group only. `busy`: the file says that it is not a timed result.
 // `split [rows]`: not the timed run: where the time of a phrase goes (`split_main`).
 //
 // The needles of `magpie-bench pieces` with a clock, on the two indexes that a run with `keep` left in its work
@@ -209,9 +212,9 @@ fn timed(runs: usize, mut f: impl FnMut() -> bool) -> (f64, f64, bool) {
 }
 
 pub fn main(args: &[String]) {
-    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=3] [no-window] [words] [filter] [only=<part of a group name>] [max=<needles>] [search=1d|1e] [split [rows]]";
+    let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=3] [no-window] [words] [filter] [only=<part of a group name>] [max=<needles>] [search=1d|1e|1f] [no-rows] [busy] [split [rows]]";
     let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
-    let (mut runs, mut mode, mut only, mut max, mut split, mut search, mut with_rows) = (7usize, Mode::NEW, String::new(), usize::MAX, false, "1d".to_string(), false);
+    let (mut runs, mut mode, mut only, mut max, mut split, mut search, mut with_rows, mut no_rows, mut busy) = (7usize, Mode::NEW, String::new(), usize::MAX, false, "1d".to_string(), false, false, false);
     for a in &args[2..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("runs", v) => runs = v.parse().unwrap(),
@@ -224,6 +227,8 @@ pub fn main(args: &[String]) {
             ("max", v) => max = v.parse().unwrap(),
             ("split", _) => split = true,
             ("rows", _) => with_rows = true,
+            ("no-rows", _) => no_rows = true,
+            ("busy", _) => busy = true,
             ("search", v) => search = v.to_string(),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
@@ -232,10 +237,11 @@ pub fn main(args: &[String]) {
     let side = Side::load(work);
     assert!(side.words || !(mode.words || mode.prefilter), "`words` and `filter` need indexes built with `words`");
     if side.stay {
-        mode = Mode { window: mode.window, ..match search.as_str() { "1d" => Mode::STAY, "1e" => Mode::E, _ => panic!("search={search}: 1d or 1e") } };
+        mode = Mode { window: mode.window, ..match search.as_str() { "1d" => Mode::STAY, "1e" => Mode::E, "1f" => Mode::F, _ => panic!("search={search}: 1d, 1e or 1f") } };
     }
-    assert!(side.stay || search == "1d", "search=1e needs indexes built with `stay`");
-    let (schema, f) = index::schema(side.run_bits, side.words, side.stay, side.stitch);
+    assert!(side.stay || search == "1d", "search=1e and search=1f need indexes built with `stay`");
+    let (schema, mut f) = index::schema(side.run_bits, side.words, side.stay, side.stitch);
+    f.seam_first = side.seam_first;
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, side.stay), Idx::open(&work.join("today"), &schema, false));
     let traces = Index::open_in_dir(work.join("traces")).unwrap().reader().unwrap().searcher();
     let (ps, ts) = (&pieces.searcher, &today.searcher);
@@ -328,11 +334,13 @@ pub fn main(args: &[String]) {
     let report = json!({
         "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
         "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
+        "timed_result": if busy { json!("NO: a busy machine (other programs were running). For the direction of the work only.") } else { json!("yes, if the machine was quiet and on AC power (AGENTS.md, rule 2)") },
         "data": side.data, "work_dir": work.display().to_string(),
-        "settings": {"warm_runs": runs, "search": if !side.stay { "pieces as documents (steps 1b, 1c)" } else if mode.e { "1e" } else { "1d" }, "stitch_positions_on_each_side_of_a_seam": side.stitch, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "new_pieces_stay_on_their_span": side.stay, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
+        "settings": {"warm_runs": runs, "search": if !side.stay { "pieces as documents (steps 1b, 1c)" } else if mode.f { "1f" } else if mode.e { "1e" } else { "1d" }, "stitch_positions_on_each_side_of_a_seam": side.stitch, "a_stitch_only_for_the_first_seam_of_two_pieces": side.seam_first, "mode": format!("{mode:?}"), "words_fields_in_the_index": side.words, "repeat_share_of_the_index": side.repeat, "new_pieces_stay_on_their_span": side.stay, "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "docs_pieces": ps.num_docs(), "docs_today": ts.num_docs(), "traces": traces.num_docs()},
         "needles": rows.len(), "runs_with_a_wrong_answer": failed,
         "by_group": by_group,
-        "rows": rows,
+        // `no-rows`: only the sums of each group (a result file of step 1f has no row for each needle).
+        "rows": if no_rows { Value::Null } else { json!(rows) },
     });
     fs::write(&out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
     if failed > 0 {
@@ -413,6 +421,172 @@ fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts
     fs::write(out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
     if failed > 0 {
         eprintln!("FAIL: {failed} needles with a wrong answer");
+        std::process::exit(1);
+    }
+}
+
+/// `pieces-words <work dir> <out.json> [runs=7]`: step 1f, part B. Two kinds of search that step 1e left slower
+/// than today, each with the way of step 1d / 1e and with the way of step 1f, on the indexes that a run of
+/// `pieces ... stay keep` left. NOT a timed result when the machine is busy: the file says so in `what`.
+///   one word           the count and the 50 newest spans: today; the union of the four lists (steps 1d, 1e);
+///                      `join::Word` (step 1f). And the cause of the slow count: in how many segments today's
+///                      list of a text field is as long as the segment (Tantivy then answers "all documents"
+///                      and reads no list), and in how many the two lists of the pieces index sum to it.
+///   letters in a word  the count: today (2 regex queries); 4 regex queries (steps 1d, 1e); `join::Inside`
+///                      (step 1f); `join::Inside` on the control (how its walk compares with Tantivy's regex);
+///                      and the walk of the word lists alone, with no list read.
+/// Every answer of every run is compared with the scan. Sums for each kind of needle: no needle is written.
+pub fn words_main(args: &[String]) {
+    let usage = "pieces-words <work dir> <out.json> [runs=7] [busy]";
+    let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
+    let (mut runs, mut busy) = (7usize, false);
+    for a in &args[2..] {
+        match a.split_once('=').unwrap_or((a, "")) {
+            ("runs", v) => runs = v.parse().unwrap(),
+            ("busy", _) => busy = true,
+            _ => panic!("unknown option {a}. usage: {usage}"),
+        }
+    }
+    let work = Path::new(&work);
+    let side = Side::load(work);
+    assert!(side.stay, "pieces-words needs indexes built with `stay`");
+    let (schema, mut f) = index::schema(side.run_bits, side.words, side.stay, side.stitch);
+    f.seam_first = side.seam_first;
+    let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, true), Idx::open(&work.join("today"), &schema, false));
+    let (ps, ts) = (&pieces.searcher, &today.searcher);
+    let ctx = join::Ctx::new(ps, &f);
+    let ids = |hits: Vec<(i64, String, String)>| -> Vec<String> { hits.into_iter().take(50).map(|h| h.1).collect() };
+    let pairs = [(f.input, f.w_in.unwrap()), (f.output, f.w_out.unwrap())];
+    let none_today: Arc<Vec<[Vec<Box<[u8]>>; 2]>> = Arc::new(ts.segment_readers().iter().map(|_| Default::default()).collect());
+    // [today, the way of steps 1d and 1e, the way of step 1f] in ms, summed over the needles of a group.
+    #[derive(Default)]
+    struct Word {
+        needles: u64,
+        spans: u64,
+        count: [f64; 3],
+        list: [f64; 3],
+        /// Needles for which, in EVERY segment, a list of today is as long as the segment; and the same from the
+        /// sums of the two lists of the pieces index.
+        all_today: u64,
+        all_pieces: u64,
+        /// Needles that are in one text field only in every segment (the count is the sum of two lengths).
+        one_field: u64,
+    }
+    let mut words: BTreeMap<String, Word> = BTreeMap::new();
+    #[derive(Default)]
+    struct Letters {
+        needles: u64,
+        spans: u64,
+        /// today (2 regex), pieces with 4 regex, pieces with `Inside`, today with `Inside`
+        count: [f64; 4],
+        /// The walk alone of the word lists of: input + output of the control; the four fields of the pieces
+        /// index; input + output of the pieces index.
+        walk: [f64; 3],
+        words_walked: [u64; 3],
+        words_with_the_letters: [u64; 3],
+    }
+    let mut letters = Letters::default();
+    let mut failed = 0u64;
+    let df = |s: &Searcher, o: usize, field, word: &str| s.segment_reader(o as u32).inverted_index(field).unwrap().doc_freq(&tantivy::Term::from_field_text(field, word)).unwrap();
+    for (needle, want) in side.needles.iter().zip(&side.want) {
+        let n = want.spans.len() as u64;
+        let q = |mode: Mode| join::pieces_query(&ctx, needle, mode, None);
+        if needle.kind == "word" {
+            let w = words.entry(want.group.clone()).or_default();
+            (w.needles, w.spans) = (w.needles + 1, w.spans + n);
+            let word = &needle.parts[0].words[0].1;
+            let runs_of: [(f64, f64, bool); 6] = [
+                timed(runs, || ts.search(&*join::today_query(&f, needle), &Count).unwrap() as u64 == n),
+                timed(runs, || ps.search(&*q(Mode::E), &Count).unwrap() as u64 == n),
+                timed(runs, || ps.search(&*q(Mode::F), &Count).unwrap() as u64 == n),
+                timed(runs, || ids(newest(ts, &*join::today_query(&f, needle), "span_id", Some("trace_id"), 51, false).1) == want.newest_spans),
+                timed(runs, || ids(newest(ps, &*q(Mode::E), "span_id", Some("trace_id"), 51, false).1) == want.newest_spans),
+                timed(runs, || ids(newest(ps, &*q(Mode::F), "span_id", Some("trace_id"), 51, false).1) == want.newest_spans),
+            ];
+            failed += runs_of.iter().filter(|r| !r.2).count() as u64;
+            (0..3).for_each(|k| (w.count[k], w.list[k]) = (w.count[k] + runs_of[k].1, w.list[k] + runs_of[k + 3].1));
+            let segs_t = ts.segment_readers().len();
+            let segs_p = ps.segment_readers().len();
+            w.all_today += (n > 0 && (0..segs_t).all(|o| pairs.iter().any(|(own, _)| df(ts, o, *own, word) == ts.segment_reader(o as u32).max_doc()))) as u64;
+            w.all_pieces += (n > 0 && (0..segs_p).all(|o| pairs.iter().any(|(own, wf)| df(ps, o, *own, word) + df(ps, o, *wf, word) == ps.segment_reader(o as u32).max_doc()))) as u64;
+            w.one_field += (n > 0 && (0..segs_p).all(|o| pairs.iter().any(|(own, wf)| df(ps, o, *own, word) + df(ps, o, *wf, word) == 0))) as u64;
+        } else if needle.kind == "contains" {
+            (letters.needles, letters.spans) = (letters.needles + 1, letters.spans + n);
+            let part = &needle.parts[0];
+            let inside_today = || join::Inside { letters: part.words[0].1.clone(), fields: pairs, w_only: none_today.clone() };
+            let runs_of = [
+                timed(runs, || ts.search(&*join::today_query(&f, needle), &Count).unwrap() as u64 == n),
+                timed(runs, || ps.search(&*q(Mode::E), &Count).unwrap() as u64 == n),
+                timed(runs, || ps.search(&*q(Mode::F), &Count).unwrap() as u64 == n),
+                timed(runs, || ts.search(&inside_today(), &Count).unwrap() as u64 == n),
+            ];
+            failed += runs_of.iter().filter(|r| !r.2).count() as u64;
+            (0..4).for_each(|k| letters.count[k] += runs_of[k].1);
+            // The walk alone: every word of the word lists, tested for the letters; no list is read.
+            let bytes = part.words[0].1.as_bytes();
+            let walk = |s: &Searcher, fields: &[tantivy::schema::Field]| -> (u64, u64) {
+                let (mut walked, mut with) = (0, 0);
+                for r in s.segment_readers() {
+                    for field in fields {
+                        let inv = r.inverted_index(*field).unwrap();
+                        let mut st = inv.terms().stream().unwrap();
+                        while st.advance() {
+                            walked += 1;
+                            with += st.key().windows(bytes.len()).any(|x| x == bytes) as u64;
+                        }
+                    }
+                }
+                (walked, with)
+            };
+            for (k, (s, fields)) in [(ts, vec![f.input, f.output]), (ps, vec![f.input, f.output, pairs[0].1, pairs[1].1]), (ps, vec![f.input, f.output])].into_iter().enumerate() {
+                let mut got = (0, 0);
+                letters.walk[k] += timed(runs, || { got = walk(s, &fields); true }).1;
+                (letters.words_walked[k], letters.words_with_the_letters[k]) = (letters.words_walked[k] + got.0, letters.words_with_the_letters[k] + got.1);
+            }
+        }
+    }
+    let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
+    let ratio = |a: f64, b: f64| if b > 0.0 { json!((a / b * 100.0).round() / 100.0) } else { Value::Null };
+    let one_word: serde_json::Map<String, Value> = words.iter().map(|(group, w)| (group.clone(), json!({
+        "needles": w.needles, "spans_in_the_answers": w.spans,
+        "count_ms_sum": {"today": r3(w.count[0]), "four_lists_as_steps_1d_and_1e": r3(w.count[1]), "step_1f": r3(w.count[2]), "four_lists_per_today": ratio(w.count[1], w.count[0]), "step_1f_per_today": ratio(w.count[2], w.count[0])},
+        "newest_50_spans_ms_sum": {"today": r3(w.list[0]), "four_lists_as_steps_1d_and_1e": r3(w.list[1]), "step_1f": r3(w.list[2]), "four_lists_per_today": ratio(w.list[1], w.list[0]), "step_1f_per_today": ratio(w.list[2], w.list[0])},
+        "needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment": w.all_today,
+        "needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment": w.all_pieces,
+        "needles_that_are_in_one_text_field_only_in_every_segment": w.one_field,
+    }))).collect();
+    let w_only: usize = ctx.w_only.iter().flatten().map(Vec::len).sum();
+    let w_words: usize = ps.segment_readers().iter().map(|r| pairs.iter().map(|(_, w)| r.inverted_index(*w).unwrap().terms().num_terms()).sum::<usize>()).sum();
+    let report = json!({
+        "what": "magpie-bench pieces-words (bench/magpie/src/pieces/time.rs, `words_main`): ANU-72 step 1f, part B. One word: the count and the 50 newest spans, today (control index), with the union of the four lists (the query of steps 1d and 1e), and with `join::Word` (step 1f: the lengths of the lists say when every span of a segment has the word, and when the count is a sum). Letters inside a word: the count, today (2 regex queries), with 4 regex queries (steps 1d and 1e), with `join::Inside` (step 1f: one walk of the word list of each text field, a look-up in the words field for each word with the letters, and the words that only the words field of a segment has from a list made at open), and `join::Inside` on the control (its walk is a stream of every word with a test of the letters; Tantivy's regex query walks with an automaton). `walk_alone_ms_sum`: every word of the word lists tested for the letters, no list read. Each time is the median of the warm runs of one needle, in ms, summed over the needles of a kind. One thread. Every answer of every run is compared with the scan of the raw texts.",
+        "timed_result": if busy { json!("NO: a busy machine (other programs were running). For the direction of the work only.") } else { json!("yes, if the machine was quiet and on AC power (AGENTS.md, rule 2)") },
+        "data": side.data, "warm_runs": runs, "stitch_positions_on_each_side_of_a_seam": side.stitch, "a_stitch_only_for_the_first_seam_of_two_pieces": side.seam_first,
+        "segments_pieces": ps.segment_readers().len(), "segments_today": ts.segment_readers().len(), "spans": ps.num_docs(),
+        "runs_with_a_wrong_answer": failed,
+        "one_word": one_word,
+        "letters_inside_a_word": {
+            "needles": letters.needles, "spans_in_the_answers": letters.spans,
+            "count_ms_sum": {"today": r3(letters.count[0]), "four_regex_queries_as_steps_1d_and_1e": r3(letters.count[1]), "step_1f": r3(letters.count[2]), "step_1f_on_the_control": r3(letters.count[3]),
+                "four_regex_queries_per_today": ratio(letters.count[1], letters.count[0]), "step_1f_per_today": ratio(letters.count[2], letters.count[0]), "step_1f_on_the_control_per_today": ratio(letters.count[3], letters.count[0])},
+            "walk_alone_ms_sum": {"input_and_output_of_the_control": r3(letters.walk[0]), "the_four_fields_of_the_pieces_index": r3(letters.walk[1]), "input_and_output_of_the_pieces_index": r3(letters.walk[2])},
+            "words_walked": {"input_and_output_of_the_control": letters.words_walked[0], "the_four_fields_of_the_pieces_index": letters.words_walked[1], "input_and_output_of_the_pieces_index": letters.words_walked[2]},
+            "words_with_the_letters": {"input_and_output_of_the_control": letters.words_with_the_letters[0], "the_four_fields_of_the_pieces_index": letters.words_with_the_letters[1], "input_and_output_of_the_pieces_index": letters.words_with_the_letters[2]},
+            "words_of_the_words_fields_of_all_segments": w_words, "of_which_only_the_words_field_of_their_segment_has": w_only,
+            "bytes_of_the_list_of_those_words_that_a_reader_keeps": ctx.w_only.iter().flatten().flatten().map(|x| x.len()).sum::<usize>(),
+        },
+    });
+    fs::write(&out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
+    println!("\n{}: one word and letters inside a word, ms summed over the needles of a kind{}", side.data, if busy { " (busy machine: NOT a timed result)" } else { "" });
+    for (group, v) in report["one_word"].as_object().unwrap() {
+        println!("  {:36} {:>3}  count: today {:>9} four lists {:>9} 1f {:>9} | list: today {:>9} four lists {:>9} 1f {:>9} | all today {} pieces {} one field {}", group, v["needles"], v["count_ms_sum"]["today"], v["count_ms_sum"]["four_lists_as_steps_1d_and_1e"], v["count_ms_sum"]["step_1f"],
+            v["newest_50_spans_ms_sum"]["today"], v["newest_50_spans_ms_sum"]["four_lists_as_steps_1d_and_1e"], v["newest_50_spans_ms_sum"]["step_1f"],
+            v["needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment"], v["needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment"], v["needles_that_are_in_one_text_field_only_in_every_segment"]);
+    }
+    let l = &report["letters_inside_a_word"];
+    println!("  letters inside a word {:>3}  count: {}", l["needles"], l["count_ms_sum"]);
+    println!("    walk alone: {}   words walked: {}   w-only words: {} of {}", l["walk_alone_ms_sum"], l["words_walked"], w_only, w_words);
+    if failed > 0 {
+        eprintln!("FAIL: {failed} runs gave a wrong answer");
         std::process::exit(1);
     }
 }
