@@ -18,7 +18,7 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`. (also in the root file)
 - `tests/scores.rs` (`old_scores_stay_valid`) has the schema version as text. Change it with `SCHEMA_VERSION`.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration. (also in the root file)
-- The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
+- The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three. (also in the root file)
 - Term dictionary is FST (Tantivy default). Do not turn on the `quickwit` feature: it switches to sstable, which was 10 to 20x slower on warm text queries (FINDINGS F15, F16).
 - `INDEXED` on a number field turns fieldnorms on: 1 byte per document per field.
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).

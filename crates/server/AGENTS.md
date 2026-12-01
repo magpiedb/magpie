@@ -28,3 +28,4 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 ## Tests
 
 - `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
+- `docs/QUICKSTART.md`: every command on it was run. Run them again when a route or an answer changes.

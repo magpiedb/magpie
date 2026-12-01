@@ -66,6 +66,9 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - A result file must never hold text of a real data set (a needle, a sample row, a preview): real chats and real agent runs are in `real-wildchat`, `real-swe-smith` and `real-lmcache`. Write a hash and the counts. Check new result files before the first commit: a commit that was pushed cannot be taken back.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
+- The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
+- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
+- When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs. Two helpers once changed one rule in two ways, and the crash test failed on every kill (`docs/agents/lessons.md`).
 
 ## Commands
 
@@ -100,7 +103,7 @@ docs/               plans, findings; agents/: commands, lessons
 
 1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
 2. Make the change. Add or extend a test that fails without it.
-3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).
+3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd9-b1048576` (and `... dev zstd9-b1048576 live` if writes changed).
 4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 description = "Takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them to one Magpie store or one per tenant, serves a JSON query API."
 publish = false
+exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package
 
 [features]
 # Bugs that the S3 tests must catch (tests/s3-planted.sh). Never in a build that serves data.

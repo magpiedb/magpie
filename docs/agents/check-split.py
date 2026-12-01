@@ -13,14 +13,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BASE = "41d4a24"
 SUFFIX = " (also in the root file)"
-ROOT_MAX, CHAIN_MAX = 9 * 1024, 24 * 1024
+ROOT_MAX, CHAIN_MAX = 12 * 1024, 24 * 1024  # the root had 9 KiB at first: three more cross-area facts needed room
 AREAS = ["crates/core", "crates/server", "crates/s3", "bindings", "bench", "stress"]
 FILES = (["AGENTS.md", "CLAUDE.md"]
          + [f"{a}/{n}" for a in AREAS for n in ("AGENTS.md", "CLAUDE.md")]
          + [f"crates/core/docs/agent-{n}.md" for n in ("storage", "queries", "pieces")]
          + ["docs/agents/commands.md", "docs/agents/lessons.md"])
 # Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
-ALLOW = {}
+ALLOW = {
+    '3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).':
+        "the variant `zstd` is the old default (zstd 3, 16 KB blocks); the step now names the default, zstd9-b1048576",
+}
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],
                      capture_output=True, text=True, check=True).stdout.splitlines()
