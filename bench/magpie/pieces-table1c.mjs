@@ -142,7 +142,7 @@ for (const [data] of sets) {
 out.push('## 6. The first filter of a phrase', '',
   'Config `w+filter` against `w`, for the phrase kinds, on two indexes. "No step": the needles for which the filter left no span in any segment, so the pieces search ran no step 1 and no step 2 (it opened no piece list and no column); the query then is the inline phrase query and the filter. "Tested one by one": needles where step 2 tested the spans of the filter and read no list "piece -> spans". Steps as in section 5; look-ups are look-ups of a word in a word list.', '');
 table(['Data set', 'Index', 'Kind', 'Needles', 'No step', 'Tested one by one', 'Steps `w` / today', 'Steps `w+filter` / today', 'Look-ups: today / `w` / `w+filter`'],
-  sets.flatMap(([data]) => ['all', 'repeat50'].filter(run => runs[data][run]).flatMap(run => PHRASES.filter(kind => runs[data][run].queries.work_by_kind[kind]).map(kind => {
+  sets.flatMap(([data]) => ['all', 'repeat25'].filter(run => runs[data][run]).flatMap(run => PHRASES.filter(kind => runs[data][run].queries.work_by_kind[kind]).map(kind => {
     const q = runs[data][run].queries, v = q.work_by_kind[kind], rows = q.needles.filter(n => n.group === kind);
     const f = n => n.work_with_pieces['w+filter'];
     return [data, RUNS.find(r => r[0] === run)[1], kind, v.needles, rows.filter(n => f(n).step1_segments === 0).length, rows.filter(n => f(n).first_filter_segments_where_step_2_tested_its_spans > 0).length,
