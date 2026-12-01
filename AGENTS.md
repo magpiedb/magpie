@@ -49,6 +49,8 @@ Mistakes already made here (do not repeat):
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
 - Two merge rules gave the same counts in a measurement. The cause was a third thing (the merge limit after a reopen). When two variants give the same numbers, check that the switch works before you write about them.
 - A smoke test said "the segment is not written again" and still passed with the rule turned off: its segments were too small to count as finished. Plant the bug to see the test fail.
+- In zsh, `cmd 2>&1 >/dev/null | grep x` sends stdout to the pipe too (multios): 200 MB of text went into the tool output. Write to files: `( cmd > /dev/null ) 2> err.txt`.
+- A load with a mask policy showed 0% more time on three data sets. The masking still costs CPU: it runs on the caller's thread, and the writer thread was the slow one. A wall time of a pipeline with two threads shows only the cost on the slower one (F55).
 - A count of the steps of a search left out the look-ups of a term in a word list. The count said 2.0 to 3.6 times today's work for a word; the clock said 2.4 to 18 times (F51). A count predicts a time only when it holds every kind of work: time one case before you trust it.
 - Two branches each added tests at the end of one file. Git put the last lines they share (`Ok(())` and `}`) after the conflict block, and "keep both sides" left the first test open. After a conflict, run `cargo check --workspace --all-targets` before the long test script.
 
@@ -126,6 +128,9 @@ target/release/magpie-bench pieces <spans.ndjson> <work dir> <out.json> keep no-
 node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md   # the table of those files (`... pieces-time-table.mjs 1c > results/pieces-time-1c-TABLES.md` for step 1c)
 DATA=<abs data dir> bench/magpie/pieces1c.sh <data set> [full-history]   # ANU-72 step 1c: bytes, counted steps, checked answers for W and R (no times) -> results/pieces-1c-*.json; table: node bench/magpie/pieces-table1c.mjs
 RUNS=all bench/magpie/pieces1c-time.sh <data set> [full-history]   # its timed run (quiet machine, AC power): the search of step 1b, W, W with the filter
+DATA=<abs data dir> bench/magpie/pieces1d.sh <data set> [full-history]   # ANU-72 step 1d (new pieces stay in their span, repeats are pointers): bytes, texts read back, counted steps -> results/pieces-1d-*.json; table: node bench/magpie/pieces-table1d.mjs
+bench/magpie/pieces1d-time.sh <data set> [full-history]   # its timed run -> results/pieces-time-1d-*.json; table: node bench/magpie/pieces-time-table.mjs 1d
+MASK=bench/magpie/mask-10-rules.json RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with a mask policy (ANU-46); read `mask` in the result file before you compare
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer

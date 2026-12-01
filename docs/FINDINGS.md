@@ -2360,7 +2360,7 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 
 ## F53. Private data is masked before the write log: no file of a store holds the original
 
-**Status: BUILT and TESTED. Times: not measured.** Date: 2026-12-01. Ticket ANU-46, decision D77. Research: `docs/market/8-pii-masking.md`. One machine (macOS, arm64).
+**Status: BUILT and TESTED. Times: not measured here; they are in F55, with a change of the match loop.** Date: 2026-12-01. Ticket ANU-46, decision D77. Research: `docs/market/8-pii-masking.md`. One machine (macOS, arm64).
 
 **What was built.**
 - **One place.** `crates/core/src/mask.rs`. `Store::write`, `Store::upsert` and `Store::write_scores` mask before they make the write log record. So the log, both indexes, the trace summaries, the previews and the exports can only hold masked text. A replay of the log does not mask again and needs no policy.
@@ -2414,3 +2414,88 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 - The "no file" proof is a search for raw bytes. It sees the write log, the columns and LZ4 stored spans. It does not see a word in a term dictionary (an FST) or in zstd blocks: for those the proof is that no search finds the secret and no read returns it. It cannot show that the drive has no old block (nothing unmasked was ever written, so there is none to look for).
 - The S3 mode was not tested with a mask (the uploader copies the files of the store, which hold masked text only).
 - "The 10-rule policy matches nothing" was checked on the `dev` and `small` profiles only. A result file of a run with `MASK` holds the counts per rule (`mask`, and `extra.mask` for the extra load): read them before you compare its answers or its times with a run with no mask.
+
+## F54. Pieces, step 1d: new text stays in its span and repeats are pointers. Smaller than today on every data set, a word search as fast as today, phrases still 1.5 to 10 times slower where text does not repeat
+
+**Status: MEASURED** (bytes, texts read back, counted steps and checked answers: `results/pieces-1d-*.json`, table `results/pieces-1d-TABLES.md`, planted bugs `results/pieces-planted-bugs-step1d.jsonl`; times: `results/pieces-time-1d-*.json`, table `results/pieces-time-1d-TABLES.md`, script and order of the runs `results/pieces-time-1d-and-mask-run.sh`, `-run.log`). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, step 1d. One machine; the times on AC power with nothing else running, one thread, one round.
+
+**The shape** (bench only: `magpie-bench pieces ... stay`). There are no piece documents. A span keeps the text of its NEW pieces in `input` / `output`, stored and indexed with positions as today; pieces that are next to each other in the text are continuous in the positions, and between two runs of own pieces there is a gap of 4,096 positions. A piece that an earlier span of the same trace and hour holds is a pointer: the recipe names it, the span has an `r_piece` term for it, and the words of the pointer pieces that the span's own text lacks are in the words fields (W, F52). A word search reads the lists of the own text and of W. A phrase is the plain phrase query on the own text and, next to it, a search of the pointers: the places of the phrase or of its left or right part in the owners' text, with positions, then the spans that point there.
+
+**Checks.** Every text of all 2,169,737 spans was read back from the index and compared with the raw text: 0 differ. All 3,970 search answers of the timed run, and all of the counted run, equal a scan of the raw texts: 0 wrong. Six new kinds of needle for the new phrase rules, 30 each. 27 planted bugs, all caught (three only by a unit test: the `dev` data has no text for them).
+
+**Bytes** (store bytes / raw bytes, zstd 9 and 1 MB blocks; `results/pieces-1d-TABLES.md` section 1).
+
+| Data set | Today | Step 1b | W (F52) | **Step 1d** | 1d minus today, points |
+|---|---|---|---|---|---|
+| `heavy` | 0.424 | 0.177 | 0.304 | **0.243** | -18.1 |
+| `small` | 0.457 | 0.397 | 0.521 | **0.430** | -2.7 |
+| `real-swe-smith` | 0.332 | 0.279 | 0.335 | **0.291** | -4.1 |
+| `real-wildchat` | 0.618 | 0.608 | 0.721 | **0.604** | -1.4 |
+| `real-lmcache-new` | 0.373 | 0.332 | 0.397 | **0.342** | -3.2 |
+| `real-lmcache` | 0.268 | 0.028 | 0.051 | **0.041** | -22.8 |
+| `real-swe-smith`, full history | 0.247 | 0.033 | 0.057 | **0.050** | -19.8 |
+
+Smaller than today on all seven, and smaller than W on all seven. `heavy` at 0.243 is under the three rivals of our own older runs (OpenObserve 0.33, ClickHouse 0.39, Quickwit 0.413: MARKET.md section 5); that is a number of a throw-away index against older runs, not a claim. The new fields (piece tables, `r_piece`, recipes) are 0.22 to 1.06% of raw, W 1.27 to 6.59%.
+
+**Times** (time with step 1d / time today; the list of the 50 newest spans, and the count in brackets; `results/pieces-time-1d-TABLES.md` has every kind and the traces).
+
+| Kind of search | `heavy` | `small` | `real-swe-smith` | `real-wildchat` | `real-lmcache-new` | `real-lmcache` | `real-swe-smith`, full history |
+|---|---|---|---|---|---|---|---|
+| word: common | 1.00 (1.14) | 1.00 (1.00) | 0.99 (0.98) | 0.99 (0.97) | 0.99 (1.07) | 1.00 (1.19) | 1.02 (1.15) |
+| word: rare | 1.01 (1.57) | 1.00 (1.49) | 1.00 (1.58) | 1.00 (1.57) | 1.00 (1.78) | 1.01 (1.67) | 1.01 (1.53) |
+| two words | 1.01 (1.05) | 1.00 (0.99) | 0.99 (1.01) | 0.98 (0.97) | 0.99 (1.01) | 1.13 (1.66) | 1.01 (1.02) |
+| letters inside a word | 1.60 (1.60) | 1.90 (1.96) | 1.24 (1.25) | 1.36 (1.37) | 1.24 (1.23) | 1.41 (1.42) | 1.39 (1.39) |
+| phrase: every match inside a piece or inline | 1.74 (2.03) | 2.66 (6.02) | 2.46 (2.90) | 2.08 (3.66) | 2.24 (3.05) | 0.71 (0.64) | 0.83 (0.81) |
+| phrase: found only over a border in some span | 1.48 (1.64) | 2.28 (3.63) | 2.73 (3.30) | 1.93 (2.67) | 3.72 (5.70) | 0.78 (0.77) | 1.08 (1.08) |
+| phrase: 10 positions or more | 1.50 (1.58) | 2.02 (2.32) | 2.06 (2.61) | 1.79 (2.22) | 5.93 (7.42) | 0.41 (0.40) | 0.61 (0.59) |
+| phrase: not in the data | 2.86 (3.46) | 5.05 (6.73) | 3.73 (3.88) | 2.58 (3.01) | 3.84 (4.38) | 2.65 (2.66) | 0.95 (0.95) |
+| new: over the border of two pointer pieces | 2.06 (2.89) | 3.11 (7.43) | 3.28 (7.58) | 1.90 (4.90) | 4.86 (18.2) | 2.41 (2.59) | 5.27 (5.69) |
+| new: the end of one own run and the start of the next | 29.3 (34.0) | 6.14 (8.14) | 4.83 (6.55) | 3.15 (4.24) | 17.3 (20.0) | 1.21 (1.22) | 1.44 (1.46) |
+
+In ms for one phrase that is in the data, the list: on the four data sets with few repeats today 0.07 to 1.7, with step 1d 0.19 to 4.3.
+
+**What it says.**
+- **Bytes: the aim is met and passed.** The aim was "within 1 point of today where text does not repeat". Step 1d is 1.4 to 4.1 points under today there, and 18 to 23 points under today where text repeats.
+- **Words: the same as today** for a list (0.98 to 1.13). The count of a rare word is 1.5 to 1.8 times today's (it reads four lists in place of two; in ms both are under 0.02). The one word in most spans of `real-wildchat` again has a count of 0.75 ms against 0.002 ms (F52): not looked into.
+- **Phrases are not fixed.** The expectation was "today's time where text does not repeat". Measured, for the list: 1.5 to 9.7 times today for the old kinds on the five data sets that are not history-heavy, and up to 29 times for one new kind on `heavy`. Where each call holds the whole history, the old kinds are 0.38 to 2.65 times today's time (a phrase that is in the data: 0.38 to 1.33) and the new kinds 0.66 to 5.27 times.
+- The cause is in the search, not in the index: on these indexes every segment has some pointer, so the pointer search runs for every phrase, next to the plain query, and reads the same lists again. How the time splits between the two was not measured.
+- **Reading one span back** needs other spans' documents: median 0 on five data sets and 2 on the two history-heavy ones; the 99th percentile is 1 to 19, and 65 and 90 on the history-heavy ones (`results/pieces-1d-TABLES.md` section 4). Not timed.
+
+**Decision.** The index shape of step 1d is the one to build on: it wins the bytes on every data set and keeps the word search. Before the store changes, one more bench step (1e) must make the phrase search cheap where few spans have pointers: measure where the time goes, then one pass in place of two, and no pointer search where no span can match. The rule stays: no kind of search more than 3 times slower than today on real data.
+
+**Limits.** As F51 and F52: the bench's indexes, not a store; warm runs; one thread; one round. The "today" of each ratio is the control index of the same run. Two reader caches of the timed run (which pieces someone points to; which spans the pointer search reads) are built once and not counted: a store must keep them up to date at each commit, so the times lean in favour of step 1d. `contains` with several pieces and `prefix` are not in the bench. A phrase of 4,096 positions or more is not exact in this shape. In the real store a span that others point to can be replaced by `upsert`: the design for that is not built (the helper's note proposes that the new version keeps the piece numbers, with a holder document as the rare fallback).
+
+## F55. What masking costs: with 10 rules a load takes 0 to 10% longer, after one check of all rules in one pass (before: 10 to 72%)
+
+**Status: MEASURED** (`results/anu46-timed/before/` and `after/`, each `r1`, `r2` with `plain/` and `mask/`; scripts and order of the runs: `results/pieces-time-1d-and-mask-run.sh` and `-run.log` for "before", `results/anu46-timed/after-run.sh` and `after-run.log` for "after"). Date: 2026-12-01. Ticket ANU-46. One machine, AC power, nothing else running, two rounds, each load with the policy right after the same load without it. Every answer checked: 0 wrong.
+
+**What was run.** `bench/magpie/run.sh <data> zstd9-b1048576` with and without `MASK=bench/magpie/mask-10-rules.json` (the five built-in rules and five regexes), on four data sets, and the live scenario on `small`. The policy matches nothing in `small` and `heavy` (made-up words). It masks 27,620 values in `real-swe-smith` and 9,112 in `real-wildchat`; the 8 checks of those data sets still pass.
+
+**Before** (F53 as built: each rule makes its own pass over each text). Load time, round 1 / round 2:
+
+| Data set | No policy, s | 10 rules, s | More time | Per MB of raw data |
+|---|---|---|---|---|
+| `small` | 15.31 / 15.46 | 18.04 / 18.25 | 18% / 18% | 2.4 ms |
+| `heavy` | 44.95 / 44.53 | 76.38 / 76.65 | 70% / 72% | 6.6 to 6.8 ms |
+| `real-swe-smith` | 10.70 / 10.76 | 16.04 / 16.01 | 50% / 49% | 4.4 ms |
+| `real-wildchat` | 13.08 / 13.16 | 14.41 / 14.45 | 10% / 10% | 1.4 to 1.5 ms |
+| `small`, live (upserts per s) | 18,370 / 18,518 | 16,702 / 15,904 | 9% / 14% fewer | |
+
+**The change.** `Mask` compiles all rules into one set (`regex::RegexSet`). One pass over a text says which rules have a match in it at all; only those rules then run. Most texts have no match, so most texts get one pass in place of ten. The answers do not change: the same rule code finds and checks the matches. The masked counts are the same before and after (27,620 and 9,112).
+
+**After.**
+
+| Data set | No policy, s | 10 rules, s | More time |
+|---|---|---|---|
+| `small` | 15.20 / 15.52 | 15.18 / 15.42 | -0.1% / -0.7% |
+| `heavy` | 43.54 / 44.52 | 47.95 / 47.75 | 10.1% / 7.3% |
+| `real-swe-smith` | 10.80 / 10.71 | 10.67 / 10.77 | -1.2% / 0.6% |
+| `real-wildchat` | 13.28 / 13.22 | 13.22 / 13.17 | -0.4% / -0.4% |
+| `small`, live (upserts per s) | 18,994 / 18,277 | 18,776 / 19,019 | 1.1% fewer / 4.1% more |
+
+**How to read it.**
+- A load of the benchmark has two threads at work: the caller (JSON parse, masking, the write log) and the writer thread (the index). On three data sets the writer thread is the slower one, so the masking work of the caller does not show in the load time any more. It is still CPU time: `magpie-server mask-test` with the 10 rules on the first 200 MB of the `heavy` file, as one text, takes 0.57 s (three runs), and 0.11 s with one rule that never matches. So about 2.3 ms of one core per MB for these 10 rules (that text has one match, so one rule ran over it a second time).
+- On `heavy` (spans of 25 KB of text) the caller is the slower thread with the policy: 7 to 10% more load time.
+- A caller that is already the slow side (many small writes from one thread, a server at its limit) pays the CPU time in full. Not measured: the server under load with a policy.
+
+**Limits.** Two rounds, one machine. Ten rules of this policy; another policy costs another time (a pattern that matches in most texts runs its own pass on them). The cost of the replace step is in the two real data sets only (27,620 values masked in 341,370 spans, 9,112 in 454,445); a policy that masks most texts was not timed. Query times are not changed by masking (the policy is not used by a read) and are not compared here.
