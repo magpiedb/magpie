@@ -17,6 +17,7 @@ The four research reports with every link are in `docs/market/`:
 | `6-disk-space.md` | how the smallest stores keep text small, and the techniques that could make Magpie the smallest (read 2026-12-01; ANU-69): Quickwit's doc store settings, how NightsWatchDB keeps a message once, compressed log stores, smaller word indexes |
 | `7-agent-trace-data.md` | public data sets of real agent traces to test disk space on (read 2026-12-01; ANU-72): which hold the full message list per model call, which have real times, licenses; what instrumentation libraries record by default |
 | `8-pii-masking.md` | how 12 products mask or drop private data in traces, and where (app, collector, server); rule sets for secrets and PII and their limits; design choices for masking at ingest (read 2026-12-01; ANU-46) |
+| `10-rivals-public-voice.md` | what users say in public (GitHub, Hacker News, Reddit; read 2026-12-01; ANU-68) about the databases we compete with: pains with a count of sources, strengths not to attack, what is said about the disk cost of LLM traces, switching stories, the words users use, trust signals |
 
 **The 10 products:** Langfuse, LangSmith, Braintrust, Datadog LLM Observability, Arize Phoenix, Opik, Helicone, Laminar, Weave, MLflow. "7 of 10" below means 7 of these. The evals report also reads 5 eval tools (Promptfoo, DeepEval, Ragas, OpenAI Evals, Inspect AI).
 
@@ -198,6 +199,8 @@ Heavy data set (4.8 GB of made-up text), warm median in ms, every answer checked
 | SQLite FTS5 | 0.01 | **0.01** | 11.3 | 196 | 930 | 1.44 | a tie on a word, **we lose on a phrase**; faster on sums and whole traces |
 | Apache Doris 4.1.5 | 18.5 | 12.9 | 11.0 | 57.1 | 185 | 1.56 | faster in all four, less disk |
 | Postgres, GIN | 0.29 | wrong answer | 2.73 | 16.5 | 339 | 0.88 | faster in three; Postgres gave a wrong phrase count (F6) |
+
+**What users say in public** (`docs/market/10-rivals-public-voice.md`, a sample of threads, not a market count). The pains that repeat: running the stack yourself (8 sources), search that is slow or cannot be scoped (6), storage overhead and cost (6). Strengths not to attack: ClickHouse's cost for logs and its SQL, the search and the screens of Elasticsearch with Kibana, the ease of the embedded tools. Three things for our own words: (1) Langfuse now has full-text search with a scope, so "they cannot search prompts" would be a stale claim; (2) nobody has published a measured saving from keeping repeated chat history once, and no measured GB per day for LLM traces was found, so our numbers on full-history data (F47, F54) must be shown as measured on named data sets and no wider; (3) direct requests for an embedded trace database are few (2 threads); "easier to host" is the wider need.
 
 **What these numbers do not show.**
 - **The phrase test against ClickHouse was not fair.** Our harness made the text index without word positions (`bench/clickhouse/bench.mjs`: `text(tokenizer = splitByNonAlpha)`). ClickHouse has an experimental option that keeps positions (`support_phrase_search = 1`, with `allow_experimental_text_index_phrase_search`; [docs](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes)). Until we run it again with that option, we make no claim about phrase search against ClickHouse.
