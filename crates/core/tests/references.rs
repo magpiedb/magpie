@@ -321,7 +321,7 @@ fn a_transient_read_failure_replays() -> Result<()> {
     let _together = together();
     for fail in [1, 2] {
         let d = dir(&format!("transient-{fail}"));
-        testing::FAIL_READS.set(fail);
+        testing::FAIL_READS.set([1, 3][fail - 1]); // the first read call fails; the first two
         let st = open(&d, opts(Durability::Os), false);
         testing::FAIL_READS.set(0);
         let st = st?;
@@ -680,6 +680,360 @@ fn a_span_read_back_is_not_priced_or_masked_again() -> Result<()> {
     assert_eq!(st.get_trace("t")?, vec![s]);
     st.close()?;
     std::fs::remove_dir_all(&stopped)?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- after the review of change 3a-1
+
+/// Spans whose `attributes` and `events` hold every kind of JSON value: nested objects and lists, integers, large
+/// integers, floats that need an exact round trip, `null`, booleans, strings with escapes. And the two keys that
+/// `serde_json` itself reads in another way when one of its features is on in the build (`raw_value`: an object
+/// whose first key is `$serde_json::private::RawValue` is read as the JSON that the value holds;
+/// `arbitrary_precision` has `$serde_json::private::Number`). Cargo turns a feature on for every crate of a build
+/// when one crate asks for it (axum asks for `raw_value`), so the store must read such a key as any other key.
+fn json_spans() -> Vec<Span> {
+    let mut a = sp("j", "a", 1, "one");
+    a.attributes = Some(serde_json::json!({
+        "nested": {"$serde_json::private::RawValue": "1"},
+        "deep": {"list": [1, -2, 0.1, [true, false, null, {"x": {"y": "z"}}], "text"], "int": 9007199254740993u64, "neg": -9007199254740993i64, "float": 0.30000000000000004, "tiny": 5e-324, "third": 1.0000000000000002},
+        "escapes": "quote \" back \\ slash / tab \t line \n sep \u{2028} nul \u{0} é 日本 🙂",
+        "none": null, "yes": true, "no": false,
+        "$serde_json::private::Number": "12.50",
+        "num": {"$serde_json::private::Number": "7"},
+    }));
+    a.events = Some(serde_json::json!([
+        {"name": "exception", "attributes": {"$serde_json::private::RawValue": "{\"a\":[1,2]}", "n": 1.5}},
+        {"$serde_json::private::RawValue": "null"},
+        [1, {"k": {"$serde_json::private::Number": "7"}}],
+        "text", 3, null, 0.30000000000000004
+    ]));
+    // The whole value is an object with the key first.
+    let mut b = sp("j", "b", 2, "two");
+    b.attributes = Some(serde_json::json!({"$serde_json::private::RawValue": "[1,2]"}));
+    b.events = Some(serde_json::json!([{"$serde_json::private::RawValue": "true"}]));
+    // Not a string under the key, and more keys after it: a build that reads the key in its own way cannot read the
+    // record at all.
+    let mut c = sp("k", "c", 3, "three");
+    c.attributes = Some(serde_json::json!({"$serde_json::private::RawValue": 5, "z": {"$serde_json::private::RawValue": {"deep": [1.5]}}}));
+    c.events = Some(serde_json::json!([{"$serde_json::private::RawValue": "not JSON {", "after": 1}]));
+    vec![a, b, c]
+}
+
+/// What a store gives for the spans of `json_spans`: the two traces, each span alone, the export, and counts of
+/// filters on attribute paths.
+#[derive(Debug, PartialEq)]
+struct JsonView {
+    traces: Vec<Span>,
+    alone: Vec<Option<Span>>,
+    export: String,
+    counts: Vec<u64>,
+}
+
+fn json_view(st: &Store) -> Result<JsonView> {
+    let mut traces = st.get_trace("j")?;
+    traces.extend(st.get_trace("k")?);
+    let alone = [("j", "a"), ("j", "b"), ("k", "c")].iter().map(|(t, s)| st.get_span(t, s)).collect::<Result<Vec<_>>>()?;
+    let mut export = String::new();
+    for chunk in st.export(&ExportQuery::default())? {
+        export.push_str(&chunk?);
+    }
+    let paths = [
+        ("nested.$serde_json::private::RawValue", serde_json::json!("1")),
+        ("$serde_json::private::RawValue", serde_json::json!("[1,2]")),
+        ("$serde_json::private::RawValue", serde_json::json!(5)),
+        ("$serde_json::private::Number", serde_json::json!("12.50")),
+        ("num.$serde_json::private::Number", serde_json::json!("7")),
+        ("deep.float", serde_json::json!(0.30000000000000004)),
+        ("deep.third", serde_json::json!(1.0000000000000002)),
+        ("yes", serde_json::json!(true)),
+        ("nested", serde_json::json!(1)),
+    ];
+    let counts = paths.into_iter().map(|(path, v)| st.count(&Filter { attributes: vec![(path.to_string(), v)], ..Default::default() })).collect::<Result<Vec<_>>>()?;
+    Ok(JsonView { traces, alone, export, counts })
+}
+
+/// Finding 1 of the review. An accepted span must be the same span after a crash: the store that applies its write
+/// log again gives, for every span, `get_trace`, `get_span`, the export and the filters on attribute paths as the
+/// store that committed without a crash, and both give the spans that were written. With `Disk` and `Os`, with
+/// references (the cut switch) and without. With the feature `raw_value` of `serde_json` on in the build, the
+/// replay read `{"nested": {"$serde_json::private::RawValue": "1"}}` as `{"nested": 1}`.
+#[test]
+fn json_values_survive_recovery() -> Result<()> {
+    let _together = together();
+    let written = json_spans();
+    for (durability, name) in [(Durability::Disk, "disk"), (Durability::Os, "os")] {
+        for cut in [false, true] {
+            let ctx = format!("{name}, cut {cut}");
+            let d = dir(&format!("json-{name}-{cut}"));
+            testing::CUT_TEXTS.set(cut);
+            testing::READ_BACK.set(false);
+            let st = Store::open(&d, opts(durability))?;
+            st.write(written[..2].to_vec())?;
+            st.upsert(written[2..].to_vec())?;
+            let stopped = d.with_extension("stopped");
+            let _ = std::fs::remove_dir_all(&stopped);
+            copy_dir(&d, &stopped);
+            st.commit()?;
+            let before = json_view(&st)?;
+            st.close()?;
+            for (got, want) in before.traces.iter().zip(&written) {
+                assert!(got.attributes == want.attributes, "{ctx}: span {}: the store that committed does not give the span that was written:\n attributes written {:?}\n attributes read    {:?}", want.span_id, want.attributes, got.attributes);
+                assert!(got.events == want.events, "{ctx}: span {}: the store that committed does not give the span that was written:\n events written {:?}\n events read    {:?}", want.span_id, want.events, got.events);
+            }
+            assert!(before.traces == written, "{ctx}: the store that committed does not give the spans that were written");
+            assert_eq!(before.counts, [1, 1, 1, 1, 1, 1, 1, 1, 0], "{ctx}");
+            let again = Store::open(&stopped, opts(durability)).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after the crash: {e}")))?;
+            let after = json_view(&again)?;
+            again.close()?;
+            for (got, want) in after.traces.iter().zip(&before.traces) {
+                assert!(got.attributes == want.attributes, "{ctx}: span {}: an accepted span changed at recovery:\n attributes before {:?}\n attributes after  {:?}", want.span_id, want.attributes, got.attributes);
+                assert!(got.events == want.events, "{ctx}: span {}: an accepted span changed at recovery:\n events before {:?}\n events after  {:?}", want.span_id, want.events, got.events);
+            }
+            assert!(after == before, "{ctx}: the store after the crash is not the store that committed (get_trace, get_span, the export, or a count of an attribute filter)");
+            std::fs::remove_dir_all(&stopped)?;
+            std::fs::remove_dir_all(&d)?;
+        }
+    }
+    Ok(())
+}
+
+/// Changes one letter of `mark` in the one file of `sub` that has records, on disk, while the store has the file
+/// open. Returns the name of the file and its bytes before the change.
+fn change_a_letter(d: &Path, sub: &str, mark: &[u8]) -> Result<(String, Vec<u8>)> {
+    use std::io::{Seek, Write};
+    let (name, bytes) = files(d, sub).into_iter().find(|f| !f.1.is_empty()).expect("a file with records");
+    let at = bytes.windows(mark.len()).position(|w| w == mark).expect("the text is in the file");
+    let mut f = std::fs::OpenOptions::new().write(true).open(d.join(sub).join(&name))?;
+    f.seek(std::io::SeekFrom::Start(at as u64))?;
+    f.write_all(b"G")?;
+    f.sync_all()?;
+    Ok((name, bytes))
+}
+
+/// Finding 2 of the review: wrong bytes win. Two answered writes with `Durability::Disk`; one letter of the first
+/// is changed on disk; one of the two tries of the read-back fails in the read call (the first, or the second),
+/// and the other one gets the changed bytes. That is damage that was seen: the mark is there and flushed, no open
+/// gets past it, and the log file has every byte of the second write. (Before: "the read failed two times", no
+/// mark, and the next open gave up both answered writes with no word.)
+#[test]
+fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
+    let _together = together();
+    for (which, name) in [(1, "call-then-bytes"), (2, "bytes-then-call")] {
+        let d = dir(&format!("mixed-{name}"));
+        testing::FAIL_READS.set(which);
+        let st = open(&d, opts(Durability::Disk), false);
+        testing::FAIL_READS.set(0);
+        let st = st?;
+        st.write(vec![sp("a", "s", 1, "FIRSTWRITE")])?;
+        st.write(vec![sp("b", "s", 2, "SECONDWRITE")])?;
+        let (file, bytes) = change_a_letter(&d, "wal", b"FIRSTWRITE")?;
+        let before = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
+        let e = err(testing::read_back(&st));
+        let marked = d.join("wal/DAMAGED").exists();
+        drop(st);
+        let after = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
+        let reopened = Store::open(&d, opts(Durability::Disk)).map(|st| (st.get_trace("a").unwrap().len(), st.get_trace("b").unwrap().len()));
+        assert!(marked && reopened.is_err(), "{name}: bytes that were seen wrong left no mark ({marked}); the read-back said: {e}; the next open: {:?} spans of the two answered writes", reopened.ok());
+        assert!(e.contains("the write log is damaged") && e.contains(&file) && e.contains("is marked"), "{name}: {e}");
+        assert!(after[0] > before[0] && after[1] > before[1], "{name}: the mark was not flushed");
+        let log = files(&d, "wal");
+        let second = two_records(&bytes)[1].clone();
+        let on_disk = &log.iter().find(|f| f.0 == file).expect("the log file is gone").1;
+        assert!(on_disk[second.clone()] == bytes[second], "{name}: a byte of the second write is gone");
+        for read_only in [false, true] {
+            let e = err(Store::open(&d, Options { read_only, ..opts(Durability::Disk) }));
+            assert!(e.contains("marked as damaged") && e.contains(&file), "{name}, read-only {read_only}: {e}");
+        }
+        assert!(files(&d, "wal") == log, "{name}: an open changed the log folder");
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// Finding 4 of the review. Two spans of one batch with the same trace id, span id and start, and another text
+/// and another cost. Each must keep its own reference: the check of `testing::READ_BACK` compares the span read
+/// back with the span of the SAME place in the batch, every field. (Before, the check tied a reference to its
+/// span by the three ids only, and the span it expected moved with the reference: two such spans with their
+/// references changed over passed. Planted bug 24 is that change.)
+#[test]
+fn twins_in_one_batch_keep_their_own_references() -> Result<()> {
+    let _together = together();
+    for (durability, name) in [(Durability::Os, "os"), (Durability::None, "none")] {
+        let d = dir(&format!("twins-{name}"));
+        let st = open(&d, opts(durability), true)?;
+        let (mut a, mut b, mut c) = (sp("t", "same", 1, "first version"), sp("t", "same", 1, "second version"), sp("t", "same", 1, "third version"));
+        (a.cost, b.cost, c.cost) = (Some(0.25), Some(0.5), Some(0.75));
+        st.write(vec![a.clone(), b.clone(), c.clone()])?;
+        let back = testing::read_back(&st)?;
+        assert!(back == [a.clone(), b.clone(), c.clone()], "{name}: the spans read back are not the spans of the batch in their order");
+        st.commit().map_err(|e| Error::InvalidQuery(format!("{name}: the check of the commit: {e}")))?;
+        assert_eq!(st.get_trace("t")?.len(), 3);
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// Every file under a folder, with its bytes.
+fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let (mut out, mut dirs) = (Vec::new(), vec![root.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(e.path()),
+                _ => out.extend(std::fs::read(e.path()).ok().map(|b| (e.path(), b))), // a file that a merge just removed is skipped
+            }
+        }
+    }
+    out
+}
+
+fn holds(bytes: &[u8], word: &[u8]) -> bool {
+    bytes.windows(word.len()).any(|w| w == word)
+}
+
+/// Gives a folder its permissions back when a test ends, also by a failed assert: else the folder cannot be removed.
+struct Writable(PathBuf);
+
+impl Drop for Writable {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+}
+
+/// Finding 3 of the review. A store with no log that failed leaves a spool with the text of a user. A writer open
+/// that cannot empty the spool (here: the folder does not let a file go) FAILS, names the file, and has changed
+/// nothing in the store folder. With the permission back the open works and the file is gone; then the user is
+/// deleted and purged, and no file under the store folder holds the text. (Before: the open went on, the file
+/// stayed for ever, and a purge said that nothing of the user was left.) As root the folder cannot refuse: NOT RUN.
+#[test]
+#[cfg(unix)]
+fn a_spool_that_cannot_be_emptied_stops_the_open() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let _together = together();
+    const SECRET: &[u8] = b"DELETEDUSERSECRETQXZJVW";
+    let d = dir("spool-denied");
+    let st = open(&d, opts(Durability::None), false)?;
+    let of_user = |id: &str, at: i64| {
+        let mut s = sp("u", id, at, "DELETEDUSERSECRETQXZJVW");
+        s.user_id = Some("deleted-user".into());
+        s
+    };
+    st.write(vec![of_user("committed", 1)])?;
+    st.commit()?;
+    st.write(vec![of_user("pending", 2)])?;
+    assert_eq!(testing::read_back(&st)?.len(), 1); // the writer thread has it
+    testing::FAIL_APPEND.set(true);
+    assert!(st.write(vec![sp("x", "refused", 3, "refused")]).is_err());
+    drop(st);
+    let spool = d.join("spool");
+    let left: Vec<String> = files(&d, "spool").into_iter().filter(|f| holds(&f.1, SECRET)).map(|f| f.0).collect();
+    assert_eq!(left.len(), 1, "the test has no file in the spool with the text of the user");
+    let _writable = Writable(spool.clone());
+    std::fs::set_permissions(&spool, std::fs::Permissions::from_mode(0o555))?;
+    if std::fs::remove_file(spool.join(&left[0])).is_ok() {
+        eprintln!("a_spool_that_cannot_be_emptied_stops_the_open: NOT RUN (this user can delete a file of a folder with no write permission: root?)");
+        return Ok(());
+    }
+    // An open with a log and one with none; with pieces off and on: none may get past the spool.
+    let before: Vec<(PathBuf, usize)> = all_files(&d).into_iter().map(|f| (f.0, f.1.len())).filter(|f| !f.0.ends_with(".magpie-writer.lock")).collect();
+    for (durability, cut) in [(Durability::Os, false), (Durability::None, true)] {
+        testing::CUT_TEXTS.set(cut);
+        testing::READ_BACK.set(false);
+        let opened = Store::open(&d, opts(durability));
+        let e = err(opened.map(|st| st.span_count()));
+        assert!(e.contains("spool") && e.contains(&left[0]) && e.contains("cannot be removed"), "cut {cut}: a writer open went on with a spool that it could not empty: {e}");
+        let after: Vec<(PathBuf, usize)> = all_files(&d).into_iter().map(|f| (f.0, f.1.len())).filter(|f| !f.0.ends_with(".magpie-writer.lock")).collect();
+        assert!(after == before, "cut {cut}: the open that failed changed a file of the store folder");
+    }
+    // A read-only open never touches the spool, and it is not stopped by it.
+    drop(Store::open(&d, Options { read_only: true, ..opts(Durability::None) })?);
+    std::fs::set_permissions(&spool, std::fs::Permissions::from_mode(0o755))?;
+    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, opts(Durability::Os))?;
+    assert!(!spool.join(&left[0]).exists(), "the open did not empty the spool");
+    assert_eq!(st.get_trace("u")?.len(), 1, "what the spool held was not committed, and is not there");
+    let report = st.delete_user("deleted-user")?;
+    assert_eq!(report.traces_deleted, 1);
+    let purge = st.purge_deleted()?;
+    assert_eq!(purge.segments_with_deleted, 0);
+    let holding: Vec<PathBuf> = all_files(&d).into_iter().filter(|f| holds(&f.1, SECRET)).map(|f| f.0).collect();
+    assert!(holding.is_empty(), "after the delete and the purge these files hold the text of the user: {holding:?}");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A file of the write log or of the spool that a commit cannot delete is an error of that commit, with the name
+/// of the file: the store says so and fails, it does not go on as if the file were gone (a purge would then say
+/// that the text of a deleted user is nowhere while that file holds it). The next writer open deletes the file.
+#[test]
+fn a_log_file_that_a_commit_cannot_delete_is_reported() -> Result<()> {
+    let _together = together();
+    for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
+        let d = dir(&format!("unlink-{sub}"));
+        testing::FAIL_UNLINKS.set(1);
+        let st = open(&d, opts(durability), false);
+        testing::FAIL_UNLINKS.set(0);
+        let st = st?;
+        st.write(vec![sp("a", "s", 1, "LEFTBEHINDTEXT")])?;
+        let e = err(st.commit());
+        let left: Vec<String> = files(&d, sub).into_iter().filter(|f| holds(&f.1, b"LEFTBEHINDTEXT")).map(|f| f.0).collect();
+        assert!(left.len() == 1, "{sub}: the test did not keep the file ({left:?})");
+        assert!(e.contains("cannot be removed") && e.contains(&left[0]), "{sub}: the commit did not report the file that it could not delete: {e}");
+        assert!(err(st.write(vec![sp("b", "s", 2, "late")])).contains("failed earlier"), "{sub}");
+        drop(st);
+        // The commit itself is on disk (both indexes): the span is there, and the next open deletes the file.
+        let st = open(&d, opts(durability), true)?;
+        assert_eq!((st.get_trace("a")?.len(), files(&d, sub).into_iter().filter(|f| holds(&f.1, b"LEFTBEHINDTEXT")).count()), (1, 0), "{sub}");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// The spool is a place where text of a user is, so the rules of the write log hold for it. A store with a mask
+/// policy and no log: the spool holds the masked text only, never the text that came. And after a delete of the
+/// user and a purge no file under the store folder holds a word of the user: the spool of that moment has only
+/// records of writes that came after the delete (`delete_traces` commits what was accepted before it, and a file
+/// of the spool goes at the commit that holds its last record; the first commit of the purge covers every record
+/// that was appended before the purge was asked for).
+#[test]
+fn the_spool_holds_masked_text_and_is_purged() -> Result<()> {
+    let _together = together();
+    const WORD: &[u8] = b"SPOOLEDWORDOFTHEUSERQXZJVW";
+    let d = dir("spool-privacy");
+    let mask = MaskPolicy { rules: vec![MaskRule::builtin("email")], ..Default::default() };
+    let st = open(&d, Options { mask: Some(mask), ..opts(Durability::None) }, true)?;
+    let of_user = |id: &str, at: i64| {
+        let mut s = sp("u", id, at, "SPOOLEDWORDOFTHEUSERQXZJVW");
+        s.output = "write to carol.secret@example.com please".into();
+        s.user_id = Some("deleted-user".into());
+        s
+    };
+    st.write(vec![of_user("committed", 1)])?;
+    st.commit()?;
+    st.write(vec![of_user("pending", 2)])?;
+    st.upsert(vec![of_user("committed", 1)])?;
+    // Before the commit: the spool has the two pending spans, masked.
+    let spool: Vec<u8> = files(&d, "spool").into_iter().flat_map(|f| f.1).collect();
+    assert!(holds(&spool, WORD), "the pending spans of the user are not in the spool: the test proves nothing");
+    assert!(!holds(&spool, b"carol.secret") && holds(&spool, b"[EMAIL]"), "the spool holds text that was not masked");
+    // A write of another user stays pending over the delete and the purge.
+    let report = st.delete_user("deleted-user")?;
+    assert_eq!((report.traces_deleted, report.spans_deleted), (1, 2));
+    st.write(vec![sp("other", "s", 3, "OTHERUSERTEXT")])?;
+    assert_eq!(testing::read_back(&st)?.len(), 1);
+    let purge = st.purge_deleted()?;
+    assert_eq!(purge.segments_with_deleted, 0);
+    let holding: Vec<PathBuf> = all_files(&d).into_iter().filter(|f| holds(&f.1, WORD) || holds(&f.1, b"carol.secret")).map(|f| f.0).collect();
+    assert!(holding.is_empty(), "after the delete and the purge these files hold text of the user: {holding:?}");
+    st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

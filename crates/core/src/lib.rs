@@ -21,6 +21,7 @@ mod dir;
 #[cfg(test)]
 mod disk;
 mod export;
+mod json;
 mod mask;
 mod merge;
 mod percentile;
@@ -66,6 +67,14 @@ pub mod internals {
     /// The analyzer of the store's text fields, and its marks (since schema 10; before: only in the bench, as
     /// `stay_analyzer`). `GAP` is 64 since schema 11.
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
+
+    /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
+    /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the
+    /// feature `raw_value` of `serde_json` on, and `magpie-server` has it on through axum. Code of this repo that
+    /// reads JSON of a client into a `Value` uses this.
+    pub fn plain_json(text: &str) -> serde_json::Result<serde_json::Value> {
+        crate::json::from_str(text)
+    }
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
     pub use crate::store::UNFINISHED_DOWNLOAD;

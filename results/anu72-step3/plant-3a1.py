@@ -3,10 +3,12 @@
 at a time, runs the tests, puts the files back. A bug is one or more edits: each replaces `code` with `planted` in
 `file`. The unchanged code must pass first, and again at the end.
 Bugs 1 to 13 are the twelve of docs/DESIGN-PIECES.md section 13, change 3a-1 (the twelfth is two bugs: masked again,
-priced again). 14 and 15 put back the code before this change for the two bugs that this change found in the code
-of `main` (an append that fails; a span with `attributes: null`). The others are more bugs of the same code.
+priced again). 14, 15 and 28 put back the code of `main` for three bugs that this change found in the code of `main`
+(an append that fails; a span with `attributes: null`; a failed store that commits on its timer). 16 to 27 are
+more bugs of the same code. 29 to 38 are the bugs of the review of change 3a-1: its four findings, each as the code
+before its fix, and more bugs of the code that the fixes added.
 Usage: plant-3a1.py <repo> <out.json>   (ONLY=3,14 for some of the bugs)
-Nothing else may build in the checkout while it runs. About 1.5 minutes for each bug."""
+Nothing else may build in the checkout while it runs. About 2.5 minutes for each bug."""
 import json, os, re, subprocess, sys
 
 repo, out = sys.argv[1], sys.argv[2]
@@ -14,10 +16,17 @@ env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX2
 for name in ["MAGPIE_TESTING_CUT_TEXTS", "MAGPIE_TESTING_SCAN_SEARCH"]:
     env.pop(name, None)
 RUNS = [
-    ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "wal::"]),
+    ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "wal::", "json::"]),
     ("references", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "references"]),
     ("model_small", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_small"]),
+    ("model_json", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_json"]),
 ]
+QUERY, JSON = "crates/core/src/query.rs", "crates/core/src/json.rs"
+EARLY_EMPTY = "        crate::wal::empty_spool(&path)?;\n"
+PROBE_ON = "    if same {\n        return Ok(());\n    }"
+PROBE_OFF = "    if same || !same {\n        return Ok(());\n    }"
+ATTRS = '    #[serde(default, deserialize_with = "crate::json::optional")]\n    pub attributes: Option<serde_json::Value>,'
+EVENTS = '    #[serde(default, deserialize_with = "crate::json::optional")]\n    pub events: Option<serde_json::Value>,'
 WAL, STORE, SPAN = "crates/core/src/wal.rs", "crates/core/src/store.rs", "crates/core/src/span.rs"
 READ = "        let (got, again) = back.read(at);"
 PARSED = '        let span = serde_json::from_slice::<Span>(&bytes).map_err(|e| refuse(format!("a pending span read back from {}, {range}, has a good checksum and cannot be read: {e}", path.display())))?;'
@@ -63,15 +72,16 @@ BUGS = [
     ("a read-only open ignores the mark", [
         (STORE, "            // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.\n            crate::wal::refuse_damaged(&path)?;\n", "")]),
     ("a failed read call writes the mark", [
-        (WAL, "            (Err(Bad::Call(e)), _) | (Err(Bad::Bytes(_)), Bad::Call(e)) => Err(Bad::Call(e)),",
-         "            (Err(Bad::Call(e)), _) | (Err(Bad::Bytes(_)), Bad::Call(e)) => Err(Bad::Bytes(e.to_string())),")]),
+        (WAL, "            (Err(Bad::Call(e)), Bad::Call(_)) => Err(Bad::Call(e)),",
+         "            (Err(Bad::Call(e)), Bad::Call(_)) => Err(Bad::Bytes(e.to_string())),")]),
     ("with `Durability::None` no spool is written", [
         (STORE, "        if f.durability == Durability::None && !(self.refs && matches!(op, OpRef::Spans { .. })) {", "        if f.durability == Durability::None {")]),
     ("the spool is replayed at `open`", [
         (WAL, "        files.sort();\n        let mut replay = Vec::new();",
-         "        files.extend(fs::read_dir(store_dir.join(SPOOL_DIR)).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())));\n        files.sort();\n        let mut replay = Vec::new();")]),
+         "        files.extend(fs::read_dir(store_dir.join(SPOOL_DIR)).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())));\n        files.sort();\n        let mut replay = Vec::new();"),
+        (STORE, EARLY_EMPTY, "")]),
     ("a second writer that is refused empties the spool (the spool is emptied before the writer lock)", [
-        (STORE, "        let mut lock = WriterLock::acquire(&path)?;", "        crate::wal::empty_spool(&path);\n        let mut lock = WriterLock::acquire(&path)?;")]),
+        (STORE, "        let mut lock = WriterLock::acquire(&path)?;", "        let _ = crate::wal::empty_spool(&path);\n        let mut lock = WriterLock::acquire(&path)?;")]),
     ("a span read back is masked again", [
         (STORE, PARSED, PARSED + "\n        let mut span = span;\n        if let Some(m) = self.opts.mask.as_ref().and_then(|p| Mask::new(p).ok()) {\n            let mut tally = m.tally();\n            m.span(&mut span, &mut tally);\n        }")]),
     ("the cost of a span read back is settled again", [
@@ -90,9 +100,10 @@ BUGS = [
         (WAL, "        flushed(&File::open(&self.dir)?, 1)?; // the name of the mark\n", "")]),
     ("a read-only open empties the spool", [
         (STORE, "            // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.\n",
-         "            crate::wal::empty_spool(&path);\n            // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.\n")]),
+         "            let _ = crate::wal::empty_spool(&path);\n            // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.\n")]),
     ("a writer `open` does not empty the spool", [
-        (WAL, "        empty_spool(store_dir);\n        // Start a new file for new records.", "        // Start a new file for new records.")]),
+        (WAL, "        empty_spool(store_dir)?;\n        // Start a new file for new records.", "        // Start a new file for new records."),
+        (STORE, EARLY_EMPTY, "")]),
     ("a commit deletes log files while the mark is there", [
         (WAL, "        if self.damaged {\n            return Ok(()); // the mark is there: every file of the log stays as it is\n        }\n", "")]),
     ("damaged bytes in the spool leave the mark", [
@@ -102,15 +113,41 @@ BUGS = [
     ("the place of the next record is not set back to 0 in a new file", [
         (WAL, "            (self.current_num, self.current_len) = (self.next_seq, 0);", "            self.current_num = self.next_seq;")]),
     ("the spans of a batch get the references of the batch in the other order", [
-        (STORE, "                let (mut places, mut kept) = (places.into_iter(), kept.into_iter());", "                let (mut places, mut kept) = (places.into_iter().rev(), kept.into_iter().rev());")]),
+        (STORE, "                let mut places = places.into_iter();", "                let mut places = places.into_iter().rev();")]),
     ("in a replay the place of a span does not count the header of its record", [
-        (WAL, "                let at = HEADER + (text.as_ptr() as usize - body.as_ptr() as usize);", "                let at = text.as_ptr() as usize - body.as_ptr() as usize;")]),
+        (WAL, "            places.push(Place { at: (HEADER + at) as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });",
+         "            places.push(Place { at: at as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });")]),
     ("a replayed record gets the place of the record after it", [
         (WAL, "                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });", "                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at, spans });")]),
     ("the reference of a span stays on its fact after the commit (it goes into the cache)", [
         (STORE, "                x.at = None; // the reference goes at the commit: the index holds the span from here on\n", "")]),
     ("a failed store commits on the commit timer (the code of `main`)", [
         (STORE, "                None if deadline.is_some_and(|d| Instant::now() >= d) && shared.failed.lock().unwrap().is_none() => {", "                None if deadline.is_some_and(|d| Instant::now() >= d) => {")]),
+    # the review of change 3a-1
+    ("finding 1, the code of `main`: the attributes of a span are read with the reader of `serde_json::Value` (the check of the build at `open` is on: it refuses every store)", [
+        (SPAN, ATTRS, "    #[serde(default)]\n    pub attributes: Option<serde_json::Value>,")]),
+    ("finding 1, the code of `main`: the attributes of a span are read with the reader of `serde_json::Value`, and no open checks the build", [
+        (SPAN, ATTRS, "    #[serde(default)]\n    pub attributes: Option<serde_json::Value>,"),
+        (JSON, PROBE_ON, PROBE_OFF)]),
+    ("finding 1, the code of `main`: the events of a span are read with the reader of `serde_json::Value`, and no open checks the build", [
+        (SPAN, EVENTS, "    #[serde(default)]\n    pub events: Option<serde_json::Value>,"),
+        (JSON, PROBE_ON, PROBE_OFF)]),
+    ("finding 1, the code of `main`: the stored events of a span are read with the reader of `serde_json::Value` at every read", [
+        (SPAN, "            events: s(self.events).and_then(|e| crate::json::from_str(&e).ok()),", "            events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),")]),
+    ("finding 1: the values of a filter on attributes, in its list form, are read with the reader of `serde_json::Value`", [
+        (QUERY, "                        let value = p.pop().expect(\"two values\");", "                        let value = serde_json::from_value::<serde_json::Value>(p.pop().expect(\"two values\")).expect(\"a value\");")]),
+    ("finding 1: a replay with references reads only the first span of a record", [
+        (WAL, "                b',' => at = end + 1,", "                b',' => break,")]),
+    ("finding 1: in a replay the checksum of a span is of its bytes and of all the bytes after it in the record", [
+        (WAL, "crc: crc32fast::hash(&body[at..end]) });", "crc: crc32fast::hash(&body[at..]) });")]),
+    ("finding 2, the code before: a read call that fails in one try hides the wrong bytes of the other try (no mark)", [
+        (WAL, "            (Err(Bad::Bytes(what)), _) | (Err(Bad::Call(_)), Bad::Bytes(what)) => Err(Bad::Bytes(what)),\n            (Err(Bad::Call(e)), Bad::Call(_)) => Err(Bad::Call(e)),",
+         "            (Err(Bad::Bytes(what)), Bad::Bytes(_)) => Err(Bad::Bytes(what)),\n            (Err(Bad::Call(e)), _) | (Err(Bad::Bytes(_)), Bad::Call(e)) => Err(Bad::Call(e)),")]),
+    ("finding 3, the code before: a writer open goes on when it cannot empty the spool", [
+        (STORE, EARLY_EMPTY, "        let _ = crate::wal::empty_spool(&path);\n"),
+        (WAL, "        empty_spool(store_dir)?;\n        // Start a new file for new records.", "        let _ = empty_spool(store_dir);\n        // Start a new file for new records.")]),
+    ("finding 3: a commit drops the error of a log file that it cannot delete", [
+        (WAL, "        failed.map_or(Ok(()), |why| Err(refuse(why)))", "        failed.map_or(Ok(()), |_| Ok(()))")]),
 ]
 
 

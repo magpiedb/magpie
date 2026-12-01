@@ -124,6 +124,8 @@ pub(crate) struct Wal {
     broken: Option<String>,
     /// The mark `wal/DAMAGED` was written (or tried): no file of the log is deleted or started from here on.
     damaged: bool,
+    /// `testing::FAIL_UNLINKS`.
+    fail_unlinks: u32,
 }
 
 const HEADER: usize = 16;
@@ -223,43 +225,70 @@ pub(crate) fn refuse_damaged(store_dir: &Path) -> Result<()> {
 }
 
 /// Empties the spool: what a store with no log had not committed is lost with its process, as it always was. Only
-/// for a writer `open`, after it has the writer lock (`Wal::open`): never a read-only open, and a second writer is
-/// refused at the lock before it gets here.
-pub(crate) fn empty_spool(store_dir: &Path) {
-    if let Ok(files) = fs::read_dir(store_dir.join(SPOOL_DIR)) {
-        for e in files.flatten() {
-            let _ = fs::remove_file(e.path());
-        }
+/// for a writer `open`, after it has the writer lock: never a read-only open, and a second writer is refused at the
+/// lock before it gets here.
+///
+/// A file that cannot be removed is an ERROR, and the store does not open: the file holds the text of spans, no
+/// later commit of this store knows of it, and a delete of a user with a purge would say that nothing is left
+/// while the file holds the user's text (finding 3 of the review of change 3a-1).
+pub(crate) fn empty_spool(store_dir: &Path) -> Result<()> {
+    let dir = store_dir.join(SPOOL_DIR);
+    let files = match fs::read_dir(&dir) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(refuse(format!("{}: the spool folder cannot be read ({e}), so the store cannot make sure that it is empty: the store does not open", dir.display()))),
+    };
+    for e in files {
+        let path = e.map_err(|e| refuse(format!("{}: the spool folder cannot be read ({e}): the store does not open", dir.display())))?.path();
+        remove(&path).map_err(|e| {
+            refuse(format!(
+                "{}: this file of the spool cannot be removed ({e}). It holds spans that a store with no write log had accepted and not committed: they are lost, and their text must not stay on disk. The store does not open, and nothing else in the folder was changed. Give the folder its permissions back, or remove the file",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Removes a file. A file that is gone already is no error.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
-/// The op of a record. With `refs`, for a record of spans: also the place of each span in the record. The spans are
-/// then read one by one from their own bytes (one fast pass finds the bytes), not two times.
-fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
-    use serde::de::IgnoredAny;
-    use serde_json::value::RawValue;
-    #[derive(Deserialize)]
-    enum At<'a> {
-        Spans {
-            replace: bool,
-            #[serde(borrow)]
-            spans: Vec<&'a RawValue>,
-        },
-        Scores(IgnoredAny),
-        DeleteTrace(IgnoredAny),
-        DropBefore(IgnoredAny),
-        Delete(IgnoredAny),
-    }
-    if refs {
-        if let Ok(At::Spans { replace, spans: raw }) = serde_json::from_slice::<At>(body) {
-            let (mut spans, mut places) = (Vec::with_capacity(raw.len()), Vec::with_capacity(raw.len()));
-            for r in raw {
-                let text = r.get();
-                spans.push(serde_json::from_str::<Span>(text)?);
-                let at = HEADER + (text.as_ptr() as usize - body.as_ptr() as usize);
-                let len = u32::try_from(text.len()).map_err(serde::de::Error::custom)?;
-                places.push(Place { at: at as u64, len, crc: crc32fast::hash(text.as_bytes()) });
+/// The two ways a record of spans starts (`Wal::encode`; the same bytes as serde writes for `OpRef::Spans`).
+const SPANS_HEAD: [(&[u8], bool); 2] = [(br#"{"Spans":{"replace":false,"spans":["#, false), (br#"{"Spans":{"replace":true,"spans":["#, true)];
+const SPANS_END: &[u8] = b"]}}";
+
+/// The spans of a record of spans, each with its place in the record: a walk over the list, one span after the
+/// other, with the plain reader of `serde_json` (it says where each value ends). None: the record is not laid out
+/// as `encode` writes it, or a span cannot be read; the caller then reads the record whole, which gives the error.
+fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
+    let (head, replace) = SPANS_HEAD.iter().find(|(head, _)| body.starts_with(head))?;
+    let (mut at, mut spans, mut places) = (head.len(), Vec::new(), Vec::new());
+    if body[at..] != *SPANS_END {
+        loop {
+            let mut one = serde_json::Deserializer::from_slice(&body[at..]).into_iter::<Span>();
+            spans.push(one.next()?.ok()?);
+            let end = at + one.byte_offset();
+            places.push(Place { at: (HEADER + at) as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });
+            match body.get(end)? {
+                b',' => at = end + 1,
+                _ if body[end..] == *SPANS_END => break,
+                _ => return None,
             }
+        }
+    }
+    Some((*replace, spans, places))
+}
+
+/// The op of a record. With `refs`, for a record of spans: also the place of each span in the record (a record
+/// in another layout than `encode` writes gives its spans and no place: no code makes one).
+fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
+    if refs {
+        if let Some((replace, spans, places)) = spans_with_places(body) {
             return Ok((Op::Spans { replace, spans }, places));
         }
     }
@@ -328,8 +357,9 @@ impl Wal {
             }
         }
         // The spool of the last run: never read, never applied again. What it held was not committed, and a store
-        // with no log promises nothing of that over a restart.
-        empty_spool(store_dir);
+        // with no log promises nothing of that over a restart. (`Store::open` has emptied it already, before it
+        // made or changed anything: this is for a caller that comes here alone.)
+        empty_spool(store_dir)?;
         // Start a new file for new records. An old file can have this very name (an empty file left by the
         // last run): it holds nothing we need, and it must not also be in the list of files to delete later,
         // or a commit would delete the file that new records are going into.
@@ -344,13 +374,15 @@ impl Wal {
         let mut sealed = Vec::new();
         for p in files.into_iter().filter(|p| *p != current) {
             if replay.is_empty() {
-                let _ = fs::remove_file(&p); // everything in it is in the last commit, or is damage
+                // Everything in it is in the last commit, or is damage. It holds text: a file that stays is an error.
+                remove(&p).map_err(|e| refuse(format!("{}: this file of the write log cannot be removed ({e}); the last commit holds its records. The store does not open", p.display())))?;
             } else {
                 sealed.push((p, last_seq)); // kept until the replayed records are in a commit
             }
         }
         let spool_from = if spool { next_seq } else { u64::MAX };
-        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false };
+        let fail_unlinks = testing::FAIL_UNLINKS.get();
+        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false, fail_unlinks };
         Ok((wal, replay))
     }
 
@@ -363,8 +395,7 @@ impl Wal {
             // The bytes that `serde_json::to_writer(op)` writes (test `a_record_of_spans_is_coded_span_by_span`),
             // made span by span: so the place of each span is known.
             OpRef::Spans { replace, spans } => {
-                let head: &[u8] = if *replace { br#"{"Spans":{"replace":true,"spans":["# } else { br#"{"Spans":{"replace":false,"spans":["# };
-                buf.extend_from_slice(head);
+                buf.extend_from_slice(SPANS_HEAD[usize::from(*replace)].0);
                 places.reserve(if refs { spans.len() } else { 0 });
                 for (i, span) in spans.iter().enumerate() {
                     if i > 0 {
@@ -378,7 +409,7 @@ impl Wal {
                         places.push(Place { at: at as u64, len: record_len(buf.len() - at)?, crc: crc32fast::hash(&buf[at..]) });
                     }
                 }
-                buf.extend_from_slice(b"]}}");
+                buf.extend_from_slice(SPANS_END);
             }
             _ => serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?,
         }
@@ -448,15 +479,30 @@ impl Wal {
             self.sealed.push((old, self.next_seq - 1));
             (self.current_num, self.current_len) = (self.next_seq, 0);
         }
+        // A file that the commit covers and that cannot be removed stays in the list, and the commit says so: its
+        // records are in the index, but the file holds their text, and a caller (a purge) must not hear that all
+        // is done. Before, the error was dropped and the file was forgotten.
+        let (mut fail, mut failed) = (self.fail_unlinks, None);
         self.sealed.retain(|(path, last)| {
-            if *last <= committed_seq {
-                let _ = fs::remove_file(path);
-                false
+            if *last > committed_seq {
+                return true;
+            }
+            let res = if fail > 0 {
+                fail -= 1;
+                Err(std::io::Error::other("testing::FAIL_UNLINKS"))
             } else {
-                true
+                remove(path)
+            };
+            match res {
+                Ok(()) => false,
+                Err(e) => {
+                    failed.get_or_insert_with(|| format!("{}: this file of the write log (or of the spool) cannot be removed ({e}). The commit is on disk and holds every record of the file, but the file still holds their text", path.display()));
+                    true
+                }
             }
         });
-        Ok(())
+        self.fail_unlinks = fail;
+        failed.map_or(Ok(()), |why| Err(refuse(why)))
     }
 
     /// The bytes of the files of the log, and of the spool.
@@ -495,10 +541,10 @@ fn flushed(f: &File, which: usize) -> std::io::Result<()> {
 
 /// Why a read-back gave no span.
 pub(crate) enum Bad {
-    /// The read call failed, two times. The bytes on disk may be good: no mark; the next `open` applies the log again.
+    /// The read call failed in both tries. The bytes on disk may be good: no mark; the next `open` applies the log again.
     Call(std::io::Error),
-    /// The bytes came back and are not the bytes of the reference (the checksum), or the file ends before them or
-    /// is gone, two times. For a file of the log: the mark.
+    /// In one try at least, the bytes came back and are not the bytes of the reference (the checksum), or the file
+    /// ends before them or is gone; and no try read the span. For a file of the log: the mark.
     Bytes(String),
 }
 
@@ -509,7 +555,7 @@ pub(crate) struct ReadBack {
     spool: PathBuf,
     spool_from: u64,
     open: Option<(u64, File)>,
-    /// `testing::FAIL_READS`: this many of the next read calls fail.
+    /// `testing::FAIL_READS`: a bit for each of the next read calls; a call whose bit is set fails.
     fail_reads: u32,
 }
 
@@ -535,8 +581,9 @@ impl ReadBack {
 
     /// One try.
     fn once(&mut self, r: &Ref) -> std::result::Result<Vec<u8>, Bad> {
-        if self.fail_reads > 0 {
-            self.fail_reads -= 1;
+        let fail = self.fail_reads & 1 == 1;
+        self.fail_reads >>= 1;
+        if fail {
             return Err(Bad::Call(std::io::Error::other("testing::FAIL_READS")));
         }
         if self.open.as_ref().is_none_or(|(file, _)| *file != r.file) {
@@ -563,8 +610,12 @@ impl ReadBack {
         Ok(bytes)
     }
 
-    /// The bytes of one span. A try that fails is made a second time, with a new file handle. `Bad::Bytes` only
-    /// when both tries got bytes that are wrong; a read call that failed in one of them gives `Bad::Call`.
+    /// The bytes of one span. A try that fails is made a second time, with a new file handle; a second try that
+    /// reads the span gives the span. Else: WRONG BYTES WIN. If one of the two tries got bytes that are not the
+    /// bytes of the reference, that is damage that was seen (`Bad::Bytes`), whatever the other try did: a read call
+    /// that failed says nothing about the bytes. `Bad::Call` only when both tries failed in the call itself.
+    /// (Before, one failed call hid the wrong bytes of the other try: no mark, and the next open gave up the
+    /// record and every answered write after it with no word. Finding 2 of the review of change 3a-1.)
     /// The second value: a second try was made.
     pub fn read(&mut self, r: &Ref) -> (std::result::Result<Vec<u8>, Bad>, bool) {
         let first = match self.once(r) {
@@ -574,8 +625,8 @@ impl ReadBack {
         self.open = None;
         let res = match (self.once(r), first) {
             (Ok(bytes), _) => Ok(bytes),
-            (Err(Bad::Bytes(what)), Bad::Bytes(_)) => Err(Bad::Bytes(what)),
-            (Err(Bad::Call(e)), _) | (Err(Bad::Bytes(_)), Bad::Call(e)) => Err(Bad::Call(e)),
+            (Err(Bad::Bytes(what)), _) | (Err(Bad::Call(_)), Bad::Bytes(what)) => Err(Bad::Bytes(what)),
+            (Err(Bad::Call(e)), Bad::Call(_)) => Err(Bad::Call(e)),
         };
         (res, true)
     }
@@ -740,14 +791,38 @@ mod tests {
         }
         let rec = Wal::encode(&OpRef::DeleteTrace("t"), true).unwrap();
         assert!(matches!(decode(&rec.bytes[HEADER..], true).unwrap(), (Op::DeleteTrace(t), p) if t == "t" && p.is_empty()));
-        // A record of spans in another layout (spaces, the fields in another order): the same spans, and places
-        // that are the bytes of each span.
+        // A record of spans in another layout (spaces, the fields in another order; no code writes one): the same
+        // spans, read as a whole record, and no place.
         let body = br#" { "Spans" : { "spans" : [ {"traceId":"t","spanId":"a","kind":"k","startedAt":1} , {"traceId":"t","spanId":"b","kind":"k","startedAt":2} ], "replace" : true } } "#;
         let (Op::Spans { replace: true, spans }, places) = decode(body, true).unwrap() else { panic!("not spans") };
-        assert_eq!(spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-        for (place, span) in places.iter().zip(&spans) {
-            let at = place.at as usize - HEADER;
-            assert_eq!(&serde_json::from_slice::<Span>(&body[at..at + place.len as usize]).unwrap(), span);
+        assert_eq!((spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), places.len()), (vec!["a", "b"], 0));
+    }
+
+    /// The bytes of a record of spans are the bytes that `main` at 4adb084 wrote (it gave the whole `OpRef` to
+    /// serde: `old` below is that code), for a fixed batch whose text is written out here. And a record that
+    /// `main` wrote, with the keys that `serde_json` reads in its own way in some builds, is read back as the same
+    /// spans, with references and without: every value as its text says.
+    #[test]
+    fn a_record_has_the_bytes_of_main_and_a_record_of_main_reads_back() {
+        const PLAIN: &str = r#"{"traceId":"t2","spanId":"s2","parentSpanId":"p","name":"n","kind":"k","model":null,"userId":null,"sessionId":null,"service":null,"environment":null,"tags":["a"],"startedAt":-5,"endedAt":7,"inputTokens":3,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"","output":"out ] } ,","attributes":null,"events":null}"#;
+        let fixed = format!(r#"{{"Spans":{{"replace":true,"spans":[{},{PLAIN}]}}}}"#, crate::json::PROBE);
+        let spans: Vec<Span> = [crate::json::PROBE, PLAIN].iter().map(|text| serde_json::from_str(text).unwrap()).collect();
+        // The spans are what the text says (the first one: `json::tests`).
+        assert_eq!((spans[1].span_id.as_str(), spans[1].started_at, spans[1].ended_at, spans[1].output.as_str(), &spans[1].attributes), ("s2", -5, Some(7), "out ] } ,", &None));
+        assert_eq!(spans[0].attributes.as_ref().unwrap()["n"]["$serde_json::private::RawValue"], serde_json::Value::String("1".into()));
+        let op = OpRef::Spans { replace: true, spans: &spans };
+        let old = serde_json::to_vec(&op).unwrap();
+        for refs in [false, true] {
+            let rec = Wal::encode(&op, refs).unwrap();
+            assert_eq!(std::str::from_utf8(&rec.bytes[HEADER..]).unwrap(), fixed, "refs {refs}: the bytes of a record changed");
+            assert_eq!(&rec.bytes[HEADER..], &old[..]);
+            let (Op::Spans { replace: true, spans: back }, places) = decode(fixed.as_bytes(), refs).unwrap() else { panic!("not spans") };
+            assert_eq!(back, spans, "refs {refs}: a record of `main` is not read back as its spans");
+            assert_eq!(places, rec.spans);
+            if refs {
+                let texts: Vec<&str> = places.iter().map(|p| &fixed[p.at as usize - HEADER..p.at as usize - HEADER + p.len as usize]).collect();
+                assert_eq!(texts, [crate::json::PROBE, PLAIN]);
+            }
         }
     }
 
@@ -787,7 +862,7 @@ mod tests {
         // One read call fails: the second try gives the span. Two fail: no span, and not `Bad::Bytes`.
         back.fail_reads = 1;
         assert!(matches!(back.read(&refs[3].0), (Ok(_), true)));
-        back.fail_reads = 2;
+        back.fail_reads = 3;
         assert!(matches!(back.read(&refs[3].0), (Err(Bad::Call(_)), true)));
         // A byte of the span changed on disk.
         let (r, path) = (refs[4].0, back.path(&refs[4].0));
@@ -796,6 +871,12 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("checksum")));
         assert!(matches!(back.read(&refs[5].0), (Ok(_), false)), "the span after it is whole");
+        // Wrong bytes win: one try fails in the read call, the other one gets the changed bytes, in both orders.
+        for which in [1, 2] {
+            back.fail_reads = which;
+            assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("checksum")), "fail_reads {which}: a failed call hid the wrong bytes of the other try");
+            assert_eq!(back.fail_reads, 0);
+        }
         // The file ends inside the span; the file is gone.
         fs::write(&path, &bytes[..r.at as usize + 5]).unwrap();
         assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("ends at byte")));

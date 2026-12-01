@@ -76,10 +76,10 @@ pub struct Span {
     #[serde(default, deserialize_with = "crate::null_default")]
     pub output: String,
     /// A JSON object. Stored, and each leaf value can be filtered by exact match (`Filter::attributes`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::optional")]
     pub attributes: Option<serde_json::Value>,
     /// A JSON array of span events (exceptions, logs). Stored, not indexed.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::optional")]
     pub events: Option<serde_json::Value>,
     // The fields below are left out of the JSON when they are 0 or not set, so a span without them has the same
     // JSON (write log, export lines) as before they were added.
@@ -1022,7 +1022,7 @@ impl Fields {
             input: self.text(d, 0).into_owned(),
             output: self.text(d, 1).into_owned(),
             attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
-            events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),
+            events: s(self.events).and_then(|e| crate::json::from_str(&e).ok()),
             cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
             cache_write_tokens: u(self.cache_write_tokens).unwrap_or_default(),
             reasoning_tokens: u(self.reasoning_tokens).unwrap_or_default(),

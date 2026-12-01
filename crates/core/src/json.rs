@@ -1,0 +1,200 @@
+//! JSON values of spans and filters (`attributes`, `events`), read the same way in every build.
+//!
+//! `serde_json` reads a JSON object into its `Value` in another way when one of its features is on: with
+//! `raw_value`, an object whose first key is `$serde_json::private::RawValue` becomes the JSON that the value
+//! under that key holds (`{"a": {"$serde_json::private::RawValue": "1"}}` is read as `{"a": 1}`), or is an error.
+//! Cargo turns a feature on for every crate of a build when one crate asks for it: `magpie-server` has `raw_value`
+//! through axum, and any application that uses this crate can have it. The store writes such an object into its
+//! write log, its export lines and its stored events as it is, so it must read it back as it is: a span that was
+//! accepted came back changed after a replay of the log, and a span with the key in `events` was read with no
+//! events at all (F62).
+//!
+//! So no `Value` of a span or a filter is read with the reader of `Value` itself. `Plain` builds the value from
+//! what the JSON holds, and a key is a key.
+
+use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value};
+
+/// Reads any JSON value into a `Value`. Every key of an object is a plain key.
+pub(crate) struct Plain;
+
+impl<'de> DeserializeSeed<'de> for Plain {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(Plain)
+    }
+}
+
+impl<'de> Visitor<'de> for Plain {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::Number(v.into()))
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(Number::from_f64(v).map_or(Value::Null, Value::Number)) // as `Value` reads a number that is not finite
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_owned()))
+    }
+    fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        Plain.deserialize(d)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut list = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(4096));
+        while let Some(v) = seq.next_element_seed(Plain)? {
+            list.push(v);
+        }
+        Ok(Value::Array(list))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut object = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            object.insert(key, map.next_value_seed(Plain)?);
+        }
+        Ok(Value::Object(object))
+    }
+}
+
+/// For a field `Option<Value>`: `null` and a missing field are None. With
+/// `#[serde(default, deserialize_with = "crate::json::optional")]`.
+pub(crate) fn optional<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    struct Opt;
+    impl<'de> Visitor<'de> for Opt {
+        type Value = Option<Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON value or null")
+        }
+        fn visit_none<E>(self) -> Result<Option<Value>, E> {
+            Ok(None)
+        }
+        fn visit_unit<E>(self) -> Result<Option<Value>, E> {
+            Ok(None)
+        }
+        fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Option<Value>, D::Error> {
+            Plain.deserialize(d).map(Some)
+        }
+    }
+    d.deserialize_option(Opt)
+}
+
+/// A JSON text as a `Value`: the whole text must be one value.
+pub(crate) fn from_str(text: &str) -> serde_json::Result<Value> {
+    let mut de = serde_json::Deserializer::from_str(text);
+    let value = Plain.deserialize(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
+/// One span as the write log holds it: floats that need an exact round trip, the largest integers, and the keys
+/// that a feature of `serde_json` reads in its own way.
+pub(crate) const PROBE: &str = r#"{"traceId":"t","spanId":"s","parentSpanId":null,"name":"","kind":"k","model":null,"userId":null,"sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":1,"endedAt":null,"inputTokens":0,"outputTokens":0,"cost":0.30000000000000004,"status":"unset","error":null,"input":"in","output":"","attributes":{"$serde_json::private::Number":"12.50","n":{"$serde_json::private::RawValue":"1","big":18446744073709551615,"f":1.0000000000000002,"l":[null,true,"q \" \n"],"neg":-9223372036854775808}},"events":[{"$serde_json::private::RawValue":5,"z":5e-324}]}"#;
+
+/// Does this build read a span of the write log and write it again with the same bytes? Asked once in a process,
+/// by every `Store::open`. It does not when the build has a feature of `serde_json` that changes how a number or
+/// an object is read and that `Plain` does not cover (`arbitrary_precision`), or when `float_roundtrip` is gone:
+/// then an accepted span would come back changed from the log, with no word. The store does not open instead.
+pub(crate) fn check_build() -> crate::Result<()> {
+    static SAME: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let same = *SAME.get_or_init(|| serde_json::from_str::<crate::Span>(PROBE).ok().and_then(|s| serde_json::to_string(&s).ok()).as_deref() == Some(PROBE));
+    if same {
+        return Ok(());
+    }
+    Err(crate::Error::Io(std::io::Error::other(
+        "this build of magpiedb does not read a span of its write log back as it wrote it: `serde_json` has a feature in this build that changes how JSON is read (such as arbitrary_precision), or float_roundtrip is off, or a value of a span is read with the reader of `serde_json::Value`. No store opens, so that no accepted span changes",
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_build_reads_back_what_it_writes() {
+        check_build().unwrap();
+        // The probe has what it says: it would not see a build that reads the key or a float in another way else.
+        let s: crate::Span = serde_json::from_str(PROBE).unwrap();
+        let (a, e) = (s.attributes.unwrap(), s.events.unwrap());
+        assert_eq!((a["n"]["$serde_json::private::RawValue"].as_str(), a["n"]["f"].as_f64(), a["n"]["big"].as_u64(), s.cost), (Some("1"), Some(1.0000000000000002), Some(u64::MAX), Some(0.1 + 0.2)));
+        assert_eq!((e[0]["$serde_json::private::RawValue"].as_u64(), e[0]["z"].as_f64()), (Some(5), Some(5e-324)));
+    }
+
+    /// Texts of every kind of value, and the keys that a feature of `serde_json` reads in its own way: the value
+    /// that `Plain` reads, written again, is the text; and for a text with none of these keys it is the value that
+    /// `serde_json` reads.
+    #[test]
+    fn a_key_is_a_key() {
+        let plain = [
+            r#"{"a":[1,-2,0.1,[true,false,null,{"x":{"y":"z"}}],"t"],"big":18446744073709551615,"neg":-9223372036854775808,"f":0.30000000000000004,"tiny":5e-324,"third":1.0000000000000002,"e":"q \" b \\ \n \u2028 \u0000 é 🙂","o":{},"l":[]}"#,
+            "null", "true", "3", "-0.0", "1e300", r#""text""#, "[]", "{}", "[[[[1]]]]",
+        ];
+        for text in plain {
+            let v = from_str(text).unwrap();
+            assert_eq!(v, serde_json::from_str::<Value>(text).unwrap(), "{text}");
+            assert_eq!(from_str(&serde_json::to_string(&v).unwrap()).unwrap(), v, "{text}");
+        }
+        let reserved = [
+            r#"{"$serde_json::private::RawValue":"1"}"#,
+            r#"{"nested":{"$serde_json::private::RawValue":"{\"a\":[1,2]}","n":1.5}}"#,
+            r#"[{"$serde_json::private::RawValue":5,"z":true},{"$serde_json::private::RawValue":"not JSON {"}]"#,
+            r#"{"$serde_json::private::Number":"12.50","k":{"$serde_json::private::Number":"7"}}"#,
+        ];
+        for text in reserved {
+            let v = from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(serde_json::to_string(&v).unwrap(), text, "the value read is not the value of the text");
+        }
+        assert_eq!(from_str(reserved[0]).unwrap()["$serde_json::private::RawValue"], Value::String("1".into()));
+        // One value, whole.
+        for bad in ["", "1 2", "{", r#"{"a":1}x"#, "[1,]"] {
+            assert!(from_str(bad).is_err(), "{bad:?}");
+        }
+        // The field form: `null` and no field are None.
+        #[derive(serde::Deserialize)]
+        struct F {
+            #[serde(default, deserialize_with = "optional")]
+            v: Option<Value>,
+        }
+        let field = |text: &str| serde_json::from_str::<F>(text).unwrap().v;
+        assert_eq!((field("{}"), field(r#"{"v":null}"#)), (None, None));
+        assert_eq!(field(r#"{"v":{"$serde_json::private::RawValue":"1"}}"#), Some(from_str(reserved[0]).unwrap()));
+        assert_eq!(field(r#"{"v":0}"#), Some(Value::from(0)));
+        // The values of a filter on attributes, in both forms of its JSON (a delete by filter is a record of the
+        // write log, and is read again at a replay).
+        let want = from_str(reserved[0]).unwrap();
+        for text in [r#"{"attributes":{"a.b":{"$serde_json::private::RawValue":"1"},"c":2}}"#, r#"{"attributes":[["a.b",{"$serde_json::private::RawValue":"1"}],["c",2]]}"#] {
+            let f: crate::Filter = serde_json::from_str(text).unwrap();
+            assert_eq!(f.attributes, [("a.b".to_string(), want.clone()), ("c".to_string(), Value::from(2))], "{text}");
+        }
+        for bad in [r#"{"attributes":"a"}"#, r#"{"attributes":[["a"]]}"#, r#"{"attributes":[[1,2]]}"#, r#"{"attributes":[["a",1,2]]}"#] {
+            let e = serde_json::from_str::<crate::Filter>(bad).unwrap_err().to_string();
+            assert!(e.contains("attributes must be an object or an array of [path, value] pairs"), "{bad}: {e}");
+        }
+    }
+
+    /// The tests of this crate run in a build where `serde_json` reads the key in its own way (the feature
+    /// `raw_value`, by `[dev-dependencies]`): so they see what `magpie-server` sees. If this fails, the feature is
+    /// gone from the test build, and the tests of this file and `json_values_survive_recovery` prove less.
+    #[test]
+    fn the_tests_run_with_the_feature_that_changes_the_reader() {
+        let v: Value = serde_json::from_str(r#"{"$serde_json::private::RawValue":"1"}"#).unwrap();
+        assert_eq!(v, Value::from(1), "`serde_json::Value` reads the key as a plain key in this build: is `raw_value` still a dev-dependency feature?");
+    }
+}

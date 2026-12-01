@@ -837,9 +837,14 @@ pub mod testing {
         /// reads every pending span back by its reference and compares it with the span that `apply` got: every
         /// field, the three costs bit for bit. A span that differs fails the commit and the store.
         pub static READ_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// The first so many read calls of the read-back of a store that this thread opens fail. The bytes on disk
-        /// are good. (One: the second try reads the span. Two: the read-back fails, with no mark.)
+        /// Which read calls of the read-back of a store that this thread opens fail: bit 0 is its first read call,
+        /// bit 1 its second, and so on. The bytes on disk are not touched. (1: the first call fails, and the second
+        /// try reads the span. 3: both tries of the first span fail in the call. 2: the first try reads, and if
+        /// its bytes are wrong the second try fails in the call.)
         pub static FAIL_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// The first so many deletes of a file of the write log or of the spool fail, in a store that this thread
+        /// opens (the deletes of a commit, not those of the open).
+        pub static FAIL_UNLINKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The next append of a record to a write log or a spool that this thread makes (its next write) writes
         /// the first half of the record and fails.
         pub static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -863,9 +868,11 @@ pub mod testing {
 enum Prepared {
     /// Per span: its trace id, its fact, its text bytes, its document, and how many pieces its input and its
     /// output have (`Fields::to_doc`; the writer thread gives them their numbers).
+    /// The last of an item: the span itself, for the check of `testing::READ_BACK` only (None else). It is a part
+    /// of its item, so it cannot get out of step with the item when the references do.
     /// `places`: where the JSON of each span is in the log record of the batch, in the order of `items` (empty: the
-    /// store keeps no references). `kept`: the spans themselves, for the check of `testing::READ_BACK` only.
-    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2])>, places: Vec<Place>, kept: Vec<Span> },
+    /// store keeps no references).
+    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2], Option<Box<Span>>)>, places: Vec<Place> },
     Scores(Vec<(Term, TantivyDocument)>),
     DeleteTrace(String),
 }
@@ -1050,16 +1057,18 @@ impl Writer {
         }
         self.dirty = true;
         match op {
-            Prepared::Spans { replace, items, places, kept } => {
+            Prepared::Spans { replace, items, places } => {
                 self.number(items.iter().map(|(id, ..)| id.as_str()))?;
-                let (mut places, mut kept) = (places.into_iter(), kept.into_iter());
-                for (trace_id, mut fact, text, mut doc, pieces) in items {
+                let mut places = places.into_iter();
+                for (trace_id, mut fact, text, mut doc, pieces, kept) in items {
                     // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
                     // with the fact until the commit, or until an `upsert` or a `delete_trace` takes the fact.
                     if let Some(place) = places.next() {
                         let r = place.in_file(at.file, at.at);
-                        if let Some(span) = kept.next() {
-                            self.kept.insert((r.file, r.at), (span, oversized));
+                        // The span of THIS place in the batch, under the reference that this fact got: the check
+                        // reads the reference back and must find this span, every field.
+                        if let Some(span) = kept {
+                            self.kept.insert((r.file, r.at), (*span, oversized));
                         }
                         fact.at = Some(Box::new(r));
                         self.uncommitted_bytes += REF_BYTES;
@@ -1269,8 +1278,12 @@ impl Writer {
                     _ => Vec::new(),
                 };
                 return Err(refuse(format!(
-                    "READ-BACK DIFFERS: the span {:?} of trace {:?} that was applied is not the span read back by its reference {r:?} (read back: span {:?} of trace {:?}); fields that differ: {fields:?} (none: the two have the same JSON, and differ in a value that JSON does not tell apart)",
-                    want.span_id, want.trace_id, got.span_id, got.trace_id
+                    "READ-BACK DIFFERS: the span {:?} of trace {:?} that was applied is not the span read back by its reference {r:?} (read back: span {:?} of trace {:?}); fields that differ: {}",
+                    want.span_id,
+                    want.trace_id,
+                    got.span_id,
+                    got.trace_id,
+                    if fields.is_empty() { "none by name: the two have the same JSON, and differ in a value that JSON does not tell apart".to_string() } else { format!("{fields:?}") }
                 )));
             }
             if oversized {
@@ -2539,6 +2552,7 @@ impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
         let tpath = path.join(TRACES_DIR);
+        crate::json::check_build()?;
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
@@ -2560,6 +2574,9 @@ impl Store {
         // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer lock,
         // and before anything reads or changes the log. (`Wal::open` looks again.)
         crate::wal::refuse_damaged(&path)?;
+        // The spool of the store that had the folder before: empty, or this open fails, before it makes or
+        // changes anything else in the folder (wal.rs `empty_spool`).
+        crate::wal::empty_spool(&path)?;
         let cut = testing::CUT_TEXTS.get();
         let scan = ScanState::new();
         let commits = Arc::new(Commits::default());
@@ -2765,6 +2782,7 @@ impl Store {
 
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
     fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<PathBuf>) -> Result<Store> {
+        crate::json::check_build()?;
         let what = path.as_ref().map_or("the store".to_string(), |p| p.display().to_string());
         // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
         // folder. (A folder that does not know the name says "not there".)
@@ -3119,7 +3137,6 @@ impl Drop for Store {
 /// texts are cut into pieces (`testing::CUT_TEXTS`), here on the caller's thread. `places`: of the spans in their log
 /// record. `keep`: `testing::READ_BACK`.
 fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
-    let kept = if keep { spans.clone() } else { Vec::new() };
     let mut bytes = 0;
     let mut cutter = cut.then(|| Cutter::new(crate::cut::TARGET));
     let items = spans
@@ -3130,11 +3147,12 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool, pl
             // structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`).
             bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
             let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
+            let kept = keep.then(|| Box::new(s.clone()));
             let (doc, pieces) = fields.to_doc(s, cutter.as_mut())?;
-            Ok((trace_id, fact, text, doc, pieces))
+            Ok((trace_id, fact, text, doc, pieces, kept))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok((bytes, Prepared::Spans { replace, items, places, kept }))
+    Ok((bytes, Prepared::Spans { replace, items, places }))
 }
 
 #[cfg(test)]
