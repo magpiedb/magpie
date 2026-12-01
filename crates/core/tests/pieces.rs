@@ -371,3 +371,74 @@ fn the_option_changes_nothing_yet() -> Result<()> {
     assert_eq!((seen[0].1, seen[0].2, seen[0].3), ((20, 20, 20), 11, 20));
     Ok(())
 }
+
+/// Changes the payload of the last commit of one index, and gives the file as it was.
+fn change_payload(meta: &std::path::Path, change: impl Fn(&mut serde_json::Value)) -> String {
+    let old = std::fs::read_to_string(meta).unwrap();
+    let mut m: serde_json::Value = serde_json::from_str(&old).unwrap();
+    let mut payload: serde_json::Value = serde_json::from_str(m["payload"].as_str().expect("a commit of ours")).unwrap();
+    change(&mut payload);
+    m["payload"] = serde_json::Value::String(payload.to_string());
+    std::fs::write(meta, serde_json::to_string(&m).unwrap()).unwrap();
+    old
+}
+
+/// A store is refused when ONE of its two indexes has another schema version, whichever it is. (The test in
+/// `tests/scores.rs` changes both at once: a check that looked at one index only would pass it.)
+#[test]
+fn each_index_alone_refuses_another_schema() -> Result<()> {
+    let d = dir("one-schema");
+    let st = Store::open(&d, manual())?;
+    st.write(few("t", 0, 3))?;
+    st.close()?;
+    for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
+        let old = change_payload(&meta, |p| p["schema_version"] = 9.into());
+        for read_only in [false, true] {
+            let e = Store::open(&d, Options { read_only, ..manual() }).err().unwrap_or_else(|| panic!("{} with schema 9 opened (read_only {read_only})", meta.display()));
+            assert!(e.to_string().contains("schema 9"), "{}: {e}", meta.display());
+        }
+        std::fs::write(&meta, old)?;
+    }
+    // with both files as they were, the store opens and has its spans
+    let st = Store::open(&d, manual())?;
+    assert_eq!(st.span_count(), 3);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A `next_piece` that is not a count refuses the open: the writer never goes on from a counter it cannot read. A
+/// payload with no `next_piece` still parses (0): no writer of schema 10 makes one, and the default is there so that
+/// a payload of an older schema gets the clear message about its schema, not a parse error.
+#[test]
+fn next_piece_missing_or_wrong_in_a_payload() -> Result<()> {
+    let d = dir("payload");
+    testing::PIECES_PER_SPAN.set(3);
+    let st = Store::open(&d, manual())?;
+    st.write(few("t", 0, 2))?;
+    st.close()?;
+    assert_eq!(next_piece(&d), [6, 6]);
+    let metas = [d.join("meta.json"), d.join("traces").join("meta.json")];
+    // not a count: refused, by a writer and by a read-only open
+    for wrong in [serde_json::Value::Null, (-1).into(), "6".into(), 1.5.into()] {
+        let old = change_payload(&metas[0], |p| p["next_piece"] = wrong.clone());
+        for read_only in [false, true] {
+            assert!(Store::open(&d, Options { read_only, ..manual() }).is_err(), "next_piece {wrong} opened (read_only {read_only})");
+        }
+        std::fs::write(&metas[0], old)?;
+    }
+    // not there, in both indexes: the store opens and counts from 0
+    for meta in &metas {
+        change_payload(meta, |p| {
+            p.as_object_mut().unwrap().remove("next_piece").expect("next_piece was in the payload");
+        });
+    }
+    let st = Store::open(&d, manual())?;
+    assert_eq!(st.span_count(), 2);
+    st.write(few("t", 10, 1))?;
+    st.close()?;
+    assert_eq!(next_piece(&d), [3, 3]);
+    testing::PIECES_PER_SPAN.set(0);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
