@@ -2,7 +2,8 @@
 """ANU-72 build step 3, gates 1 and 2 (schema 11 and helpers; the scan search). Plants one bug at a time (replaces
 `code` with `planted` in `file`), runs the tests, puts the file back. The unchanged code must pass first, and again
 at the end. Bugs 1 to 5 are the five of gate 1 in docs/DESIGN-PIECES.md section 13, 6 to 12 are more of gate 1,
-13 to 17 are the five of gate 2, 18 to 22 are more of gate 2.
+13 to 17 are the five of gate 2, 18 to 22 are more of gate 2, 23 to 25 are of the rule that closes a batch of the
+scan (the first of them is the defect that the review of gates 1 and 2 found).
 The bugs of build steps 1 and 2 have their own script (results/anu72-step2/plant.py): run it after this one.
 Usage: plant.py <repo> <out.jsonl>   (ONLY=3,14 for some of the bugs)
 Nothing else may build in the checkout while it runs. About 1.5 minutes for each bug (the model test with cut
@@ -88,6 +89,15 @@ BUGS = [
     ("gate 2: the scan search also scans the error text as if it were the input", QUERY,
      "                    let which = [fs.input, fs.output].iter().position(|cut| cut == fld).filter(|_| scan);",
      "                    let which = [fs.input, fs.output, fs.error].iter().position(|cut| cut == fld).map(|i| i % 2).filter(|_| scan);"),
+    ("gate 2: a batch of the scan is closed after the text that reaches 4 MB, not before the text that would pass it (the defect of the first code: 3 MiB and 2 MiB are one batch of 5 MiB)", SCAN,
+     "            if !small.docs.is_empty() && small.bytes + text.len() > BATCH_BYTES {",
+     "            if small.bytes >= BATCH_BYTES {"),
+    ("gate 2: a text that fills a batch of the scan to exactly 4 MB starts a new batch", SCAN,
+     "            if !small.docs.is_empty() && small.bytes + text.len() > BATCH_BYTES {",
+     "            if !small.docs.is_empty() && small.bytes + text.len() >= BATCH_BYTES {"),
+    ("gate 2: an empty batch of the scan is made and searched before a first text of over 4 MB", SCAN,
+     "            if !small.docs.is_empty() && small.bytes + text.len() > BATCH_BYTES {",
+     "            if small.bytes + text.len() > BATCH_BYTES {"),
 ]
 
 
