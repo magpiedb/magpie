@@ -24,7 +24,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -109,6 +109,10 @@ struct Rule {
 /// A compiled policy. `Store::open` makes one from `Options::mask`; `magpie-server mask-test` uses one alone.
 pub struct Mask {
     rules: Vec<Rule>,
+    /// All rules as one automaton: one pass over a text says which rules have a match in it at all. Most texts
+    /// have none, and then no rule runs (F55: with 10 rules a load cost up to 72% more without it). None: the set
+    /// was too large to compile; every rule then runs on every text.
+    set: Option<RegexSet>,
     drop: Vec<String>,
     /// Per rule; the last one counts the dropped attribute values.
     counts: Vec<AtomicU64>,
@@ -262,7 +266,8 @@ impl Mask {
             return Err(invalid(format!("dropAttributes: {p:?} is not an attribute path")));
         }
         let counts = (0..=rules.len()).map(|_| AtomicU64::new(0)).collect();
-        Ok(Mask { rules, drop: policy.drop_attributes.clone(), counts })
+        let set = RegexSet::new(rules.iter().map(|r| r.re.as_str())).ok();
+        Ok(Mask { rules, set, drop: policy.drop_attributes.clone(), counts })
     }
 
     /// The masked text. Counts what it masks.
@@ -320,11 +325,16 @@ impl Mask {
         if text.is_empty() {
             return None;
         }
-        // ponytail: one pass over the text per rule; a `RegexSet` first if the timed run says a policy with many
-        // rules costs too much on text with no match.
+        // One pass with the set first: only the rules that have a match somewhere in the text then run.
+        let hit = self.set.as_ref().map(|set| set.matches(text));
+        if hit.as_ref().is_some_and(|h| !h.matched_any()) {
+            return None;
+        }
         let mut found: Vec<(usize, usize, usize)> = Vec::new();
         for (i, rule) in self.rules.iter().enumerate() {
-            Mask::matches(rule, text, |start, end| found.push((start, end, i)));
+            if hit.as_ref().is_none_or(|h| h.matched(i)) {
+                Mask::matches(rule, text, |start, end| found.push((start, end, i)));
+            }
         }
         if found.is_empty() {
             return None;
