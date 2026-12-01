@@ -54,7 +54,7 @@ const NOTE: &str = "s3-writer.json";
 /// Held by the one process that writes this folder to a bucket, from `prepare` until it ends.
 const LOCK: &str = "s3-writer.lock";
 /// In the folder while a download from the bucket is not finished.
-const RESTORING: &str = "s3-restoring";
+const RESTORING: &str = magpiedb::internals::UNFINISHED_DOWNLOAD;
 /// How often a writer that starts looks again when another writer made the next manifest first.
 const CLAIM_ROUNDS: usize = 20;
 /// Files uploaded or downloaded at once.

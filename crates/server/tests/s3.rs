@@ -1131,6 +1131,14 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     // the download are one step under the lock.
     let again = magpie_s3::restore(&b, &d, &m).err().ok_or("a download ran over a store")?.to_string();
     ensure!(again.contains("is not empty") && metas(&d) == before, "a download into a store: {again}");
+    // A folder with a download that did not finish (its mark is there) is not a store: a plain open is refused,
+    // so nothing can be committed into it that the next try of the download would write over. The download runs
+    // again on it and ends it.
+    std::fs::write(d2.join("s3-restoring"), b"").map_err(|e| e.to_string())?;
+    let unfinished = magpiedb::Store::open(&d2, opts.clone()).err().ok_or("a store opened on a download that did not finish")?.to_string();
+    ensure!(unfinished.contains("did not finish"), "the refusal does not say why: {unfinished}");
+    magpie_s3::restore(&b, &d2, &m).map_err(|e| e.to_string())?;
+    ensure!(!d2.join("s3-restoring").exists(), "the download that ran again left its mark");
     let copy = magpiedb::Store::open(&d2, opts).map_err(|e| e.to_string())?;
     let spans = copy.span_count();
     ensure!(spans > 0 && copy.get_trace("plain-trace").map_err(|e| e.to_string())?.is_empty(), "the download is not the store of the manifest: {spans} spans");

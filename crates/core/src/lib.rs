@@ -63,6 +63,9 @@ pub mod internals {
     /// The analyzer of the store's text fields, and its marks (schema 10; before: only in the bench, as `stay_analyzer`).
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
 
+    /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
+    pub use crate::store::UNFINISHED_DOWNLOAD;
+
     /// The writer lock of a store folder (`store::WriterLock`), for code of this repo that changes files of a
     /// store folder before it opens the store (the S3 writer when it downloads a store). It is free again when the
     /// value is dropped; `Store::open` takes it by itself.

@@ -2113,6 +2113,22 @@ fn refuse(msg: String) -> Error {
 /// The file of `WriterLock`, in the store folder.
 const WRITER_LOCK: &str = ".magpie-writer.lock";
 
+/// In a folder while a download of a store from a bucket into it has not finished (`magpie-s3`: its writer makes
+/// the file before the first byte and removes it when the folder is whole). Such a folder is not a store yet: no
+/// open, of a writer or read-only. A plain writer once opened one, committed and closed; the download was then run
+/// again, as it may be for a folder with this file, and put the store of the bucket over that commit.
+pub const UNFINISHED_DOWNLOAD: &str = "s3-restoring";
+
+fn refuse_unfinished_download(path: &Path) -> Result<()> {
+    if path.join(UNFINISHED_DOWNLOAD).exists() {
+        return Err(refuse(format!(
+            "{}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there). Start the S3 writer on the folder again to finish it, or delete the folder",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// One writer for a store folder, across processes and inside one: a lock of the operating system on a file in
 /// the folder. A writer `open` takes it BEFORE it reads or changes anything in the folder, and the store holds it
 /// until its writer thread has ended. The system frees it when the process ends, however it ends.
@@ -2164,6 +2180,7 @@ impl Store {
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
+            refuse_unfinished_download(&path)?;
             if !path.join("meta.json").exists() {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
             }
@@ -2175,6 +2192,7 @@ impl Store {
         }
         // One writer, before this open reads or changes anything in the folder.
         let mut lock = WriterLock::acquire(&path)?;
+        refuse_unfinished_download(&path)?; // under the lock: a download holds the lock while it runs
         let cut = testing::CUT_TEXTS.get();
         let commits = Arc::new(Commits::default());
         // From here on, however this open or this store ends: the fence is closed before the folder is free.

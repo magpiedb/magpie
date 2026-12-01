@@ -174,7 +174,7 @@ fn two_writers_on_one_folder() -> Result<()> {
         let _ = live.write(one("lost-with-the-panic"));
         assert!(live.commit().is_err(), "panic: the writer thread did not panic");
         testing::PANIC_WRITER_NOW.store(false, Relaxed);
-        after_the_old_store("panic", &d, live, &traces)?;
+        after_the_old_store("panic", &d, live, &traces)?; // either way is right here: the wait, or the fence
         std::fs::remove_dir_all(&d)?;
     }
     // 6. The same, but the store fails with an error of the disk: the folder cannot be written, and the indexing
@@ -189,17 +189,49 @@ fn two_writers_on_one_folder() -> Result<()> {
         // the smallest memory Tantivy takes for an indexing thread: 15 MB
         let (live, traces) = with_a_merge_at_its_end(&d, Options { writer_heap_bytes: 15_000_000, indexing_threads: 1, ..opts() })?;
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555))?;
-        // 40 MB of text with many different words: more than the indexing thread may hold
+        if std::fs::write(d.join("probe"), b"").is_ok() {
+            // root: the folder can still be written, so this case cannot make the disk error. Say so and go on.
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
+            let _ = std::fs::remove_file(d.join("probe"));
+            testing::HOLD_RELEASE.store(true, Relaxed);
+            live.close()?;
+            eprintln!("disk-error: SKIPPED, this user can write a read-only folder");
+            std::fs::remove_dir_all(&d)?;
+            return Ok(());
+        }
+        // Text with many different words, until the indexing thread has more than it may hold, wants to write a
+        // segment, cannot, and ends with an error: the store then refuses a write. NO commit here: a commit would
+        // join the failed thread itself, and the wait of the close would then wait for the merge as always.
         let mut failed = false;
-        for i in 0..40u64 {
+        for i in 0..400u64 {
             let mut big = Span::new("too-much-for-the-memory", format!("s{i}"), "k", 1_000_000 + i as i64);
             big.input = (0..150_000u64).map(|w| format!("w{} ", i * 1_000_000 + w)).collect();
-            failed |= live.write(vec![big]).is_err();
+            if live.write(vec![big]).is_err() {
+                failed = true;
+                break;
+            }
         }
-        failed |= live.commit().is_err();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
-        assert!(failed, "disk-error: the store wrote 40 MB into a folder that cannot be written and said ok");
-        after_the_old_store("disk-error", &d, live, &traces)?;
+        assert!(failed, "disk-error: 400 MB went into a folder that cannot be written and no write was refused");
+        // This case must come to the fence: the close does not wait for the merge here.
+        assert!(after_the_old_store("disk-error", &d, live, &traces)?, "disk-error: the close waited for the merge, so the case did not test the fence");
+        std::fs::remove_dir_all(&d)?;
+    }
+    // 7. A folder where a download from a bucket did not finish (the S3 writer leaves a file there until the folder
+    // is whole) is not a store: no open. A plain writer once opened one and committed; the download, run again as
+    // it may be for such a folder, then put the store of the bucket over that commit.
+    if only("unfinished-download") {
+        let d = dir("unfinished-download");
+        std::fs::create_dir_all(&d)?;
+        std::fs::write(d.join(internals::UNFINISHED_DOWNLOAD), b"")?;
+        for read_only in [false, true] {
+            let e = Store::open(&d, Options { read_only, ..opts() }).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains("did not finish"), "unfinished-download: an open (read_only {read_only}) of a folder with a download that did not finish: {e:?}");
+        }
+        let left: Vec<String> = std::fs::read_dir(&d)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".lock")).collect();
+        assert_eq!(left, [internals::UNFINISHED_DOWNLOAD], "unfinished-download: the refused opens made files");
+        std::fs::remove_file(d.join(internals::UNFINISHED_DOWNLOAD))?;
+        Store::open(&d, opts())?.close()?; // with the file gone it is a folder like any other
         std::fs::remove_dir_all(&d)?;
     }
     Ok(())
@@ -239,7 +271,8 @@ fn with_a_merge_at_its_end(d: &Path, opts: Options) -> Result<(Store, Vec<String
 ///   and the commit of the new one;
 /// - if the close waits for the merge (the folder stays taken), the merge is let go, and the store then opens with
 ///   its committed traces.
-fn after_the_old_store(what: &str, d: &Path, live: Store, traces: &[String]) -> Result<()> {
+/// Returns true when the folder got free while the old merge waited (the first way).
+fn after_the_old_store(what: &str, d: &Path, live: Store, traces: &[String]) -> Result<bool> {
     let closing = std::thread::spawn(move || live.close());
     // The folder is free only when the old store is gone. 10 s for that; a close that waits for the held merge
     // keeps it taken for as long as this test holds the merge.
@@ -279,5 +312,5 @@ fn after_the_old_store(what: &str, d: &Path, live: Store, traces: &[String]) -> 
         st.close()?;
     }
     eprintln!("{what}: {}", if got_the_folder { "the folder got free while the old merge waited; the merge was refused at the fence" } else { "the close waited for the merge" });
-    Ok(())
+    Ok(got_the_folder)
 }
