@@ -202,6 +202,14 @@ impl Span {
             }
         }
         self.tags.retain(|t| !t.is_empty());
+        // JSON `null` is "not set". The write log has one form for both (`null`), and a record reads back as
+        // None: so the span that the writer gets is the span that its log record holds, value for value (the
+        // read-back of ANU-72 compares them). The document is the same for both (`to_doc`).
+        for v in [&mut self.attributes, &mut self.events] {
+            if v.as_ref().is_some_and(serde_json::Value::is_null) {
+                *v = None;
+            }
+        }
     }
 
     pub fn has_error(&self) -> bool {

@@ -3154,3 +3154,142 @@ And `Store::open` (writer, read-only, `open_on`) refuses a folder with the mark 
 **Limits.** A file system where `flock` does not exclude (some network file systems) is not covered. A child process that inherits the open lock file keeps the lock. `close` waits, with no time limit, for a change of a file that is in work: a disk that hangs makes `close` hang (nothing is lost: the folder stays taken). Not tested: several indexing threads where one fails while another has a file open (covered by the same code, read in Tantivy 0.27, not run); a close that comes while a change of a file already holds the fence; root (the case `disk-error` says "NOT RUN" then). No time was measured: the fence is one lock taken for each file made, deleted or saved; the speed test of the next change (gates 1 and 2 of pieces) compares against `main` before this fix too.
 
 **Decision: D97.**
+
+## F62. Pieces, build step 3, change 3a-1: a store that has or makes pieces can read each pending span back from its write log, or from a spool; bytes that the running writer finds changed leave a mark; two bugs of `main` that lose an accepted write, found and fixed
+
+**Status: BUILT and TESTED. NOT TIMED.** Date: 2026-12-02. Base: `main` at `4adb084`. One machine (macOS). No number of this section is a time: the timed run of the gate is `results/anu72-step3/timed-3a1.sh` (the main session runs it on a quiet machine). The design: `docs/DESIGN-PIECES.md` version 7, 3.8 and section 13, "Change 3a-1".
+
+**What a store writes into its indexes did not change.** No rebuild, no dirty mark, no pointer, no table. A store only knows more about its own write log.
+
+**What is built** (`crates/core/src/wal.rs`, `store.rs`; the rules for the next agent: `crates/core/docs/agent-storage.md`, "References").
+
+1. **A reference for each pending span** (D98). The file of the log, the first byte of the span's JSON, its length, a CRC32 of these bytes: 24 bytes, on the fact of the span from `apply` to its commit. A record of spans is made span by span, with the same bytes as before (test: the bytes of serde for the whole record). A replay gives the same places (`RawValue`).
+2. **The read-back of one span**, through a file handle of its own, by a read at a place. A try that fails is made a second time with a new handle.
+3. **The mark `wal/DAMAGED`** (D99). The bytes come back and are not what was written (checksum; the file ends before the span; the file is gone), two times: the store fails, and the mark is written and flushed, the file and then the folder, before the failure is reported. It names the file, the record number and the byte range. No open gets past it, writer or read-only; no open changes a file of the log folder; no log file goes while it is there. A read call that fails two times leaves no mark, and the next open applies the log again.
+4. **The spool** (D100), for a store with references and `Durability::None`: `spool/` in the store folder, the record and the code of the log, no flush. Emptied by every writer `open` after the writer lock, never read by an open, gone at each commit, in no commit point (so never on S3: the uploader copies the files that the two `meta.json` name, `crates/s3/src/writer.rs` `names`).
+5. **An append that fails fails the store** (D101), under the lock of the log, and a caller that already waited for that lock is refused.
+6. **A test-only call** that reads every pending span back (`testing::read_back`), and a check that does it before each commit (`testing::READ_BACK`).
+
+**Only a store that has or makes pieces pays** (D98, D100; the design, 3.2 and 9). A store with the cut switch off and `next_piece` 0 keeps no reference, writes no spool, and writes the same bytes into its log as `main` (test `only_a_store_with_pieces_keeps_references`: the two log files are equal byte for byte). What is new on its write path, by reading the code: one more look at the failed state under the lock of the log for each batch, the place of the record that `append` gives back, and two checks for each span in `normalize`. So `magpie-server import` and a bulk load with `Durability::None` write a spool only when the store cuts texts. What the references and the spool cost a store that cuts is the subject of the timed run: **not measured**.
+
+**The read-back equivalence: no span differed, after one finding.** In the model test every store, the crash copies and the stores that an export is loaded into too, reads every pending span back before each commit, also the commits of `Store::open` (a replay), and compares it with the span that the writer thread was given: every field, the three costs bit for bit (D103). The first run failed in four cases at once: a span with `attributes: null` (or `events: null`) was `Some(null)` for the writer and `None` in its log record, because JSON has one form for both. The document was the same; no answer was wrong. `Span::normalize` now makes both not set (D102). After that, no span differed in any run of this section.
+
+| Spans read back and compared, by kind (`testing::READ_BACK_DONE`) | `model_small` alone | `model_cut` alone |
+|---|---|---|
+| from the write log, `Durability::Os` | 1,152 | 1,027 |
+| from the write log, `Durability::Disk` | 124 | 95 |
+| from the spool (`Durability::None`) | 1,226 | 1,207 |
+| in a replay (the commit inside `Store::open`) | 74 | 99 |
+| of a batch larger than `max_queued_bytes` | 1,807 | 1,479 |
+
+One run each on 2026-12-02 (`/tmp/anu72-3a1-verify/model-small-alone.log`, `model-cut-alone.log`: not kept in the repo; the command prints them: `cargo test --release -p magpiedb --test model model_small -- --nocapture`). The counts move from run to run (an earlier run of `model_small`: 1,177, 130, 1,226, 102, 1,806). Both tests fail under 30 for a kind. Every model test of the file has the check on (`model_long`, `model_retention`, `model_big_traces`, `model_deletes`, the concurrent writers), in all three modes of the suite.
+
+**The tests by name** (`crates/core/tests/references.rs`: 17 tests, two of them the child halves; `wal.rs`: 7 unit tests, 4 of them new).
+
+| Test | What it shows |
+|---|---|
+| `only_a_store_with_pieces_keeps_references` | No reference, no spool and the same log bytes for a store with no piece; references for a store that HAS pieces and makes none |
+| `pending_spans_are_read_back` | For each durability: the pending spans in the order of the queue, without the versions that an `upsert` or a `delete_trace` took away; the cost as it was settled; the store gives the same spans after the commit; one batch larger than `max_queued_bytes` |
+| `a_bad_checksum_at_read_back_marks_the_store` | `Durability::Disk`, two answered writes, one letter of the first changed on disk (the JSON stays good JSON). The commit fails; the store refuses writes; the mark is there, flushed, and names file, record and byte range; the log file has every byte of the second write; a writer open and a read-only open are refused with an error that names the mark and says what to do; no file of the log folder changed |
+| `a_marked_store_opens_after_the_mark_is_removed` | Then the store opens by the rule of `Wal::open`: the damaged record ends its file, the write after it is given up, the commit before is there |
+| `a_transient_read_failure_replays` | One read call fails: the second try reads the span. Two fail: the store fails, no mark, the next open has every answered write |
+| `inflight_submit_after_partial_append_is_refused` | For the log and for the spool: the append of one caller stops after a part of its record; a second caller that already waited for the lock of the log is refused and appends nothing |
+| `log_rotation_with_a_queued_tail` | For the log and for the spool: a commit while a later batch is in the queue; the file stays until the commit that holds that batch, and its spans are read back from it |
+| `repair_keeps_the_references` | A child process stops between the two commits. The next open takes the traces commit back and applies the log again; the four pending spans of the replay are read back and are the spans applied |
+| `second_writer_cannot_clear_spool` | A second writer (refused) and a read-only open leave every byte of the spool; the live store still reads its spans back; a commit point names no file of `spool/` or `wal/` |
+| `spool_full_disk_before_ack` | An append to the spool that fails refuses the write and fails the store |
+| `an_interrupted_spool_record` | A part of a record at the end of the spool: the running store reads back the spans of its whole records only; an open of a copy of the folder, with any durability, applies nothing of the spool and empties it |
+| `spool_cleanup_after_kill` | A child process is stopped with whole records in its spool. A read-only open leaves them; the next writer empties the spool and is at the last commit |
+| `damaged_bytes_in_the_spool_leave_no_mark` | The store fails; no mark; the next open is the last commit |
+| `a_span_read_back_is_not_priced_or_masked_again` | A replay by a store with a price table and a mask policy that the store which wrote the record did not have: the span read back is the span of the record |
+| `a_failed_store_does_not_commit_on_the_timer` | See "bugs of `main`", 2 |
+
+`tear_log` and `torn_record_does_not_hide_later_log_files` pass unchanged (`git diff 4adb084 -- crates/core/tests/model.rs`: the two functions are not in the diff). The checked length: `a_record_too_long_for_its_length_field_is_refused` holds `record_len` at `u32::MAX` and at one more, and the length of a span in a reference is made by that function. A span of 4 GiB was not made in a test.
+
+**Bugs of `main`, found by this work.** Each was seen to fail first.
+
+| # | What was wrong | Seen | The fix |
+|---|---|---|---|
+| 1 | **An append to the write log that failed did not fail the store.** A part of the record stayed in the file, the next caller's record went after it, that caller was answered, and at the next open the cut record ended its file: the answered write was gone. A caller that had passed its look at the failed state did the same | `inflight_submit_after_partial_append_is_refused` with the code of `main` put back (planted bug 14): "the caller that waited was answered with success ... after a reopen its write is gone" | D101 |
+| 2 | **A store that had failed still committed on its commit timer.** After an error in `apply` a part of a batch was in the index; the timer committed it with the number of the whole record; the log file went, and the rest of the answered write with it | `a_failed_store_does_not_commit_on_the_timer`: 1 span of 3 after a reopen, before the fix | D104 |
+| 3 | A span with `attributes: null` or `events: null` was `Some(null)` for the writer and `None` in its log record. No answer was wrong (the document is the same); a read-back could not be compared value for value | the model test, in the first run of the read-back check (four cases) | D102 |
+
+Bug 1 needs an append that fails (a full disk, an I/O error); bug 2 an error in the writer thread and a commit timer. Nothing is published: no user had them.
+
+**Planted bugs: 28, all caught on the final code.** `results/anu72-step3/plant-3a1.py` plants one bug at a time (a bug can be several edits), runs the unit tests of `wal.rs`, `tests/references.rs` and `model_small`, and puts the files back; the rows are in `results/planted-bugs-anu72-step3.jsonl` with `"step": "3a-1"`. Bugs 1 to 13 are the twelve of the design (the twelfth is two: masked again, priced again). 14 and 15 are the code of `main` for bugs 1 and 3 above, and 28 for bug 2.
+
+**The first run caught 27 of 28, and it made the check stronger.** Bug 27 (a reference stays on a fact after its commit) was caught by no test, and bug 24 (the references of one batch in the other order) only by `tests/references.rs`, not by the model test: the check compared the span behind a reference with the span applied for that reference, not with the fact that holds the reference. Now the check ties a reference to the trace id, the span id and the start of its fact, and refuses a reference on a fact that goes into the cache. Then all 28 were planted again on the final code: the table.
+
+| # | Bug | Caught by |
+|---|---|---|
+| 1 | A reference points to the record, not to the span | 13 tests of `tests/references.rs`; `model_small` |
+| 2 | The checksum of a span read back is not checked | `a_span_is_read_back_by_its_reference`; 3 tests of `tests/references.rs` |
+| 3 | The read uses the handle that appends (a seek on it: the next record goes to the place where the read ended) | 5 tests of `tests/references.rs`; `model_small` |
+| 4 | A reference into a file that `committed` already deleted: the file of a queued tail goes with the commit before it | `a_span_is_read_back_by_its_reference`, `the_mark_and_the_spool`; `log_rotation_with_a_queued_tail`; `model_small` |
+| 5 | The mark is written and not flushed (the file) | `the_mark_and_the_spool`; `a_bad_checksum_at_read_back_marks_the_store`, `a_marked_store_opens_after_the_mark_is_removed` |
+| 6 | `open` looks for the mark after `Wal::open` (which then does not look itself) | `the_mark_and_the_spool`; `a_bad_checksum_at_read_back_marks_the_store` |
+| 7 | A read-only open ignores the mark | `a_bad_checksum_at_read_back_marks_the_store` |
+| 8 | A failed read call writes the mark | `a_span_is_read_back_by_its_reference`; `a_transient_read_failure_replays` |
+| 9 | With `Durability::None` no spool is written | 9 tests of `tests/references.rs`; `model_small` |
+| 10 | The spool is replayed at `open` | `the_mark_and_the_spool`; 4 tests of `tests/references.rs` |
+| 11 | A second writer that is refused empties the spool (the spool is emptied before the writer lock) | `second_writer_cannot_clear_spool`; `model_small` |
+| 12 | A span read back is masked again | `a_span_read_back_is_not_priced_or_masked_again` |
+| 13 | The cost of a span read back is settled again | `a_span_read_back_is_not_priced_or_masked_again` |
+| 14 | The code of `main`: an append that fails does not fail the store, and the next record goes into the file after the cut one | `no_record_follows_an_append_that_failed`, `the_mark_and_the_spool`; `inflight_submit_after_partial_append_is_refused`, `spool_full_disk_before_ack` |
+| 15 | The code of `main`: `attributes: null` and `events: null` stay Some(null) for the writer, and the log record holds None | `model_small` |
+| 16 | No second look at the failed state under the lock of the log (the failed state is set, but a caller that waited does not see it) | `no_record_follows_an_append_that_failed`, `the_mark_and_the_spool`; `inflight_submit_after_partial_append_is_refused` |
+| 17 | The mark is written and its folder is not flushed | `the_mark_and_the_spool`; `a_bad_checksum_at_read_back_marks_the_store`, `a_marked_store_opens_after_the_mark_is_removed` |
+| 18 | A read-only open empties the spool | `second_writer_cannot_clear_spool`, `spool_cleanup_after_kill`; `model_small` |
+| 19 | A writer `open` does not empty the spool | `the_mark_and_the_spool`; `an_interrupted_spool_record` |
+| 20 | A commit deletes log files while the mark is there | `the_mark_and_the_spool` |
+| 21 | Damaged bytes in the spool leave the mark | `damaged_bytes_in_the_spool_leave_no_mark` |
+| 22 | A reference does not count the place of its record in the file (right for the first record of a file only) | `a_span_is_read_back_by_its_reference`; 6 tests of `tests/references.rs`; `model_small` |
+| 23 | The place of the next record is not set back to 0 in a new file | `a_span_is_read_back_by_its_reference`, `the_mark_and_the_spool`; 6 tests of `tests/references.rs`; `model_small` |
+| 24 | The spans of a batch get the references of the batch in the other order | 5 tests of `tests/references.rs`; `model_small` |
+| 25 | In a replay the place of a span does not count the header of its record | `a_record_of_spans_is_coded_span_by_span`, `a_span_is_read_back_by_its_reference`; 5 tests of `tests/references.rs`; `model_small` |
+| 26 | A replayed record gets the place of the record after it | `a_span_is_read_back_by_its_reference`; 5 tests of `tests/references.rs`; `model_small` |
+| 27 | The reference of a span stays on its fact after the commit (it goes into the cache) | 8 tests of `tests/references.rs`; `model_small` |
+| 28 | A failed store commits on the commit timer (the code of `main`) | `a_failed_store_does_not_commit_on_the_timer` |
+
+**All suites on the final code** (code at `92b8837`; each log read; one script ran them one after the other, while the second planted run used a copy of the checkout: nothing here is a time).
+
+| Suite | Switches off | `MAGPIE_TESTING_CUT_TEXTS=1` | cut and `MAGPIE_TESTING_SCAN_SEARCH=1` |
+|---|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 208 passed, 0 failed, 11 ignored (17 files) | 208, 0, 11 | 208, 0, 11 |
+| `cargo test --release -p magpie-server` | 55 passed, 0 failed | 55, 0 | not run |
+| S3 on MinIO (`--test s3`, `S3_TESTS=require`) | 9 of 9 | 9 of 9 | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks | 22 of 22 (`CUT=1`) | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576 live` | 12 of 12 | 12 of 12 (`CUT=1`) | not run |
+| `bench/import/run.sh dev 256` | 8 of 8 checks, the two exports equal | 8 of 8, equal (the import store has a spool) | not run |
+| `magpie-stress crash --durability disk --n 20` | 20 kills, 0 of 710 answered writes lost | `--cut`: 0 of 694 | not run |
+| `magpie-stress crash --durability os --n 20` | 0 of 952 | `--cut`: 0 of 935 | not run |
+| `magpie-stress crash --durability none --n 20` | pass: after each kill the store is one whole state of the model (55 of 686 answered writes were not committed and are gone, as a store with no log says) | `--cut`: pass (71 of 741). This run does not show that the spool stays away: a spool that came back would be a later whole state. `spool_cleanup_after_kill`, `an_interrupted_spool_record` and planted bug 10 show that | not run |
+
+Once, with the switches off: Node 273 of 273 (`npm ci && npm run build && npm test`), Python 24 of 24, `node bench/node/run.mjs dev` and `bench/python/run.py dev` (all checks `ok=true`), `cargo test --release -p magpie-bench` 11 of 11, `cargo check --workspace --all-targets` 0 warnings. The crash results: `results/anu72-step3/stress-crash-3a1-*.json`. The other logs were read and are not kept. An import with the cut switch on has the folder `spool/`, and an import with it off has none (looked at by hand on two store folders).
+
+**What differs from the design** (version 7).
+
+1. The tests are in `tests/references.rs`, not in `tests/pieces.rs`: they are about the log, and their switches are for one thread or one store.
+2. There is no forced rebuild yet. Where the design's test text says "a forced rebuild reads it", the test uses `testing::read_back` or the check of `testing::READ_BACK` in the commit.
+3. The equivalence is checked inside the store (the writer compares with the span it was given), not by the model test from outside: the commit of a replay is inside `Store::open`, where no test can stand.
+4. A file that is gone, or that ends before the span, is damage too and leaves the mark (the design named the checksum and the length). When one try fails in the read call and the other gets wrong bytes, no mark is written.
+5. A reference does not hold the record number. The mark finds it by a walk over the headers of the file; if a header on the way cannot be read, the mark says so and still names the file and the byte range.
+6. The reference is behind one pointer on the fact (`SpanFact::at`): 8 bytes on every fact, 24 more for a pending one. `FACT_BYTES` did not change; a span with a reference counts 32 bytes more (`REF_BYTES`).
+7. The spool holds the records of spans only: no record of a score, a `delete_trace`, a drop or a delete.
+8. The rule "an append that fails fails the store" holds for every store with a log, with or without pieces: it is a bug of `main`. The log also refuses by itself (`Wal::broken`), so the writer thread's own append (the retention timer) is covered too.
+9. `second_writer_cannot_clear_spool` opens the second writer in the same process (the writer lock excludes there too); `spool_cleanup_after_kill` and `repair_keeps_the_references` use a child process.
+10. The counts of the read-back are their own list (`testing::READ_BACK_DONE`), not in `testing::WORK`, whose eight names are in result files.
+11. A replay finds the places of the spans with `RawValue` (the feature `raw_value` of `serde_json`), for any layout of the JSON.
+12. The brief of this change said "the import now writes a spool". It does only for a store that has or makes pieces, as the design says (3.2, 9).
+
+**A flaky test, found and closed: not the engine, a limit of the writer lock that F61 names.** `tests/references.rs` failed in 3 of 80 runs, each time in another test, with "another writer has this store open" at a reopen right after a drop. A test that starts a child process gives the child, from its start to its `exec`, a copy of every open file of the test process, also of the lock file of another test's store; the lock of the operating system is held while the copy lives. 0 failures in 120 runs without the two tests that start a child; 0 in 120 after the change (a test starts its child while no other test of the file runs). (The built test file run in a loop: `for i in $(seq 80); do target/release/deps/references-*; done`, counted by exit status; the outputs are not kept.) For the product it means: a process that has stores open and starts a child process can get a writer `open` refused for a moment after a close of the same folder. `magpie-server` starts no child process. Some names in the first planted run are such failures (`a_transient_read_failure_replays` under bugs 12 and 19): one more reason for the second run.
+
+**Limits, and what is not done.**
+- **Nothing is timed.** The rules of the gate (a load more than 5% slower, an import with the spool more than 10% slower: stop) are open until `timed-3a1.sh` has run.
+- "The mark is flushed" is tested by a count of the flush calls of the mark and of its folder, not by a power cut.
+- The mark is a file of the local folder: a reader on S3 (`open_on`) does not see it (the design, 3.8 point 8).
+- A record whose file name is not a name that this code makes gets no references (its spans cannot be read back). No code makes such a file.
+- The privacy tests of the design's 12.3 for the spool (`the_bytes_are_gone_after_a_purge`, `nothing_private_reaches_the_store` with the spool as a named place) are in the list of change 3a-2. Today both tests read every file under the store folder, the spool too, and they pass with the cut switch on.
+- One machine, macOS. Linux by the same system calls, not run. Windows not built (`read_at` has a Windows form that was not compiled).
+
+**Decisions: D98 to D104.**

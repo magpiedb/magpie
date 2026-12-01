@@ -5,6 +5,7 @@ Read the root `AGENTS.md` first. This file has the facts of the whole engine. Fo
 ```
 crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77); src/cut.rs: the cut of a long text into pieces, the one copy of the rules (D84); tests/pieces.rs: the file format of pieces, schema 10 (D80 to D82), and the cut with every piece own behind a test switch (ANU-72 build step 2, D84 to D88, F58)
                     ANU-72 build step 3, gates 1 and 2 (F60, D90 to D96): schema 11; src/cut.rs also has the identity of a piece; src/scan.rs: the scan search of pieces behind a test switch, and the test-only list of the pieces of a store; tests/pieces.rs also has the gap of 64 with its guard and the scan search
+                    ANU-72 build step 3, change 3a-1 (F62, D98 to D104): src/wal.rs also has the reference of a pending span into the write log, the read-back of one span, the mark `wal/DAMAGED` and the spool; tests/references.rs: these four, and an append that fails
 ```
 
 ## The store
@@ -29,7 +30,10 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 
 - A planted bug that the model test catches can be caught by luck. After any change of the generator, plant the bugs again. Each rule needs a kind of its own that is made often (`INSIDE_KINDS`, test `inside_text_kinds`).
 - A test must not need a write rate: other agents' disk flushes make writes 5 times slower. Wait for a count of writes.
+- A test that starts a child process (`Command`) gives the child, from its start to its `exec`, a copy of every open file of the test process: also of the writer lock file of a store that another test of the same file has open, and the lock stays held while the copy lives. A test that drops a store and opens it again in that moment is refused ("another writer has this store open"). `tests/references.rs` failed that way in 3 of 80 runs, each time in another test (0 of 120 without the two tests that start a child, 0 of 120 after the fix): there a test starts its child while no other test of the file runs (`CHILDREN`, `together`, `child`). `close()` is slow enough that the older files with child tests did not show it; a failed store that is dropped is fast.
+- A test that needs the writer thread to have a batch before the store fails must ask the writer something first (`testing::read_back`, `commit`): the writer thread takes no batch once the store has failed, and a `write` returns before the writer has the batch.
 - A test that reads every file of an open store must skip a file that is gone at the read: Tantivy removes temporary files (`.managed.json.*.tmp`) at any time.
+- `store.rs` has `tantivy::schema::Value` in scope, and with it `as_str()` on a `&&String` gives an `Option<&str>` (the error then names `Option<&str>` where a `&str` is wanted). Write `String::as_str(k)`.
 - A `\u2028` typed in a tool command can arrive as the raw character. Write `\u{2028}` in Rust and JS and `\N{LINE SEPARATOR}` in Python, then scan the changed files for the raw character.
 - A `\u0040` typed in a tool command arrives as `@` (as with `\u2028`, above): build such a text with `chr(92)` in Python, or write the file with the editor tool, then grep the file for it.
 - See `bindings/AGENTS.md`: the order of the shared query examples.

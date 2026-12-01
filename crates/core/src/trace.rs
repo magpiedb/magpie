@@ -103,6 +103,10 @@ pub(crate) struct SpanFact {
     /// of an earlier commit (the index has its texts), or a span with no text. One pointer: the cache holds the
     /// facts of many spans (two texts in the struct made it 48 bytes larger).
     pub texts: Option<Box<[Box<str>; 2]>>,
+    /// Where the JSON of the span is in the write log or the spool (wal.rs `Ref`), for a store that keeps
+    /// references (ANU-72, docs/DESIGN-PIECES.md 3.8). Only on a span written since the last commit: `apply` sets
+    /// it, the commit takes it away. One pointer, as `texts`: the cache holds facts with none.
+    pub at: Option<Box<crate::wal::Ref>>,
 }
 
 impl SpanFact {
@@ -115,6 +119,7 @@ impl SpanFact {
             + self.tags.capacity() * size_of::<String>()
             + self.tags.iter().map(String::capacity).sum::<usize>()
             + self.texts.as_ref().map_or(0, |t| size_of::<[Box<str>; 2]>() + t[0].len() + t[1].len())
+            + self.at.as_ref().map_or(0, |_| size_of::<crate::wal::Ref>())
     }
     /// Bytes of the two previews that came with the span (0 for a span of an earlier commit).
     pub fn text_bytes(&self) -> usize {
@@ -151,6 +156,7 @@ impl SpanFact {
             has_input: !s.input.is_empty(),
             has_output: !s.output.is_empty(),
             texts: (!s.input.is_empty() || !s.output.is_empty()).then(|| Box::new([kept(&s.input), kept(&s.output)])),
+            at: None,
         }
     }
 }
@@ -608,6 +614,7 @@ impl FactColumns {
             has_input: self.has_input.first(doc).unwrap_or(false),
             has_output: self.has_output.first(doc).unwrap_or(false),
             texts: None,
+            at: None,
         })
     }
 }
@@ -872,6 +879,7 @@ mod tests {
             // A span of an earlier commit (only the index has its texts), or a new one with its texts at hand
             // (each says which span and which random draw).
             texts: (r.below(3) > 0).then(|| Box::new([format!("in of {span_id} {}", r.below(1000)).into(), format!("out of {span_id} {}", r.below(1000)).into()])),
+            at: None,
         }
     }
 
