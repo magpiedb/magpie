@@ -2917,3 +2917,35 @@ Where the bytes of `small` went: only 46% of its seams are the first of their tw
 **Limits.** One machine. Throw-away indexes, no deletes, no `upsert`, no merge that changes the order of documents. The bench's needles. `contains` with several pieces and `prefix`: not in the bench.
 
 **Decision: D89.**
+
+## F61. One writer for a store folder: seven ways a second writer, or a store that closed in a failure, lost or damaged accepted data. All closed, each with a test that fails without its fix
+
+**Status: FIXED and TESTED. Five reviews by a second model.** Date: 2026-12-01. Code at `c03d8cd`. Not a result of a benchmark: bugs of the product as it was, found while the design of pieces (ANU-72) was reviewed, and then by the reviews of the fixes. No user had them: nothing is published. One machine (macOS); Linux by the same system calls, not run; Windows not built.
+
+**What was wrong.** "One store = one directory = one writer process" was kept only by the two writer locks of Tantivy, which an open asks for late: before them it makes the indexes of a new folder, reads the commit numbers and opens the write log. And a store that closed after a failure did not always wait for its merges.
+
+| # | Case of `crates/core/tests/second_writer.rs` | What happened | Seen to fail without the fix |
+|---|---|---|---|
+| 1 | `gap` | A second writer read the commit number; the live store committed and accepted one more write; the second writer opened the write log with its old number, saw a gap, took the live store's log file for covered by the last commit and deleted it. It was then refused. After a crash of the live store the accepted write was gone | Yes: 0 spans of 1 |
+| 2 | `truncate` | The same, with the second writer just before it makes the new log file, which has the name of the live store's empty current file: it cut the file after the live store had written into it | Yes |
+| 3 | `stale` | A writer read the commit number, the first store committed once more and closed, the writer then got the folder with the old number: its first write got a record number that the last commit already had, and a replay after a crash left it out | Yes |
+| 4 | `create` | Two writers on a new folder: one put the empty `meta.json` of a new index over the one of the other's first commit, and was refused only after that | Yes: the committed trace was gone |
+| 5 | `panic` | The writer thread panicked while a merge ran. The store closed with no wait for the merge (Tantivy's drop of an index writer does not wait); a new store opened, committed and closed; the old merge then saved its `meta.json` over the new one. The next open failed: a file was missing | Yes: `FileDoesNotExist` |
+| 6 | `disk-error` | The same end, when an indexing thread failed (a folder that cannot be written): Tantivy's own wait for merges returns that error BEFORE it has waited | Yes: the old merge was not refused |
+| 7 | `unfinished-download` | A folder where a download of the S3 writer had not finished could be opened as a plain store, which committed; the download, run again, put the store of the bucket over that commit (reproduced by the reviewer against MinIO) | Yes |
+
+Also found and fixed on the way: a batch whose JSON is 4 GiB or more got a wrapped length in its log record, and the next open took it and every accepted write after it for damage (`wal.rs`, `record_len`); the same cast for a trace id in the run files of the import; an S3 start on an empty folder that the new lock file made "not empty" (a bug of the first fix, found by the second review before it was merged); the public `magpie_s3::restore` ran with no lock.
+
+**The fix: three things** (`crates/core/docs/agent-storage.md` has the rules).
+1. **`WriterLock`**: a lock of the operating system on `.magpie-writer.lock`, the FIRST thing of a writer `Store::open`, held until the store is gone. Cases 1 to 4. The S3 writer takes it while it decides and downloads; `magpie_s3::restore` does its whole work under it and refuses a folder that is a store.
+2. **`Drained`**: every index writer of a store waits for its merges when it goes away, also in a panic and on an error in `open`. Case 5.
+3. **`Fence`**: every change of a file through the store's folder type (`IndexDir`: a file made, a file deleted, a `meta.json` saved) is refused once the store is closed, and the lock closes the fence before it frees the folder. This holds when Tantivy's wait does not (case 6).
+And `Store::open` (writer, read-only, `open_on`) refuses a folder with the mark of a download that did not finish (case 7).
+
+**Tests on the final code** (each log read): the seven cases pass; all 25 suites pass: core 173, server 55, Node 270, Python 24, S3 on MinIO 9 of 9 (with `a_download_needs_the_folder`), the same with the cut switch on (core 173, server 55, S3 9), the bench checks (22 of 22, live 12 of 12, with the cut too), the import proof, the big trace, the crash test: 20 kills each, 0 of 57 (disk) and 0 of 137 (os) acknowledged writes lost, and with `--cut` 0 of 688 and 0 of 936; 0 warnings.
+
+**What was NOT changed, on purpose.** `Wal::open` still ends a log file at its first cut or damaged record and goes on with the next files (point-in-time recovery). A review asked for an error there; after a power loss with `Durability::Os` the unsynced end of a log can look like that, and a store must come back after a power cut. The model test's `tear_log` is that contract.
+
+**Limits.** A file system where `flock` does not exclude (some network file systems) is not covered. A child process that inherits the open lock file keeps the lock. `close` waits, with no time limit, for a change of a file that is in work: a disk that hangs makes `close` hang (nothing is lost: the folder stays taken). Not tested: several indexing threads where one fails while another has a file open (covered by the same code, read in Tantivy 0.27, not run); a close that comes while a change of a file already holds the fence; root (the case `disk-error` says "NOT RUN" then). No time was measured: the fence is one lock taken for each file made, deleted or saved; the speed test of the next change (gates 1 and 2 of pieces) compares against `main` before this fix too.
+
+**Decision: D97.**
