@@ -15,6 +15,27 @@ use std::sync::Arc;
 
 use magpiedb::*;
 
+/// A child process has, from its start to its `exec`, a copy of every file that this process has open: also of the
+/// lock file of a store that another test has open. The lock of the operating system stays held while that copy
+/// lives. A test that drops its store and opens it again in that moment is refused ("another writer has this
+/// store open"). Seen: 3 runs of this file in 80 failed that way, each in another test, and 0 in 120 without the
+/// two tests that start a child (`crates/core/docs/agent-storage.md`: what the writer lock does not cover).
+/// So: a test that starts a child process does it while no other test of this file runs (`alone`), and every
+/// other test holds `together` from its first line to its end.
+static CHILDREN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn together() -> std::sync::RwLockReadGuard<'static, ()> {
+    CHILDREN.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs the test `child` of this file in a process of its own, with `var` set to `d`. It must stop itself.
+fn child(name: &str, var: &str, d: &Path) -> Result<()> {
+    let _alone = CHILDREN.write().unwrap_or_else(|e| e.into_inner());
+    let out = std::process::Command::new(std::env::current_exe()?).args([name, "--exact", "--test-threads=1", "--nocapture"]).env(var, d).output()?;
+    assert!(!out.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+    Ok(())
+}
+
 fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("magpie-references-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -104,6 +125,7 @@ fn wait_for(hold: &testing::Hold) {
 /// always did: no reference, no file in a spool, and the same bytes in its write log.
 #[test]
 fn only_a_store_with_pieces_keeps_references() -> Result<()> {
+    let _together = together();
     let log_of = |tag: &str, cut: bool| -> Result<Vec<Vec<u8>>> {
         let d = dir(tag);
         testing::CUT_TEXTS.set(cut);
@@ -155,6 +177,7 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
 /// that `apply` got. Then one batch larger than `max_queued_bytes`.
 #[test]
 fn pending_spans_are_read_back() -> Result<()> {
+    let _together = together();
     for (durability, name) in [(Durability::Os, "os"), (Durability::Disk, "disk"), (Durability::None, "none")] {
         let d = dir(&format!("pending-{name}"));
         let prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-4o": {"input": 2.5, "output": 10}}}"#).unwrap();
@@ -258,6 +281,7 @@ fn damaged_store(tag: &str) -> Result<(PathBuf, String, Vec<u8>, usize)> {
 /// file of the log folder.
 #[test]
 fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
+    let _together = together();
     let (d, name, bytes, _) = damaged_store("bad-checksum")?;
     let log = files(&d, "wal");
     let on_disk = &log.iter().find(|f| f.0 == name).expect("the log file is gone").1;
@@ -276,6 +300,7 @@ fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
 /// the write after it in that file is given up. What was committed is there, and the store takes writes again.
 #[test]
 fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
+    let _together = together();
     let (d, ..) = damaged_store("mark-removed")?;
     std::fs::remove_file(d.join("wal/DAMAGED"))?;
     let st = open(&d, opts(Durability::Disk), true)?;
@@ -293,6 +318,7 @@ fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
 /// again: every answered write is there.
 #[test]
 fn a_transient_read_failure_replays() -> Result<()> {
+    let _together = together();
     for fail in [1, 2] {
         let d = dir(&format!("transient-{fail}"));
         testing::FAIL_READS.set(fail);
@@ -327,6 +353,7 @@ fn a_transient_read_failure_replays() -> Result<()> {
 /// that is answered there loses its write. For the write log, and for the spool.
 #[test]
 fn inflight_submit_after_partial_append_is_refused() -> Result<()> {
+    let _together = together();
     for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
         let d = dir(&format!("inflight-{sub}"));
         let st = Arc::new(open(&d, opts(durability), false)?);
@@ -375,6 +402,7 @@ fn inflight_submit_after_partial_append_is_refused() -> Result<()> {
 /// it, and the file must stay until the commit that holds the later batch: its references name the file.
 #[test]
 fn log_rotation_with_a_queued_tail() -> Result<()> {
+    let _together = together();
     for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
         let d = dir(&format!("rotation-{sub}"));
         let hold = Arc::new(testing::Hold::default());
@@ -427,11 +455,8 @@ fn repair_keeps_the_references_child() -> Result<()> {
 #[test]
 fn repair_keeps_the_references() -> Result<()> {
     let d = dir("repair");
-    let out = std::process::Command::new(std::env::current_exe()?)
-        .args(["repair_keeps_the_references_child", "--exact", "--test-threads=1", "--nocapture"])
-        .env("MAGPIE_REFERENCES_REPAIR", &d)
-        .output()?;
-    assert!(!out.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+    child("repair_keeps_the_references_child", "MAGPIE_REFERENCES_REPAIR", &d)?;
+    let _together = together();
     let st = open(&d, opts(Durability::Os), true)?;
     let n = testing::read_back_counts(&st);
     // The pending spans at the commit of the replay: a/u, a/s (the upsert), b/s (the upsert), c/s.
@@ -447,6 +472,7 @@ fn repair_keeps_the_references() -> Result<()> {
 /// commit point, so no uploader (S3) copies it.
 #[test]
 fn second_writer_cannot_clear_spool() -> Result<()> {
+    let _together = together();
     let d = dir("second-writer");
     let live = open(&d, opts(Durability::None), false)?;
     live.write(vec![sp("a", "s", 1, "one")])?;
@@ -498,6 +524,7 @@ fn cut_spool(tag: &str) -> Result<(Store, PathBuf)> {
 /// of a record the place of the next one is not known.
 #[test]
 fn spool_full_disk_before_ack() -> Result<()> {
+    let _together = together();
     let (st, d) = cut_spool("spool-full")?;
     for e in [err(st.write(vec![sp("x", "s", 9, "late")])), err(st.upsert(vec![sp("x", "s", 9, "late")])), err(st.commit())] {
         assert!(e.contains("failed earlier"), "{e}");
@@ -516,6 +543,7 @@ fn spool_full_disk_before_ack() -> Result<()> {
 /// durability, and empties it.
 #[test]
 fn an_interrupted_spool_record() -> Result<()> {
+    let _together = together();
     let (st, d) = cut_spool("spool-cut")?;
     assert_eq!(ids(&testing::read_back(&st)?), [("a", "s"), ("a", "t")]);
     for (durability, name) in [(Durability::None, "none"), (Durability::Os, "os")] {
@@ -538,6 +566,7 @@ fn an_interrupted_spool_record() -> Result<()> {
 /// open of a store with no log: its last commit.
 #[test]
 fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
+    let _together = together();
     let d = dir("spool-damaged");
     let st = open(&d, opts(Durability::None), false)?;
     st.write(vec![sp("c", "s", 1, "committed")])?;
@@ -569,6 +598,7 @@ fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
 /// log file would go, and the other two spans with it.
 #[test]
 fn a_failed_store_does_not_commit_on_the_timer() -> Result<()> {
+    let _together = together();
     let d = dir("failed-timer");
     testing::FAIL_APPLY.set(true);
     let st = open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(50)), ..opts(Durability::Os) }, false);
@@ -611,11 +641,8 @@ fn spool_cleanup_after_kill_child() -> Result<()> {
 #[test]
 fn spool_cleanup_after_kill() -> Result<()> {
     let d = dir("spool-kill");
-    let out = std::process::Command::new(std::env::current_exe()?)
-        .args(["spool_cleanup_after_kill_child", "--exact", "--test-threads=1", "--nocapture"])
-        .env("MAGPIE_REFERENCES_SPOOL", &d)
-        .output()?;
-    assert!(!out.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+    child("spool_cleanup_after_kill_child", "MAGPIE_REFERENCES_SPOOL", &d)?;
+    let _together = together();
     assert!(record_bytes(&d, "spool") > 0, "the kill left no record in the spool: the test proves nothing");
     // A read-only open first: it leaves the spool as it is.
     let spool = files(&d, "spool");
@@ -636,6 +663,7 @@ fn spool_cleanup_after_kill() -> Result<()> {
 /// the replay applies the record as it is, and the read-back must give the same span.
 #[test]
 fn a_span_read_back_is_not_priced_or_masked_again() -> Result<()> {
+    let _together = together();
     let d = dir("no-second-mask");
     let first = open(&d, opts(Durability::Os), false)?;
     let mut s = sp("t", "s", 1, "bob@example.com");
