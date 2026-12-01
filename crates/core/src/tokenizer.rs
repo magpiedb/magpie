@@ -36,8 +36,97 @@ pub const NAME: &str = "magpie";
 /// Words of this many bytes or more are not indexed.
 pub const MAX_WORD_BYTES: usize = 256;
 
+/// The plain analyzer: the words of a text. A query is tokenized with it (`Store::build`), never with the
+/// analyzer of the field (`field_analyzer`): that one adds marks that are not words.
 pub fn analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(WordTokenizer::default()).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
+/// The positions that an empty value of a text field takes (`GAP_MARK`). A phrase of this many positions or
+/// more is refused (`Store::build`): it could match over a gap.
+pub const GAP: usize = 1 << 12;
+/// The word at the last position of a value that ends with a word too long to index.
+pub const END_MARK: &str = "\u{2}";
+/// The one word of an empty value: a gap of `GAP` positions.
+pub const GAP_MARK: &str = "\u{3}";
+
+/// The analyzer of the text fields (`error`, `input`, `output`), registered under `NAME`. It gives the words of
+/// `analyzer()` at the same positions, and it makes the values of one field of one document follow each other
+/// with no hole (ANU-72, docs/DESIGN-PIECES.md 2.2: a text can be kept as several values, one for each piece).
+/// Tantivy starts the next value at the largest `position + position_length` of this one, plus 1 (Tantivy 0.27,
+/// postings_writer.rs, `index_text`). So:
+/// - every word has a `position_length` of 0: the next value starts right after the last word;
+/// - a value that ends with a word too long to index (the word has a position and no entry) gets `END_MARK` at
+///   that position, or the next value would start one position too early;
+/// - an empty value is one `GAP_MARK` that is `GAP - 1` positions long: the next value starts `GAP` positions
+///   later. The store writes no empty value today (a text that is empty has no value, `Fields::to_doc`).
+///
+/// The marks cannot come from text: the tokenizer makes words from letters, digits and the marks of scripts.
+/// For a field with one value, the words and positions in the index are those of `analyzer()`, plus the end mark
+/// (test `one_value_has_the_positions_of_the_plain_analyzer`).
+pub fn field_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Glue { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
+/// The tokenizer of `field_analyzer`: the words of the tokenizer inside, glued to the next value.
+#[derive(Clone)]
+struct Glue<T> {
+    inner: T,
+    out: Token,
+}
+
+struct GlueStream<'a, S> {
+    inner: S,
+    out: &'a mut Token,
+    /// 0: words. 1: an empty value. 2: done.
+    state: u8,
+    /// The position of the last word, and if that word is too long to index.
+    last: usize,
+    last_long: bool,
+}
+
+impl<T: Tokenizer> Tokenizer for Glue<T> {
+    type TokenStream<'a> = GlueStream<'a, T::TokenStream<'a>>;
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        GlueStream { inner: self.inner.token_stream(text), out: &mut self.out, state: text.is_empty() as u8, last: 0, last_long: false }
+    }
+}
+
+impl<S: TokenStream> TokenStream for GlueStream<'_, S> {
+    fn advance(&mut self) -> bool {
+        let mark = |out: &mut Token, text: &str, position: usize, length: usize| {
+            out.text.clear();
+            out.text.push_str(text);
+            (out.position, out.offset_from, out.offset_to, out.position_length) = (position, 0, 0, length);
+        };
+        match self.state {
+            0 if self.inner.advance() => {
+                // A copy: the tokenizer inside counts its positions in its own token.
+                let t = self.inner.token();
+                self.out.text.clear();
+                self.out.text.push_str(&t.text);
+                (self.out.position, self.out.offset_from, self.out.offset_to, self.out.position_length) = (t.position, t.offset_from, t.offset_to, 0);
+                // The filter after this tokenizer drops the word by this length (`RemoveLongFilter`).
+                (self.last, self.last_long) = (t.position, t.text.len() >= MAX_WORD_BYTES);
+            }
+            0 if self.last_long => {
+                mark(self.out, END_MARK, self.last, 0);
+                self.state = 2;
+            }
+            1 => {
+                mark(self.out, GAP_MARK, 0, GAP - 1);
+                self.state = 2;
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn token(&self) -> &Token {
+        self.out
+    }
+    fn token_mut(&mut self) -> &mut Token {
+        self.out
+    }
 }
 
 /// Han, Hiragana, Katakana: one word per character.
@@ -346,6 +435,225 @@ mod tests {
         // the length is that of the word after the three rules: 255 bytes kept, 256 dropped
         assert_eq!(w(&"ß".repeat(127)).len(), 1);
         assert_eq!(w(&"ß".repeat(128)).len(), 0);
+    }
+
+    /// (position, position length, word) of the analyzer of the text fields.
+    fn field_words(text: &str) -> Vec<(usize, usize, String)> {
+        let mut a = field_analyzer();
+        let mut ts = a.token_stream(text);
+        let mut out = vec![];
+        while ts.advance() {
+            out.push((ts.token().position, ts.token().position_length, ts.token().text.clone()));
+        }
+        out
+    }
+
+    /// Texts for the two tests below: fixed ones for each rule, and 3,000 made from parts by a fixed seed. Words,
+    /// words of 255, 256 and more bytes (ASCII, two bytes a letter, `ß` that is two letters after the case
+    /// rule) at the start, in the middle and at the end, JSON escapes, scripts without spaces, signs only, empty.
+    fn sample_texts() -> Vec<String> {
+        let long = |c: &str, bytes: usize| c.repeat(bytes / c.len());
+        let parts: Vec<String> = [
+            "refund", "Policy", "x", "42", "e-mail", "a_b", "tool.call", " ", "  ", ", ", ". ", "\n", "\\n", "\\\\n", "\\u00e9t", "\"", "{", "}", ":", "错误", "内存不足", "ひらがな", "ภาษาไทย", "ที่นี่",
+            "한국어를", "ខ្មែរ", "हिन्दी", "Straße", "ΣΊΣΥΦΟΣ", "İstanbul", "cafe\u{301}", "\u{200B}", "\u{2764}\u{FE0F}", "\u{2028}",
+        ]
+        .iter()
+        .map(|p| p.to_string())
+        .chain([long("b", 255), long("b", 256), long("q", 300), long("é", 254), long("é", 256), long("ß", 254), long("ß", 256), long("Z", 1000)])
+        .collect();
+        let big = long("k", 256);
+        let mut texts: Vec<String> = vec![
+            String::new(),
+            " ".into(),
+            "?!".into(),
+            "one".into(),
+            "one two three".into(),
+            big.clone(),
+            format!("{big} {big}"),
+            format!("{big} tail"),
+            format!("head {big}"),
+            format!("head {big} "),
+            format!("head {big}?!"),
+            format!("head {big} {big}"),
+            format!("head \\n{big}"),            // the word as written (257 bytes) and without the escape (256): both too long
+            format!("head \\n{}", long("k", 255)), // as written: 256 bytes, too long; without the escape: 255, kept
+            format!("{} {}", long("ß", 256), "x"),
+            format!("x {}", long("ß", 256)),
+            format!("ไทย{big}"),
+            format!("{big}错"),
+            format!("错{big}"),
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..3000 {
+            let n = next(12);
+            let mut t = String::new();
+            for _ in 0..n {
+                t.push_str(&parts[next(parts.len())]);
+                if next(3) > 0 {
+                    t.push(' ');
+                }
+            }
+            texts.push(t);
+        }
+        texts
+    }
+
+    /// The analyzer of the text fields gives the words of the plain analyzer at the same positions, each with
+    /// length 0, and after them an end mark if the last word is too long to index. An empty text is one gap mark.
+    #[test]
+    fn field_analyzer_words() {
+        let texts = sample_texts();
+        let (mut marks, mut long_not_last) = (0, 0);
+        for t in &texts {
+            let plain = words(t);
+            let field = field_words(t);
+            if t.is_empty() {
+                assert_eq!(field, [(0, GAP - 1, GAP_MARK.to_string())]);
+                continue;
+            }
+            // the words of the tokenizer before the long ones are dropped: is the last one too long?
+            let mut raw = WordTokenizer::default();
+            let mut ts = raw.token_stream(t);
+            let (mut last, mut any_long) = (None, false);
+            while ts.advance() {
+                let long = ts.token().text.len() >= MAX_WORD_BYTES;
+                (last, any_long) = (Some((ts.token().position, long)), any_long || long);
+            }
+            let mut want: Vec<(usize, usize, String)> = plain.into_iter().map(|(p, w)| (p, 0, w)).collect();
+            match last {
+                Some((p, true)) => {
+                    want.push((p, 0, END_MARK.to_string()));
+                    marks += 1;
+                }
+                _ => long_not_last += any_long as u32,
+            }
+            assert_eq!(field, want, "{t:?}");
+        }
+        // the samples have both cases often
+        assert!(marks >= 100 && long_not_last >= 100, "{marks} texts end with a long word, {long_not_last} have one elsewhere");
+        // the cases by hand
+        let big = "k".repeat(256);
+        assert_eq!(field_words(&format!("a {big}")), [(0, 0, "a".to_string()), (1, 0, END_MARK.to_string())]);
+        assert_eq!(field_words(&format!("a {big} b")), [(0, 0, "a".to_string()), (2, 0, "b".to_string())]);
+        assert_eq!(field_words(&format!("a {big}?! ")), [(0, 0, "a".to_string()), (1, 0, END_MARK.to_string())]);
+        // the word without its escape is kept: it is at the last position, so no mark
+        assert_eq!(field_words(&format!("a \\n{}", "k".repeat(255))), [(0, 0, "a".to_string()), (1, 0, "k".repeat(255))]);
+        assert_eq!(field_words("?!"), []);
+    }
+
+    /// Every (word, document, positions) of an index, for one field.
+    fn postings(searcher: &tantivy::Searcher, field: tantivy::schema::Field) -> std::collections::BTreeMap<(String, u32), Vec<u32>> {
+        use tantivy::{postings::Postings as _, DocSet as _};
+        let mut out = std::collections::BTreeMap::new();
+        assert_eq!(searcher.segment_readers().len(), 1);
+        let inv = searcher.segment_reader(0).inverted_index(field).unwrap();
+        let mut terms = inv.terms().stream().unwrap();
+        while terms.advance() {
+            let word = String::from_utf8(terms.key().to_vec()).unwrap();
+            let mut p = inv.read_postings_from_terminfo(terms.value(), tantivy::schema::IndexRecordOption::WithFreqsAndPositions).unwrap();
+            while p.doc() != tantivy::TERMINATED {
+                let mut at = Vec::new();
+                p.positions(&mut at);
+                out.insert((word.clone(), p.doc()), at);
+                p.advance();
+            }
+        }
+        out
+    }
+
+    fn index_of(tokenizers: &[(&str, TextAnalyzer)]) -> (tantivy::Index, Vec<tantivy::schema::Field>) {
+        use tantivy::schema::{IndexRecordOption, Schema, TextFieldIndexing, TextOptions};
+        let mut b = Schema::builder();
+        let fields = tokenizers
+            .iter()
+            .map(|(name, _)| b.add_text_field(name, TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(name).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions))))
+            .collect();
+        let index = tantivy::Index::create_in_ram(b.build());
+        for (name, a) in tokenizers {
+            index.tokenizers().register(name, a.clone());
+        }
+        (index, fields)
+    }
+
+    /// In an index, a text field with ONE value has the words and positions of the plain analyzer (the analyzer
+    /// until schema 9), and one thing more: the end mark of a text that ends with a word too long to index.
+    /// So the reference copies of the word rules (`tests/model.rs`, `bench/real/convert.mjs`) hold as they are.
+    #[test]
+    fn one_value_has_the_positions_of_the_plain_analyzer() {
+        let (index, fields) = index_of(&[("plain", analyzer()), ("field", field_analyzer())]);
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 50 << 20).unwrap();
+        let texts = sample_texts();
+        for t in &texts {
+            let mut d = tantivy::TantivyDocument::default();
+            d.add_text(fields[0], t);
+            // as the store does: a text that is empty has no value
+            if !t.is_empty() {
+                d.add_text(fields[1], t);
+            }
+            w.add_document(d).unwrap();
+        }
+        w.commit().unwrap();
+        let s = index.reader().unwrap().searcher();
+        let plain = postings(&s, fields[0]);
+        let mut field = postings(&s, fields[1]);
+        assert!(plain.len() > 10_000, "{} entries", plain.len());
+        // the end marks: one for each text that ends with a long word, at the position of that word
+        let mut marks = 0;
+        for (doc, t) in texts.iter().enumerate() {
+            let mut raw = WordTokenizer::default();
+            let mut ts = raw.token_stream(t);
+            let mut last = None;
+            while ts.advance() {
+                last = Some((ts.token().position as u32, ts.token().text.len() >= MAX_WORD_BYTES));
+            }
+            let mark = field.remove(&(END_MARK.to_string(), doc as u32));
+            match last {
+                Some((p, true)) => {
+                    assert_eq!(mark, Some(vec![p]), "{t:?}");
+                    marks += 1;
+                }
+                _ => assert_eq!(mark, None, "{t:?}"),
+            }
+        }
+        assert!(marks >= 100, "{marks}");
+        assert!(!field.keys().any(|(w, _)| w == GAP_MARK || w == END_MARK));
+        assert!(field == plain, "the words or positions of a text with one value differ");
+    }
+
+    /// What the marks are for (the build steps after this one): the values of one field of one document follow
+    /// each other with no hole, and an empty value is a gap of `GAP` positions.
+    #[test]
+    fn values_follow_each_other() {
+        let (index, fields) = index_of(&[("field", field_analyzer()), ("plain", analyzer())]);
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 50 << 20).unwrap();
+        let big = "k".repeat(256);
+        // "?!" has no word: Tantivy still starts the next value one position later (a hole of one position)
+        let values = ["a b", &format!("c {big}"), &format!("{big}"), "d ", "", "e", "", "", "f g", "?!", "h"];
+        let mut d = tantivy::TantivyDocument::default();
+        for v in values {
+            d.add_text(fields[0], v);
+        }
+        // the same words as one text: the positions of the first run must be these
+        d.add_text(fields[1], format!("a b c {big} {big} d"));
+        w.add_document(d).unwrap();
+        w.commit().unwrap();
+        let s = index.reader().unwrap().searcher();
+        let at: Vec<(String, Vec<u32>)> = postings(&s, fields[0]).into_iter().map(|((w, _), p)| (w, p)).collect();
+        let g = GAP as u32;
+        let want: Vec<(String, Vec<u32>)> =
+            [(END_MARK, vec![3, 4]), (GAP_MARK, vec![6, 7 + g, 7 + 2 * g]), ("a", vec![0]), ("b", vec![1]), ("c", vec![2]), ("d", vec![5]), ("e", vec![6 + g]), ("f", vec![7 + 3 * g]), ("g", vec![8 + 3 * g]), ("h", vec![10 + 3 * g])]
+                .into_iter()
+                .map(|(w, p)| (w.to_string(), p))
+                .collect();
+        assert_eq!(at, want);
+        let one: Vec<(String, Vec<u32>)> = postings(&s, fields[1]).into_iter().map(|((w, _), p)| (w, p)).collect();
+        assert_eq!(one, [("a", 0), ("b", 1), ("c", 2), ("d", 5)].map(|(w, p)| (w.to_string(), vec![p])));
     }
 
     /// `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored`

@@ -268,6 +268,8 @@ struct OptionsJs {
     prices: Option<mc::Prices>,
     /// A mask policy, in the JSON shape of the core's `MaskPolicy`. Absent or null: nothing is masked.
     mask: Option<mc::MaskPolicy>,
+    /// Not built yet (ANU-72): it changes nothing today.
+    pieces: Option<bool>,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -304,6 +306,7 @@ impl OptionsJs {
             retention: self.retention_ms.map(Duration::from_millis),
             prices: self.prices,
             mask: self.mask,
+            pieces: self.pieces.unwrap_or(d.pieces),
         })
     }
 }

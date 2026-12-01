@@ -125,6 +125,12 @@ pub struct Options {
     /// wrong rule fails `open`, never a write. A change of the policy changes new writes only. None (the default):
     /// nothing is masked, and a write does no extra work.
     pub mask: Option<MaskPolicy>,
+    /// NOT BUILT YET: today this option changes nothing, and a store is not smaller with it. It is here so that
+    /// the option and the file format (schema 10) come before the code that uses them (ANU-72,
+    /// docs/DESIGN-PIECES.md). What it will do: a long text of a span is cut into pieces of about 1 KB, and a
+    /// piece that an earlier span of the same trace and hour holds is kept once, as a pointer. Like
+    /// `docstore_block_bytes` it will not be a part of the file format: a store opens with either value. Default: false.
+    pub pieces: bool,
 }
 
 impl Default for Options {
@@ -146,6 +152,7 @@ impl Default for Options {
             retention: None,
             prices: None,
             mask: None,
+            pieces: false,
         }
     }
 }
@@ -165,6 +172,10 @@ struct CommitInfo {
     text_bytes: u64,
     #[serde(default)]
     spans: u64,
+    /// The number that the next new piece of a text gets (`Writer::next_piece`, ANU-72). One counter for the
+    /// store: a number is never used again, also after a delete.
+    #[serde(default)]
+    next_piece: u64,
 }
 
 /// Spans of one trace written since the last commit.
@@ -636,6 +647,9 @@ pub mod testing {
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The writer of a store that this thread opens uses up this many piece numbers for each span it writes
+        /// (`Writer::next_piece`). Until texts are cut (ANU-72), only this moves the counter.
+        pub static PIECES_PER_SPAN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -701,6 +715,13 @@ struct Writer {
     /// each commit): the average span size sets the merge limit.
     text_bytes: u64,
     spans: u64,
+    /// The number that the next new piece gets (ANU-72, docs/DESIGN-PIECES.md 2.5). In every commit payload of
+    /// both indexes; `open` reads it from the span index. A crash loses only the numbers of pieces that were never
+    /// committed: the replay of the log takes them again. Nothing is cut yet, so it stays 0 but in a test
+    /// (`testing::PIECES_PER_SPAN`).
+    next_piece: u64,
+    /// `testing::PIECES_PER_SPAN`.
+    pieces_per_span: u64,
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
     /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
@@ -806,6 +827,7 @@ impl Writer {
                 for (trace_id, fact, text, mut doc) in items {
                     self.text_bytes += text;
                     self.spans += 1;
+                    self.next_piece += self.pieces_per_span;
                     // Until the commit, the fact also holds the start of the span's input and output: the summary of
                     // its trace may need them, and the index cannot give them back before the commit.
                     self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
@@ -1057,7 +1079,7 @@ impl Writer {
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
         let mut prepared = self.index.prepare_commit()?;
-        prepared.set_payload(&payload(seq, self.text_bytes, self.spans));
+        prepared.set_payload(&payload(seq, self.text_bytes, self.spans, self.next_piece));
         self.last_opstamp = prepared.commit()?;
         self.reader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
@@ -1270,7 +1292,7 @@ impl Writer {
         record.add_text(self.fields.cm_undo, serde_json::to_string(&undo).map_err(std::io::Error::other)?);
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
-        let payload = payload(seq, self.text_bytes, self.spans);
+        let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
@@ -1494,15 +1516,15 @@ impl Writer {
 }
 
 /// The payload of a commit that holds every log record up to `seq`.
-fn payload(seq: u64, text_bytes: u64, spans: u64) -> String {
-    serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes, spans }).unwrap()
+fn payload(seq: u64, text_bytes: u64, spans: u64, next_piece: u64) -> String {
+    serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes, spans, next_piece }).unwrap()
 }
 
-/// `Writer::text_bytes` and `Writer::spans` as the last commit of the span index holds them. (0, 0): a new store, or
-/// one of a build that did not keep them.
-fn span_sizes(index: &Index) -> (u64, u64) {
+/// `Writer::text_bytes`, `Writer::spans` and `Writer::next_piece` as the last commit of the span index holds them.
+/// All 0: a new store.
+fn span_sizes(index: &Index) -> (u64, u64, u64) {
     let info = index.load_metas().ok().and_then(|m| m.payload).and_then(|p| serde_json::from_str::<CommitInfo>(&p).ok());
-    info.map_or((0, 0), |c| (c.text_bytes, c.spans))
+    info.map_or((0, 0, 0), |c| (c.text_bytes, c.spans, c.next_piece))
 }
 
 fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<IndexWriter> {
@@ -1814,7 +1836,7 @@ impl Follow {
                             let ix = [Index::open(dirs[0].clone())?, Index::open(dirs[1].clone())?];
                             for i in &ix {
                                 check_schema(i, &what)?;
-                                i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
+                                i.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
                             }
                             indexes = Some(ix.clone());
                             ix
@@ -1900,7 +1922,8 @@ impl Follow {
 /// A trace store in one directory. One writer per directory (enforced by a lock file); any number of readers.
 pub struct Store {
     /// Spans.
-    pub(crate) index: Index,
+    #[allow(dead_code)]
+    index: Index,
     /// Trace summaries and scores.
     #[allow(dead_code)]
     tindex: Index,
@@ -1987,7 +2010,7 @@ impl Store {
             return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", path.display())));
         }
         for i in [&index, &tindex] {
-            i.tokenizers().register(tokenizer::NAME, tokenizer::analyzer());
+            i.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
         }
         let fields = Fields::new(&index.schema())?;
         let (reader, treader) = (reader(&index)?, reader(&tindex)?);
@@ -1997,7 +2020,7 @@ impl Store {
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
-            let (text_bytes, spans_sized) = span_sizes(&index);
+            let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
             remove_unfinished(&tindex, &tpath)?;
@@ -2026,6 +2049,8 @@ impl Store {
                 panic_in_apply: testing::PANIC_IN_WRITER.get(),
                 text_bytes,
                 spans: spans_sized,
+                next_piece,
+                pieces_per_span: testing::PIECES_PER_SPAN.get(),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()),

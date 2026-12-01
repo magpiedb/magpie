@@ -8,8 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 use tantivy::schema::{
-    Field, IndexRecordOption, JsonObjectOptions, OwnedValue, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, INDEXED,
-    STORED,
+    Field, IndexRecordOption, JsonObjectOptions, NumericOptions, OwnedValue, Schema, SchemaBuilder, TextFieldIndexing, TextOptions, Value as _, FAST,
+    INDEXED, STORED,
 };
 use tantivy::TantivyDocument;
 
@@ -398,6 +398,17 @@ pub(crate) mod f {
     pub const SC_AT: &str = "sc_at";
     // commit record
     pub const CM_UNDO: &str = "cm_undo";
+    // Pieces (ANU-72, docs/DESIGN-PIECES.md 2.1), on span documents. The format has them from schema 10 on;
+    // nothing writes them yet (build step 1).
+    /// The numbers of the span's own pieces of the input / the output, as runs; for each own piece its end
+    /// position and if a gap follows it; the recipe: all pieces of the text in order, as runs.
+    pub const PIECE_COLUMNS: [&str; 6] = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out"];
+    /// The bytes at the end of a cut text that hold no word.
+    pub const PIECE_ENDS: [&str; 2] = ["r_in_end", "r_out_end"];
+    /// One term for each piece of the span that another span holds (a pointer).
+    pub const R_PIECE: &str = "r_piece";
+    /// The words of the pointer pieces that the span's own text does not have.
+    pub const PIECE_WORDS: [&str; 2] = ["w_in", "w_out"];
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
@@ -532,6 +543,26 @@ pub(crate) struct Fields {
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
 pub(crate) fn schema() -> Schema {
+    let mut b = before_pieces();
+    for name in f::PIECE_COLUMNS {
+        b.add_u64_field(name, FAST); // a column with many values
+    }
+    for name in f::PIECE_ENDS {
+        b.add_text_field(name, STORED);
+    }
+    // Terms only. The flag `INDEXED` would turn fieldnorms on (1 byte per document); `set_indexed()` does not.
+    b.add_u64_field(f::R_PIECE, NumericOptions::default().set_indexed());
+    // A list of words, each taken as it is (Tantivy's `whitespace` tokenizer): no positions, not stored.
+    let words = TextFieldIndexing::default().set_tokenizer("whitespace").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic);
+    for name in f::PIECE_WORDS {
+        b.add_text_field(name, TextOptions::default().set_indexing_options(words.clone()));
+    }
+    b.build()
+}
+
+/// The schema without the fields of pieces (`f::PIECE_COLUMNS` and the three after it), which come last.
+/// `internals::schema` gives it to the bench, which adds fields of its own with the same names.
+pub(crate) fn before_pieces() -> SchemaBuilder {
     // One untokenized term, no fieldnorms (never scored).
     let raw = TextFieldIndexing::default().set_tokenizer("raw").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic);
     let term_only = TextOptions::default().set_indexing_options(raw.clone());
@@ -634,7 +665,7 @@ pub(crate) fn schema() -> Schema {
     for name in [f::SC_SESSION, f::SC_TYPE, f::SC_AUTHOR, f::SC_EVAL] {
         b.add_text_field(name, exact.clone());
     }
-    b.build()
+    b
 }
 
 /// 4: saved-sum rows have an error count (`ru_errors`). 5: session rows (`DOC_SESSION`, `ss_*`). 6: the tokenizer (pairs, marks, case rules).
@@ -642,7 +673,10 @@ pub(crate) fn schema() -> Schema {
 /// 8: scores on a session, score types, author and eval id (`sc_session`, `sc_type`, `sc_author`, `sc_eval`).
 /// 9: a summary keeps the previews of its trace (`tr_input`, `tr_output`, `tr_input_from`, `tr_output_from`); a span
 /// says if it has an input and an output (`has_input`, `has_output`).
-pub(crate) const SCHEMA_VERSION: u32 = 9;
+/// 10: the format of pieces (ANU-72, docs/DESIGN-PIECES.md section 2): the 11 fields of `f::PIECE_COLUMNS` and after;
+/// the analyzer of the text fields is `tokenizer::field_analyzer` (an end mark after a last word that is too long);
+/// a text that is empty has no value.
+pub(crate) const SCHEMA_VERSION: u32 = 10;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -830,10 +864,14 @@ impl Fields {
         if let Some(e) = s.error {
             d.add_text(self.error, e);
         }
-        d.add_bool(self.has_input, !s.input.is_empty());
-        d.add_bool(self.has_output, !s.output.is_empty());
-        d.add_text(self.input, s.input);
-        d.add_text(self.output, s.output);
+        // A text that is empty has no value: an empty value is a gap between two runs of pieces
+        // (`tokenizer::field_analyzer`), 4,096 positions long. `has_input` and `has_output` say what the span has.
+        for (has, field, text) in [(self.has_input, self.input, s.input), (self.has_output, self.output, s.output)] {
+            d.add_bool(has, !text.is_empty());
+            if !text.is_empty() {
+                d.add_text(field, text);
+            }
+        }
         if let Some(serde_json::Value::Object(m)) = s.attributes {
             d.add_object(self.attributes, m.into_iter().map(|(k, v)| (k, json_to_owned(v))).collect());
         }
@@ -870,8 +908,8 @@ impl Fields {
                 _ => Status::Unset,
             },
             error: s(self.error),
-            input: s(self.input).unwrap_or_default(),
-            output: s(self.output).unwrap_or_default(),
+            input: stored_text(d, self.input).into_owned(),
+            output: stored_text(d, self.output).into_owned(),
             attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
             events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),
             cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
@@ -882,5 +920,67 @@ impl Fields {
             output_cost: u(self.output_cost_nanos).map(|n| n as f64 / 1e9),
             cost_computed: d.get_first(self.cost_computed).and_then(|v| v.as_bool()).unwrap_or(false),
         }
+    }
+}
+
+/// The input or the output of a stored span: all values of `field` in the document, one after the other. No
+/// value: the text is empty. Every read of these two texts from a document goes through here.
+///
+/// Today a text has one value or none. With pieces (ANU-72, docs/DESIGN-PIECES.md 5.1) a text that is cut has
+/// one value for each own piece; the later build steps add here what the values alone do not give: the end
+/// bytes, and the pieces that another span holds.
+pub(crate) fn stored_text(d: &TantivyDocument, field: Field) -> std::borrow::Cow<'_, str> {
+    let mut values = d.get_all(field).filter_map(|v| v.as_str());
+    match (values.next(), values.next()) {
+        (None, _) => "".into(),
+        (Some(one), None) => one.into(),
+        (Some(a), Some(b)) => [a, b].into_iter().chain(values).collect::<String>().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `stored_text` gives all values of a text, in order; `from_doc` reads the two texts through it. A text that is
+    /// empty has no value in the document of a span, and reads back empty.
+    #[test]
+    fn a_text_is_all_its_values() {
+        let fields = Fields::new(&schema()).unwrap();
+        let mut span = Span::new("t", "s", "tool_call", 1);
+        span.output = "one value".into();
+        let d = fields.to_doc(span.clone()).unwrap();
+        assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count()), (0, 1));
+        let flag = |f: Field| d.get_first(f).and_then(|v| v.as_bool());
+        assert_eq!((flag(fields.has_input), flag(fields.has_output)), (Some(false), Some(true)));
+        assert_eq!((stored_text(&d, fields.input), stored_text(&d, fields.output)), ("".into(), "one value".into()));
+        assert_eq!(serde_json::to_string(&fields.from_doc(&d)).unwrap(), serde_json::to_string(&span).unwrap());
+        // several values (a text that is cut, from build step 2 on): one after the other, nothing between them
+        let mut d = TantivyDocument::default();
+        for v in ["first piece, ", "second\n", "", "third"] {
+            d.add_text(fields.input, v);
+        }
+        d.add_text(fields.output, "a");
+        d.add_text(fields.output, "b");
+        assert_eq!((stored_text(&d, fields.input), stored_text(&d, fields.output)), ("first piece, second\nthird".into(), "ab".into()));
+        let read = fields.from_doc(&d);
+        assert_eq!((read.input.as_str(), read.output.as_str()), ("first piece, second\nthird", "ab"));
+    }
+
+    /// The fields of pieces are the last 11 of the schema, with the options of the design (2.1): no fieldnorms,
+    /// `r_piece` as terms only, the words fields with no positions.
+    #[test]
+    fn the_fields_of_pieces() {
+        let (all, before) = (schema(), before_pieces().build());
+        let names = |s: &Schema| s.fields().map(|(_, e)| e.name().to_string()).collect::<Vec<_>>();
+        let new = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out"];
+        assert_eq!(names(&all), names(&before).into_iter().chain(new.map(str::to_string)).collect::<Vec<_>>());
+        let options: Vec<serde_json::Value> = all.fields().skip(before.fields().count()).map(|(_, e)| serde_json::to_value(e).unwrap()["options"].clone()).collect();
+        let column = serde_json::json!({"indexed": false, "fieldnorms": false, "fast": true, "stored": false});
+        let end = serde_json::json!({"stored": true, "fast": false});
+        let words = serde_json::json!({"indexing": {"record": "basic", "fieldnorms": false, "tokenizer": "whitespace"}, "stored": false, "fast": false});
+        let terms = serde_json::json!({"indexed": true, "fieldnorms": false, "fast": false, "stored": false});
+        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end; 2], vec![terms], vec![words; 2]].concat();
+        assert_eq!(options, want);
     }
 }

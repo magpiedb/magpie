@@ -17,7 +17,7 @@ use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, Segme
 
 use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
-use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
+use crate::span::{f, stored_text, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
 use crate::trace::{fact, preview, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
@@ -67,6 +67,10 @@ fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(Strin
 ///
 /// `Contains` and `Prefix` also find a part of a word. They read the list of the different words of each segment
 /// (contains.rs): the cost follows the number of different words, and a short piece matches many of them.
+///
+/// A limit: a phrase of 4,096 positions or more is refused (`Error::InvalidQuery`). A position is a word, or a
+/// word too long to index (256 bytes or more) between two words. A `Phrase`, a `Contains` and a `Prefix` text are
+/// one phrase; in `Words` each part between spaces is a phrase of its own, so `Words` takes any number of words.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Text {
@@ -722,8 +726,8 @@ impl Store {
             for (addr, i) in by_addr {
                 let d: TantivyDocument = s.doc(addr)?;
                 testing::preview_read(0, 1);
-                spans[i].input_preview = Some(preview(text_of(&d, self.fields.input), n).to_string());
-                spans[i].output_preview = Some(preview(text_of(&d, self.fields.output), n).to_string());
+                spans[i].input_preview = Some(preview(&stored_text(&d, self.fields.input), n).to_string());
+                spans[i].output_preview = Some(preview(&stored_text(&d, self.fields.output), n).to_string());
             }
         }
         Ok(SpanList { spans, next_cursor })
@@ -1257,7 +1261,15 @@ impl Store {
             };
             let before = must.len();
             for part in parts {
-                let words = self.tokenize(part)?; // (position, word): dropped long words leave a gap in positions
+                let words = tokenize(part); // (position, word): dropped long words leave a gap in positions
+                // An empty value of a text field is a gap of `GAP` positions between two runs of pieces of one
+                // text (`tokenizer::field_analyzer`): a longer phrase could match over text that is not there.
+                let positions = words.last().map_or(0, |last| last.0 - words[0].0 + 1);
+                if positions >= MAX_PHRASE_POSITIONS {
+                    return Err(Error::InvalidQuery(format!(
+                        "text: a phrase of {MAX_PHRASE_POSITIONS} positions or more cannot be searched (this one has {positions}: its words, and the words too long to index between them). Search a part of it"
+                    )));
+                }
                 let in_either = |make: &dyn Fn(Field) -> Box<dyn Query>| -> Box<dyn Query> {
                     any_of(fields.iter().map(|fld| make(*fld)).collect())
                 };
@@ -1354,16 +1366,24 @@ impl Store {
         Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
     }
 
-    fn tokenize(&self, text: &str) -> Result<Vec<(usize, String)>> {
-        let mut a = self.index.tokenizer_for_field(self.fields.input)?;
-        let mut out = Vec::new();
-        let mut ts = a.token_stream(text);
-        while ts.advance() {
-            let t = ts.token();
-            out.push((t.position, t.text.clone()));
-        }
-        Ok(out)
+}
+
+/// A text query may hold fewer positions than this in one phrase (each part between spaces of `Text::Words` is a
+/// phrase of its own; `contains` and `prefix` are phrases too). See `Store::build`.
+pub(crate) const MAX_PHRASE_POSITIONS: usize = crate::tokenizer::GAP;
+
+/// The words of a query text with their positions, in the order of the positions. The plain analyzer, never the
+/// analyzer of the field (`tokenizer::field_analyzer`): a query that ends with a word too long to index would get
+/// the end mark as its last word, and find only texts that end with such a word too.
+fn tokenize(text: &str) -> Vec<(usize, String)> {
+    let mut a = crate::tokenizer::analyzer();
+    let mut out = Vec::new();
+    let mut ts = a.token_stream(text);
+    while ts.advance() {
+        let t = ts.token();
+        out.push((t.position, t.text.clone()));
     }
+    out
 }
 
 pub(crate) fn term(field: Field, v: &str) -> Box<dyn Query> {
@@ -1751,7 +1771,7 @@ pub(crate) fn stored_texts(s: &Searcher, fs: &Fields, wanted: &[Want], n: usize)
     addrs.dedup();
     let docs = addrs.iter().map(|a| Ok((*a, s.doc::<TantivyDocument>(*a)?))).collect::<Result<HashMap<_, _>>>()?;
     let field = [fs.input, fs.output];
-    let texts = wanted.iter().zip(&at).map(|(w, a)| a.map_or_else(String::new, |a| preview(text_of(&docs[&a], field[w.which]), n).to_string())).collect();
+    let texts = wanted.iter().zip(&at).map(|(w, a)| a.map_or_else(String::new, |a| preview(&stored_text(&docs[&a], field[w.which]), n).to_string())).collect();
     Ok((texts, addrs.len() as u64))
 }
 

@@ -498,7 +498,7 @@ test('options: commit timer, lz4, zstd level, durability os', async () => {
   assert.equal(await s.count(), 7, 'the commit timer made the spans searchable')
   await s.close()
   const z = await Store.open(newDir(), { ...quiet, compression: { zstd: 1 }, docstoreBlockBytes: 1 << 20, clusterByTrace: true, maxQueuedBytes: 1 << 20,
-    writerHeapBytes: 64 << 20, finalSegmentBytes: 1 << 20, traceCacheSpans: 10 })
+    writerHeapBytes: 64 << 20, finalSegmentBytes: 1 << 20, traceCacheSpans: 10, pieces: true })
   await z.write(spans())
   await z.commit()
   assert.equal(await z.count({ text: { words: 'refund' } }), 5)

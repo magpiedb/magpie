@@ -56,9 +56,17 @@ pub use store::testing;
 #[doc(hidden)]
 pub mod internals {
     pub use crate::tokenizer::{analyzer, WordTokenizer, MAX_WORD_BYTES, NAME as TOKENIZER};
+    /// The analyzer of the store's text fields, and its marks (schema 10; before: only in the bench, as `stay_analyzer`).
+    pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
 
-    /// The schema of both indexes of a store.
+    /// The fields of both indexes of a store, without the fields of pieces that schema 10 added (`p_in` to
+    /// `w_out`): the bench adds fields of its own with these names, and a name twice is a panic in Tantivy.
     pub fn schema() -> tantivy::schema::Schema {
+        crate::span::before_pieces().build()
+    }
+
+    /// The schema of both indexes of a store, with every field.
+    pub fn store_schema() -> tantivy::schema::Schema {
         crate::span::schema()
     }
 

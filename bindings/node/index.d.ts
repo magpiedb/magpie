@@ -134,6 +134,8 @@ export interface StoredScore {
  * Prefix: as phrase, but the last word may go on: `refund` finds `refunded`, `refund pol` finds `refund policy`.
  * Contains and prefix read the list of different words of the store: a short piece matches many words and is
  * slower. Several pieces that match more than 16,384 different words in one segment are an error.
+ * A phrase of 4,096 positions or more is an error (a position is a word, or a word of 256 bytes or more between
+ * two words). Phrase, contains and prefix are one phrase each; in words, each part between spaces is one.
  */
 export type Text = { words: string } | { phrase: string } | { contains: string } | { prefix: string }
 
@@ -724,6 +726,12 @@ export interface Options {
    * nothing is masked.
    */
   mask?: MaskPolicy | null
+  /**
+   * NOT BUILT YET: today this option changes nothing, and a store is not smaller with it. What it will do: a long
+   * text of a span is cut into pieces of about 1 KB, and a piece that an earlier span of the same trace and hour
+   * holds is kept once. Not a part of the file format: a store opens with either value. Default false.
+   */
+  pieces?: boolean
 }
 
 /** What to mask (`Options.mask`). `{ rules: [{ builtin: 'email' }], dropAttributes: ['user.address'] }` */
