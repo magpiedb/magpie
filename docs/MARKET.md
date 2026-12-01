@@ -120,8 +120,8 @@ The evals report ends with a proposal (marked as a proposal): four parts cover 3
 | Delete all data of one user in one call | 0 (3 in two steps) | within a stated time, with a way to check it is gone | yes (F37): one call (`delete_user`, `{"userId"}`); the check: `count({userId})` is 0, and the purge report says no deleted data is left in the files | ANU-38 |
 | A stated delete time | 2: "within 15 minutes", "within 6 hours" | a number in the docs, and a test | yes (F37): gone from every answer when the call returns (tested); gone from the files when `purge_deleted` returns. The time of both calls: not measured | ANU-38 |
 | Delete by filter; delete a whole project | few; most | by time range and attribute; a tenant is one folder | yes (F37): by any trace filter (a tree); a tenant is still one folder | ANU-38 |
-| Mask private data before it leaves the app | 8 | a hook in the libraries | no | ANU-46 |
-| Mask at ingest | 4 | a place in the server write path that can change text before it is stored and indexed | no | ANU-46 |
+| Mask private data before it leaves the app | 8 | a hook in the libraries | partly (F53): the libraries (Rust, Node, Python) mask with a policy of rules before anything is stored, in the process of the app. No callback of the user's own code: rules only (built-in rules and regexes) | ANU-46 |
+| Mask at ingest | 4 | a place in the server write path that can change text before it is stored and indexed | yes (F53): `magpie-server --mask <file>`: built-in rules for email, card numbers (Luhn), IPv4, phone numbers with `+`, key shapes; regexes of the user; attribute paths to drop. Masked before the write log, so no file holds the original (tested). Counts per rule (`GET /v1/mask`), `mask-test` to try a policy, the same mask in `import`. One policy for all tenants. No names of people, no hash in place of a value, no mask of data that is stored already. Times: not measured | ANU-46 |
 | "Do not store inputs" | 3 | counts, tokens and cost must work with empty text | yes | |
 | Roles, single sign-on, audit log | 9, 8, 6 (mostly top plans) | a hard wall per tenant; keys with rights; a log of reads and deletes | partly: one store per tenant; API keys with read and write rights; no roles, no audit log | later |
 | Tenant, project, environment | 3 levels are the norm | tenant = hard wall; project = a field; environment = a tag | partly: tenant and environment; no project field | new |
@@ -159,7 +159,7 @@ These are store features that most products have, or that the strongest complain
 ### Should have
 
 - Experiments: run and item ids on traces, two runs joined by item. Dataset items. A feed of new traces for evaluators.
-- A masking hook in the libraries and in the server (ANU-46).
+- ~~A masking hook in the libraries and in the server (ANU-46)~~: built as a policy of rules, in the core, before the write log (D77, F53). Open: a callback of the user's code, a policy per tenant, the cost in time.
 - Images and audio kept apart from the text.
 - In the server: roles, an audit log, counts of use per tenant, rate limits, export to a bucket on a timer, a project field.
 - A stable upgrade path between file format versions.

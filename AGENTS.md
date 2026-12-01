@@ -62,7 +62,7 @@ Mistakes already made here (do not repeat):
 ## Layout
 
 ```
-crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs
+crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77)
 bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, index.d.ts, test/
 bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
 bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
@@ -114,6 +114,8 @@ DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --rel
 DISK_STORE=<store> DISK_TRIES=8:1000000,3:16384 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture   # the stored spans at other levels and block sizes, and what a read unpacks
 DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture   # what word positions cost
 target/release/magpie-bench repeats <spans.ndjson> <out.json> [full-history]   # how much of the text is a repeat (messages, lines, chunks)
+MASK=bench/magpie/mask-10-rules.json bench/magpie/run.sh <profile> <variant> [live]   # the same run with a mask policy in the loads (ANU-46): store and result file get "-mask" in the name, the result holds the counts per rule; the answers must still pass
+printf 'mail bob@example.com\n' | target/release/magpie-server mask-test --mask <policy.json>   # try a mask policy: masked text on stdout, counts on stderr, nothing stored
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
 bench/magpie/pieces.sh <data set> [full-history]     # ANU-72: a throw-away index with pieces: real bytes, checked answers, counted search work -> results/pieces-real-*.json (no times)
 node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md   # the table of those files
@@ -239,6 +241,14 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - `write_scores` normalizes before the log record: a record never holds a NaN.
 - Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
 - The cascade of session scores is in `delete_inner` and in `commit_inner` (drop only). The references are `State::delete_traces`, `State::drop_before`, `Model::empty_sessions`.
+- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
+- What is masked: `input`, `output`, `error`, string values in `attributes` and `events`, and a score's `label` and `comment`. What is not: ids, `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers, a score's `name`, `source`, `authorId`, `evalId`. A new text field of `Span` or `Score` must be put on one of the two lists: in `Mask::span` or `Mask::score`, in `ids_names_and_labels_are_not_masked` (`tests/mask.rs`), and in the docs (`crates/server/README.md` "Masking", the Node and Python READMEs, `index.d.ts`, the `.pyi`).
+- The built-in mask rules have one reference: the table `TABLE` in the tests of `mask.rs` (text in, masked text out; a text that must not change is there with itself). Change a rule and its rows together, and the table of `crates/server/README.md`. A built-in regex has `BEFORE` in front of it and no `\b` at its start: `\b` does not see the `n` of a JSON `\n` as an escape, and a key right after one was then missed.
+- A mask check may only refuse matches of a bounded length (the search goes on one character after a refused match). A rule with a check and an unbounded match makes the search quadratic on text made for it.
+- All mask rules match on the ORIGINAL text (`Mask::masked`): never run one rule on the output of another. After a change there, plant the bugs of `results/planted-bugs-anu46.jsonl` again.
+- The mask counts go up only after `submit` took the write (`Mask::count`): a refused batch counts nothing. They are in memory only and start at 0 at each open (in the server: also when a tenant's store was closed and opened again).
+- A test that reads every file of an open store must skip a file that is gone at the read: Tantivy removes temporary files (`.managed.json.*.tmp`) at any time.
+- A `\u0040` typed in a tool command arrives as `@` (as with `\u2028`, above): build such a text with `chr(92)` in Python, or write the file with the editor tool, then grep the file for it.
 - `magpie_s3::Bucket` has its own tokio runtime: never call it from async code (use `spawn_blocking`).
 - MinIO takes a folder in its data dir as a bucket: `mkdir <data>/<bucket>` before start, no request needed.
 - A PUT that a killed process had sent can still land in MinIO after the kill. Do not read "what was uploaded" from the bucket right after `kill -9`; read it from the next writer's start.

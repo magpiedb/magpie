@@ -26,6 +26,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
 | `--prices` | (no cost is computed) | A price table file (JSON). The cost of a model call that comes with tokens and no cost is computed from it. See "Cost". |
+| `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
@@ -112,6 +113,7 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 | `--strict` | off | Stop at the first bad line. |
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
 | `--prices` | (none) | The price table of the server (`--prices` there). A span that comes with tokens and no cost then gets the cost that live ingest gives it, with `costComputed`. Without it a span keeps the cost it comes with, or has none. |
+| `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
 
 **The server must not run on the same store.** A store has one writer, and the import is a writer: with a server on the store, the import ends with an error and writes nothing. Stop the server, import, start it again. Or import into a new store, and point the server at it after.
 
@@ -209,6 +211,7 @@ All bodies are JSON. They are the magpiedb types in their JSON shape, the same a
 | `POST /v1/traces/delete` | one of `{"userId": id}`, `{"sessionId": id}`, `{"traceIds": [id]}`, `{"filter": traceFilter}` | `{"tracesDeleted", "spansDeleted", "scoresDeleted", "segmentsTouched", "segmentsWithDeleted"}`. Deletes whole traces for privacy; see below |
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is: `{"mode": "local"}`, or with `--s3` the uploader's or the reader's state (section "S3") |
+| `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
 | `GET /healthz` | | `ok` |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.
@@ -487,6 +490,69 @@ The file: US dollars per one million tokens, as the price pages of the providers
 `inputCost` = (input tokens - cache read - cache write) x `input` + cache read x `cacheRead` + cache write x `cacheWrite`. `outputCost` = output tokens x `output` (reasoning tokens are output tokens). The math is in whole numbers (pico-dollars per token); each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens: `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
 
 No price list comes with Magpie: prices change, and they differ by contract and by region. Take them from the price page of each provider (for example https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing), under the model names your spans have. One price per model: a model with price steps (a higher price above a prompt size, batch prices, a 1-hour cache) needs the price you pay most, or a cost sent with the span.
+
+## Masking
+
+With `--mask <file>` the server replaces private data in every span and every score BEFORE it is stored. The write log, the index, the trace summaries, the previews and the exports then hold the masked text only: no search finds the original and no read returns it. It is off by default: without the flag nothing is masked and a write does no extra work.
+
+```json
+{
+  "rules": [
+    {"builtin": "email"},
+    {"builtin": "secret"},
+    {"builtin": "credit_card", "replace": "<card>"},
+    {"name": "order", "pattern": "ORD-[0-9]{8}"}
+  ],
+  "dropAttributes": ["customer.address"]
+}
+```
+
+- **A rule** is `builtin` or `pattern` (a regex in the syntax of the Rust `regex` crate: no look-around, no back-references). `name` is its name in the counts; a rule with a pattern needs one, a built-in rule has the name of the built-in by default. No two rules have one name. `replace` is the text that goes in the place of each match, as it is (no `$1`), and it must not be empty. The default is the name in upper case in square brackets: `[EMAIL]`, `[ORDER]`.
+- **`dropAttributes`** removes attribute values whole, whatever they hold. A dot is a path step, as in an attribute filter: `customer.address` takes the flat key `customer.address`, the nested `{"customer": {"address": ..}}`, and every key below it (`customer.address.street`).
+- **A wrong policy stops the start**: a rule with no such built-in, a regex that does not compile, a pattern that matches the empty text, an unknown field. The server (also with `--tenants-dir`), `import` and `mask-test` then end with an error that names the rule. A write never fails because of the policy.
+- **One policy for all tenants** in this version. A policy per tenant is planned, not built.
+- **New writes only.** The server reads the file when it starts. A new policy does not change what is stored: for old data use the deletes (`POST /v1/traces/delete`, `POST /v1/purge`).
+
+**The built-in rules.** None is on until the policy names it. They are narrow on purpose: a rule that masks too much makes traces useless. They do NOT find names of people: a regex cannot do that.
+
+| `builtin` | what it finds | what it does not find |
+|---|---|---|
+| `email` | ASCII addresses: `bob.smith+tag@mail.example.co.uk` | An address with letters outside ASCII before the `@`, or with no dot after it (`bob@localhost`). A file name like `logo@2x.png` has the shape of an address and IS masked. |
+| `credit_card` | 13 to 19 digits that start with 2 to 6 and pass the Luhn check: in one run, as four groups of four, or as 4-6-4 or 4-6-5, with spaces or with dashes | Other groupings, a mix of spaces and dashes, a number that starts with 0, 1, 7, 8 or 9, a number that is a part of a longer number, of an id (a UUID) or of a fraction. A number that only looks like a card and passes the check by chance (1 in 10 does) IS masked. |
+| `ipv4` | four numbers of 0 to 255 with dots: `10.0.0.1` | IPv6. A version number of four parts (`1.2.3.4`) has the shape of an address and IS masked; `1.2.3.4567` and `1.2.3.4.5` are not. |
+| `phone` | `+` and 8 to 15 digits, with at most two of space, dot, dash and brackets between two digits: `+1 (415) 555-2671` | A number with no `+`. This rule is narrow: national formats differ too much for one regex. Add a pattern for the formats of your users. |
+| `secret` | Keys that say what they are: `sk-...` (OpenAI and others; 20 characters or more with a digit), Stripe `sk_live_` and `rk_live_`, AWS access key ids (`AKIA`, `ASIA`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens (`xox?-`), Google API keys (`AIza`), JWTs, `Bearer <token>` (16 characters or more with a digit; the word `Bearer` goes too), PEM private key blocks | A secret with no such shape: a password, an AWS secret access key, a key of a provider that is not in the list. Add a pattern for those. |
+
+**What is masked:** `input`, `output`, `error`, every string value in `attributes` and in `events` (at every depth, also in lists), and the `label` and the `comment` of a score. With OTLP: the prompt and the answer, tool arguments and results, the exception message, and every attribute value that is text.
+
+**What is NOT masked:** the ids (trace, span, parent span, session, user), the span `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers and booleans, and of a score its `name`, `source`, `authorId` and `evalId`. Do not put private data there: a user id should be an id, not an email address. (To remove a whole attribute, name it in `dropAttributes`.)
+
+**How overlaps are settled.** All rules look at the text as it was sent, never at text another rule has changed. Where two matches overlap: the one that starts first wins; then the longer one; then the rule that is first in the file.
+
+**Limits.**
+- Text that holds JSON is masked as text: it is not parsed. A value that is written with a JSON escape inside it is not found: `bob\u0040example.com` stays. An escape before a value (`\n` before an address) is fine, and stays as it is.
+- A match is replaced whole. Two equal values give the same replacement, and two different values too: the masked text does not say which values were equal.
+- Queries are not masked: a search for an address, or a delete by a filter with one, is in the server's memory (and a delete by filter is in the write log until its commit, a moment later).
+- What a rule does not match is stored. Test your policy with real shapes of your data before you rely on it.
+- The cost in time: not measured yet.
+
+**Counts.** `GET /v1/mask` (read right) says how many matches each rule replaced since the store opened, and how many attribute values were dropped. It never holds a value. Nothing that was masked is logged or kept.
+
+```json
+{"droppedAttributes": 1, "enabled": true, "rules": [{"name": "email", "masked": 4}, {"name": "secret", "masked": 3}]}
+```
+
+With tenants the counts are of the tenant's store, and a store that was closed (idle, or `--max-open-tenants`) starts at 0 again. A server with no policy answers `{"droppedAttributes": 0, "enabled": false, "rules": []}`.
+
+**Try a policy first.** `mask-test` reads a text from the standard input, prints it masked, and prints the counts on stderr. It stores nothing.
+
+```sh
+printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-test --mask mask.json
+# stdout: Card <card>, mail [EMAIL]
+# stderr: {"rules":[{"name":"email","masked":1},{"name":"secret","masked":0},{"name":"credit_card","masked":1},{"name":"order","masked":0}],"droppedAttributes":0}
+```
+
+Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search and every read; `import --mask`; `mask-test`; wrong policies) and in the core (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`: no file of the store folder holds a masked value, also before the first commit and after a stop before the commit).
 
 ## Limits
 

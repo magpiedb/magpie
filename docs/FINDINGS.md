@@ -2357,3 +2357,60 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 **What it says, and the next shape.** The two losses of pieces have one cause: text that is new, and that only one span has, is taken off its span. Then its words need a second list (bytes) and its phrases need the step back to the span (time). So the next shape (step 1d, not measured) keeps a new piece of text in the span that brings it, indexed with positions as today, and only a piece that an earlier span of the trace holds becomes a pointer, with its words in the W list. A store with no repeats is then today's index. The search of the pointers is the search of F51, which is faster than today where text repeats.
 
 **Limits.** As F51: the bench's indexes, not a store; warm runs; one thread; one round. The zstd 9 bytes are the stored documents written again, not a second index (checked against step 1b: at most 0.008% of raw apart). `real-lmcache` and `real-lmcache-new` hold the same runs.
+
+## F53. Private data is masked before the write log: no file of a store holds the original
+
+**Status: BUILT and TESTED. Times: not measured.** Date: 2026-12-01. Ticket ANU-46, decision D77. Research: `docs/market/8-pii-masking.md`. One machine (macOS, arm64).
+
+**What was built.**
+- **One place.** `crates/core/src/mask.rs`. `Store::write`, `Store::upsert` and `Store::write_scores` mask before they make the write log record. So the log, both indexes, the trace summaries, the previews and the exports can only hold masked text. A replay of the log does not mask again and needs no policy.
+- **Every door goes through it** (read in the code): Rust (`Options::mask`), Node (`mask`), Python (`mask=`), the server's OTLP ingest (HTTP and gRPC call `Store::upsert`), `POST /v1/scores`, and `magpie-server import` (`upsert` and `write_scores`). The Mastra adapter hands its options to the Node package.
+- **Off by default.** `Options::mask: None`: the write path does not enter the module.
+- **A policy**: rules (`builtin` or `pattern`, with `name` and `replace`) and `dropAttributes`. One JSON shape for Rust, Node, Python and the server's file. A wrong rule is an error of `open` and of the server's start; never of a write.
+- **Five built-in rules**, each off until named: `email`, `credit_card` (shape, first digit 2 to 6, Luhn), `ipv4`, `phone` (`+` and 8 to 15 digits), `secret` (9 key shapes and PEM private key blocks). The patterns were written for this repo.
+- **Counts, no values**: matches replaced per rule and attribute values dropped, since the store opened. `Store::mask_counts`, `maskCounts()`, `mask_counts()`, `GET /v1/mask` (read right, in `ROUTES`). A refused batch counts nothing.
+- **`magpie-server --mask <file>`** (also for `import`), and **`magpie-server mask-test --mask <file>`**: text on stdin, masked text on stdout, counts on stderr, nothing stored.
+- No change of the file format, of `SCHEMA_VERSION`, or of the JSON of a stored span.
+
+**What is masked, as built:** `input`, `output`, `error`, every string value in `attributes` and in `events` (every depth, lists too), and of a score its `label` and `comment`. **Not masked:** trace id, span id, parent span id, session id, user id, `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers and booleans, and of a score its `name`, `source`, `authorId`, `evalId`. (`events` is not in the ticket's list. It is masked because the server stores the exception message of an OTLP span there as well as in `error`.)
+
+**How a text is masked.** Each rule finds its matches on the text as it came. Overlaps: the earliest start wins, then the longest match, then the first rule of the policy. The text is written once. A JSON escape in front of a match (`\n` in text that holds JSON) is not a letter of the match and stays.
+
+**Tests** (all run on 2026-12-01; each count is from the test output).
+
+| Suite | Result | What is new |
+|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 146 passed, 0 failed, 10 ignored | 7 unit tests in `mask.rs`: a table of 72 texts for the five rules (matches, texts that must not change, other scripts around a match, a JSON escape before a match), overlaps, start and end of the text, wrong policies, dropped paths. 4 tests in `tests/mask.rs` |
+| `cargo test --release -p magpie-server` | 54 passed, 0 failed; the 8 S3 tests are skipped without a MinIO binary. With `MINIO_BIN` and `S3_TESTS=require`: 8 passed | 4 tests in `tests/mask.rs`, on the real binary. `/v1/mask` is in the list of read routes of `tests/auth.rs` |
+| Node (`npm test`) | 267 passed, 0 failed | 1 test: the option, the counts, an end-to-end case |
+| Python (`unittest`) | 24 passed | 1 test: the same |
+| `bench/magpie/run.sh dev zstd9-b1048576` and `... live` | 22 and 8 answers right | The same with `MASK=bench/magpie/mask-10-rules.json`: 22 and 8 answers right on `dev`, 22 answers right on `small` (809,982 spans). Every rule count is 0 in the first load and in the extra load: the policy matches nothing in `dev` and `small`. `heavy`: not run. The result files of these runs are not in `results/` (a busy machine) |
+| `magpie-stress crash --durability disk --n 20` | pass: 20 kills, 0 of 739 accepted writes lost | Not changed (masking is off there) |
+| `cargo check --workspace --all-targets` | no warning | |
+
+**The end-to-end test** (`crates/core/tests/mask.rs`, `nothing_private_reaches_the_store`). 14 secrets, each a word of 40 letters with no four letters twice (the rule of `tests/delete.rs`), one in each place: the input and the output of a root span, the error text, an attribute value, an attribute value in a list three levels down, a dropped attribute, an event, the comment and the label of a score, a span written with `upsert`, a stored span that `upsert` replaces, the comment of a score on a session, a sentence in a child span, a value after a JSON escape. First the control, a store with no policy: every check finds its secret there. Then the same writes with a policy:
+- (a) **No search finds a secret**: words, phrase, `contains`, `prefix`, each in the text and in the error text; the attribute filters with the value as sent; a trace query with a span condition.
+- (b) **No read returns one**: `get_trace`, `get_span`, `trace_spans`, the trace list and the session list with previews, `get_session`, search rows with previews, `export`, `export_scores`, `get_scores`, `get_session_scores`.
+- (c) **No file of the store folder holds one**, the write log included: before the first commit, after the close, and after an open with no policy. The store is LZ4 here, so the raw search sees the stored spans (in the control it finds every secret in the log before the commit and in a file after the close).
+- (d) **A stop before the commit**: a copy of the folder made while the writes are only in the log, opened with no policy. The log is applied again; the store has the masked text and no file holds a secret.
+- (e) `upsert` (both cases above); the import path in the server test (`import --mask`, with a control with no policy).
+- (f) **The replacement text is found**: by word, in a phrase, in the error text, and as an exact attribute value.
+
+**The server test** (`crates/server/tests/mask.rs`) starts the real binary with `--mask`, sends an OTLP/JSON export with a secret in the prompt, the answer, an exception event, an attribute and a dropped attribute, and a score with a secret in its comment. Then 48 searches find nothing, 11 reads return no secret, the replacement texts are found, `GET /v1/mask` gives the counts (4, 3, 1, 1 and 1 dropped), and the server's own output holds no secret. Other tests: `mask-test`; six wrong policies each stop the server, the server with tenants, `import` and `mask-test`, and make no store folder.
+
+**Planted bugs**: 20, each planted alone, all caught (`results/planted-bugs-anu46.jsonl`). The six of the ticket: masking after the log record (planted for spans and for scores), attributes skipped, scores skipped, the upsert path skipped, overlap resolved on the changed text, the Luhn check off. Thirteen more: events, the error text, the output or the label of a score skipped; dropped paths not applied; only the top level of attributes masked; the JSON escape before a match not seen; the longest match before the earliest; a refused batch counted; a wrong policy accepted at open; and the checks of the phone, address and card rules off.
+
+**Limits.**
+- **Times: not measured.** The cost of a load with a policy, per rule and per MB, is OPEN. `bench/magpie/run.sh` takes `MASK=<file>` for that (`bench/magpie/mask-10-rules.json`: the five built-in rules and five regexes). The code makes one pass over each text per rule.
+- **The built-in rules are narrow, and they are not a proof that no private data is stored.** What a rule does not match is stored as it came. No rule finds names of people. `phone` needs a `+`. `email` is ASCII only. `secret` knows the shapes in its list only. The table of what each rule finds and does not find: `crates/server/README.md`, "Masking".
+- **Known wrong matches**: a file name like `logo@2x.png` (email); a version number of four parts like `1.2.3.4` (ipv4); a number of 13 to 19 digits that starts with 2 to 6 and passes Luhn by chance, 1 in 10 (credit_card). How often these come in real traces: not measured.
+- **A value with a JSON escape inside it is not found** (`bob\u0040example.com`): text that holds JSON is masked as text, with no parse. Tested (`a_json_escape_inside_a_value_hides_it`).
+- **Not masked on purpose**: ids, names, tags and keys (the list above). A user id that is an email address is stored.
+- **Old data is not masked.** A new policy changes new writes only.
+- **Queries are not masked.** A delete by a filter with a text is in the write log until its commit.
+- **One policy for all tenants** in the server. A policy per tenant: planned, not built.
+- **The counts are in memory**: they start at 0 at each open (in the server also when a tenant's store was closed and opened again).
+- A replacement must not be empty, and it is put in as it is (no `$1`). No hash in place of a value: two different values give the same replacement.
+- The "no file" proof is a search for raw bytes. It sees the write log, the columns and LZ4 stored spans. It does not see a word in a term dictionary (an FST) or in zstd blocks: for those the proof is that no search finds the secret and no read returns it. It cannot show that the drive has no old block (nothing unmasked was ever written, so there is none to look for).
+- The S3 mode was not tested with a mask (the uploader copies the files of the store, which hold masked text only).
+- "The 10-rule policy matches nothing" was checked on the `dev` and `small` profiles only. A result file of a run with `MASK` holds the counts per rule (`mask`, and `extra.mask` for the extra load): read them before you compare its answers or its times with a run with no mask.

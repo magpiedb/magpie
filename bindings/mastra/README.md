@@ -24,6 +24,8 @@ export const mastra = new Mastra({
 });
 ```
 
+To mask private data before it is stored, give a mask policy in the options: `new MagpieStore({ path: './traces', options: { mask: { rules: [{ builtin: 'email' }, { builtin: 'secret' }] } } })`. The adapter hands the options to the Node package as they are (`bindings/node/README.md`, "masking private data": what is masked and what is not). Not tested through Mastra: the test of the option is in the Node package.
+
 Checked: the same setup without the `default` store opens, and `mastra.getStorage().getStore('observability')` is the Magpie store. With `LibSQLStore` it is not tested.
 
 Text search, through Mastra's own span query planner:

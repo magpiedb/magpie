@@ -14,7 +14,7 @@ target/release/magpie-server --dir ./traces
 The server prints one line and waits:
 
 ```
-magpie-server: store ./traces, 0 spans; no API keys; no price table. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v2 (semantic-conventions-genai v0.1.0).
+magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v2 (semantic-conventions-genai v0.1.0).
 ```
 
 `./traces` is the store: one folder with all the data. Without API keys the server accepts local connections only.
