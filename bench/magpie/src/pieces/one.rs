@@ -25,6 +25,9 @@
 // that has the phrase reads nothing more than the four plain matches.
 //
 // `Phrase`: a phrase of more positions (it can go over two seams), and every phrase on an index with no stitches.
+// On an index with stitches it first takes the answers of `Short` for (a) (they hold for a phrase of any length:
+// the plain matches, and the spans of the lists of the pieces that a match lies in) and tests only the candidates
+// that are not among them: on data where each call holds its history, most candidates are such answers.
 //   (1) The pass. For each text field: the spans that have EVERY word of the phrase in the text, where a word is
 //       in the span's own text (the list of `input` / `output`) or in a pointer piece of it (the list of `w_in` /
 //       `w_out`). The two lists of a word never share a span, and together they are today's list of the word. The
@@ -33,15 +36,16 @@
 //         - else, or no match: the span is a CANDIDATE when it has a pointer in that text. Only a candidate can
 //           have a match with a word in a pointer piece. No candidate: the search ends here.
 //   (2) The candidates, each tested against the pieces that its recipe names. The pieces are read where they are:
-//       in the text of their owners. The owner of a piece is found by its number: the segment whose spans bring
-//       that number (`Ctx::own`), and in it the span, by a binary search in the column `p_first` (in a segment the
-//       piece numbers grow with the document number: `Ctx::in_order`; no list of a trace is read). Of each owner,
-//       once for a search: the places of the rarest word of the phrase (the anchor). A place gives a piece that
-//       has the phrase inside, or a piece at a border of the phrase. A recipe holds the phrase when it names a
-//       piece with the phrase inside, or a piece at a border whose neighbours IN THE RECIPE end with the words
-//       before and start with the words after (asked for those pieces only, when a recipe needs it: `side`).
-//       What a run of a recipe has (a piece with the phrase inside, a piece at a border) is kept for the search:
-//       the spans of a trace name the same runs.
+//       in the text of their owners. Once for a search and for each segment that can own a piece that a candidate
+//       names (the candidate's own segment, and the segments whose spans bring a piece number that its spans point
+//       to: `Ctx::own`, `Ctx::piece_terms`): the list of the rarest word of the phrase (the anchor) with its
+//       positions, in the spans that bring pieces (`walk`). A place of the anchor gives a piece that has the phrase
+//       inside, or a piece at a border of the phrase. A recipe holds the phrase when it names a piece with the
+//       phrase inside, or a piece at a border whose neighbours IN THE RECIPE end with the words before and start
+//       with the words after. The neighbours are asked for those pieces only, when a recipe needs it (`side`): the
+//       owner of such a piece is found by its number, the segment by `Ctx::own`, and in it the span by a binary
+//       search in the column `p_first` (in a segment the piece numbers grow with the document number:
+//       `Ctx::in_order`). No list of a trace is read.
 // On an index with no stitches `Phrase` is exact for every phrase, but a span that has all the words of the phrase
 // is a candidate, and on real chat data that is most of what today's query reads: measured, it is slower than
 // step 1d there (results/pieces-1e-split-*.json, `search_only`). That is why the stitches are in the index.
@@ -67,8 +71,8 @@ use super::{plant, run_of, Part, MIN_WORDS};
 /// The clocks of `Mode::clock` in the search of step 1e (`Work::ns`). The first three are of `Short`: the plain
 /// match on `input` / `output` with the pieces of each match; the plain match on `x_in` / `x_out`; the lists
 /// "piece -> spans". The last three are of `Phrase`: the pass; the tests of the candidates; of those, the time to
-/// find and read the owners.
-pub const CLOCKS: [&str; 6] = ["own_text", "stitches", "piece_lists", "long_pass", "long_candidate_tests", "long_of_which_owners"];
+/// read the lists of the anchor (`walk`) and to find the owners of the pieces at a border.
+pub const CLOCKS: [&str; 6] = ["own_text", "stitches", "piece_lists", "long_pass", "long_candidate_tests", "long_of_which_anchor_lists"];
 
 /// The spans whose input or output has the phrase: in their own text, or with a word in a pointer piece.
 #[derive(Clone)]
@@ -92,8 +96,12 @@ impl Query for Phrase {
         let s = es.searcher().expect("a search gives its searcher").clone();
         // Each word once: a phrase can have a word at two offsets.
         let mut uniq: Vec<String> = Vec::new();
-        let word_u = self.part.words.iter().map(|(_, x)| uniq.iter().position(|u| u == x).unwrap_or_else(|| (uniq.push(x.clone()), uniq.len() - 1).1)).collect();
-        Ok(Box::new(PhraseWeight { q: self.clone(), s, uniq, word_u, shared: Mutex::new(Shared::default()) }))
+        let word_u: Vec<usize> = self.part.words.iter().map(|(_, x)| uniq.iter().position(|u| u == x).unwrap_or_else(|| (uniq.push(x.clone()), uniq.len() - 1).1)).collect();
+        let known = (self.ctx.f.stitch > 0 && !self.pass_only).then(|| {
+            let q = Short { part: self.part.clone(), ctx: self.ctx.clone(), stats: self.stats.clone(), clock: self.clock, pass_only: false };
+            ShortWeight { q, s: s.clone(), uniq: uniq.clone(), word_u: Vec::clone(&word_u), segs: s.segment_readers().iter().map(|_| OnceLock::new()).collect() }
+        });
+        Ok(Box::new(PhraseWeight { q: self.clone(), s, uniq, word_u, shared: Mutex::new(Shared::default()), known }))
     }
 }
 
@@ -104,6 +112,8 @@ struct PhraseWeight {
     /// For each word of the part: its number in `uniq`.
     word_u: Vec<usize>,
     shared: Mutex<Shared>,
+    /// On an index with stitches: the answers that need no candidate (`ShortWeight::answers`).
+    known: Option<ShortWeight>,
 }
 
 /// What one search keeps between its segments.
@@ -122,8 +132,8 @@ struct Shared {
     /// Pieces that have the anchor near a border: (the offset of the phrase where the piece starts, or 0 when the
     /// phrase starts inside it; the offset where the next piece starts, or the length when it ends inside).
     borders: BTreeMap<u32, Vec<(u32, u32)>>,
-    /// A run of a recipe (first piece, count) -> (it has a piece of `inside`, it has a piece of `borders`).
-    runs: HashMap<(u32, u32), (bool, bool)>,
+    /// The segments whose list of the anchor was read (`walk`).
+    walked: Vec<SegmentOrdinal>,
     /// (piece, offset, forward) -> what `side` said.
     sides: HashMap<(u32, u32, bool), Side>,
 }
@@ -388,8 +398,17 @@ impl<'a> Pass<'a> {
         Some((doc, col.values.get_val(row) as u32))
     }
 
-    /// The owner of piece `num` (the key in `owners`), with its tables and the places of the anchor read.
-    /// `ord`: the segment of the candidate.
+    /// The span `doc` of segment `o` that brings pieces from number `first` on: in `owners`, with its tables.
+    fn owner(&mut self, o: SegmentOrdinal, doc: DocId, first: u32) {
+        if !self.sh.owners.contains_key(&first) {
+            let cols = self.cols(o);
+            let n = [0, 1].map(|k| cols.o[k].index.value_row_ids(doc).len() as u32);
+            let tables = [0, 1].map(|fi| if n[fi] > 0 { cols.table(doc, fi, self.w) } else { Table::default() });
+            self.sh.owners.insert(first, Owner { n, ord: o, doc, tables, places: HashMap::new() });
+        }
+    }
+
+    /// The owner of piece `num` (the key in `owners`), with its tables. `ord`: the segment of the candidate.
     fn owner_of(&mut self, ord: SegmentOrdinal, num: u32) -> Option<u32> {
         if let Some((first, o)) = self.sh.owners.range(..=num).next_back() {
             if num < first + o.n[0] + o.n[1] {
@@ -398,22 +417,11 @@ impl<'a> Pass<'a> {
         }
         let clock = Instant::now();
         let wt = self.wt;
-        let ctx = &wt.q.ctx;
         let mut found = None;
-        for o in 0..ctx.own.len() as SegmentOrdinal {
-            // A segment whose spans bring a piece with this number.
-            let Some((lo, hi)) = ctx.own[o as usize] else { continue };
-            let hi = if plant("1e-owner-segments-by-the-first-piece") { ctx.own_first_last[o as usize].1 + 1 } else { hi };
-            if num < lo || num >= hi || (o != ord && plant("1e-owners-in-the-span-s-segment")) {
-                continue;
-            }
+        for o in self.owner_segments(ord, num as u64, num as u64) {
             if let Some((doc, first)) = self.find(o, num) {
-                let cols = self.cols(o);
-                let n = [0, 1].map(|k| cols.o[k].index.value_row_ids(doc).len() as u32);
-                if num < first + n[0] + n[1] {
-                    let tables = [0, 1].map(|fi| if n[fi] > 0 { cols.table(doc, fi, self.w) } else { Table::default() });
-                    self.sh.owners.insert(first, Owner { n, ord: o, doc, tables, places: HashMap::new() });
-                    self.anchor_places(first);
+                self.owner(o, doc, first);
+                if num < first + self.sh.owners[&first].n.iter().sum::<u32>() {
                     found = Some(first);
                     break;
                 }
@@ -425,64 +433,92 @@ impl<'a> Pass<'a> {
         found
     }
 
-    /// The places of the anchor in the texts of one owner. Let the anchor be at position `q` of a text, in the
-    /// piece of positions `s .. e`, and at offset `o` of the phrase. Then offset 0 of the phrase is at
-    /// `a = q - o` and its last offset at `b = a + len - 1` (as `stay::Step1::one`):
+    /// The segments whose spans can bring a piece with a number from `lo` to `hi`.
+    fn owner_segments(&self, ord: SegmentOrdinal, lo: u64, hi: u64) -> Vec<SegmentOrdinal> {
+        let wt = self.wt;
+        let ctx = &wt.q.ctx;
+        (0..ctx.own.len() as SegmentOrdinal)
+            .filter(|o| {
+                let Some((first, end)) = ctx.own[*o as usize] else { return false };
+                let end = if plant("1e-owner-segments-by-the-first-piece") { ctx.own_first_last[*o as usize].1 + 1 } else { end };
+                first as u64 <= hi && end as u64 > lo && !(*o != ord && plant("1e-owners-in-the-span-s-segment"))
+            })
+            .collect()
+    }
+
+    /// The list of the anchor in one segment, read once for a search: its places in each span that brings
+    /// pieces. Let the anchor be at position `q` of a text, in the piece of positions `s .. e`, and at offset `o`
+    /// of the phrase. Then offset 0 of the phrase is at `a = q - o` and its last offset at `b = a + len - 1` (as
+    /// `stay::Step1::one`):
     ///   - s <= a and b < e: the phrase is inside the piece, when its other words are at their places;
     ///   - else the piece is at a border: it starts at offset `k_in = s - a` of the phrase (0: the phrase starts
     ///     in it) and the next piece starts at offset `k_out = e - a` (the length: the phrase ends in it). It is
     ///     kept when the words of the phrase that it must hold are at their places.
-    fn anchor_places(&mut self, first: u32) {
+    fn walk(&mut self, o: SegmentOrdinal) {
+        if self.sh.walked.contains(&o) {
+            return;
+        }
+        self.sh.walked.push(o);
+        let clock = Instant::now();
         let wt = self.wt;
-        let part = &wt.q.part;
+        let (part, f) = (&wt.q.part, &wt.q.ctx.f);
         let anchor = self.sh.anchor.expect("the anchor is chosen before the first candidate");
         let (len, o_star, u_star) = (part.len as i64, part.words[anchor].0 as i64, wt.word_u[anchor]);
-        for fi in 0..2 {
-            if self.sh.owners[&first].tables[fi].is_empty() {
-                continue;
-            }
-            let at = self.owner_places(first, fi, u_star).to_vec();
-            for q in at {
-                let table = &self.sh.owners[&first].tables[fi];
-                let Some(j) = table.at(q) else { continue };
-                let (s, e, num) = (table.start(j) as i64, table.end(j) as i64, table.num(j));
-                let a = q as i64 - o_star;
-                let b = a + len - 1;
-                let k_in = if a < s { (s - a) as u32 } else { 0 };
-                let k_out = if b >= e { (e - a) as u32 - plant("anchor-border-early") as u32 } else { part.len };
-                if !plant("anchor-no-own-words") && !self.fits(first, fi, a, k_in, k_out, Some(anchor)) {
+        let cols = self.cols(o);
+        let (mut at, mut table) = (Vec::new(), Table::default());
+        // The places of the other words in the text that is read now, each read when first asked for.
+        let mut others: Vec<Option<Vec<u32>>> = vec![None; wt.uniq.len()];
+        for (fi, field) in [f.input, f.output].into_iter().enumerate() {
+            let inv = wt.s.segment_reader(o).inverted_index(field).unwrap();
+            self.w.lookups += 1;
+            let Some(mut p) = inv.read_postings(&Term::from_field_text(field, &wt.uniq[u_star]), IndexRecordOption::WithFreqsAndPositions).unwrap() else { continue };
+            while p.doc() != TERMINATED {
+                let doc = p.doc();
+                self.w.entries += 1;
+                // Only a text that is cut: its span brings pieces in this text field.
+                if cols.o[fi].index.value_row_ids(doc).is_empty() {
+                    p.advance();
                     continue;
                 }
-                self.w.pieces_found += 1;
-                if k_in == 0 && k_out == part.len {
-                    self.sh.inside.insert(num);
-                } else {
-                    self.sh.borders.entry(num).or_default().push((k_in, k_out));
+                self.w.positions += p.term_freq() as u64;
+                p.positions(&mut at);
+                cols.table_into(doc, fi, self.w, &mut table);
+                others.iter_mut().for_each(|x| *x = None);
+                for &q in &at {
+                    let Some(j) = table.at(q) else { continue };
+                    let (s, e, num) = (table.start(j) as i64, table.end(j) as i64, table.num(j));
+                    let a = q as i64 - o_star;
+                    let b = a + len - 1;
+                    let k_in = if a < s { (s - a) as u32 } else { 0 };
+                    let k_out = if b >= e { (e - a) as u32 - plant("anchor-border-early") as u32 } else { part.len };
+                    // The words of the phrase that this piece must hold, each at its place.
+                    let fits = plant("anchor-no-own-words")
+                        || (0..part.words.len()).filter(|k| *k != anchor && part.words[*k].0 >= k_in && part.words[*k].0 < k_out).all(|k| {
+                            let (u, x) = (wt.word_u[k], a + part.words[k].0 as i64);
+                            if u == u_star {
+                                return x >= 0 && at.binary_search(&(x as u32)).is_ok();
+                            }
+                            if others[u].is_none() {
+                                others[u] = Some(self.places(o, doc, fi, u));
+                            }
+                            x >= 0 && others[u].as_ref().unwrap().binary_search(&(x as u32)).is_ok()
+                        });
+                    if !fits {
+                        continue;
+                    }
+                    self.w.pieces_found += 1;
+                    if k_in == 0 && k_out == part.len {
+                        self.sh.inside.insert(num);
+                    } else {
+                        self.sh.borders.entry(num).or_default().push((k_in, k_out));
+                    }
                 }
+                p.advance();
             }
         }
-    }
-
-    /// What a run of a recipe has: (a piece with the phrase inside, a piece at a border). The owners of its pieces
-    /// are read when the run is first seen.
-    fn run(&mut self, ord: SegmentOrdinal, a: u32, n: u32) -> (bool, bool) {
-        let key = (a, if plant("1e-run-known-by-its-first-piece") { 0 } else { n });
-        if let Some(x) = self.sh.runs.get(&key) {
-            return *x;
+        if wt.q.clock {
+            self.owners_ns += clock.elapsed().as_nanos() as u64;
         }
-        let mut p = a;
-        while p < a + n {
-            p = match self.owner_of(ord, p) {
-                Some(first) => first + self.sh.owners[&first].n.iter().sum::<u32>(),
-                None => p + 1,
-            };
-            if plant("1e-owner-of-the-first-piece-of-a-run") {
-                break;
-            }
-        }
-        let x = (self.sh.inside.range(a..a + n).next().is_some(), self.sh.borders.range(a..a + n).next().is_some());
-        self.sh.runs.insert(key, x);
-        x
     }
 
     /// What piece `num` is on one side of a border of the phrase.
@@ -587,11 +623,10 @@ impl<'a> Pass<'a> {
             if ri > 0 && plant("1e-owners-of-the-first-run") {
                 break;
             }
-            let (inside, at_border) = self.run(ord, a, n);
-            if inside {
+            if self.sh.inside.range(a..a + n).next().is_some() {
                 return true;
             }
-            border |= at_border;
+            border |= self.sh.borders.range(a..a + n).next().is_some();
         }
         border && self.over_a_border(ord, runs)
     }
@@ -601,9 +636,15 @@ impl Weight for PhraseWeight {
     fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
         let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher") as SegmentOrdinal;
         let mut w = Work::default();
+        // The answers that need no candidate: the spans of the piece lists of the matches in the owners' text.
+        let known: Vec<DocId> = match &self.known {
+            Some(short) if !plant("1e-long-phrase-tests-every-candidate") => short.answers(ord, reader)?,
+            _ => Vec::new(),
+        };
         let mut sh = self.shared.lock().unwrap();
         let mut pass = Pass { wt: self, sh: &mut sh, w: &mut w, owners_ns: 0 };
-        let (mut plain, mut cands) = (Vec::new(), Vec::new());
+        let (mut plain, mut cands) = (known, Vec::new());
+        let known_any = !plain.is_empty();
         let mut clock = Instant::now();
         let mut df = vec![0u64; self.uniq.len()];
         for fi in 0..2 {
@@ -618,6 +659,9 @@ impl Weight for PhraseWeight {
             plain.sort_unstable();
             plain.dedup();
         }
+        if known_any && plant("1e-long-phrase-by-the-piece-lists-only") {
+            cands.clear();
+        }
         pass.w.step1_segments += 1;
         pass.w.filter_spans += cands.len() as u64;
         if !cands.is_empty() && !self.q.pass_only {
@@ -625,6 +669,15 @@ impl Weight for PhraseWeight {
             if pass.sh.anchor.is_none() {
                 // The rarest word in the own text of this segment (the first segment with a candidate).
                 pass.sh.anchor = (0..self.q.part.words.len()).min_by_key(|i| (df[self.word_u[*i]], *i));
+            }
+            // The anchor, in each segment that can own a piece that a span of this segment names.
+            let ctx = &self.q.ctx;
+            let mut owners = vec![ord];
+            if let Some((lo, hi)) = ctx.piece_terms[ord as usize] {
+                owners.extend(pass.owner_segments(ord, lo, hi).into_iter().filter(|o| *o != ord));
+            }
+            for o in owners {
+                pass.walk(o);
             }
             let (mut more, mut runs) = (Vec::new(), Vec::new());
             for (doc, fi) in cands {
@@ -806,7 +859,8 @@ impl ShortWeight {
         if self.q.clock {
             clock = tick(&mut w, 0, clock);
         }
-        for (fi, field) in [f.x_in.expect("an index with stitches"), f.x_out.unwrap()].into_iter().enumerate() {
+        // The stitches. Not for a phrase that is longer than a stitch can hold whole (`Phrase` asks for that).
+        for (fi, field) in [f.x_in.expect("an index with stitches"), f.x_out.unwrap()].into_iter().enumerate().filter(|_| len <= f.stitch + 1) {
             if ctx.has_stitches[ord as usize][fi] && !plant("1e-no-search-in-the-stitches") && !(fi == 1 && plant("1e-stitches-of-the-input-only")) {
                 self.field(reader, field, &mut w, |doc, _, _| out.plain.push(doc))?;
             }
@@ -824,10 +878,10 @@ impl ShortWeight {
         Ok(self.segs[ord as usize].get_or_init(|| out))
     }
 
-    /// The recipe of text `fi`... of either text of a span names the pieces `lo ..= hi` one after the other.
+    /// The recipe of the input or of the output of a span names the pieces `lo ..= hi` one after the other.
+    /// (Its work is in `recipe_values`; `spans_tested` counts the candidates of `Phrase` only.)
     fn names(&self, cols: &Cols, doc: DocId, lo: u32, hi: u32, w: &mut Work) -> bool {
         let bits = self.q.ctx.f.run_bits;
-        w.spans_tested += 1;
         cols.r.iter().any(|col| {
             // Two values that follow each other in the numbers are one run (a value holds 2^bits pieces at most).
             let (mut from, mut to) = (0u32, 0u32);
@@ -848,9 +902,10 @@ impl ShortWeight {
     }
 }
 
-impl Weight for ShortWeight {
-    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
-        let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher") as SegmentOrdinal;
+impl ShortWeight {
+    /// The spans of a segment with a plain match (in their own text, in a stitch), and the spans that point to
+    /// pieces with a match. In the order of their numbers.
+    fn answers(&self, ord: SegmentOrdinal, reader: &SegmentReader) -> tantivy::Result<Vec<DocId>> {
         let ctx = &self.q.ctx;
         let mut docs = self.seg(ord)?.plain.clone();
         // The spans of this segment that point to pieces with a match. Their owners are in the segments whose
@@ -915,6 +970,14 @@ impl Weight for ShortWeight {
                 stats.lock().unwrap().add(&w);
             }
         }
+        Ok(docs)
+    }
+}
+
+impl Weight for ShortWeight {
+    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
+        let ord = self.s.segment_readers().iter().position(|r| r.segment_id() == reader.segment_id()).expect("a segment of the searcher") as SegmentOrdinal;
+        let docs = self.answers(ord, reader)?;
         if docs.is_empty() {
             return Ok(Box::new(EmptyScorer));
         }

@@ -24,6 +24,8 @@
 # (The search of step 1d runs on the same indexes; a bug in a shared rule breaks it too. That does not count.)
 # `1e-variant-owner-lists` is not a bug: the other way to find the owner of a piece (a sorted list of the owner
 # spans of a segment, for a segment whose piece numbers are not in the order of its documents). It must PASS.
+# `1e-long-phrase-tests-every-candidate` is not a bug either: a phrase of 10 positions or more with no answers
+# taken from the piece lists first (every candidate is tested). It must PASS.
 # One line for each bug in results/pieces-planted-bugs-step1e.jsonl. Counts only.
 # Exit 1 when a bug is not caught, when a run with no bug fails, or when a kind of needle that a rule needs is made
 # under 12 times.
@@ -42,13 +44,13 @@ head -n 120 "$DATA/dev/spans.ndjson" > "$WORK/first120/spans.ndjson"
 "$BIN" pieces-forks "$DATA/dev/spans.ndjson" "$WORK/forks/spans.ndjson" || exit 1
 : > "$OUT"
 STATUS=0
-for BUG in none 1e-variant-owner-lists \
+for BUG in none 1e-variant-owner-lists 1e-long-phrase-tests-every-candidate \
   1e-seam-by-the-numbers-only 1e-stitch-of-seven 1e-no-stitch-after-a-pointer 1e-stitch-from-its-first-word 1e-stitches-with-no-gap \
   1e-no-search-in-the-stitches 1e-stitches-of-the-input-only 1e-pieces-of-a-match-in-the-input-only 1e-match-in-its-first-piece \
   1e-pieces-of-the-span-s-segment 1e-a-match-by-its-first-piece 1e-owner-bit-by-the-first-piece 1e-short-search-for-long-phrases \
   1e-phrase-first-place-only 1e-candidates-input-only 1e-lead-own-only 1e-candidates-own-only 1e-candidate-needs-a-word-in-w \
-  1e-owner-segments-by-the-first-piece 1e-owners-in-the-span-s-segment 1e-run-known-by-its-first-piece \
-  1e-owner-of-the-first-piece-of-a-run 1e-owners-of-the-first-run 1e-no-test-before-the-anchor \
+  1e-owner-segments-by-the-first-piece 1e-owners-in-the-span-s-segment \
+  1e-owners-of-the-first-run 1e-no-test-before-the-anchor 1e-long-phrase-by-the-piece-lists-only \
   anchor-border-early anchor-no-own-words no-middle no-run-border stay-table-without-gaps stay-output-numbers-from-first; do
   for RUN in a b c d g h; do
     case $RUN in
@@ -90,7 +92,7 @@ for BUG in none 1e-variant-owner-lists \
     }
     const runs = { a: run("a"), b: run("b"), c: run("c"), d: run("d"), g: run("g"), h: run("h") }
     const all = Object.values(runs)
-    const pass = bug === "none" || bug === "1e-variant-owner-lists"
+    const pass = bug === "none" || bug === "1e-variant-owner-lists" || bug === "1e-long-phrase-tests-every-candidate"
     const caught = pass ? null : all.some(x => x.needles_with_a_wrong_answer_1e > 0 || (x.stop || []).some(s => s.includes("stitches whose words"))) || unit.includes("failed")
     let few = []
     if (bug === "none") {
