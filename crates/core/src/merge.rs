@@ -325,6 +325,7 @@ impl MergePolicy for CappedMerges {
             let started: HashSet<SegmentId> = out.iter().flat_map(|c| c.0.iter().copied()).collect();
             *self.free.lock().unwrap() = listed.difference(&started).copied().collect();
         }
+        crate::store::testing::MERGES_STARTED.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed);
         out
     }
 }

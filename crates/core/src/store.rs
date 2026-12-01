@@ -619,6 +619,24 @@ pub mod testing {
             COMMITTING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
+    /// The next save of a `meta.json` that is not a commit's (the end of a merge) waits as `hold` does, once.
+    pub static HOLD_MERGE_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The merges that the merge rule of this process has started (`CappedMerges`, both indexes).
+    pub static MERGES_STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    /// Called before a `meta.json` is saved.
+    pub(crate) fn before_meta_save() {
+        use std::sync::atomic::Ordering::Relaxed;
+        if COMMITTING.load(Relaxed) > 0 {
+            return;
+        }
+        hold(2);
+        if HOLD_MERGE_END.swap(false, Relaxed) {
+            HOLD_WAITING.store(true, Relaxed);
+            while !HOLD_RELEASE.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
     pub static HOLD_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static HOLD_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub(crate) fn hold(at: u8) {
@@ -1123,10 +1141,11 @@ impl Writer {
     /// The end of `finish_drop` and `finish_delete`: commits the span index alone, with the number of the traces
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
-        let _committing = testing::Committing::new();
+        let committing = testing::Committing::new();
         let mut prepared = self.index.prepare_commit()?;
         prepared.set_payload(&payload(seq, self.text_bytes, self.spans, self.next_piece));
         self.last_opstamp = prepared.commit()?;
+        drop(committing);
         self.reader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         (self.applied_seq, self.committed_seq) = (seq, seq);
@@ -1339,19 +1358,21 @@ impl Writer {
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
-        let _committing = testing::Committing::new();
+        let committing = testing::Committing::new();
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
+        drop(committing);
         let abort_alone = (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) || (erased.is_some() && testing::ABORT_IN_DELETE.load(Relaxed));
         if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || abort_alone {
             std::process::abort();
         }
         if !traces_only {
-            let _committing = testing::Committing::new();
+            let committing = testing::Committing::new();
         let mut prepared = self.index.prepare_commit()?;
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
+            drop(committing);
             self.reader.reload()?;
         }
         self.treader.reload()?;
