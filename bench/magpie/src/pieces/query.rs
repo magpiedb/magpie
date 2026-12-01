@@ -70,7 +70,7 @@ struct Kind {
 pub fn run(work: &Path) -> Value {
     let side = Side::load(work);
     let configs: &[(&str, &str, Mode)] = if side.words { &CONFIGS_1C } else { &CONFIGS };
-    let (schema, f) = index::schema(side.run_bits, side.words, false);
+    let (schema, f) = index::schema(side.run_bits, side.words, false, 0);
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, false), Idx::open(&work.join("today"), &schema, false));
     let (psegs, tsegs) = (pieces.segs(&side.by_id), today.segs(&side.by_id));
     let all = |idx: &Idx| -> Vec<SegmentOrdinal> { (0..idx.searcher.segment_readers().len() as SegmentOrdinal).collect() };

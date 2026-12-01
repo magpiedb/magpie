@@ -209,7 +209,7 @@ fn timed(runs: usize, mut f: impl FnMut() -> bool) -> (f64, f64, bool) {
 pub fn main(args: &[String]) {
     let usage = "pieces-time <work dir> <out.json> [runs=7] [join=auto|piece|scan|trace] [scan-over=3] [no-window] [words] [filter] [only=<part of a group name>] [max=<needles>]";
     let [work, out] = [0, 1].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
-    let (mut runs, mut mode, mut only, mut max) = (7usize, Mode::NEW, String::new(), usize::MAX);
+    let (mut runs, mut mode, mut only, mut max, mut split, mut search) = (7usize, Mode::NEW, String::new(), usize::MAX, false, "1d".to_string());
     for a in &args[2..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("runs", v) => runs = v.parse().unwrap(),
@@ -220,6 +220,8 @@ pub fn main(args: &[String]) {
             ("filter", _) => mode.prefilter = true,
             ("only", v) => only = v.to_string(),
             ("max", v) => max = v.parse().unwrap(),
+            ("split", _) => split = true,
+            ("search", v) => search = v.to_string(),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
     }
@@ -227,14 +229,18 @@ pub fn main(args: &[String]) {
     let side = Side::load(work);
     assert!(side.words || !(mode.words || mode.prefilter), "`words` and `filter` need indexes built with `words`");
     if side.stay {
-        mode = Mode { window: mode.window, ..Mode::STAY };
+        mode = Mode { window: mode.window, ..match search.as_str() { "1d" => Mode::STAY, "1e" => Mode::E, _ => panic!("search={search}: 1d or 1e") } };
     }
-    let (schema, f) = index::schema(side.run_bits, side.words, side.stay);
+    assert!(side.stay || search == "1d", "search=1e needs indexes built with `stay`");
+    let (schema, f) = index::schema(side.run_bits, side.words, side.stay, side.stitch);
     let (pieces, today) = (Idx::open(&work.join("pieces"), &schema, side.stay), Idx::open(&work.join("today"), &schema, false));
     let traces = Index::open_in_dir(work.join("traces")).unwrap().reader().unwrap().searcher();
     let (ps, ts) = (&pieces.searcher, &today.searcher);
     let ctx = join::Ctx::new(ps, &f);
     let ids = |hits: Vec<(i64, String, String)>| -> Vec<String> { hits.into_iter().take(50).map(|h| h.1).collect() };
+    if split {
+        return split_main(&side, &f, &ctx, ps, ts, mode, runs, &only, max, &out);
+    }
 
     const OPS: [&str; 4] = ["count", "spans", "traces", "traces_short_way"];
     let mut rows = Vec::new();
@@ -328,6 +334,78 @@ pub fn main(args: &[String]) {
     fs::write(&out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
     if failed > 0 {
         eprintln!("FAIL: {failed} timed queries gave a wrong answer");
+        std::process::exit(1);
+    }
+}
+
+/// `split`: where the time of a phrase goes. Not a result: a tool for the direction of the work, and its clocks
+/// are inside the search (they cost time themselves). For each needle that is one phrase, the count of its spans:
+///   today      the query of today on the control
+///   plain      on the pieces index, the plain phrase query on `input` and `output` alone (no pointer search)
+///   pointers   on the pieces index, the pointer search alone (`PieceJoin`), and inside it the clocks `join::CLOCKS`
+///   full       on the pieces index, the whole query
+/// The median of `runs` warm runs each; the clocks are the mean of the runs. Sums by kind of needle on stdout, one
+/// row for each needle in the file (the needle of a real data set as a hash).
+#[allow(clippy::too_many_arguments)]
+fn split_main(side: &Side, f: &index::F, ctx: &Arc<join::Ctx>, ps: &Searcher, ts: &Searcher, mode: Mode, runs: usize, only: &str, max: usize, out: &str) {
+    use tantivy::query::BooleanQuery;
+    let mode = Mode { clock: true, ..mode };
+    #[derive(Default)]
+    struct G {
+        n: u64,
+        ms: [f64; 4],
+        ns: [u64; 6],
+        w: Work,
+    }
+    let mut groups: BTreeMap<String, G> = BTreeMap::new();
+    // Step 1e on an index with stitches: the clocks of `Short` (a phrase of 10 positions or more goes to `Phrase`, whose clocks are then in the same three places: the pass, the tests of the candidates, of which the owners).
+    let names = if mode.e && f.stitch > 0 { super::one::CLOCKS_SHORT } else if mode.e { super::one::CLOCKS } else { join::CLOCKS };
+    let (mut rows, mut failed, mut done) = (Vec::new(), 0u64, 0usize);
+    for (needle, want) in side.needles.iter().zip(&side.want) {
+        if !needle.one_phrase() || !only.is_empty() && !want.group.contains(only) || done >= max {
+            continue;
+        }
+        done += 1;
+        let part = &needle.parts[0];
+        let n = want.spans.len() as u64;
+        let plain = || -> Box<dyn Query> { Box::new(BooleanQuery::union(vec![join::text_query(f.input, part), join::text_query(f.output, part)])) };
+        let stats = Arc::new(Mutex::new(Work::default()));
+        let today = timed(runs, || ts.search(&*join::today_query(f, needle), &Count).unwrap() as u64 == n);
+        let pl = timed(runs, || ps.search(&*plain(), &Count).unwrap() as u64 <= n);
+        let po = timed(runs, || ps.search(&*join::pointer_query(ctx, part, mode, if mode.e { None } else { Some(&stats) }), &Count).unwrap() as u64 <= n);
+        let full = timed(runs, || ps.search(&*join::pieces_query(ctx, needle, mode, if mode.e { Some(&stats) } else { None }), &Count).unwrap() as u64 == n);
+        let w = *stats.lock().unwrap();
+        let per = (runs + 1) as u64;
+        failed += !(today.2 && pl.2 && po.2 && full.2) as u64;
+        let g = groups.entry(want.group.clone()).or_default();
+        g.n += 1;
+        for (k, t) in [today.1, pl.1, po.1, full.1].into_iter().enumerate() {
+            g.ms[k] += t;
+        }
+        (0..6).for_each(|k| g.ns[k] += w.ns[k] / per);
+        let mut one = w;
+        for x in one.all() {
+            *x /= per;
+        }
+        g.w.add(&one);
+        rows.push(json!({"needle": shown(true, &needle.why, &needle.text), "group": want.group, "words": part.words.len(), "len": part.len, "spans": n,
+            "today_ms": today.1, "plain_ms": pl.1, "pointers_ms": po.1, "full_ms": full.1, "right": today.2 && pl.2 && po.2 && full.2,
+            "clocks_ms": names.iter().zip(w.ns).map(|(k, v)| (k.to_string(), json!((v / per) as f64 / 1e6))).collect::<serde_json::Map<String, Value>>(), "work": one.json(true)}));
+    }
+    println!("\n{}: the count of a phrase, ms summed over the needles of a kind (busy machine: for direction only)", side.data);
+    println!("  {:92} {:>3} {:>9} {:>9} {:>9} {:>9} {:>7} | {} | candidates, tested, traces", "kind", "n", "today", "plain", if mode.e { "pass" } else { "pointers" }, "full", "full/t", names.join(" "));
+    let mut by = serde_json::Map::new();
+    for (k, g) in &groups {
+        let clocks: Vec<String> = g.ns.iter().map(|v| format!("{:.2}", *v as f64 / 1e6)).collect();
+        println!("  {:92} {:>3} {:>9.3} {:>9.3} {:>9.3} {:>9.3} {:>7.2} | {} | {} {} {}", k, g.n, g.ms[0], g.ms[1], g.ms[2], g.ms[3], g.ms[3] / g.ms[0].max(1e-9), clocks.join(" "), g.w.filter_spans, g.w.spans_tested, g.w.traces);
+        by.insert(k.clone(), json!({"needles": g.n, "today_ms": g.ms[0], "plain_ms": g.ms[1], "pointers_ms": g.ms[2], "full_ms": g.ms[3],
+            "clocks_ms": names.iter().zip(g.ns).map(|(k, v)| (k.to_string(), json!(v as f64 / 1e6))).collect::<serde_json::Map<String, Value>>(), "work": g.w.json(true)}));
+    }
+    let report = json!({"what": "pieces-time split: where the time of a phrase goes (the count of its spans). NOT a result: the clocks are inside the search and the machine was not quiet.",
+        "data": side.data, "mode": format!("{mode:?}"), "warm_runs": runs, "needles": rows.len(), "runs_with_a_wrong_answer": failed, "by_group": by, "rows": rows});
+    fs::write(out, serde_json::to_string_pretty(&report).unwrap() + "\n").unwrap();
+    if failed > 0 {
+        eprintln!("FAIL: {failed} needles with a wrong answer");
         std::process::exit(1);
     }
 }

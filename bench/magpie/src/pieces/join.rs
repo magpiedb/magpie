@@ -110,6 +110,18 @@ pub struct Work {
     pub filter_spans: u64,
     pub filter_empty_segments: u64,
     pub filter_step2_segments: u64,
+    /// Not work: nanoseconds by part of the pointer search, taken only with `Mode::clock` (`CLOCKS` has the names).
+    pub ns: [u64; 6],
+}
+
+/// The parts of the pointer search that `Mode::clock` times.
+pub const CLOCKS: [&str; 6] = ["order", "step1_one", "step1_borders", "found_sets", "step2", "candidates"];
+
+/// Adds the time since `t` to clock `k`, and gives the time now.
+pub(super) fn tick(w: &mut Work, k: usize, t: std::time::Instant) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    w.ns[k] += (now - t).as_nanos() as u64;
+    now
 }
 
 impl Work {
@@ -124,8 +136,9 @@ impl Work {
         for (a, b) in self.all().into_iter().zip(o.clone().all()) {
             *a += *b;
         }
+        (0..self.ns.len()).for_each(|k| self.ns[k] += o.ns[k]);
     }
-    fn all(&mut self) -> [&mut u64; 21] {
+    pub(super) fn all(&mut self) -> [&mut u64; 21] {
         [
             &mut self.queries, &mut self.lookups, &mut self.entries, &mut self.positions, &mut self.words_walked, &mut self.pieces_found, &mut self.piece_columns, &mut self.traces,
             &mut self.trace_entries, &mut self.piece_terms, &mut self.piece_term_entries, &mut self.scan_entries, &mut self.spans_tested, &mut self.recipe_values,
@@ -183,17 +196,23 @@ pub struct Mode {
     pub prefilter: bool,
     /// Step 1d: the index has no piece documents; step 1 reads the text of the owners (stay.rs).
     pub stay: bool,
+    /// Step 1e: a phrase is one query that reads each segment once (one.rs). Needs `stay`.
+    pub e: bool,
+    /// The stats take the time of each part (`Work::ns`), and the second walks that count Tantivy's work are off.
+    pub clock: bool,
 }
 
 impl Mode {
     /// ANU-72 step 1, as it was counted.
-    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false, stay: false };
+    pub const STEP1: Mode = Mode { join: Join::Trace, one_trace_list: true, two_columns: true, anchor: false, lazy: false, window: false, scan_over: 3, words: false, prefilter: false, stay: false, e: false, clock: false };
     /// What step 1b proposed.
-    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false, stay: false };
+    pub const NEW: Mode = Mode { join: Join::Auto, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: false, prefilter: false, stay: false, e: false, clock: false };
     /// Step 1d, on an index built with `stay`.
     /// Step 2 is always by piece: only a phrase comes here, and it reads the lists of the pieces that a span
     /// points to. (The scan of step 1b was for a word that is in very many pieces.)
     pub const STAY: Mode = Mode { join: Join::Piece, words: true, stay: true, ..Mode::NEW };
+    /// Step 1e, on an index built with `stay`: the word search of step 1d, and the phrase search of one.rs.
+    pub const E: Mode = Mode { e: true, ..Mode::STAY };
 }
 
 /// What step 1 found for one part of a needle: in one trace (step 2 by trace), or in all (the other ways).
@@ -286,17 +305,39 @@ pub struct Ctx {
     times: Vec<(i64, i64)>,
     /// The first and the last piece number that the spans of each segment name (the ends of its word list of
     /// piece terms). None: no span of the segment has a recipe.
-    piece_terms: Vec<Option<(u64, u64)>>,
+    pub(super) piece_terms: Vec<Option<(u64, u64)>>,
     /// Of each segment: its spans, its piece terms, and the entries of the lists of its piece terms.
     counts: Vec<[u64; 3]>,
     /// Step 1d: the pieces that a span names as a pointer.
     pub pointed: stay::Pointed,
+    /// Step 1e: the numbers of the pieces that the spans of each segment bring: (the first, the last + 1).
+    /// None: no span of the segment brings a piece. And for a planted bug: (the smallest, the largest) number of
+    /// a FIRST piece of a span.
+    pub own: Vec<Option<(u32, u32)>>,
+    pub own_first_last: Vec<(u32, u32)>,
+    /// Step 1e: in the segment, the piece numbers grow with the document number (so the span that brings a piece
+    /// is found by a binary search in the column `p_first`). Where they do not: the sorted list (first piece,
+    /// document) of the segment, which a reader would have to keep.
+    pub in_order: Vec<bool>,
+    pub owner_list: Vec<Option<Vec<(u32, DocId)>>>,
+    /// Step 1e: the segment has a word in `w_in` / in `w_out` (a span of it has a pointer in that text field).
+    pub has_words: Vec<[bool; 2]>,
+    /// Step 1e: the segment has a stitch in `x_in` / in `x_out`.
+    pub has_stitches: Vec<[bool; 2]>,
+    /// Step 1e, for each segment: the pieces that its spans point to (one bit for each piece number from the first
+    /// to the last of its `r_piece` word list; `piece_terms` has the two ends), and the spans that bring a piece
+    /// that a span of any segment points to (one bit for each span).
+    pub(super) points_to: Vec<stay::Bits>,
+    pub(super) pointed_owner: Vec<stay::Bits>,
+    /// Step 1e: the open columns of each segment (the tables of the pieces, the recipes, `p_first`). Opened once
+    /// for a reader, as the store keeps the columns of a segment open. (Step 1d opened them in each query.)
+    pub(super) cols: Vec<Arc<stay::Cols>>,
 }
 
 impl Ctx {
     pub fn new(s: &Searcher, f: &F) -> Arc<Ctx> {
         let times = s.segment_readers().iter().map(|r| r.fast_fields().i64("started_at").map(|c| (c.min_value(), c.max_value())).unwrap()).collect();
-        let piece_terms = s
+        let piece_terms: Vec<Option<(u64, u64)>> = s
             .segment_readers()
             .iter()
             .map(|r| {
@@ -320,7 +361,54 @@ impl Ctx {
             })
             .collect();
         let pointed = if f.stay { stay::Pointed::new(s, f) } else { stay::Pointed::default() };
-        Arc::new(Ctx { f: *f, times, piece_terms, counts, pointed })
+        let (mut own, mut own_first_last, mut in_order, mut owner_list, mut has_words, mut has_stitches) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for r in s.segment_readers().iter().filter(|_| f.stay) {
+            let ff = r.fast_fields();
+            let (p_first, o) = (ff.u64("p_first").unwrap(), [ff.u64("o_in").unwrap(), ff.u64("o_out").unwrap()]);
+            let (mut lo, mut hi, mut last, mut sorted) = (u32::MAX, 0, 0, true);
+            let mut list = Vec::new();
+            for doc in 0..r.max_doc() {
+                if let Some(first) = p_first.first(doc) {
+                    let n: u32 = o.iter().map(|c| c.index.value_row_ids(doc).len() as u32).sum();
+                    sorted &= lo == u32::MAX || first as u32 > last;
+                    (lo, hi, last) = (lo.min(first as u32), hi.max(first as u32 + n), last.max(first as u32));
+                    list.push((first as u32, doc));
+                }
+            }
+            own.push((lo < hi).then_some((lo, hi)));
+            own_first_last.push((lo, last));
+            in_order.push(sorted);
+            owner_list.push((!sorted || plant("1e-variant-owner-lists")).then(|| {
+                list.sort_unstable();
+                list
+            }));
+            has_words.push([f.w_in, f.w_out].map(|w| r.inverted_index(w.expect("an index of step 1d has the words fields")).unwrap().terms().num_terms() > 0));
+            has_stitches.push([f.x_in, f.x_out].map(|x| x.is_some_and(|x| r.inverted_index(x).unwrap().terms().num_terms() > 0)));
+        }
+        let cols: Vec<Arc<stay::Cols>> = s.segment_readers().iter().filter(|_| f.stay).map(|r| Arc::new(stay::Cols::open(r))).collect();
+        let (mut points_to, mut pointed_owner) = (Vec::new(), Vec::new());
+        for (o, r) in s.segment_readers().iter().enumerate().filter(|_| f.stay) {
+            let mut bits = stay::Bits::default();
+            if let Some((lo, _)) = piece_terms[o] {
+                let inv = r.inverted_index(f.r_piece).unwrap();
+                let mut st = inv.terms().stream().unwrap();
+                while st.advance() {
+                    bits.set((u64::from_be_bytes(st.key()[..8].try_into().expect("a number term has 8 bytes")) - lo) as usize);
+                }
+            }
+            points_to.push(bits);
+            let mut owners = stay::Bits::default();
+            for doc in 0..r.max_doc() {
+                if let Some(first) = cols[o].p_first.first(doc) {
+                    let n: u32 = cols[o].o.iter().map(|c| c.index.value_row_ids(doc).len() as u32).sum();
+                    if (first as u32..first as u32 + n).any(|p| pointed.has(p)) {
+                        owners.set(doc as usize);
+                    }
+                }
+            }
+            pointed_owner.push(owners);
+        }
+        Arc::new(Ctx { f: *f, times, piece_terms, counts, pointed, own, own_first_last, in_order, owner_list, has_words, has_stitches, points_to, pointed_owner, cols })
     }
 }
 
@@ -342,6 +430,9 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
             .parts
             .iter()
             .map(|p| {
+                if mode.e && p.words.len() > 1 && !p.contains {
+                    return phrase_1e(ctx, p, mode, stats, false);
+                }
                 let words = word_fields(f, p, mode);
                 let mut qs: Vec<Box<dyn Query>> = if !words.is_empty() && plant("words-not-inline") { Vec::new() } else { vec![text_query(f.input, p), text_query(f.output, p)] };
                 if words.is_empty() && !(mode.stay && plant("stay-no-part-2")) {
@@ -352,6 +443,30 @@ pub fn pieces_query(ctx: &Arc<Ctx>, needle: &Needle, mode: Mode, stats: Option<&
             })
             .collect(),
     )
+}
+
+/// Step 1e, a phrase: `Short` when a stitch holds every match over a seam (the phrase has `stitch + 1` positions
+/// or fewer), else `Phrase` (one.rs).
+pub fn short_1e(f: &F, part: &Part) -> bool {
+    f.stitch > 0 && part.len <= f.stitch + 1 && !plant("1e-short-search-for-long-phrases")
+        || (f.stitch > 0 && plant("1e-short-search-for-long-phrases"))
+}
+
+fn phrase_1e(ctx: &Arc<Ctx>, part: &Part, mode: Mode, stats: Option<&Arc<Mutex<Work>>>, pass_only: bool) -> Box<dyn Query> {
+    if short_1e(&ctx.f, part) {
+        Box::new(super::one::Short { part: part.clone(), ctx: ctx.clone(), stats: stats.cloned(), clock: mode.clock, pass_only })
+    } else {
+        Box::new(super::one::Phrase { part: part.clone(), ctx: ctx.clone(), stats: stats.cloned(), clock: mode.clock, pass_only })
+    }
+}
+
+/// The pointer search of one part alone (for `pieces-time split`).
+pub fn pointer_query(ctx: &Arc<Ctx>, part: &Part, mode: Mode, stats: Option<&Arc<Mutex<Work>>>) -> Box<dyn Query> {
+    if mode.e {
+        // Step 1e has no pointer search of its own: the pass alone (no candidate tested, no piece list read).
+        return phrase_1e(ctx, part, mode, stats, true);
+    }
+    Box::new(PieceJoin { part: part.clone(), ctx: ctx.clone(), mode, stats: stats.cloned() })
 }
 
 /// The traces that have a span with the needle, the short way (design 3.7): the traces of the pieces that have it,
@@ -1009,9 +1124,9 @@ struct JoinWeight {
 }
 
 /// Span documents in the order of their numbers.
-struct Docs {
-    docs: Vec<DocId>,
-    at: usize,
+pub(super) struct Docs {
+    pub docs: Vec<DocId>,
+    pub at: usize,
 }
 
 impl DocSet for Docs {
@@ -1028,6 +1143,11 @@ impl DocSet for Docs {
 }
 
 impl JoinWeight {
+    /// The work of Tantivy's own queries is counted too (second walks of their lists). Not with a clock.
+    fn counting(&self) -> bool {
+        self.q.stats.is_some() && !self.q.mode.clock
+    }
+
     /// The segments that can hold a piece of a span of segment `ord`: a span uses pieces of its own hour only
     /// (rule S1), and a piece holds the start of its hour.
     fn window(&self, ord: SegmentOrdinal) -> Vec<SegmentOrdinal> {
@@ -1053,7 +1173,7 @@ impl JoinWeight {
     }
 
     fn step1<'a>(&'a self, segs: &'a [SegmentOrdinal]) -> Step1<'a> {
-        Step1 { s: &self.s, f: &self.q.ctx.f, mode: self.q.mode, segs, counting: self.q.stats.is_some(), cols: HashMap::new() }
+        Step1 { s: &self.s, f: &self.q.ctx.f, mode: self.q.mode, segs, counting: self.counting(), cols: HashMap::new() }
     }
 
     fn found(&self, ord: SegmentOrdinal, w: &mut Work) -> tantivy::Result<Arc<Found>> {
@@ -1066,14 +1186,19 @@ impl JoinWeight {
         let part = &self.q.part;
         let hits = if mode.stay {
             // Step 1d: the places of the phrase in the text of the owners, as piece numbers.
+            let t = std::time::Instant::now();
             let order = self.order.get_or_init(|| stay::order(&self.s, f, &segs, part, w));
+            tick(w, 0, t);
             let mut all = Hits::default();
             for &o in segs.iter().filter(|o| !(plant("stay-owner-segment-without-pointers") && self.q.ctx.piece_terms[**o as usize].is_none())) {
                 all.add(self.per_seg[o as usize].get_or_init(|| {
                     let near = self.near(o);
                     let mut step1 = stay::Step1::new(&self.s, f, &self.q.ctx.pointed);
+                    let t = std::time::Instant::now();
                     let mut hits = step1.one(o, part, order, w);
+                    let t = tick(w, 1, t);
                     step1.borders(&near, part, &mut hits, w);
+                    tick(w, 2, t);
                     hits
                 }));
             }
@@ -1098,6 +1223,7 @@ impl JoinWeight {
         } else {
             self.step1(&segs).all_at_once(part, w)
         };
+        let t_sets = std::time::Instant::now();
         let sorted = |mut v: Vec<u32>| {
             v.sort_unstable();
             v.dedup();
@@ -1140,6 +1266,7 @@ impl JoinWeight {
         }
         let found = Arc::new(Found { hits, by_trace: join == Join::Trace, by: OnceLock::new(), sure, maybe, sure_set, maybe_set, join });
         self.memo.lock().unwrap().insert(segs, found.clone());
+        tick(w, 3, t_sets);
         Ok(found)
     }
 
@@ -1171,11 +1298,11 @@ impl JoinWeight {
             if hit && lazy {
                 return true;
             }
-            if self.q.stats.is_some() {
+            if self.counting() {
                 all.extend(runs.iter().copied());
             }
         }
-        if self.q.stats.is_some() && !lazy && th.left.is_empty() {
+        if self.counting() && !lazy && th.left.is_empty() {
             // With the pieces of a span as sorted runs with no overlap, each piece of the trace that matches is
             // one binary search; or one pass when that is less.
             all.sort_unstable();
@@ -1189,7 +1316,7 @@ impl JoinWeight {
             let n = merged.len() as u64;
             let probes = (u64::BITS - n.leading_zeros()) as u64;
             w.sorted_sim += n.min(th.inside.len() as u64 * probes);
-        } else if self.q.stats.is_some() && !lazy {
+        } else if self.counting() && !lazy {
             w.sorted_sim += all.len() as u64; // a border needs the order of the pieces: the recipe as it is
         }
         hit
@@ -1214,7 +1341,7 @@ impl JoinWeight {
 
     fn step2(&self, ord: SegmentOrdinal, reader: &SegmentReader, found: &Found, cands: Option<&[DocId]>, boost: Score, w: &mut Work) -> tantivy::Result<Box<dyn Scorer>> {
         let (f, mode) = (&self.q.ctx.f, self.q.mode);
-        let counting = self.q.stats.is_some();
+        let counting = self.counting();
         let ff = reader.fast_fields();
         let recipes = || -> tantivy::Result<[Column<u64>; 2]> { Ok([ff.u64("r_in")?, ff.u64("r_out")?]) };
         let mut runs: Vec<(u32, u32)> = Vec::new();
@@ -1360,10 +1487,12 @@ impl Weight for JoinWeight {
         }
         let found = self.found(ord, &mut w)?;
         w.step2_segments += 1;
+        let t = std::time::Instant::now();
         let scorer = self.step2(ord, reader, &found, cands.as_deref(), boost, &mut w);
+        tick(&mut w, 4, t);
         if let Some(stats) = &self.q.stats {
             let mut all = stats.lock().unwrap();
-            if w.pieces_found > 0 || w.queries > 0 {
+            if self.counting() && (w.pieces_found > 0 || w.queries > 0) {
                 // step 1 ran in this call: its traces are counted once
                 w.traces += found.by().len() as u64;
             }

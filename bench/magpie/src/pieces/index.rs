@@ -63,11 +63,16 @@ pub struct F {
     pub o_in: Field,
     pub o_out: Field,
     pub stay: bool,
+    /// Step 1e: the stitches of the input / of the output of a span, with positions, not stored. `stitch`: the
+    /// positions on each side of a seam that a stitch holds (0: the index has none).
+    pub x_in: Option<Field>,
+    pub x_out: Option<Field>,
+    pub stitch: u32,
 }
 
 /// The schema of the store, and after it the fields of the design (1.2, 1.3). `words`: also the two fields of W.
 /// `stay` (step 1d): the fields of pieces/stay.rs; the words fields then hold words that are given one by one.
-pub fn schema(run_bits: u32, words: bool, stay: bool) -> (Schema, F) {
+pub fn schema(run_bits: u32, words: bool, stay: bool, stitch: u32) -> (Schema, F) {
     let core = internals::schema();
     let mut b = Schema::builder();
     for (_, entry) in core.fields() {
@@ -100,6 +105,9 @@ pub fn schema(run_bits: u32, words: bool, stay: bool) -> (Schema, F) {
         o_in: b.add_u64_field("o_in", FAST),
         o_out: b.add_u64_field("o_out", FAST),
         stay,
+        x_in: None,
+        x_out: None,
+        stitch,
     };
     let mut f = f;
     if words {
@@ -108,6 +116,10 @@ pub fn schema(run_bits: u32, words: bool, stay: bool) -> (Schema, F) {
         let tokenizer = if stay { "whitespace" } else { internals::TOKENIZER };
         let ids_only = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(tokenizer).set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
         (f.w_in, f.w_out) = (Some(b.add_text_field("w_in", ids_only())), Some(b.add_text_field("w_out", ids_only())));
+    }
+    if stitch > 0 {
+        let with_places = || TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(super::STITCH_TOKENIZER).set_fieldnorms(false).set_index_option(IndexRecordOption::WithFreqsAndPositions));
+        (f.x_in, f.x_out) = (Some(b.add_text_field("x_in", with_places())), Some(b.add_text_field("x_out", with_places())));
     }
     (b.build(), f)
 }
@@ -182,8 +194,8 @@ impl F {
         pointers.sort_unstable();
         pointers.dedup();
         pointers.iter().for_each(|o| d.add_u64(self.r_piece, *o as u64));
-        let fields = [(self.r_in, self.r_in_end, self.o_in, self.w_in), (self.r_out, self.r_out_end, self.o_out, self.w_out)];
-        for (which, (r, end_field, o, w)) in fields.into_iter().enumerate() {
+        let fields = [(self.r_in, self.r_in_end, self.o_in, self.w_in, self.x_in), (self.r_out, self.r_out_end, self.o_out, self.w_out, self.x_out)];
+        for (which, (r, end_field, o, w, x)) in fields.into_iter().enumerate() {
             recipes[which].0.iter().for_each(|v| d.add_u64(r, *v));
             if !recipes[which].1.is_empty() {
                 d.add_text(end_field, &recipes[which].1);
@@ -193,6 +205,7 @@ impl F {
                 if !k.words.is_empty() {
                     d.add_text(w.expect("an index of step 1d has the words fields"), &k.words);
                 }
+                k.stitches.iter().for_each(|s| d.add_text(x.expect("an index with stitches has their fields"), s));
             }
         }
         d
@@ -257,6 +270,7 @@ impl Build {
 fn register(index: &Index, stay: bool) {
     index.tokenizers().register(internals::TOKENIZER, if stay { super::stay_analyzer() } else { internals::analyzer() });
     index.tokenizers().register(PIECE_TOKENIZER, super::piece_analyzer());
+    index.tokenizers().register(super::STITCH_TOKENIZER, super::stitch_analyzer());
 }
 
 pub struct Idx {

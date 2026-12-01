@@ -61,6 +61,7 @@ use super::In;
 
 mod index;
 mod join;
+mod one;
 mod query;
 mod stay;
 mod time;
@@ -112,6 +113,9 @@ pub struct Opt {
     pub today_from: Option<PathBuf>,
     /// Step 1d: a new piece stays in the span that brings it.
     pub stay: bool,
+    /// Step 1e: a span also has, for each seam of a text, the words of this many positions before it and after
+    /// it, with positions (`x_in`, `x_out`; stay.rs). 0: none (the index of step 1d).
+    pub stitch: u32,
 }
 
 // ---------- small tools ----------
@@ -363,6 +367,53 @@ impl<S: TokenStream> TokenStream for GlueStream<'_, S> {
     }
 }
 
+/// Step 1e: the tokenizer of `x_in` and `x_out`. Each value is a stitch (stay.rs). Every word is `STITCH_GAP`
+/// positions after its place in the value, so two stitches of a span are that far apart: no phrase of 9 positions
+/// or fewer matches across two of them, also when a stitch ends with a word that is too long to index.
+pub const STITCH_TOKENIZER: &str = "magpie_stitch";
+pub const STITCH_GAP: usize = 32;
+
+#[derive(Clone)]
+struct Shift<T> {
+    inner: T,
+    out: Token,
+}
+struct ShiftStream<'a, S> {
+    inner: S,
+    out: &'a mut Token,
+}
+
+impl<T: Tokenizer> Tokenizer for Shift<T> {
+    type TokenStream<'a> = ShiftStream<'a, T::TokenStream<'a>>;
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        ShiftStream { inner: self.inner.token_stream(text), out: &mut self.out }
+    }
+}
+
+impl<S: TokenStream> TokenStream for ShiftStream<'_, S> {
+    fn advance(&mut self) -> bool {
+        if !self.inner.advance() {
+            return false;
+        }
+        // The tokenizer counts its positions in its own token: this one is a copy.
+        let t = self.inner.token();
+        self.out.text.clear();
+        self.out.text.push_str(&t.text);
+        (self.out.position, self.out.offset_from, self.out.offset_to, self.out.position_length) = (t.position + if plant("1e-stitches-with-no-gap") { 0 } else { STITCH_GAP }, t.offset_from, t.offset_to, t.position_length);
+        true
+    }
+    fn token(&self) -> &Token {
+        self.out
+    }
+    fn token_mut(&mut self) -> &mut Token {
+        self.out
+    }
+}
+
+pub fn stitch_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(Shift { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(internals::MAX_WORD_BYTES)).filter(LowerCaser).build()
+}
+
 pub fn stay_analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(Glue { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(internals::MAX_WORD_BYTES)).filter(LowerCaser).build()
 }
@@ -457,6 +508,10 @@ pub struct CutText {
     pub seen_before: usize,
     /// R: the bytes of the new pieces that were first seen in an inline text (that text is stored twice).
     pub new_seen_inline: usize,
+    /// Step 1e. For each piece but the last: a SEAM is between it and the next piece of the text. No seam: the
+    /// next piece has the next number and was made right after this one, in one text (the two are then next to
+    /// each other in the text of their owner, and a phrase over them is in the owner's own text).
+    pub seam: Vec<bool>,
 }
 
 struct Known {
@@ -481,6 +536,8 @@ pub struct TraceTable {
     tails: HashMap<(i64, [u8; 16]), Vec<Tail>>,
     /// R: the pieces of the texts that stayed inline, by hour and hash. Nothing of them is stored.
     seen: HashSet<(i64, u128)>,
+    /// Step 1e: the numbers of the pieces whose next number is the next piece of the text that made both.
+    glued: HashSet<u32>,
 }
 
 impl TraceTable {
@@ -693,6 +750,13 @@ impl Cutter {
                 }
             };
             out.ords.push(ord);
+        }
+        for i in 1..out.ords.len() {
+            if out.own[i - 1] && out.own[i] {
+                table.glued.insert(out.ords[i - 1]);
+            }
+            let by_numbers = out.ords[i] == out.ords[i - 1] + 1;
+            out.seam.push(!(by_numbers && (table.glued.contains(&out.ords[i - 1]) || plant("1e-seam-by-the-numbers-only"))));
         }
         out
     }
@@ -1214,13 +1278,16 @@ const APART: &str = "three words, each from another sample text";
 
 /// Why a needle of step 1d was taken (a group of its own for each). The places are those of the real cut: a pass
 /// over a share of the traces of the file, with the cutter and the table of each trace.
-pub const STAY_KINDS: [&str; 6] = [
+/// The last two are made only for an index with stitches (step 1e): the stitch must hold 8 positions on each side.
+pub const STAY_KINDS: [&str; 8] = [
     "1d: three words from inside a pointer piece",
     "1d: over the border of two pointer pieces",
     "1d: from an own piece into a pointer piece",
     "1d: from a pointer piece into an own piece",
     "1d: the end of one own run and the start of the next (pointer pieces are between them)",
     "1d: over a whole own piece, with an own piece on one side and a pointer piece on the other",
+    "1e: eight words before a seam and one after",
+    "1e: one word before a seam and eight after",
 ];
 
 /// The needles of step 1d, after all the others (so those stay the same): phrases at the places that the new
@@ -1231,7 +1298,7 @@ fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
     let rate = (size / (400 << 20)).max(1) * if opt.full { 4 } else { 1 };
     let (mut an, mut cutter, mut table, mut rng) = (tapped(), Cutter::new(opt.target, opt.known_end), TraceTable::default(), Rng(0x1D00_0072));
     let (mut toks, mut take): (Vec<Tok>, bool) = (Vec::new(), false);
-    let mut found: [(Vec<String>, usize); 6] = Default::default();
+    let mut found: [(Vec<String>, usize); 8] = Default::default();
     read(&opt.file, opt.full, |row| {
         if row.new_trace {
             take = hash64(&row.span.trace_id) % rate == 0;
@@ -1289,6 +1356,15 @@ fn stay_needles(opt: &Opt, out: &mut Vec<Needle>) {
                         (true, true) => continue,
                     };
                     add(kind, phrase(&[z - 2, z - 1, z, z + 1]), &mut rng);
+                }
+                // Step 1e: nine words over a seam, eight of them on one side.
+                if opt.stitch > 0 && i + 1 < n && cut.seam[i] {
+                    if z - a >= 8 && first(i + 2) > z && dense(z - 8, z + 1) {
+                        add(6, phrase(&(z - 8..z + 1).collect::<Vec<_>>()), &mut rng);
+                    }
+                    if z > a && first(i + 2) - z >= 8 && dense(z - 1, z + 8) {
+                        add(7, phrase(&(z - 1..z + 8).collect::<Vec<_>>()), &mut rng);
+                    }
                 }
                 // Three pieces, the one in the middle short: own, own, pointer; or pointer, own, own.
                 let z2 = first(i + 2);
@@ -1384,13 +1460,19 @@ pub struct Counts {
     pub stay_gaps: u64,
     pub stay_texts_with_a_pointer: u64,
     pub stay_words: u64,
+    /// Step 1e: the seams of all texts, the stitches made for them, their bytes of text, and the stitches whose
+    /// words alone are not the words of the text at that place.
+    pub seams: u64,
+    pub stitches: u64,
+    pub stitch_bytes: u64,
+    pub stitch_bad: u64,
 }
 
 pub fn main(args: &[String]) {
     let usage = "pieces <spans.ndjson> <work dir> <out.json> [zstd=3] [block=16384] [target=1024] [name=<data set>] [full-history] [no-known-end] [sizes-only] [run-bits=8] [span-time] [keep] [no-count] [words] [repeat=<share>] [today=<dir>] [retime=<ms>] [commit-kb=N] [group-kb=N] [commit-anywhere]";
     let [file, work, out] = [0, 1, 2].map(|i| args.get(i).unwrap_or_else(|| panic!("usage: {usage}")).clone());
     let name = Path::new(&file).parent().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().to_string());
-    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false, words: false, repeat: None, today_from: None, stay: false };
+    let mut opt = Opt { file, work: work.into(), out, name, zstd: 3, block: 16_384, full: false, target: 1024, known_end: true, sizes_only: false, run_bits: 8, hour_time: true, retime: None, commit_bytes: COMMIT_BYTES, group_bytes: GROUP_BYTES, commit_anywhere: false, keep: false, no_count: false, words: false, repeat: None, today_from: None, stay: false, stitch: 0 };
     for a in &args[3..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("zstd", v) => opt.zstd = v.parse().unwrap(),
@@ -1413,10 +1495,12 @@ pub fn main(args: &[String]) {
             ("repeat", v) => opt.repeat = Some(v.parse().unwrap()),
             ("today", v) => opt.today_from = Some(v.into()),
             ("stay", _) => (opt.stay, opt.words) = (true, true),
+            ("stitch", v) => opt.stitch = v.parse().unwrap(),
             _ => panic!("unknown option {a}. usage: {usage}"),
         }
     }
     assert!(!(opt.stay && (opt.repeat.is_some() || opt.sizes_only)), "`stay` does not go with `repeat` or `sizes-only`");
+    assert!(opt.stitch == 0 || (opt.stay && opt.stitch <= MIN_WORDS), "`stitch=K` needs `stay`, and K is 8 at most (a piece in the middle of a text has 8 positions or more)");
     run(opt);
 }
 
@@ -1444,7 +1528,7 @@ fn run(opt: Opt) {
     drop(texts);
     eprintln!("{} needles", needles.len());
 
-    let (schema, f) = index::schema(opt.run_bits, opt.words, opt.stay);
+    let (schema, f) = index::schema(opt.run_bits, opt.words, opt.stay, opt.stitch);
     let docs = SpanDocs::new(&schema).unwrap();
     let mut pieces = index::Build::new(&opt.work.join("pieces"), &schema, opt.zstd, opt.block, opt.stay);
     let mut today = (!opt.sizes_only && opt.today_from.is_none()).then(|| index::Build::new(&opt.work.join("today"), &schema, opt.zstd, opt.block, false));
@@ -1542,8 +1626,9 @@ fn run(opt: Opt) {
                 }
             }
             if opt.stay {
-                let k = stay::Kept::new(text, &cut, &arena, &arena_toks);
+                let k = stay::Kept::new(text, &cut, &arena, &arena_toks, &toks, opt.stitch, &mut cutter);
                 (c.stay_gaps, c.stay_texts_with_a_pointer, c.stay_words) = (c.stay_gaps + k.gaps as u64, c.stay_texts_with_a_pointer + !k.pointers.is_empty() as u64, c.stay_words + k.words_count as u64);
+                (c.seams, c.stitches, c.stitch_bytes, c.stitch_bad) = (c.seams + k.seams as u64, c.stitches + k.stitches.len() as u64, c.stitch_bytes + k.stitches.iter().map(|x| x.len() as u64).sum::<u64>(), c.stitch_bad + k.stitch_bad as u64);
                 kept[which] = Some(k);
             }
             if cut.c1_bad > 0 {
@@ -1668,6 +1753,8 @@ pub struct Side {
     pub repeat: Option<f64>,
     /// Step 1d: the index where a span keeps its new pieces.
     pub stay: bool,
+    /// Step 1e: the positions on each side of a seam that a stitch holds. 0: the index has no stitches.
+    pub stitch: u32,
     /// The needles are real text: a result file shows a hash.
     pub hide: bool,
     pub spans: u64,
@@ -1722,7 +1809,7 @@ impl Side {
         }
         // The whole path: `pieces-count` reads truth.json next to the data file, from any folder.
         let file = fs::canonicalize(&opt.file).map_or(opt.file.clone(), |p| p.to_string_lossy().to_string());
-        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "words": opt.words, "repeat": opt.repeat, "stay": opt.stay, "spans": spans.span_id.len(), "needles": rows});
+        let head = json!({"data": opt.name, "file": file, "full_history": opt.full, "retimed": opt.retime.is_some(), "run_bits": opt.run_bits, "words": opt.words, "repeat": opt.repeat, "stay": opt.stay, "stitch": opt.stitch, "spans": spans.span_id.len(), "needles": rows});
         fs::write(opt.work.join("needles.json"), serde_json::to_vec(&head).unwrap()).unwrap();
         fs::write(opt.work.join("answers.bin"), answers).unwrap();
         // The span of each number: the hash of its two ids.
@@ -1768,7 +1855,7 @@ impl Side {
         }
         let by_id = read("ids.bin").chunks_exact(8).enumerate().map(|(seq, h)| (u64::from_le_bytes(h.try_into().unwrap()), seq as u32)).collect();
         let data = head["data"].as_str().unwrap().to_string();
-        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, words: head["words"].as_bool().unwrap_or(false), repeat: head["repeat"].as_f64(), stay: head["stay"].as_bool().unwrap_or(false), spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
+        Side { hide: data.starts_with("real-"), data, file: head["file"].as_str().unwrap().to_string(), full: head["full_history"].as_bool().unwrap(), retimed: head["retimed"].as_bool().unwrap(), run_bits: head["run_bits"].as_u64().unwrap() as u32, words: head["words"].as_bool().unwrap_or(false), repeat: head["repeat"].as_f64(), stay: head["stay"].as_bool().unwrap_or(false), stitch: head["stitch"].as_u64().unwrap_or(0) as u32, spans: head["spans"].as_u64().unwrap(), needles, want, by_id }
     }
 }
 
