@@ -1,0 +1,130 @@
+{
+  "disk_bytes": 522921915,
+  "engine": "magpie",
+  "ingest_seconds": 10.88453075,
+  "ingest_spans_per_sec": 31362.858706609837,
+  "live": null,
+  "open_ms": 1.74625,
+  "peak_rss_bytes": 923156480,
+  "profile": "real-swe-smith",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.12975,
+      "note": "count=21",
+      "ok": true,
+      "warm_ms": [
+        0.007083,
+        0.007041,
+        0.003584,
+        0.0047079999999999995,
+        0.003208,
+        0.003083,
+        0.003083
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.912,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "warm_ms": [
+        0.6954170000000001,
+        0.646834,
+        0.593458,
+        0.589583,
+        0.57925,
+        0.562208,
+        0.6045
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.070917,
+      "note": "count=87; Text::phrase on input OR output",
+      "ok": true,
+      "warm_ms": [
+        0.028125,
+        0.023208,
+        0.022,
+        0.02125,
+        0.020916999999999998,
+        0.020792,
+        0.020999999999999998
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.175208,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 3119455; run 1: first trace 0.217 ms, slowest 0.356 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "warm_ms": [
+        0.14400000000000002,
+        0.140375,
+        0.14508300000000002,
+        0.13520900000000002,
+        0.14158300000000001,
+        0.13375,
+        0.13449999999999998
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.30525,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "warm_ms": [
+        0.22249999999999998,
+        0.216667,
+        0.213833,
+        0.21225000000000002,
+        0.21108300000000002,
+        0.22599999999999998,
+        0.211542
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.231083,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "warm_ms": [
+        0.15929200000000002,
+        0.16037500000000002,
+        0.15525,
+        0.151625,
+        0.151583,
+        0.157417,
+        0.151542
+      ]
+    },
+    "Q7": {
+      "cold_ms": 0.6275000000000001,
+      "note": "count=1119; find_traces with 2 any_span filters",
+      "ok": true,
+      "warm_ms": [
+        0.576375,
+        0.566167,
+        0.5647500000000001,
+        0.559,
+        0.5585,
+        0.5573330000000001,
+        0.555541
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.205583,
+      "note": "count=373",
+      "ok": true,
+      "warm_ms": [
+        0.159792,
+        0.14370799999999997,
+        0.13241699999999998,
+        0.12704200000000002,
+        0.12316700000000001,
+        0.12062500000000001,
+        0.119125
+      ]
+    }
+  },
+  "raw_bytes": 1195328057,
+  "segments": 4,
+  "settings": "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 18 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd), heap 268435456 bytes (core default). Doc store: zstd level 3, 16 KB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.75 ms. Peak RSS of the ingest process: 923156480 bytes.",
+  "spans": 341370,
+  "variant": "zstd",
+  "version": "0.1.0"
+}

@@ -49,6 +49,7 @@ Mistakes already made here (do not repeat):
 - The model test's generator could make two query shapes (an `or` next to another field in a span condition; saved sums with a time range below the top of a tree), but made them too rarely: two planted bugs passed. A generator that can make a shape is not proof that it does. Plant the bug and see the test fail.
 - Two merge rules gave the same counts in a measurement. The cause was a third thing (the merge limit after a reopen). When two variants give the same numbers, check that the switch works before you write about them.
 - A smoke test said "the segment is not written again" and still passed with the rule turned off: its segments were too small to count as finished. Plant the bug to see the test fail.
+- A count of the steps of a search left out the look-ups of a term in a word list. The count said 2.0 to 3.6 times today's work for a word; the clock said 2.4 to 18 times (F51). A count predicts a time only when it holds every kind of work: time one case before you trust it.
 - Two branches each added tests at the end of one file. Git put the last lines they share (`Ok(())` and `}`) after the conflict block, and "keep both sides" left the first test open. After a conflict, run `cargo check --workspace --all-targets` before the long test script.
 
 ## Rule 2: timed runs need a quiet machine
@@ -113,12 +114,14 @@ DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --rel
 DISK_STORE=<store> DISK_TRIES=8:1000000,3:16384 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture   # the stored spans at other levels and block sizes, and what a read unpacks
 DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture   # what word positions cost
 target/release/magpie-bench repeats <spans.ndjson> <out.json> [full-history]   # how much of the text is a repeat (messages, lines, chunks)
-bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with other doc store settings, for example zstd9-b1048576
+bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
 bench/magpie/pieces.sh <data set> [full-history]     # ANU-72: a throw-away index with pieces: real bytes, checked answers, counted search work -> results/pieces-real-*.json (no times)
 node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md   # the table of those files
 node bench/magpie/pieces-scrub.mjs results/pieces-real-real-*.json results/pieces-variant-real-*.json   # ALWAYS before a commit: the needles of a real data set are real text; this writes them as a hash
 DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture   # what a page of 50 rows with previews reads: stored spans, summaries, MB to unpack
-cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 9 --block-bytes 1048576   # a scale run with other doc store settings
+cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 3 --block-bytes 16384   # a scale run with other doc store settings (here: the old default; the scale results before F50 have it)
+target/release/magpie-bench pieces <spans.ndjson> <work dir> <out.json> keep no-count && target/release/magpie-bench pieces-time <work dir> <out.json> [join=piece|scan]   # ANU-72: timed searches with pieces against today (quiet machine, AC power); the work dir holds real text: delete it
+node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md   # the table of those files
 node bench/report.mjs > results/TABLES.md
 (cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
 node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
@@ -253,7 +256,9 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - The cache of span facts holds about 450 bytes per span (`cache_memory` test), not 200.
 - The doc store settings are not part of the file format (D69). A writer applies `compression` and `docstore_block_bytes` at each open. A merge with no deletes copies whole blocks, so old data keeps its block size.
 - The reader's block cache is bounded in bytes (`doc_cache_blocks`, D70). If the default block size changes, read that function.
-- A read of one stored span unpacks its whole block. A list with previews reads one stored span per row: with 1 MB blocks it was 17 to 25 times slower (F46). Before the block size grows, previews must come from somewhere else.
+- The default doc store settings of the span index are zstd 9 and blocks of 1 MB (D74, F50). A read of one stored span unpacks its whole block: a whole trace takes 0.3 to 0.5 ms, a page of 50 search results with previews 2.9 to 6.2 ms (one stored span per row). Lists of traces and sessions read no stored span (D71). Never add a read of a stored span to a list without a count of the blocks it unpacks.
+- In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
+- In an AND of two queries Tantivy does not ask the second query for a segment where the first has no document. A count of the work of a query must be made per segment, or the two sides do not compare (F51, `results/pieces-1b-TABLES.md`).
 - `INDEXED` on a number field turns fieldnorms on: 1 byte per document per field.
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
 - The `heavy` text repeats inside a trace (72% at 1 KB chunks). In `real-swe-smith` a model call holds only the new messages.

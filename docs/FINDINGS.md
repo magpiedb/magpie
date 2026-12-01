@@ -2236,3 +2236,76 @@ MB to unpack when no block is in the cache:
 - A commit reads one stored span for a trace that the writer does not remember when its preview span is old (after a restart, in a repair, for a trace cut by a drop). With 1 MB blocks each such read unpacks a block.
 - No upgrade from schema 8.
 - Times: not in this section.
+
+## F50. The default packing is now zstd level 9 in 1 MB blocks: 9 to 42% less disk, the same write speed, two reads cost more
+
+**Status: MEASURED and BUILT** (`results/anu71-timed/round{1,2}/{old,new}/*.json`, script and order of the runs: `results/anu71-timed/run.sh`, `run.log`). Date: 2026-12-01. Tickets ANU-71, ANU-69. Decision D74. One machine, AC power, nothing else running, two rounds back to back, every answer checked (0 wrong).
+
+**What was run.** `bench/magpie/run.sh` on four data sets with the code before ANU-71 (`fbd84a2`, "old") and after it (`26e82e4`, "new"), and the new code with three settings of the stored spans: zstd 3 in 16 KB blocks (the default until now), zstd 3 in 256 KB blocks, zstd 9 in 1 MB blocks. Then the live scenario on `small`.
+
+**Disk (store bytes / raw bytes) and load (spans per second, round 1 / round 2).**
+
+| Data set | Old, zstd 3, 16 KB | New, zstd 3, 16 KB | New, zstd 3, 256 KB | **New, zstd 9, 1 MB** | Disk saved against old | Load old | Load new, zstd 9, 1 MB |
+|---|---|---|---|---|---|---|---|
+| `heavy` | 0.722 | 0.723 | 0.496 | **0.418** | 42% | 2,743 / 2,748 | 2,865 / 2,854 |
+| `small` | 0.542 | 0.558 | 0.496 | **0.473** | 13% | 50,610 / 53,558 | 52,412 / 52,876 |
+| `real-swe-smith` | 0.437 | 0.438 | 0.356 | **0.332** | 24% | 31,363 / 31,014 | 32,184 / 32,014 |
+| `real-wildchat` | 0.732 | 0.766 | 0.703 | **0.666** | 9% | 34,717 / 34,792 | 34,179 / 34,619 |
+| `small`, live scenario | 0.790 / 0.791 | 0.804 / 0.799 | 0.735 / 0.738 | **0.594 / 0.587** | 25% | see below | see below |
+
+The second column shows the price of the previews of F49 at the old settings (`small` +1.6 points, `real-wildchat` +3.4 points); the new default pays it back and more.
+
+**Queries (warm median, ms, round 1 / round 2).** Of the 22 checks (Q1 to Q8, Q12 to Q23; the real data sets have Q1 to Q8), 20 show no difference between the settings beyond the spread of the two rounds. Two differ:
+
+| Check | Data set | Old, zstd 3, 16 KB | New, zstd 3, 16 KB | New, zstd 3, 256 KB | **New, zstd 9, 1 MB** |
+|---|---|---|---|---|---|
+| Q4, one whole trace with its texts | `heavy` | 0.063 / 0.064 | 0.062 / 0.061 | 0.065 / 0.065 | **0.343 / 0.342** |
+| Q4 | `small` | 0.011 / 0.011 | 0.011 / 0.010 | 0.112 / 0.097 | **0.295 / 0.298** |
+| Q4 | `real-swe-smith` | 0.140 / 0.136 | 0.136 / 0.137 | 0.194 / 0.195 | **0.315 / 0.319** |
+| Q4 | `real-wildchat` | 0.005 / 0.005 | 0.005 / 0.005 | 0.005 / 0.005 | **0.465 / 0.469** |
+| Q22, a page of 50 search results with previews | `heavy` | not in the old code | 0.924 / 0.906 | 0.918 / 0.956 | **2.871 / 2.850** |
+| Q22 | `small` | not in the old code | 0.714 / 0.725 | 2.498 / 2.467 | **6.207 / 6.188** |
+
+Lists of traces and sessions with previews are the same at every setting, which was the aim of F49: Q23 (a page of 50 traces) 0.55 ms on `heavy` and 0.96 to 0.99 ms on `small`; Q13 (sessions) 0.54 to 0.55 ms on `heavy` (old code: 0.74) and 0.99 to 1.01 ms on `small` (old code: 1.08 / 1.12).
+
+**Live writes** (`small`, upserts per second, round 1 / round 2): old code 20,139 / 20,475; new code with zstd 3 and 16 KB 19,236 / 18,359, with 256 KB 19,608 / 19,930, with zstd 9 and 1 MB 19,707 / 18,115. The packing shows no cost. The new code is 3 to 12% under the old code in these runs; the two rounds of one setting differ by up to 8%, so this is not settled: OPEN.
+
+**Decision (D74).** The default of `Options` is now `compression: Zstd(9)` and `docstore_block_bytes: 1,048,576`. Disk is the measured loss of Magpie (F46, MARKET.md section 5), and this setting costs no write speed. Its price is a read of stored text: a whole trace takes 0.3 to 0.5 ms (before: 0.005 to 0.14), and a page of 50 search results with previews takes 2.9 to 6.2 ms (before: 0.7 to 0.9). A caller who needs those reads faster sets `docstore_block_bytes` back. The file format does not change (D69): a writer packs new files with the new settings, old files stay as they are until a merge with deletes writes them again.
+
+**Where this leaves the disk comparison.** On `heavy`: Magpie 0.418; Quickwit 0.413, ClickHouse 0.39, OpenObserve 0.33 (own runs, MARKET.md section 5). Still behind all three. ANU-69 stays open; the next step is ANU-72 (F51).
+
+**Limits.** One machine. Two rounds. The bench variant `zstd` keeps zstd 3 and 16 KB blocks, so the files `results/magpie-zstd-*.json` keep their meaning; the default is the variant `zstd9-b1048576`. The scale harness now takes the new default (`--zstd-level 9 --block-bytes 1048576`): no scale run was made with it. Not measured: memory (the peak RSS in these files counts file cache), cold reads, reads from S3 (a 1 MB block is one ranged read where 16 KB blocks were several).
+
+## F51. Pieces, timed: phrases get faster where text repeats, a word search gets 2 to 34 times slower, so pieces as built in step 1b do not become the default
+
+**Status: MEASURED** (times: `results/pieces-time-*.json`, table `results/pieces-time-TABLES.md`, order of the runs `results/pieces-time-run.log`; counts of step 1b: `results/pieces-1b-*.json`, table `results/pieces-1b-TABLES.md`, planted bugs `results/pieces-planted-bugs-step1b.jsonl`). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, step 1b. One machine, AC power, nothing else running, one thread.
+
+**What step 1b changed in the search of F48** (bench only). Step 2 goes from the pieces that match to their spans through a term on the span for each piece it names (`r_piece`), or scans the recipes when those lists would be longer than 3 values for each span; a phrase over a border starts from its rarest word; one counter numbers the pieces; a column holds the length of a piece. The search is one Tantivy query (`PieceJoin`). Counted steps for a word went from 8 to 163 times today's (F48) to 2.0 to 3.6 times; a phrase over a border 0.05 to 1.36 times; the new fields cost 0.04 to 0.39 points of the raw size (`results/pieces-1b-TABLES.md`).
+
+**Times.** `magpie-bench pieces-time` runs each needle on the control index (today's shape) and on the pieces index: one cold run, then 7 warm runs, median. Every answer of every run is compared with a scan of the raw texts: 0 wrong in 28 files. The table gives time with pieces / time today for the list of the 50 newest spans and, in brackets, for the count (round 1; round 2 is within a few percent, see the table file).
+
+| Kind of search | `heavy` | `small` | `real-swe-smith` | `real-wildchat` | `real-lmcache-new` | `real-lmcache` | `real-swe-smith`, full history |
+|---|---|---|---|---|---|---|---|
+| word: rare (under 0.1% of spans) | 1.85 (3.61) | 2.62 (209) | 1.53 (71.6) | 1.77 (96.8) | 1.13 (7.35) | 1.09 (3.7) | 1.15 (6.79) |
+| word: common (0.1% to 50%) | 14.3 (263) | 18.4 (153) | 17.1 (213) | 13.0 (180) | 5.05 (247) | 2.4 (70.5) | 6.4 (71.0) |
+| two words | 27.5 (126) | 34.3 (132) | 32.3 (72.0) | 29.7 (119) | 14.0 (80.4) | 6.81 (43.6) | 13.4 (29.6) |
+| phrase: every match inside a piece or inline | 1.83 (1.93) | 3.62 (8.71) | 2.87 (3.38) | 3.08 (5.76) | 2.51 (3.46) | **0.63 (0.54)** | **0.66 (0.62)** |
+| phrase: found only over a border in some span | 1.89 (2.0) | 4.55 (8.29) | 3.27 (3.95) | 3.06 (4.59) | 3.05 (4.54) | **0.35 (0.33)** | **0.78 (0.76)** |
+| phrase: 10 positions or more | 1.52 (1.51) | 4.95 (6.2) | 2.25 (2.85) | 2.78 (4.43) | 2.29 (2.67) | **0.15 (0.14)** | **0.28 (0.25)** |
+| phrase: not in the data | 5.14 (5.81) | 7.25 (9.6) | 2.32 (2.37) | 3.56 (4.0) | 4.36 (5.02) | 1.56 (1.56) | 0.7 (0.67) |
+| letters inside a word | 1.19 (1.19) | 3.01 (3.12) | 1.05 (1.05) | 1.15 (1.16) | 0.98 (0.97) | 0.76 (0.75) | 0.81 (0.81) |
+
+In ms, a common word, list of spans, each needle: today 0.52 to 1.5, with pieces 1.3 to 19.5. Its count: today 0.008 to 0.10, with pieces 0.77 to 18.1.
+
+**What it says.**
+- Where each model call holds its whole history (`real-lmcache`, `real-swe-smith` with full history), a phrase search is faster with pieces than today (0.15 to 0.93 of today's time for phrases that are in the data), and the store is 8 to 14 times smaller (`results/pieces-1b-TABLES.md`, section 1). On that data today's index reads the same positions again in every span.
+- A search for one word or for two words is slower on every data set: the list 2.4 to 34 times for a common word or two words, the count 29.6 to 263 times. Today such a search reads one list of spans; with pieces every search pays the step from pieces to spans.
+- On data with few repeats (`small`, `real-swe-smith`, `real-wildchat`, `real-lmcache-new`) the list for a phrase is 2.3 to 7.3 times slower (the rows above), and the store is only 2 to 20% smaller (`results/pieces-1b-TABLES.md`, section 1).
+- The counted steps did not predict the times: 2.0 to 3.6 times the steps for a rare or common word, 1.1 to 18 times the time of its list; for a phrase on `heavy` 0.10 to 0.42 times the steps and 1.5 to 5.1 times the time. The step count leaves out the look-up of a term in a word list, and step 2 by piece makes one for each piece that matches: for the common words of `heavy` 140,240 look-ups where today makes 384, on `small` 1,351,478 against 152 (`results/pieces-1b-TABLES.md`, section 3, last column). That is the likely cause; it was not measured apart. A count of steps must include every look-up before it is used to predict a time.
+- The rule of step 1b (`auto`) picks well: forcing `scan` is up to 258 times today's time for a phrase (`small`), forcing `piece` is up to 63 times for a word in most spans.
+
+**Decision.** The rule set before the run was: a word or phrase search more than 3 times slower than today stops pieces as the default. It is broken for a common word and for two words on all seven data sets, and for phrases on the four data sets with few repeats. (The stop rules of the design, `docs/DESIGN-PIECES.md` step 3, would not hold either.) Pieces as built in step 1b do not go into the store. The size win on agent traces with history (0.495 to 0.036) is too large to drop, so the work goes on with two changes that aim at the two losses (step 1c, in progress, no result yet):
+1. the words of a span stay in a list on the span, without positions, so a word search is today's search (on `real-lmcache` today's span lists are 0.023 of the raw size, the positions 0.214: `results/disk-parts-real-lmcache-zstd9-b1048576.json`);
+2. only a text that repeats goes to pieces, so data with few repeats keeps today's index and today's times.
+
+**Limits.** The bench's indexes, not a store: no write log, no deletes, 1 to 19 segments, and on these data sets every segment covers the whole time range, so a list reads every segment today and with pieces. Warm runs only in the ratios (cold runs are in the files). One thread. `real-lmcache` and `real-lmcache-new` hold the same runs (F47): they are not two independent measurements. The data set `real-swe-smith` with full history is made by the bench from `real-swe-smith`, not recorded that way.
