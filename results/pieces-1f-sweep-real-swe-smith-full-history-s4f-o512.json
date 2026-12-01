@@ -1,0 +1,370 @@
+{
+  "counts": {
+    "biggest_piece": 98979,
+    "bytes_of_new_pieces": 771724334,
+    "bytes_of_repeated_pieces_that_stay_own_text": 11394501,
+    "bytes_of_texts_cut": 11831035904,
+    "bytes_of_texts_not_cut": 30010818,
+    "end_bytes_kept_in_recipes": 730390,
+    "file_bytes": 1195328057,
+    "gaps_between_two_runs_of_new_pieces": 27213,
+    "new_pieces": 835453,
+    "pieces_found_by_their_start": 3879481,
+    "pieces_named_by_recipes": 12083381,
+    "pieces_that_a_span_points_to": 541974,
+    "pointers_named_by_recipes": 11247928,
+    "positions_of_all_text": 1588211577,
+    "recipe_runs": 6406778,
+    "repeated_pieces_that_stay_own_text": 46982,
+    "seams": 6267620,
+    "share_of_cut_text_that_is_a_pointer": 0.9347094599096908,
+    "spans": 341370,
+    "spans_that_step_1_of_a_phrase_reads": 261875,
+    "stitch_text_bytes": 0,
+    "stitches": 345622,
+    "stitches_whose_words_alone_are_not_the_words_of_the_text": 0,
+    "text_bytes": 11861046722,
+    "texts": 682740,
+    "texts_cut": 427551,
+    "texts_not_cut": 255189,
+    "texts_with_a_pointer": 206943,
+    "traces": 6026,
+    "words_in_the_words_fields": 195791896,
+    "words_of_the_stitches_in_slots": 2771412
+  },
+  "cut_check": {
+    "examples": [],
+    "middle_pieces_under_8_positions": 0,
+    "texts_checked": 427551,
+    "texts_whose_words_or_positions_differ": 0,
+    "what": "C1: for every text that is cut, each piece was tokenized alone with the store's tokenizer and compared, word by word (position, start byte, end byte), with the words of the whole text at that place. C2: a piece that is not the last of its text has 8 positions or more."
+  },
+  "data": "real-swe-smith-full-history",
+  "file": "real-swe-smith/spans.ndjson",
+  "full_history": true,
+  "index": {
+    "bytes": 697622300,
+    "bytes_per_raw": 0.05796612343951597,
+    "bytes_with_other_doc_store_settings": [
+      {
+        "block_bytes": 16384,
+        "bytes": 697612881,
+        "zstd_level": 3
+      },
+      {
+        "block_bytes": 1048576,
+        "bytes": 605875809,
+        "zstd_level": 9
+      }
+    ],
+    "files": {
+      "fast": 27428013,
+      "fieldnorm": 3075514,
+      "idx": 278399354,
+      "other": 34920,
+      "pos": 161466801,
+      "store": 191562705,
+      "term": 35654993
+    },
+    "parts": {
+      "marks": {
+        "end_mark": {
+          "list_bytes": 93,
+          "list_entries": 39,
+          "position_bytes": 68
+        },
+        "gap_mark": {
+          "list_bytes": 33385,
+          "list_entries": 26101,
+          "position_bytes": 43391
+        }
+      },
+      "own_text_index": {
+        "input": {
+          "positions": 71086392,
+          "span_lists": 32961274,
+          "word_lists": 4952273
+        },
+        "output": {
+          "positions": 86665675,
+          "span_lists": 41766638,
+          "word_lists": 7679988
+        },
+        "sum": 245112240
+      },
+      "piece_tables": {
+        "o_in": 1153622,
+        "o_out": 1339078,
+        "p_first": 468846,
+        "sum": 2961546
+      },
+      "pointer_terms": {
+        "r_piece_lists": 11144433,
+        "r_piece_word_lists": 3849663,
+        "sum": 14994096
+      },
+      "recipe_columns": {
+        "r_in": 13321941,
+        "r_out": 894918,
+        "sum": 14216859
+      },
+      "rest": 25957736,
+      "stitches": {
+        "sum": 9684417,
+        "what": "Step 1e: the lists, positions and word lists of `x_in` and `x_out` (the words around each seam; not stored). 0 on an index of step 1d.",
+        "x_in": {
+          "positions": 3465973,
+          "span_lists": 4131927,
+          "word_lists": 1406874
+        },
+        "x_out": {
+          "positions": 165666,
+          "span_lists": 238908,
+          "word_lists": 275069
+        }
+      },
+      "stored_documents": 191562705,
+      "total": 697622300,
+      "what": "Real bytes of the span index of step 1d, by part. `stored_documents`: its .store files (the new pieces of each span, the end bytes, the other stored fields). `own_text_index`: the lists, positions and word lists of `input` and `output` (the new pieces, and the texts that are not cut). `words_fields`: `w_in` and `w_out`. `recipe_columns`: `r_in`, `r_out`. `piece_tables`: the columns `o_in`, `o_out`, `p_first`. `pointer_terms`: the lists and word lists of `r_piece`. `rest`: everything else (the other fields of a span, file ends). The marks (the end mark after a word too long to index, the gap mark) are inside `own_text_index`.",
+      "words_fields": {
+        "sum": 193132701,
+        "w_in": {
+          "positions": 0,
+          "span_lists": 183784217,
+          "word_lists": 7222211
+        },
+        "w_out": {
+          "positions": 0,
+          "span_lists": 1209676,
+          "word_lists": 916597
+        }
+      }
+    },
+    "stored_documents_bytes_before_compression": 885287037,
+    "tantivy": {
+      "columns": {
+        "duration_ms": 814770,
+        "ended_at": 1357993,
+        "has_error": 42276,
+        "input_tokens": 703697,
+        "is_root": 42903,
+        "kind": 87092,
+        "model": 197769,
+        "name": 126719,
+        "o_in": 1153622,
+        "o_out": 1339078,
+        "other_fields": 37479,
+        "output_tokens": 492404,
+        "p_first": 468846,
+        "r_in": 13321941,
+        "r_out": 894918,
+        "span_id": 3316809,
+        "started_at": 1357993,
+        "total_tokens": 703958,
+        "trace_id": 494011,
+        "trace_num": 89352,
+        "user_id": 356594
+      },
+      "columns_total": 27400224,
+      "docs": 341370,
+      "fieldnorms": {
+        "doc_type": 341370,
+        "has_error": 341370,
+        "is_root": 341370,
+        "other_fields": 0,
+        "ru_hour": 341370,
+        "sc_value": 341370,
+        "ss_started_at": 341370,
+        "started_at": 341370,
+        "tr_has_error": 341370,
+        "tr_started_at": 341370
+      },
+      "fieldnorms_total": 3072330,
+      "positions": {
+        "error": 75118,
+        "input": 71086392,
+        "other_fields": 0,
+        "output": 86665675,
+        "x_in": 3465973,
+        "x_out": 165666
+      },
+      "positions_total": 161458824,
+      "segments": 19,
+      "span_lists": {
+        "doc_type": 14626,
+        "error": 162850,
+        "has_error": 45117,
+        "input": 32961274,
+        "is_root": 61297,
+        "kind": 92906,
+        "model": 32194,
+        "name": 142013,
+        "other_fields": 5016,
+        "output": 41766638,
+        "parent_span_id": 376124,
+        "r_piece": 11144433,
+        "span_id": 716379,
+        "started_at": 709812,
+        "trace_id": 383353,
+        "user_id": 412206,
+        "w_in": 183784217,
+        "w_out": 1209676,
+        "x_in": 4131927,
+        "x_out": 238908
+      },
+      "span_lists_total": 278390966,
+      "stored_docs": {
+        "blocks": 191371886,
+        "places_of_blocks": 188504
+      },
+      "word_lists": {
+        "attributes": 1273,
+        "doc_type": 2337,
+        "environment": 1273,
+        "error": 99724,
+        "has_error": 2455,
+        "input": 4952273,
+        "is_root": 2468,
+        "kind": 3019,
+        "model": 2779,
+        "name": 4485,
+        "other_fields": 0,
+        "output": 7679988,
+        "p_text": 1273,
+        "p_trace": 1273,
+        "parent_span_id": 139755,
+        "r_piece": 3849663,
+        "ru_hour": 1273,
+        "ru_key": 1273,
+        "s_trace": 1273,
+        "sc_author": 1273,
+        "sc_eval": 1273,
+        "sc_key": 1273,
+        "sc_label": 1273,
+        "sc_name": 1273,
+        "sc_session": 1273,
+        "sc_source": 1273,
+        "sc_span_id": 1273,
+        "sc_type": 1273,
+        "sc_value": 1273,
+        "service": 1273,
+        "session_id": 1273,
+        "span_id": 6585005,
+        "ss_first_trace": 1273,
+        "ss_id": 1273,
+        "ss_last_trace": 1273,
+        "ss_started_at": 1273,
+        "ss_user": 1273,
+        "started_at": 2190381,
+        "tags": 1273,
+        "tr_facts": 1273,
+        "tr_has_error": 1273,
+        "tr_id": 1273,
+        "tr_name": 1273,
+        "tr_root_span_id": 1273,
+        "tr_session": 1273,
+        "tr_started_at": 1273,
+        "tr_user": 1273,
+        "trace_id": 237185,
+        "user_id": 32437,
+        "w_in": 7222211,
+        "w_out": 916597,
+        "x_in": 1406874,
+        "x_out": 275069
+      },
+      "word_lists_total": 35646714
+    },
+    "text_fields": {
+      "input": {
+        "positions": 47230976,
+        "span_list_entries": 19998489,
+        "words_of_all_segments": 408416
+      },
+      "output": {
+        "positions": 62190384,
+        "span_list_entries": 24266832,
+        "words_of_all_segments": 634315
+      },
+      "w_in": {
+        "positions": 194951023,
+        "span_list_entries": 194951023,
+        "words_of_all_segments": 663516
+      },
+      "w_out": {
+        "positions": 840873,
+        "span_list_entries": 840873,
+        "words_of_all_segments": 117125
+      },
+      "x_in": {
+        "positions": 2650283,
+        "span_list_entries": 2372982,
+        "words_of_all_segments": 127401
+      },
+      "x_out": {
+        "positions": 121129,
+        "span_list_entries": 93282,
+        "words_of_all_segments": 25691
+      }
+    }
+  },
+  "index_check": {
+    "gaps": {
+      "gap_marks_in_the_index": 27213,
+      "gaps_in_the_tables": 27213,
+      "texts_whose_gap_places_differ": 0,
+      "texts_with_a_gap": 26101
+    },
+    "merges_of_2_segments_or_more": 19,
+    "recipes_after": {
+      "spans_checked": 341370,
+      "spans_whose_recipe_differs": 0,
+      "spans_with_a_recipe_of_2_runs_or_more": 193050
+    },
+    "recipes_before": {
+      "spans_checked": 341370,
+      "spans_whose_recipe_differs": 0,
+      "spans_with_a_recipe_of_2_runs_or_more": 193050
+    },
+    "segments_after": 19,
+    "segments_before_the_merges": 181,
+    "texts_read_back": {
+      "other_span_documents_a_span_needs": {
+        "max": 148,
+        "mean": 13.68,
+        "median": 2,
+        "p90": 42,
+        "p99": 90,
+        "spans_that_need_none": 142060
+      },
+      "pieces_named": 12083381,
+      "pieces_not_found": 0,
+      "pointer_pieces_read": 11244667,
+      "pointer_pieces_whose_owner_is_not_of_the_same_trace_and_hour": 0,
+      "spans_read": 341370,
+      "texts_that_differ": 0,
+      "what": "The input and the output of EVERY span built again from the index and compared with the file (a hash of the text). `other_span_documents_a_span_needs`: the documents of other spans that hold a piece of the span (its own document is not counted)."
+    },
+    "what": "Every recipe (the values of r_in and r_out of each span, in order) read from the columns and compared with what was written, before and after the merges of segments. `gaps`: the positions of the gap marks against the tables of the pieces (stay.rs, `check_gaps`). `texts_read_back`: every text of every span."
+  },
+  "queries": null,
+  "raw_bytes": 12035000076,
+  "settings": {
+    "a_run_of_pointer_pieces_under_these_bytes_stays_own_text": 512,
+    "a_stitch_only_for_the_first_seam_of_two_pieces_in_a_trace_and_hour": true,
+    "block_bytes": 16384,
+    "commit_every_text_bytes": 67108864,
+    "gap_positions": 4096,
+    "indexing_threads": 1,
+    "inline_under_bytes": 256,
+    "known_end_piece_rule": true,
+    "min_positions_of_a_middle_piece": 8,
+    "one_segment_per_text_bytes": 629145600,
+    "piece_target_bytes": 1024,
+    "recipe_value": "first * 2^8 + count - 1",
+    "stitch_positions_on_each_side_of_a_seam": 4,
+    "zstd_level": 3
+  },
+  "stop": [],
+  "today_index": null,
+  "what": "magpie-bench pieces ... stay (bench/magpie/src/pieces/stay.rs): step 1d of ANU-72 built as a throw-away Tantivy index with the store's tokenizer and schema. A new piece stays in the span that brings it; a piece that an earlier span of the trace and hour holds is a pointer. `today_index` is the control: the same spans with their whole texts, built by this program with the same commits and merges. Real bytes and counted work. No times. The traces index of a store is not built here."
+}

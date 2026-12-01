@@ -1,0 +1,209 @@
+{
+  "by_group": {
+    "phrase: 10 positions or more (the bad case of step 1)": {
+      "count": {
+        "needles": 24,
+        "pieces_ms_sum": 19.799,
+        "pieces_per_today_median_of_a_needle": 1.21,
+        "pieces_per_today_of_the_sums": 1.13,
+        "pieces_per_today_worst_needle": 2.39,
+        "today_ms_sum": 17.47
+      },
+      "spans": {
+        "needles": 24,
+        "pieces_ms_sum": 27.026999999999997,
+        "pieces_per_today_median_of_a_needle": 1.18,
+        "pieces_per_today_of_the_sums": 1.22,
+        "pieces_per_today_worst_needle": 2.39,
+        "today_ms_sum": 22.185
+      },
+      "traces": {
+        "needles": 24,
+        "pieces_ms_sum": 25.298,
+        "pieces_per_today_median_of_a_needle": 0.93,
+        "pieces_per_today_of_the_sums": 1.23,
+        "pieces_per_today_worst_needle": 2.78,
+        "today_ms_sum": 20.486
+      }
+    },
+    "phrase: every match inside a piece or inline": {
+      "count": {
+        "needles": 74,
+        "pieces_ms_sum": 129.68900000000002,
+        "pieces_per_today_median_of_a_needle": 1.11,
+        "pieces_per_today_of_the_sums": 2.26,
+        "pieces_per_today_worst_needle": 11.89,
+        "today_ms_sum": 57.399
+      },
+      "spans": {
+        "needles": 74,
+        "pieces_ms_sum": 166.44400000000002,
+        "pieces_per_today_median_of_a_needle": 1.04,
+        "pieces_per_today_of_the_sums": 1.83,
+        "pieces_per_today_worst_needle": 9.27,
+        "today_ms_sum": 91.018
+      },
+      "traces": {
+        "needles": 74,
+        "pieces_ms_sum": 132.45999999999998,
+        "pieces_per_today_median_of_a_needle": 1.03,
+        "pieces_per_today_of_the_sums": 2.12,
+        "pieces_per_today_worst_needle": 24.1,
+        "today_ms_sum": 62.42
+      }
+    },
+    "phrase: found only over a border in some span": {
+      "count": {
+        "needles": 91,
+        "pieces_ms_sum": 97.82000000000001,
+        "pieces_per_today_median_of_a_needle": 1.2,
+        "pieces_per_today_of_the_sums": 1.92,
+        "pieces_per_today_worst_needle": 7.91,
+        "today_ms_sum": 50.838
+      },
+      "spans": {
+        "needles": 91,
+        "pieces_ms_sum": 141.548,
+        "pieces_per_today_median_of_a_needle": 1.02,
+        "pieces_per_today_of_the_sums": 1.59,
+        "pieces_per_today_worst_needle": 10.05,
+        "today_ms_sum": 89.005
+      },
+      "traces": {
+        "needles": 91,
+        "pieces_ms_sum": 116.00899999999999,
+        "pieces_per_today_median_of_a_needle": 1.2,
+        "pieces_per_today_of_the_sums": 1.87,
+        "pieces_per_today_worst_needle": 5.4,
+        "today_ms_sum": 61.9
+      }
+    },
+    "phrase: not in the data": {
+      "count": {
+        "needles": 44,
+        "pieces_ms_sum": 2.121,
+        "pieces_per_today_median_of_a_needle": 0.88,
+        "pieces_per_today_of_the_sums": 0.91,
+        "pieces_per_today_worst_needle": 2.19,
+        "today_ms_sum": 2.331
+      },
+      "spans": {
+        "needles": 44,
+        "pieces_ms_sum": 2.567,
+        "pieces_per_today_median_of_a_needle": 0.93,
+        "pieces_per_today_of_the_sums": 0.98,
+        "pieces_per_today_worst_needle": 2.09,
+        "today_ms_sum": 2.625
+      },
+      "traces": {
+        "needles": 44,
+        "pieces_ms_sum": 2.8449999999999998,
+        "pieces_per_today_median_of_a_needle": 0.94,
+        "pieces_per_today_of_the_sums": 0.94,
+        "pieces_per_today_worst_needle": 2.3,
+        "today_ms_sum": 3.024
+      }
+    },
+    "phrase: over a cut, one word changed (new in step 1b)": {
+      "count": {
+        "needles": 40,
+        "pieces_ms_sum": 4.683,
+        "pieces_per_today_median_of_a_needle": 0.85,
+        "pieces_per_today_of_the_sums": 0.97,
+        "pieces_per_today_worst_needle": 2.04,
+        "today_ms_sum": 4.814
+      },
+      "spans": {
+        "needles": 40,
+        "pieces_ms_sum": 4.827,
+        "pieces_per_today_median_of_a_needle": 0.89,
+        "pieces_per_today_of_the_sums": 1.18,
+        "pieces_per_today_worst_needle": 3.08,
+        "today_ms_sum": 4.076
+      },
+      "traces": {
+        "needles": 40,
+        "pieces_ms_sum": 4.919,
+        "pieces_per_today_median_of_a_needle": 0.91,
+        "pieces_per_today_of_the_sums": 0.94,
+        "pieces_per_today_worst_needle": 1.93,
+        "today_ms_sum": 5.236
+      }
+    },
+    "phrase: some matches over a border": {
+      "count": {
+        "needles": 11,
+        "pieces_ms_sum": 3.243,
+        "pieces_per_today_median_of_a_needle": 1.09,
+        "pieces_per_today_of_the_sums": 1.35,
+        "pieces_per_today_worst_needle": 2.63,
+        "today_ms_sum": 2.407
+      },
+      "spans": {
+        "needles": 11,
+        "pieces_ms_sum": 10.456999999999999,
+        "pieces_per_today_median_of_a_needle": 1.08,
+        "pieces_per_today_of_the_sums": 1.21,
+        "pieces_per_today_worst_needle": 2.28,
+        "today_ms_sum": 8.648
+      },
+      "traces": {
+        "needles": 11,
+        "pieces_ms_sum": 5.208,
+        "pieces_per_today_median_of_a_needle": 1.05,
+        "pieces_per_today_of_the_sums": 1.0,
+        "pieces_per_today_worst_needle": 1.77,
+        "today_ms_sum": 5.1979999999999995
+      }
+    },
+    "phrase: three words from three texts (new in step 1c)": {
+      "count": {
+        "needles": 40,
+        "pieces_ms_sum": 8.427,
+        "pieces_per_today_median_of_a_needle": 0.93,
+        "pieces_per_today_of_the_sums": 1.0,
+        "pieces_per_today_worst_needle": 2.22,
+        "today_ms_sum": 8.442
+      },
+      "spans": {
+        "needles": 40,
+        "pieces_ms_sum": 8.574,
+        "pieces_per_today_median_of_a_needle": 0.93,
+        "pieces_per_today_of_the_sums": 0.92,
+        "pieces_per_today_worst_needle": 2.39,
+        "today_ms_sum": 9.292
+      },
+      "traces": {
+        "needles": 40,
+        "pieces_ms_sum": 8.759,
+        "pieces_per_today_median_of_a_needle": 0.92,
+        "pieces_per_today_of_the_sums": 0.83,
+        "pieces_per_today_worst_needle": 2.61,
+        "today_ms_sum": 10.531
+      }
+    }
+  },
+  "data": "real-lmcache-new",
+  "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
+  "needles": 300,
+  "rows": null,
+  "runs_with_a_wrong_answer": 0,
+  "settings": {
+    "a_stitch_only_for_the_first_seam_of_two_pieces": false,
+    "docs_pieces": 48034,
+    "docs_today": 48034,
+    "mode": "Mode { join: Piece, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: true, prefilter: false, stay: true, e: true, f: false, clock: false }",
+    "new_pieces_stay_on_their_span": true,
+    "repeat_share_of_the_index": null,
+    "search": "1e",
+    "segments_pieces": 1,
+    "segments_today": 1,
+    "stitch_positions_on_each_side_of_a_seam": 4,
+    "traces": 767,
+    "warm_runs": 7,
+    "words_fields_in_the_index": true
+  },
+  "timed_result": "NO: a busy machine (other programs were running). For the direction of the work only.",
+  "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
+  "work_dir": "/tmp/anu72-1f/stitch/real-lmcache-new"
+}

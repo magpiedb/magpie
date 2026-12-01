@@ -1,0 +1,209 @@
+{
+  "by_group": {
+    "1f: 5 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 0.607,
+        "pieces_per_today_median_of_a_needle": 0.74,
+        "pieces_per_today_of_the_sums": 0.71,
+        "pieces_per_today_worst_needle": 1.89,
+        "today_ms_sum": 0.8560000000000001
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 1.5310000000000001,
+        "pieces_per_today_median_of_a_needle": 0.87,
+        "pieces_per_today_of_the_sums": 0.84,
+        "pieces_per_today_worst_needle": 1.22,
+        "today_ms_sum": 1.8239999999999998
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 6.775,
+        "pieces_per_today_median_of_a_needle": 0.96,
+        "pieces_per_today_of_the_sums": 0.97,
+        "pieces_per_today_worst_needle": 1.58,
+        "today_ms_sum": 6.976999999999999
+      }
+    },
+    "1f: 6 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 0.593,
+        "pieces_per_today_median_of_a_needle": 0.74,
+        "pieces_per_today_of_the_sums": 0.64,
+        "pieces_per_today_worst_needle": 0.88,
+        "today_ms_sum": 0.93
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 1.8579999999999999,
+        "pieces_per_today_median_of_a_needle": 0.89,
+        "pieces_per_today_of_the_sums": 0.91,
+        "pieces_per_today_worst_needle": 1.42,
+        "today_ms_sum": 2.0460000000000003
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 6.8260000000000005,
+        "pieces_per_today_median_of_a_needle": 0.98,
+        "pieces_per_today_of_the_sums": 0.95,
+        "pieces_per_today_worst_needle": 1.33,
+        "today_ms_sum": 7.19
+      }
+    },
+    "1f: 7 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 0.6839999999999999,
+        "pieces_per_today_median_of_a_needle": 0.76,
+        "pieces_per_today_of_the_sums": 0.73,
+        "pieces_per_today_worst_needle": 1.58,
+        "today_ms_sum": 0.9359999999999999
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 2.045,
+        "pieces_per_today_median_of_a_needle": 0.91,
+        "pieces_per_today_of_the_sums": 0.91,
+        "pieces_per_today_worst_needle": 1.83,
+        "today_ms_sum": 2.241
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 6.7219999999999995,
+        "pieces_per_today_median_of_a_needle": 0.96,
+        "pieces_per_today_of_the_sums": 0.92,
+        "pieces_per_today_worst_needle": 1.3,
+        "today_ms_sum": 7.343999999999999
+      }
+    },
+    "1f: 8 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 1.116,
+        "pieces_per_today_median_of_a_needle": 1.12,
+        "pieces_per_today_of_the_sums": 1.07,
+        "pieces_per_today_worst_needle": 2.61,
+        "today_ms_sum": 1.044
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 2.279,
+        "pieces_per_today_median_of_a_needle": 1.03,
+        "pieces_per_today_of_the_sums": 0.98,
+        "pieces_per_today_worst_needle": 2.24,
+        "today_ms_sum": 2.314
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 7.604000000000001,
+        "pieces_per_today_median_of_a_needle": 1.02,
+        "pieces_per_today_of_the_sums": 1.03,
+        "pieces_per_today_worst_needle": 2.75,
+        "today_ms_sum": 7.368
+      }
+    },
+    "1f: 9 positions over a seam": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 1.573,
+        "pieces_per_today_median_of_a_needle": 1.3,
+        "pieces_per_today_of_the_sums": 1.29,
+        "pieces_per_today_worst_needle": 2.55,
+        "today_ms_sum": 1.218
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 2.832,
+        "pieces_per_today_median_of_a_needle": 1.17,
+        "pieces_per_today_of_the_sums": 1.22,
+        "pieces_per_today_worst_needle": 2.59,
+        "today_ms_sum": 2.3280000000000003
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 7.505,
+        "pieces_per_today_median_of_a_needle": 1.07,
+        "pieces_per_today_of_the_sums": 1.06,
+        "pieces_per_today_worst_needle": 1.18,
+        "today_ms_sum": 7.086
+      }
+    },
+    "1f: 9 positions over a seam, the first or the last word changed": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 1.556,
+        "pieces_per_today_median_of_a_needle": 1.17,
+        "pieces_per_today_of_the_sums": 1.21,
+        "pieces_per_today_worst_needle": 3.22,
+        "today_ms_sum": 1.2810000000000001
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 1.7,
+        "pieces_per_today_median_of_a_needle": 1.16,
+        "pieces_per_today_of_the_sums": 1.05,
+        "pieces_per_today_worst_needle": 2.45,
+        "today_ms_sum": 1.613
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 7.095999999999999,
+        "pieces_per_today_median_of_a_needle": 1.03,
+        "pieces_per_today_of_the_sums": 0.99,
+        "pieces_per_today_worst_needle": 1.21,
+        "today_ms_sum": 7.1930000000000005
+      }
+    },
+    "1f: over a seam that an earlier span of the trace has": {
+      "count": {
+        "needles": 30,
+        "pieces_ms_sum": 0.5509999999999999,
+        "pieces_per_today_median_of_a_needle": 0.71,
+        "pieces_per_today_of_the_sums": 0.65,
+        "pieces_per_today_worst_needle": 0.95,
+        "today_ms_sum": 0.844
+      },
+      "spans": {
+        "needles": 30,
+        "pieces_ms_sum": 1.875,
+        "pieces_per_today_median_of_a_needle": 0.88,
+        "pieces_per_today_of_the_sums": 0.84,
+        "pieces_per_today_worst_needle": 2.0,
+        "today_ms_sum": 2.223
+      },
+      "traces": {
+        "needles": 30,
+        "pieces_ms_sum": 6.685,
+        "pieces_per_today_median_of_a_needle": 0.97,
+        "pieces_per_today_of_the_sums": 1.0,
+        "pieces_per_today_worst_needle": 1.69,
+        "today_ms_sum": 6.706
+      }
+    }
+  },
+  "data": "small",
+  "limits": "One machine. The bench's indexes, not a store: no write log, no deletes, 2 to 19 segments, segments that all overlap in time on these data sets (so a list reads every segment, today and with pieces). The cold run is the first run of that query in the process; the files can be in the page cache.",
+  "needles": 210,
+  "rows": null,
+  "runs_with_a_wrong_answer": 0,
+  "settings": {
+    "a_stitch_only_for_the_first_seam_of_two_pieces": true,
+    "docs_pieces": 809982,
+    "docs_today": 809982,
+    "mode": "Mode { join: Piece, one_trace_list: false, two_columns: false, anchor: true, lazy: true, window: true, scan_over: 3, words: true, prefilter: false, stay: true, e: true, f: true, clock: false }",
+    "new_pieces_stay_on_their_span": true,
+    "repeat_share_of_the_index": null,
+    "search": "1f",
+    "segments_pieces": 2,
+    "segments_today": 2,
+    "stitch_positions_on_each_side_of_a_seam": 6,
+    "traces": 90000,
+    "warm_runs": 5,
+    "words_fields_in_the_index": true
+  },
+  "timed_result": "NO: a busy machine (other programs were running). For the direction of the work only.",
+  "what": "magpie-bench pieces-time (bench/magpie/src/pieces/time.rs): the needles of `magpie-bench pieces` on its two indexes, with a clock. today: the queries of today on the control index. pieces: `PieceJoin` next to the queries of the inline texts, on the pieces index. count: a search with Count. spans: the 50 newest spans, no count (a copy of the store's list code: segments from the newest on, with its early stop). traces: the trace number of each span that matches, then the count and the 50 newest of those traces from a small index of one document for each trace. traces_short_way: with pieces, for one word: the traces of the pieces that match, no step 2. One cold run (the first of the process for that query), then the warm runs; `_ms` is the median of the warm runs. One thread. Every answer of every run is compared with the scan of the raw texts.",
+  "work_dir": "/tmp/anu72-1f/stitch/small"
+}

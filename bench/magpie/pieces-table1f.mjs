@@ -109,7 +109,7 @@ for (const f of fs.readdirSync('results')) {
   const m = /^pieces-1f-stitch-(\d+)(-every-seam)?-(.+?)(-time|-time-seams)?\.json$/.exec(f)
   if (m && DATA.includes(m[3])) ((stitch[m[3]] ??= {})[`${m[1]}${m[2] ?? ''}`] ??= {})[m[4] ?? 'index'] = get(f)
 }
-for (const d of DATA.filter(d => stitch[d])) {
+for (const d of DATA.filter(d => stitch[d] && Object.values(stitch[d]).filter(x => x.index).length >= 3)) {
   const cols = Object.keys(stitch[d]).filter(c => stitch[d][c].index).sort((a, b) => (a.includes('every') ? 1 : 0) - (b.includes('every') ? 1 : 0) || parseInt(a) - parseInt(b))
   const name = c => c.includes('every') ? `${parseInt(c)} positions, EVERY seam, search of step 1e` : `${parseInt(c)} positions`
   const busy = cols.some(c => String(stitch[d][c]['-time']?.timed_result).startsWith('NO'))
@@ -128,10 +128,27 @@ for (const d of DATA.filter(d => stitch[d])) {
   }
 }
 
-// 6. Planted bugs.
+// 6. What the gap costs.
+{
+  const rows = []
+  const posOf = x => x.index.parts.own_text_index.input.positions + x.index.parts.own_text_index.output.positions
+  const row = (d, r, how) => rows.push(`| ${d} | ${n(r.settings.gap_positions)} | ${r.settings.a_run_of_pointer_pieces_under_these_bytes_stays_own_text ? n(r.settings.a_run_of_pointer_pieces_under_these_bytes_stays_own_text) : 'none'} | ${n(r.counts.gaps_between_two_runs_of_new_pieces)} | ${(z9(r.index) / r.raw_bytes).toFixed(4)} | ${pct(posOf(r), r.raw_bytes)} | ${r.index_check.texts_read_back.texts_that_differ + r.stop.length} | ${how} |`)
+  for (const d of DATA) {
+    const gaps = fs.readdirSync('results').map(f => new RegExp(`^pieces-1f-gap-(\\d+)(-own-under-0)?-${d}\\.json$`).exec(f)).filter(Boolean)
+    if (!gaps.length) continue
+    if (gaps.some(m => !m[2]) && F[d]) row(d, F[d], 'the run of section 1')
+    if (gaps.some(m => m[2]) && get(`pieces-1f-sweep-${d}-s8f.json`)) row(d, get(`pieces-1f-sweep-${d}-s8f.json`), 'a run of section 2')
+    for (const m of gaps.sort((a, b) => (a[2] ? 1 : 0) - (b[2] ? 1 : 0) || b[1] - a[1])) row(d, get(m[0]), '`PIECES_GAP`: a measurement only')
+  }
+  if (rows.length) out.push('', '## 6. What the gap of 4,096 positions costs', '',
+    'Between two runs of own pieces of one text the index has a gap of 4,096 positions (`stay::GAP`; the schema of the store has the same number), so that no phrase matches across text that is not there. Every word after a gap has a position that is 4,096 larger, and Tantivy packs the positions of a word in blocks of 128 with the bits of the largest. Measured: the same index (a stitch of 8 positions for the first seam) with another gap (`PIECES_GAP=<positions>`), bytes only, every text read back. **A smaller gap is not a result of the design**: a phrase of that many positions or more would then not be exact (the store refuses a phrase of 4,096 positions or more for this reason). The numbers say what the limit of 4,096 costs.', '',
+    '| Data set | Gap, positions | A run under these bytes stays own text | Gaps | Store bytes / raw bytes (zstd 9, 1 MB) | Own text positions, % of raw | Texts that read back wrong + checks that stopped | From |', '|---|---|---|---|---|---|---|---|', ...rows)
+}
+
+// 7. Planted bugs.
 try {
   const bugs = fs.readFileSync('results/pieces-1f-planted-bugs.jsonl', 'utf8').trim().split('\n').map(l => JSON.parse(l))
-  out.push('', '## 6. Planted bugs (bench/magpie/pieces-planted1f.sh, on `dev`)', '',
+  out.push('', '## 7. Planted bugs (bench/magpie/pieces-planted1f.sh, on `dev`)', '',
     'Each bug on five indexes: a (`dev`, a stitch of 4, runs under 512 bytes own), b (the first 120 spans, one segment for each span), g (`dev` with forks), k (a stitch of 8, every repeat a pointer), m (a stitch of 3). Needles with a wrong answer + with a wrong count, search of step 1f.', '',
     '| Bug | Caught | a | b | g | k | m |', '|---|---|---|---|---|---|---|')
   for (const b of bugs) out.push(`| ${b.bug} | ${b.must_pass ? 'must pass: ' + (Object.values(b.runs).every(r => r.exit === 0) ? 'passes' : 'FAILS') : b.caught ? 'yes' : '**NO**'} | ${['a', 'b', 'g', 'k', 'm'].map(r => b.runs[r].no_result_file ? 'no file' : `${b.runs[r].needles_with_a_wrong_answer_1f} + ${b.runs[r].needles_with_a_wrong_count_1f}`).join(' | ')} |`)
