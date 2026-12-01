@@ -176,6 +176,17 @@ mod tests {
         assert_eq!((field("{}"), field(r#"{"v":null}"#)), (None, None));
         assert_eq!(field(r#"{"v":{"$serde_json::private::RawValue":"1"}}"#), Some(from_str(reserved[0]).unwrap()));
         assert_eq!(field(r#"{"v":0}"#), Some(Value::from(0)));
+        // The values of a filter on attributes, in both forms of its JSON (a delete by filter is a record of the
+        // write log, and is read again at a replay).
+        let want = from_str(reserved[0]).unwrap();
+        for text in [r#"{"attributes":{"a.b":{"$serde_json::private::RawValue":"1"},"c":2}}"#, r#"{"attributes":[["a.b",{"$serde_json::private::RawValue":"1"}],["c",2]]}"#] {
+            let f: crate::Filter = serde_json::from_str(text).unwrap();
+            assert_eq!(f.attributes, [("a.b".to_string(), want.clone()), ("c".to_string(), Value::from(2))], "{text}");
+        }
+        for bad in [r#"{"attributes":"a"}"#, r#"{"attributes":[["a"]]}"#, r#"{"attributes":[[1,2]]}"#, r#"{"attributes":[["a",1,2]]}"#] {
+            let e = serde_json::from_str::<crate::Filter>(bad).unwrap_err().to_string();
+            assert!(e.contains("attributes must be an object or an array of [path, value] pairs"), "{bad}: {e}");
+        }
     }
 
     /// The tests of this crate run in a build where `serde_json` reads the key in its own way (the feature
