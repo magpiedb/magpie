@@ -1,0 +1,119 @@
+# Commands that work (checked 2026-11-29)
+
+Every command exactly as it was in the root `AGENTS.md`, grouped by area. S3 tests: `crates/s3/AGENTS.md`. Notes on `bench/magpie/run.sh` and `bench/gen.mjs`: `bench/AGENTS.md`.
+
+## Setup and core tests
+
+```sh
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
+cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with long texts that the store cuts (ANU-72 build step 2): prints how many long texts it made and how many queries over a cut it asked; fails under a floor
+MAGPIE_TESTING_CUT_TEXTS=1 cargo test --release -p magpiedb -- --test-threads=4   # the whole core suite with the test switch on: every store cuts its texts of 256 bytes or more (a second run, not in place of the run with the switch off)
+```
+
+## Server
+
+```sh
+cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
+cargo build --release -p magpie-server && (cd crates/server/e2e && npm ci && npm test)   # real OTel JS SDK -> server (tenants, API keys, TLS) -> HTTP API; needs the openssl command and Node 24
+target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl     # a new API key: the file line on stdout, the key once on stderr
+target/release/magpie-server import --dir <new store> --format magpie|otlp|langsmith [--memory-mb N] <files or ->   # old traces from files, in time order
+```
+
+## Packages
+
+```sh
+(cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
+node bench/node/run.mjs dev                         # the 8 checks through the Node package; exits 1 on a wrong answer
+(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
+bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks through the Python package; exits 1 on a wrong answer
+(cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpiedb-*.whl and source package (checked 2026-11-29)
+(cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
+```
+
+## Bench data
+
+```sh
+node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
+node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
+node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
+node bench/real/convert.mjs lmcache data/raw/lmcache/train-0000{0,1,2,3,4}-of-00005.parquet   # 2.53 GB + 0.18 GB; give the files in order; download steps and sha256 in bench/real/README.md
+node --max-old-space-size=8192 bench/real/check-lmcache.mjs data/raw/lmcache/train-0000{0,1,2,3,4}-of-00005.parquet   # both data sets against the raw rows; exit 1 on a difference
+```
+
+## Bench runs
+
+```sh
+bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
+bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
+CUT=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with the test switch on: store and result file get "-cut" in the name, the result says `"cut_texts": true`; the answers must still pass
+node bench/report.mjs > results/TABLES.md
+```
+
+## Masking
+
+```sh
+MASK=bench/magpie/mask-10-rules.json bench/magpie/run.sh <profile> <variant> [live]   # the same run with a mask policy in the loads (ANU-46): store and result file get "-mask" in the name, the result holds the counts per rule; the answers must still pass
+MASK=bench/magpie/mask-10-rules.json RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with a mask policy (ANU-46); read `mask` in the result file before you compare
+printf 'mail bob@example.com\n' | target/release/magpie-server mask-test --mask <policy.json>   # try a mask policy: masked text on stdout, counts on stderr, nothing stored
+```
+
+## Scale
+
+```sh
+cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see bench/scale/README.md for disk needs
+cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
+cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
+cargo run --release -p magpie-scale -- scores --name N --scores 20000 --out F   # on a kept store: writes scores and checks 6 sums of scores (CHANGES the store)
+cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
+cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 3 --block-bytes 16384   # a scale run with other doc store settings (here: the old default; the scale results before F50 have it)
+```
+
+## Import
+
+```sh
+bench/import/run.sh <dev|small|heavy> [MB]            # proof of the import (F40): counts, bytes and memory, no times; RESULTS=<absolute dir> for runs that are not results
+```
+
+## Stress
+
+```sh
+cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory|bigspan|bigtrace|export|soak|ingest-max|profile>
+#   crash takes --durability none|os|disk and --n <kills>
+cargo run --release -p magpie-stress -- bigtrace-work --tag NAME   # counts of the writer's work per batch of one big trace -> results/bigtrace-work-NAME.json (no times)
+cargo run --release -p magpie-stress -- crash --durability disk --n 20 --big-from 2 --tag x-big-disk   # the crash test with every trace taken as a big one
+cargo run --release -p magpie-stress -- crash --cut --durability disk --n 20 --tag anu72-step2-disk   # the crash test with the switch on and long texts (only `crash` takes --cut); the result says how many texts were cut
+```
+
+## Store inspection
+
+```sh
+CONTAINS_STORE=<store> CONTAINS_NEEDLES=a,b cargo test --release -p magpiedb --lib contains::tests::counts -- --ignored --nocapture   # what a `contains` search reads: words that match, span list bytes (CONTAINS_TEXTS="a b|c d" for texts of several pieces; CONTAINS_TIMES=1 adds times)
+CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture       # memory of the cache for one trace of 100,000 spans (list: the old layout)
+DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture   # bytes of a store by kind of file, index and field
+DISK_STORE=<store> DISK_TRIES=8:1000000,3:16384 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture   # the stored spans at other levels and block sizes, and what a read unpacks
+DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture   # what word positions cost
+DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture   # what a page of 50 rows with previews reads: stored spans, summaries, MB to unpack
+target/release/magpie-bench repeats <spans.ndjson> <out.json> [full-history]   # how much of the text is a repeat (messages, lines, chunks)
+```
+
+## Pieces (ANU-72)
+
+```sh
+bench/magpie/pieces.sh <data set> [full-history]     # ANU-72: a throw-away index with pieces: real bytes, checked answers, counted search work -> results/pieces-real-*.json (no times)
+node bench/magpie/pieces-table.mjs > results/pieces-real-TABLES.md   # the table of those files
+node bench/magpie/pieces-scrub.mjs results/pieces-real-real-*.json results/pieces-variant-real-*.json   # ALWAYS before a commit: the needles of a real data set are real text; this writes them as a hash
+target/release/magpie-bench pieces <spans.ndjson> <work dir> <out.json> keep no-count && target/release/magpie-bench pieces-time <work dir> <out.json> [join=piece|scan]   # ANU-72: timed searches with pieces against today (quiet machine, AC power); the work dir holds real text: delete it
+node bench/magpie/pieces-time-table.mjs > results/pieces-time-TABLES.md   # the table of those files (`... pieces-time-table.mjs 1c > results/pieces-time-1c-TABLES.md` for step 1c)
+DATA=<abs data dir> bench/magpie/pieces1c.sh <data set> [full-history]   # ANU-72 step 1c: bytes, counted steps, checked answers for W and R (no times) -> results/pieces-1c-*.json; table: node bench/magpie/pieces-table1c.mjs
+RUNS=all bench/magpie/pieces1c-time.sh <data set> [full-history]   # its timed run (quiet machine, AC power): the search of step 1b, W, W with the filter
+DATA=<abs data dir> bench/magpie/pieces1d.sh <data set> [full-history]   # ANU-72 step 1d (new pieces stay in their span, repeats are pointers): bytes, texts read back, counted steps -> results/pieces-1d-*.json; table: node bench/magpie/pieces-table1d.mjs
+bench/magpie/pieces1d-time.sh <data set> [full-history]   # its timed run -> results/pieces-time-1d-*.json; table: node bench/magpie/pieces-time-table.mjs 1d
+DATA=<abs data dir> bench/magpie/pieces1e.sh <data set> [full-history]   # ANU-72 step 1e (step 1d with stitches at the seams, the phrase search in one pass): bytes, checked answers, counted work -> results/pieces-1e-*.json; STITCH=<positions>; table: node bench/magpie/pieces-table1e.mjs
+DATA=<abs data dir> results/pieces-time-1e-run.sh   # its timed run on all seven data sets (30 min; quiet machine, AC power) -> results/pieces-time-1e-*.json and -TABLES.md; one data set: bench/magpie/pieces1e-time.sh <data set>
+python3 results/anu72-step2/plant.py "$PWD" /tmp/planted.json   # ANU-72 build steps 1 and 2: plants 38 bugs one at a time (25 of step 2, 13 of step 1 again), runs the tests, puts each file back (ONLY=8,15 for some of them); 62 min on 2026-12-01. Nothing else may build in the checkout while it runs. The script of step 1 (results/anu72-step1/plant.py) does not fit the code any more
+python3 results/anu72-step2/bytes.py > results/anu72-step2/bytes.json   # the bytes of a store that cuts against one that does not (F58): reads the reports of `disk::parts` next to it (parts-<data set>-off.json, -cut.json)
+results/anu72-step2/timed.sh <this checkout> <a checkout of main at 7e3904b> [<a checkout of 010ccec>]   # the timed runs of build step 2 (quiet machine, AC power, about 2 hours): the switch off against main, then on against off. NOT run when it was written
+DISK_STORE=<store> DISK_DATA=<spans.ndjson> DISK_OUT=<file> cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture && python3 results/anu72-step1/bytes.py   # the bytes of schema 10 against schema 9 (F56): bytes.py reads the four reports next to it
+```

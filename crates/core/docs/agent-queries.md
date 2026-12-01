@@ -1,0 +1,68 @@
+# Queries: filters, lists, sums, scores, text search
+
+Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
+
+## Query structs and JSON
+
+- serde reads a struct from a JSON list by position: `"not": []` is the empty filter, so it matches nothing. This holds for every query struct.
+- A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.
+- See `crates/core/AGENTS.md`: JSON shape of query types.
+
+## Filters and trace queries
+
+- A filter is a tree (D38): `and`, `or`, `not` in `Filter` and `TraceFilter`. `or: Some(vec![])` matches nothing; `None` is not set. If you add a field to `Filter`, also add it to `sums_answer` and `summary_fact` in `query.rs`, to the reference `matches` in `tests/model.rs`, and to the `.d.ts` and `.pyi`.
+- In a span condition of a trace query, only `or` alone can use the saved facts (one per branch). `and` and `not` must hold on ONE span: they are a join. "A span that is not a tool call" is not "no tool call"; the second is `filter.not.anySpan`.
+- A range of a trace total always has a lower end (`total_range`): Tantivy reads a range with no end at all as "every document", which would match traces with no duration and documents that are not summaries.
+- Every query that `resolve` builds for the traces index must match summaries only. `not` takes from `of_type(DOC_TRACE)`, never from `AllQuery`: that index also has scores, saved-sum rows, session rows and the commit record.
+- `root` in a trace query is the span that the summary names, not "a span with no parent". `root_join` needs id strings only for traces that do not have exactly one span with no parent.
+- The saved sums answer a filter tree only when every filter in it has `kind` and `model` only, with a time range at most at the top. A saved row has no time, so a time range lower in the tree must read the spans.
+- Attribute keys are split at dots (`expand_dots`): OTel's flat `gen_ai.tool.name` and a nested `{"gen_ai": {"tool": {"name": ..}}}` both match the path `gen_ai.tool.name`.
+
+## Text search and the tokenizer
+
+- A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).
+- JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
+- The tokenizer (`tokenizer.rs`, D37) has three kinds of characters: Han and kana (one word each), pair scripts (`is_pair`: Thai, Lao, Khmer, Burmese, Korean syllables; pairs of characters that overlap), and all others (runs of letters, digits and the marks after them). `tests/model.rs` has a copy of the rules; `bench/real/convert.mjs` has a short copy for its needles (Latin words between spaces). Change them together, and bump `SCHEMA_VERSION`.
+- A words query is split at white space, and each part is a phrase of its own (D39): `e-mail` is `e` next to `mail`, a run of Thai or Chinese characters is that run. The rule is in `Store::build` (`query.rs`) and in `matches` of `tests/model.rs`: change them together.
+- `char::is_alphanumeric` is false for 1,163 of the 2,543 combining marks of Unicode 17 (Thai tone marks, the Indic virama). Never use it alone to find the end of a word. `MARKS` in `tokenizer.rs` holds the rest; `UNICODE_DATA=<UnicodeData.txt> cargo test --release -p magpiedb --lib marks_table -- --ignored` checks the table.
+- A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
+- `contains` and `prefix` (`contains.rs`, D48) are Tantivy's `RegexQuery` (one piece) and `RegexPhraseQuery` (several) on patterns made from the tokenizer's words. They walk the term dictionary of every segment: the cost is per segment. Do not add an n-gram field for this without a new decision.
+- Several pieces may match at most 16,384 words per segment (`MAX_WORDS`). The error comes from Tantivy while the query runs; `From<TantivyError>` in `lib.rs` maps it to `InvalidQuery` by the start of its message. If the Tantivy version changes, the test `inside_a_word_limit` must still pass.
+- The rule of `contains` is in `contains::query` and in `phrase_in` of `tests/model.rs`: change them together.
+
+## Lists, cursors, previews, reads
+
+- Lists page by cursor (D32): `search_query`, `find_traces` and `find_sessions` share `count_and_page` and `TopByTime` in `query.rs`. A cursor is the sort key of the last row, not a snapshot. `testdata/query-examples.json` holds cursor strings as text: a change of the cursor encoding (`Pos`) changes that file. Span ties sort by span id, then trace id.
+- The list collector (`TopByTimeSeg::collect`) must reject a document on its time before it reads an id column: almost every match loses on time alone. Reading the ids first cost 20% of the newest-spans list and the mix (F27).
+- Lists sorted by time (`top_by_time` in `query.rs`) visit segments from the best time on and stop early (D36). They trust the time range in each segment's column header, and they skip a segment whose time column is empty: every span, summary and session row must carry its time field.
+- Previews of a trace (trace lists and session rows) come from the trace summary (D71): the first 200 characters (`KEPT_PREVIEW_CHARS`) of the input and the output. The rule that picks the span is in `trace::Running` only; the copies are `text_sources` in `tests/model.rs`, `expect_texts` in `stress/src/main.rs`, and `sources` in `tests/previews.rs`. Change them together, then plant the bugs of `results/planted-bugs-anu71.jsonl` again. The benchmark's Q13 and Q23 answers (`bench/SPEC.md`) depend on it.
+- `testing::PREVIEW_READS` is per thread: call the list on the test thread.
+- The read calls `trace_spans`, `get_span`, `export` and `export_scores` are in `crates/core/src/export.rs` (D44, D45). A stored span has its fields in `to_doc` order: the reader of the parent id (`ParentOf`) needs the parent id before the texts.
+- `n / 1e9` does not always load back as `n` nano-dollars above 2^51: the export writes the number that does.
+
+## Aggregates
+
+- `Store::aggregate_query(&AggregateQuery)` runs percentiles, sort and limit. The old 3-argument `aggregate` ignores them: every package must call `aggregate_query` (the Python package once did not; the shared examples caught it).
+- Percentile `p` is kept in ten-thousandths of a percent and ranks are integer math: never compute ranks in floats (99.9 x 1000 / 100 lands above 999). With many small groups (group by trace) the sketch uses more memory than exact.
+- `thenBy` in an aggregate works only with a time bucket in `groupBy` (D43). `sort` and `limit` then rank the series, not the rows. The rule is in `aggregate_query` and in `State::series` of `tests/model.rs`: change them together.
+- A group by attribute has no column. The collector only marks the matching spans; `GroupSumSeg::by_attribute` makes the groups at the end of a segment from the terms of the path. The tags column has many values per span: `SegKey::each` gives every value once.
+- A new `GroupBy` or `StrField` variant also goes into `rollup_plan`, `group_keys` in `tests/model.rs`, the `.d.ts`, the `.pyi` and the three READMEs. A sum that does not fit 64 bits is an error also in a row that `limit` cuts.
+- `cargo test --release -p magpiedb --test model model_small -- --nocapture` prints how often each aggregate shape was checked; the test fails when a shape is below 1%.
+- `model_small` run with only one or two other model tests can fail its 1% shape rule: run it alone or with the whole file.
+
+## Usage and costs
+
+- `inputTokens` and `outputTokens` hold their parts (D49). Never add `cacheReadTokens`, `cacheWriteTokens` or `reasoningTokens` to a total.
+- The usage columns of a span are written only when the value is above 0 (the time and the costs: when set). A percentile of the three token parts takes "no value" as 0 (`Metric::none_is_zero`); a time or a cost never.
+- The cost is settled in `Store::add` before the log record (`Span::settle_cost`, D51). Replay never computes a cost.
+- A saved-sum row has 10 sums (`rollup::values`). A new sum goes into `values`, `SPAN_COLS`, `f::RU_MORE` and `Metric::saved`.
+- The reference copies of the usage rules: `settle_cost` and `summarize` in `tests/model.rs`, `expect_ref` and `usage` in `stress/src/main.rs`.
+- In answers, the usage fields are left out when 0 or not set: clients read them with a default.
+
+## Scores
+
+- A score on a session has no `trace_id` field. A segment of the traces index can have no trace id column: never `expect` it.
+- A new `Score` field goes into `normalized`, `score_to_doc`, `score_from_doc`, the key (if it tells two scores apart), `score_key` in `tests/model.rs`, `Op::Scores` in `stress/src/main.rs`, the `.d.ts`, the `.pyi`.
+- `write_scores` normalizes before the log record: a record never holds a NaN.
+- Sums of scores (D57, D58): the rule is in `score_agg.rs` and in `State::score_groups` of `tests/model.rs`. Change them together. The trace side is a join at query time: never copy trace fields onto a score.
+- See `crates/core/docs/agent-storage.md`: the cascade of session scores.

@@ -1,0 +1,16 @@
+# bindings: the Node and Python packages, the Mastra adapter
+
+Read the root `AGENTS.md` first. Commands: `docs/agents/commands.md` in the repo root, section "Packages".
+
+```
+bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, index.d.ts, test/
+bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
+bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
+testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
+```
+
+## Shared query examples
+
+- In `testdata/query-examples.json`, cases after the `write` case see 5 more spans. Put new cases that do not need them above it.
+- See `crates/core/AGENTS.md`: a JSON change hits all three.
+- See `crates/core/docs/agent-queries.md`: packages must call `aggregate_query`.

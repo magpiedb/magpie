@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""The test of the split of AGENTS.md (2026-12-01).
+
+Every bullet, numbered step and code line of the old root AGENTS.md (commit
+41d4a24) must be in the new instruction files as it was. A bullet of "Core
+facts" has one home (plus, for a few, the root file). The root file, and the
+root file with each area file, must fit what Codex loads (32 KiB in total).
+Run from anywhere: python3 docs/agents/check-split.py
+"""
+import re, subprocess, sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+BASE = "41d4a24"
+SUFFIX = " (also in the root file)"
+ROOT_MAX, CHAIN_MAX = 9 * 1024, 24 * 1024
+AREAS = ["crates/core", "crates/server", "crates/s3", "bindings", "bench", "stress"]
+FILES = (["AGENTS.md", "CLAUDE.md"]
+         + [f"{a}/{n}" for a in AREAS for n in ("AGENTS.md", "CLAUDE.md")]
+         + [f"crates/core/docs/agent-{n}.md" for n in ("storage", "queries", "pieces")]
+         + ["docs/agents/commands.md", "docs/agents/lessons.md"])
+# Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
+ALLOW = {}
+
+old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],
+                     capture_output=True, text=True, check=True).stdout.splitlines()
+
+need, core_facts, in_code, section = [], set(), False, ""
+for line in old:
+    s = line.strip()
+    if s.startswith("```"):
+        in_code = not in_code
+        continue
+    if not in_code and line.startswith("## "):
+        section = line
+    if not s:
+        continue
+    if in_code or s.startswith("- ") or re.match(r"\d+\. ", s):
+        need.append(s)
+        if section.startswith("## Core facts") and s.startswith("- "):
+            core_facts.add(s)
+
+text = {}
+for f in FILES:
+    p = REPO / f
+    if not p.exists():
+        print(f"MISSING FILE {f}")
+        sys.exit(1)
+    text[f] = p.read_bytes()
+lines = {f: {l.strip().removesuffix(SUFFIX) for l in t.decode().splitlines()} for f, t in text.items()}
+
+missing = [s for s in need if s not in ALLOW and not any(s in ls for ls in lines.values())]
+for s in missing:
+    print("MISSING:", s[:160])
+for s in sorted(core_facts):
+    homes = [f for f, ls in lines.items() if s in ls and f != "AGENTS.md"]
+    if len(homes) > 1:
+        print("TWO HOMES:", homes, s[:100])
+    in_root = s in lines["AGENTS.md"]
+    if in_root and not any((s + SUFFIX) in t.decode() for f, t in text.items() if f != "AGENTS.md"):
+        print("ROOT DOUBLE WITHOUT '(also in the root file)':", s[:100])
+
+fail = bool(missing)
+print(f"\n{'file':40} {'bytes':>7} {'lines':>6}")
+for f, t in text.items():
+    print(f"{f:40} {len(t):7} {t.count(b'\n'):6}")
+root = len(text["AGENTS.md"])
+if root > ROOT_MAX:
+    print(f"FAIL: root AGENTS.md is {root} bytes, limit {ROOT_MAX}")
+    fail = True
+for a in AREAS:
+    chain = root + len(text[f"{a}/AGENTS.md"])
+    print(f"chain root + {a}/AGENTS.md: {chain} bytes")
+    if chain > CHAIN_MAX:
+        print(f"FAIL: over {CHAIN_MAX}")
+        fail = True
+print(f"\n{len(need)} old lines checked, {len(missing)} missing, {len(core_facts)} core facts")
+sys.exit(1 if fail else 0)
