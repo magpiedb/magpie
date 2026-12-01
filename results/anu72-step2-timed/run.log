@@ -1,0 +1,104 @@
+Tue Dec  1 17:02:21 IST 2026 start; new d14c920; old 7e3904b; before step 1 010ccec
+17:02:21 START r1 old heavy  cut=0 load={ 1.19 1.31 1.77 } builds=0
+17:03:16 END rc=0 r1 old heavy 
+17:03:16 START r1 new heavy  cut=0 load={ 1.81 1.47 1.79 } builds=0
+17:04:09 END rc=0 r1 new heavy 
+17:04:10 START r1 before-step-1 heavy  cut=0 load={ 2.51 1.72 1.87 } builds=0
+17:05:01 END rc=0 r1 before-step-1 heavy 
+17:05:01 START r2 old heavy  cut=0 load={ 2.55 1.86 1.91 } builds=0
+17:05:55 END rc=0 r2 old heavy 
+17:05:55 START r2 new heavy  cut=0 load={ 1.89 1.80 1.88 } builds=0
+17:06:47 END rc=0 r2 new heavy 
+17:06:47 START r2 before-step-1 heavy  cut=0 load={ 2.38 1.96 1.94 } builds=0
+17:07:42 END rc=0 r2 before-step-1 heavy 
+17:07:42 START r3 old heavy  cut=0 load={ 3.19 2.27 2.05 } builds=0
+17:08:36 END rc=0 r3 old heavy 
+17:08:36 START r3 new heavy  cut=0 load={ 2.76 2.34 2.09 } builds=0
+17:09:29 END rc=0 r3 new heavy 
+17:09:29 START r3 before-step-1 heavy  cut=0 load={ 2.66 2.39 2.12 } builds=0
+17:10:20 END rc=0 r3 before-step-1 heavy 
+17:10:20 START r4 old heavy  cut=0 load={ 2.43 2.36 2.13 } builds=0
+17:11:13 END rc=0 r4 old heavy 
+17:11:13 START r4 new heavy  cut=0 load={ 2.60 2.43 2.16 } builds=0
+17:12:06 END rc=0 r4 new heavy 
+17:12:06 START r4 before-step-1 heavy  cut=0 load={ 2.96 2.54 2.22 } builds=0
+17:12:57 END rc=0 r4 before-step-1 heavy 
+17:12:57 START r5 old heavy  cut=0 load={ 3.12 2.64 2.27 } builds=0
+17:13:49 END rc=0 r5 old heavy 
+17:13:49 START r5 new heavy  cut=0 load={ 3.05 2.68 2.31 } builds=0
+17:14:43 END rc=0 r5 new heavy 
+17:14:43 START r5 before-step-1 heavy  cut=0 load={ 2.40 2.54 2.27 } builds=0
+17:15:36 END rc=0 r5 before-step-1 heavy 
+17:15:36 START r1 old small  cut=0 load={ 2.09 2.43 2.25 } builds=0
+17:15:58 END rc=0 r1 old small 
+17:15:58 START r1 new small  cut=0 load={ 1.97 2.39 2.23 } builds=0
+17:16:19 END rc=0 r1 new small 
+17:16:19 START r1 old real-swe-smith  cut=0 load={ 2.12 2.39 2.24 } builds=0
+17:16:31 END rc=0 r1 old real-swe-smith 
+17:16:31 START r1 new real-swe-smith  cut=0 load={ 2.16 2.39 2.24 } builds=0
+17:16:43 END rc=0 r1 new real-swe-smith 
+17:16:43 START r1 old real-wildchat  cut=0 load={ 2.05 2.36 2.23 } builds=0
+17:16:58 END rc=0 r1 old real-wildchat 
+17:16:58 START r1 new real-wildchat  cut=0 load={ 2.29 2.39 2.25 } builds=0
+17:17:12 END rc=0 r1 new real-wildchat 
+17:17:12 START r1 old small live cut=0 load={ 2.29 2.39 2.25 } builds=0
+17:18:35 END rc=0 r1 old small live
+17:18:35 START r1 new small live cut=0 load={ 4.06 2.92 2.46 } builds=0
+17:20:04 END rc=0 r1 new small live
+17:20:04 START r2 old small  cut=0 load={ 4.57 3.39 2.69 } builds=0
+17:20:25 END rc=0 r2 old small 
+17:20:25 START r2 new small  cut=0 load={ 4.05 3.35 2.69 } builds=0
+17:20:46 END rc=0 r2 new small 
+17:20:46 START r2 old real-swe-smith  cut=0 load={ 3.97 3.39 2.71 } builds=0
+17:20:57 END rc=0 r2 old real-swe-smith 
+17:20:57 START r2 new real-swe-smith  cut=0 load={ 3.53 3.32 2.70 } builds=0
+17:21:09 END rc=0 r2 new real-swe-smith 
+17:21:09 START r2 old real-wildchat  cut=0 load={ 3.22 3.26 2.69 } builds=0
+17:21:23 END rc=0 r2 old real-wildchat 
+17:21:23 START r2 new real-wildchat  cut=0 load={ 2.94 3.19 2.67 } builds=0
+17:21:38 END rc=0 r2 new real-wildchat 
+17:21:38 START r2 old small live cut=0 load={ 2.58 3.10 2.65 } builds=0
+17:23:03 END rc=0 r2 old small live
+17:23:03 START r2 new small live cut=0 load={ 3.63 3.30 2.76 } builds=0
+17:24:29 END rc=0 r2 new small live
+17:24:29 START r1 off heavy  cut=0 load={ 2.87 3.18 2.77 } builds=0
+17:25:22 END rc=0 r1 off heavy 
+17:25:22 START r1 cut heavy  cut=1 load={ 3.19 3.17 2.79 } builds=0
+17:26:22 END rc=0 r1 cut heavy 
+17:26:22 START r1 off small  cut=0 load={ 2.57 3.01 2.75 } builds=0
+17:26:43 END rc=0 r1 off small 
+17:26:43 START r1 cut small  cut=1 load={ 2.73 3.01 2.76 } builds=0
+17:27:08 END rc=0 r1 cut small 
+17:27:08 START r1 off real-swe-smith  cut=0 load={ 2.61 2.96 2.74 } builds=0
+17:27:20 END rc=0 r1 off real-swe-smith 
+17:27:20 START r1 cut real-swe-smith  cut=1 load={ 2.43 2.91 2.73 } builds=0
+17:27:32 END rc=0 r1 cut real-swe-smith 
+17:27:32 START r1 off real-wildchat  cut=0 load={ 2.99 3.01 2.77 } builds=0
+17:27:46 END rc=0 r1 off real-wildchat 
+17:27:46 START r1 cut real-wildchat  cut=1 load={ 3.00 3.01 2.77 } builds=0
+17:28:01 END rc=0 r1 cut real-wildchat 
+17:28:01 START r1 off small live cut=0 load={ 3.28 3.08 2.80 } builds=0
+17:29:30 END rc=0 r1 off small live
+17:29:31 START r1 cut small live cut=1 load={ 3.37 3.21 2.88 } builds=0
+17:31:07 END rc=0 r1 cut small live
+17:31:07 START r2 off heavy  cut=0 load={ 4.02 3.49 3.02 } builds=0
+17:31:59 END rc=0 r2 off heavy 
+17:31:59 START r2 cut heavy  cut=1 load={ 2.49 3.15 2.92 } builds=0
+17:32:58 END rc=0 r2 cut heavy 
+17:32:58 START r2 off small  cut=0 load={ 3.23 3.24 2.97 } builds=0
+17:33:20 END rc=0 r2 off small 
+17:33:20 START r2 cut small  cut=1 load={ 3.37 3.27 2.99 } builds=0
+17:33:41 END rc=0 r2 cut small 
+17:33:41 START r2 off real-swe-smith  cut=0 load={ 3.87 3.39 3.03 } builds=0
+17:33:53 END rc=0 r2 off real-swe-smith 
+17:33:53 START r2 cut real-swe-smith  cut=1 load={ 3.51 3.33 3.02 } builds=0
+17:34:05 END rc=0 r2 cut real-swe-smith 
+17:34:05 START r2 off real-wildchat  cut=0 load={ 3.36 3.31 3.01 } builds=0
+17:34:20 END rc=0 r2 off real-wildchat 
+17:34:20 START r2 cut real-wildchat  cut=1 load={ 3.12 3.26 3.00 } builds=0
+17:34:35 END rc=0 r2 cut real-wildchat 
+17:34:35 START r2 off small live cut=0 load={ 3.32 3.29 3.02 } builds=0
+17:36:03 END rc=0 r2 off small live
+17:36:03 START r2 cut small live cut=1 load={ 3.36 3.38 3.08 } builds=0
+17:37:31 END rc=0 r2 cut small live
+17:37:32 ALL DONE

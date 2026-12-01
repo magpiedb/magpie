@@ -1,0 +1,338 @@
+{
+  "disk_bytes": 535537881,
+  "engine": "magpie",
+  "extra": {
+    "commits": 2,
+    "disk_bytes": 605004237,
+    "extra_seconds": 2.441401333,
+    "mask": null,
+    "raw_bytes": 128231464,
+    "scores": 32388,
+    "segments": 5,
+    "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
+    "span_upserts": 82162
+  },
+  "ingest_seconds": 16.9668425,
+  "ingest_spans_per_sec": 47739.1123304174,
+  "live": null,
+  "mask": null,
+  "open_ms": 1.4575829999999999,
+  "peak_rss_bytes": 1204830208,
+  "profile": "small",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.111334,
+      "note": "count=102",
+      "ok": true,
+      "warm_ms": [
+        0.008042,
+        0.006041,
+        0.005791999999999999,
+        0.0055,
+        0.005625000000000001,
+        0.003875,
+        0.0049169999999999995
+      ]
+    },
+    "Q12": {
+      "cold_ms": 43.284583000000005,
+      "note": "count=2658; Text::contains(\"aggish\"): count and search(Newest, 50), two store calls in one timed run. Checked too: the word search for it finds 0 spans",
+      "ok": true,
+      "warm_ms": [
+        42.763417,
+        42.742125,
+        42.866917,
+        42.664417,
+        41.389291,
+        42.960375,
+        44.740916
+      ]
+    },
+    "Q13": {
+      "cold_ms": 2.637291,
+      "note": "count=349; one find_sessions (from, to, limit 50); previews cut to 100 characters here. One call read 0 stored spans and 98 summaries",
+      "ok": true,
+      "warm_ms": [
+        1.024167,
+        0.9918329999999999,
+        0.9922909999999999,
+        0.943625,
+        0.9877079999999999,
+        1.009417,
+        0.9897499999999999
+      ]
+    },
+    "Q14": {
+      "cold_ms": 4.341334,
+      "note": "4 models; one aggregate_query: GroupBy::Field(Model), exact p50/p95/p99 of duration (nearest rank)",
+      "ok": true,
+      "warm_ms": [
+        3.9430410000000005,
+        4.064208,
+        4.280208,
+        3.86325,
+        3.944042,
+        3.87375,
+        4.141792
+      ]
+    },
+    "Q15": {
+      "cold_ms": 1.695916,
+      "note": "count=151; find_traces, any_span [root_only + attributes env + tag] and [text]",
+      "ok": true,
+      "warm_ms": [
+        1.503584,
+        1.4461249999999999,
+        1.446083,
+        1.5935000000000001,
+        1.444833,
+        1.4096250000000001,
+        1.451916
+      ]
+    },
+    "Q16a": {
+      "cold_ms": 10.056125000000002,
+      "note": "count=2414; find_traces(any_score max 0.3): max is <=, and no value is 0.3 (SPEC)",
+      "ok": true,
+      "warm_ms": [
+        7.11,
+        6.903083,
+        6.963166,
+        6.910375,
+        6.8409580000000005,
+        6.91475,
+        6.797125
+      ]
+    },
+    "Q16b": {
+      "cold_ms": 0.648834,
+      "note": "7 days, 6293 scores; one aggregate_scores call: score name and `at` in [FROM, FROM + 7 days), per day of the score's own time; count exact, average within 1e-9",
+      "ok": true,
+      "warm_ms": [
+        0.651375,
+        0.611167,
+        0.6353329999999999,
+        0.6799580000000001,
+        0.633125,
+        0.629167,
+        0.65275
+      ]
+    },
+    "Q17": {
+      "cold_ms": 4.057665999999999,
+      "note": "pages [1, 10, 100, 1000] of 50, each one find_traces call from its cursor (TraceQuery::cursor, no offset); cursors from one walk of 1000 pages (not timed)",
+      "ok": true,
+      "warm_ms": [
+        4.01275,
+        4.099875,
+        4.0013749999999995,
+        4.052917,
+        3.9905410000000003,
+        3.9695,
+        4.046
+      ]
+    },
+    "Q18": {
+      "cold_ms": 4.07175,
+      "note": "one aggregate_query: GroupBy::Field(UserId), CostNanos, sort by the sum desc, limit 10 (ties: key asc)",
+      "ok": true,
+      "warm_ms": [
+        4.067708,
+        4.027292,
+        4.052041999999999,
+        4.055750000000001,
+        3.9377079999999998,
+        4.053042,
+        3.926708
+      ]
+    },
+    "Q19": {
+      "cold_ms": 0.401041,
+      "note": "168 hours; one aggregate_query: GroupBy::Time 1 h, ErrorCount, TotalTokens, CostNanos",
+      "ok": true,
+      "warm_ms": [
+        0.375917,
+        0.351166,
+        0.364916,
+        0.36987499999999995,
+        0.34441700000000003,
+        0.371208,
+        0.369209
+      ]
+    },
+    "Q2": {
+      "cold_ms": 1.0605,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "warm_ms": [
+        0.6866249999999999,
+        0.657667,
+        0.6629999999999999,
+        0.630292,
+        0.6260830000000001,
+        0.5908340000000001,
+        0.62475
+      ]
+    },
+    "Q20": {
+      "cold_ms": 3.399833,
+      "note": "count=11706; find_traces, filter: or [has_error, cost_nanos min] and not any_span [model]",
+      "ok": true,
+      "warm_ms": [
+        0.921916,
+        0.908084,
+        0.920625,
+        0.8744999999999999,
+        0.901083,
+        0.8772909999999999,
+        0.907167
+      ]
+    },
+    "Q21a": {
+      "cold_ms": 0.481083,
+      "note": "672 rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos (kind + time filter: from the saved sums)",
+      "ok": true,
+      "warm_ms": [
+        0.451709,
+        0.45879200000000003,
+        0.466792,
+        0.443625,
+        0.447708,
+        0.477375,
+        0.42925
+      ]
+    },
+    "Q21b": {
+      "cold_ms": 5.698542,
+      "note": "672 rows; one aggregate_query: GroupBy::Time 1 h, then_by Field(Model), CostNanos, exact p95 of duration (reads the spans)",
+      "ok": true,
+      "warm_ms": [
+        5.353667000000001,
+        5.371125,
+        5.4350830000000006,
+        5.3597920000000006,
+        5.32475,
+        5.294083,
+        5.392250000000001
+      ]
+    },
+    "Q22": {
+      "cold_ms": 6.279,
+      "note": "50 rows; a page of 50 search results with previews: one search_query (the word \"zqcommonword\", Newest, limit 50, previewChars 100). One call read 50 stored spans and 0 summaries. Checked too: count = 20054",
+      "ok": true,
+      "warm_ms": [
+        6.4135,
+        6.247,
+        6.166708,
+        6.257000000000001,
+        6.097375,
+        6.150208,
+        6.266792000000001
+      ]
+    },
+    "Q23": {
+      "cold_ms": 1.0206659999999999,
+      "note": "50 rows; a page of 50 traces with previews: one find_traces (Newest, limit 50, previewChars 100). One call read 0 stored spans and 50 summaries",
+      "ok": true,
+      "warm_ms": [
+        0.9715839999999999,
+        0.974083,
+        1.000625,
+        0.9607910000000001,
+        0.956125,
+        0.9833330000000001,
+        1.027916
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.10166599999999999,
+      "note": "count=381; Text::phrase on input OR output",
+      "ok": true,
+      "warm_ms": [
+        0.046792,
+        0.045250000000000005,
+        0.039,
+        0.038166,
+        0.037708,
+        0.038333,
+        0.036542
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.319708,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 148949; run 1: first trace 0.412 ms, slowest 0.412 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "warm_ms": [
+        0.29604199999999997,
+        0.294125,
+        0.297584,
+        0.29645900000000003,
+        0.29854200000000003,
+        0.295458,
+        0.298334
+      ]
+    },
+    "Q5": {
+      "cold_ms": 6.454667,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "warm_ms": [
+        0.639041,
+        0.640417,
+        0.660625,
+        0.637375,
+        0.635667,
+        0.6015,
+        0.612167
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.368,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "warm_ms": [
+        0.240666,
+        0.25525,
+        0.253625,
+        0.19216599999999998,
+        0.21158400000000002,
+        0.189209,
+        0.17983300000000002
+      ]
+    },
+    "Q7": {
+      "cold_ms": 1.850916,
+      "note": "count=2515; find_traces with 2 any_span filters",
+      "ok": true,
+      "warm_ms": [
+        0.6905830000000001,
+        0.713,
+        0.68875,
+        0.6815410000000001,
+        0.7036250000000001,
+        0.699333,
+        0.7029169999999999
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.543334,
+      "note": "count=867",
+      "ok": true,
+      "warm_ms": [
+        0.478792,
+        0.442292,
+        0.428292,
+        0.414417,
+        0.40866600000000003,
+        0.403542,
+        0.40291699999999997
+      ]
+    }
+  },
+  "raw_bytes": 1132541551,
+  "segments": 3,
+  "settings": "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 17 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd9-b1048576), heap 268435456 bytes (core default). Doc store: zstd level 9, 1 MB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.46 ms. Peak RSS of the ingest process: 1204830208 bytes.",
+  "spans": 809982,
+  "variant": "zstd9-b1048576",
+  "version": "0.1.0"
+}

@@ -2831,4 +2831,89 @@ What the cut costs with no gain, switch on minus off:
   - "half of the cut texts are one piece" was 70%: corrected above.
 - The review also notes: the environment variable of the switch is in every build, so a process with `MAGPIE_TESTING_CUT_TEXTS=1` cuts texts (D85 says so). Such a store reads back right with any build of this schema; it is larger, not wrong. The variable goes away when `Options::pieces` is real (build step 3).
 - Not checked by the review: HTTP, Node, Python, S3, the full crash runs (all in the suites above), texts of 4 GB or more, the bytes of a store with the switch off against the build before (the timed run compares the sizes).
-- **Times: still not measured.** `results/anu72-step2/timed.sh`, on a quiet machine.
+- **Times: measured later the same day (the next paragraph).**
+
+**Times of build step 2** (2026-12-01; `results/anu72-step2-timed/`: the result files of each round, `run.log`, the script that started the run; made by `results/anu72-step2/timed.sh`). One machine, AC power, no build running; a review agent that only reads files ran at the same time. Back to back in one session, `bench/magpie/run.sh <profile> zstd9-b1048576`; 51 runs, every answer right in each. A query time is the median of 7 warm runs.
+
+*(a) The switch off (every store of the product) against `main` before this step (`7e3904b`), and against the code before step 1 (`010ccec`).* The rule: no load and no query more than 5% slower.
+
+| Data | Rounds | Load, new / old | Store, new minus old | Query ratio from the medians over the rounds | More than 5% slower in every round |
+|---|---|---|---|---|---|
+| `heavy` | 5 | 0.972 to 1.027 | -330 to +514 bytes | 0.954 to 1.035 | none |
+| `heavy`, against the code before step 1 | 5 | 0.967 to 1.073 | +6,524 to +7,268 bytes | 0.980 to 1.032 | none |
+| `small` | 2 | 0.957, 0.999 | -3,180 and +1,407 bytes | 0.933 to 1.104 | Q1 (0.0056 ms to 0.0062 ms) |
+| `real-swe-smith` | 2 | 0.952, 1.000 | +415 and -459 bytes | 1.003 to 1.068 | none |
+| `real-wildchat` | 2 | 0.997, 0.992 | -20,361 and -16,123 bytes | 0.980 to 1.041 | none |
+| `small live` | 2 | 1.077, 1.004 | -2.1 MB and +3.9 MB | 0.943 to 1.114 | none |
+
+- **The rule holds**, with one cell to say: Q1 on `small` (the count of a rare word) is 10 and 11% slower in its two rounds, 0.6 microseconds. The same query is 1 and 13% slower on `real-swe-smith`, and not slower on `heavy` and `real-wildchat`. A time under 0.01 ms moves by 10 to 20% from run to run (F56). Not looked into further.
+- **The two queries of F56 are settled.** Q8 on `heavy` against the code before step 1: 0.983 by the medians, 0.954 to 1.003 in the five rounds. Q21b: 0.987. The code of step 1 itself, measured again in this session against the code before it: Q8 0.979, Q21b 1.034. So the "5% slower" of F56 for Q8 is not there in a second session with the same two builds: it was not a cost of the format. (What moved it in the first session is still not known.)
+
+*(b) The switch on (texts cut, every piece own) against the switch off, this build. For information: no store of the product runs like this.*
+
+| Data | Load, on / off | Store, on minus off, points of raw | Queries, ratio from the medians | More than 5% slower in both rounds |
+|---|---|---|---|---|
+| `heavy` | 1.152, 1.143 | +0.39 | 0.951 to 1.144 | Q4 (a whole trace, all fields): 1.149 and 1.138 |
+| `small` | 1.043, 1.014 | +0.79 | 0.975 to 1.044 | none |
+| `real-swe-smith` | 0.982, 0.967 | +0.71 | 0.999 to 1.137 | Q4: 1.147 and 1.127 |
+| `real-wildchat` | 1.014, 1.021 | +0.82 | 0.858 to 1.015 | none |
+| `small live` | 1.070, 1.001 | +0.89 | 0.918 to 1.038 | none |
+
+- **A load of long texts costs 15% more** (`heavy`: 46 s to 53 s). The other loads: 0 to 7%. The stop rule of the design for the default (step 4) is 20% on a data set with few repeats.
+- **A read of a whole trace costs 13 to 15% more** where texts are long (Q4 on `heavy` and `real-swe-smith`): a text is put together from many values. No other query is slower in both rounds.
+- The store with the switch on is 0.39 to 0.89 points larger, with no gain yet (as measured above for `small`).
+
+**Limits of the times.** One machine, one session, 2 rounds for most runs.
+
+## F59. Pieces, bench step 1f: smaller than today on all seven data sets, with phrase searches at 0.06 to 1.38 times today's time; the count of one word and "letters inside a word" are fixed
+
+**Status: MEASURED in the bench** (throw-away indexes, not a store). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72. Code on `main` at `d14c920`, on the core of build step 2. One machine, AC power, no build running (a review agent that only reads files ran at the same time), one thread.
+Files: bytes, checks, counted work: `results/pieces-1f-*.json`, tables `results/pieces-1f-TABLES.md`; where the bytes of a pointer go, by class: `results/pieces-1f-classes-*`; other stitch sizes and gaps: `results/pieces-1f-stitch-*`, `-gap-*`; planted bugs: `results/pieces-1f-planted-bugs.jsonl`; times: `results/pieces-1f-time-*.json`, `results/pieces-1f-words-*.json`, table `results/pieces-1f-time-TABLES.md`, order of the runs `results/pieces-1f-time-run.log`. The files `results/pieces-1f-rough-*` are clocks of a busy machine: NOT timed results.
+
+**The rule of step 1f** (what changed against step 1e, F57).
+- A span gets a stitch (8 positions on each side) only the first time two pieces meet in its trace and hour. A later span with the same seam is found through the list of the second piece and its recipe.
+- A run of repeated pieces under 512 bytes, in a text that has other pieces too, stays own text.
+- The count of one word (`Word`): the lengths of the lists say when every span of a segment has the word.
+- Letters inside a word (`Inside`): one walk of the word list for each text field, then a look-up in the words field.
+
+**Bytes: store / raw, zstd 9 and 1 MB blocks.**
+
+| Data set | Today | Step 1d | Step 1e | Step 1f | 1f minus today, points |
+|---|---|---|---|---|---|
+| `heavy` | 0.423 | 0.242 | 0.253 | 0.246 | -17.7 |
+| `small` | 0.440 | 0.413 | 0.445 | 0.420 | -2.0 |
+| `real-swe-smith` | 0.330 | 0.289 | 0.295 | 0.292 | -3.8 |
+| `real-wildchat` | 0.591 | 0.577 | 0.581 | 0.578 | -1.3 |
+| `real-lmcache-new` | 0.372 | 0.340 | 0.345 | 0.343 | -2.8 |
+| `real-lmcache` | 0.268 | 0.041 | 0.051 | 0.041 | -22.7 |
+| `real-swe-smith-full-history` | 0.247 | 0.050 | 0.066 | 0.051 | -19.6 |
+
+Where the bytes of `small` went: only 46% of its seams are the first of their two pieces, so the stitches fall from 3.24% to 1.45% of raw; the copy rule removes 13,683 gaps of 4,096 positions (1.0 point). Still paid: the gap costs 0.56 points on `real-swe-smith`; the words fields are the largest cost of pointers (5.1% of raw on `small`).
+
+**Checks.** Every text read back equal; 0 wrong answers and 0 wrong counts on all seven data sets; in the timed run, 0 runs with a wrong answer. 15 planted bugs caught (two of them by few needles); the 31 bugs of step 1e are still caught.
+
+**Times: time with pieces / time today**, the index and the search of step 1e and of step 1f, each against its own control, in one session.
+
+| Data set | Phrase kinds, the 50 newest spans: 1e | 1f | Phrase kinds, the count: 1e | 1f | Letters inside a word, the count: 1e | 1f |
+|---|---|---|---|---|---|---|
+| `heavy` | 0.37 to 1.26 | 0.32 to 1.35 | 0.21 to 1.30 | 0.22 to 1.44 | 1.59 | 0.99 |
+| `small` | 0.56 to 1.46 | 0.42 to 1.38 | 0.47 to 1.59 | 0.42 to 1.48 | 1.95 | 0.95 |
+| `real-swe-smith` | 0.75 to 1.13 | 0.75 to 1.13 | 0.53 to 1.18 | 0.69 to 1.18 | 1.24 | 0.85 |
+| `real-wildchat` | 0.79 to 1.12 | 0.83 to 1.20 | 0.68 to 1.19 | 0.71 to 1.31 | 1.37 | 1.00 |
+| `real-lmcache-new` | 0.82 to 1.28 | 0.90 to 1.28 | 0.76 to 1.41 | 0.74 to 1.40 | 1.25 | 0.86 |
+| `real-lmcache` | 0.10 to 1.35 | 0.06 to 1.37 | 0.08 to 1.54 | 0.05 to 1.58 | 1.42 | 0.87 |
+| `real-swe-smith-full-history` | 0.18 to 1.03 | 0.08 to 1.00 | 0.11 to 1.03 | 0.06 to 1.00 | 1.38 | 0.84 |
+
+- **Phrases: the smaller index costs no time.** The slowest kind is the same as in step 1e (a phrase over a whole own piece with a pointer piece on one side, or a phrase of 10 positions or more): 1.00 to 1.38 for the list, 1.00 to 1.58 for the count. The goal "no phrase kind above 1.5 times today" holds for the list on all seven; for the count it does not hold on `real-lmcache` (1.58; step 1e: 1.54).
+- **Words, the list:** 0.99 to 1.18.
+- **The count of a word that is in most spans**, `real-wildchat` (one needle): 376 times today with the query of steps 1d and 1e, 0.5 with `Word`.
+- **The count of a rare word: still 1.17 to 2.10 times today** (0.03 to 0.14 ms summed over the needles of a data set: microseconds each). Not fixed. A guess, not measured: four look-ups in word lists in place of two.
+- **Letters inside a word: fixed**, 0.84 to 1.00 (before: 1.24 to 1.95). Cost: the reader keeps the words that only the words field of a segment has (up to 125,706 of 264,688 words on `real-swe-smith`; the bench agent gives up to 0.19% of raw).
+
+**A stitch of 4 positions** (rough clocks only): `small` at 0.413, but phrases of 7 to 9 positions over a seam at 1.3 to 2.8 times today on `real-lmcache-new`. Not taken.
+
+**What the bench cannot say** (found by the design work for the store, `docs/DESIGN-PIECES.md` version 3): the bench has piece numbers that grow with the document numbers, and a store does not keep that after a merge; and with one stitch in the first span only, an `upsert` of that span would lose the seam for the later spans. So the rule of the store is not the rule of this step as it is: the design sets it, and its bytes must be measured again in the store.
+
+**Limits.** One machine. Throw-away indexes, no deletes, no `upsert`, no merge that changes the order of documents. The bench's needles. `contains` with several pieces and `prefix`: not in the bench.
+
+**Decision: D89.**
