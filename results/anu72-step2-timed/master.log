@@ -1,0 +1,7 @@
+Tue Dec  1 16:53:40 IST 2026 waiting for AC power
+Tue Dec  1 17:01:21 IST 2026 on AC power; 60 s to settle
+Tue Dec  1 17:02:21 IST 2026 START step 2 timed; load={ 1.19 1.31 1.77 }
+Tue Dec  1 17:37:32 IST 2026 END step 2 timed rc=0
+Tue Dec  1 17:37:32 IST 2026 START step 1f timed; load={ 4.27 3.66 3.21 }
+Tue Dec  1 18:20:46 IST 2026 END step 1f timed rc=0
+MASTER_DONE

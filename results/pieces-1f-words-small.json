@@ -1,0 +1,129 @@
+{
+  "a_stitch_only_for_the_first_seam_of_two_pieces": true,
+  "data": "small",
+  "letters_inside_a_word": {
+    "bytes_of_the_list_of_those_words_that_a_reader_keeps": 0,
+    "count_ms_sum": {
+      "four_regex_queries_as_steps_1d_and_1e": 191.186,
+      "four_regex_queries_per_today": 1.98,
+      "step_1f": 90.379,
+      "step_1f_on_the_control": 89.227,
+      "step_1f_on_the_control_per_today": 0.92,
+      "step_1f_per_today": 0.93,
+      "today": 96.732
+    },
+    "needles": 7,
+    "of_which_only_the_words_field_of_their_segment_has": 0,
+    "spans_in_the_answers": 716758,
+    "walk_alone_ms_sum": {
+      "input_and_output_of_the_control": 117.938,
+      "input_and_output_of_the_pieces_index": 117.257,
+      "the_four_fields_of_the_pieces_index": 229.779
+    },
+    "words_of_the_words_fields_of_all_segments": 233815,
+    "words_walked": {
+      "input_and_output_of_the_control": 1756531,
+      "input_and_output_of_the_pieces_index": 1756538,
+      "the_four_fields_of_the_pieces_index": 3393243
+    },
+    "words_with_the_letters": {
+      "input_and_output_of_the_control": 4183,
+      "input_and_output_of_the_pieces_index": 4183,
+      "the_four_fields_of_the_pieces_index": 8159
+    }
+  },
+  "one_word": {
+    "word: common (0.1% to 50%)": {
+      "count_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 3.457,
+        "four_lists_per_today": 1.0,
+        "step_1f": 3.041,
+        "step_1f_per_today": 0.88,
+        "today": 3.445
+      },
+      "needles": 38,
+      "needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment": 0,
+      "needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment": 0,
+      "needles_that_are_in_one_text_field_only_in_every_segment": 3,
+      "newest_50_spans_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 30.234,
+        "four_lists_per_today": 1.0,
+        "step_1f": 30.233,
+        "step_1f_per_today": 1.0,
+        "today": 30.264
+      },
+      "spans_in_the_answers": 2519609
+    },
+    "word: in most spans (50% or more)": {
+      "count_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 2.134,
+        "four_lists_per_today": 1.28,
+        "step_1f": 1.409,
+        "step_1f_per_today": 0.85,
+        "today": 1.662
+      },
+      "needles": 2,
+      "needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment": 0,
+      "needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment": 0,
+      "needles_that_are_in_one_text_field_only_in_every_segment": 1,
+      "newest_50_spans_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 5.72,
+        "four_lists_per_today": 1.11,
+        "step_1f": 5.742,
+        "step_1f_per_today": 1.11,
+        "today": 5.158
+      },
+      "spans_in_the_answers": 1090604
+    },
+    "word: not in the data": {
+      "count_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 0.005,
+        "four_lists_per_today": 1.0,
+        "step_1f": 0.005,
+        "step_1f_per_today": 1.0,
+        "today": 0.005
+      },
+      "needles": 5,
+      "needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment": 0,
+      "needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment": 0,
+      "needles_that_are_in_one_text_field_only_in_every_segment": 0,
+      "newest_50_spans_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 0.044,
+        "four_lists_per_today": 1.1,
+        "step_1f": 0.045,
+        "step_1f_per_today": 1.13,
+        "today": 0.04
+      },
+      "spans_in_the_answers": 0
+    },
+    "word: rare (under 0.1% of spans)": {
+      "count_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 0.113,
+        "four_lists_per_today": 1.51,
+        "step_1f": 0.127,
+        "step_1f_per_today": 1.69,
+        "today": 0.075
+      },
+      "needles": 19,
+      "needles_for_which_a_list_of_today_is_as_long_as_the_segment_in_every_segment": 0,
+      "needles_for_which_the_two_lists_of_a_text_field_sum_to_the_segment_in_every_segment": 0,
+      "needles_that_are_in_one_text_field_only_in_every_segment": 0,
+      "newest_50_spans_ms_sum": {
+        "four_lists_as_steps_1d_and_1e": 10.156,
+        "four_lists_per_today": 1.0,
+        "step_1f": 10.23,
+        "step_1f_per_today": 1.0,
+        "today": 10.196
+      },
+      "spans_in_the_answers": 11105
+    }
+  },
+  "runs_with_a_wrong_answer": 0,
+  "segments_pieces": 2,
+  "segments_today": 2,
+  "spans": 809982,
+  "stitch_positions_on_each_side_of_a_seam": 8,
+  "timed_result": "yes, if the machine was quiet and on AC power (AGENTS.md, rule 2)",
+  "warm_runs": 7,
+  "what": "magpie-bench pieces-words (bench/magpie/src/pieces/time.rs, `words_main`): ANU-72 step 1f, part B. One word: the count and the 50 newest spans, today (control index), with the union of the four lists (the query of steps 1d and 1e), and with `join::Word` (step 1f: the lengths of the lists say when every span of a segment has the word, and when the count is a sum). Letters inside a word: the count, today (2 regex queries), with 4 regex queries (steps 1d and 1e), with `join::Inside` (step 1f: one walk of the word list of each text field, a look-up in the words field for each word with the letters, and the words that only the words field of a segment has from a list made at open), and `join::Inside` on the control (the same walk of two word lists as today's query, but with the keys, and a look-up in an empty words field for each word with the letters). `walk_alone_ms_sum`: every word of the word lists tested for the letters, no list read. Each time is the median of the warm runs of one needle, in ms, summed over the needles of a kind. One thread. Every answer of every run is compared with the scan of the raw texts."
+}

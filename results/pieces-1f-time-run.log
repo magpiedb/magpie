@@ -1,0 +1,16 @@
+Tue Dec  1 17:37:32 IST 2026 start; code d14c920
+17:37:32 START 1f heavy load={ 4.27 3.66 3.21 }
+17:45:19 END rc=0 1f heavy
+17:45:19 START 1f small load={ 2.74 2.72 2.87 }
+17:47:36 END rc=0 1f small
+17:47:36 START 1f real-swe-smith load={ 1.82 2.40 2.72 }
+17:50:32 END rc=0 1f real-swe-smith
+17:50:32 START 1f real-wildchat load={ 3.18 2.56 2.71 }
+17:54:28 END rc=0 1f real-wildchat
+17:54:28 START 1f real-lmcache-new load={ 2.04 2.21 2.52 }
+17:55:19 END rc=0 1f real-lmcache-new
+17:55:19 START 1f real-lmcache load={ 2.38 2.29 2.53 }
+18:02:07 END rc=0 1f real-lmcache
+18:02:07 START 1f full-history load={ 1.84 2.16 2.37 }
+18:20:46 END rc=0 1f full-history
+18:20:46 ALL DONE
