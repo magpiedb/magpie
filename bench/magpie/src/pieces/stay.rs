@@ -881,7 +881,8 @@ pub fn finish(opt: &Opt, _schema: &Schema, f: &F, mut pieces: Build, mut today: 
     let (pointed, spans_step_1_reads) = (pointed.pieces.count(), pointed.spans.iter().map(Bits::count).sum::<u64>());
     json!({
         "what": "magpie-bench pieces ... stay (bench/magpie/src/pieces/stay.rs): step 1d of ANU-72 built as a throw-away Tantivy index with the store's tokenizer and schema. A new piece stays in the span that brings it; a piece that an earlier span of the trace and hour holds is a pointer. `today_index` is the control: the same spans with their whole texts, built by this program with the same commits and merges. Real bytes and counted work. No times. The traces index of a store is not built here.",
-        "data": opt.name, "file": opt.file, "full_history": opt.full,
+        // The folder of the data set and the file: not the whole path of the machine.
+        "data": opt.name, "file": Path::new(&opt.file).components().rev().take(2).collect::<Vec<_>>().into_iter().rev().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"), "full_history": opt.full,
         "settings": {"zstd_level": opt.zstd, "block_bytes": opt.block, "piece_target_bytes": opt.target, "inline_under_bytes": super::INLINE_UNDER, "min_positions_of_a_middle_piece": MIN_WORDS, "known_end_piece_rule": opt.known_end,
             "recipe_value": format!("first * 2^{} + count - 1", opt.run_bits), "gap_positions": gap(), "commit_every_text_bytes": opt.commit_bytes, "one_segment_per_text_bytes": opt.group_bytes, "indexing_threads": 1},
         "raw_bytes": raw,

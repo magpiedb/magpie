@@ -145,7 +145,7 @@ out.push('## 6. The needles of the new search rules', '',
 const NEW = ['1d: three words from inside a pointer piece', '1d: over the border of two pointer pieces', '1d: from an own piece into a pointer piece', '1d: from a pointer piece into an own piece',
   '1d: the end of one own run and the start of the next (pointer pieces are between them)', '1d: over a whole own piece, with an own piece on one side and a pointer piece on the other'];
 const CASES = ['in the span\'s own text (inline, or own pieces only)', 'inside one pointer piece', 'across two pointer pieces', 'from an own piece into a pointer piece', 'from a pointer piece into an own piece', 'across three pieces or more, with a pointer piece'];
-table(['Data set', ...NEW.map(n => `Needles: ${n.slice(4)}`), 'Matches by where they are', 'Spans found only through pointers', 'Spans of the last-but-one kind (must find no span of that text)'],
+table(['Data set', ...NEW.map(n => `Needles: ${n.slice(4)}`), 'Matches by where they are', 'Spans found only through pointers', 'Spans in the answers of the needles "the end of one own run and the start of the next" (the phrase is not in the text it was taken from; other texts can have it)'],
   sets.filter(([data]) => d1[data].queries).map(([data]) => {
     const q = d1[data].queries, k = Object.values(q.work_by_kind), phrases = Object.entries(q.work_by_kind).filter(([name]) => name.startsWith('phrase') || name.startsWith('1d:')).map(x => x[1]);
     return [data, ...NEW.map(n => q.answers.needles_of_the_new_kinds[n] ?? 0), CASES.map(c => num(phrases.reduce((a, v) => a + v.matches_by_where_they_are[c], 0))).join(' / '),
