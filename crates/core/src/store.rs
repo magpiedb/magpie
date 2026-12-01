@@ -2371,6 +2371,11 @@ impl Store {
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
     fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<PathBuf>) -> Result<Store> {
         let what = path.as_ref().map_or("the store".to_string(), |p| p.display().to_string());
+        // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
+        // folder. (A folder that does not know the name says "not there".)
+        if spans.exists(Path::new(UNFINISHED_DOWNLOAD)).unwrap_or(false) {
+            return Err(refuse(format!("{what}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there)")));
+        }
         let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
         let mut watches = vec![];
         if path.is_some() {

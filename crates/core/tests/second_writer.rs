@@ -21,6 +21,28 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Lets a merge that a case holds go on when the case ends, also by a failed assert: a store that is dropped waits
+/// for its merges, so without this a failed case would hang and not fail. Make it AFTER the store (it must be
+/// dropped before the store).
+struct LetGo(Option<PathBuf>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(d) = &self.0 {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755));
+        }
+        testing::HOLD_RELEASE.store(true, Relaxed);
+    }
+}
+
+/// A line that the test runner does not hide (it hides what `println!` and `eprintln!` print when a test passes).
+fn say(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
 fn opts() -> Options {
     Options { commit_interval: None, durability: Durability::Os, ..Default::default() }
 }
@@ -170,6 +192,7 @@ fn two_writers_on_one_folder() -> Result<()> {
     if only("panic") {
         let d = dir("panic");
         let (live, traces) = with_a_merge_at_its_end(&d, opts())?;
+        let _let_go = LetGo(None);
         testing::PANIC_WRITER_NOW.store(true, Relaxed);
         let _ = live.write(one("lost-with-the-panic"));
         assert!(live.commit().is_err(), "panic: the writer thread did not panic");
@@ -188,33 +211,35 @@ fn two_writers_on_one_folder() -> Result<()> {
         let d = dir("disk-error");
         // the smallest memory Tantivy takes for an indexing thread: 15 MB
         let (live, traces) = with_a_merge_at_its_end(&d, Options { writer_heap_bytes: 15_000_000, indexing_threads: 1, ..opts() })?;
+        let _let_go = LetGo(Some(d.clone()));
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555))?;
         if std::fs::write(d.join("probe"), b"").is_ok() {
-            // root: the folder can still be written, so this case cannot make the disk error. Say so and go on.
+            // root: the folder can still be written, so this case cannot make the disk error. Only this case is
+            // left out, and the line below is not hidden.
             std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
             let _ = std::fs::remove_file(d.join("probe"));
             testing::HOLD_RELEASE.store(true, Relaxed);
             live.close()?;
-            eprintln!("disk-error: SKIPPED, this user can write a read-only folder");
-            std::fs::remove_dir_all(&d)?;
-            return Ok(());
-        }
-        // Text with many different words, until the indexing thread has more than it may hold, wants to write a
-        // segment, cannot, and ends with an error: the store then refuses a write. NO commit here: a commit would
-        // join the failed thread itself, and the wait of the close would then wait for the merge as always.
-        let mut failed = false;
-        for i in 0..400u64 {
-            let mut big = Span::new("too-much-for-the-memory", format!("s{i}"), "k", 1_000_000 + i as i64);
-            big.input = (0..150_000u64).map(|w| format!("w{} ", i * 1_000_000 + w)).collect();
-            if live.write(vec![big]).is_err() {
-                failed = true;
-                break;
+            say("two_writers_on_one_folder: the case disk-error was NOT RUN: this user can write a read-only folder (root). The fence is not tested in this run.");
+        } else {
+            // Text with many different words, until the indexing thread has more than it may hold, wants to write
+            // a segment, cannot, and ends with an error: the store then refuses a write. NO commit here: a commit
+            // would join the failed thread itself, and the wait of the close would then wait for the merge as always.
+            let mut failed = false;
+            for i in 0..400u64 {
+                let mut big = Span::new("too-much-for-the-memory", format!("s{i}"), "k", 1_000_000 + i as i64);
+                big.input = (0..150_000u64).map(|w| format!("w{} ", i * 1_000_000 + w)).collect();
+                if live.write(vec![big]).is_err() {
+                    failed = true;
+                    break;
+                }
             }
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
+            assert!(failed, "disk-error: 400 writes of 1 MB went into a folder that cannot be written and none was refused");
+            // This case must come to the fence: the close does not wait for the merge here.
+            assert!(after_the_old_store("disk-error", &d, live, &traces)?, "disk-error: the close waited for the merge, so the case did not test the fence");
         }
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
-        assert!(failed, "disk-error: 400 MB went into a folder that cannot be written and no write was refused");
-        // This case must come to the fence: the close does not wait for the merge here.
-        assert!(after_the_old_store("disk-error", &d, live, &traces)?, "disk-error: the close waited for the merge, so the case did not test the fence");
+        drop(_let_go);
         std::fs::remove_dir_all(&d)?;
     }
     // 7. A folder where a download from a bucket did not finish (the S3 writer leaves a file there until the folder
@@ -228,6 +253,24 @@ fn two_writers_on_one_folder() -> Result<()> {
             let e = Store::open(&d, Options { read_only, ..opts() }).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(e.contains("did not finish"), "unfinished-download: an open (read_only {read_only}) of a folder with a download that did not finish: {e:?}");
         }
+        // The same for a folder that is whole but for the mark (both `meta.json` are there, the mark is not yet
+        // taken away), through every way to open it: `open_on` gets folders, not a path.
+        let whole = dir("unfinished-download-whole");
+        let st = Store::open(&whole, opts())?;
+        st.write(one("t1"))?;
+        st.close()?;
+        std::fs::write(whole.join(internals::UNFINISHED_DOWNLOAD), b"")?;
+        let folder = |p: &Path| tantivy::directory::MmapDirectory::open(p).unwrap();
+        let on = Store::open_on(folder(&whole), folder(&whole.join("traces"))).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(on.contains("did not finish"), "unfinished-download: open_on took a folder with a download that did not finish: {on:?}");
+        for read_only in [false, true] {
+            assert!(Store::open(&whole, Options { read_only, ..opts() }).is_err(), "unfinished-download: a whole folder with the mark opened (read_only {read_only})");
+        }
+        std::fs::remove_file(whole.join(internals::UNFINISHED_DOWNLOAD))?;
+        let st = Store::open_on(folder(&whole), folder(&whole.join("traces")))?;
+        assert_eq!(st.get_trace("t1")?.len(), 1);
+        st.close()?;
+        std::fs::remove_dir_all(&whole)?;
         let left: Vec<String> = std::fs::read_dir(&d)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".lock")).collect();
         assert_eq!(left, [internals::UNFINISHED_DOWNLOAD], "unfinished-download: the refused opens made files");
         std::fs::remove_file(d.join(internals::UNFINISHED_DOWNLOAD))?;
