@@ -1,0 +1,16 @@
+Tue Dec  1 13:35:48 IST 2026 start; code 08a33a6
+13:35:48 START 1e heavy load={ 2.66 2.69 2.68 }
+13:40:16 END rc=0 1e heavy
+13:40:16 START 1e small load={ 2.73 2.77 2.72 }
+13:41:38 END rc=0 1e small
+13:41:38 START 1e real-swe-smith load={ 2.74 2.79 2.73 }
+13:44:01 END rc=0 1e real-swe-smith
+13:44:01 START 1e real-wildchat load={ 2.24 2.69 2.70 }
+13:46:30 END rc=0 1e real-wildchat
+13:46:30 START 1e real-lmcache-new load={ 1.50 2.32 2.56 }
+13:47:15 END rc=0 1e real-lmcache-new
+13:47:15 START 1e real-lmcache load={ 1.97 2.33 2.55 }
+13:52:19 END rc=0 1e real-lmcache
+13:52:19 START 1e full-history load={ 1.32 1.89 2.29 }
+14:05:40 END rc=0 1e full-history
+14:05:40 ALL DONE

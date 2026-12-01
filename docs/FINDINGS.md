@@ -2608,3 +2608,62 @@ What this says about the stop rule (no load and no query more than 5% slower):
 - `small live`: the cells above 1.05 are in one round each and go the other way in the other round (Q4: 1.322 and 0.959; Q6: 1.186 and 0.798; Q1: 0.789 and 1.135). A live store has other segments in each run. Two rounds do not settle them.
 
 **Limits of the times.** One machine, one session, 2 rounds for four of the five runs. Times under 0.01 ms (Q1) move by 10 to 20% from run to run.
+
+## F57. Pieces, step 1e: with a "stitch" at each seam a phrase search takes 0.1 to 1.4 times today's time (before: up to 26 times). Cost: 0.4 to 3.2% of the raw bytes, and `small` is then 0.5 points larger than today
+
+**Status: MEASURED in the bench** (throw-away indexes, not a store). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, bench step 1e (step 0 of the build order in `docs/DESIGN-PIECES.md`). Code at `08a33a6`, on the core of schema 10. One machine, AC power, nothing else running, one thread.
+Files: bytes, checks, counted work: `results/pieces-1e-*.json`, table `results/pieces-1e-TABLES.md`; the split of the time before the change (clocks inside the search on a busy machine, NOT timed results): `results/pieces-1e-split-*.json`; planted bugs: `results/pieces-planted-bugs-step1e.jsonl`; times: `results/pieces-time-1e-*.json`, table `results/pieces-time-1e-TABLES.md`, order of the runs `results/pieces-time-1e-run.log`.
+
+**Where the time of step 1d went** (F54: a phrase 1.5 to 9.7 times slower where text does not repeat). The split says: the plain phrase query on the index of step 1d takes 0.06 to 0.88 of today's time, so the index shape costs nothing; the whole loss is the search of the pointers, which ran for every phrase. Its parts: the list of the rarest word with positions (21 to 76% of it), the parts at the borders of pieces (12 to 52%), the step from pieces to spans (7 to 35%).
+
+**What changed.**
+- **The index: stitches.** A seam is a place where two pieces follow each other in a text but are not neighbours in the own text of one span. For each seam the span keeps the words of the 8 positions before it and the 8 after it, with positions, not stored (fields `x_in`, `x_out`).
+- **The search** (`bench/magpie/src/pieces/one.rs`). A phrase of 9 positions or fewer: one pass, a plain match on the own text and on the stitches, then the lists of the pieces that a match lies in. A phrase of 10 positions or more: these answers first, then a test of only the spans that have all its words and are not answers yet. A word search did not change.
+
+**Bytes: store / raw, zstd 9 and 1 MB blocks** (`results/pieces-1e-TABLES.md`, section 1).
+
+| Data set | Today | Step 1d | Step 1e | Stitches, % of raw |
+|---|---|---|---|---|
+| `heavy` | 0.423 | 0.242 | 0.253 | 1.02 |
+| `small` | 0.440 | 0.413 | **0.445** | 3.24 |
+| `real-swe-smith` | 0.330 | 0.289 | 0.295 | 0.59 |
+| `real-wildchat` | 0.591 | 0.577 | 0.581 | 0.44 |
+| `real-lmcache-new` | 0.371 | 0.340 | 0.345 | 0.52 |
+| `real-lmcache` | 0.268 | 0.041 | 0.051 | 1.03 |
+| `real-swe-smith-full-history` | 0.247 | 0.050 | 0.066 | 1.61 |
+
+**`small` is now 0.5 points LARGER than today.** "Smaller than today on all seven data sets" (D78) does not hold with stitches of 8 positions. On the six other data sets the index is 1.0 to 21.7 points smaller than today.
+
+**Checks.** Every text read back equal. 0 wrong answers on all seven data sets for both searches (627 to 690 needles each, each answer against a scan of the raw texts). In the timed run: 0 runs with a wrong answer. 31 planted bugs caught, and 3 variants that must pass, pass. Two of the bugs are caught by few needles (1, 1 and 8; 6 and 4): the generator makes their shape rarely.
+
+**Times: time with pieces / time today**, each a ratio of sums of medians of 7 warm runs. `1d` is the search of step 1d on the same index in the same session.
+
+| Data set | Phrase kinds, the 50 newest spans: 1d | 1e | Phrase kinds, the count: 1d | 1e | Words, the list: 1e | Letters inside a word: 1e |
+|---|---|---|---|---|---|---|
+| `heavy` | 1.48 to 14.03 | 0.36 to 1.25 | 1.56 to 17.56 | 0.19 to 1.29 | 1.00 to 1.03 | 1.56 |
+| `small` | 2.07 to 11.90 | 0.54 to 1.44 | 2.40 to 13.23 | 0.46 to 1.56 | 1.00 to 1.15 | 1.90 |
+| `real-swe-smith` | 1.95 to 6.27 | 0.75 to 1.13 | 2.34 to 10.09 | 0.53 to 1.18 | 0.99 to 1.03 | 1.24 |
+| `real-wildchat` | 1.59 to 3.66 | 0.82 to 1.11 | 1.99 to 8.99 | 0.65 to 1.18 | 0.98 to 1.12 | 1.36 |
+| `real-lmcache-new` | 1.86 to 26.39 | 0.95 to 1.26 | 2.78 to 33.17 | 0.81 to 1.40 | 0.99 to 1.17 | 1.23 |
+| `real-lmcache` | 0.38 to 2.70 | 0.10 to 1.32 | 0.37 to 2.95 | 0.07 to 1.49 | 1.00 to 1.13 | 1.42 |
+| `real-swe-smith-full-history` | 0.62 to 4.12 | 0.17 to 1.02 | 0.59 to 4.54 | 0.10 to 1.01 | 1.00 to 1.03 | 1.38 |
+
+- **The rule of the design holds** (no kind of search more than 3 times slower than today on real data): the worst phrase kind is 1.49 (a count on `real-lmcache`).
+- The targets of this step (a phrase kind of the earlier steps at most 1.3 times today, a new kind at most 2 times): met but for one cell, a phrase of 10 positions or more on `small`, 1.40.
+- The kind that is slowest in most columns: a phrase over a whole own piece with a pointer piece on one side (1.02 to 1.44 in the list). Long phrases on `heavy` and `small`: 1.21 and 1.40.
+- Where each call holds the whole history (`real-lmcache`, full history), the phrase kinds of the earlier steps take 0.10 to 0.86 of today's time.
+
+**Not fixed by this step, as in F54.**
+- "Letters inside a word" (`contains`): 1.23 to 1.90 times today. It walks the word lists of four fields in place of two.
+- The count of one word. A rare word: 1.3 to 1.9 times today, times of microseconds. A word in most spans on `real-wildchat` (one needle): 0.002 ms today, 0.762 ms with pieces, 381 times. The cause is not looked into; a guess is that today's count of this word is answered without a walk of its list. **OPEN before build step 3.**
+- `contains` with several pieces and `prefix`: not in the bench.
+
+**What did not work** (both measured with rough clocks only).
+- The search with no stitches: every span with all the words of the phrase is a candidate. 2.2 to 3.6 times today on five data sets.
+- Stitches of 4 positions: `small` is 0.430 (under today), but phrases of 6 to 9 words on `real-lmcache-new` were 5 to 8 times today. Measured on those two data sets only; no result file was kept: **to measure again before it is used as an argument.**
+
+**What the reader keeps** (per segment): one bit for each piece number that a span points to (15 to 131 KB for a data set), one bit for each span that brings such a piece (6 to 101 KB), 29 bytes more. A commit must set the bits of a new segment from its `r_piece` list: a missing bit loses answers. The long-phrase search needs piece numbers that grow with the document number inside a segment (true in the 36 segments here). **This upkeep is described, not built and not tested.**
+
+**Limits.** One machine. Throw-away indexes with 1 to 19 segments, no deletes, no `upsert`, no merge that changes the order of documents. The bench's needles. No store, no commit every 500 ms.
+
+**Decision: D83.**

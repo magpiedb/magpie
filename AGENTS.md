@@ -131,6 +131,8 @@ DATA=<abs data dir> bench/magpie/pieces1c.sh <data set> [full-history]   # ANU-7
 RUNS=all bench/magpie/pieces1c-time.sh <data set> [full-history]   # its timed run (quiet machine, AC power): the search of step 1b, W, W with the filter
 DATA=<abs data dir> bench/magpie/pieces1d.sh <data set> [full-history]   # ANU-72 step 1d (new pieces stay in their span, repeats are pointers): bytes, texts read back, counted steps -> results/pieces-1d-*.json; table: node bench/magpie/pieces-table1d.mjs
 bench/magpie/pieces1d-time.sh <data set> [full-history]   # its timed run -> results/pieces-time-1d-*.json; table: node bench/magpie/pieces-time-table.mjs 1d
+DATA=<abs data dir> bench/magpie/pieces1e.sh <data set> [full-history]   # ANU-72 step 1e (step 1d with stitches at the seams, the phrase search in one pass): bytes, checked answers, counted work -> results/pieces-1e-*.json; STITCH=<positions>; table: node bench/magpie/pieces-table1e.mjs
+DATA=<abs data dir> results/pieces-time-1e-run.sh   # its timed run on all seven data sets (30 min; quiet machine, AC power) -> results/pieces-time-1e-*.json and -TABLES.md; one data set: bench/magpie/pieces1e-time.sh <data set>
 MASK=bench/magpie/mask-10-rules.json RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with a mask policy (ANU-46); read `mask` in the result file before you compare
 python3 results/anu72-step1/plant.py "$PWD" /tmp/planted.json   # ANU-72 build step 1: plants its 18 bugs one at a time, runs the tests, puts each file back (ONLY=8,15 for some of them); about 15 min. Nothing else may build in the checkout while it runs
 DISK_STORE=<store> DISK_DATA=<spans.ndjson> DISK_OUT=<file> cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture && python3 results/anu72-step1/bytes.py   # the bytes of schema 10 against schema 9 (F56): bytes.py reads the four reports next to it
@@ -304,6 +306,8 @@ S3 tests against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test -
 - `open` applies the write log again and commits: after a crash, the commit of the replayed writes is on disk when `open` returns.
 - `tests/scores.rs` (`old_scores_stay_valid`) has the schema version as text. Change it with `SCHEMA_VERSION`.
 - The planted bugs of ANU-72 build step 1 are in `results/planted-bugs-anu72-step1.jsonl` (the script that plants them is described in its first line). After a change of `field_analyzer`, of the text code of `Store::build`, of the texts in `to_doc`, or of the commit payload: plant them again.
+- A ratio of two medians of 7 warm runs moves by 5 to 15% from round to round for a query under 1 ms (F56, timed part). Before you call a query "5% slower", run five back-to-back rounds and read the best run of each round too.
+- The phrase search of pieces (F57, D83) is in the bench only (`bench/magpie/src/pieces/one.rs`). It needs the stitches (`x_in`, `x_out`), which are not in schema 10.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 
 ## How to work

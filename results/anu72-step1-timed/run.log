@@ -1,0 +1,56 @@
+Tue Dec  1 13:14:20 IST 2026 start; new b06d577; old 010ccec
+13:14:20 START r1 old heavy  load={ 1.13 1.54 1.87 } builds=0
+13:15:14 END rc=0 r1 old heavy 
+13:15:14 START r1 new heavy  load={ 1.65 1.64 1.89 } builds=0
+13:16:08 END rc=0 r1 new heavy 
+13:16:08 START r1 old small  load={ 1.96 1.71 1.90 } builds=0
+13:16:31 END rc=0 r1 old small 
+13:16:31 START r1 new small  load={ 2.14 1.78 1.92 } builds=0
+13:16:53 END rc=0 r1 new small 
+13:16:53 START r1 old real-swe-smith  load={ 2.67 1.92 1.97 } builds=0
+13:17:05 END rc=0 r1 old real-swe-smith 
+13:17:05 START r1 new real-swe-smith  load={ 2.64 1.94 1.97 } builds=0
+13:17:17 END rc=0 r1 new real-swe-smith 
+13:17:17 START r1 old real-wildchat  load={ 2.66 1.98 1.98 } builds=0
+13:17:31 END rc=0 r1 old real-wildchat 
+13:17:31 START r1 new real-wildchat  load={ 2.72 2.01 2.00 } builds=0
+13:17:46 END rc=0 r1 new real-wildchat 
+13:17:46 START r1 old small live load={ 3.08 2.12 2.04 } builds=0
+13:19:12 END rc=0 r1 old small live
+13:19:12 START r1 new small live load={ 3.27 2.50 2.19 } builds=0
+13:20:41 END rc=0 r1 new small live
+13:20:41 START r2 old heavy  load={ 4.48 3.14 2.47 } builds=0
+13:21:34 END rc=0 r2 old heavy 
+13:21:34 START r2 new heavy  load={ 3.15 2.99 2.45 } builds=0
+13:22:28 END rc=0 r2 new heavy 
+13:22:28 START r2 old small  load={ 2.40 2.81 2.41 } builds=0
+13:22:51 END rc=0 r2 old small 
+13:22:51 START r2 new small  load={ 2.44 2.79 2.42 } builds=0
+13:23:12 END rc=0 r2 new small 
+13:23:12 START r2 old real-swe-smith  load={ 2.60 2.79 2.43 } builds=0
+13:23:24 END rc=0 r2 old real-swe-smith 
+13:23:24 START r2 new real-swe-smith  load={ 2.51 2.76 2.42 } builds=0
+13:23:36 END rc=0 r2 new real-swe-smith 
+13:23:36 START r2 old real-wildchat  load={ 2.73 2.80 2.44 } builds=0
+13:23:51 END rc=0 r2 old real-wildchat 
+13:23:51 START r2 new real-wildchat  load={ 2.72 2.80 2.44 } builds=0
+13:24:05 END rc=0 r2 new real-wildchat 
+13:24:05 START r2 old small live load={ 2.88 2.82 2.46 } builds=0
+13:25:35 END rc=0 r2 old small live
+13:25:35 START r2 new small live load={ 4.26 3.28 2.66 } builds=0
+13:27:06 END rc=0 r2 new small live
+13:27:07 ALL DONE
+Tue Dec  1 13:27:33 IST 2026 start; new b06d577; old 010ccec
+13:27:33 START r3 old heavy  load={ 3.67 3.57 2.87 } builds=0
+13:28:28 END rc=0 r3 old heavy 
+13:28:28 START r3 new heavy  load={ 2.48 3.27 2.80 } builds=0
+13:29:25 END rc=0 r3 new heavy 
+13:29:25 START r4 old heavy  load={ 2.52 3.18 2.80 } builds=0
+13:30:19 END rc=0 r4 old heavy 
+13:30:19 START r4 new heavy  load={ 2.36 3.05 2.77 } builds=0
+13:31:14 END rc=0 r4 new heavy 
+13:31:14 START r5 old heavy  load={ 2.07 2.84 2.71 } builds=0
+13:32:09 END rc=0 r5 old heavy 
+13:32:09 START r5 new heavy  load={ 2.00 2.71 2.67 } builds=0
+13:33:04 END rc=0 r5 new heavy 
+13:33:05 ALL DONE

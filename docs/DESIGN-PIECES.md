@@ -1,6 +1,6 @@
 # Design: keep a repeated piece of text once, in the real store (ANU-72)
 
-**Status: DESIGN. Build step 1 of section 10 (the file format, with nothing in it) is in the store: F56, D80 to D82. Nothing else is built.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
+**Status: DESIGN. Build step 1 of section 10 (the file format, with nothing in it) is in the store: F56, D80 to D82. Bench step 1e (the phrase search) is done: F57, D83, section 6.1. Nothing else is built.** Date: 2026-12-01. Base: `main` at `a4f9bf8`. One machine.
 
 **What changed.** This text replaces the first design (a piece was a document of its own). Four bench steps chose another shape (F48, F51, F52, F54; D75, D76, D78): a new piece stays in its span, a repeat is a pointer.
 **The old text** is in git: `git show a4f9bf8:docs/DESIGN-PIECES.md`. Kept from it: the cut rule, the scope "one trace and one hour", the privacy argument. Its documents, its search and its build plan are gone.
@@ -391,7 +391,7 @@ Count it: a new `testing::WORK` counter "stored spans read for an upsert".
 
 ### 6.1 The phrase search over pointers: from step 1e
 
-Not designed here. Another bench step makes it now. What is known:
+**Step 1e is done (F57, D83).** The search is the one of `bench/magpie/src/pieces/one.rs`, and the index gets one more part, the stitches: for each seam of a text (two pieces that follow each other in the recipe and are not neighbours in the own text of one span) the words of the 8 positions before and after it, with positions, not stored, in two more fields (`x_in`, `x_out`; not in schema 10: build step 3 adds them). Timed: phrase kinds at 0.10 to 1.44 times today for the list. What is open for the store: the size of a stitch and the rule "which repeat becomes a pointer" (`small` is 0.5 points larger than today with 8 positions; bench step 1f), the reader state per segment and its upkeep at a commit (described in F57, not built), the count of one word, `contains` with several pieces, deletes and `upsert`. The text below is from before step 1e:
 
 - **The shape of step 1d** (`bench/magpie/src/pieces/stay.rs`): read the rarest word of the phrase with its positions in the owners' text; map each place to a piece with `o_in` / `o_out`; say what the piece is for the phrase (it has it inside, it ends with its start, it starts with its end, it lies inside); find the neighbours among the spans of the trace; then the spans that point there, by the term `r_piece`, with a test of neighbours in the recipe.
 - **Measured (F54), the list, time with step 1d / time today:** a phrase that is in the data: 0.38 to 1.33 where each call holds the whole history; 1.5 to 9.7 on the five other data sets; one new kind ("the end of one own run and the start of the next") up to 29 times on `heavy`. Every answer right: 3,970 of 3,970.
@@ -525,7 +525,7 @@ A piece is never shared between traces, so no case "another trace still needs it
 
 Each step ends with all tests green and `Options::pieces` off by default. A timed run is on a quiet machine, on AC power, back to back with the step before (AGENTS.md, rule 2).
 
-**Step 0. Bench step 1e** (another agent, bench only). The phrase search. **Stop rule**: a phrase that is in the data more than 3 times slower than today on a real data set after 1e: the option stays off for ever where search matters, and step 3 still builds it as an option for stores where size matters more.
+**Step 0. Bench step 1e** (another agent, bench only). The phrase search. **Done (F57, D83): the stop rule does not fire; the worst phrase kind on real data is 1.49 times today.** **Stop rule**: a phrase that is in the data more than 3 times slower than today on a real data set after 1e: the option stays off for ever where search matters, and step 3 still builds it as an option for stores where size matters more.
 
 **Step 1. The format, with nothing in it.**
 - Schema 10: the 11 fields. The new analyzer. No value for an empty text. `next_piece` in the payload. Queries tokenize with the plain analyzer. The phrase limit of 4,096 positions. The read helper that takes many values.
