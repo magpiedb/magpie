@@ -210,7 +210,9 @@ pub struct PieceId {
 
 /// Makes the identity of a piece and of a cut text. Two SipHash values of the standard library, each with keys
 /// of its own. The keys are made here (a store makes one hasher at `open`) and are in memory only: a hash is never
-/// written to a file, and the hashes of two opens do not compare.
+/// written to a file, and the hashes of two opens do not compare. So: never store this hash or send it to another
+/// process. The same bytes have another hash in every process, and in every hasher of one process (design 3.3,
+/// D92: the table of a trace is in memory only).
 ///
 /// Nothing in the write path calls this yet: the table of a trace comes with the pointers (build step 3, gate 3).
 pub struct PieceHasher {

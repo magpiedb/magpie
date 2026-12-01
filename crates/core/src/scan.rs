@@ -34,7 +34,9 @@ use crate::span::{f, Fields};
 use crate::store::{testing, ScanState};
 use crate::{cut, tokenizer, Result, Store};
 
-/// The text bytes of one small index. A segment with more text in its candidates is scanned in several.
+/// The most text bytes of one small index (a batch), but for a batch of one text that alone is larger
+/// (docs/DESIGN-PIECES.md version 7, 6.7 point 5). A segment with more text in its candidates is scanned in
+/// several batches, one after the other.
 const BATCH_BYTES: usize = 4 << 20;
 
 /// See the module doc. `today`: today's query of one part of a text condition on the input (`which` 0) or the
@@ -97,6 +99,7 @@ impl ScanWeight {
 
     /// Runs today's query on a small index: the candidates that match go into `out`.
     fn matches(&self, small: Small, out: &mut BitSet) -> tantivy::Result<()> {
+        self.state.batches.lock().unwrap().push([small.bytes as u64, small.docs.len() as u64]);
         let index = small.writer.finalize()?;
         for segment in index.searchable_segments()? {
             let reader = SegmentReader::open(&segment)?;
@@ -140,16 +143,19 @@ impl Weight for ScanWeight {
             for (count, n) in self.state.read.iter().zip([1, text.len() as u64, testing::text_sum(&text)]) {
                 count.fetch_add(n, Relaxed); // the sum wraps: `fetch_add` does
             }
+            // The bytes are counted before the text goes into the small index. A text that would take the batch
+            // over the limit closes the batch BEFORE it, and is the first text of the next one. So a batch has at
+            // most `BATCH_BYTES` of text, or it is one text that alone is larger.
+            if !small.docs.is_empty() && small.bytes + text.len() > BATCH_BYTES {
+                self.matches(std::mem::replace(&mut small, self.small()?), &mut docs)?;
+            }
             let mut d = TantivyDocument::default();
             small.bytes += text.len();
             d.add_text(field, text);
             small.writer.add_document(d)?;
             small.docs.push(doc);
-            if small.bytes >= BATCH_BYTES {
-                self.matches(std::mem::replace(&mut small, self.small()?), &mut docs)?;
-            }
         }
-        self.matches(small, &mut docs)?;
+        self.matches(small, &mut docs)?; // never empty: a segment with no candidate has left above
         Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
     }
 

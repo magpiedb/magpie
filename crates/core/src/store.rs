@@ -704,6 +704,12 @@ pub mod testing {
     pub fn scan_read(store: &super::Store) -> [u64; 3] {
         std::array::from_fn(|i| store.scan.read[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// The small indexes (batches) that the scan search of one store made since the last call of this, in the
+    /// order it searched them: [the bytes of the texts of the batch, how many texts]. The list is empty after
+    /// the call. A batch has at most 4 MB of text, or one text (`scan::BATCH_BYTES`).
+    pub fn scan_batches(store: &super::Store) -> Vec<[u64; 2]> {
+        std::mem::take(&mut *store.scan.batches.lock().unwrap())
+    }
     /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
     /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
     /// too many, which no answer shows (the end bytes of a text hold no word).
@@ -2018,6 +2024,9 @@ pub struct Store {
 pub(crate) struct ScanState {
     pub on: AtomicBool,
     pub read: [std::sync::atomic::AtomicU64; 3],
+    /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
+    /// (`testing::scan_batches`, which also empties the list).
+    pub batches: Mutex<Vec<[u64; 2]>>,
 }
 
 impl ScanState {

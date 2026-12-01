@@ -39,7 +39,7 @@ fn long_word() -> String {
 }
 
 /// A text that is empty has no value in the index and in the document store (an empty value would be a gap of
-/// 4,096 positions, with a mark as its word). It reads back as before: an empty text, `has_input` and
+/// 64 positions, with a mark as its word). It reads back as before: an empty text, `has_input` and
 /// `has_output` right, previews from the spans that have a text.
 #[test]
 fn an_empty_text_has_no_value() -> Result<()> {
@@ -496,6 +496,40 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
         std::fs::write(&meta, old)?;
     }
     // with both files as they were, the store opens and has its spans
+    let st = Store::open(&d, manual())?;
+    assert_eq!(st.span_count(), 3);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Schema 10, the format before this build's, is refused when ONE index has it, whichever it is, by every way
+/// to open a store: a writer, a read-only store, and a store on two folders (`Store::open_on`). Each names
+/// schema 10. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the test in
+/// `tests/scores.rs` changes both indexes to schema 10 at once.)
+#[test]
+fn schema10_rejected_per_index_and_open_api() -> Result<()> {
+    let d = dir("schema-10");
+    let st = Store::open(&d, manual())?;
+    st.write(few("t", 0, 3))?;
+    st.close()?;
+    let folder = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
+    for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
+        let old = change_payload(&meta, |p| p["schema_version"] = 10.into());
+        let refusals = [
+            ("a writer", Store::open(&d, manual()).err()),
+            ("a read-only store", Store::open(&d, Options { read_only: true, ..manual() }).err()),
+            ("open_on", Store::open_on(folder(d.clone()), folder(d.join("traces"))).err()),
+        ];
+        for (how, e) in refusals {
+            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 10", meta.display()));
+            assert!(e.to_string().contains("schema 10, this build reads magpie schema 11"), "{how}, {}: {e}", meta.display());
+        }
+        std::fs::write(&meta, old)?;
+    }
+    // with both files as they were, each way opens the store
+    assert_eq!(Store::open_on(folder(d.clone()), folder(d.join("traces")))?.span_count(), 3);
+    assert_eq!(Store::open(&d, Options { read_only: true, ..manual() })?.span_count(), 3);
     let st = Store::open(&d, manual())?;
     assert_eq!(st.span_count(), 3);
     st.close()?;
@@ -1113,6 +1147,49 @@ fn a_hole_of_63_64_65() -> Result<()> {
     Ok(())
 }
 
+/// In `words`, each part between spaces is a phrase of its own, and the guard of the gap is for each part. ONE
+/// part with a hole inside it (`alpha-<long>-<long>-...-omega`: no space, so one phrase with `n` words too long to
+/// index between its two words): 63 are answered, 64 and 65 are refused. The same words with spaces between them
+/// are parts of their own: no part has a hole, and the query is answered. (`a_hole_of_63_64_65` has `words` only
+/// with spaces.)
+#[test]
+fn words_gap_guard_per_part() -> Result<()> {
+    let d = dir("words-guard");
+    let st = Store::open(&d, manual())?;
+    // texts with 63, 64 and 65 long words between the two words; one with the two words in the other order
+    st.write(vec![
+        sp("t", "h63", 1, &hole("alpha", 63, "omega"), ""),
+        sp("t", "h64", 2, &hole("alpha", 64, "omega"), ""),
+        sp("t", "h65", 3, "", &hole("alpha", 65, "omega")),
+        sp("t", "turned", 4, "omega alpha", ""),
+    ])?;
+    st.commit()?;
+    for n in [62, 63, 64, 65, 200] {
+        let one_part = hole("alpha", n, "omega").replace(' ', "-");
+        assert!(!one_part.contains(' '));
+        let got = st.count(&text(Text::words(&one_part)));
+        match n {
+            62 => assert_eq!(got?, 0, "{n} long words in one part"),
+            63 => assert_eq!(got?, 1, "{n} long words in one part: answered, and it finds the text with 63"),
+            _ => {
+                let e = got.expect_err("a part with a hole of 64 or more");
+                assert!(matches!(&e, Error::InvalidQuery(m) if m.contains("64 or more words too long to index")), "{n} long words in one part: {e}");
+            }
+        }
+        // a second part does not help a part with a hole, and does not hide it
+        let two_parts = st.count(&text(Text::words(format!("alpha {one_part}"))));
+        assert_eq!(two_parts.is_ok(), n < 64, "{n} long words in the second of two parts: {two_parts:?}");
+        // with spaces: the parts `alpha` and `omega` (a long word alone is no word to search for)
+        assert_eq!(st.count(&text(Text::words(hole("alpha", n, "omega"))))?, 4, "{n} long words, each a part of its own");
+        // the same in the error text
+        let in_error = st.count(&Filter { error_text: Some(Text::words(&one_part)), ..Default::default() });
+        assert_eq!(in_error.is_ok(), n < 64, "errorText, {n} long words in one part: {in_error:?}");
+    }
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// A word too long to index ends one run of own pieces and starts the next (pieces of another span are between
 /// them: a gap). No phrase that the store answers crosses the gap. Each side is found alone.
 #[test]
@@ -1390,6 +1467,100 @@ fn a_scan_of_more_text_than_one_small_index() -> Result<()> {
     let count = |t: Text| both(&st, &text(t)).unwrap();
     assert_eq!((count(Text::words("early0")), count(Text::words("late5")), count(Text::contains("ate5")), count(Text::prefix("ever"))), (10, 10, 10, 60));
     assert_eq!((count(Text::phrase("late2 every")), count(Text::words("early3 late3")), count(Text::words("early3 late4"))), (10, 10, 0));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A text of exactly `bytes` bytes: a word that only it has at its start (`first<i>`), made-up words, and a word
+/// that only it has at its very end (`last<i>`).
+fn sized(i: u64, bytes: usize) -> String {
+    let (mut t, end) = (format!("first{i} {}", made_up(i, bytes / 5)), format!(" last{i}"));
+    t.truncate(bytes - end.len());
+    t + &end
+}
+
+/// A small index of the scan (a batch) is closed by the bytes of its texts, counted before a text goes into it
+/// (docs/DESIGN-PIECES.md version 7, 6.7 point 5). A text is taken into the batch only when the bytes with it stay
+/// at or under 4 MB. A text that would pass 4 MB closes the batch BEFORE it and is the first text of the next
+/// one. A text over 4 MB is a batch alone. Inputs of 3, 2, 5, 2 and 2 MiB in one segment: [3], [2], [5], [2, 2].
+/// One output of 5 MiB, the first cut output of the segment: one batch, and no empty batch before it.
+/// (The first code closed a batch after the text that reached the limit: 3 MiB and 2 MiB were one batch of
+/// 5 MiB. A second review found it; every answer was right, the memory of a batch was not bounded as said.)
+#[test]
+fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+    const MIB: usize = 1 << 20;
+    let d = dir("scan-batches");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    let sizes = [3 * MIB, 2 * MIB, 5 * MIB, 2 * MIB, 2 * MIB];
+    let mut spans: Vec<Span> = sizes.iter().enumerate().map(|(i, bytes)| sp("t", &format!("s{i}"), i as i64, &sized(i as u64, *bytes), "")).collect();
+    assert_eq!(spans.iter().map(|s| s.input.len()).collect::<Vec<_>>(), sizes);
+    spans[0].output = sized(9, 5 * MIB);
+    st.write(spans)?;
+    st.commit()?;
+    assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1, "the five texts must be in one segment");
+    testing::scan_search(&st, true);
+    testing::scan_batches(&st);
+    let m = MIB as u64;
+    // the batches of the input, then the one of the output
+    let want = vec![[3 * m, 1], [2 * m, 1], [5 * m, 1], [4 * m, 2], [5 * m, 1]];
+    // every mode: the batches do not depend on the query
+    for (t, found) in [(Text::words("first0"), 1), (Text::phrase("w1 w2"), 0), (Text::contains("ast2"), 1), (Text::prefix("last"), 5), (Text::words("first3 last3"), 1)] {
+        assert_eq!(st.count(&text(t.clone()))?, found, "{t:?}");
+        let batches = testing::scan_batches(&st);
+        // (the second part of a query of two parts is asked too: both parts have a span in the segment)
+        let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
+        assert_eq!(batches, want.repeat(parts), "{t:?}: the batches of the scan, [bytes, texts]");
+        assert!(batches.iter().all(|b| b[0] <= 4 * m || b[1] == 1), "a batch over 4 MB with more than one text: {batches:?}");
+    }
+    testing::scan_search(&st, false);
+    // The answers, by both searches: a word at the start and at the very end of each text, in each batch.
+    let count = |t: Text| both(&st, &text(t)).unwrap();
+    for i in 0..5 {
+        assert_eq!((count(Text::words(format!("first{i}"))), count(Text::words(format!("last{i}"))), count(Text::contains(format!("ast{i}"))), count(Text::words(format!("first{i} last{i}")))), (1, 1, 1, 1), "text {i}");
+    }
+    assert_eq!((count(Text::words("first1 last2")), count(Text::prefix("firs")), count(Text::phrase("last4 first4"))), (0, 5, 0));
+    assert_eq!((count(Text::words("first9")), count(Text::words("last9 first0")), count(Text::phrase("last9 first0"))), (1, 1, 0), "the output of 5 MiB");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The limit of 16,384 words for the pieces of a `contains` text is the limit of the segment, also when the scan
+/// reads the segment in several small indexes that are each under it. Three texts of 2.5 MiB in one segment
+/// (three batches), each with 3,000 words `a<i>a` that only it has: `contains("a a")` matches 9,000 words with
+/// its first piece and 9,000 with its last. Today's search refuses it; the scan search refuses it by the same
+/// error, and gives no answer of its own.
+#[test]
+fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
+    let d = dir("scan-limit");
+    testing::CUT_TEXTS.set(true);
+    let st = Store::open(&d, manual())?;
+    testing::CUT_TEXTS.set(false);
+    let spans: Vec<Span> = (0..3)
+        .map(|part| {
+            let mut t: String = (part * 3000..(part + 1) * 3000).map(|i| format!("a{i}a a{i}a ")).collect();
+            t.push_str(&"-".repeat((5 << 19) - t.len()));
+            sp("t", &format!("s{part}"), part as i64, &t, "")
+        })
+        .collect();
+    st.write(spans)?;
+    st.commit()?;
+    assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1);
+    // an answered query: the three texts are in three small indexes, each with 6,000 of the words
+    testing::scan_batches(&st);
+    assert_eq!(both(&st, &text(Text::words("a4000a"))), Ok(1));
+    assert_eq!(testing::scan_batches(&st), vec![[5 << 19, 1]; 3]);
+    assert_eq!(both(&st, &text(Text::contains("4000a a4000"))), Ok(1), "two pieces that match few words");
+    let refused = both(&st, &text(Text::contains("a a"))).expect_err("18,000 words for two pieces: over the limit of the segment");
+    assert!(refused.contains("more than 16384 different words in one segment"), "{refused}");
+    // the scan made no small index for the refused query: today's query is asked first
+    testing::scan_batches(&st);
+    testing::scan_search(&st, true);
+    assert!(st.count(&text(Text::contains("a a"))).is_err() && testing::scan_batches(&st).is_empty());
+    testing::scan_search(&st, false);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
