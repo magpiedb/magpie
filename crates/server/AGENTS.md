@@ -25,6 +25,8 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 - See `crates/core/docs/agent-storage.md`: masking runs in the core.
 
+- JSON of a client: the server is built with the feature `raw_value` of `serde_json` on (axum asks for it), and with it `serde_json::from_str::<Value>` reads an object whose first key is `$serde_json::private::RawValue` as another value, or fails. Read a JSON text of a client into a `Value` with `magpiedb::internals::plain_json` (`genai.rs` `parse_json`, `import.rs`); a typed read into `Span` is safe (the engine reads its own values, D105). A test here is built with the feature too: compare an answer as TEXT when it can hold such a key (`a_reserved_json_key_is_a_plain_key`).
+
 ## Tests
 
 - `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
