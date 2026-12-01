@@ -3787,6 +3787,12 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]
 
 fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usize) {
     testing::BIG_TRACE_SPANS.set(big_from(seed)); // every store that this thread opens from here on
+    // The read-back of pending spans (ANU-72 build step 3, change 3a-1): every store of the case, the crash copies
+    // and the store that an export is loaded into too, keeps a reference for each pending span, and before each of
+    // its commits (also the commit of a replay, in `Store::open`) reads every pending span back by its reference
+    // and compares it with the span that the writer was given: every field, the costs bit for bit. A span that
+    // differs fails the commit, and so the case. `print_read_back` has the counts.
+    testing::READ_BACK.set(true);
     // (With `cut` off the switch stays as the thread has it: off, or on when the whole suite runs with
     // MAGPIE_TESTING_CUT_TEXTS=1. Then every case of this file cuts its texts of 256 bytes or more.)
     if cfg.cut {
@@ -4062,7 +4068,20 @@ fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
 }
 
 /// What the drops of all cases did: calls, spans dropped, traces dropped, traces cut, segments removed whole.
+/// The least number of spans read back and compared, for each of the first five names of `READ_BACK_NAMES`, in
+/// `model_small` and in `model_cut`.
+const READ_BACK_FLOOR: u64 = 30;
+
 static DROPS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+/// What the read-back of pending spans did in every store of this process so far (`testing::READ_BACK`).
+fn print_read_back(test: &str) -> [u64; 6] {
+    let n = testing::READ_BACK_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in testing::READ_BACK_NAMES.iter().zip(n) {
+        eprintln!("{test}, {name}: {n}");
+    }
+    n
+}
 
 fn print_drops(test: &str) {
     let [calls, spans, traces, cut, segments] = [0, 1, 2, 3, 4].map(|i| DROPS[i].load(Ordering::Relaxed));
@@ -4361,6 +4380,10 @@ fn model_small() {
     }
     print_deletes("model_small");
     print_session_scores("model_small");
+    let back = print_read_back("model_small");
+    // This test alone (2026-12-02): see the lines it prints. Each durability, a replay, a batch larger than
+    // `max_queued_bytes`.
+    assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans were read back by their references and compared, of a kind: {back:?}");
     let twins = [0, 1, 2].map(|i| TWINS[i].load(Ordering::Relaxed));
     assert!(std::env::var_os("MODEL_SEED").is_some() || twins.iter().all(|n| *n >= 20), "the generator makes too few twins of a score (other author, other eval id, a replace): {twins:?}");
     let [priced, priced_big, errs, errs_hit] = [&PRICED[0], &PRICED[1], &ERROR_TEXT[0], &ERROR_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
@@ -4425,6 +4448,8 @@ fn model_cut() {
     print_drops("model_cut");
     print_deletes("model_cut");
     let scans = print_scans("model_cut");
+    let back = print_read_back("model_cut");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans of stores with cut texts were read back by their references and compared, of a kind: {back:?}");
     if std::env::var_os("MODEL_SEED").is_none() {
         // Each mode of a text condition was answered by the scan search of a store with cut texts, and the answer
         // was the reference's. (Other tests of this file that run at the same time add to the counts; their stores
@@ -4923,6 +4948,8 @@ fn negative_zero_score() {
 /// Several threads write at once, each to its own traces (so the result does not depend on the order between
 /// threads), while another thread commits now and then. Then everything must be there, also after a crash.
 fn concurrent_case(seed: u64) {
+    // The references of pending spans with several callers: the place of a record is given under the lock of the log.
+    testing::READ_BACK.set(true);
     let opts = Options {
         durability: [Durability::Os, Durability::None, Durability::Os, Durability::Disk][(seed % 4) as usize],
         commit_interval: if seed % 2 == 0 { Some(Duration::from_millis(20)) } else { None },
@@ -5000,6 +5027,7 @@ fn no_deadlock_with_a_tiny_queue() {
     let (tx, rx) = std::sync::mpsc::channel();
     let p = progress.clone();
     std::thread::spawn(move || {
+        testing::READ_BACK.set(true);
         let dir = TempDir::new("deadlock");
         let opts = Options { durability: Durability::Os, commit_interval: Some(Duration::from_millis(2)), max_queued_bytes: 1, ..small() };
         let st = Store::open(&dir.0, opts).unwrap();

@@ -6,6 +6,13 @@
 //!
 //! Files: `wal/<number of first record>.log`. Record: `len u32 | crc32 u32 | seq u64 | JSON`. A new file starts at
 //! each commit, and files that a commit covers are deleted.
+//!
+//! For a store that has or makes pieces (ANU-72, docs/DESIGN-PIECES.md 3.8) the log also says where the JSON of
+//! each span is (`Ref`), and one span can be read back from its file (`ReadBack`). Such a store with no log
+//! (`Durability::None`) writes the records of its spans to a spool: the folder `spool/`, the same record, the same
+//! code, no flush. The spool is emptied by every writer `open`, is never read by `open`, and its files go at the
+//! commit that holds their records. The mark `wal/DAMAGED`: the running writer found bytes of a record it had
+//! appended itself that are not what it wrote; no store opens while the mark is there, and no log file goes.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
@@ -14,6 +21,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::store::testing;
 use crate::{DeleteTraces, Result, Score, Span};
 
 /// One accepted write.
@@ -95,20 +103,88 @@ impl Flusher {
 
 pub(crate) struct Wal {
     dir: PathBuf,
+    /// Where new files are made: `wal/`, or `spool/` for a store with no log that keeps references.
+    files_dir: PathBuf,
     file: Arc<File>,
     pub(crate) flusher: Arc<Flusher>,
     /// (path, last record number in it) of files that are full but not yet covered by a commit.
     sealed: Vec<(PathBuf, u64)>,
     current: PathBuf,
-    current_has_records: bool,
+    /// The number in the name of the current file, and the bytes appended to it so far (the place of the next
+    /// record: a reference names it).
+    current_num: u64,
+    current_len: u64,
     next_seq: u64,
     sync: bool,
+    /// A file of the spool has this number or a higher one. `u64::MAX`: the store has no spool.
+    spool_from: u64,
+    /// An append failed. A part of the record can be in the file, so the place of the next record is not known
+    /// and a record after it would be lost at the next open (a cut record ends its file): no append any more.
+    /// Set under the lock of the log, by the append that failed.
+    broken: Option<String>,
+    /// The mark `wal/DAMAGED` was written (or tried): no file of the log is deleted or started from here on.
+    damaged: bool,
 }
 
 const HEADER: usize = 16;
 
+/// The folder of the spool, in the store folder, and the name of the mark, in `wal/`.
+pub(crate) const SPOOL_DIR: &str = "spool";
+pub(crate) const DAMAGED: &str = "DAMAGED";
+
+/// Where the JSON of one span is, in a file of the write log or of the spool: 24 bytes for each pending span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Ref {
+    /// The number in the name of the file (the number of its first record).
+    pub file: u64,
+    /// The first byte of the span's JSON in the file.
+    pub at: u64,
+    pub len: u32,
+    /// The checksum of these bytes.
+    pub crc: u32,
+}
+
+/// Where the JSON of one span is in its record: `at` counts from the first byte of the record (its header too).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    pub at: u64,
+    pub len: u32,
+    pub crc: u32,
+}
+
+impl Place {
+    /// `record_at`: the first byte of the record in the file `file`.
+    pub fn in_file(&self, file: u64, record_at: u64) -> Ref {
+        Ref { file, at: record_at + self.at, len: self.len, crc: self.crc }
+    }
+}
+
+/// The bytes of a record (`Wal::encode`), and the place of each of its spans when the store keeps references.
+pub(crate) struct Record {
+    pub bytes: Vec<u8>,
+    pub spans: Vec<Place>,
+}
+
+/// What `Wal::append` gave a record: its number, and where its first byte is (0, 0 when no record was written).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Appended {
+    pub seq: u64,
+    pub file: u64,
+    pub at: u64,
+}
+
+/// A record that `Wal::open` read: to apply again. `file`, `at` and `spans` as `Appended` and `Record` have them.
+pub(crate) struct Replayed {
+    pub seq: u64,
+    pub op: Op,
+    pub file: u64,
+    pub at: u64,
+    pub spans: Vec<Place>,
+}
+
 /// The length of a record's JSON, as the header holds it. A batch that does not fit is refused before it is
-/// appended: as a `u32` the length would wrap, and replay would take the record for damage.
+/// appended: as a `u32` the length would wrap, and replay would take the record for damage. The length of one span
+/// in a reference goes through the same check.
 fn record_len(json_bytes: usize) -> Result<u32> {
     u32::try_from(json_bytes).map_err(|_| {
         crate::Error::InvalidSpan(format!("a batch of {json_bytes} bytes of JSON is too large for one record of the write log (at most {} bytes): write it in parts", u32::MAX))
@@ -119,9 +195,84 @@ fn file_for(dir: &Path, first_seq: u64) -> PathBuf {
     dir.join(format!("{first_seq:020}.log"))
 }
 
+/// A new, empty file for records. Write only: a span is read back through a handle of its own (`ReadBack`), never
+/// through this one.
+fn new_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().create(true).write(true).truncate(true).open(path)
+}
+
+fn refuse(msg: String) -> crate::Error {
+    crate::Error::Io(std::io::Error::other(msg))
+}
+
+/// Refuses a store folder that has the mark `wal/DAMAGED`. It only reads. A writer `open` calls it after it has the
+/// writer lock and before anything touches the log; `Wal::open` calls it again; a read-only open calls it too.
+pub(crate) fn refuse_damaged(store_dir: &Path) -> Result<()> {
+    let mark = store_dir.join("wal").join(DAMAGED);
+    let said = match fs::read(&mark) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).trim().to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => format!("(the mark cannot be read: {e})"),
+    };
+    Err(refuse(format!(
+        "{}: the write log of this store is marked as damaged: the file {} is there. It says: {said:?}. The store does not open, and nothing in the folder was changed. What you can do: copy the folder to keep the log files as they are; then remove the file {}: the store then opens, and the damaged record and every accepted write after it in that log file are given up",
+        store_dir.display(),
+        mark.display(),
+        mark.display()
+    )))
+}
+
+/// Empties the spool: what a store with no log had not committed is lost with its process, as it always was. Only
+/// for a writer `open`, after it has the writer lock (`Wal::open`): never a read-only open, and a second writer is
+/// refused at the lock before it gets here.
+pub(crate) fn empty_spool(store_dir: &Path) {
+    if let Ok(files) = fs::read_dir(store_dir.join(SPOOL_DIR)) {
+        for e in files.flatten() {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// The op of a record. With `refs`, for a record of spans: also the place of each span in the record. The spans are
+/// then read one by one from their own bytes (one fast pass finds the bytes), not two times.
+fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
+    use serde::de::IgnoredAny;
+    use serde_json::value::RawValue;
+    #[derive(Deserialize)]
+    enum At<'a> {
+        Spans {
+            replace: bool,
+            #[serde(borrow)]
+            spans: Vec<&'a RawValue>,
+        },
+        Scores(IgnoredAny),
+        DeleteTrace(IgnoredAny),
+        DropBefore(IgnoredAny),
+        Delete(IgnoredAny),
+    }
+    if refs {
+        if let Ok(At::Spans { replace, spans: raw }) = serde_json::from_slice::<At>(body) {
+            let (mut spans, mut places) = (Vec::with_capacity(raw.len()), Vec::with_capacity(raw.len()));
+            for r in raw {
+                let text = r.get();
+                spans.push(serde_json::from_str::<Span>(text)?);
+                let at = HEADER + (text.as_ptr() as usize - body.as_ptr() as usize);
+                let len = u32::try_from(text.len()).map_err(serde::de::Error::custom)?;
+                places.push(Place { at: at as u64, len, crc: crc32fast::hash(text.as_bytes()) });
+            }
+            return Ok((Op::Spans { replace, spans }, places));
+        }
+    }
+    Ok((serde_json::from_slice::<Op>(body)?, Vec::new()))
+}
+
 impl Wal {
     /// Opens the log. Returns it with the records that the last commit (`committed_seq`) does not hold, in order.
-    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool) -> Result<(Wal, Vec<(u64, Op)>)> {
+    /// `refs`: the store keeps references, so each record of spans comes with the places of its spans. `spool`: new
+    /// records go to files in `spool/` (a store with no log that keeps references). A writer `open` only, with the
+    /// writer lock held: it empties the spool and makes a new file.
+    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool) -> Result<(Wal, Vec<Replayed>)> {
+        refuse_damaged(store_dir)?;
         let dir = store_dir.join("wal");
         fs::create_dir_all(&dir)?;
         let mut files: Vec<PathBuf> =
@@ -132,6 +283,9 @@ impl Wal {
         'files: for path in &files {
             let mut left = fs::metadata(path)?.len();
             let mut r = BufReader::with_capacity(1 << 20, File::open(path)?);
+            // The number in the name of the file, for the references: only of a name that this code makes.
+            let num = path.file_stem().and_then(|n| n.to_str()).and_then(|n| n.parse::<u64>().ok()).filter(|n| file_for(&dir, *n) == *path);
+            let mut at = 0u64; // the first byte of the next record
             loop {
                 let mut head = [0u8; HEADER];
                 if r.read_exact(&mut head).is_err() {
@@ -153,6 +307,8 @@ impl Wal {
                     break;
                 }
                 left -= len;
+                let record_at = at;
+                at += HEADER as u64 + len;
                 if seq > committed_seq {
                     if seq != last_seq + 1 {
                         break 'files; // a gap: never apply records out of order
@@ -160,24 +316,29 @@ impl Wal {
                     // The checksum is good, so this is not crash damage: the record's format is not this code's
                     // (a field of `Span` or `Score` renamed or removed). Skipping it would drop it and every
                     // accepted write after it, so refuse to open instead.
-                    let op = serde_json::from_slice::<Op>(&body).map_err(|e| {
+                    let (op, spans) = decode(&body, refs && num.is_some()).map_err(|e| {
                         std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
                             format!("write log {}: record {seq} is whole but cannot be read ({e}); the store does not open, so that no accepted write is lost", path.display()),
                         )
                     })?;
-                    replay.push((seq, op));
+                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });
                     last_seq = seq;
                 }
             }
         }
+        // The spool of the last run: never read, never applied again. What it held was not committed, and a store
+        // with no log promises nothing of that over a restart.
+        empty_spool(store_dir);
         // Start a new file for new records. An old file can have this very name (an empty file left by the
         // last run): it holds nothing we need, and it must not also be in the list of files to delete later,
         // or a commit would delete the file that new records are going into.
         let next_seq = last_seq + 1;
-        let current = file_for(&dir, next_seq);
-        crate::store::testing::hold(3);
-        let file = Arc::new(OpenOptions::new().create(true).write(true).truncate(true).open(&current)?);
+        let files_dir = if spool { store_dir.join(SPOOL_DIR) } else { dir.clone() };
+        fs::create_dir_all(&files_dir)?;
+        let current = file_for(&files_dir, next_seq);
+        testing::hold(3);
+        let file = Arc::new(new_file(&current)?);
         let flusher = Arc::new(Flusher::default());
         flusher.mark(last_seq); // everything read back from the files is on disk
         let mut sealed = Vec::new();
@@ -188,31 +349,74 @@ impl Wal {
                 sealed.push((p, last_seq)); // kept until the replayed records are in a commit
             }
         }
-        Ok((Wal { dir, file, flusher, sealed, current, current_has_records: false, next_seq, sync }, replay))
+        let spool_from = if spool { next_seq } else { u64::MAX };
+        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false };
+        Ok((wal, replay))
     }
 
     /// The bytes of a record, without its number. Done outside the log's lock: it is the slow part.
-    pub fn encode(op: &OpRef<'_>) -> Result<Vec<u8>> {
+    /// `refs`: with the place and the checksum of each span (a record of spans).
+    pub fn encode(op: &OpRef<'_>, refs: bool) -> Result<Record> {
         let mut buf = vec![0u8; HEADER];
-        serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?;
+        let mut places = Vec::new();
+        match op {
+            // The bytes that `serde_json::to_writer(op)` writes (test `a_record_of_spans_is_coded_span_by_span`),
+            // made span by span: so the place of each span is known.
+            OpRef::Spans { replace, spans } => {
+                let head: &[u8] = if *replace { br#"{"Spans":{"replace":true,"spans":["# } else { br#"{"Spans":{"replace":false,"spans":["# };
+                buf.extend_from_slice(head);
+                places.reserve(if refs { spans.len() } else { 0 });
+                for (i, span) in spans.iter().enumerate() {
+                    if i > 0 {
+                        buf.push(b',');
+                    }
+                    let at = buf.len();
+                    serde_json::to_writer(&mut buf, span).map_err(std::io::Error::other)?;
+                    if refs {
+                        // ponytail: the bytes of a span are hashed two times (here, and in the checksum of the
+                        // record). `crc32fast::Hasher::combine` makes the second from the first if a load shows it.
+                        places.push(Place { at: at as u64, len: record_len(buf.len() - at)?, crc: crc32fast::hash(&buf[at..]) });
+                    }
+                }
+                buf.extend_from_slice(b"]}}");
+            }
+            _ => serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?,
+        }
         let (len, crc) = (record_len(buf.len() - HEADER)?, crc32fast::hash(&buf[HEADER..]));
         buf[0..4].copy_from_slice(&len.to_le_bytes());
         buf[4..8].copy_from_slice(&crc.to_le_bytes());
-        Ok(buf)
+        Ok(Record { bytes: buf, spans: places })
     }
 
-    /// Gives the next record number. With a record (`encode`), appends it to the file. It is NOT on disk yet:
-    /// with `Durability::Disk` the caller then waits in `Flusher::wait_synced`, outside this lock.
+    /// Gives the next record number. With a record (`encode`), appends it to the file, and says where it is. It is
+    /// NOT on disk yet: with `Durability::Disk` the caller then waits in `Flusher::wait_synced`, outside this lock.
     /// Without a record (durability off) only the number is used, so numbers stay in order.
-    pub fn append(&mut self, record: Option<Vec<u8>>) -> Result<u64> {
+    ///
+    /// An append that fails leaves the log broken (`broken`): every later append is refused, here, under the lock
+    /// that the caller holds. The caller fails the store (`Shared::failed`) before it frees that lock.
+    pub fn append(&mut self, record: Option<Record>) -> Result<Appended> {
+        if let Some(why) = &self.broken {
+            return Err(refuse(format!("the write log failed earlier, and no record can follow: {why}")));
+        }
         let seq = self.next_seq;
-        if let Some(mut buf) = record {
+        let mut place = Appended { seq, file: 0, at: 0 };
+        if let Some(Record { bytes: mut buf, .. }) = record {
             buf[8..16].copy_from_slice(&seq.to_le_bytes());
-            (&*self.file).write_all(&buf)?;
-            self.current_has_records = true;
+            let res = if testing::FAIL_APPEND.replace(false) {
+                (&*self.file).write_all(&buf[..buf.len() / 2]).and(Err(std::io::Error::other("testing::FAIL_APPEND: the append stopped after a part of the record")))
+            } else {
+                (&*self.file).write_all(&buf)
+            };
+            if let Err(e) = res {
+                let why = format!("an append to {} failed ({e}); a part of the record can be in the file", self.current.display());
+                self.broken = Some(why.clone());
+                return Err(refuse(why));
+            }
+            (place.file, place.at) = (self.current_num, self.current_len);
+            self.current_len += buf.len() as u64;
         }
         self.next_seq += 1;
-        Ok(seq)
+        Ok(place)
     }
 
     /// Record numbers up to `seq` are in a commit: the next record gets a higher one.
@@ -226,19 +430,23 @@ impl Wal {
     }
 
     /// Called when a commit that holds every record up to `committed_seq` is on disk: starts a new file and
-    /// deletes the files that the commit covers.
+    /// deletes the files that the commit covers. A file with a record of a later batch (one that is still in the
+    /// queue) stays until the commit that holds it: the references of that batch name the file.
     pub fn committed(&mut self, committed_seq: u64) -> Result<()> {
-        if self.current_has_records {
+        if self.damaged {
+            return Ok(()); // the mark is there: every file of the log stays as it is
+        }
+        if self.current_len > 0 {
             // Flush the file before leaving it: `Flusher` only flushes the current file.
             if self.sync {
                 self.file.sync_data()?;
                 self.flusher.mark(self.next_seq - 1);
             }
-            let next = file_for(&self.dir, self.next_seq);
-            self.file = Arc::new(OpenOptions::new().create(true).write(true).truncate(true).open(&next)?);
+            let next = file_for(&self.files_dir, self.next_seq);
+            self.file = Arc::new(new_file(&next)?);
             let old = std::mem::replace(&mut self.current, next);
             self.sealed.push((old, self.next_seq - 1));
-            self.current_has_records = false;
+            (self.current_num, self.current_len) = (self.next_seq, 0);
         }
         self.sealed.retain(|(path, last)| {
             if *last <= committed_seq {
@@ -251,8 +459,142 @@ impl Wal {
         Ok(())
     }
 
+    /// The bytes of the files of the log, and of the spool.
     pub fn bytes(&self) -> u64 {
-        fs::read_dir(&self.dir).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).map(|m| m.len()).sum())
+        let of = |dir: &Path| fs::read_dir(dir).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).map(|m| m.len()).sum::<u64>());
+        of(&self.dir) + if self.files_dir == self.dir { 0 } else { of(&self.files_dir) }
+    }
+
+    /// The reader of the references that this log gives.
+    pub fn read_back(&self) -> ReadBack {
+        ReadBack { wal: self.dir.clone(), spool: self.files_dir.clone(), spool_from: self.spool_from, open: None, fail_reads: testing::FAIL_READS.get() }
+    }
+
+    /// The running writer read back bytes of a record that it appended itself, and they are not what it wrote
+    /// (`ReadBack::read`). Writes the mark `wal/DAMAGED` with `what` in it, and flushes the file and the folder to
+    /// the drive. The caller reports the failure only after this returns: nobody can see the store fail, open it
+    /// again and lose the record without a word while the mark is not there. From the call on, this log deletes
+    /// and starts no file, and takes no record.
+    pub fn mark_damaged(&mut self, what: &str) -> std::io::Result<()> {
+        self.damaged = true;
+        self.broken.get_or_insert_with(|| "the write log is marked as damaged".into());
+        let mut mark = File::create(self.dir.join(DAMAGED))?;
+        mark.write_all(what.as_bytes())?;
+        mark.sync_all()?;
+        testing::MARK_FLUSHES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        File::open(&self.dir)?.sync_all()?; // the name of the mark
+        testing::MARK_FLUSHES[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// Why a read-back gave no span.
+pub(crate) enum Bad {
+    /// The read call failed, two times. The bytes on disk may be good: no mark; the next `open` applies the log again.
+    Call(std::io::Error),
+    /// The bytes came back and are not the bytes of the reference (the checksum), or the file ends before them or
+    /// is gone, two times. For a file of the log: the mark.
+    Bytes(String),
+}
+
+/// Reads spans back by their references, through file handles of its own: a read at a given place, never a seek
+/// on the handle that appends. One file is open at a time (the references of a commit are in one file or two).
+pub(crate) struct ReadBack {
+    wal: PathBuf,
+    spool: PathBuf,
+    spool_from: u64,
+    open: Option<(u64, File)>,
+    /// `testing::FAIL_READS`: this many of the next read calls fail.
+    fail_reads: u32,
+}
+
+#[cfg(unix)]
+fn read_at(f: &File, buf: &mut [u8], at: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(f, buf, at)
+}
+
+#[cfg(windows)]
+fn read_at(f: &File, buf: &mut [u8], at: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(f, buf, at)
+}
+
+impl ReadBack {
+    /// Is the span of this reference in the spool (a store with no log)? Nothing of it was promised over a restart.
+    pub fn in_spool(&self, r: &Ref) -> bool {
+        r.file >= self.spool_from
+    }
+
+    pub fn path(&self, r: &Ref) -> PathBuf {
+        file_for(if self.in_spool(r) { &self.spool } else { &self.wal }, r.file)
+    }
+
+    /// One try.
+    fn once(&mut self, r: &Ref) -> std::result::Result<Vec<u8>, Bad> {
+        if self.fail_reads > 0 {
+            self.fail_reads -= 1;
+            return Err(Bad::Call(std::io::Error::other("testing::FAIL_READS")));
+        }
+        if self.open.as_ref().is_none_or(|(file, _)| *file != r.file) {
+            let f = File::open(self.path(r)).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Bad::Bytes("the file is gone".into()),
+                _ => Bad::Call(e),
+            })?;
+            self.open = Some((r.file, f));
+        }
+        let f = &self.open.as_ref().expect("opened above").1;
+        let mut bytes = vec![0u8; r.len as usize];
+        let mut got = 0;
+        while got < bytes.len() {
+            match read_at(f, &mut bytes[got..], r.at + got as u64) {
+                Ok(0) => return Err(Bad::Bytes(format!("the file ends at byte {}", r.at + got as u64))),
+                Ok(n) => got += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(Bad::Call(e)),
+            }
+        }
+        if crc32fast::hash(&bytes) != r.crc {
+            return Err(Bad::Bytes("the checksum of the bytes is not the checksum of the span that was written".into()));
+        }
+        Ok(bytes)
+    }
+
+    /// The bytes of one span. A try that fails is made a second time, with a new file handle. `Bad::Bytes` only
+    /// when both tries got bytes that are wrong; a read call that failed in one of them gives `Bad::Call`.
+    /// The second value: a second try was made.
+    pub fn read(&mut self, r: &Ref) -> (std::result::Result<Vec<u8>, Bad>, bool) {
+        let first = match self.once(r) {
+            Ok(bytes) => return (Ok(bytes), false),
+            Err(e) => e,
+        };
+        self.open = None;
+        let res = match (self.once(r), first) {
+            (Ok(bytes), _) => Ok(bytes),
+            (Err(Bad::Bytes(what)), Bad::Bytes(_)) => Err(Bad::Bytes(what)),
+            (Err(Bad::Call(e)), _) | (Err(Bad::Bytes(_)), Bad::Call(e)) => Err(Bad::Call(e)),
+        };
+        (res, true)
+    }
+
+    /// The number of the record that holds byte `at` of a file of the log, for the text of the mark: found by a
+    /// walk over the headers of the file. None: a header on the way cannot be read (it can be the damage itself).
+    pub fn record_of(&mut self, r: &Ref) -> Option<u64> {
+        let f = File::open(self.path(r)).ok()?;
+        let mut pos = 0u64;
+        loop {
+            let mut head = [0u8; HEADER];
+            let mut got = 0;
+            while got < HEADER {
+                match read_at(&f, &mut head[got..], pos + got as u64) {
+                    Ok(0) | Err(_) => return None,
+                    Ok(n) => got += n,
+                }
+            }
+            let end = pos + HEADER as u64 + u32::from_le_bytes(head[0..4].try_into().unwrap()) as u64;
+            if r.at < end {
+                return (r.at >= pos).then(|| u64::from_le_bytes(head[8..16].try_into().unwrap()));
+            }
+            pos = end;
+        }
     }
 }
 
@@ -287,18 +629,18 @@ mod tests {
         let mut sc = Score::new("t", "q", 0.30000000000000004, 9);
         (sc.span_id, sc.label, sc.source, sc.comment) = (Some("s".into()), Some("l".into()), Some("src".into()), Some("c".into()));
         let spans = vec![s, Span::new("t", "s2", "k", 0)];
-        let buf = Wal::encode(&OpRef::Spans { replace: true, spans: &spans }).unwrap();
+        let buf = Wal::encode(&OpRef::Spans { replace: true, spans: &spans }, false).unwrap().bytes;
         let Op::Spans { replace: true, spans: back } = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not spans") };
         assert_eq!(back, spans);
-        let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc))).unwrap();
+        let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc)), false).unwrap().bytes;
         let Op::Scores(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not scores") };
         assert_eq!(back, vec![sc]);
-        let buf = Wal::encode(&OpRef::DropBefore(-7_200_000)).unwrap();
+        let buf = Wal::encode(&OpRef::DropBefore(-7_200_000), false).unwrap().bytes;
         assert!(matches!(serde_json::from_slice(&buf[HEADER..]).unwrap(), Op::DropBefore(-7_200_000)));
         // A delete by filter: the whole tree comes back (a filter writes `null` for what is not set, and reads it).
         let tree: DeleteTraces = serde_json::from_str(r#"{"filter": {"or": [{"userId": "u"}, {"anySpan": [{"text": {"words": "x y"}, "attributes": {"a.b": 1.5}}]}], "not": {"costNanos": {"min": 7}}}}"#).unwrap();
         for d in [tree, DeleteTraces::UserId("ü".into()), DeleteTraces::SessionId("s".into()), DeleteTraces::TraceIds(vec!["a".into(), "b".into()])] {
-            let buf = Wal::encode(&OpRef::Delete(&d)).unwrap();
+            let buf = Wal::encode(&OpRef::Delete(&d), true).unwrap().bytes;
             let Op::Delete(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not a delete") };
             assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&d).unwrap());
         }
@@ -324,31 +666,215 @@ mod tests {
             let e = record_len(n).err().unwrap_or_else(|| panic!("{n} bytes must be refused")).to_string();
             assert!(e.contains("too large") && e.contains(&n.to_string()), "{e}");
         }
+        // The length of one span in a reference (`Place::len`) is made by the same helper (`encode`), and read with a
+        // checked conversion (`decode`).
     }
 
     /// A whole record (good checksum) that does not parse is not crash damage. Open must fail and name it; before,
     /// replay stopped there without a word, and that record and every later one were lost.
     #[test]
     fn a_whole_record_that_cannot_be_read_stops_open() {
-        let dir = std::env::temp_dir().join(format!("magpie-wal-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let spans = vec![Span::new("t", "s", "k", 1)];
-        {
-            let (mut wal, replay) = Wal::open(&dir, 0, false).unwrap();
-            assert!(replay.is_empty());
-            wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }).unwrap())).unwrap();
-            let body = br#"{"Spans":{"replace":false,"spans":[{"traceId":"t","spanId":"s2","kind":"k","startedAt":1,"oldField":1}]}}"#;
-            let mut bad = vec![0u8; HEADER];
-            bad[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
-            bad[4..8].copy_from_slice(&crc32fast::hash(body).to_le_bytes());
-            bad.extend_from_slice(body);
-            wal.append(Some(bad)).unwrap();
-            wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }).unwrap())).unwrap();
+        // With references and without: the two ways to read a record of spans refuse the same record.
+        for refs in [false, true] {
+            let dir = std::env::temp_dir().join(format!("magpie-wal-test-{}-{refs}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let spans = vec![Span::new("t", "s", "k", 1)];
+            {
+                let (mut wal, replay) = Wal::open(&dir, 0, false, refs, false).unwrap();
+                assert!(replay.is_empty());
+                wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, refs).unwrap())).unwrap();
+                let body = br#"{"Spans":{"replace":false,"spans":[{"traceId":"t","spanId":"s2","kind":"k","startedAt":1,"oldField":1}]}}"#;
+                let mut bad = vec![0u8; HEADER];
+                bad[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
+                bad[4..8].copy_from_slice(&crc32fast::hash(body).to_le_bytes());
+                bad.extend_from_slice(body);
+                wal.append(Some(Record { bytes: bad, spans: vec![] })).unwrap();
+                wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, refs).unwrap())).unwrap();
+            }
+            let e = Wal::open(&dir, 0, false, refs, false).err().expect("open must fail").to_string();
+            assert!(e.contains("record 2") && e.contains("oldField"), "{e}");
+            // Records the last commit holds are not read again, so they cannot stop open.
+            assert_eq!(Wal::open(&dir, 3, false, refs, false).unwrap().1.len(), 0);
+            let _ = fs::remove_dir_all(&dir);
         }
-        let e = Wal::open(&dir, 0, false).err().expect("open must fail").to_string();
-        assert!(e.contains("record 2") && e.contains("oldField"), "{e}");
-        // Records the last commit holds are not read again, so they cannot stop open.
-        assert_eq!(Wal::open(&dir, 3, false).unwrap().1.len(), 0);
+    }
+
+    fn rich(i: usize) -> Span {
+        let mut s = Span::new(format!("t{}", i % 3), format!("s{i}"), "k", i as i64);
+        s.input = format!("in {i} \u{2028} \"quoted\" \\ back ] }} , [ {{ é 日本 {}", "x".repeat(i * 7));
+        s.output = "]}}".repeat(i);
+        s.cost = Some(0.1 + 0.2 * i as f64);
+        s.attributes = Some(serde_json::json!({"a": [1, {"b": "]},{"}], "n": 1.0000000000000002}));
+        s
+    }
+
+    /// The record of a batch of spans is made span by span. Its bytes must be the bytes that serde writes for the
+    /// whole `OpRef` (a build that reads records is any build), and each place must be the JSON of its span, with
+    /// its checksum. The same places come from `decode` (a replay).
+    #[test]
+    fn a_record_of_spans_is_coded_span_by_span() {
+        for (n, replace) in [(0, false), (1, true), (2, false), (9, true)] {
+            let spans: Vec<Span> = (0..n).map(rich).collect();
+            let op = OpRef::Spans { replace, spans: &spans };
+            let rec = Wal::encode(&op, true).unwrap();
+            assert_eq!(&rec.bytes[HEADER..], &serde_json::to_vec(&op).unwrap()[..], "{n} spans");
+            assert_eq!(Wal::encode(&op, false).unwrap().bytes, rec.bytes);
+            assert!(Wal::encode(&op, false).unwrap().spans.is_empty());
+            assert_eq!(rec.spans.len(), n);
+            for (place, span) in rec.spans.iter().zip(&spans) {
+                let bytes = &rec.bytes[place.at as usize..place.at as usize + place.len as usize];
+                assert_eq!(bytes, &serde_json::to_vec(span).unwrap()[..]);
+                assert_eq!(place.crc, crc32fast::hash(bytes));
+                assert_eq!(&serde_json::from_slice::<Span>(bytes).unwrap(), span);
+            }
+            let (back, places) = decode(&rec.bytes[HEADER..], true).unwrap();
+            let Op::Spans { replace: r, spans: read } = back else { panic!("not spans") };
+            assert_eq!((r, &read, &places), (replace, &spans, &rec.spans));
+            // Without references, and for a record that is not of spans: today's read, and no place.
+            assert!(decode(&rec.bytes[HEADER..], false).unwrap().1.is_empty());
+        }
+        let rec = Wal::encode(&OpRef::DeleteTrace("t"), true).unwrap();
+        assert!(matches!(decode(&rec.bytes[HEADER..], true).unwrap(), (Op::DeleteTrace(t), p) if t == "t" && p.is_empty()));
+        // A record of spans in another layout (spaces, the fields in another order): the same spans, and places
+        // that are the bytes of each span.
+        let body = br#" { "Spans" : { "spans" : [ {"traceId":"t","spanId":"a","kind":"k","startedAt":1} , {"traceId":"t","spanId":"b","kind":"k","startedAt":2} ], "replace" : true } } "#;
+        let (Op::Spans { replace: true, spans }, places) = decode(body, true).unwrap() else { panic!("not spans") };
+        assert_eq!(spans.iter().map(|s| s.span_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        for (place, span) in places.iter().zip(&spans) {
+            let at = place.at as usize - HEADER;
+            assert_eq!(&serde_json::from_slice::<Span>(&body[at..at + place.len as usize]).unwrap(), span);
+        }
+    }
+
+    /// A file of the log: records come back with the file, the place and the spans' places that `append` and
+    /// `encode` gave, and `ReadBack` reads each span by its reference. A byte that changed, a file that is cut, a
+    /// file that is gone: `Bad::Bytes`. A read call that fails: tried again; two times: `Bad::Call`.
+    #[test]
+    fn a_span_is_read_back_by_its_reference() {
+        let dir = std::env::temp_dir().join(format!("magpie-wal-refs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+        let batches: Vec<Vec<Span>> = vec![(0..3).map(rich).collect(), vec![rich(7)], (3..6).map(rich).collect()];
+        let mut refs: Vec<(Ref, Span)> = Vec::new();
+        for (i, spans) in batches.iter().enumerate() {
+            if i == 2 {
+                wal.committed(1).unwrap(); // a new file: the third batch is in it, the second keeps the first file
+            }
+            let rec = Wal::encode(&OpRef::Spans { replace: false, spans }, true).unwrap();
+            let places = rec.spans.clone();
+            let a = wal.append(Some(rec)).unwrap();
+            assert_eq!((a.seq, a.file), (i as u64 + 1, if i == 2 { 3 } else { 1 }));
+            refs.extend(places.iter().zip(spans).map(|(p, s)| (p.in_file(a.file, a.at), s.clone())));
+        }
+        let mut back = wal.read_back();
+        for (r, span) in &refs {
+            let (got, again) = back.read(r);
+            let Ok(bytes) = got else { panic!("{r:?} was not read") };
+            assert_eq!((&serde_json::from_slice::<Span>(&bytes).unwrap(), again, back.in_spool(r)), (span, false, false));
+        }
+        assert_eq!(refs.iter().map(|(r, _)| back.record_of(r)).collect::<Vec<_>>(), [1, 1, 1, 2, 3, 3, 3].map(Some));
+        // The same from a replay: the places of `Wal::open` are the places of `append`.
+        drop(wal);
+        let (wal, replay) = Wal::open(&dir, 1, false, true, false).unwrap();
+        let again: Vec<Ref> = replay.iter().flat_map(|r| r.spans.iter().map(|p| p.in_file(r.file, r.at))).collect();
+        assert_eq!(again, refs[3..].iter().map(|(r, _)| *r).collect::<Vec<_>>());
+        let mut back = wal.read_back();
+        // One read call fails: the second try gives the span. Two fail: no span, and not `Bad::Bytes`.
+        back.fail_reads = 1;
+        assert!(matches!(back.read(&refs[3].0), (Ok(_), true)));
+        back.fail_reads = 2;
+        assert!(matches!(back.read(&refs[3].0), (Err(Bad::Call(_)), true)));
+        // A byte of the span changed on disk.
+        let (r, path) = (refs[4].0, back.path(&refs[4].0));
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[r.at as usize + 5] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("checksum")));
+        assert!(matches!(back.read(&refs[5].0), (Ok(_), false)), "the span after it is whole");
+        // The file ends inside the span; the file is gone.
+        fs::write(&path, &bytes[..r.at as usize + 5]).unwrap();
+        assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("ends at byte")));
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(back.read(&r), (Err(Bad::Bytes(why)), true) if why.contains("gone")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An append that fails leaves a part of the record in the file. No record may follow it: at the next open the
+    /// cut record ends its file, and a record after it would be lost. The log refuses by itself, under its lock.
+    #[test]
+    fn no_record_follows_an_append_that_failed() {
+        let dir = std::env::temp_dir().join(format!("magpie-wal-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let spans = vec![rich(1)];
+        let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, false).unwrap());
+        let (mut wal, _) = Wal::open(&dir, 0, false, false, false).unwrap();
+        wal.append(rec()).unwrap();
+        testing::FAIL_APPEND.set(true);
+        assert!(wal.append(rec()).is_err());
+        let len = wal.bytes();
+        for record in [rec(), None] {
+            let e = wal.append(record).err().expect("an append after a failed one").to_string();
+            assert!(e.contains("failed earlier"), "{e}");
+        }
+        assert_eq!(wal.bytes(), len, "a record was appended after the cut one");
+        drop(wal);
+        assert_eq!(Wal::open(&dir, 0, false, false, false).unwrap().1.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The mark: `open` refuses, changes nothing, and names the file; no file of the log goes while it is there.
+    /// The spool: emptied by `open`, never read; its files go at their commit.
+    #[test]
+    fn the_mark_and_the_spool() {
+        let dir = std::env::temp_dir().join(format!("magpie-wal-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let spans = vec![rich(2)];
+        let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, true).unwrap());
+        let list = |sub: &str| {
+            let mut v: Vec<(String, u64)> = fs::read_dir(dir.join(sub)).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), e.metadata().unwrap().len())).collect();
+            v.sort();
+            v
+        };
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+        wal.append(rec()).unwrap();
+        let before = testing::MARK_FLUSHES.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
+        wal.mark_damaged("file x, record 1, bytes 2 to 3").unwrap();
+        let after = testing::MARK_FLUSHES.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(after[0] > before[0] && after[1] > before[1], "the mark and its folder were not flushed: {before:?} {after:?}");
+        let files = list("wal");
+        wal.committed(1).unwrap();
+        assert_eq!(list("wal"), files, "a commit changed a file of a marked log");
+        assert!(wal.append(rec()).is_err());
+        drop(wal);
+        let e = Wal::open(&dir, 0, false, true, false).err().expect("a marked log opened").to_string();
+        assert!(e.contains("DAMAGED") && e.contains("record 1, bytes 2 to 3") && e.contains("remove the file"), "{e}");
+        assert_eq!(list("wal"), files, "an open changed a file of a marked log");
+        fs::remove_file(dir.join("wal").join(DAMAGED)).unwrap();
+        assert_eq!(Wal::open(&dir, 0, false, true, false).unwrap().1.len(), 1);
+
+        // The spool.
+        let _ = fs::remove_dir_all(&dir);
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, true).unwrap();
+        let a = wal.append(rec()).unwrap();
+        let r = wal.append(rec()).map(|b| Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, true).unwrap().spans[0].in_file(b.file, b.at)).unwrap();
+        assert_eq!((a.file, a.at, r.file), (1, 0, 1));
+        let mut back = wal.read_back();
+        assert!(back.in_spool(&r) && matches!(back.read(&r), (Ok(_), false)));
+        assert_eq!((list("wal").len(), list(SPOOL_DIR).len()), (0, 1), "the records of a store with no log are in the spool only");
+        wal.committed(1).unwrap(); // record 2 is not in the commit: its file stays
+        assert_eq!(list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count(), 1);
+        wal.committed(2).unwrap();
+        assert_eq!(list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count(), 0, "a file of the spool stayed after its commit");
+        wal.append(rec()).unwrap();
+        drop(wal);
+        // The next open: with a spool or without, the spool is empty and nothing of it comes back.
+        let left = fs::read(file_for(&dir.join(SPOOL_DIR), 3)).unwrap();
+        assert!(left.len() > HEADER, "the test left no record in the spool");
+        for spool in [false, true] {
+            fs::write(file_for(&dir.join(SPOOL_DIR), 3), &left).unwrap(); // a whole record 3, as a kill leaves it
+            let (_wal, replay) = Wal::open(&dir, 2, false, true, spool).unwrap();
+            assert_eq!((replay.len(), list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count()), (0, 0), "spool {spool}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

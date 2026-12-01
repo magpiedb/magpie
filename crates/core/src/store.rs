@@ -43,7 +43,7 @@ use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
 use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
-use crate::wal::{Op, OpRef, Wal};
+use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::{tokenizer, Error, Result, Score, Span};
 
 mod delete;
@@ -453,6 +453,9 @@ const SIZE_WINDOW_SPANS: u64 = 1 << 20;
 /// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
 const FACT_BYTES: usize = 512;
+/// What the reference of a pending span holds until the commit (`SpanFact::at`): 24 bytes, in a block of its own.
+/// Only for a store that keeps references (docs/DESIGN-PIECES.md 3.10).
+const REF_BYTES: usize = 32;
 
 /// Both indexes at one commit. The writer puts a new pair here after it reloaded both, and a read-only store after
 /// it loaded both at one commit (`Follow`), so a query that reads both (a join, a sum with rows and spans) never
@@ -774,6 +777,78 @@ pub mod testing {
     pub fn text_sum(text: &str) -> u64 {
         text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
     }
+    /// The references of pending spans (ANU-72 build step 3, change 3a-1; docs/DESIGN-PIECES.md 3.8): what the
+    /// read-back did in this process, one number per name of `READ_BACK_NAMES`. Counts, not times.
+    /// `read_back_counts` gives the same numbers for one store.
+    pub static READ_BACK_DONE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+    pub const READ_BACK_NAMES: [&str; 6] = [
+        "spans read back from the write log, Durability::Os",
+        "spans read back from the write log, Durability::Disk",
+        "spans read back from the spool (Durability::None)",
+        "spans read back in a replay (in `Store::open`)",
+        // Only with the check of `READ_BACK`, which knows the batch of a span.
+        "spans read back of a batch larger than max_queued_bytes",
+        "reads tried a second time",
+    ];
+    pub fn read_back_counts(store: &super::Store) -> [u64; 6] {
+        std::array::from_fn(|i| store.read_back[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Reads every pending span of the store back by its reference, on the writer thread: the spans that are
+    /// accepted and not committed, without those that a later `upsert` or `delete_trace` of the same commit took
+    /// away, in the order of the queue. A span that cannot be read back fails the store, as it will fail the
+    /// commit that needs it (the rebuild of change 3a-2): damaged bytes in the write log leave the mark
+    /// `wal/DAMAGED`, a read call that fails two times leaves none. An error too: the store keeps no references
+    /// (it has no pieces and makes none, and `READ_BACK` is off).
+    pub fn read_back(store: &super::Store) -> crate::Result<Vec<crate::Span>> {
+        store.ask(super::Msg::ReadBack)
+    }
+    /// How often the mark `wal/DAMAGED` was flushed to the drive in this process: [the file, its folder].
+    pub static MARK_FLUSHES: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+    /// A place where one thread waits for a test (`HOLD`). For one store or one thread, not for the whole process
+    /// as `hold` is: tests of one file can use it side by side. The thread sets `waiting` and goes on when
+    /// `release` is true. Set `release` on every way out of the test (a guard with a `Drop`): a writer thread that
+    /// waits keeps its store from closing.
+    #[derive(Default)]
+    pub struct Hold {
+        pub waiting: std::sync::atomic::AtomicBool,
+        pub release: std::sync::atomic::AtomicBool,
+    }
+    impl Hold {
+        pub(crate) fn wait(&self) {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.waiting.store(true, Relaxed);
+            while !self.release.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+    /// The thread waits here if its `HOLD` names this place (once).
+    pub(crate) fn hold_here(place: u8) {
+        if let Some(h) = take_hold(place) {
+            h.wait();
+        }
+    }
+    pub(crate) fn take_hold(place: u8) -> Option<std::sync::Arc<Hold>> {
+        HOLD.with_borrow_mut(|h| if h.as_ref().is_some_and(|(at, _)| *at == place) { h.take().map(|(_, hold)| hold) } else { None })
+    }
+    thread_local! {
+        /// A store that this thread opens keeps a reference for each pending span, also when it has no pieces (and
+        /// with `Durability::None` it writes the spool), and before EACH commit, also the commits of `open`, it
+        /// reads every pending span back by its reference and compares it with the span that `apply` got: every
+        /// field, the three costs bit for bit. A span that differs fails the commit and the store.
+        pub static READ_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The first so many read calls of the read-back of a store that this thread opens fail. The bytes on disk
+        /// are good. (One: the second try reads the span. Two: the read-back fails, with no mark.)
+        pub static FAIL_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// The next append of a record to a write log or a spool that this thread makes (its next write) writes
+        /// the first half of the record and fails.
+        pub static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Where a thread waits on a `Hold`, once. Place 1: the writer thread of the next store that this thread
+        /// opens, at the start of its next commit that a caller asked for or the timer started. Place 2: this
+        /// thread, in its next write, after its first look at the failed state of the store and before it takes
+        /// the lock of the write log.
+        pub static HOLD: std::cell::RefCell<Option<(u8, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
+    }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Spans in the cache, and the bytes they hold there: the structs, their strings and the tables, by capacity.
@@ -785,13 +860,18 @@ pub mod testing {
 enum Prepared {
     /// Per span: its trace id, its fact, its text bytes, its document, and how many pieces its input and its
     /// output have (`Fields::to_doc`; the writer thread gives them their numbers).
-    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2])> },
+    /// `places`: where the JSON of each span is in the log record of the batch, in the order of `items` (empty: the
+    /// store keeps no references). `kept`: the spans themselves, for the check of `testing::READ_BACK` only.
+    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2])>, places: Vec<Place>, kept: Vec<Span> },
     Scores(Vec<(Term, TantivyDocument)>),
     DeleteTrace(String),
 }
 
 enum Msg {
-    Op { seq: u64, bytes: usize, op: Prepared },
+    /// `at`: the number of the record, and where it is in the write log or the spool.
+    Op { at: Appended, bytes: usize, op: Prepared },
+    /// `testing::read_back`.
+    ReadBack(mpsc::SyncSender<Result<Vec<Span>>>),
     /// `Store::drop_before`, or the retention timer (no answer). `cutoff` is a whole hour.
     Drop { seq: u64, cutoff: i64, ack: Option<mpsc::SyncSender<Result<DropReport>>> },
     /// `Store::delete_traces`: commit everything before this message, then the delete, then answer.
@@ -875,6 +955,25 @@ struct Writer {
     /// The store as queries see it, at the last commit: a delete finds its traces with it, on this thread.
     view: Store,
     opts: Options,
+    /// The reader of the references of pending spans (`SpanFact::at`). None: the store keeps no references.
+    back: Option<ReadBack>,
+    /// `testing::READ_BACK`: before each commit every pending span is read back and compared with `kept`, the
+    /// span that `apply` got, by the place of its reference; the flag: it came in a batch larger than
+    /// `max_queued_bytes`.
+    check: bool,
+    kept: HashMap<(u64, u64), (Span, bool)>,
+    /// `testing::read_back_counts`.
+    read_back: Arc<[std::sync::atomic::AtomicU64; 6]>,
+    /// `Store::open` applies the write log again.
+    replaying: bool,
+    /// `testing::HOLD`, place 1.
+    hold: Option<Arc<testing::Hold>>,
+}
+
+/// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
+fn same_span(a: &Span, b: &Span) -> bool {
+    let costs = |s: &Span| [s.cost, s.input_cost, s.output_cost].map(|c| c.map(f64::to_bits));
+    a == b && costs(a) == costs(b)
 }
 
 impl Writer {
@@ -939,15 +1038,27 @@ impl Writer {
         Ok(())
     }
 
-    fn apply(&mut self, op: Prepared) -> Result<()> {
+    /// `at`: where the log record of the write is. `oversized`: the batch is larger than `max_queued_bytes`.
+    fn apply(&mut self, op: Prepared, at: Appended, oversized: bool) -> Result<()> {
         if self.panic_in_apply || testing::PANIC_WRITER_NOW.load(Relaxed) {
             panic!("testing::PANIC_IN_WRITER");
         }
         self.dirty = true;
         match op {
-            Prepared::Spans { replace, items } => {
+            Prepared::Spans { replace, items, places, kept } => {
                 self.number(items.iter().map(|(id, ..)| id.as_str()))?;
-                for (trace_id, fact, text, mut doc, pieces) in items {
+                let (mut places, mut kept) = (places.into_iter(), kept.into_iter());
+                for (trace_id, mut fact, text, mut doc, pieces) in items {
+                    // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
+                    // with the fact until the commit, or until an `upsert` or a `delete_trace` takes the fact.
+                    if let Some(place) = places.next() {
+                        let r = place.in_file(at.file, at.at);
+                        if let Some(span) = kept.next() {
+                            self.kept.insert((r.file, r.at), (span, oversized));
+                        }
+                        fact.at = Some(Box::new(r));
+                        self.uncommitted_bytes += REF_BYTES;
+                    }
                     self.text_bytes += text;
                     self.spans += 1;
                     // An `upsert` gives new numbers too: the old version and its pieces go (no pointers yet).
@@ -1051,7 +1162,114 @@ impl Writer {
         Ok(())
     }
 
+    /// One pending span, read back whole by its reference, through the file handle of the read-back (3.8). The
+    /// record holds the span after `normalize`, `settle_cost` and the mask: none of the three runs again here.
+    ///
+    /// An error fails the store (the caller reports it). A read call that failed two times: no mark; the bytes
+    /// may be good, and the next `open` applies the log again. Bytes that are not what was written (the checksum,
+    /// a file that ends before them or is gone), two times: for the write log the mark `wal/DAMAGED` is written
+    /// and flushed HERE, before the error leaves this function, so before the store is failed and before any
+    /// caller knows. For the spool no mark: nothing of it was promised over a restart.
+    fn read_span(&mut self, at: &Ref) -> Result<Span> {
+        let back = self.back.as_mut().ok_or_else(|| refuse("this store keeps no references to its pending spans (it has no pieces and makes none)".into()))?;
+        let (got, again) = back.read(at);
+        let count = |i: usize| {
+            self.read_back[i].fetch_add(1, Relaxed);
+            testing::READ_BACK_DONE[i].fetch_add(1, Relaxed);
+        };
+        if again {
+            count(5);
+        }
+        let (path, spool) = (back.path(at), back.in_spool(at));
+        let range = format!("bytes {} to {} (the JSON of one span)", at.at, at.at + at.len as u64);
+        let bytes = match got {
+            Ok(bytes) => bytes,
+            Err(Bad::Call(e)) => {
+                return Err(refuse(format!(
+                    "a pending span could not be read back from {}, {range}: the read failed two times ({e}). No mark was written: the next open of the store applies its write log again",
+                    path.display()
+                )))
+            }
+            Err(Bad::Bytes(why)) if spool => {
+                return Err(refuse(format!(
+                    "a pending span read back from the spool is damaged: file {}, {range}: {why}. This store has no write log (Durability::None): what it had not committed is lost",
+                    path.display()
+                )))
+            }
+            Err(Bad::Bytes(why)) => {
+                let record = back.record_of(at).map_or("the record is not known (a header before it cannot be read)".to_string(), |n| format!("record {n}"));
+                let what = format!("file {}, {record}, {range}: {why}", path.display());
+                let text = format!("The running writer read back a span that it had accepted, and the bytes in the write log are not the bytes it wrote: {what}. Found at {} (ms, Unix time).\n", now_ms());
+                // The mark first.
+                let marked = self.wal.lock().unwrap().mark_damaged(&text);
+                return Err(refuse(match marked {
+                    Ok(()) => format!("the write log is damaged: {what}. The store is marked (the file {DAMAGED} in its log folder) and does not open until an operator has acted: the error of the next open says how"),
+                    Err(e) => format!("the write log is damaged: {what}. THE MARK COULD NOT BE WRITTEN ({e}): the next open of this store gives up the damaged record and every accepted write after it in that file, without a word. Copy the folder before you open it again"),
+                }));
+            }
+        };
+        let span = serde_json::from_slice::<Span>(&bytes).map_err(|e| refuse(format!("a pending span read back from {}, {range}, has a good checksum and cannot be read: {e}", path.display())))?;
+        if spool {
+            count(2);
+        } else if self.opts.durability != Durability::None {
+            count(if self.opts.durability == Durability::Os { 0 } else { 1 });
+        }
+        if self.replaying {
+            count(3);
+        }
+        Ok(span)
+    }
+
+    /// The reference of every pending span, in the order of the queue (the order of the log).
+    fn pending_refs(&self) -> Result<Vec<Ref>> {
+        let mut refs = Vec::new();
+        for (trace_id, p) in &self.pending {
+            for x in p.facts.iter() {
+                let at = x.at.as_deref().ok_or_else(|| refuse(format!("the pending span {:?} of trace {trace_id:?} has no reference into the write log or the spool", x.span_id)))?;
+                refs.push(*at);
+            }
+        }
+        refs.sort_unstable_by_key(|r| (r.file, r.at));
+        Ok(refs)
+    }
+
+    /// `testing::read_back`.
+    fn read_pending(&mut self) -> Result<Vec<Span>> {
+        self.pending_refs()?.iter().map(|r| self.read_span(r)).collect()
+    }
+
+    /// `testing::READ_BACK`: every pending span, read back by its reference, is the span that `apply` got.
+    fn check_read_back(&mut self) -> Result<()> {
+        for r in self.pending_refs()? {
+            let got = self.read_span(&r)?;
+            let Some((want, oversized)) = self.kept.remove(&(r.file, r.at)) else {
+                return Err(refuse(format!("READ-BACK: the reference {r:?} of a pending span is the reference of no span that was applied")));
+            };
+            if !same_span(&got, &want) {
+                // The names of the fields only: a text can be megabytes.
+                let (a, b) = (serde_json::to_value(&got).unwrap_or_default(), serde_json::to_value(&want).unwrap_or_default());
+                let fields: Vec<String> = match (&a, &b) {
+                    (serde_json::Value::Object(a), serde_json::Value::Object(b)) => a.iter().filter(|(k, v)| b.get(String::as_str(k)) != Some(*v)).map(|(k, _)| k.clone()).collect(),
+                    _ => Vec::new(),
+                };
+                return Err(refuse(format!(
+                    "READ-BACK DIFFERS: the span {:?} of trace {:?} that was applied is not the span read back by its reference {r:?} (read back: span {:?} of trace {:?}); fields that differ: {fields:?} (none: the two have the same JSON, and differ in a value that JSON does not tell apart)",
+                    want.span_id, want.trace_id, got.span_id, got.trace_id
+                )));
+            }
+            if oversized {
+                self.read_back[4].fetch_add(1, Relaxed);
+                testing::READ_BACK_DONE[4].fetch_add(1, Relaxed);
+            }
+        }
+        self.kept.clear(); // what is left: spans that an `upsert` or a `delete_trace` took away
+        Ok(())
+    }
+
     fn commit(&mut self) -> Result<u64> {
+        if let Some(hold) = self.hold.take() {
+            hold.wait();
+        }
         let res = self.commit_inner(false, None);
         if res.is_err() {
             self.forget();
@@ -1228,13 +1446,15 @@ impl Writer {
         }
         let record = match self.opts.durability {
             Durability::None => None,
-            _ => Some(Wal::encode(&OpRef::DropBefore(cutoff))?),
+            _ => Some(Wal::encode(&OpRef::DropBefore(cutoff), false)?),
         };
         // The locks in the order of the callers (`Store::submit`).
         let mut wal = self.wal.lock().unwrap();
         let tx = self.tx.lock().unwrap();
         if let Some(tx) = tx.as_ref() {
-            let seq = wal.append(record)?;
+            // An append that fails: the log refuses every later record by itself (`Wal::append`), and the error
+            // fails the store (`run`).
+            let seq = wal.append(record)?.seq;
             let _ = tx.send(Msg::Drop { seq, cutoff, ack: None });
         }
         Ok(())
@@ -1264,6 +1484,9 @@ impl Writer {
     /// touched traces are the cut ones, and their spans before the cutoff no longer count. Or it is a delete
     /// (`delete_traces`): no trace is touched, the saved sums lose what the deleted spans gave them.
     fn commit_inner(&mut self, traces_only: bool, alone: Option<Alone>) -> Result<u64> {
+        if self.check {
+            self.check_read_back()?;
+        }
         let (dropped, erased, taken) = match alone {
             Some(Alone::Drop(d)) => (Some(d), None, HashMap::new()),
             Some(Alone::Delete(nums, taken)) => (None, Some(nums), taken),
@@ -1325,7 +1548,8 @@ impl Writer {
                 facts.retain(|x| x.started_at >= d.cutoff, self.big_from);
             }
             let from = facts.slots.len(); // the new spans come after the ones that stay
-            for x in std::mem::take(&mut p.facts.slots).into_iter().flatten() {
+            for mut x in std::mem::take(&mut p.facts.slots).into_iter().flatten() {
+                x.at = None; // the reference goes at the commit: the index holds the span from here on
                 testing::work(1, 1);
                 deltas.entry(RowKey::of(&x)).or_default().add(&x, 1);
                 facts.push(x, self.big_from);
@@ -1540,12 +1764,12 @@ impl Writer {
                 },
             };
             match msg {
-                Some(Msg::Op { seq, bytes, op }) => {
+                Some(Msg::Op { at, bytes, op }) => {
                     if shared.failed.lock().unwrap().is_none() {
-                        if let Err(e) = self.apply(op) {
+                        if let Err(e) = self.apply(op, at, bytes > self.opts.max_queued_bytes) {
                             fail(&shared, &e);
                         }
-                        self.applied_seq = seq;
+                        self.applied_seq = at.seq;
                     }
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
@@ -1605,6 +1829,11 @@ impl Writer {
                         Some(e) => Err(e),
                         None => self.purge_end().inspect_err(|e| fail(&shared, e)),
                     };
+                    let _ = ack.send(res);
+                }
+                Some(Msg::ReadBack(ack)) => {
+                    // Also for a store that has failed: a test reads what is still pending then.
+                    let res = self.read_pending().inspect_err(|e| fail(&shared, e));
                     let _ = ack.send(res);
                 }
                 Some(Msg::Flush(ack)) => {
@@ -2145,6 +2374,14 @@ pub struct Store {
     mask: Option<Mask>,
     /// `testing::CUT_TEXTS` of the thread that opened the store: its writes cut long texts into pieces.
     cut: bool,
+    /// The store keeps a reference for each pending span (docs/DESIGN-PIECES.md 3.2, 3.8): it has pieces or makes
+    /// them, or `testing::READ_BACK` is on. Its log records come with the place of each span, and with
+    /// `Durability::None` its spans go to the spool.
+    refs: bool,
+    /// `testing::READ_BACK`: a write also gives the writer thread its spans, for the check before each commit.
+    keep: bool,
+    /// `testing::read_back_counts`.
+    read_back: Arc<[std::sync::atomic::AtomicU64; 6]>,
     /// `testing::SCAN_SEARCH`: a text condition is answered by the scan search for every span with a cut text
     /// (query.rs `build`). The writer's view of the store has the same switch.
     pub(crate) scan: Arc<ScanState>,
@@ -2183,6 +2420,26 @@ struct Front {
 /// The callers' end of the queue to the writer thread. The thread ends when this is empty and the queue is too, so
 /// the thread itself holds only this, never a sender of its own.
 type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
+
+impl Front {
+    /// Appends a record (or takes a number) for a caller that holds the lock of the log.
+    ///
+    /// The second look at the failed state of the store, under that lock: a caller that passed its first look
+    /// while the append of another caller failed must not append after the part of a record that is in the file
+    /// now, and must not be answered with success. And an append that fails here fails the store while the lock is
+    /// still held: set after the lock is free, a caller could get the lock in between. (Before, an append that
+    /// failed left the store open, and the next record went into the file after the cut one: at the next open the
+    /// cut record ended its file, and that accepted write was gone. Test
+    /// `inflight_submit_after_partial_append_is_refused`.)
+    fn append(&self, wal: &mut Wal, record: Option<Record>) -> Result<Appended> {
+        if let Some(m) = self.shared.failed.lock().unwrap().clone() {
+            return Err(refuse(format!("the store's writer failed earlier: {m}")));
+        }
+        wal.append(record).inspect_err(|e| {
+            self.shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
+        })
+    }
+}
 
 fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
@@ -2259,6 +2516,8 @@ impl Store {
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
             refuse_unfinished_download(&path)?;
+            // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.
+            crate::wal::refuse_damaged(&path)?;
             if !path.join("meta.json").exists() {
                 return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
             }
@@ -2271,6 +2530,9 @@ impl Store {
         // One writer, before this open reads or changes anything in the folder.
         let mut lock = WriterLock::acquire(&path)?;
         refuse_unfinished_download(&path)?; // under the lock: a download holds the lock while it runs
+        // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer lock,
+        // and before anything reads or changes the log. (`Wal::open` looks again.)
+        crate::wal::refuse_damaged(&path)?;
         let cut = testing::CUT_TEXTS.get();
         let scan = ScanState::new();
         let commits = Arc::new(Commits::default());
@@ -2304,16 +2566,24 @@ impl Store {
         let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
         let executor = search_executor()?;
         testing::hold(1);
+        let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
+        let (refs, check);
         let front = {
             // The writer locks FIRST. `Wal::open` deletes log files that the last commit covers and starts a new one:
             // a second writer on a live store must be refused before it gets there. It once opened the log with
             // the commit number it had read a moment before, saw a gap, and deleted the log file of the live store.
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
-            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk)?;
+            let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
+            // A store that has pieces or makes them keeps a reference for each pending span: its log records come
+            // with the place of each span, and with no log its spans go to a spool. A store with no piece runs
+            // as it always did: no reference, no spool (docs/DESIGN-PIECES.md 3.2, 3.8, 9).
+            check = testing::READ_BACK.get();
+            refs = cut || next_piece > 0 || check;
+            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None)?;
+            let back = refs.then(|| wal.read_back());
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
-            let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
             remove_unfinished(&tindex, &tpath)?;
             remove_unfinished(&index, &path)?;
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
@@ -2371,9 +2641,18 @@ impl Store {
                     prices: None,
                     mask: None,
                     cut: false,
+                    refs: false,
+                    keep: false,
+                    read_back: read_back.clone(),
                     scan: scan.clone(),
                 },
                 opts: opts.clone(),
+                back,
+                check,
+                kept: HashMap::new(),
+                read_back: read_back.clone(),
+                replaying: true,
+                hold: None,
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the
@@ -2383,12 +2662,12 @@ impl Store {
                 w.repair(trace_seq)?;
             }
             let replayed = !replay.is_empty();
-            for (seq, op) in replay {
+            for Replayed { seq, op, file, at, spans: places } in replay {
                 if seq <= w.committed_seq {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
-                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, cut)?.1,
+                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, cut, places, check)?.1,
                     Op::Scores(scores) => Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?),
                     Op::DeleteTrace(id) => Prepared::DeleteTrace(id),
                     Op::DropBefore(cutoff) => {
@@ -2400,12 +2679,14 @@ impl Store {
                         continue;
                     }
                 };
-                w.apply(op)?;
+                w.apply(op, Appended { seq, file, at }, false)?;
                 w.applied_seq = seq;
             }
             if fresh || replayed {
                 w.commit()?;
             }
+            w.replaying = false;
+            w.hold = testing::take_hold(1); // after the commits of this open: it is for a commit of the writer thread
             *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
@@ -2436,6 +2717,9 @@ impl Store {
             prices: opts.prices,
             mask,
             cut,
+            refs,
+            keep: check,
+            read_back,
             scan,
         })
     }
@@ -2484,6 +2768,9 @@ impl Store {
             prices: None,
             mask: None,
             cut: false,
+            refs: false,
+            keep: false,
+            read_back: Arc::default(),
             scan: ScanState::new(),
         })
     }
@@ -2505,14 +2792,16 @@ impl Store {
 
     /// Puts one write in the log and in the queue to the writer thread.
     /// The log record of a write, or None when the log is off. Made outside every lock: it is the slow part.
-    fn record(&self, op: &OpRef<'_>) -> Result<Option<Vec<u8>>> {
-        match self.front.as_ref().map(|f| f.durability) {
-            None | Some(Durability::None) => Ok(None),
-            Some(_) => Ok(Some(Wal::encode(op)?)),
+    /// With no log: only the spans of a store that keeps references get a record, for the spool.
+    fn record(&self, op: &OpRef<'_>) -> Result<Option<Record>> {
+        let Some(f) = &self.front else { return Ok(None) };
+        if f.durability == Durability::None && !(self.refs && matches!(op, OpRef::Spans { .. })) {
+            return Ok(None);
         }
+        Ok(Some(Wal::encode(op, self.refs)?))
     }
 
-    fn submit(&self, bytes: usize, record: Option<Vec<u8>>, op: Prepared) -> Result<()> {
+    fn submit(&self, bytes: usize, record: Option<Record>, op: Prepared) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         if let Some(m) = f.shared.failed.lock().unwrap().clone() {
             return Err(refuse(format!("the store's writer failed earlier: {m}")));
@@ -2529,13 +2818,14 @@ impl Store {
             }
             *queued += bytes;
         }
+        testing::hold_here(2);
         let sent = (|| {
             let mut wal = f.wal.lock().unwrap();
             let wait = record.is_some() && wal.sync();
-            let seq = wal.append(record)?;
+            let at = f.append(&mut wal, record)?;
             let tx = f.tx.lock().unwrap();
-            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Op { seq, bytes, op }).map_err(|_| refuse("the store's writer has stopped".into()))?;
-            Ok((wait.then(|| wal.flusher.clone()), seq))
+            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Op { at, bytes, op }).map_err(|_| refuse("the store's writer has stopped".into()))?;
+            Ok((wait.then(|| wal.flusher.clone()), at.seq))
         })();
         match sent {
             // Durability::Disk: wait until the record is on disk, with no lock held. One flush serves every
@@ -2599,8 +2889,9 @@ impl Store {
             return Ok(0);
         }
         // The log record is made from the spans before they are turned into documents (which uses them up).
-        let record = self.record(&OpRef::Spans { replace, spans: &spans })?;
-        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.cut)?;
+        let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
+        let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
+        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.cut, places, self.keep)?;
         self.submit(bytes, record, op)?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let Some((m, tally)) = masked {
@@ -2673,7 +2964,7 @@ impl Store {
             let mut wal = f.wal.lock().unwrap();
             let tx = f.tx.lock().unwrap();
             let tx = tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?;
-            let seq = wal.append(record)?;
+            let seq = f.append(&mut wal, record)?.seq;
             tx.send(Msg::Drop { seq, cutoff, ack: Some(ack) }).map_err(|_| refuse("the store's writer has stopped".into()))?;
         }
         answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
@@ -2795,8 +3086,10 @@ impl Drop for Store {
 }
 
 /// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `cut`: long
-/// texts are cut into pieces (`testing::CUT_TEXTS`), here on the caller's thread.
-fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool) -> Result<(usize, Prepared)> {
+/// texts are cut into pieces (`testing::CUT_TEXTS`), here on the caller's thread. `places`: of the spans in their log
+/// record. `keep`: `testing::READ_BACK`.
+fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
+    let kept = if keep { spans.clone() } else { Vec::new() };
     let mut bytes = 0;
     let mut cutter = cut.then(|| Cutter::new(crate::cut::TARGET));
     let items = spans
@@ -2811,7 +3104,7 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool) ->
             Ok((trace_id, fact, text, doc, pieces))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok((bytes, Prepared::Spans { replace, items }))
+    Ok((bytes, Prepared::Spans { replace, items, places, kept }))
 }
 
 #[cfg(test)]
@@ -2866,7 +3159,7 @@ mod tests {
             {
                 // The record of a delete, with no message to the writer thread: as if the store stopped before it ran.
                 let f = st.front.as_ref().unwrap();
-                f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::Delete(&what))?))?;
+                f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::Delete(&what), false)?))?;
             }
             st.write(vec![of("late", "a", 9, "ann"), of("committed", "z", 10, "ann")])?; // of ann too, written after the delete
             crash_copy(&dir, &copy)?;
@@ -2908,7 +3201,7 @@ mod tests {
         {
             // The record of a drop, with no message to the writer thread: as if the store stopped before it ran.
             let f = st.front.as_ref().unwrap();
-            f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::DropBefore(HOUR_MS))?))?;
+            f.wal.lock().unwrap().append(Some(Wal::encode(&OpRef::DropBefore(HOUR_MS), false)?))?;
         }
         st.write(vec![span("late", "a", 8)])?; // an old span, written after the drop
         crash_copy(&dir, &copy)?;
