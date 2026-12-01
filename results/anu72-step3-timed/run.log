@@ -1,0 +1,80 @@
+Tue Dec  1 23:35:25 IST 2026 start; new 5f8e5aa; old 5220396
+23:36:02 START r1 old small  load={ 4.08 3.31 3.45 } builds=0
+23:36:24 END rc=0 r1 old small 
+23:36:24 START r1 new small  load={ 3.31 3.19 3.40 } builds=0
+23:36:45 END rc=0 r1 new small 
+23:36:45 START r2 old small  load={ 2.79 3.07 3.36 } builds=0
+23:37:05 END rc=0 r2 old small 
+23:37:05 START r2 new small  load={ 2.57 3.00 3.33 } builds=0
+23:37:25 END rc=0 r2 new small 
+23:37:25 START r3 old small  load={ 2.40 2.94 3.29 } builds=0
+23:37:45 END rc=0 r3 old small 
+23:37:45 START r3 new small  load={ 2.41 2.91 3.27 } builds=0
+23:38:06 END rc=0 r3 new small 
+23:38:06 START r4 old small  load={ 2.67 2.93 3.27 } builds=0
+23:38:26 END rc=0 r4 old small 
+23:38:26 START r4 new small  load={ 2.33 2.84 3.23 } builds=0
+23:38:46 END rc=0 r4 new small 
+23:38:46 START r5 old small  load={ 2.21 2.78 3.20 } builds=0
+23:39:07 END rc=0 r5 old small 
+23:39:07 START r5 new small  load={ 2.23 2.75 3.18 } builds=0
+23:39:27 END rc=0 r5 new small 
+23:39:27 START r1 old heavy  load={ 2.43 2.76 3.17 } builds=0
+23:40:21 END rc=0 r1 old heavy 
+23:40:21 START r1 new heavy  load={ 2.01 2.58 3.08 } builds=0
+23:41:13 END rc=0 r1 new heavy 
+23:41:13 START r2 old heavy  load={ 2.21 2.56 3.04 } builds=0
+23:42:05 END rc=0 r2 old heavy 
+23:42:05 START r2 new heavy  load={ 1.82 2.40 2.95 } builds=0
+23:42:58 END rc=0 r2 new heavy 
+23:42:58 START r3 old heavy  load={ 2.27 2.42 2.92 } builds=0
+23:43:50 END rc=0 r3 old heavy 
+23:43:50 START r3 new heavy  load={ 2.22 2.39 2.88 } builds=0
+23:44:42 END rc=0 r3 new heavy 
+23:44:42 START r1 old real-swe-smith  load={ 2.22 2.36 2.84 } builds=0
+23:44:55 END rc=0 r1 old real-swe-smith 
+23:44:55 START r1 new real-swe-smith  load={ 3.43 2.62 2.92 } builds=0
+23:45:07 END rc=0 r1 new real-swe-smith 
+23:45:07 START r1 old real-wildchat  load={ 3.60 2.68 2.94 } builds=0
+23:45:22 END rc=0 r1 old real-wildchat 
+23:45:22 STOP: not on AC power
+Tue Dec  1 23:45:37 IST 2026 start; new 5f8e5aa; old 5220396
+23:45:37 START r6 old real-swe-smith  load={ 2.93 2.61 2.91 } builds=0
+23:45:49 END rc=0 r6 old real-swe-smith 
+23:45:49 START r6 new real-swe-smith  load={ 2.71 2.58 2.89 } builds=0
+23:46:00 END rc=0 r6 new real-swe-smith 
+23:46:00 START r6 old real-wildchat  load={ 2.54 2.55 2.87 } builds=0
+23:46:15 END rc=0 r6 old real-wildchat 
+23:46:15 START r6 new real-wildchat  load={ 2.62 2.56 2.87 } builds=0
+23:46:29 END rc=0 r6 new real-wildchat 
+23:46:29 START r6 old small live load={ 2.50 2.53 2.86 } builds=0
+23:48:00 END rc=0 r6 old small live
+23:48:00 START r6 new small live load={ 3.88 2.96 2.99 } builds=0
+23:49:27 END rc=0 r6 new small live
+23:49:27 START r7 old real-swe-smith  load={ 3.50 3.06 3.02 } builds=0
+23:49:39 END rc=0 r7 old real-swe-smith 
+23:49:39 START r7 new real-swe-smith  load={ 3.35 3.04 3.01 } builds=0
+23:49:51 END rc=0 r7 new real-swe-smith 
+23:49:51 START r7 old real-wildchat  load={ 2.83 2.94 2.98 } builds=0
+23:50:05 END rc=0 r7 old real-wildchat 
+23:50:05 START r7 new real-wildchat  load={ 2.93 2.96 2.98 } builds=0
+23:50:19 END rc=0 r7 new real-wildchat 
+23:50:19 START r7 old small live load={ 2.66 2.90 2.96 } builds=0
+23:51:42 END rc=0 r7 old small live
+23:51:42 START r7 new small live load={ 3.97 3.28 3.10 } builds=0
+23:53:07 END rc=0 r7 new small live
+23:53:07 ALL DONE
+Tue Dec  1 23:53:32 IST 2026 start; new 5f8e5aa; old 5220396
+23:53:32 START r8 old small live load={ 3.73 3.52 3.22 } builds=0
+23:55:00 END rc=0 r8 old small live
+23:55:00 START r8 new small live load={ 4.23 3.72 3.32 } builds=0
+23:56:27 END rc=0 r8 new small live
+23:56:27 START r9 old small live load={ 3.79 3.73 3.36 } builds=0
+23:57:56 END rc=0 r9 old small live
+23:57:56 START r9 new small live load={ 3.95 3.81 3.42 } builds=0
+23:59:20 END rc=0 r9 new small live
+23:59:20 START r10 old small live load={ 3.10 3.61 3.38 } builds=0
+00:00:44 END rc=0 r10 old small live
+00:00:44 START r10 new small live load={ 4.50 3.89 3.51 } builds=0
+00:02:14 END rc=0 r10 new small live
+00:02:14 ALL DONE
