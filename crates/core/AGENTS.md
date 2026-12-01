@@ -4,6 +4,7 @@ Read the root `AGENTS.md` first. This file has the facts of the whole engine. Fo
 
 ```
 crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77); src/cut.rs: the cut of a long text into pieces, the one copy of the rules (D84); tests/pieces.rs: the file format of pieces, schema 10 (D80 to D82), and the cut with every piece own behind a test switch (ANU-72 build step 2, D84 to D88, F58)
+                    ANU-72 build step 3, gates 1 and 2 (F60, D90 to D96): schema 11; src/cut.rs also has the identity of a piece; src/scan.rs: the scan search of pieces behind a test switch, and the test-only list of the pieces of a store; tests/pieces.rs also has the gap of 64 with its guard and the scan search
 ```
 
 ## The store

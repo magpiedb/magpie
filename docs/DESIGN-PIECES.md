@@ -7,7 +7,8 @@
 | Build step 1 | The file format of schema 10, with nothing in it | **In the store** (F56, D80 to D82) |
 | Build step 2 | The cut, every piece own, behind the test switch `testing::CUT_TEXTS` | **In the store**, timed (F58, D84 to D88) |
 | Bench steps 1e, 1f | Stitches; one stitch for the first seam; small repeats stay own | **Measured and timed in the bench** (F57, F59, D83, D89) |
-| Build step 3 | Pointers: this document | DESIGN |
+| Build step 3, gates 1 and 2 | Schema 11, the gap of 64 with its guard, the helpers; the exact scan search behind the test switch `testing::SCAN_SEARCH` | **In the store** (F60, D90 to D96). Not timed |
+| Build step 3, gates 3 to 6 | Pointers: this document | DESIGN |
 
 **The old texts** are in git. Version 3: `git show 4671f4f:docs/DESIGN-PIECES.md`. Version 2: `git show d14c920:docs/DESIGN-PIECES.md`.
 
@@ -662,6 +663,7 @@ After each gate every test is green, `Options::pieces` is off by default, and **
 - **Planted bugs**: the guard counts positions that are not distinct; the guard allows 64; the size limit follows the gap; the hash has no length; the hash has no hour.
 - **Measured**: the store bytes of `small` and `heavy` against `main` (the four empty fields). Timed: `bench/magpie/run.sh small zstd9-b1048576` against `main`.
 - **Stop rule**: a load or a query more than 5% slower, or a store more than 0.1 point larger.
+- **Built (2026-12-01, F60, D90 to D92, D95).** Schema 11, the gap of 64 and the guard, the size limit as its own number, `cut::PieceHasher` with the hook `testing::PIECE_HASH`, `testing::pieces_of`, the feature `pieces-default` with `.github/release-check.sh`, the test of a value given as tokens. The store is 0.0008 points larger on `small` and 0.046 on `dev` (3 MB of raw). 12 planted bugs, all caught. **Not timed**: `results/anu72-step3/timed.sh`. What differs: the hasher is not called by the write path (no table yet); `an_equal_hash_is_not_an_equal_piece` is there in its form for the helper (`cut::tests::the_identity_of_a_piece`); a cut text still has `r_in` (2.2 is not built); the bytes are of `small` and `dev`; the feature also turns the cut switch on; the crate has no publish workflow, so its check is the mode `--manifests` of the script.
 
 ### Gate 2. The scan search, every piece still own
 
@@ -670,6 +672,7 @@ After each gate every test is green, `Options::pieces` is off by default, and **
 - **Planted bugs**: the scan drops the end bytes; it joins two values with a space; it takes the analyzer of the field for the query; `prefix` is run as `contains`; a candidate is left out when a query word is not in its word list.
 - **Measured**: nothing timed. The count of stored spans read.
 - **Stop rule**: one answer that differs from today's: stop.
+- **Built (2026-12-01, F60, D93, D94, D96).** `crates/core/src/scan.rs`, behind `testing::SCAN_SEARCH`. No answer differed: the model test asks every text query two times (about 5,000 text conditions in `model_cut`, of them about 2,700 with a scan that read a stored span), the whole core suite, the server, the packages, the benchmark answers and the crash test ran with the scan on, and the 11 queries of the count on `small` (914,622 cut texts) agree. 10 planted bugs, all caught. What differs: the count of what the scan read is for each store (`testing::scan_read`), not in `testing::WORK`; the bugs "drops the end bytes" and "joins two values with a space" change no answer and are caught only by that count; one small index takes up to 4 MB of the texts of a segment, not one text; the scan reads no dead document.
 
 ### Gate 3. Pointers, with the rebuild rule, the reads and the stored preview
 

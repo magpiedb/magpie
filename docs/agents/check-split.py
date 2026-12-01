@@ -23,6 +23,8 @@ FILES = (["AGENTS.md", "CLAUDE.md"]
 ALLOW = {
     '3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).':
         "the variant `zstd` is the old default (zstd 3, 16 KB blocks); the step now names the default, zstd9-b1048576",
+    "- Schema 10 (ANU-72 build step 1, D80 to D82, F56) is the file format of pieces. In every store of the product its 11 fields of pieces (`f::PIECE_COLUMNS`, `PIECE_ENDS`, `R_PIECE`, `PIECE_WORDS` in `span.rs`; the last 11 of the schema) are empty, no text is cut, and `Options::pieces` changes nothing. `Fields` has handles for the eight that build step 2 fills (`p`, `o`, `r`, `r_end`: input, output), none yet for `r_piece` and the words fields.":
+        "the file format is schema 11 since ANU-72 build step 3, gate 1 (F60): 15 fields of pieces, and `Fields` has a handle for each",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

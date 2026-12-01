@@ -2917,3 +2917,178 @@ Where the bytes of `small` went: only 46% of its seams are the first of their tw
 **Limits.** One machine. Throw-away indexes, no deletes, no `upsert`, no merge that changes the order of documents. The bench's needles. `contains` with several pieces and `prefix`: not in the bench.
 
 **Decision: D89.**
+
+## F60. Pieces, build step 3, gates 1 and 2: schema 11 is in the store with nothing in it, the gap is 64 positions with a guard, and an exact scan search gives today's answers on every cut text
+
+**Status: BUILT and TESTED. Bytes MEASURED. Times NOT measured** (the commands are at the end). Date: 2026-12-01. Ticket ANU-72. Base: `main` at `5220396`. Design: `docs/DESIGN-PIECES.md` version 4, section 13, gates 1 and 2. Decisions D90 to D96. One machine.
+
+**What it is.** The first two of the six gates of build step 3 ("keep a repeated piece of text once"). They make no pointer. No store of the product changes what it does: no text is cut, `Options::pieces` still does nothing, and both new searches are behind test switches. Gates 3 and later (pointers, the table, held writes, the rebuild, the fast search) are NOT built: the review blocked them, and version 5 of the design is being written.
+
+- **Gate 1** puts the file format of the pointers into the store before the code that uses it (schema 11), makes the gap between two runs of pieces small (64 positions, with a guard), and adds the helpers that the next gates test with.
+- **Gate 2** builds the exact, slow search that will be the reference of the fast search: for a span with a cut text it puts the whole text together and runs today's query on it. With every piece still own, today's search knows the right answer for every span, so the scan can be proved against it now, before a pointer exists.
+
+**What was built.**
+
+| Part | Gate | Where | What it does |
+|---|---|---|---|
+| Schema 11 | 1 | `crates/core/src/span.rs` (`schema`, `f::PIECE_STITCHES`, `f::PIECE_PREVIEWS`, `SCHEMA_VERSION`) | Four more fields on span documents, the last four of the schema, empty in every document: `x_in`, `x_out` (words with positions, no fieldnorms, not stored; the tokenizer name is `raw`, because every value will be given as tokens) and `pv_in`, `pv_out` (stored only). `Fields` has a handle for each field of pieces. A store of schema 10 is refused at `open` |
+| The gap of 64 | 1 | `crates/core/src/tokenizer.rs` (`GAP`) | An empty value of a text field (a gap between two runs of own pieces) takes 64 positions, not 4,096. No store has an empty value |
+| The guard | 1 | `Store::build` in `crates/core/src/query.rs` | A part of a text query that leaves out 64 positions or more between two words that follow each other is refused (`InvalidQuery`). 63 are answered. A position is left out where the query has a word too long to index |
+| The size limit | 1 | `MAX_PHRASE_POSITIONS` in `query.rs` | Still 4,096 positions (D82), now a number of its own. It is checked before the guard |
+| The identity of a piece | 1 | `crates/core/src/cut.rs` (`PieceId`, `PieceHasher`), `testing::PIECE_HASH` | A hash of 128 bits (two SipHash values with keys of their own, in memory only) and the length. The hour, the length and the bytes go into the hash. A hash of a cut text over its pieces and its end bytes. A test hook gives chosen pieces one hash. **No writer calls it yet** |
+| The list of pieces | 1 | `crates/core/src/scan.rs` (`pieces_of`), `testing::pieces_of` | For every live span, read from the index and not from the writer's memory: the own numbers, the end positions and gaps, the recipe, the pointers (`r_piece`), the words of W, the slots with a stitch, the stored preview, the lengths of the values, the end bytes |
+| The query of the store on another index | 1 | `testing::query` | Gives the index query that `Store::build` makes for a filter, so that a test can run it on documents made by hand |
+| The test feature | 1 | `crates/core/Cargo.toml` (`pieces-default`), `testing::PIECES_DEFAULT` | `Options::default().pieces` is true, and every store starts with the cut switch on. For runs of whole suites |
+| The release check | 1 | `.github/release-check.sh`, the three workflows | Refuses a built library or a wheel that has the mark of the test feature, and a `Cargo.toml` that turns it on. Both release workflows run it. The CI job `a_release_refuses_the_test_feature` proves it |
+| The scan search | 2 | `crates/core/src/scan.rs` (`Scan`), `Store::build` | With the switch on, each part of a text condition on `input` and on `output` is today's query, wrapped. In a segment, today's query is asked first. Its answer stays for the spans with no cut text in the field. Each live span with a cut text is answered by a scan alone: its whole text is read from its stored document (all values, then the end bytes), put into a small index in memory with the store's schema and the analyzer of the text fields, and the same query runs on it |
+| The switch | 2 | `testing::SCAN_SEARCH`, `testing::scan_search`, `MAGPIE_TESTING_SCAN_SEARCH=1` | Per thread for a store that the thread opens; on the store itself, so that it also holds for the query of a delete by filter, which the writer thread builds; can be changed for one open store |
+| The counts of the scan | 2 | `testing::scan_read`, `testing::text_sum` | For each store: the stored spans the scan read, the bytes of their texts, and a sum over the texts |
+| The bench's schema | 1 | `bench/magpie/src/pieces/index.rs` | The bench takes the store's `x_in` and `x_out` and changes their options in their place (its own tokenizer), as it does for the words fields. It keeps its own gap of 4,096 positions: no number of the bench changes |
+
+**Why no answer changes in gate 1.** Every document is written as before: the four new fields get no value, and no store writes an empty value, so the smaller gap is in no index. One query is new as an error: a part with 64 or more words too long to index (256 bytes or more each) in a row between two of its words. It was answered up to 4,095 positions and is now refused. With 63 it is answered as before, and it finds the text that has those words (tested on a store).
+
+**Why the guard is at 64.** On documents made by hand (the store's schema and analyzer; two runs of words with an empty value between them), Tantivy's own `PhraseQuery` and `RegexPhraseQuery` with `n` positions left out between a word before the gap and a word after it were run for `n` from 0 to 69. They match over the gap at `n` = 64 and at no other `n`. With a word too long to index on both sides of the gap, the first match is at 66. So a query that leaves out fewer than 64 positions cannot match over a gap, and the guard refuses the rest (`a_hole_of_63_64_65`, `long_words_on_both_sides_of_a_seam`).
+
+**Why the scan gives today's answer.** The cut does not change the words and positions of a text (F58: the words of the pieces, one after the other, are the words of the text). So today's query on the whole text of a span, alone in a small index, matches when today's query matches the span in the store. The scan uses no second copy of the match rules: `prefix("fund")` does not find `refund`, two words at one position stay two requirements, and the count of the words that patterns match is Tantivy's. The limit of that count (16,384 words in a segment) cannot give another error than today: today's query is asked first for the segment, and the small index holds words of that segment only.
+
+**What no answer can show.** Two bugs that the design asks to plant in the scan change no answer: a scan that leaves out the end bytes of a text, and a scan that puts a space between two values. The end bytes hold no word, and a cut is never inside a word. So the scan counts what it put together, and a test compares the count, the bytes and a sum over the texts with the texts it wrote (`the_scan_reads_each_cut_text_whole`). Both bugs are caught there and nowhere else.
+
+**Tests, the switches OFF** (every store of the product). All on the final code of this step, on this machine. Each result was read from its log, not from an exit code.
+
+| Suite | Command | Result |
+|---|---|---|
+| Core: unit, smoke, model, the others | `cargo test --release -p magpiedb -- --test-threads=4` | 181 passed, 0 failed, 11 ignored (the ignored ones are tools that need a store or a file). The model test: 19 of 19. `tests/pieces.rs`: 21 of 21 (13 before). The unit tests: 57 (55 before) |
+| Server | `cargo test --release -p magpie-server` | 54 passed, 0 failed (S3: next row) |
+| S3 on MinIO | `MINIO_BIN=/tmp/magpie-anu67/minio S3_TESTS=require cargo test --release -p magpie-server --test s3` | 8 passed, 0 failed |
+| Node package | `(cd bindings/node && npm ci && npm run build && npm test)` | 273 passed, 0 failed (270 before; the three new shared examples) |
+| Python package | the command of `docs/agents/commands.md` | 24 tests, OK |
+| The 8 checks through Node and Python | `node bench/node/run.mjs dev`, `python bench/python/run.py dev` | 9 lines `ok=true` each, 0 `ok=false` |
+| Benchmark answers, `dev` | `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks right (Q1 to Q8, Q12 to Q23) |
+| Benchmark answers, `dev`, live | `bench/magpie/run.sh dev zstd9-b1048576 live` | 8 of 8 queries and 4 of 4 live checks right |
+| Benchmark answers, `small` | the same with `small` (the load of the byte compare) | 22 of 22 right, with this branch and with `main` at `5220396` |
+| Import proof | `bench/import/run.sh dev 256` | 8 of 8 checks right, the export of the imported store equal to the export of the direct load (same sha256), 0 lines refused |
+| Crash test | `magpie-stress crash --durability disk --n 20`, `--durability os --n 20` | pass, pass: 20 kills each (7 and 9 between the two commits), 0 of 416 and 0 of 1,031 acknowledged writes lost |
+| The bench of ANU-72 | `cargo test --release -p magpie-bench`; `DATA=$PWD/data bench/magpie/pieces1e.sh dev` | 11 passed, 0 failed; exit 0, every check of the result file right (0 needles with a wrong answer; Q1, Q2, Q3 and Q12 right) |
+| No warning | `cargo check --workspace --all-targets` | 0 warnings, 0 errors |
+| The release check | `.github/release-check.sh --self-test` | pass: the Node binding built without the feature is accepted, built with `--features magpiedb/pieces-default` it is refused; also after `strip -x`. A file that is not there: exit 2 |
+
+**Tests, the cut switch ON** (`MAGPIE_TESTING_CUT_TEXTS=1`, `CUT=1`, `--cut`), **and the cut switch with the scan search ON** (also `MAGPIE_TESTING_SCAN_SEARCH=1`: every text condition of every test is then answered by the scan for each span with a cut text).
+
+| Suite | Cut on | Cut and scan on |
+|---|---|---|
+| Core, the whole suite | 181 passed, 0 failed, 11 ignored | 181 passed, 0 failed, 11 ignored. The scan then answers in the privacy test, the mask test, the previews, the exports and all 19 model tests |
+| Server | 54 passed, 0 failed | 54 passed, 0 failed |
+| S3 on MinIO | 8 passed, 0 failed, in two of three runs. In the first run `gc_and_a_slow_reader` failed: "POST /v1/purge: Connection reset by peer". See "Bugs found" below | 8 passed, 0 failed |
+| Node package (`npm test`) | 273 passed, 0 failed | 273 passed, 0 failed |
+| Python package | 24 tests, OK | 24 tests, OK |
+| The 8 checks through Node and Python | 9 lines `ok=true` each | 9 lines `ok=true` each |
+| Benchmark answers, `dev` | 22 of 22 right | 22 of 22 right |
+| Benchmark answers, `dev`, live | 8 of 8 and 4 of 4 right | 8 of 8 and 4 of 4 right |
+| Import proof, `dev` | 8 of 8 right, the two exports equal (the sha256 of the run with the switches off), 0 refused | the same |
+| Crash test, disk | pass: 20 kills (7 between the two commits), 0 of 312 lost; 2,097 texts cut into 7,476 pieces | pass: 20 kills (2 between the two commits), 0 of 279 lost; 1,957 texts, 7,095 pieces |
+| Crash test, os | pass: 20 kills (8 between), 0 of 792 lost; 5,306 texts, 19,612 pieces | pass: 20 kills (2 between), 0 of 311 lost; 2,097 texts, 7,476 pieces |
+
+The six crash results are in `results/anu72-step3/stress-crash-<off, cut, cutscan>-<disk, os>.json` (the line that the tool printed; its own files had a temporary tag and are not kept). The result files of the benchmark runs and of the import proof were written outside `results/`: their times are from a busy machine and are not results.
+
+With the scan search on, the S3 test `cache_stays_under_its_limit` fetched 324,598,783 bytes from the bucket for its 120 searches (10,313,962 with the cut switch alone): the scan reads every stored span with a cut text. This is the cost the design names for the scan, seen once; it is a count of one run, not a measurement.
+
+**The model test: every text query two times** (`check_scan`, `crates/core/tests/model.rs`). After the reference agreed with today's search, each query that has a text condition anywhere (a count, a list, a list by pages, a trace query with span conditions or a root condition, an aggregate, a session query, a sum of scores) runs again on the same store with the scan search on, and the answer must again be the reference's. This holds for all 19 model tests; only the stores of `model_cut` have cut texts, so only there does a scan read a stored span. `model_cut` alone, one run (the counts move by a few percent from run to run, as in F58):
+
+| Mode of the text condition | Checked two times | Of them with a scan that read a stored span |
+|---|---|---|
+| `words` | 941 | 472 |
+| `phrase` | 1,046 | 737 |
+| `contains`, one piece | 607 | 403 |
+| `contains`, several pieces | 534 | 354 |
+| `prefix`, one piece | 300 | 254 |
+| `prefix`, several pieces | 326 | 242 |
+| `errorText` (in a filter with other conditions; the error text itself is never cut) | 1,242 | 217 |
+| The queries over a cut of a live text (`Gen::cut_needles`): phrase, words, `contains`, `prefix` | 477, 222, 228, 214 | 467, 218, 220, 204 |
+| New: one word of a cut text, as `prefix` (without its last character) and as `contains` (without its first and last) | 219, 257 | 213, 248 |
+
+**Every answer of the scan search was the answer of today's search and of the reference. The stop rule of gate 2 (one answer that differs) was not met.** The test fails when a mode has fewer than 12 checks with a scan that read a stored span. The first run of this floor failed: the generator's own queries had 9 `prefix` queries of one word on stores with cut texts (6 with a read). So `cut_needles` now also asks for one word of a cut text, 4 times at each commit (219 and 257 above, all found a span). They take their random numbers from an `Rng` of their own: every case of build step 2 takes the numbers it had (D96).
+
+**The other new tests.**
+- `crates/core/src/cut.rs`: `the_identity_of_a_piece` (the same bytes in the same hour are one piece; other bytes, another hour, an hour before 1970 are another; 20,000 pieces have 20,000 hashes; another hasher has other keys; with the hook, two unequal pieces of one length and one hash are one piece, which is what a collision does, and of unequal length two; the hash of a text changes with the order of its pieces, with a piece less, with its end bytes, with the hour, and with the length of a piece).
+- `crates/core/src/scan.rs`: `the_list_of_pieces_reads_what_the_index_has`. Documents made by hand in an index with the store's schema: a value given as tokens (`add_pre_tokenized_text`) keeps its positions in `x_in` and `x_out` (the positions 14, 15, 16, 79, 80 of one document, 35 and 159 of another, read back from the span lists); and the list of pieces gives the pointers, a recipe that is not the own numbers, a gap, the words of W, the slots with a stitch and a stored preview. A dead document is not in the list.
+- `crates/core/tests/pieces.rs`, gate 1: `a_hole_of_63_64_65` (on a store and on documents made by hand; as `phrase`, `contains` and `prefix`; in `errorText`; in a filter tree and in a trace query; two holes of 63 in one phrase are answered; a word after a JSON escape, which is two words at one position, is no hole; a phrase of 100 positions is answered), `long_words_on_both_sides_of_a_seam`, `the_list_of_pieces_of_a_store` (with the cut switch: the own numbers follow each other, the recipe is the own numbers, the end positions are the cutter's, the values are the pieces; a replaced span is there once; a store that cuts nothing has plain rows). `a_phrase_has_a_limit` has new texts: few words on many positions with holes of 63, because a hole of 4,093 is now refused by the guard.
+- `crates/core/tests/pieces.rs`, gate 2: `pointer_only_refund_policy` in its form with no pointer (a text that the store cuts right between `refund` and `policy`, so the two words are in two values: found by `contains("fund pol")` and `prefix("ref")`, not by `prefix("fund")`; also a query that ends with a word too long to index; each count by both searches, and the scan read each of the 7 cut texts once for each part), `escape_variants_at_one_position` (12 queries with JSON escapes: a store that cut nothing, a store that cuts, and its scan search give the same count), `the_scan_reads_each_cut_text_whole` (above; also: a dead version of a span is not read, a condition on the error text reads nothing, two parts read each text between one and two times), `a_scan_of_more_text_than_one_small_index` (one segment with 6 MB of cut text: the scan uses two small indexes), `the_scan_search_answers_every_call` (two stores with the same spans, one with the scan: counts, lists by pages with previews, trace queries with span and root conditions, an aggregate, the export with a filter, for 8 texts; then a delete by filter with a text condition: the same report, and the same spans stay).
+- `testdata/query-examples.json`: three cases (63 long words in a row: answered; 64: the error; the same for `contains`). The server, Node and Python run them.
+
+**Planted bugs.** 22 bugs of this step, planted one at a time by a script (`results/anu72-step3/plant.py`); the result is `results/planted-bugs-anu72-step3.jsonl`. **All 22 failed a test.** Each bug ran three sets of tests: `unit` (the unit tests of `cut.rs`, `span.rs`, `tokenizer.rs`, `scan.rs`), `pieces` (`tests/pieces.rs`) and `model_cut`.
+
+| Bugs | What | Caught by |
+|---|---|---|
+| 1 to 3, the design's of gate 1 | The guard counts positions that are not distinct (two words at one position are taken as neighbours: the hole is -1, which wraps in a release build); the guard allows 64; the size limit follows the gap | 1: `a_hole_of_63_64_65`, `escape_variants_at_one_position`, `model_cut`. 2: `a_hole_of_63_64_65`. 3: that test, `a_phrase_has_a_limit`, `long_words_on_both_sides_of_a_seam` |
+| 4 and 5, the design's of gate 1 | The hash has no length (planted as: the identity has no length); the hash has no hour | `the_identity_of_a_piece` |
+| 6 to 12, more of gate 1 | The guard is off; the gap is still 4,096; the gap is 63 and the guard says 64; the hash of a text has no length of its pieces; the stitch fields keep no positions; the list of pieces has the dead documents; the list takes a slot as 16 positions | 6 and 7: `a_hole_of_63_64_65`. 8: that test, `long_words_on_both_sides_of_a_seam`, two unit tests of the analyzer. 9: `the_identity_of_a_piece`. 10 to 12: `the_list_of_pieces_reads_what_the_index_has` (10 also `the_fields_of_pieces`, 11 also `the_list_of_pieces_of_a_store`) |
+| 13 and 14, the design's of gate 2 | The scan drops the end bytes; it joins two values with a space | `the_scan_reads_each_cut_text_whole` only: no answer changes |
+| 15 to 17, the design's of gate 2 | The scan search takes the analyzer of the field for the query; `prefix` is run as `contains`; a candidate is left out when a query word is not in its word list | `pointer_only_refund_policy` and `model_cut` (17 also `escape_variants_at_one_position` and `a_scan_of_more_text_than_one_small_index`) |
+| 18 to 22, more of gate 2 | The scan reads the dead documents; the answers of the first small index of a segment are lost when a second one starts; the scan of the output reads the input; the candidates of the output are the spans with a cut input; the error text is scanned as if it were the input | 18: `the_scan_reads_each_cut_text_whole`. 19: `a_scan_of_more_text_than_one_small_index`. 20 and 22: tests of `tests/pieces.rs` and `model_cut`. 21: `pointer_only_refund_policy` and the count of the scan |
+
+**The 38 bugs of build steps 1 and 2 were planted again** on the code of this step (`results/anu72-step2/plant.py`; rows with `"step": 2` in the same result file): this step changed the text code of `Store::build`, the gap of the analyzer, and the queries of `Gen::cut_needles`. **All 38 failed a test again**, each by the sets of tests that caught it in F58; one (the gap of an empty value one position short) now also fails `tests/pieces.rs`.
+
+Two things that are not bugs a test can see, said here so that nobody looks for them: a scan that keeps today's answer for a cut text too (the scan must answer alone, or a wrong scan could hide behind today's search) gives the same answers when the scan is right, and a small index with the plain analyzer differs from one with the analyzer of the text fields only by the end mark, which no query can name. The first is held by bugs 13 to 22: each of them is a wrong scan, and each fails a test, which it could not if today's answer were kept.
+
+The first run of the script stopped while bug 11 compiled: the build was ended from outside (exit -15), with no test result. Bugs 11 to 22 ran again in a second copy of the checkout.
+
+**Bytes: what the four empty fields cost.** One load of each data set with `main` at `5220396` (schema 10) and with this branch (schema 11, both switches off), back to back: `bench/magpie/run.sh <data set> zstd9-b1048576` (the load, then the extra load), then `disk::parts`. All answers of the four loads were right (22 of 22 each). Files: `results/anu72-step3/parts-<data set>-<main, new>.json`, `bytes.json` (made by `bytes.py`). No times.
+
+| | `small` (1,132,541,551 raw bytes) | `dev` (3,147,583 raw bytes) |
+|---|---|---|
+| Store, `main` | 604,997,308 bytes (0.534194 of raw) | 2,604,209 (0.827368) |
+| Store, this branch | 605,005,971 bytes (0.534202 of raw) | 2,605,666 (0.827831) |
+| Difference | **+8,663 bytes: 0.0008 points of raw** | **+1,457 bytes: 0.046 points of raw** |
+| Of it: `x_in`, `x_out` in both indexes (Tantivy's count by field) | 450 (5 segments in each index) | 0 (1 segment in each) |
+| Of it: `pv_in`, `pv_out` | 0 | 0 |
+| Of it: `meta.json` of both indexes (the schema is in it) | 1,552 | 1,552 |
+| The rest | +6,661 | -95 |
+| The span index alone | +926 | +776 |
+
+**The rule of the gate (a store at most 0.1 point larger) holds on both.** The four fields cost what a schema entry costs: 776 bytes in each `meta.json`, and about 15 bytes for each empty text field in a segment. On `dev` this is 0.046 points only because the data set is 3 MB. "The rest" is in fields that this step did not change, almost all in the traces index (the lists and the stored documents of the trace summaries; `bytes.json` has every field that moved). The summaries are written in the order of the commits of a load, so two loads differ there; a second load of the same build was not made to say by how much.
+
+**What the scan reads** (counts, no times; `crates/core/tests/scan_reads.rs`, `results/anu72-step3/scan-reads-<data set>.json`). A store that cut its texts (`CUT=1 bench/magpie/run.sh <data set> zstd9-b1048576`), each query by both searches, with the same answer.
+
+| Query | `dev`: 1,331 spans, 1 segment | | `small`: 809,982 spans, 5 segments | |
+|---|---|---|---|---|
+| | stored spans read | text bytes read | stored spans read | text bytes read |
+| One part: `words` of one word (rare or common), a `phrase` of three words, `contains` or `prefix` with one piece or with several | 1,954 | 2,648,036 | 914,622 | 784,495,373 |
+| `words` with three words (three parts) | 5,862 | 7,944,108 | 2,743,866 | 2,353,486,119 |
+| `errorText` | 0 | 0 | 0 | 0 |
+| One common word, and a kind | 1,954 | 2,648,036 | 914,622 | 784,495,373 |
+| One common word, and a trace id that no span has | 1,954 | 2,648,036 | 914,622 | 784,495,373 |
+
+The 11 queries of each store gave the same count by both searches (on `small`: 102 to 20,054 spans). 914,622 is the count of cut texts of `small` (F58).
+
+One part of a text condition reads every live span with a cut input once and every one with a cut output once, whatever the words are: there is no word filter. A span with two cut texts is read two times, and the whole stored document is read each time. A condition that picks few spans does not help when the text condition is the first of the query (the last row). This is why the scan is a reference and a way out, never the search of a store.
+
+**What differs from the design** (version 4, section 13).
+
+| # | The design | What was built | Why |
+|---|---|---|---|
+| 1 | Gate 1: "the hash of a piece and of a text, with the hook" | The hasher and its tests. It is not called by the write path | The hash is used by the table of a trace, which is gate 3. The part that stands alone is built |
+| 2 | `an_equal_hash_is_not_an_equal_piece` in `tests/pieces.rs` | Its form for the helper: `cut::tests::the_identity_of_a_piece` | The store-level test needs two spans that share a piece: gate 3 |
+| 3 | Planted bug "the hash has no length" | Planted as "the identity has no length" (and one more: the hash of a text has no length of its pieces). The length is also in the input of the hash, as the design says, but no test can see that: SipHash of the bytes alone already differs for other bytes | |
+| 4 | Section 2.2: a text with no pointer has no recipe | Not built: a cut text still has `r_in` | It belongs to the schema of the pointers and is not in the list of gate 1. `testing::pieces_of` already takes the own numbers as the recipe when `r_in` is empty |
+| 5 | The scan's count goes into `testing::WORK` | A count for each store: `testing::scan_read` | `WORK` is one array for the process, and the tests of a file run at the same time. The count must be exact for one store to catch the two bugs that no answer shows |
+| 6 | Planted bugs "the scan drops the end bytes" and "joins two values with a space", caught by the listed tests | Caught only by the count of what the scan read | No answer can show them (above) |
+| 7 | `long_words_on_both_sides_of_a_seam`: "the fast and the scan search agree" | Today's query on a document made by hand, and Tantivy's own phrase to show where a match would start | There is no fast search yet, and a document made by hand with a gap has no whole text for the scan |
+| 8 | "A small index in memory" for each span | One small index for up to 4 MB of the texts of a segment, made on the calling thread (`single_segment_index_writer`, hidden in Tantivy's docs; the version is pinned) | An index writer for each span would start a thread for each |
+| 9 | "A query that is refused for the limit is compared by its error" | The errors are equal by construction: today's query is asked first in each segment | |
+| 10 | The feature makes `Options::default().pieces` true | It does, and it also turns the cut switch on at the start of every store | The option does nothing before gate 3; without this, a run with the feature would test nothing. Gate 3 takes the cut switch away |
+| 11 | "The two release workflows and the publish check of the crate get a step" | The two release workflows have it. The crate has no publish workflow: the mode `--manifests` of the script is the step for it, and the CI job runs the script | |
+| 12 | Measured: the store bytes of `small` and `heavy` | `small` and `dev` | The task of this step asked for these two |
+| 13 | The scan reads "every span that has a pointer" | Every live span with a cut text. A dead document is not read | Gate 2 says so. The collector drops dead documents in any case |
+
+**Bugs found in existing code.** None. (One S3 test failed once in a run with the cut switch on: `gc_and_a_slow_reader`, "POST /v1/purge: Connection reset by peer", while two other builds and a test run used the machine. The same test passed in the run with the switches off, in the run with the scan search on, and in two more runs with the cut switch on. It was not made to fail again, so its cause is not known and nothing was changed for it. The test and the purge route are not touched by this step.))
+
+**What is not done.**
+- Gates 3 to 6: no pointer, no table, no held write, no rebuild, no read through owners, no stored preview, no fast search. `Options::pieces` does nothing.
+- **Nothing is timed.** The rule of gate 1 (this branch against `main` at `5220396` with the switches off: no load and no query more than 5% slower) is not checked. The commands: `results/anu72-step3/timed.sh <this checkout> <a checkout of 5220396>`, about 2 hours on a quiet machine on AC power.
+- The scan search is not timed and is not meant to be fast.
+- The bytes of `heavy` and of the real data sets with schema 11 were not measured.
+- The release check ran on macOS (arm64) only. The CI job runs it on Linux; it was not started from here.
+
+**Limits.** One machine. The machine was busy while the suites ran (other builds and test runs at the same time): this changes no answer. Synthetic text for the bytes and for the counts of the scan. The model test's stores are small (a few hundred spans). A scan of a segment larger than a few megabytes was tested once (6 MB), and once on `small` for the counts above.
+
+**Decisions: D90 to D96.**
