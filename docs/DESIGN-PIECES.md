@@ -11,7 +11,21 @@
 
 **The old texts** are in git. Version 3: `git show 4671f4f:docs/DESIGN-PIECES.md`. Version 2: `git show d14c920:docs/DESIGN-PIECES.md`.
 
-**Why version 4.** A second model reviewed version 3 and blocked it (8 findings, 4 other claims). Anurag then made ten decisions (2026-12-01). The largest: no commit inside a log record, no adoption, no hand-over of an owner. Every hard case is solved by one rule: at an ordinary commit, the trace and hour is written again from its committed documents and the new writes.
+**Why version 4.** A second model reviewed version 3 and blocked it (8 findings, 4 other claims). Ten decisions were then made (2026-12-01, by the main session of the project: Anurag leaves the technical decisions to it). The largest: no commit inside a log record, no adoption, no hand-over of an owner. Every hard case is solved by one rule: at an ordinary commit, the trace and hour is written again from its committed documents and the new writes.
+
+**The review of version 4 (2026-12-01, a second model, with scratch tests): gates 1 and 2 may be built. Gates 3 and 4 are BLOCKED.** All 12 items of the first review are closed in the design (two with a condition). Seven new findings, which version 5 must answer before gate 3:
+
+| # | Finding | Certain? |
+|---|---|---|
+| 1 | Writing the held writes hour by hour can delete a pending document that must stay: `upsert(s, hour 1)` then `write(s, hour 0)`; today's upsert delete has no hour (`store.rs`, the delete of an upsert). The plan must be made over the whole trace, with the deletes before the final adds | Certain, shown with a scratch test |
+| 2 | A short phrase misses a stitch that is in a segment which owns no piece (a span with pointers only): the source segments are chosen by their OWNED numbers. The bench chooses by owned OR pointer ranges (`one.rs`) | Certain, shown with a scratch test |
+| 3 | The memory bound of the held writes is false: `uncommitted_bytes` does not count error text and the overhead of a prepared document; one oversized batch is accepted; replay does not go through the limit | Certain from the accounting |
+| 4 | "At most two rebuilds" has no end: an upsert of a span id with two live copies always rebuilds, also in an hour that is PLAIN | Certain, a contradiction in the text |
+| 5 | Writing by trace and hour undoes the time order of an import (D53): segments then cover the same time | The reorder is certain; the cost is not measured |
+| 6 | "Each document is read once" in a rebuild is not supported: an owner that was read and released is needed again by the next pointer | Certain cost gap |
+| 7 | The 64 MB budget of the reader has no rule for state that a running query still holds, and the fallback "scan Y" does not give the answers of X | Suspicion |
+
+Also asked: gate 3 is too large (split: staging and emission with all pieces own; pointers with a conservative rebuild and exact reads; then "an unchanged text keeps its part"); a test of a filtered export whose owner has no matching row; and the reviewer's simpler way: do not hold EVERY write in memory; a rebuild needs only a copy of the pending writes of its trace and hour that can be read back (the write log by reference, or a spool where there is no log).
 
 A number here is **measured** (a file in `results/` or a FINDINGS section is next to it), **run** (a scratch test of this document, section 17), an **estimate** (the method is next to it), or **OPEN**. Every claim about the code names the file and the function that was read.
 
