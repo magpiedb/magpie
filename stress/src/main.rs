@@ -147,8 +147,22 @@ fn text(len: usize, seq: u64, tail: &str) -> String {
     s.push_str(tail);
     s
 }
+/// `--cut` (ANU-72 build step 2): the stores of this process and of its children cut long texts into pieces (the
+/// test switch `magpiedb::testing::CUT_TEXTS`, by MAGPIE_TESTING_CUT_TEXTS=1), and the texts of `span` and
+/// `gen_span` are long enough to be cut into several pieces. Parent and children make the same texts.
+fn cut() -> bool {
+    static CUT: OnceLock<bool> = OnceLock::new();
+    *CUT.get_or_init(|| std::env::var_os("MAGPIE_TESTING_CUT_TEXTS").is_some_and(|v| v == "1"))
+}
+
+/// `text` without the word `marker` at its start: the model counts that word (one for each span of `span`).
+fn long(len: usize, seq: u64, tail: &str) -> String {
+    text(len, seq, tail).split_off("marker ".len())
+}
+
 /// Span `seq`: 5 spans per trace (t<seq/5>); the first is the root. Input tokens: 100 on the two model spans.
 fn span(seq: u64, bytes: usize, tail: &str) -> Span {
+    let bytes = if cut() { bytes * 8 } else { bytes };
     let (t, k) = (seq / 5, seq % 5);
     let kinds = ["agent_run", "model_generation", "tool_call", "model_generation", "tool_call"];
     let mut s = Span::new(format!("t{t}"), format!("s{seq}"), kinds[k as usize], 1_700_000_000_000 + seq as i64);
@@ -377,9 +391,16 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
         s.model = Some("gpt-x".into());
     }
     s.input = format!("start of span {i} in trace {t} alpha beta");
+    if cut() && h % 3 > 0 {
+        // long: the start version and the end version of a span both bring a text that is cut
+        s.input = long(300 + (h % 5000) as usize, h, &s.input);
+    }
     if ended {
         s.ended_at = Some(start + 1 + ((h >> 8) % 5000) as i64);
         s.output = format!("result {h} gamma");
+        if cut() && h % 5 > 1 {
+            s.output = long(300 + ((h >> 4) % 4000) as usize, h >> 4, &format!("{} ...\n", s.output));
+        }
         s.input_tokens = (h >> 16) % 500;
         s.output_tokens = (h >> 24) % 200;
         s.cost = Some((((h >> 32) % 1000) * 1000) as f64 / 1e9); // whole nano-dollars: the store rounds to them
@@ -1107,6 +1128,8 @@ fn crash(a: &[String]) -> R<()> {
     // Kills while a `delete_traces` call was not yet acknowledged, and those of them between its two commits.
     let (mut in_delete, mut between_in_delete) = (0u32, 0u32);
     let mut model = Model::default();
+    // With `--cut`: the texts of the operations applied to the model that a store cuts, and their pieces.
+    let (mut cut_texts, mut cut_pieces, mut cutter) = (0u64, 0u64, internals::Cutter::new(internals::TARGET));
     let mut pos = (1u64, 0usize); // the next operation: operation j of group k
     let mut cur: (u64, Vec<Op>) = (1, crash_ops(1));
     let mut step = |model: &mut Model, pos: &mut (u64, usize)| {
@@ -1114,6 +1137,11 @@ fn crash(a: &[String]) -> R<()> {
             cur = (pos.0, crash_ops(pos.0));
         }
         model.apply_op(&cur.1[pos.1]);
+        if let (true, Op::Write(v) | Op::Upsert(v)) = (cut(), &cur.1[pos.1]) {
+            for t in v.iter().flat_map(|s| [&s.input, &s.output]).filter(|t| t.len() >= internals::CUT_FROM) {
+                (cut_texts, cut_pieces) = (cut_texts + 1, cut_pieces + cutter.cut(t).pieces.len() as u64);
+            }
+        }
         *pos = if pos.1 + 1 == cur.1.len() { (pos.0 + 1, 0) } else { (pos.0, pos.1 + 1) };
     };
     let mut ops_done = 0u64; // operations applied to the model
@@ -1280,6 +1308,7 @@ fn crash(a: &[String]) -> R<()> {
         .map(|(k, d)| (k.to_string(), json!({"calls": d[0], "traces_deleted": d[1], "spans_deleted": d[2]})))
         .collect();
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
+        "cut_texts": if cut() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
         "kills_between_the_two_commits": between,
@@ -3089,6 +3118,12 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     if has(&a, "--ugly-scores") {
         std::env::set_var("STRESS_UGLY", "1");
+    }
+    if has(&a, "--cut") {
+        // Only the crash test knows the long texts (the other runs count words that the long texts also have).
+        assert!(a.get(1).map(String::as_str) == Some("crash"), "--cut is for `crash` only");
+        // before the first store opens and before a child starts: every thread reads it at its first open
+        std::env::set_var("MAGPIE_TESTING_CUT_TEXTS", "1");
     }
     for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM")] {
         if let Some(v) = sflag(&a, flag) {

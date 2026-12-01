@@ -102,6 +102,12 @@ fn doc_store(variant: &str) -> (Compression, usize) {
     }
 }
 
+/// The test switch of ANU-72 build step 2 is on for the stores of this process (`CUT=1 bench/magpie/run.sh`
+/// sets MAGPIE_TESTING_CUT_TEXTS=1): a load cuts long texts into pieces.
+fn cut_texts() -> bool {
+    magpiedb::testing::CUT_TEXTS.get()
+}
+
 /// MAGPIE_MASK=<file>: the mask policy of the loads (`bench/magpie/run.sh` sets it from `MASK`). Not set: no mask.
 fn mask_policy() -> Option<magpiedb::MaskPolicy> {
     let file = std::env::var("MAGPIE_MASK").ok().filter(|f| !f.is_empty())?;
@@ -171,7 +177,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
-        "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked,
+        "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "cut_texts": cut_texts(),
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -305,7 +311,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "upserts_per_sec": upserts as f64 / secs, "spans": ro.span_count(), "traces": ro.trace_count(),
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
-        "window": window, "commit_every": commit_every, "scores": finals, "mask": masked,
+        "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "cut_texts": cut_texts(),
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -375,7 +381,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
         "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
-        "mask": masked,
+        "mask": masked, "cut_texts": cut_texts(),
     });
     println!("extra {stats}");
     fs::write(dir.with_extension("extra.json"), stats.to_string())?;
@@ -532,6 +538,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let label = if is_live { format!("live-{variant}") } else { variant.to_string() };
     // A load with a mask policy (MAGPIE_MASK) is a row of its own in the tables.
     let label = if ing["mask"].is_null() { label } else { format!("{label}+mask") };
+    // So is a load with the test switch that cuts long texts into pieces (ANU-72 build step 2).
+    let label = if ing["cut_texts"] == true { format!("{label}+cut") } else { label };
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
@@ -558,6 +566,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "queries": q,
         // null: no mask policy. Else the rules of the policy and how many matches each replaced in the load.
         "mask": ing["mask"],
+        // true: the load ran with the test switch of ANU-72 build step 2 (MAGPIE_TESTING_CUT_TEXTS=1): long texts
+        // are stored as pieces, every piece the span's own. Not a setting of the product.
+        "cut_texts": ing["cut_texts"],
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
@@ -849,6 +860,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
         "mask": ext["mask"], // as "mask" of the first load: null, or the counts per rule of this load
+        "cut_texts": ext["cut_texts"],
         "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
