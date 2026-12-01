@@ -802,6 +802,12 @@ pub mod testing {
     pub fn read_back(store: &super::Store) -> crate::Result<Vec<crate::Span>> {
         store.ask(super::Msg::ReadBack)
     }
+    /// Does this build read a span of the write log back with the bytes it wrote (`json::check_build`)? Every
+    /// `Store::open` refuses when not. For the test of a build with a feature of `serde_json` that changes the
+    /// reader (`tests/build_check.rs`).
+    pub fn build_reads_back() -> bool {
+        crate::json::check_build().is_ok()
+    }
     /// How often the mark `wal/DAMAGED` was flushed to the drive in this process: [the file, its folder].
     pub static MARK_FLUSHES: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
     /// A place where one thread waits for a test (`HOLD`). For one store or one thread, not for the whole process
@@ -842,6 +848,10 @@ pub mod testing {
         /// try reads the span. 3: both tries of the first span fail in the call. 2: the first try reads, and if
         /// its bytes are wrong the second try fails in the call.)
         pub static FAIL_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// Which read calls of the read-back of a store that this thread opens get WRONG BYTES: a bit for each
+        /// call, as `FAIL_READS`. One bit of what was read is changed in memory; the file is not touched. (1: the
+        /// first try gets wrong bytes, the second reads the span.)
+        pub static WRONG_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The first so many deletes of a file of the write log or of the spool fail, in a store that this thread
         /// opens (the deletes of a commit, not those of the open).
         pub static FAIL_UNLINKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -2924,6 +2934,9 @@ impl Store {
         }
         let mut spans: Vec<Span> = spans.into_iter().collect();
         spans.iter_mut().for_each(Span::normalize);
+        // The depth rule, for every way a span comes in, before the log record: a record of the log puts levels
+        // of its own around a span, and a span that the log cannot read back stops the next open (span.rs).
+        spans.iter().try_for_each(Span::check_depth)?;
         // Before the log record is made: the log and the index hold the cost as it was computed now.
         spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));
         // Also before the log record: the log, the index and everything made from the spans hold masked text only.

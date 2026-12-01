@@ -248,7 +248,33 @@ impl Span {
 
     /// The checks `write` makes on a span: ids and kind set, end not before start, sums that fit, a valid cost,
     /// attributes an object, events an array. A batch with one bad span is refused whole; call this to find it first.
+    ///
+    /// Also: `attributes` and `events` nested at most `MAX_JSON_DEPTH` (64) levels deep.
     pub fn validate(&self) -> Result<()> {
+        self.rules()?;
+        self.check_depth()
+    }
+
+    /// The depth rule of a span that comes in (`json::MAX_JSON_DEPTH`). `Store::add` asks it before the log
+    /// record is made. NOT asked when a record of the write log is applied again (`rules` is what `to_doc` asks):
+    /// a record of an older build can hold a deeper value, and a store must open with it.
+    pub(crate) fn check_depth(&self) -> Result<()> {
+        for (name, value) in [("attributes", &self.attributes), ("events", &self.events)] {
+            if value.as_ref().is_some_and(|v| crate::json::deeper_than(v, crate::json::MAX_JSON_DEPTH)) {
+                return Err(Error::InvalidSpan(format!(
+                    "{name} is nested deeper than {} levels (a list or an object inside another is one level) (trace {:?}, span {:?})",
+                    crate::json::MAX_JSON_DEPTH,
+                    self.trace_id,
+                    self.span_id
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The checks of `validate` but the depth rule: what every span of the store holds, also one that an older
+    /// build accepted.
+    pub(crate) fn rules(&self) -> Result<()> {
         let bad = |m: &str| Err(Error::InvalidSpan(format!("{m} (trace {:?}, span {:?})", self.trace_id, self.span_id)));
         if self.trace_id.is_empty() || self.span_id.is_empty() || self.kind.is_empty() {
             return bad("trace_id, span_id and kind must not be empty");
@@ -861,7 +887,7 @@ impl Fields {
     /// (`tokenizer::field_analyzer`), so the index holds the words and positions of the whole text (C1 of
     /// `cut.rs`). The end bytes (no word in them) are stored apart. None: every text is one value, as before.
     pub fn to_doc(&self, s: Span, mut cutter: Option<&mut Cutter>) -> Result<(TantivyDocument, [u32; 2])> {
-        s.validate()?;
+        s.rules()?; // not `validate`: this is also the way of a record that is applied again (`check_depth`)
         let mut d = TantivyDocument::default();
         d.add_u64(self.doc_type, DOC_SPAN);
         d.add_bool(self.has_error, s.has_error());

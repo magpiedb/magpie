@@ -1037,3 +1037,194 @@ fn the_spool_holds_masked_text_and_is_purged() -> Result<()> {
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- after the second review of change 3a-1
+
+/// A value that is `levels` levels deep: lists in lists around a number. (A list or an object is one level; a
+/// number, a text, `true`, `null` is none.)
+fn nested(levels: usize) -> serde_json::Value {
+    (0..levels).fold(serde_json::json!(0), |v, _| serde_json::Value::Array(vec![v]))
+}
+
+/// A span whose `attributes` are `a` levels deep and whose `events` are `e` levels deep (0: not set).
+fn deep(id: &str, a: usize, e: usize) -> Span {
+    let mut s = sp("deep", id, 1, "deep");
+    s.attributes = (a > 0).then(|| serde_json::json!({ "k": nested(a - 1) }));
+    s.events = (e > 0).then(|| nested(e));
+    s
+}
+
+/// One depth rule for the JSON values of a span, where a span is accepted: 64 levels (`MAX_JSON_DEPTH`). A span
+/// with 64 levels in its attributes and in its events is stored and comes back, also from a replay of the write
+/// log after a crash, for each durability, with pieces off and on. A span with 65 is refused BEFORE the log, with
+/// an error that names the field and the limit, and the batch it is in is refused whole.
+///
+/// Before the rule a span with 125 levels was accepted and its `Disk` write answered, and after a crash the store
+/// did not open ("record 1 is whole but cannot be read (recursion limit exceeded)"): a record of the log adds
+/// levels of its own around a span, and the reader of JSON stops at 128. That was so on `main` too.
+#[test]
+fn a_span_nested_deeper_than_64_levels_is_refused_before_the_log() -> Result<()> {
+    let _together = together();
+    assert_eq!(MAX_JSON_DEPTH, 64);
+    for (durability, name) in [(Durability::Disk, "disk"), (Durability::Os, "os"), (Durability::None, "none")] {
+        for cut in [false, true] {
+            let ctx = format!("{name}, cut {cut}");
+            let d = dir(&format!("depth-{name}-{cut}"));
+            testing::CUT_TEXTS.set(cut);
+            testing::READ_BACK.set(cut);
+            let st = Store::open(&d, opts(durability))?;
+            let fits = vec![deep("fits", 64, 64), deep("flat", 1, 1), deep("none", 0, 0)];
+            st.write(fits.clone())?;
+            let logged = record_bytes(&d, "wal") + record_bytes(&d, "spool");
+            // What the store did before: it took the span, and then could not read its own log.
+            if st.write(vec![deep("too-deep", 125, 0)]).is_ok() {
+                let stopped = d.with_extension("stopped");
+                let _ = std::fs::remove_dir_all(&stopped);
+                copy_dir(&d, &stopped);
+                let opened = Store::open(&stopped, opts(durability)).map(|st| st.span_count());
+                panic!("{ctx}: a span with attributes 125 levels deep was accepted; the store after a crash: {opened:?}");
+            }
+            for (bad, field) in [(deep("a", 65, 0), "attributes"), (deep("e", 0, 65), "events"), (deep("both", 200, 200), "attributes")] {
+                for replace in [false, true] {
+                    let batch = vec![deep("ok", 3, 3), bad.clone()];
+                    let e = err(if replace { st.upsert(batch) } else { st.write(batch) });
+                    assert!(e.contains("invalid span") && e.contains(field) && e.contains("64 levels"), "{ctx}: {field}: {e}");
+                }
+                assert!(err(bad.validate()).contains("64 levels"), "{ctx}: `Span::validate` does not have the rule");
+            }
+            assert_eq!(record_bytes(&d, "wal") + record_bytes(&d, "spool"), logged, "{ctx}: a refused span is in the log");
+            assert!(deep("fits", 64, 64).validate().is_ok());
+            // After a crash (a log: the copy applies it again), and after a commit and a reopen.
+            if durability != Durability::None {
+                let stopped = d.with_extension("stopped");
+                let _ = std::fs::remove_dir_all(&stopped);
+                copy_dir(&d, &stopped);
+                let again = Store::open(&stopped, opts(durability)).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after a crash: {e}")))?;
+                assert!(again.get_trace("deep")? == fits, "{ctx}: the spans after a crash are not the spans that were written");
+                again.close()?;
+                std::fs::remove_dir_all(&stopped)?;
+            }
+            st.close()?;
+            let st = Store::open(&d, opts(durability))?;
+            assert!(st.get_trace("deep")? == fits, "{ctx}: the spans after a reopen are not the spans that were written");
+            assert_eq!(st.get_span("deep", "ok")?, None, "{ctx}: a span of a refused batch is in the store");
+            st.close()?;
+            std::fs::remove_dir_all(&d)?;
+        }
+    }
+    Ok(())
+}
+
+/// One record of the write log, as a store appends it: `len u32 | crc32 u32 | seq u64 | JSON`.
+fn log_record(seq: u64, json: &str) -> Vec<u8> {
+    let mut rec = Vec::new();
+    rec.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    rec.extend_from_slice(&crc32fast::hash(json.as_bytes()).to_le_bytes());
+    rec.extend_from_slice(&seq.to_le_bytes());
+    rec.extend_from_slice(json.as_bytes());
+    rec
+}
+
+/// The depth rule is for a span that comes in. A record that an OLDER build wrote, with a span 100 levels deep
+/// (more than the rule, fewer than the old limit), is in a write log: the store must apply it again as it is,
+/// with pieces off and on. A check at the replay would stop the open of a store that was good.
+#[test]
+fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> {
+    let _together = together();
+    let old = deep("old", 100, 100);
+    assert!(err(old.validate()).contains("64 levels"));
+    for cut in [false, true] {
+        let d = dir(&format!("depth-old-{cut}"));
+        testing::CUT_TEXTS.set(false);
+        testing::READ_BACK.set(false);
+        Store::open(&d, opts(Durability::Os))?.close()?;
+        // The record of `write([old, plain])` as every build writes it, and one of an `upsert` after it.
+        let plain = sp("deep", "plain", 2, "plain");
+        let batch = |replace: bool, spans: &[&Span]| format!(r#"{{"Spans":{{"replace":{replace},"spans":[{}]}}}}"#, spans.iter().map(|s| serde_json::to_string(s).unwrap()).collect::<Vec<_>>().join(","));
+        let log = [log_record(1, &batch(false, &[&old, &plain])), log_record(2, &batch(true, &[&old]))].concat();
+        let empty: Vec<String> = files(&d, "wal").into_iter().filter(|f| f.1.is_empty()).map(|f| f.0).collect();
+        assert_eq!(empty, ["00000000000000000001.log"], "the store left another log file than the test thinks");
+        std::fs::write(d.join("wal").join(&empty[0]), log)?;
+        testing::CUT_TEXTS.set(cut);
+        testing::READ_BACK.set(cut);
+        let st = Store::open(&d, opts(Durability::Os)).map_err(|e| Error::InvalidQuery(format!("cut {cut}: a record of an older build stops the open: {e}")))?;
+        assert!(st.get_trace("deep")? == [old.clone(), plain], "cut {cut}: the record was not applied as it is");
+        // New writes have the rule.
+        assert!(err(st.write(vec![deep("new", 65, 0)])).contains("64 levels"));
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// The child half of `a_delete_filter_nested_too_deep_is_refused_before_the_log`.
+#[test]
+fn a_delete_filter_nested_too_deep_child() -> Result<()> {
+    let Ok(d) = std::env::var("MAGPIE_REFERENCES_DEEP_FILTER") else { return Ok(()) };
+    testing::CUT_TEXTS.set(false);
+    let st = Store::open(Path::new(&d), opts(Durability::Os))?;
+    let mut s = sp("kept", "s", 1, "kept");
+    s.user_id = Some("u".into());
+    st.write(vec![s])?;
+    st.commit()?;
+    // "not not .. not (user u)", 126 times: an even number, so the filter is "user u".
+    let mut filter = TraceFilter { user_id: Some("u".into()), ..Default::default() };
+    for _ in 0..126 {
+        filter = TraceFilter { not: Some(Box::new(filter)), ..Default::default() };
+    }
+    // The process stops between the two commits of the delete: its record is in the log, and the next open reads it.
+    testing::ABORT_IN_DELETE.store(true, Relaxed);
+    let _ = st.delete_traces(&DeleteTraces::Filter(filter));
+    std::process::abort();
+}
+
+/// A delete by filter is a record of the write log too, and a filter is a tree. A filter 126 levels deep was
+/// taken, its record was appended, and a store that stopped before the commit of the delete could not read its
+/// log again. The same rule as for a span: a delete whose JSON is deeper than 64 levels is refused before the log.
+#[test]
+fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
+    let d = dir("depth-filter");
+    child("a_delete_filter_nested_too_deep_child", "MAGPIE_REFERENCES_DEEP_FILTER", &d)?;
+    let _together = together();
+    testing::CUT_TEXTS.set(false);
+    testing::READ_BACK.set(false);
+    let st = Store::open(&d, opts(Durability::Os)).map_err(|e| Error::InvalidQuery(format!("a delete by a deep filter was accepted, and the store does not open after a crash: {e}")))?;
+    assert_eq!(st.get_trace("kept")?.len(), 1, "the delete was refused, so the trace is there");
+    let level = |n: usize| (0..n).fold(TraceFilter { user_id: Some("u".into()), ..Default::default() }, |f, _| TraceFilter { not: Some(Box::new(f)), ..Default::default() });
+    let logged = record_bytes(&d, "wal");
+    let e = err(st.delete_traces(&DeleteTraces::Filter(level(126))));
+    assert!(e.contains("64 levels"), "{e}");
+    assert_eq!(record_bytes(&d, "wal"), logged, "a refused delete is in the log");
+    // A filter of some levels is a delete as before.
+    assert_eq!(st.delete_traces(&DeleteTraces::Filter(level(20)))?.traces_deleted, 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// D99, the third case: the first try of a read-back gets wrong bytes, and the second try, with a new file handle,
+/// reads the span. The span is returned, the second try is counted, there is NO mark, and the store goes on.
+#[test]
+fn wrong_bytes_then_a_good_read_give_the_span() -> Result<()> {
+    let _together = together();
+    for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
+        let d = dir(&format!("wrong-then-good-{sub}"));
+        testing::WRONG_READS.set(1);
+        let st = open(&d, opts(durability), false);
+        testing::WRONG_READS.set(0);
+        let st = st?;
+        st.write(vec![sp("a", "s", 1, "one")])?;
+        st.write(vec![sp("b", "s", 2, "two"), sp("b", "t", 3, "three")])?;
+        let back = testing::read_back(&st)?;
+        assert!(back == [sp("a", "s", 1, "one"), sp("b", "s", 2, "two"), sp("b", "t", 3, "three")], "{sub}: the spans read back are not the spans written");
+        assert_eq!(testing::read_back_counts(&st)[5], 1, "{sub}: one read was tried a second time");
+        assert!(!d.join("wal/DAMAGED").exists(), "{sub}: a read that was good at the second try left the mark");
+        st.write(vec![sp("c", "s", 4, "four")])?;
+        st.commit()?;
+        assert_eq!(st.span_count(), 4);
+        st.close()?;
+        open(&d, opts(durability), true)?.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}

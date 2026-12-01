@@ -105,7 +105,25 @@ struct CountIn {
 #[serde(deny_unknown_fields)]
 struct ScoresIn {
     /// `Score` objects; `at` may be left out (or `null`): it is then the time the server receives the score.
+    #[serde(deserialize_with = "score_objects")]
     scores: Vec<serde_json::Map<String, Value>>,
+}
+
+/// The scores of a body as JSON objects, read with the plain reader of the engine. Not with the reader of
+/// `serde_json::Value`: this build has the feature `raw_value` of `serde_json` on (axum), and that reader took the
+/// object `{"$serde_json::private::RawValue": "0.5"}` as the number 0.5, so a score whose value was an object was
+/// stored (test `a_score_whose_value_is_an_object_is_refused`).
+fn score_objects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<serde_json::Map<String, Value>>, D::Error> {
+    use serde::de::Error;
+    let Value::Array(items) = magpiedb::internals::plain_value(d)? else { return Err(D::Error::custom("scores must be an array of score objects")) };
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| match v {
+            Value::Object(m) => Ok(m),
+            other => Err(D::Error::custom(format!("score {i}: expected an object, got {other}"))),
+        })
+        .collect()
 }
 
 #[derive(Serialize)]

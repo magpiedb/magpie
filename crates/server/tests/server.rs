@@ -431,3 +431,48 @@ async fn a_reserved_json_key_is_a_plain_key() {
     assert_eq!(String::from_utf8(body).unwrap(), r#"{"count":1}"#);
     e.finish();
 }
+
+/// A score whose value is a JSON OBJECT is no score: 400. The server is built with the feature `raw_value` of
+/// `serde_json` on (axum), and it read the body of `/v1/scores` into `serde_json::Value`s first: there the object
+/// `{"$serde_json::private::RawValue": "0.5"}` became the number 0.5, and the score was stored. The same for a
+/// label and for a field of the envelope.
+#[tokio::test]
+async fn a_score_whose_value_is_an_object_is_refused() {
+    let e = env("score-object", 1 << 20);
+    let post = |body: &'static str| Request::post("/v1/scores").header("content-type", "application/json").body(Body::from(body)).unwrap();
+    for body in [
+        r#"{"scores":[{"traceId":"t","name":"quality","value":{"$serde_json::private::RawValue":"0.5"},"at":1}]}"#,
+        r#"{"scores":[{"traceId":"t","name":"quality","value":1,"label":{"$serde_json::private::RawValue":"\"x\""},"at":1}]}"#,
+        r#"{"scores":[{"traceId":"t","name":"quality","value":1,"at":{"$serde_json::private::RawValue":"7"}}]}"#,
+        r#"{"scores":{"$serde_json::private::RawValue":"[{\"traceId\":\"t\",\"name\":\"q\",\"value\":1,\"at\":1}]"}}"#,
+        r#"{"scores":[{"$serde_json::private::RawValue":"{\"traceId\":\"t\",\"name\":\"q\",\"value\":1,\"at\":1}"}]}"#,
+    ] {
+        let (status, _, answer) = e.call(post(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} was taken: {}", String::from_utf8_lossy(&answer));
+    }
+    // A score as it must be is taken, and `at` may be left out or null.
+    let (status, _, answer) = e.call(post(r#"{"scores":[{"traceId":"t","name":"quality","value":0.5,"at":1},{"traceId":"t","name":"later","value":1},{"traceId":"t","name":"null","value":1,"at":null}]}"#)).await;
+    assert_eq!((status, String::from_utf8_lossy(&answer).to_string()), (StatusCode::OK, r#"{"written":3}"#.to_string()));
+    e.store.commit().unwrap();
+    assert_eq!(e.store.get_scores("t").unwrap().len(), 3, "a refused score was stored");
+    e.finish();
+}
+
+/// A value that is nested very deep, through the server: 400, never a store that cannot read its log. The store
+/// refuses `attributes` and `events` deeper than 64 levels (`InvalidSpan`, which is 400 here as every span that
+/// the store refuses). An OTLP body cannot bring so deep a value: the protobuf reader stops at 100 levels of its
+/// own (a list in a list is two), so a body with 70 lists in each other is refused before the store sees it. 40
+/// lists are a span that is stored.
+#[tokio::test]
+async fn a_value_nested_too_deep_gets_400() {
+    use opentelemetry_proto::tonic::common::v1::ArrayValue;
+    let e = env("deep-span", 16 << 20);
+    let lists = |n: usize| (0..n).fold(Av::IntValue(7), |v, _| Av::ArrayValue(ArrayValue { values: vec![AnyValue { value: Some(v) }] }));
+    let (status, _, _) = e.otlp(request(vec![span(0x31, 1, None, "deep", 0, vec![kv("k", lists(70))])]).encode_to_vec(), "application/x-protobuf", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = e.otlp(request(vec![span(0x32, 1, None, "fits", 0, vec![kv("k", lists(40))])]).encode_to_vec(), "application/x-protobuf", false).await;
+    assert_eq!(status, StatusCode::OK);
+    e.store.commit().unwrap();
+    assert_eq!((e.store.get_trace(&hexid(0x31, 16)).unwrap().len(), e.store.get_trace(&hexid(0x32, 16)).unwrap().len()), (0, 1));
+    e.finish();
+}

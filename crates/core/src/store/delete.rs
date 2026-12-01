@@ -114,6 +114,13 @@ impl Store {
     pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         // An invalid delete is refused here: once it is in the log, the store could not open again.
+        // The depth rule of a span holds for a delete too (`json::MAX_JSON_DEPTH`): a filter is a tree, its JSON is
+        // a record of the log, and a record deeper than the reader of JSON goes cannot be read back. A filter 126
+        // levels deep was taken, and a store that stopped before the commit of the delete did not open again.
+        let json = serde_json::to_value(what).map_err(|e| Error::InvalidQuery(format!("delete: {e}")))?;
+        if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) {
+            return Err(Error::InvalidQuery(format!("delete: the filter is nested deeper than {} levels (an `and`, `or` or `not` inside another is one level)", crate::json::MAX_JSON_DEPTH)));
+        }
         match what {
             DeleteTraces::UserId(id) | DeleteTraces::SessionId(id) if id.is_empty() => {
                 return Err(Error::InvalidQuery("delete: the id is empty".into()));
