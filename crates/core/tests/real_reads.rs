@@ -5,7 +5,9 @@
 //!
 //! The store is opened read-only. For it:
 //! - `get_span` of up to 1,000 spans with a pointer and 1,000 with none (spread over the store): the stored documents
-//!   read for each (`testing::DOC_READS`), and the owner documents asked for and read (`testing::owner_counts`);
+//!   read for each (`testing::DOC_READS`), the blocks of the doc store they are in and their bytes before
+//!   compression (by the block rule of a fresh write with blocks of 1 MiB), and the owner documents asked for and
+//!   read (`testing::owner_counts`);
 //! - pages of 50 rows of `search_query` with previews of 200 and of 1,000 characters (the first 20 pages): the
 //!   stored documents read for each page;
 //! - the scan search (D157): text conditions on words of the words fields (W: words that only pointer pieces of a
@@ -67,12 +69,32 @@ fn stats(mut v: Vec<u64>) -> Value {
     json!({"n": v.len(), "mean": v.iter().sum::<u64>() as f64 / v.len() as f64, "p50": at(0.5), "p99": at(0.99), "max": v[v.len() - 1]})
 }
 
-/// The stored documents that `f` reads on this thread.
-fn doc_reads<T>(f: impl FnOnce() -> T) -> (T, u64) {
+/// The stored documents that `f` reads on this thread: (segment, document) of each read.
+fn doc_reads<T>(f: impl FnOnce() -> T) -> (T, Vec<(u32, u32)>) {
     testing::DOC_READS.with_borrow_mut(|r| *r = Some(Vec::new()));
     let out = f();
-    let n = testing::DOC_READS.with_borrow_mut(|r| r.take().map_or(0, |r| r.len() as u64));
-    (out, n)
+    let reads = testing::DOC_READS.with_borrow_mut(|r| r.take().unwrap_or_default());
+    (out, reads)
+}
+
+/// The blocks of the documents of one segment by Tantivy's rule for a fresh write (`disk.rs` `blocks_of`): for each
+/// document its block, and the bytes of each block before compression. A merge that stacks the blocks of its source
+/// segments keeps their places: the blocks on disk can differ (as in F67).
+fn blocks_of(doc_bytes: &[usize], block_bytes: usize) -> (Vec<usize>, Vec<u64>) {
+    let (mut of, mut sizes) = (Vec::with_capacity(doc_bytes.len()), Vec::new());
+    let (mut bytes, mut docs) = (0usize, 0usize);
+    for b in doc_bytes {
+        of.push(sizes.len());
+        (bytes, docs) = (bytes + b, docs + 1);
+        if bytes + docs * 8 > block_bytes {
+            sizes.push((bytes + docs * 4 + 4) as u64);
+            (bytes, docs) = (0, 0);
+        }
+    }
+    if docs > 0 {
+        sizes.push((bytes + docs * 4 + 4) as u64);
+    }
+    (of, sizes)
 }
 
 #[test]
@@ -86,6 +108,24 @@ fn reads() -> Result<()> {
     let field = |n: &str| schema.get_field(n).unwrap();
     let (r_piece, trace_id, span_id) = (field("r_piece"), field("trace_id"), field("span_id"));
     let searcher = index.reader().unwrap().searcher();
+    // The blocks of each segment (the store was loaded with blocks of 1 MiB, zstd9-b1048576), and what a list of
+    // reads unpacks: [the blocks it touches, each once; their bytes before compression].
+    let blocks: Vec<(Vec<usize>, Vec<u64>)> = searcher
+        .segment_readers()
+        .iter()
+        .map(|seg| {
+            let store = seg.get_store_reader(2).unwrap();
+            let sizes: Vec<usize> = (0..seg.max_doc()).map(|d| store.get_document_bytes(d).unwrap().len()).collect();
+            blocks_of(&sizes, 1 << 20)
+        })
+        .collect();
+    let unpacked = |reads: &[(u32, u32)]| -> [u64; 2] {
+        let mut seen: std::collections::BTreeSet<(u32, usize)> = std::collections::BTreeSet::new();
+        for &(seg, doc) in reads {
+            seen.insert((seg, blocks[seg as usize].0[doc as usize]));
+        }
+        [seen.len() as u64, seen.iter().map(|&(seg, b)| blocks[seg as usize].1[b]).sum()]
+    };
 
     // The live documents with a pointer (a term in `r_piece`) and those with none, by (segment, doc).
     let (mut pointed, mut plain) = (Vec::new(), Vec::new());
@@ -125,37 +165,41 @@ fn reads() -> Result<()> {
     // get_span.
     let mut get_span = serde_json::Map::new();
     for (name, list) in [("with_a_pointer", &pointed), ("with_no_pointer", &plain)] {
-        let (mut docs, mut asked, mut read, mut bytes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut docs, mut asked, mut read, mut bytes, mut blk, mut mb) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (t, s) in ids(list, 1000) {
             let before = testing::owner_counts(&st);
             let (span, n) = doc_reads(|| st.get_span(&t, &s));
             let span = span?.expect("a live span");
             let after = testing::owner_counts(&st);
-            docs.push(n);
+            let [b, by] = unpacked(&n);
+            (blk.push(b), mb.push(by));
+            docs.push(n.len() as u64);
             asked.push(after[2] - before[2]);
             read.push(after[3] - before[3]);
             bytes.push((span.input.len() + span.output.len()) as u64);
         }
-        get_span.insert(name.into(), json!({"stored_documents_read": stats(docs), "owner_documents_asked": stats(asked), "owner_documents_read": stats(read), "text_bytes": stats(bytes)}));
+        get_span.insert(name.into(), json!({"stored_documents_read": stats(docs), "owner_documents_asked": stats(asked), "owner_documents_read": stats(read), "text_bytes": stats(bytes), "blocks_unpacked": stats(blk), "bytes_unpacked": stats(mb)}));
     }
 
     // Pages of 50 rows with previews.
     let mut pages = serde_json::Map::new();
     for chars in [200usize, 1000] {
-        let (mut docs, mut owners) = (Vec::new(), Vec::new());
+        let (mut docs, mut owners, mut blk, mut mb) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut cursor = None;
         for _ in 0..20 {
             let before = testing::owner_counts(&st);
             let (page, n) = doc_reads(|| st.search_query(&SearchQuery { limit: 50, preview_chars: Some(chars), cursor: cursor.clone(), ..Default::default() }));
             let page = page?;
-            docs.push(n);
+            let [b, by] = unpacked(&n);
+            (blk.push(b), mb.push(by));
+            docs.push(n.len() as u64);
             owners.push(testing::owner_counts(&st)[3] - before[3]);
             cursor = page.next_cursor;
             if cursor.is_none() {
                 break;
             }
         }
-        pages.insert(format!("previews_of_{chars}_chars"), json!({"stored_documents_read_per_page": stats(docs), "owner_documents_read_per_page": stats(owners)}));
+        pages.insert(format!("previews_of_{chars}_chars"), json!({"stored_documents_read_per_page": stats(docs), "owner_documents_read_per_page": stats(owners), "blocks_unpacked_per_page": stats(blk), "bytes_unpacked_per_page": stats(mb)}));
     }
 
     // The scan search: words of W at three ranks by document count, and a phrase of a span with a pointer.
