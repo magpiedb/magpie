@@ -19,11 +19,13 @@ for (const profile of [...new Set(all.map(r => r.profile))].sort()) {
   if (only && profile !== only) continue;
   const rs = all.filter(r => r.profile === profile).sort((a, b) => `${a.engine}${a.variant}`.localeCompare(`${b.engine}${b.variant}`));
   console.log(`\n### ${profile} (warm median ms; FAIL = wrong answer; n/a = cannot answer)\n`);
-  console.log(`| engine | ingest s | spans/s | disk / raw | ${QS.join(' | ')} |`);
-  console.log(`|---|---|---|---|${QS.map(() => '---').join('|')}|`);
+  // disk / raw: the old single number. live and store / raw: the two numbers of the fair re-run (bench/fair.mjs), '-' if the file has none.
+  const ratio = (n, r) => (n == null ? '-' : (n / r.raw_bytes).toFixed(2));
+  console.log(`| engine | ingest s | spans/s | disk / raw | live / raw | store / raw | ack | ${QS.join(' | ')} |`);
+  console.log(`|---|---|---|---|---|---|---|${QS.map(() => '---').join('|')}|`);
   for (const r of rs) {
     const cells = QS.map(q => cell(r.queries?.[q], 'n/a'));
-    console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${(r.disk_bytes / r.raw_bytes).toFixed(2)} | ${cells.join(' | ')} |`);
+    console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${(r.disk_bytes / r.raw_bytes).toFixed(2)} | ${ratio(r.disk_live_bytes, r)} | ${ratio(r.disk_store_bytes, r)} | ${r.durability ?? '-'} | ${cells.join(' | ')} |`);
   }
   const rx = rs.filter(r => QX.some(q => r.queries?.[q])); // engines that ran the checks Q12..Q23
   if (!rx.length) continue;

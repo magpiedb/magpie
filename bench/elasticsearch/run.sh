@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# usage: bench/elasticsearch/run.sh <dev|small|heavy> [variant]   (variant: default)   env MEM=4g
+# usage: bench/elasticsearch/run.sh <dev|small|heavy> [variant]   env MEM=4g, RESULTS=<dir>
+#   variant default:          Elasticsearch defaults for codec and norms
+#   variant best_compression: index.codec=best_compression + norms off on input/output (smaller, maybe slower reads)
+# Exit 1 when a query answer is wrong (the result file is written first).
 set -euo pipefail
 PROFILE=${1:?profile}; VARIANT=${2:-default}
-[ "$VARIANT" = default ] || { echo "unknown variant $VARIANT" >&2; exit 1; }
+case "$VARIANT" in default|best_compression) ;; *) echo "unknown variant $VARIANT" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 IMAGE=docker.elastic.co/elasticsearch/elasticsearch:9.5.7
 NAME=tracestore-elasticsearch

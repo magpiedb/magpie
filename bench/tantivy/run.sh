@@ -1,5 +1,6 @@
 #!/bin/sh
-# usage: bench/tantivy/run.sh <dev|small|heavy> [default|shuffled|merged1|ordered]
+# usage: [RESULTS=<absolute dir>] bench/tantivy/run.sh <profile> [default|shuffled|merged1|ordered|fair-lz4|fair-zstd]
+# Result: $RESULTS/tantivy-<variant>-<profile>.json (default dir: results/). Exit 1 when an answer is wrong.
 set -eu
 cd "$(dirname "$0")"
 P=${1:?profile}
@@ -9,7 +10,8 @@ SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
 cargo build --release
 BIN=./target/release/tantivy-bench
-mkdir -p index ../../results
+OUTDIR=${RESULTS:-../../results}
+mkdir -p index "$OUTDIR"
 "$BIN" ingest "../../data/$P" "index/$P-$V" "$V"
 # new process for the queries
-"$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "../../results/tantivy-$V-$P.json"
+"$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"

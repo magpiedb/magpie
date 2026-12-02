@@ -14,6 +14,9 @@ bench/import/       the proof of `magpie-server import`: shuffle, import, 8 chec
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
+bench/fair.mjs      shared rules of the rival harnesses (ANU-70): $RESULTS, the strong Q4 check, durability / caches / two disk numbers, exit 1
+bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
+bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 
 ## The harness
@@ -22,6 +25,14 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 
 - In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
 - A ratio of two medians of 7 warm runs moves by 5 to 15% from round to round for a query under 1 ms (F56, timed part). Before you call a query "5% slower", run five back-to-back rounds and read the best run of each round too.
+
+## Rival harnesses (ANU-70)
+
+- A rival setting goes in only with the link to the engine's own docs or source for the version the harness pins, next to the change and in `settings`. Two documented settings that trade speed for disk are two named variants.
+- Use `bench/fair.mjs` in every JS harness (Python and Rust copy its rules). Its Q4 check counts UTF-8 bytes with U+2028/U+2029 as escapes: that fits the truth of `gen.mjs` (ASCII) and of `bench/real/convert.mjs`. A count in UTF-16 units (JS `.length`) fails on real text.
+- ClickHouse and chDB link `data/<db>` to `store/<uuid>`: a size that follows symlinks counts each table twice. `pathBytes` counts a symlink as 0.
+- A query a harness cannot answer in the engine is `not supported`, not a time: summing rows in the client is not the engine (LanceDB Q6). Exit 1 is for a wrong answer only.
+- GreptimeDB 1.3 (docs and source at v1.3.1, not run yet): `matches_term` does not use the Tantivy index, and an OR of two `matches()` scans; the harness uses one indexed select per field in a UNION.
 
 ## Generated data
 

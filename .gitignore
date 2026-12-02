@@ -5,3 +5,4 @@ target*/
 index*/
 *.log
 .DS_Store
+.venv/

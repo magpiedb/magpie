@@ -5,7 +5,9 @@ import { Field, Int32, Int64, Schema, Utf8 } from 'apache-arrow';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
+import { checkQ4Trace, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (variant !== 'default') throw new Error(`unknown variant ${variant}`);
@@ -14,11 +16,13 @@ const dataDir = path.join(root, 'data', profile);
 const dbDir = path.join(import.meta.dirname, '.data', `${profile}-${variant}`);
 const tableDir = path.join(dbDir, 'spans.lance');
 const ingestFile = `${dbDir}.ingest.json`;
-const resultFile = path.join(root, 'results', `lancedb-${variant}-${profile}.json`);
+const resultFile = fairResultFile(`lancedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
-const VERSION = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@lancedb/lancedb/package.json'), 'utf8')).version;
+// No version call in the Node API: read the package.json of the module this process loaded. Its native binary embeds lance 14.0.2
+// (strings of lancedb.darwin-arm64.node; lancedb v0.41.0 Cargo.toml pins lance =14.0.2).
+const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.resolve('@lancedb/lancedb'))), '..', 'package.json'), 'utf8')).version;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 
 const str = (n, nullable = false) => new Field(n, new Utf8(), nullable);
@@ -29,7 +33,10 @@ const schema = new Schema([
   str('error', true), str('input'), str('output'),
 ]);
 // Exact whole words: simple tokenizer (split on non-alphanumerics), lowercase, no stemming, no stop words, positions for phrases.
-const FTS = { withPosition: true, baseTokenizer: 'simple', lowercase: true, stem: false, removeStopWords: false, asciiFolding: false };
+// maxTokenLength 40 = the documented default, set explicitly (https://docs.lancedb.com/oss/v0-41-0/indexing/fts-index.md): every needle
+// is <= 12 bytes and a dropped long word keeps its position, so all answers hold. Magpie keeps words up to 255 bytes: on real text
+// LanceDB's index holds fewer words than Magpie's (this favours LanceDB on size, never Magpie).
+const FTS = { withPosition: true, baseTokenizer: 'simple', lowercase: true, stem: false, removeStopWords: false, asciiFolding: false, maxTokenLength: 40 };
 const SCALAR = { traceId: 'btree', userId: 'bitmap', spanType: 'bitmap', model: 'bitmap', startedAt: 'btree', error: 'bitmap' };
 const BATCH_BYTES = 64 << 20, BATCH_ROWS = 50_000;
 const SETTINGS = `@lancedb/lancedb ${VERSION} (embedded, local disk). One table, explicit Arrow schema (Utf8 strings, Int64 startedAt/endedAt, Int32 tokens). ` +
@@ -37,9 +44,14 @@ const SETTINGS = `@lancedb/lancedb ${VERSION} (embedded, local disk). One table,
   `then optimize({cleanupOlderThan: now, deleteUnverified: true}) to compact fragments and delete superseded versions (non-default: default keeps 7 days, which would double disk_bytes), ` +
   `then FTS index on input and on output ${JSON.stringify(FTS)} (stem/removeStopWords/asciiFolding set explicitly off for exact words), ` +
   `scalar indexes ${JSON.stringify(SCALAR)} (bitmap for <1000 distinct values, btree otherwise, per docs; error added because Q7 filters on it), then optimize() again. ` +
-  `Word = FTS MultiMatchQuery(W, [input, output]); phrase = BooleanQuery SHOULD of PhraseQuery per column; FTS limit k = countRows() so every match is returned (FTS is top-k only, default 10). ` +
-  `SQL contains_tokens() was NOT used: in 0.41 its plan is a full scan of input/output (no index use). ` +
-  `disk_bytes = du of the table directory.`;
+  `maxTokenLength 40 = documented default, set explicitly; FTS blockSize default 128 (256 is the experimental V3 format) (https://docs.lancedb.com/oss/v0-41-0/indexing/fts-index.md). ` +
+  `Word = FTS MultiMatchQuery(W, [input, output]); phrase = BooleanQuery SHOULD of a field-specific PhraseQuery per column (a phrase cannot cross fields); ` +
+  `FTS limit k = countRows() so every match is returned (FTS is BM25 top-k only; the docs show no count or all-matches API: https://docs.lancedb.com/oss/v0-41-0/search/full-text-search.md). ` +
+  `So Q1/Q3/Q8 count by fetching every ranked match, and Q2 sorts all ranked matches in the engine: no native count path over FTS exists in 0.41 Node. ` +
+  `SQL contains_tokens() was NOT used: lance-index 14.0.2 (scalar/inverted.rs can_accelerate_queries) uses the FTS index for it only when max_token_length is None, ` +
+  `and the Node 0.41 binding cannot set None (nodejs/src/index.rs: a missing value keeps the default Some(40)), so it is a full scan. ` +
+  `Q6 not supported (no grouped sum in the OSS Node query API: the only way is to read every span's tokens into JS). Q7 client_side: 3 engine calls, set intersection in JS. ` +
+  `Durability: OS-buffered (see durability_note). disk_bytes = du -sk of the table directory (allocated blocks).`;
 
 if (mode === 'ingest') {
   fs.rmSync(dbDir, { recursive: true, force: true });
@@ -72,7 +84,14 @@ if (mode === 'ingest') {
   const disk = Number(execFileSync('du', ['-sk', tableDir], { encoding: 'utf8' }).split('\t')[0]) * 1024;
   const stats = await tbl.stats();
   const indices = (await tbl.listIndices()).map(i => `${i.name}:${i.indexType}`);
-  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, adds, fragments: stats.fragmentStats.numFragments, indices }));
+  for (const i of await tbl.listIndices()) {
+    const st = await tbl.indexStats(i.name);
+    if (st.numUnindexedRows !== 0) throw new Error(`index ${i.name}: ${st.numUnindexedRows} rows not indexed`);
+  }
+  // live = stats().totalBytes: data + index files of the current version, read from the manifest (TableStatistics in the 0.41 typings);
+  // store = file lengths of the whole table directory (plus manifests, transaction files; old versions were cleaned up above).
+  const live = stats.totalBytes, store = pathBytes(tableDir);
+  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, live, store, adds, fragments: stats.fragmentStats.numFragments, indices }));
   console.log(JSON.stringify({ variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), adds, fragments: stats.fragmentStats.numFragments, indices }));
   process.exit(0);
 }
@@ -96,30 +115,32 @@ const phrase = p => new lancedb.BooleanQuery([[lancedb.Occur.Should, new lancedb
 const Q = {
   Q1: async () => {
     const n = (await (await all(word(RARE), null, [])).toArray()).length;
-    return [n === truth.q1_rare_spans, `FTS MultiMatch input|output, k=rows; count=${n} want ${truth.q1_rare_spans}`];
+    return [n === truth.q1_rare_spans, `FTS MultiMatch input|output, k=rows: the count is the length of the list of every ranked match (no count API over FTS); count=${n} want ${truth.q1_rare_spans}`];
   },
   Q2: async () => {
     // Sort in engine over ALL matches (k=rows), take the first 50 in the client.
     const r = (await (await all(word(COMMON), null, ['spanId', 'startedAt'])).orderBy(newest('spanId')).toArray()).slice(0, 50);
-    return [same(ids(r, 'spanId'), truth.q2_newest50), `FTS k=rows + engine orderBy, first 50 in client; rows=${r.length}`];
+    return [same(ids(r, 'spanId'), truth.q2_newest50), `FTS k=rows (every ranked match) + engine orderBy, first 50 in client; rows=${r.length}`];
   },
   Q3: async () => {
     // PhraseQuery takes one column: BooleanQuery SHOULD(phrase on input, phrase on output) = OR in one query.
     const n = (await (await all(phrase(PHRASE), null, [])).toArray()).length;
-    return [n === truth.q3_phrase_spans, `FTS PhraseQuery (positions), k=rows; count=${n} want ${truth.q3_phrase_spans}`];
+    return [n === truth.q3_phrase_spans, `FTS field-specific PhraseQuery (positions) per column, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q3_phrase_spans}`];
   },
   Q4: async () => {
-    const times = [];
-    let ok = true, chars = 0;
+    const times = [], got = [];
+    let chars = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
       const r = await tbl.query().where(`traceId = ${q(t.traceId)}`).toArray();
       for (const x of r) chars += x.input.length + x.output.length;
       times.push(ms(t0));
-      ok &&= r.length === t.spans;
+      got.push(r);
     }
+    // Strong check (bench/fair.mjs), outside every timed interval.
+    const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
     times.sort((a, b) => a - b);
-    return [ok, `median ms over ${truth.q4_traces.length} traces, all columns; payload_chars=${chars}`, times[times.length >> 1]];
+    return [!bad, bad ? bad[1] : `median ms over ${truth.q4_traces.length} traces, all columns; every span checked (14 fields as JSON = truth bytes, outside the timed part); payload_chars=${chars}`, times[times.length >> 1]];
   },
   Q5: async () => {
     // startedAt must be in select: orderBy+limit without it fails in 0.41 ("TakeExec requires ... _rowid").
@@ -127,21 +148,10 @@ const Q = {
       .orderBy(newest('traceId')).limit(50).toArray();
     return [same(ids(r, 'traceId'), truth.q5_newest50), `rows=${r.length}`];
   },
-  Q6: async () => {
-    // No GROUP BY / SUM in the LanceDB query API: filter in engine, stream 3 small columns, sum in the client.
-    const got = {};
-    let groups = 0;
-    for await (const b of tbl.query().where(`spanType = 'model_generation' AND startedAt >= ${AGG_FROM}`).select(['model', 'inputTokens', 'outputTokens'])) {
-      const m = b.getChild('model'), i = b.getChild('inputTokens'), o = b.getChild('outputTokens');
-      for (let k = 0; k < b.numRows; k++) {
-        const key = m.get(k);
-        if (!(key in got)) { got[key] = 0; groups++; }
-        got[key] += i.get(k) + o.get(k);
-      }
-    }
-    const want = truth.q6_tokens_by_model;
-    return [groups === Object.keys(want).length && Object.entries(want).every(([k, v]) => got[k] === v), `client-side sum; groups=${groups}`];
-  },
+  // Q6: the OSS Node query API has filter/select/orderBy/limit, no GROUP BY or SUM (docs: https://docs.lancedb.com/oss/v0-41-0/indexing/scalar-index.md,
+  // SQL is Enterprise only: https://docs.lancedb.com/oss/v0-41-0/basics/sql.md). The only way is to read the tokens of every qualifying span into
+  // JS and sum there: SPEC "Rules" calls that not supported (the harness must not read the spans themselves to compute an answer).
+  Q6: null,
   Q7: async () => {
     // No joins: 3 queries. A = traces with a failed tool_call; B = A ∩ traces with a Q7_MODEL generation (A pushed as IN list);
     // count = |B|; newest 50 roots among B sorted in engine.
@@ -149,12 +159,13 @@ const Q = {
     const b = a.length ? [...new Set(ids(await tbl.query().where(`spanType = 'model_generation' AND model = ${q(Q7_MODEL)} AND traceId IN ${inList(a)}`).select(['traceId']).toArray(), 'traceId'))] : [];
     const r = b.length ? await tbl.query().where(`spanType = 'agent_run' AND traceId IN ${inList(b)}`).select(['traceId', 'startedAt'])
       .orderBy(newest('traceId')).limit(50).toArray() : [];
-    return [b.length === truth.q7_traces && same(ids(r, 'traceId'), truth.q7_newest50), `3 queries, client set ops; count=${b.length} want ${truth.q7_traces}`];
+    return [b.length === truth.q7_traces && same(ids(r, 'traceId'), truth.q7_newest50),
+      `client_side: 3 engine calls (traceIds of failed tool_call spans; traceIds of Q7_MODEL generations IN that list; the newest 50 roots IN the result, sorted in the engine), distinct sets and the count in JS; count=${b.length} want ${truth.q7_traces}`];
   },
   Q8: async () => {
     // Filters are an index prefilter on the FTS search (plan: ScalarIndexQuery on spanType bitmap + startedAt btree).
     const n = (await (await all(word(COMMON), `spanType = 'tool_call' AND startedAt >= ${AGG_FROM}`, [])).toArray()).length;
-    return [n === truth.q8_spans, `FTS + prefilter, k=rows; count=${n} want ${truth.q8_spans}`];
+    return [n === truth.q8_spans, `FTS + index prefilter, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q8_spans}`];
   },
 };
 
@@ -162,6 +173,11 @@ const median = xs => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 const r2 = x => +x.toFixed(2);
 const queries = {};
 for (const [id, fn] of Object.entries(Q)) {
+  if (!fn) {
+    queries[id] = { ok: false, cold_ms: null, warm_ms: [], note: 'not supported: LanceDB OSS 0.41 Node has no grouped sum (query API: filter, select, orderBy, limit; SQL is Enterprise only). Summing in the harness would read every model_generation span (model, inputTokens, outputTokens) into JS: SPEC Rules call that not supported.' };
+    console.log(id, 'n/a', queries[id].note);
+    continue;
+  }
   const runs = [];
   let ok = true, note = '';
   for (let i = 0; i < 8; i++) {
@@ -172,13 +188,28 @@ for (const [id, fn] of Object.entries(Q)) {
     if (!res[0]) { ok = false; note = res[1]; } else if (ok) note = res[1];
   }
   note += '. cold = 1st run in a new process, OS cache may be warm';
-  queries[id] = { ok, cold_ms: r2(runs[0]), warm_ms: runs.slice(1).map(r2), median_warm_ms: r2(median(runs.slice(1))), note };
+  queries[id] = { ok, cold_ms: r2(runs[0]), warm_ms: runs.slice(1).map(r2), median_warm_ms: r2(median(runs.slice(1))), note, ...(id === 'Q7' ? { client_side: true } : {}) };
   console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${queries[id].median_warm_ms}ms`, note);
 }
 const ing = JSON.parse(fs.readFileSync(ingestFile, 'utf8'));
-fs.mkdirSync(path.dirname(resultFile), { recursive: true });
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'lancedb', variant, profile, version: VERSION, settings: SETTINGS,
   ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ...fairFields({
+    durability: 'OS-buffered',
+    durability_note: 'table.add() returns after an atomic commit of a new table version (https://docs.lancedb.com/oss/v0-41-0/basics/guarantees.md); the docs say nothing about fsync. ' +
+      'Source of the pinned lance 14.0.2: lance-io/src/object_store/providers/local.rs builds object_store LocalFileSystem::new(), whose fsync flag is false (object_store 0.14.2 src/local.rs: ' +
+      '"if true, fsync written files ..."; set only by with_fsync, never called by lance); lance-io/src/object_writer.rs LocalWriter writes a temp file and renames it; no sync_all/sync_data in lance, lance-io, lance-table, lance-file, lance-index 14.0.2. ' +
+      'So an acknowledged write survives a crash of the process, not of the machine. No setting to turn fsync on was found in the 0.41 Node API.',
+    caches_off: 'nothing to turn off: no answer or intermediate-result cache in LanceDB OSS 0.41 Embedded (none in the docs or in the Node typings; connect() has only the deprecated indexCacheSize). ' +
+      'The session index and metadata caches stay on (warm runs), as for every engine.',
+    disk_live_bytes: ing.live, disk_store_bytes: ing.store,
+    disk_note: 'live = table.stats().totalBytes after the load: data and index files of the current version, read from the manifest (file lengths). ' +
+      'store = file lengths of the whole table directory (live + manifests, transaction files); old versions were removed by optimize({cleanupOlderThan: now}) in the load, so no history is kept. ' +
+      'disk_bytes (old number) = du -sk of the table directory, allocated blocks.',
+  }),
   adds: ing.adds, fragments: ing.fragments, indices: ing.indices, queries,
 }, null, 1));
+console.log('wrote', resultFile);
+// A wrong answer exits 1 (after the result file); "not supported" is a finding, not a failure (as bench/magpie/src/main.rs).
+exitOnWrong(queries);
