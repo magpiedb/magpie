@@ -1200,8 +1200,19 @@ fn crash(a: &[String]) -> R<()> {
         *pos = if pos.1 + 1 == cur.1.len() { (pos.0 + 1, 0) } else { (pos.0, pos.1 + 1) };
     };
     let mut ops_done = 0u64; // operations applied to the model
+    // `--rebuild`: two kills in three are kill points inside a rebuild: the child stops itself (an abort) after
+    // the delete of its n-th rebuild (place 0), or between two adds of one rebuild for the n-th time (place 1).
+    // A child that does not come to its place in time is killed as in every other iteration.
+    let rebuild = std::env::var("STRESS_REBUILD").ok();
+    let mut in_rebuild = [0u32; 2];
     for i in 0..n {
-        let mut ch = Command::new(exe()).args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped()).spawn()?;
+        let mut cmd = Command::new(exe());
+        cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
+        let place = (rebuild.is_some() && i % 3 > 0).then(|| (i % 3 - 1) as usize);
+        if let Some(place) = place {
+            cmd.env("STRESS_ABORT_REBUILD", format!("{place}:{}", r.range(1, 8)));
+        }
+        let mut ch = cmd.spawn()?;
         let ack = std::sync::Arc::new(Mutex::new((pos, 0u64)));
         let (ack2, out) = (ack.clone(), ch.stdout.take().unwrap());
         let rd = thread::spawn(move || {
@@ -1228,13 +1239,24 @@ fn crash(a: &[String]) -> R<()> {
             }
         });
         let delay = r.range(120, 1000);
-        thread::sleep(Duration::from_millis(delay));
-        if let Some(st) = ch.try_wait()? {
-            fails.push(format!("iter {i}: child exited by itself before the kill ({st}); the writer could not open or died"));
-            let _ = rd.join();
-            break;
+        let until = Instant::now() + Duration::from_millis(if place.is_some() { 4000 } else { delay });
+        let mut stopped_itself = None;
+        while Instant::now() < until && stopped_itself.is_none() {
+            thread::sleep(Duration::from_millis(if place.is_some() { 5 } else { delay }));
+            stopped_itself = ch.try_wait()?;
         }
-        unsafe { libc::kill(ch.id() as i32, libc::SIGKILL) };
+        match (stopped_itself, place) {
+            // The abort of the kill point: the kill of this iteration.
+            (Some(st), Some(place)) if std::os::unix::process::ExitStatusExt::signal(&st) == Some(libc::SIGABRT) => in_rebuild[place] += 1,
+            (Some(st), _) => {
+                fails.push(format!("iter {i}: child exited by itself before the kill ({st}); the writer could not open or died"));
+                let _ = rd.join();
+                break;
+            }
+            (None, _) => unsafe {
+                libc::kill(ch.id() as i32, libc::SIGKILL);
+            },
+        }
         ch.wait()?;
         rd.join().ok();
         let (ack_pos, acked_n) = *ack.lock().unwrap();
@@ -1328,7 +1350,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         }
         iters.push(json!({"i": i, "kill_after_ms": delay, "acked_writes": acked_n, "in_flight_write_landed": found.map(|f| f.0 > ack_pos),
-            "acked_ops_lost": lost, "between_the_two_commits": apart, "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
+            "acked_ops_lost": lost, "between_the_two_commits": apart, "kill_point_in_a_rebuild": place.filter(|_| stopped_itself.is_some()).map(|p| ["after the delete", "between two adds"][p]), "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
         if found.is_some() {
             st.commit()?;
             if let Ok(ro) = Store::open(&dir, Options { read_only: true, ..base_opts() }) {
@@ -1362,7 +1384,19 @@ fn crash(a: &[String]) -> R<()> {
         .zip(model.deletes)
         .map(|(k, d)| (k.to_string(), json!({"calls": d[0], "traces_deleted": d[1], "spans_deleted": d[2]})))
         .collect();
+    // With `--rebuild` a run of 9 kills or more must have stopped a child at each of the two places.
+    let places_hit = rebuild.is_none() || n < 9 || in_rebuild.iter().all(|k| *k > 0);
+    if !places_hit {
+        fails.push(format!("no child stopped at a kill point inside a rebuild: {in_rebuild:?} (after the delete, between two adds)"));
+    }
+    let rebuilt = testing::REBUILD_DONE.each_ref().map(|c| c.load(Relaxed));
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
+        "forced_rebuilds": match &rebuild {
+            None => json!({"on": false}),
+            Some(how) => json!({"on": true, "testing_DIRTY": how, "kills_at_a_kill_point_in_a_rebuild": {"after_the_delete": in_rebuild[0], "between_two_adds": in_rebuild[1]},
+                "what": "the counts are of the stores that the parent opened after each kill (the replay of the write log and its commit), not of the children",
+                "counts_of_the_parent": testing::REBUILD_NAMES.iter().zip(rebuilt).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>()}),
+        },
         "cut_texts": if cut() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
         "spans_written_with": {"attributes": with_values[0], "events": with_values[1], "a_reserved_key_of_serde_json": with_values[2], "build_reads_the_key_its_own_way": serde_json::from_str::<Value>("{\"$serde_json::private::RawValue\":\"1\"}").is_ok_and(|v| v == json!(1))},
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
@@ -1788,6 +1822,9 @@ fn work_span(n: u64, i: u64, ended: bool) -> Span {
 fn bigtrace_work(a: &[String]) -> R<()> {
     let tag = sflag(a, "--tag").ok_or("bigtrace-work needs --tag <name>: the file is results/bigtrace-work-<name>.json")?;
     let dir = fresh("bigtrace-work")?;
+    if has(a, "--rebuild") {
+        return bigtrace_rebuild(tag, &dir);
+    }
     // (spans, how they are written, batches per commit, Options::trace_cache_spans or 0 for the default)
     let mut cases: Vec<(u64, &str, u64, u64)> = vec![];
     for n in [10_000, 30_000, 100_000] {
@@ -1823,6 +1860,117 @@ fn bigtrace_work(a: &[String]) -> R<()> {
     fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
     std::process::exit(if pass { 0 } else { 1 });
+}
+
+/// `bigtrace-work --rebuild`: `a_trace_of_100000_spans_work_count` of docs/DESIGN-PIECES.md 12.2, in its form for
+/// gate 3a (no pointer). One trace of 10,000 and of 100,000 spans in one hour, alone in a store, committed with no
+/// rebuild; then one more span of the trace is written to that hour with the hook `testing::DIRTY` on, and the
+/// commit rebuilds the hour: one delete, and every document of it again. Counted: what the rebuild did
+/// (`testing::REBUILD_NAMES`) and the work of the writer in that commit (`testing::WORK`). The column visits and
+/// the stored documents read must be the documents of the hour, each once. The last case cuts its long texts.
+fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
+    let (mut runs, mut pass) = (vec![], true);
+    for (n, cut) in [(10_000u64, false), (100_000, false), (100_000, true)] {
+        let d = dir.join("store");
+        let mut cmd = Command::new(exe());
+        cmd.args(["child-bigrebuild", d.to_str().unwrap(), &s(n)]).stderr(Stdio::inherit());
+        if cut {
+            cmd.env("MAGPIE_TESTING_CUT_TEXTS", "1");
+        } else {
+            cmd.env_remove("MAGPIE_TESTING_CUT_TEXTS");
+        }
+        let o = cmd.output()?;
+        let _ = fs::remove_dir_all(&d);
+        let line = String::from_utf8_lossy(&o.stdout).lines().rev().find(|l| l.starts_with('{')).map(str::to_owned).unwrap_or_default();
+        let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let ok = o.status.code() == Some(0) && v["pass"] == true;
+        pass &= ok;
+        eprintln!("bigtrace-work --rebuild {n} spans, cut {cut}: {}{}", v["rebuild"], if ok { "" } else { "  FAILED" });
+        runs.push(if v.is_object() { v } else { json!({"pass": false, "exit_code": o.status.code(), "spans": n, "cut_texts": cut}) });
+    }
+    let _ = fs::remove_dir_all(dir);
+    let v = json!({"name": format!("bigtrace-work-{tag}"), "pass": pass, "batch_spans": BIG_BATCH, "power": power(),
+        "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2, gate 3a: no pointer). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
+        "rough_clock": "rebuild_commit_rough_ms is one reading of a wall clock around the commit that rebuilds, on a machine that was not kept quiet: for the direction only, never a result to compare.",
+        "not_counted": "No owner document is asked for: change 3a-2 has no pointer and no resolver of owners, so there is no count that could move.",
+        "runs": runs});
+    fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
+    println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
+    std::process::exit(if pass { 0 } else { 1 });
+}
+
+fn child_bigrebuild(a: &[String]) -> R<()> {
+    let (dir, n): (&str, u64) = (&a[2], a[3].parse()?);
+    // The store keeps references (the hook is on at the open); the hook is turned off for the load.
+    testing::DIRTY.set(1);
+    let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, ..Options::default() })?;
+    testing::dirty(&st, 0);
+    let mut live: Vec<Span> = (0..n).map(|i| work_span(n, i, true)).collect();
+    let hours: HashSet<i64> = live.iter().map(|s| s.started_at.div_euclid(HOUR)).collect();
+    for (b, batch) in live.chunks(BIG_BATCH as usize).enumerate() {
+        st.write(batch.to_vec())?;
+        if b % 10 == 9 {
+            st.commit()?;
+        }
+    }
+    st.commit()?;
+    let before = (testing::rebuild_counts(&st), testing::work_now(), st.segments()?.iter().filter(|x| x.index == "spans").count());
+    // The rebuild: one new span of the trace in the hour.
+    testing::dirty(&st, 1);
+    let mut new = work_span(n, n, true);
+    new.started_at = live[0].started_at + 1;
+    new.ended_at = Some(new.started_at + 1);
+    live.push(new.clone());
+    st.write(vec![new])?;
+    let t = Instant::now();
+    st.commit()?;
+    let rough_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let (rebuilt, work) = (testing::rebuild_counts(&st), testing::work_now());
+    let count = |i: usize| rebuilt[i] - before.0[i];
+    let mut f: Vec<String> = vec![];
+    if hours.len() != 1 {
+        f.push(format!("the spans of the trace start in {} hours, the case is one hour", hours.len()));
+    }
+    // trace hours rebuilt, copies, pending spans, column visits, stored documents read
+    let (got, want) = ([count(1), count(2), count(3), count(6), count(7)], [1, n, 1, n, n]);
+    if got != want {
+        f.push(format!("the counts of the rebuild (trace hours rebuilt, copies of committed documents, pending spans, column visits, stored documents read): {got:?}, expected {want:?}"));
+    }
+    let text_bytes: u64 = live.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum();
+    if count(8) != text_bytes {
+        f.push(format!("bytes put together: {}, the texts of the spans have {text_bytes}", count(8)));
+    }
+    let found = st.find_traces(&TraceQuery { limit: 5, ..Default::default() })?;
+    let want = expect_ref(&format!("big{n}"), &live);
+    if found.count != 1 || found.traces.first() != Some(&want) {
+        f.push(format!("the trace summary: {:?} (count {}), expected {want:?}", found.traces.first(), found.count));
+    }
+    let row = st.get_session(want.session_id.as_deref().unwrap_or(""))?.map(|s| (s.session.trace_count, s.session.span_count, s.session.cost_nanos));
+    if row != Some((1, n + 1, want.cost_nanos)) {
+        f.push(format!("the session row: {row:?}, expected 1 trace, {} spans, {} nano-dollars", n + 1, want.cost_nanos));
+    }
+    // Every span, as it was written: the export of the store against the spans.
+    let mut exported: Vec<Span> = Vec::with_capacity(live.len());
+    for chunk in st.export(&ExportQuery::default())? {
+        for line in chunk?.lines() {
+            exported.push(serde_json::from_str(line)?);
+        }
+    }
+    let key = |s: &Span| (s.started_at, s.span_id.clone());
+    exported.sort_by_key(key);
+    live.sort_by_key(key);
+    if exported != live {
+        let at = exported.iter().zip(&live).position(|(a, b)| a != b);
+        f.push(format!("the export has {} spans, written {}; the first that differs: {:?}", exported.len(), live.len(), at.map(|i| &live[i].span_id)));
+    }
+    let named = |names: &[&str], v: Vec<u64>| -> Value { names.iter().zip(v).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into() };
+    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": n, "cut_texts": cut(), "text_bytes_of_the_hour": text_bytes,
+        "span_segments_before_the_rebuild": before.2, "span_segments_after": st.segments()?.iter().filter(|x| x.index == "spans").count(),
+        "rebuild": named(&testing::REBUILD_NAMES, (0..rebuilt.len()).map(count).collect()),
+        "writer_work_in_the_rebuild_commit": named(&testing::WORK_NAMES, (0..8).map(|i| work[i] - before.1[i]).collect()),
+        "rebuild_commit_rough_ms": rough_ms}));
+    st.close()?;
+    Ok(())
 }
 
 fn child_bigwork(a: &[String]) -> R<()> {
@@ -3181,6 +3329,19 @@ fn main() {
         // before the first store opens and before a child starts: every thread reads it at its first open
         std::env::set_var("MAGPIE_TESTING_CUT_TEXTS", "1");
     }
+    if has(&a, "--rebuild") && a.get(1).map(String::as_str) == Some("crash") {
+        // `crash --rebuild N` (ANU-72 build step 3, change 3a-2): the stores of this process and of its children
+        // mark trace hours dirty by themselves (`magpiedb::testing::DIRTY`: 1 with every span, another number is
+        // a seed), so their commits, also the commit of a replay, rebuild hours.
+        std::env::set_var("STRESS_REBUILD", sflag(&a, "--rebuild").filter(|v| v.parse::<u64>().is_ok()).unwrap_or("1"));
+    }
+    if let Some(n) = std::env::var("STRESS_REBUILD").ok().and_then(|v| v.parse::<u64>().ok()) {
+        testing::DIRTY.set(n);
+    }
+    // A child of `crash --rebuild` that stops itself inside a rebuild: "<place>:<n>" (`testing::ABORT_IN_REBUILD`).
+    if let Some((place, n)) = std::env::var("STRESS_ABORT_REBUILD").ok().and_then(|v| v.split_once(':').and_then(|(p, n)| Some((p.parse::<usize>().ok()?, n.parse::<u64>().ok()?)))) {
+        testing::ABORT_IN_REBUILD[place].store(n, Relaxed);
+    }
     for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM")] {
         if let Some(v) = sflag(&a, flag) {
             std::env::set_var(var, v);
@@ -3200,6 +3361,7 @@ fn main() {
         Some("child-bigtrace") => child_bigtrace(&a),
         Some("bigtrace-work") => bigtrace_work(&a),
         Some("child-bigwork") => child_bigwork(&a),
+        Some("child-bigrebuild") => child_bigrebuild(&a),
         Some("export") => export_mem(&a),
         Some("child-export") => child_export(&a),
         Some("soak") => soak(&a),
@@ -3214,7 +3376,7 @@ fn main() {
         Some("child-big") => child_big(&a),
         Some("child-ingest") => child_ingest(&a),
         _ => {
-            eprintln!("usage: magpie-stress crash [--n 30 --seed 1 --big-from 256] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1 --big-from 256 --cut --rebuild N] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME [--rebuild] | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
             std::process::exit(2);
         }
     };
