@@ -650,3 +650,27 @@ fn escape_variants_at_one_position_with_pointers() -> Result<()> {
     }
     close(stores, dirs)
 }
+
+/// `Within` reads the word list of the text field (with frequencies) and of W (without) in one segment. Found on
+/// a real store (`real-lmcache-new`): one reader of blocks for both lists read the list of W as a list with
+/// frequencies, and a list of more than one block (128 spans) ended in a panic of Tantivy. Here 150 spans point to
+/// one owner: the word `commonw` of the owner is only in W of their segment (150 spans), and `commonx` is in their
+/// own texts.
+#[test]
+fn within_reads_the_lists_of_the_text_and_of_w() -> Result<()> {
+    let (stores, dirs) = two("within-lists", &manual())?;
+    // `commonw` in the first piece of the owner: a pointer of every span (their last piece of it is cut again).
+    let owner = format!("{}commonw {}", words("ow", 20), words("ox", 400));
+    for st in &stores {
+        st.write(vec![sp("t", "owner", 1_000, &owner, "")])?;
+        st.commit()?;
+        st.write((0..150).map(|i| sp("t", &format!("p{i:03}"), 1_100 + i, &format!("{owner}commonx {}", words(&format!("p{i}x"), 40)), "")).collect::<Vec<_>>())?;
+        st.commit()?;
+    }
+    let p = testing::pieces_of(&stores[0])?;
+    assert!(p.iter().filter(|r| r.texts[0].words.iter().any(|w| w == "commonw")).count() >= 140, "commonw is in W of the spans that point to the owner");
+    for t in [Text::prefix("common"), Text::contains("ommon"), Text::prefix("commonw"), Text::words("commonw")] {
+        assert!(same(&stores[0], &stores[1], &text(t.clone())) >= 140, "{t:?}");
+    }
+    close(stores, dirs)
+}

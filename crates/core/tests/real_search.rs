@@ -169,6 +169,16 @@ fn search() {
             made += 1;
         }
     }
+    // SEARCH_LOOP=<kind>: run the queries of that kind on the store with pieces again and again (for a profiler).
+    if let Some(kind) = std::env::var("SEARCH_LOOP").ok().and_then(|v| v.parse::<usize>().ok()) {
+        let t = Instant::now();
+        while t.elapsed().as_secs() < 30 {
+            for (_, f, _) in queries.iter().filter(|q| q.0 == kind) {
+                drop(on.count(f));
+            }
+        }
+        return;
+    }
     let mut per: Vec<Value> = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
     let mut first = None;

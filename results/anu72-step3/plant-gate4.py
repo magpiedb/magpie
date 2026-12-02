@@ -51,11 +51,11 @@ BUGS = [
     ("G8", "a piece number is cut to 32 bits: the list of r_piece of a number that B looks up", ALL, [
         (FAST, "Term::from_field_u64(self.fs.r_piece, lo)", "Term::from_field_u64(self.fs.r_piece, lo as u32 as u64)")]),
     ("G9", "a part that does not fit is dropped with no scan: a phrase whose part or cell does not fit answers nothing in its segment", ALL, [
-        (FAST, "            Kind::Phrase => self.phrase(seg, today)?.map(|d| docs(d, boost)),",
-         "            Kind::Phrase => Some(docs(self.phrase(seg, today)?.unwrap_or_else(|| BitSet::with_max_value(seg.max_doc())), boost)),")]),
+        (FAST, "            Kind::Phrase => self.phrase(seg)?.map(|d| docs(d, boost)),",
+         "            Kind::Phrase => Some(docs(self.phrase(seg)?.unwrap_or_else(|| BitSet::with_max_value(seg.max_doc())), boost)),")]),
     ("G10", "Y is scanned in place of X: a segment that falls back is answered by the scan of another segment of the searcher", ALL, [
-        (SCAN, "                    if let Some(s) = fast.answer(seg, &*self.today, boost)? {\n                        return Ok(Some(s));\n                    }\n",
-         "                    if let Some(s) = fast.answer(seg, &*self.today, boost)? {\n                        return Ok(Some(s));\n                    }\n"
+        (SCAN, "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n",
+         "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n"
          "                    if let Some(y) = self.searcher.as_ref().and_then(|s| s.segment_readers().iter().find(|y| y.segment_id() != seg.segment_id())) {\n"
          "                        let c = self.candidates(y)?;\n                        return Ok(Some(self.scan(y, c, boost)?));\n                    }\n")]),
     ("G11", "a part that the cache dropped is no longer counted while a query holds it: the cache drops held parts too, and takes their bytes off the count", ALL, [
@@ -71,7 +71,7 @@ BUGS = [
          "            let Some((_, y)) = victim.min_by_key(|v| v.0) else {\n                drop(m);\n                std::thread::sleep(std::time::Duration::from_secs(90));\n                return false;\n            };")]),
     ("E1", "1e-no-search-in-the-stitches", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| false)")]),
     ("E2", "1e-stitches-of-the-input-only", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| info.has_x[self.which] && self.which == 0)")]),
-    ("E3", "1e-pieces-of-a-match-in-the-input-only: a cell has the matches of the input of Y only", ALL, [(FAST, "        for which in 0..2 {\n            let p = ff.u64(f::PIECE_COLUMNS[which])?;", "        for which in 0..1 {\n            let p = ff.u64(f::PIECE_COLUMNS[which])?;")]),
+    ("E3", "1e-pieces-of-a-match-in-the-input-only: B reads the cells of the input of each segment Y only", ALL, [(FAST, "                for ywhich in 0..2 {", "                for ywhich in 0..1 {")]),
     ("E4", "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in", ALL, [(FAST, "cell.ranges.push((own[j0], own[j1]));", "cell.ranges.push((own[j0], own[j0]));")]),
     ("E5", "1e-pieces-of-the-span-s-segment: B looks for the matches of the target segment only", ALL, [
         (FAST, "                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {", "                if yseg.segment_id() != seg.segment_id() || !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {")]),
@@ -87,8 +87,8 @@ BUGS = [
     ("E12", "1e-candidate-needs-a-word-in-w: a segment with no words field has no candidate of D", ALL, [
         (FAST, "        let work = Arc::new(Mutex::new(DWork {", "        if !info.has_w[which] {\n            cands.clear();\n        }\n        let work = Arc::new(Mutex::new(DWork {")]),
     ("E13", "1e-owners-in-the-span-s-segment (as: the map of owners of D reads one segment, the first)", ALL, [
-        (FAST, "        for (i, seg) in self.searcher.segment_readers().iter().enumerate() {\n            let ff = seg.fast_fields();\n            let time",
-         "        for (i, seg) in self.searcher.segment_readers().iter().enumerate().take(1) {\n            let ff = seg.fast_fields();\n            let time")]),
+        (FAST, "        for (i, seg) in self.searcher.segment_readers().iter().enumerate() {\n            let cols = self.cols(seg)?;\n            let time",
+         "        for (i, seg) in self.searcher.segment_readers().iter().enumerate().take(1) {\n            let cols = self.cols(seg)?;\n            let time")]),
     ("E14", "1e-owners-of-the-first-run: the map of owners of D has the first run of each text", ALL, [
         (FAST, "                        for v in column.values_for_doc(doc) {", "                        for v in column.values_for_doc(doc).take(1) {")]),
     ("E15", "1e-no-test-before-the-anchor: D does not test the words before the anchor", ALL, [

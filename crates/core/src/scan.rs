@@ -273,7 +273,7 @@ impl ScanWeight {
         if !self.every {
             match &self.fast {
                 Some(fast) => {
-                    if let Some(s) = fast.answer(seg, &*self.today, boost)? {
+                    if let Some(s) = fast.answer(seg, boost)? {
                         return Ok(Some(s));
                     }
                 }

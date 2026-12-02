@@ -477,9 +477,21 @@ pub(crate) struct Part {
     of: Vec<usize>,
     /// Positions from the first word to the last.
     len: u32,
-    /// The cells of B: the matches in the segments Y, by segment, for the search of both text fields (a cell has
-    /// the matches of both fields of Y). Kept while the query lives: what one search keeps for itself (6.7 point 3).
+    /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
+    /// fields. Kept while the query lives: what one search keeps for itself (6.7 point 3).
     cells: Cells,
+    /// The columns of the pieces of each segment, opened once for the query (an open reads the headers of the
+    /// blocks of a column: D opened the same columns once for each owner and the search was mostly that).
+    cols: Mutex<HashMap<SegmentId, Arc<Cols>>>,
+}
+
+/// The columns of a segment that the fast search reads.
+struct Cols {
+    p: [Column<u64>; 2],
+    o: [Column<u64>; 2],
+    r: [Column<u64>; 2],
+    time: Column<i64>,
+    trace: Option<tantivy::columnar::StrColumn>,
 }
 
 impl Part {
@@ -507,7 +519,7 @@ impl Part {
             .collect();
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
         let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
-        Some(Part { kind, words, uniq, of, len, cells })
+        Some(Part { kind, words, uniq, of, len, cells, cols: Mutex::default() })
     }
 
     fn kind_index(&self) -> usize {
@@ -543,7 +555,7 @@ struct Cells {
 
 #[derive(Default)]
 struct CellMap {
-    map: HashMap<SegmentId, CellSlot>,
+    map: HashMap<(SegmentId, u8), CellSlot>,
     tick: u64,
 }
 
@@ -557,12 +569,19 @@ enum CellSlot {
 struct Cell {
     lease: Lease,
     ranges: Vec<(u64, u64)>,
+    /// The live spans of the segment with the phrase in their own text of the field: the answer A of the segment.
+    docs: BitSet,
 }
 
 impl Measure for Cell {
     fn measure(&self) -> (&'static str, usize, usize) {
-        ("cell", self.lease.bytes, self.ranges.capacity() * 16)
+        ("cell", self.lease.bytes, self.ranges.capacity() * 16 + bitset_bytes(self.docs.max_value()))
     }
+}
+
+/// The bytes of a bit set for documents up to `max` (Tantivy: one `u64` for 64 of them).
+fn bitset_bytes(max: u32) -> usize {
+    (max as usize).div_ceil(64) * 8
 }
 
 impl FastWeight {
@@ -593,12 +612,12 @@ impl FastWeight {
 
     /// The answer of segment X, which has a recipe in the field. None: a part or a cell did not fit, and the scan
     /// answers X (the worker has let go of every part that only it held: they were held here).
-    pub(crate) fn answer(&self, seg: &SegmentReader, today: &dyn Weight, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
+    pub(crate) fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         let kind = self.part.kind_index();
         let out = match self.part.kind {
             Kind::Word => self.word_scorer(seg, boost)?,
             Kind::Within(_) => self.within(seg)?.map(|d| docs(d, boost)),
-            Kind::Phrase => self.phrase(seg, today)?.map(|d| docs(d, boost)),
+            Kind::Phrase => self.phrase(seg)?.map(|d| docs(d, boost)),
         };
         self.reader().count(if out.is_some() { FAST_WORD + kind } else { FALLBACK + kind }, 1);
         Ok(out)
@@ -633,6 +652,17 @@ impl FastWeight {
         Ok(Some(n))
     }
 
+    fn cols(&self, seg: &SegmentReader) -> tantivy::Result<Arc<Cols>> {
+        if let Some(c) = lock(&self.part.cols).get(&seg.segment_id()) {
+            return Ok(c.clone());
+        }
+        let ff = seg.fast_fields();
+        let u = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
+        let c = Arc::new(Cols { p: [u(0)?, u(1)?], o: [u(2)?, u(3)?], r: [u(4)?, u(5)?], time: ff.i64(f::STARTED_AT)?, trace: ff.str(f::TRACE_ID)? });
+        lock(&self.part.cols).insert(seg.segment_id(), c.clone());
+        Ok(c)
+    }
+
     fn info(&self, seg: &SegmentReader) -> tantivy::Result<Option<Arc<SegInfo>>> {
         self.reader().part(seg.segment_id(), SEG_INFO, |st| seg_info(st, seg, &self.fs))
     }
@@ -651,13 +681,15 @@ impl FastWeight {
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(wfield)?);
         let has_w = info.has_w[self.which];
         let mut out = BitSet::with_max_value(seg.max_doc());
-        let mut block = None;
+        // One reader of blocks for each word list: the list of the text field has frequencies, the list of W has
+        // none, and a reader made for one misreads the other (Tantivy keeps the options of its list).
+        let (mut block, mut wblock) = (None, None);
         let mut stream = inv.terms().search(regex).into_stream()?;
         while stream.advance() {
             put(&inv, stream.value(), &mut block, &mut out)?;
             if has_w {
                 if let Some(info) = winv.terms().get(stream.key())? {
-                    put(&winv, &info, &mut block, &mut out)?;
+                    put(&winv, &info, &mut wblock, &mut out)?;
                 }
             }
         }
@@ -672,7 +704,7 @@ impl FastWeight {
             for word in w.from(start).take_while(|x| x.starts_with(start)) {
                 if accepts(regex, word) {
                     if let Some(info) = winv.terms().get(word)? {
-                        put(&winv, &info, &mut block, &mut out)?;
+                        put(&winv, &info, &mut wblock, &mut out)?;
                     }
                 }
             }
@@ -683,18 +715,14 @@ impl FastWeight {
         Ok(Some(out))
     }
 
-    fn phrase(&self, seg: &SegmentReader, today: &dyn Weight) -> tantivy::Result<Option<BitSet>> {
+    fn phrase(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
         let Some(info) = self.info(seg)? else { return Ok(None) };
-        let mut found = BitSet::with_max_value(seg.max_doc());
         let alive = |d: DocId| !seg.is_deleted(d);
-        // A: the own text.
-        let mut a = today.scorer(seg, 1.0)?;
-        while a.doc() != TERMINATED {
-            if alive(a.doc()) {
-                found.insert(a.doc());
-            }
-            a.advance();
-        }
+        // A: the matches in the own text of this field, from the cell of this segment and field: one match pass for
+        // each segment and field in a search, for A here and for B of every segment.
+        let Some(own) = self.cell(seg, self.which)? else { return Ok(None) };
+        let mut found = own.docs.clone();
+        drop(own);
         // C: the stitches (9 positions or fewer).
         if let Some(w) = self.stitches.as_ref().filter(|_| info.has_x[self.which]) {
             let mut c = w.scorer(seg, 1.0)?;
@@ -706,9 +734,8 @@ impl FastWeight {
                 c.advance();
             }
         }
-        let ff = seg.fast_fields();
-        let r = ff.u64(f::PIECE_COLUMNS[4 + self.which])?;
-        let p = ff.u64(f::PIECE_COLUMNS[self.which])?;
+        let cols = self.cols(seg)?;
+        let (r, p) = (&cols.r[self.which], &cols.p[self.which]);
         // B: the matches of the segments that own the numbers this one points to. A cell is let go after its use:
         // the search keeps it, and can drop it for room (6.7 point 3).
         if let Some(pointed) = info.pointed {
@@ -720,22 +747,28 @@ impl FastWeight {
                 if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
                     continue;
                 }
-                let Some(cell) = self.cell(yseg)? else { return Ok(None) };
-                for &(lo, hi) in &cell.ranges {
-                    if lo < pointed.0 || lo > pointed.1 || !bits.has(lo) {
+                for ywhich in 0..2 {
+                    // A field of Y in which no span owns a piece has no match for B.
+                    if self.cols(yseg)?.p[ywhich].values.num_vals() == 0 {
                         continue;
                     }
-                    let Some(mut list) = pieces.read_postings(&Term::from_field_u64(self.fs.r_piece, lo), IndexRecordOption::Basic)? else { continue };
-                    while list.doc() != TERMINATED {
-                        let d = list.doc();
-                        if alive(d) && !found.contains(d) {
-                            recipe.clear();
-                            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
-                            if names(&recipe, lo, hi) {
-                                found.insert(d);
-                            }
+                    let Some(cell) = self.cell(yseg, ywhich)? else { return Ok(None) };
+                    for &(lo, hi) in &cell.ranges {
+                        if lo < pointed.0 || lo > pointed.1 || !bits.has(lo) {
+                            continue;
                         }
-                        list.advance();
+                        let Some(mut list) = pieces.read_postings(&Term::from_field_u64(self.fs.r_piece, lo), IndexRecordOption::Basic)? else { continue };
+                        while list.doc() != TERMINATED {
+                            let d = list.doc();
+                            if alive(d) && !found.contains(d) {
+                                recipe.clear();
+                                recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
+                                if names(&recipe, lo, hi) {
+                                    found.insert(d);
+                                }
+                            }
+                            list.advance();
+                        }
                     }
                 }
             }
@@ -751,9 +784,9 @@ impl FastWeight {
         Ok(Some(found))
     }
 
-    /// The cell of segment `yseg`, made when first asked for. None: it did not fit.
-    fn cell(&self, yseg: &SegmentReader) -> tantivy::Result<Option<Arc<Cell>>> {
-        let y = yseg.segment_id();
+    /// The cell of text field `which` of segment `yseg`, made when first asked for. None: it did not fit.
+    fn cell(&self, yseg: &SegmentReader, which: usize) -> tantivy::Result<Option<Arc<Cell>>> {
+        let y = (yseg.segment_id(), which as u8);
         let cells = &self.part.cells;
         let mut m = lock(&cells.map);
         loop {
@@ -774,7 +807,7 @@ impl FastWeight {
         }
         m.map.insert(y, CellSlot::Making);
         drop(m);
-        let made = self.make_cell(yseg);
+        let made = self.make_cell(yseg, which);
         let mut m = lock(&cells.map);
         let out = match made {
             Ok(Some(c)) => {
@@ -827,41 +860,45 @@ impl FastWeight {
         true
     }
 
-    fn make_cell(&self, yseg: &SegmentReader) -> tantivy::Result<Option<Cell>> {
-        let mut cell = Cell { lease: self.search_lease(), ranges: Vec::new() };
-        let ff = yseg.fast_fields();
+    /// The matches of the phrase in the own text of field `which` of the live spans of `yseg`: the spans (A of that
+    /// segment) and, for the spans that own pieces of the field, the own pieces each match lies in (for B).
+    fn make_cell(&self, yseg: &SegmentReader, which: usize) -> tantivy::Result<Option<Cell>> {
+        let mut lease = self.search_lease();
+        if !self.search_grow(&mut lease, bitset_bytes(yseg.max_doc())) {
+            return Ok(None);
+        }
+        let mut cell = Cell { lease, ranges: Vec::new(), docs: BitSet::with_max_value(yseg.max_doc()) };
+        let cols = self.cols(yseg)?;
         let last = self.part.len - 1;
-        for which in 0..2 {
-            let p = ff.u64(f::PIECE_COLUMNS[which])?;
-            if p.values.num_vals() == 0 {
-                continue;
+        let (p, o) = (&cols.p[which], &cols.o[which]);
+        let pieces = p.values.num_vals() > 0;
+        let (mut own, mut ends) = (Vec::new(), Vec::new());
+        let mut fits = true;
+        matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), |d, starts| {
+            cell.docs.insert(d);
+            if !pieces || !p.index.has_value(d) {
+                return true;
             }
-            let o = ff.u64(f::PIECE_COLUMNS[2 + which])?;
-            let (mut own, mut ends) = (Vec::new(), Vec::new());
-            let keep = |d: DocId| !yseg.is_deleted(d) && p.index.has_value(d);
-            let mut fits = true;
-            matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, keep, |d, starts| {
-                own.clear();
-                own.extend(p.values_for_doc(d).flat_map(cut::run_of));
-                ends.clear();
-                ends.extend(o.values_for_doc(d));
-                for &s in starts {
-                    let piece = |x: u32| ends.partition_point(|e| (*e >> 1) <= x as u64);
-                    let (j0, j1) = (piece(s), piece(s + last));
-                    if j1 >= own.len() || ends[j0..j1].iter().any(|e| e & 1 == 1) {
-                        continue; // not reached: the guard of `Store::build` keeps a phrase off a gap
-                    }
-                    if !room_search(self, &mut cell.lease, &mut cell.ranges, 1) {
-                        fits = false;
-                        return false;
-                    }
-                    cell.ranges.push((own[j0], own[j1]));
+            own.clear();
+            own.extend(p.values_for_doc(d).flat_map(cut::run_of));
+            ends.clear();
+            ends.extend(o.values_for_doc(d));
+            for &s in starts {
+                let piece = |x: u32| ends.partition_point(|e| (*e >> 1) <= x as u64);
+                let (j0, j1) = (piece(s), piece(s + last));
+                if j1 >= own.len() || ends[j0..j1].iter().any(|e| e & 1 == 1) {
+                    continue; // not reached: the guard of `Store::build` keeps a phrase off a gap
                 }
-                true
-            })?;
-            if !fits {
-                return Ok(None);
+                if !room_search(self, &mut cell.lease, &mut cell.ranges, 1) {
+                    fits = false;
+                    return false;
+                }
+                cell.ranges.push((own[j0], own[j1]));
             }
+            true
+        })?;
+        if !fits {
+            return Ok(None);
         }
         cell.ranges.sort_unstable();
         cell.ranges.dedup();
@@ -916,20 +953,24 @@ impl FastWeight {
         self.reader().register(Arc::downgrade(&work) as Weak<dyn Measure>);
         // The anchor: a word of the phrase with few spans in this segment.
         let anchor = (0..self.part.words.len()).min_by_key(|i| (freq[self.part.of[*i]], *i)).expect("a phrase has words");
-        let ff = seg.fast_fields();
-        let trace = ff.str(f::TRACE_ID)?.ok_or_else(|| internal("a segment with spans has trace ids"))?;
-        let time = ff.i64(f::STARTED_AT)?;
+        let cols = self.cols(seg)?;
+        let trace = cols.trace.as_ref().ok_or_else(|| internal("a segment with spans has trace ids"))?;
         let mut w = lock(&work);
-        let (mut id, mut recipe) = (String::new(), Vec::new());
+        // The id of a trace by its number in the dictionary of the column: read once (a read unpacks a block).
+        let (mut ids, mut recipe): (HashMap<u64, String>, Vec<u64>) = (HashMap::new(), Vec::new());
         for d in cands {
             let Some(ord) = trace.term_ords(d).next() else { continue };
-            id.clear();
-            trace.ord_to_str(ord, &mut id)?;
-            let hour = time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
+            if !ids.contains_key(&ord) {
+                let mut id = String::new();
+                trace.ord_to_str(ord, &mut id)?;
+                ids.insert(ord, id);
+            }
+            let id = &ids[&ord];
+            let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
             recipe.clear();
             recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
             self.reader().count(TESTED, 1);
-            match self.holds(&mut w, &id, hour, &recipe, anchor)? {
+            match self.holds(&mut w, id, hour, &recipe, anchor)? {
                 None => return Ok(None),
                 Some(true) => {
                     found.insert(d);
@@ -1020,14 +1061,14 @@ impl FastWeight {
         let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
         let mut runs: Vec<OwnRun> = Vec::new();
         for (i, seg) in self.searcher.segment_readers().iter().enumerate() {
-            let ff = seg.fast_fields();
-            let time = ff.i64(f::STARTED_AT)?;
+            let cols = self.cols(seg)?;
+            let time = &cols.time;
             if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
                 continue;
             }
             let inv = seg.inverted_index(self.fs.trace_id)?;
             let Some(info) = inv.terms().get(trace.as_bytes())? else { continue };
-            let p = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
+            let p = &cols.p;
             let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             while list.doc() != TERMINATED {
                 let doc = list.doc();
@@ -1057,7 +1098,8 @@ impl FastWeight {
         let key = (run.seg, run.doc, run.which);
         if !w.pieces.contains_key(&key) {
             let seg = &self.searcher.segment_readers()[run.seg as usize];
-            let o = seg.fast_fields().u64(f::PIECE_COLUMNS[2 + run.which as usize])?;
+            let cols = self.cols(seg)?;
+            let o = &cols.o[run.which as usize];
             let n = o.index.value_row_ids(run.doc).len();
             if !self.map_room(w, |w| (w.pieces.len(), w.pieces.capacity()), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>()) || !self.work_room(w, n * 8) {
                 return Ok(None);
