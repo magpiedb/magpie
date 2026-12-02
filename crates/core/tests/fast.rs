@@ -403,9 +403,10 @@ fn two_searches_under_one_budget() -> Result<()> {
         state_holds(&st[0], budget, "a search held");
     }
     state_holds(&st[0], budget, "two searches held");
-    // A third search while the two are held, with room for little more than what they hold: it can only drop the
-    // parts that nobody holds, or fall back to the scan. Its answer is the control's.
-    let tight = testing::state_used(&st[0]) + 400;
+    // A third search while the two are held, with no room but what they hold (`state_budget` drops every part that
+    // nobody holds): it must fall back to the scan, never take a part that a search holds. Its answer is the
+    // control's.
+    let tight = testing::state_used(&st[0]);
     testing::state_budget(&st[0], tight);
     let third = text(Text::phrase(&over("b4a0", "b4q1", 3, 3, 40)));
     assert_eq!(st[0].count(&third)?, st[1].count(&third)?);
@@ -679,22 +680,27 @@ fn within_reads_the_lists_of_the_text_and_of_w() -> Result<()> {
 
 /// An owner text of more than 256 own pieces has two runs in its column (`p_in`: a run holds at most 256 numbers).
 /// D finds the owner of a piece of the second run in the map of the trace hour: a phrase of 10 positions or more
-/// over the seam of that piece and the own text of a span that points to it. Laid out by hand: 300 small pieces.
+/// over the seam of that piece and the own text of a span that points to it, in another segment; and B finds a phrase
+/// inside that piece. Laid out by hand: 300 small pieces.
 #[test]
 fn an_owner_text_of_two_runs() -> Result<()> {
     let (stores, dirs) = two_by_hand("two-runs")?;
-    let pieces: Vec<String> = (0..300).map(|i| words(&format!("r{i}x"), 8)).collect();
+    // Pieces of 20 words: a phrase at the start of a piece is no part of the stitch of the seam after it.
+    let pieces: Vec<String> = (0..300).map(|i| words(&format!("r{i}x"), 20)).collect();
     let owner_text: String = pieces.concat();
     let layout: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
     let owner = (sp("t", "O", 1_000, &owner_text, ""), Some(lay(1, &layout).1));
     let mine = words("mine", 20);
     // P: piece 291 of the owner (number 291: the second run), then its own text.
     let pointer = (sp("t", "P", 1_100, &format!("{}{mine}", pieces[290]), ""), Some(lay(1_000, &[(Some(291), &pieces[290]), (None, &mine)]).1));
-    put_hand(&stores, &[owner, pointer], false)?;
+    // Two commits: the owner and P in two segments (the range of the numbers that the owner's segment owns must
+    // reach the end of its second run, not only its first numbers).
+    put_hand(&stores, &[owner], false)?;
+    put_hand(&stores, &[pointer], false)?;
     assert!(testing::pieces_of(&stores[0])?.iter().any(|r| r.span_id == "P" && r.pointers == [291]), "P points to piece 291");
     let before = testing::fast_counts(&stores[0]);
-    for t in [format!("{} {}", run("r290x", 2, 6), run("mine", 0, 6)), format!("{} {}", run("r290x", 0, 8), run("mine", 0, 3)), run("r290x", 1, 6)] {
-        assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&t))), 1 + t.starts_with("r290xw1") as u64, "{t}");
+    for t in [format!("{} {}", run("r290x", 14, 6), run("mine", 0, 6)), format!("{} {}", run("r290x", 12, 8), run("mine", 0, 3)), run("r290x", 1, 6)] {
+        assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&t))), 1 + t.starts_with("r290xw1 ") as u64, "{t}");
     }
     let n = fast_since(&stores[0], before);
     assert!(n[11] >= 2 && n[12] >= 2, "D tested and found P: {n:?}");
