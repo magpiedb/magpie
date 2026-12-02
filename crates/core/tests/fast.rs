@@ -748,3 +748,31 @@ fn a_word_in_every_span() -> Result<()> {
     assert_eq!(same(&stores[0], &stores[1], &text(Text::words("ew7"))), 6);
     close(stores, dirs)
 }
+
+/// An owner whose own text has a gap (its own pieces, a pointer run, its own pieces again) and a span that points
+/// to its pieces after the gap. B maps a match in the owner to its own pieces by the ends of the pieces (`o_in`),
+/// which count the gap: a phrase inside a piece after the gap is found in the span that points to it.
+#[test]
+fn an_owner_with_a_gap() -> Result<()> {
+    let (stores, dirs) = two("owner-gap", &manual())?;
+    // A long middle text: the cuts of the owner's text line up again with those of the first span after a while.
+    let (x, a, b) = (words("x", 3_000), words("a", 300), words("b", 300));
+    for st in &stores {
+        st.write(vec![sp("t", "first", 1_000, &x, "")])?;
+        st.commit()?;
+        st.write(vec![sp("t", "owner", 1_100, &format!("{a}{x}{b}"), "")])?;
+        st.commit()?;
+        st.write(vec![sp("t", "pointer", 1_200, &format!("{a}{x}{b}"), "")])?;
+        st.commit()?;
+    }
+    let rows = testing::pieces_of(&stores[0])?;
+    let owner = rows.iter().find(|r| r.span_id == "owner").expect("the owner");
+    assert!(owner.texts[0].ends.iter().any(|e| e.1) && owner.texts[0].values.contains(&0), "the owner's own text has a gap");
+    let p = rows.iter().find(|r| r.span_id == "pointer").expect("the span");
+    assert!(p.texts[0].own.len() < 2, "the span points to the owner's pieces: own {:?}", p.texts[0].own);
+    // Also in the owner's last piece: an end that left out the gap would place it after the last piece.
+    for t in [run("b", 150, 5), run("b", 200, 3), run("a", 100, 4), run("b", 296, 4)] {
+        assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&t))), 2, "{t}");
+    }
+    close(stores, dirs)
+}
