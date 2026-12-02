@@ -16,7 +16,8 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 
 - Results go to `results/fair/` (not `results/`): the old files stay as they are, and one table holds only runs made back to back in one session (F21).
 - `all` runs Magpie and the in-process engines with Docker off, then starts Docker Desktop, runs the server engines one container at a time, and quits Docker. `nodocker` and `docker` run one half.
-- Exit 1 when an answer is wrong, an engine fails, or a step passes `STEP_SECONDS` (default 4 h). The list of failed steps is at the end of `results/fair/run-<profile>.log`. A query marked `not supported` is a finding, not a failure (SPEC Rules).
+- Exit 1 when an answer is wrong, a query fails or is missing, an engine fails, or a step passes `STEP_SECONDS` (default 4 h). The list of failed steps is at the end of `results/fair/run-<profile>.log`. Only a query the harness declares `unsupported` on purpose (LanceDB Q6) is a finding, not a failure (SPEC Rules); the text of a note never decides.
+- A real data set (`real-*`) or `PRIVATE=1`: the harness output goes to `data/<profile>/run-fair-raw.log`, not to `results/`; the results log has the step lines with the sha256 and size of each step's output. `ONLY="sqlite duckdb:fts-art"` runs only those steps.
 - Order: Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB; then ClickHouse, Quickwit, GreptimeDB, Postgres, ParadeDB, Elasticsearch, Doris, OpenObserve.
 
 ## What every harness now does (`bench/fair.mjs`)
@@ -24,7 +25,10 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 - Writes to `$RESULTS` when it is set.
 - Q4: the timed part is as before; then each trace is checked outside the timer, value by value: every span of the trace comes back once, and its 14 fields are equal to the data's line (`data/<profile>/q4-ref.ndjson`, made by `bench/q4-ref.mjs` from the data and checked against the truth's counts and bytes). The same check is in `bench/magpie`, `bench/node/run.mjs`, `bench/python/run.py` (`bench/fair.py`), `bench/tantivy` and `bench/chdb`. Before, most harnesses (Magpie's too) checked only the span count.
 - Result fields: `durability` (the tier at the ack of a write: `RAM`, `OS-buffered`, `disk-synced`) and `durability_note`, `caches_off`, `disk_live_bytes` (the data and every index), `disk_store_bytes` (all that is needed to recover it), `disk_note`. `disk_bytes` is computed as before. `bench/report.mjs` shows the new columns (`-` for files that do not have them; Magpie's result has none yet).
-- Exit 1 on a wrong answer, after the result file is written.
+- One runner for the 8 runs of each query (`runQueries`, `run_queries` in `bench/fair.py`): the query builds its answer (engine calls, client joins, filters, sorts) and the clock stops; then its check compares with the truth. Magpie, Tantivy, ClickHouse and Quickwit stop the clock the same way in their own loops. Probe: `node --import ./bench/fair-slow-truth.mjs bench/<engine>/run.mjs query ...` makes every read of a truth answer wait 200 ms; no query time may show it.
+- Each record has `status`: `ok`, `fail` or `unsupported`. Every Q1..Q8 must be there (a missing one is a FAIL), and an empty `q4_traces` is refused.
+- Exit 1 on a wrong answer, an error or a missing query, after the result file is written. An error in a result file is a code, a sha256 and a length (`errorNote`): an engine message can quote the data. `node bench/fair-test.mjs` and `python3 -I bench/fair_test.py` test these rules.
+- Q4 integers are compared exactly: a boolean, an empty string, a fraction, NaN or Infinity is never a number of the data; a driver string of digits is.
 - On macOS, plain `fsync()` does not empty the drive's cache; only `F_FULLFSYNC` does (Magpie's `Durability::Disk`). `disk-synced` covers both: the note of each engine says which call. In Docker the disk is the Linux VM's disk; whether its sync reaches the Mac disk as a full flush is not checked.
 
 ## The variants
@@ -49,6 +53,7 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 
 ## Look at these first in the Docker runs
 
+- Every Docker harness: run its query phase once with the probe `bench/fair-slow-truth.mjs` (above): the 200 ms must not show in any time. Their split of answer and check was only read, not run.
 - ClickHouse `textindex-pos`: the DDL is accepted (SETTINGS clause, `preprocessor`, `support_phrase_search`), and Q3 passes.
 - GreptimeDB: the UNION queries are correct, and `EXPLAIN ANALYZE` shows the full-text index in each arm.
 - Postgres: Q3 on `heavy` (it failed before: the position limit); the plan uses the GIN indexes.
@@ -57,6 +62,16 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 - Doris: `stopwords=none` in the DDL; `/api/show_config` answers; the compaction wait ends.
 - Quickwit: `node.yaml` is accepted and the result shows the cache at 0.
 - OpenObserve: the version comes from `/api/default/config`; the load with fsync on ends.
+
+## Limits (for Linear ANU-81)
+
+Known, not fixed in this ticket; none of them changes an answer of a run on `dev`, `small` or `heavy` today.
+
+- The Q4 reference (`data/<profile>/q4-ref.ndjson`) is tied to the truth by span counts and bytes per trace, not by a hash of the source. A data file changed with the same counts and lengths would keep an old reference. Delete the file after `bench/gen.mjs` runs again.
+- `bench/tantivy-deep` still checks Q4 by the span count of the first trace only (`src/main.rs`). It is an experiment, not a row of the table, and `run-fair.sh` does not run it: no claim of the value check holds for it.
+- Q12..Q23 run for Magpie only; no rival harness has them. "Every answer correct" in `run-fair.sh` means Q1..Q8 for the rivals.
+- A step stopped by `STEP_SECONDS` gets SIGALRM on the harness's shell only: a child process (an engine or a loader) may keep running into the next step. `docker_clean` removes containers only. Check `ps` after a time-out before the next timed step.
+- Doris: the query cache of the NULL bitmap is not turned off by the session switches (`bench/doris/run.mjs`, settings note); Q7 (`error is not null`) may read it. Not verified.
 
 ## Not done in this ticket
 
