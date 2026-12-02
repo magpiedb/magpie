@@ -17,25 +17,36 @@
 #            rule of 5% (D110), with a peak of 2.7 GiB against 0.8 GiB.
 # NOT a case here: the switch off with no log (no record is made, old or new: F62 has it at 0.98 to 1.00).
 #
-# Result files: /tmp/anu80-timed/round<R>/<old|new>/<case>/magpie-zstd9-b1048576[-cut]-<profile>.json: compare
-# `ingest_seconds` and `peak_rss_bytes`. The queries are run and checked too (exit 1 on a wrong answer) but they
-# are not the subject: this change adds nothing to a read. Read the END lines of /tmp/anu80-timed/run.log before any
-# time: rc must be 0 everywhere. Compare only runs of one round, back to back (F21): the table at the end
-# (/tmp/anu80-timed/table.md) has the median of the ratios new/old over the rounds, with the best and the worst.
+# FAIL CLOSED (review of ANU-80, finding 2). Each run of this script has a new folder of its own,
+# /tmp/anu80-timed/run-XXXXXX (its name is the first line of the output), so no file of an earlier run can be
+# read as a result. `plan.txt` there lists every load the run must make. The first load that does not exit 0 STOPS
+# the run: the script exits 1 and prints no table. At the end `report.py` reads every planned load: it prints the
+# table ONLY when each one has a START and an END with rc=0 in `run.log`, exactly one result file, and every
+# answer of the 22 queries (Q1..Q8, Q12..Q23) ok; else it names what is wrong, prints no ratio and exits 1. The
+# exit status of this script is the one of the report.
+#
+# Result files: <run folder>/round<R>/<old|new>/<profile>-<case>/magpie-zstd9-b1048576[-cut]-<profile>.json, with
+# `ingest_seconds` and `peak_rss_bytes`. Compare only runs of one round, back to back (F21): the table
+# (<run folder>/table.md) has the median of the ratios new/old over the rounds, with the best and the worst.
 # The rule (D110): `heavy` with the cut on and no log must not be more than 5% slower than old.
 NEW=${1:?a checkout of this branch}
 OLD=${2:?a checkout of main at 4adb084}
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk CARGO_BUILD_JOBS=8
 unset MAGPIE_TESTING_CUT_TEXTS MAGPIE_TESTING_SCAN_SEARCH MAGPIE_TESTING_RECORD_BLOCK CUT MAGPIE_DURABILITY MASK
-OUT=/tmp/anu80-timed
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p /tmp/anu80-timed || exit 1
+OUT=$(mktemp -d /tmp/anu80-timed/run-XXXXXX) || exit 1
+echo "run folder: $OUT"
 LOG=$OUT/run.log
-mkdir -p $OUT
+stop() { echo "$(date +%T) STOP: $1" >> $LOG; echo "STOP: $1. No table. The run folder: $OUT"; exit 1; }
 quiet() {
-  if ! pmset -g batt | grep -q "AC Power"; then echo "$(date +%T) STOP: not on AC power" >> $LOG; exit 9; fi
+  pmset -g batt | grep -q "AC Power" || stop "not on AC power"
 }
 load() { # root, tag, profile, case (off-os | cut)
   quiet
-  local out=$OUT/round$R/$2/$4; mkdir -p $out
+  local out=$OUT/round$R/$2/$3-$4
+  [ -e $out ] && stop "the folder $out is there already"
+  mkdir -p $out
   local cut= dur=
   case $4 in cut*) cut=1 ;; esac
   case $4 in *-os) dur=os ;; esac
@@ -43,11 +54,15 @@ load() { # root, tag, profile, case (off-os | cut)
   (cd $1 && CUT=$cut MAGPIE_DURABILITY=$dur RESULTS=$out bench/magpie/run.sh $3 zstd9-b1048576) > $out/$3.out 2>&1
   local rc=$? # first: in `echo "$(date) rc=$?"` the `$?` is the status of `date`, always 0
   echo "$(date +%T) END rc=$rc r$R $2 $3 $4" >> $LOG
+  [ $rc -eq 0 ] || stop "r$R $2 $3 $4 exited with $rc (its output: $out/$3.out)"
 }
 quiet
 echo "$(date) start; new $(git -C $NEW rev-parse --short HEAD); old $(git -C $OLD rev-parse --short HEAD)" >> $LOG
+# The plan: every load of the run, one line each, `<round> <old|new> <profile> <case>`. The report checks each one.
+for R in 1 2 3 4 5; do for c in off-os cut; do for t in old new; do echo "$R $t small $c"; done; done; done > $OUT/plan.txt
+for R in 1 2 3; do for c in off-os cut; do for t in old new; do echo "$R $t heavy $c"; done; done; done >> $OUT/plan.txt
 # The builds first, so that no round has a build in it.
-for root in $OLD $NEW; do (cd $root && cargo build --release -p magpie-bench) || exit 1; done
+for root in $OLD $NEW; do (cd $root && cargo build --release -p magpie-bench) || stop "the build in $root failed"; done
 for R in 1 2 3 4 5; do
   for c in off-os cut; do load $OLD old small $c; load $NEW new small $c; done
 done
@@ -56,33 +71,7 @@ for R in 1 2 3; do
 done
 find $NEW/bench/magpie/index $OLD/bench/magpie/index -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + 2>/dev/null
 echo "$(date +%T) ALL DONE" >> $LOG
-# The table: for each data set and case, the load seconds and the peak memory of old and new, and the ratio
-# new/old of each round (the median, the best and the worst).
-python3 - $OUT <<'PY' | tee $OUT/table.md
-import glob, json, re, statistics, sys
-out = sys.argv[1]
-bad = [l.strip() for l in open(out + "/run.log") if " END rc=" in l and " END rc=0 " not in l]
-print("runs that did not end with 0:", bad or "none")
-print()
-print("| Data set | Case | Rounds | Old, s | New, s | New / old, s | Old peak, MiB | New peak, MiB | New / old, peak |")
-print("|---|---|---|---|---|---|---|---|---|")
-for profile in ["small", "heavy"]:
-    for case in ["off-os", "cut"]:
-        rows = []
-        for d in sorted(glob.glob(f"{out}/round*")):
-            pair = {}
-            for who in ["old", "new"]:
-                files = glob.glob(f"{d}/{who}/{case}/magpie-*-{profile}.json")
-                if len(files) == 1:
-                    r = json.load(open(files[0]))
-                    pair[who] = (r["ingest_seconds"], r["peak_rss_bytes"] / 2**20)
-            if len(pair) == 2:
-                rows.append(pair)
-        if not rows:
-            continue
-        span = lambda xs, f: f"{min(xs):{f}} to {max(xs):{f}}"
-        ratio = lambda xs: f"{statistics.median(xs):.3f} ({min(xs):.3f} to {max(xs):.3f})"
-        secs = [[p[w][0] for p in rows] for w in ["old", "new"]]
-        peak = [[p[w][1] for p in rows] for w in ["old", "new"]]
-        print(f"| `{profile}` | {case} | {len(rows)} | {span(secs[0], '.2f')} | {span(secs[1], '.2f')} | {ratio([p['new'][0] / p['old'][0] for p in rows])} | {span(peak[0], ',.0f')} | {span(peak[1], ',.0f')} | {ratio([p['new'][1] / p['old'][1] for p in rows])} |")
-PY
+python3 $HERE/report.py $OUT > $OUT/table.md
+rc=$?
+cat $OUT/table.md
+exit $rc
