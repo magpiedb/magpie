@@ -1,0 +1,10 @@
+{
+ "what": "F71: dict_probe.py on the first 30 TEST blocks of 1 MiB of small, pieces on (bytes; the zstd frames without Tantivy's 4-byte length). One run, 2026-12-03, code 4171022.",
+ "blocks": 30,
+ "plain_py_level9": 5817463,
+ "plain_cli_level9": 5817583,
+ "dicts": [
+  {"dict_bytes": 16384, "py_default": 6204152, "py_raw_content": 6206524, "py_params_from_level9_src_1MiB": 6148365, "cli_with_dict": 6204272},
+  {"dict_bytes": 262144, "py_default": 5367983, "py_raw_content": 5371567, "py_params_from_level9_src_1MiB": 5367863, "cli_with_dict": 5470360}
+ ]
+}

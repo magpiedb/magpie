@@ -1,0 +1,13 @@
+# F71: disk::rival (crates/core/src/disk.rs) built with Tantivy's `quickwit` feature: word lists as sstable, as
+# Quickwit has them. A measurement tool of its own workspace; not a member of the repo's workspace.
+[package]
+name = "sstable-rival"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+tantivy = { version = "=0.27.0", features = ["quickwit", "zstd-compression"] }
+serde_json = "1"

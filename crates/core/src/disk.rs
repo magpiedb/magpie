@@ -1,12 +1,13 @@
 //! Where the bytes of a store go, and what other doc store settings would make of them (ANU-69).
 //!
-//! Five ignored tests that measure a store that is already on disk. They print bytes and counts, never times.
+//! Ignored tests that measure a store that is already on disk. They print bytes and counts, never times.
 //!
 //! ```sh
 //! DISK_STORE=<store> [DISK_DATA=<spans.ndjson>] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::parts -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_TRIES=3:16384,9:262144 [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::recompress -- --ignored --nocapture
 //! DISK_STORE=<a COPY of a store> cargo test --release -p magpiedb --lib disk::merge_one -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::docs -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORD=<word> [DISK_BLOCKS=16384,262144,1048576] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture
 //! ```
 
@@ -355,6 +356,41 @@ fn recompress() {
     }));
 }
 
+/// `DISK_STORE=<store> DISK_WORK=<folder>`: the stored documents of both indexes as the doc store holds them before
+/// compression, for the offline test of zstd with a trained dictionary (F71, `results/disk-nonrepeat/dict.py`).
+/// Writes `<work>/spans.docs` and `<work>/traces.docs`: for each live document in the order of its segment, a u32
+/// (LE) length, the trace number (u64, `u64::MAX` for a document of no trace), the hour of its start (i64,
+/// `i64::MIN` when it has none), then the bytes; a u32 `u32::MAX` ends each segment. The files hold the TEXT of the
+/// store: keep them out of `results/` and delete them after the run.
+#[test]
+#[ignore]
+fn docs() {
+    let (_, st) = open();
+    let work = env("DISK_WORK");
+    std::fs::create_dir_all(&work).unwrap();
+    let (spans, traces) = st.both();
+    for (name, s, start) in [("spans", &spans, f::STARTED_AT), ("traces", &traces, f::TR_STARTED_AT)] {
+        let file = std::fs::File::create(Path::new(&work).join(format!("{name}.docs"))).unwrap();
+        let mut w = io::BufWriter::with_capacity(8 << 20, file);
+        for seg in s.segment_readers() {
+            let store = seg.get_store_reader(2).unwrap();
+            let num = seg.fast_fields().u64(f::TRACE_NUM).ok();
+            let at = seg.fast_fields().i64(start).ok();
+            for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+                let bytes = store.get_document_bytes(doc).unwrap();
+                let num = num.as_ref().and_then(|c| c.first(doc)).unwrap_or(u64::MAX);
+                let hour = at.as_ref().and_then(|c| c.first(doc)).map_or(i64::MIN, |t| t.div_euclid(3_600_000));
+                w.write_all(&(bytes.len() as u32).to_le_bytes()).unwrap();
+                w.write_all(&num.to_le_bytes()).unwrap();
+                w.write_all(&hour.to_le_bytes()).unwrap();
+                w.write_all(&bytes).unwrap();
+            }
+            w.write_all(&u32::MAX.to_le_bytes()).unwrap();
+        }
+        w.flush().unwrap();
+    }
+}
+
 /// The blocks of the live documents of one segment, by Tantivy's rule (as `Blocks`): for each document, in order,
 /// the number of its block; and the bytes of each block before compression.
 fn blocks_of(doc_bytes: &[usize], block_bytes: usize) -> (Vec<usize>, Vec<u64>) {
@@ -586,6 +622,103 @@ fn reindex() {
         "what": "The `input` and `output` of every span of a store, indexed again into one segment with three index options (crates/core/src/disk.rs, test `reindex`). No times. Bytes by kind of file: idx = span lists, pos = positions, term = word lists. Nothing is stored (`store` holds only empty documents).",
         "store": dir, "spans": st.span_count(),
         "index_options": rows.into_iter().collect::<Map<String, Value>>(),
+    }));
+}
+
+/// `DISK_DATA=<spans.ndjson> DISK_WORK=<new folder> [DISK_OUT=<file>]`: the spans of a data set in one Tantivy index
+/// with the doc mapping of our Quickwit harness (`bench/quickwit/index.yaml`), built with this crate's Tantivy 0.27
+/// (F71). It is NOT Quickwit: Quickwit 0.9.3 builds Tantivy with its `quickwit` feature (word lists as sstable; here
+/// FST) and adds a split footer and a hot cache. The settings, read in Quickwit's source at v0.9.3: the tokenizer
+/// `default` is SimpleTokenizer + RemoveLongFilter(255) + LowerCaser (quickwit-query tokenizers/mod.rs); a text field
+/// is stored, `record: basic` unless set, no fieldnorms (doc_mapper/field_mapping_entry.rs); numbers and dates
+/// `set_indexed()` (no fieldnorms), stored, a date with the precision of its column (doc_mapper/mapping_tree.rs);
+/// `_field_presence` is a u64 field with `INDEXED` (so with fieldnorms) and one term for each field that is indexed
+/// and not fast and that the span has (doc_mapper_impl.rs, field_presence.rs); the doc store is zstd level 8 in
+/// blocks of 1,000,000 bytes (quickwit-config index_config/mod.rs). Merged into one segment, as the one split of the
+/// Quickwit run on `small` (`results/quickwit-default-small.json`). `DISK_TOKENIZER=magpie`: `input`, `output` and `error`
+/// with this store's analyzer (`tokenizer::analyzer`) in place of Quickwit's `default`. Delete DISK_WORK after it.
+#[test]
+#[ignore]
+fn rival() {
+    use tantivy::schema::{DateOptions, DateTimePrecision, IndexRecordOption as R, NumericOptions, Schema, TextFieldIndexing, TextOptions, INDEXED};
+    use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer};
+    let (data, work) = (env("DISK_DATA"), env("DISK_WORK"));
+    let mut b = Schema::builder();
+    let presence = b.add_u64_field("_field_presence", INDEXED);
+    let indexing = |tokenizer: &str, record| TextFieldIndexing::default().set_tokenizer(tokenizer).set_fieldnorms(false).set_index_option(record);
+    let raw = TextOptions::default().set_indexing_options(indexing("raw", R::Basic)).set_stored();
+    let text = |record| TextOptions::default().set_indexing_options(indexing("default", record)).set_stored();
+    // (key in the data, field, has a term in `_field_presence`: indexed and not fast)
+    let mut texts = Vec::new();
+    for (key, opts, presence) in [
+        ("traceId", raw.clone().set_fast("raw"), false),
+        ("spanId", raw.clone().set_fast("raw"), false),
+        ("parentSpanId", raw.clone(), true),
+        ("userId", raw.clone().set_fast("raw"), false),
+        ("spanType", raw.clone().set_fast("raw"), false),
+        ("model", raw.clone().set_fast("raw"), false),
+        ("name", raw.clone(), true),
+        ("error", text(R::Basic), true),
+        ("input", text(R::WithFreqsAndPositions), true),
+        ("output", text(R::WithFreqsAndPositions), true),
+    ] {
+        texts.push((key, b.add_text_field(key, opts), presence));
+    }
+    let date = DateOptions::default().set_indexed().set_stored().set_precision(DateTimePrecision::Milliseconds);
+    let (started, ended) = (b.add_date_field("startedAt", date.clone().set_fast()), b.add_date_field("endedAt", date));
+    let tokens = NumericOptions::default().set_indexed().set_stored().set_fast();
+    let (input_tokens, output_tokens) = (b.add_u64_field("inputTokens", tokens.clone()), b.add_u64_field("outputTokens", tokens));
+    std::fs::create_dir_all(&work).unwrap();
+    let mut index = tantivy::Index::create_in_dir(&work, b.build()).unwrap();
+    // DISK_TOKENIZER=magpie: the text fields with this store's analyzer instead (the cost of the tokenizer alone).
+    let ours = std::env::var("DISK_TOKENIZER").is_ok_and(|t| t == "magpie");
+    let quickwit = TextAnalyzer::builder(SimpleTokenizer::default()).filter(RemoveLongFilter::limit(255)).filter(LowerCaser).build();
+    index.tokenizers().register("default", if ours { crate::tokenizer::analyzer() } else { quickwit });
+    index.settings_mut().docstore_compression = Compressor::Zstd(ZstdCompressor { compression_level: Some(8) });
+    index.settings_mut().docstore_blocksize = 1_000_000;
+    // One thread: the spans stay in the order of the file in one run of segments (two threads take every other
+    // batch, and a trace is then cut over two segments: its repeats are no longer in one block). One process of
+    // Quickwit's indexer reads its file in order.
+    let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 1 << 30).unwrap();
+    w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+    let mut r = io::BufReader::with_capacity(8 << 20, std::fs::File::open(&data).unwrap());
+    let (mut line, mut spans) = (String::new(), 0u64);
+    while r.read_line(&mut line).unwrap() > 0 {
+        let v: Value = serde_json::from_str(&line).unwrap();
+        let mut d = TantivyDocument::default();
+        for (i, (key, field, has_presence)) in texts.iter().enumerate() {
+            if let Some(t) = v[*key].as_str() {
+                d.add_text(*field, t);
+                if *has_presence {
+                    d.add_u64(presence, i as u64);
+                }
+            }
+        }
+        d.add_date(started, tantivy::DateTime::from_timestamp_millis(v["startedAt"].as_i64().unwrap()));
+        if let Some(t) = v["endedAt"].as_i64() {
+            d.add_date(ended, tantivy::DateTime::from_timestamp_millis(t));
+            d.add_u64(presence, 100);
+        }
+        d.add_u64(input_tokens, v["inputTokens"].as_u64().unwrap_or(0));
+        d.add_u64(output_tokens, v["outputTokens"].as_u64().unwrap_or(0));
+        w.add_document(d).unwrap();
+        spans += 1;
+        line.clear();
+    }
+    w.commit().unwrap();
+    let ids = index.searchable_segment_ids().unwrap();
+    if ids.len() > 1 {
+        w.merge(&ids).wait().unwrap();
+    }
+    w.garbage_collect_files().wait().unwrap();
+    w.wait_merging_threads().unwrap();
+    let searcher = index.reader().unwrap().searcher();
+    let by_file = files(Path::new(&work));
+    out(&json!({
+        "what": "The spans of a data set in one Tantivy 0.27 index with the doc mapping of bench/quickwit/index.yaml and Quickwit 0.9.3's settings (crates/core/src/disk.rs, test `rival`, F71). Not Quickwit: word lists are FST here, sstable in Quickwit; no split footer or hot cache. No times.",
+        "data": data, "spans": spans, "segments_merged": ids.len(), "tokenizer": if ours { "magpie" } else { "quickwit default" },
+        "disk_bytes": by_file.values().sum::<u64>(), "files": by_file,
+        "tantivy": usage(&searcher),
     }));
 }
 

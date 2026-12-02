@@ -4459,3 +4459,192 @@ What it says. (1) `get_span` of a span with a pointer reads 2 stored documents o
 | `real-lmcache` | 48,034 | 17.36 to 17.42 | 45.01 to 45.26 | **2.598** (2.593 to 2.599) | 745 to 778 | 376 to 380 | 0.505 |
 
 **The stop rule of change 3b-2 is hit** (a load more than 20% slower): `heavy` 1.69 and `real-lmcache` 2.60 times the load with pieces off. Peak memory is in the rule (at most 1.153; `real-lmcache` needs half). The loss grows with the share of repeats (`small` has few, `real-lmcache` 96%): the work of a text with pointers costs more than the bytes it saves. The cause is NOT measured yet (D167): a profile of the load comes first, then the remedy, then this timed run again. Limits: one machine, one session, 3 rounds; the load only (the queries with pieces on are slow until gate 4, F68 above).
+
+## F71. Disk on text with few repeats: where Quickwit's 10% comes from, and what each idea saves (bytes only)
+
+**Status: MEASURED for bytes. No times** (two other builders ran on this machine: every time in these files is from a busy machine and is not a result; a quiet run times what is chosen). Date: 2026-12-03. Ticket ANU-72. Base: `main` at `b22bf10`, plus measurement tools only (`disk::docs`, `disk::rival` in `crates/core/src/disk.rs`; commits `4171022`, `b107faa`). No default changed and no decision taken. Results: `results/disk-nonrepeat/` (table script `table.py` -> `TABLES.md`, `summary.json`; run scripts `scripts/*.sh`; scratch switches `experiment.patch`, `experiment-sstable.patch`). One machine (macOS, Apple silicon, AC power). Read with the research report of the same day (`/tmp/magpie-disk-nonrepeating-brainstorm.md`, not in the repo).
+
+**In plain words.** With pieces on, Magpie is up to 81% smaller where agent traces repeat their history, but on text with few repeats pieces save almost nothing (`small` 0.65%, `real-wildchat` 1.55%, F68). On `small`, Quickwit was 10.3% smaller and OpenObserve 5.2% smaller than Magpie (old runs). Quickwit uses the same search engine, so we built Quickwit's own field list in our engine on the same data and compared part by part. That copy is not Quickwit, so what follows is an inference from a measured copy: it supports the view that what Magpie keeps (its schema, its features, its layout) explains much of the gap on `small`; the exact split of the gap between the two engines is not measured. The five parts we can name, each measured alone in Magpie (they share some bytes and do not add up to the gap): a second index that Magpie keeps for its trace lists (6.9% of the store on `small`, 9.4% on `real-wildchat`), the form of the word lists (4.7% and 6.3%), number fields that are indexed but only ever read from their columns, with scoring data for numbers that nothing scores (together 3.3% and 1.75%), and an index kept in several parts on disk in place of one (1.9% and 3.3%). Then we measured every idea alone, and the lossless ones together in one real run.
+
+### 1. Baselines (fresh loads, the default doc store zstd 9 in 1 MiB blocks)
+
+| data set | raw bytes | pieces | store bytes | store / raw | span doc store | traces index | segments (spans, traces) |
+|---|---:|---|---:|---:|---:|---:|---|
+| small | 1,132,541,551 | on | 532,060,654 | 0.4698 | 166,012,986 | 36,868,322 | 3, 3 |
+| small | | off | 535,530,656 | 0.4729 | 166,057,563 | 36,867,288 | 3, 3 |
+| real-wildchat | 899,301,207 | on | 589,250,831 | 0.6552 | 196,214,200 | 55,465,875 | 7, 6 |
+| real-wildchat | | off | 598,508,569 | 0.6655 | 195,245,246 | 55,448,393 | 7, 6 |
+
+These are F68's sizes within 0.003% (`parts-base-*.json` against `results/anu72-step3/disk-parts-3b2-*.json`). The scratch build with no switch on gives the same bytes within 0.004% (`parts-scratch-*.json`): the switches change nothing when they are off. Rivals on `small` (old runs, `results/*-small.json`): Quickwit 0.9.3 477,106,176 (0.4213 of raw; the gap to Magpie with pieces on is 54,954,478 bytes, 10.33% of the store), OpenObserve 1.2.0 504,635,392 (gap 27,425,262, 5.15%), ClickHouse 26.10 with a text index 735,673,247 (Magpie is smaller). No rival was run on `real-wildchat`.
+
+### 2. Why Quickwit is smaller with the same engine
+
+**What was measured, and what is inferred.** Quickwit was not run (it needs Docker). `disk::rival` puts the spans of a data set into one Tantivy 0.27 index with the doc mapping of our Quickwit harness (`bench/quickwit/index.yaml`) and the settings read in Quickwit's public source at v0.9.3: the `default` tokenizer is SimpleTokenizer + RemoveLongFilter(255) + LowerCaser; text is stored, `record: basic` unless set, no fieldnorms; numbers and dates `set_indexed()` (no fieldnorms); `_field_presence` is `INDEXED` (with fieldnorms) and holds one term for each field that is indexed and not fast; doc store zstd 8 in blocks of 1,000,000 bytes; one segment (Quickwit's run on `small` had one split). Quickwit builds Tantivy with its `quickwit` feature, which makes the word lists sstable: `results/disk-nonrepeat/sstable-rival` is the same code built with that feature. **The emulation with sstable is 470,745,646 bytes on `small`, 6,360,530 bytes (1.33%) under Quickwit's old measured 477,106,176.** The two numbers are not counted the same way: the emulation is the file lengths of Tantivy 0.27 (release `=0.27.0` with the `quickwit` feature); Quickwit's is `du` of its index folder (blocks of the file system, the metastore, a split footer and a hot cache), built by its own Tantivy (git rev `71484e2`, `quickwit/Cargo.toml` at v0.9.3), and the emulation puts small ids in `_field_presence` where Quickwit puts hashes of paths. The 6.4 MB between them is not split into those causes, and no part of Quickwit's own files was measured. So the parts below are the parts of the copy, a credible model of Quickwit's number, not a measurement of Quickwit.
+
+By part, MB (10^6 bytes; `rival-quickwit-mapping-*.json`, `parts-base-*.json`):
+
+| part | `small`: Quickwit mapping, FST | sstable | Magpie off: spans | traces | Magpie on: spans | traces |
+|---|---:|---:|---:|---:|---:|---:|
+| doc store | 168.7 | 168.7 | 166.1 | 20.1 | 166.0 | 20.1 |
+| span lists | 170.7 | 170.7 | 171.4 | 1.7 | 179.6 | 1.7 |
+| positions | 97.6 | 97.6 | 99.3 | 0.0 | 76.4 | 0.0 |
+| word lists | 37.1 | 15.4 | 29.6 | 9.2 | 35.3 | 9.2 |
+| columns | 17.6 | 17.6 | 25.0 | 4.9 | 30.4 | 4.9 |
+| fieldnorms | 0.8 | 0.8 | 7.3 | 0.9 | 7.3 | 0.9 |
+| **total** | **492.4** | **470.7** | **498.6** | **36.9** | **495.1** | **36.9** |
+
+| part | `real-wildchat`: Quickwit mapping, FST | sstable | Magpie off: spans | traces | Magpie on: spans | traces |
+|---|---:|---:|---:|---:|---:|---:|
+| doc store | 197.7 | 197.7 | 195.2 | 34.1 | 196.2 | 34.1 |
+| span lists | 110.3 | 110.3 | 127.7 | 1.7 | 127.6 | 1.7 |
+| positions | 114.1 | 114.1 | 155.1 | 0.0 | 133.2 | 0.0 |
+| word lists | 146.1 | 57.1 | 46.1 | 12.0 | 54.4 | 12.0 |
+| columns | 11.1 | 11.1 | 14.7 | 6.5 | 18.2 | 6.5 |
+| fieldnorms | 0.5 | 0.5 | 4.1 | 1.1 | 4.1 | 1.1 |
+| **total** | **579.7** | **490.8** | **543.0** | **55.4** | **533.7** | **55.5** |
+
+In the copy the text itself costs the same as in Magpie: the stored spans (166 against 169 MB), the span lists of `input` and `output` (161.8 against 157.5 MB) and their positions (99.2 against 97.6 MB) are within a few percent on `small`, where both tokenizers make the same words (dictionary words, no escapes). **Every structure that Magpie keeps and Quickwit does not**, measured in Magpie, each alone (pieces on, `small` / `real-wildchat`, bytes; rows share bytes):
+
+| structure | what it gives | `small` | `real-wildchat` |
+|---|---|---:|---:|
+| the traces index (one summary per trace, scores, saved sums, sessions, the commit record) | lists of traces and sessions, trace filters and sums, scores | 36,868,322 (6.93%) | 55,465,875 (9.41%) |
+| of it: the previews of the summaries (`tr_input`, `tr_output`, 200 characters each), by a load without them | a list page reads no stored span (F49) | 17,716,024 | 30,759,402 |
+| of it: the second word list of the trace id (a summary has it in `trace_id` and in `tr_id`; one of the two, not measured without it) | lookups of summaries and of scores by trace | 3,200,699 | 4,269,144 |
+| the stored previews of pointer texts (`pv_in`, `pv_out`), by the same load | a preview never reads an owner | 1,665,444 | 961,559 |
+| fieldnorms of the 9 indexed number and bool fields, both indexes (Quickwit: 1 field) | nothing: no query scores | 8,209,719 | 5,197,923 |
+| word lists, span lists and fieldnorms of the 5 fields that only a range reads (below; it shares the fieldnorms of 5 fields with the row above: the two rows together are 17,644,806 and 10,296,440 by a load) | nothing: Tantivy answers a range from the column | 14,004,891 by a load | 7,978,384 by a load |
+| span columns Quickwit has not: `ended_at`, `duration_ms`, `total_tokens`, `trace_num`, `name`, `has_error`, `is_root` (the empty columns of about 80 other fields add 5,868 and 13,609 bytes: 36 to 356 bytes each) | sort by end or duration, sums of all tokens, the trace number of pieces, group by name | 7,412,797 | 3,784,856 |
+| W, stitches, `r_piece`, piece columns (pieces on only; F68) | fast word and phrase search over pointer texts | 53,454,634 | 25,063,974 |
+| 3 or 7 segments in place of one (by `merge_one` on a copy) | less merge work while the store is written | 9,824,177 | 19,253,838 |
+| word lists as FST in place of sstable (Magpie built both ways) | warm text queries 10 to 20x faster (F15), `contains` and `prefix` | 25,182,799 | 37,261,123 |
+
+What Quickwit keeps and Magpie does not: word and span lists for `endedAt`, `inputTokens`, `outputTokens` and `_field_presence` (with its fieldnorms): 7,697,018 bytes on `small`, 4,745,346 on `real-wildchat` (sstable).
+
+**The tokenizer on `real-wildchat`.** On `small` both tokenizers give the same words. On real chat they do not: Quickwit's `default` makes a run of Chinese or Japanese characters one word (and drops it over 255 bytes), Magpie makes each character a word, Thai and Korean pairs, and indexes a word after a JSON escape twice (`tokenizer.rs`). The same Quickwit mapping with Magpie's analyzer (`DISK_TOKENIZER=magpie`, FST, `rival-quickwit-mapping-magpie-tokenizer-real-wildchat.json`): 532,153,733 bytes against 579,735,117. Magpie's words cost 18.4 MB more span lists and 39.7 MB more positions, and save 105.6 MB of word lists (FST). So part of Quickwit's smaller span and position lists on real chat is search that Quickwit does not do (a word inside a run of Chinese text): it is not a gap to close.
+
+### 3. Experiment A: the doc store
+
+**Levels and blocks** (`disk::recompress` on each store: every stored document through Tantivy's own `StoreWriter` at each setting; `sweep-*.json`). Its try at today's setting was within 0.03% (`small`) and 0.07% (`real-wildchat`) of the span `.store` files; for the summaries the real files are 1.2% and 1.6% larger than their try (many small commits leave short blocks that a merge stacks and never packs again). Whole store = today's store + the try's span doc store - the try at today's setting. The traces index stays at zstd 3 in 16 KiB blocks (`TRACES_DOC_STORE`). Pieces on:
+
+| zstd | block | `small`: span doc store | whole store | saved | % | `real-wildchat`: span doc store | whole store | saved | % |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | 1,000,000 | 166,526,292 | 532,614,060 | -553,406 | -0.10% | 196,902,409 | 590,062,232 | -811,401 | -0.14% |
+| 9 | 1,048,576 | 165,972,886 | 532,060,654 | 0 | 0.00% | 196,091,008 | 589,250,831 | 0 | 0.00% |
+| 12 | 1,048,576 | 164,499,386 | 530,587,154 | 1,473,500 | 0.28% | 195,248,673 | 588,408,496 | 842,335 | 0.14% |
+| 15 | 1,048,576 | 163,547,521 | 529,635,289 | 2,425,365 | 0.46% | 193,386,662 | 586,546,485 | 2,704,346 | 0.46% |
+| 19 | 1,048,576 | 157,010,546 | 523,098,314 | 8,962,340 | 1.68% | 180,789,011 | 573,948,834 | 15,301,997 | 2.60% |
+| 22 | 1,048,576 | 156,931,584 | 523,019,352 | 9,041,302 | 1.70% | 180,739,558 | 573,899,381 | 15,351,450 | 2.61% |
+| 9 | 2,097,152 | 160,500,271 | 526,588,039 | 5,472,615 | 1.03% | 188,949,246 | 582,109,069 | 7,141,762 | 1.21% |
+| 12 | 2,097,152 | 158,346,015 | 524,433,783 | 7,626,871 | 1.43% | 187,556,498 | 580,716,321 | 8,534,510 | 1.45% |
+| 15 | 2,097,152 | 157,071,006 | 523,158,774 | 8,901,880 | 1.67% | 185,151,586 | 578,311,409 | 10,939,422 | 1.86% |
+| 19 | 2,097,152 | 149,549,438 | 515,637,206 | 16,423,448 | 3.09% | 173,047,548 | 566,207,371 | 23,043,460 | 3.91% |
+| 22 | 2,097,152 | 149,471,980 | 515,559,748 | 16,500,906 | 3.10% | 172,995,329 | 566,155,152 | 23,095,679 | 3.92% |
+| 9 | 4,194,304 | 156,065,404 | 522,153,172 | 9,907,482 | 1.86% | 183,599,837 | 576,759,660 | 12,491,171 | 2.12% |
+| 12 | 4,194,304 | 153,047,284 | 519,135,052 | 12,925,602 | 2.43% | 181,405,907 | 574,565,730 | 14,685,101 | 2.49% |
+| 15 | 4,194,304 | 151,399,000 | 517,486,768 | 14,573,886 | 2.74% | 178,341,768 | 571,501,591 | 17,749,240 | 3.01% |
+| 19 | 4,194,304 | 142,835,778 | 508,923,546 | 23,137,108 | 4.35% | 166,500,722 | 559,660,545 | 29,590,286 | 5.02% |
+| 22 | 4,194,304 | 142,761,721 | 508,849,489 | 23,211,165 | 4.36% | 166,444,265 | 559,604,088 | 29,646,743 | 5.03% |
+
+The summary blocks (16 KiB, the traces doc store, pieces on; the control try is at level 3):
+
+| zstd | `small` traces doc store | `real-wildchat` traces doc store |
+|---:|---:|---:|
+| 3 | 19,906,339 | 33,614,189 |
+| 9 | 19,357,724 | 32,221,323 |
+| 19 | 19,090,985 | 30,633,830 |
+
+The level alone (same 1 MiB blocks, so a read unpacks the same bytes as today) saves 8,962,340 bytes (1.68%) on `small` and 15,301,997 (2.60%) on `real-wildchat` at level 19; level 22 adds almost nothing. Larger blocks save more, and each read of one span or a page row unpacks 2 or 4 times more (F50 measured the 1 MiB cost: one trace 0.3 to 0.5 ms, a page of 50 rows with previews 2.9 to 6.2 ms). The summary blocks at level 19 (16 KiB, as today) save 815,354 bytes on `small` and 2,980,359 on `real-wildchat`.
+
+**A trained zstd dictionary, offline** (`dict.py`, `dict-*.json`; python-zstandard 0.23 with zstd 1.5.6). `disk::docs` writes each stored document with its trace number and hour. About 1 in 10 trace-hours trains the dictionary (a hash of the trace number and hour); the other trace-hours are the test, so train and test share no trace-hour. The test documents are put into blocks by Tantivy 0.27's rule, segment by segment, and each block is packed with and without the dictionary. The net saving counts the dictionary once. Pieces on (with pieces off a dictionary saves 0.5 to 1.6 points more of the span blocks, and the same of the summaries within 0.2 points: `dict-*-off.json`):
+
+| index | zstd | block | dictionary | `small`: plain (test) | with | net % of plain | store saving | `real-wildchat`: plain (test) | with | net % of plain | store saving |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| spans | 9 | 1,048,576 | 16,384 | 148,909,035 | 158,722,956 | -6.60% | -10,957,549 | 177,700,076 | 187,132,881 | -5.32% | -10,431,969 |
+| spans | 9 | 1,048,576 | 65,536 | 148,909,035 | 153,261,175 | -2.97% | -4,917,570 | 177,700,076 | 179,074,400 | -0.81% | -1,583,047 |
+| spans | 9 | 1,048,576 | 112,640 | 148,909,035 | 152,527,908 | -2.51% | -4,147,183 | 177,700,076 | 178,562,684 | -0.55% | -1,065,121 |
+| spans | 9 | 1,048,576 | 262,144 | 148,909,035 | 137,357,534 | 7.58% | 12,616,183 | 177,700,076 | 169,034,695 | 4.73% | 9,306,061 |
+| spans | 9 | 1,048,576 | 1,048,576 | 148,909,035 | 131,026,226 | 11.31% | 18,888,284 | 177,700,076 | 163,165,949 | 7.59% | 14,999,825 |
+| spans | 9 | 65,536 | 112,640 | 179,051,781 | 151,106,355 | 15.54% |  | 210,458,139 | 187,641,260 | 10.79% |  |
+| spans | 9 | 16,384 | 112,640 | 215,617,319 | 167,068,612 | 22.46% |  | 233,416,149 | 197,536,479 | 15.32% |  |
+| traces | 3 | 16,384 | 16,384 | 17,861,245 | 16,591,636 | 7.02% | 1,415,183 | 30,170,576 | 27,442,739 | 8.99% | 3,070,656 |
+| traces | 3 | 16,384 | 65,536 | 17,861,245 | 15,829,452 | 11.01% | 2,225,444 | 30,170,576 | 25,511,402 | 15.23% | 5,207,161 |
+| traces | 3 | 16,384 | 112,640 | 17,861,245 | 15,547,083 | 12.33% | 2,496,729 | 30,170,576 | 24,918,560 | 17.03% | 5,830,965 |
+| traces | 3 | 16,384 | 262,144 | 17,861,245 | 14,872,834 | 15.26% | 3,107,485 | 30,170,576 | 23,797,608 | 20.25% | 6,950,020 |
+
+"store saving" = (1 - with / plain) x the doc store of the store - the dictionary; given where the arm has today's block size and level.
+
+- **Small dictionaries make 1 MiB blocks larger**: 16 KiB +6.6% on `small`, +5.3% on `real-wildchat`. The zstd CLI 1.5.7 does the same on the same blocks with the same dictionary (`dict-probe-small-on.json`: +6.6% with both). A dictionary pays on 1 MiB blocks from 256 KiB up; 1 MiB is the best size tried.
+- On real chat a dictionary saves less than on the made-up text of `small` (7.6% against 11.3% of the span blocks), and more on summaries (20.3% against 15.3%): the summaries are short previews in small blocks.
+- On top of level 19: at level 19 the same 1 MiB dictionary still makes the span blocks 16.3% smaller on `small` (140,869,357 -> 117,949,570 on the test) and 9.2% on `real-wildchat` (163,169,208 -> 148,097,974), GROSS; net of the dictionary (1,048,576 bytes) 15.53% and 8.59%: the dictionary and the level add up (`dict-level19-*.json`; the level-9 arm of that run is within 0.05% of the first run: the samples of the training differ).
+- A dictionary can buy speed in place of bytes: 64 KiB blocks with a 110 KiB dictionary are 151.1 MB on the test of `small`, against 148.9 MB for 1 MiB blocks with none, and a read unpacks 16 times fewer bytes (`real-wildchat`: 187.6 against 177.7 MB).
+- Tantivy 0.27's `Compressor` has no dictionary: a dictionary needs a codec of our own in the doc store (or a change of Tantivy), a dictionary kept with each generation of files, masked and purged with the store (it holds text).
+
+### 4. Part 3: what a feature costs, by a real load with a switch
+
+A scratch build of `experiment.patch` (never the product): `MAGPIE_EXP_NO_NORMS=1` indexes the 9 number and bool fields without fieldnorms; `MAGPIE_EXP_RANGE_COLUMNS=1` makes `started_at`, `tr_started_at`, `ss_started_at`, `ru_hour` and `sc_value` columns (and stored) only; `MAGPIE_EXP_NO_PREVIEWS=1` stores no preview (`pv_*`, `tr_input`, `tr_output`). `experiment-sstable.patch` builds the whole workspace with Tantivy's `quickwit` feature. Each against the scratch build with no switch (sstable: against the base load), with `disk::parts` after the load:
+
+| switch | pieces | `small` saved | % | `real-wildchat` saved | % | parts that moved |
+|---|---|---:|---:|---:|---:|---|
+| `MAGPIE_EXP_NO_NORMS=1` | on | 8,211,297 | 1.54% | 5,198,246 | 0.88% | spans.fieldnorms, traces.fieldnorms |
+| `MAGPIE_EXP_NO_NORMS=1` | off | 8,215,974 | 1.53% | 5,191,164 | 0.87% | spans.fieldnorms, traces.fieldnorms |
+| `MAGPIE_EXP_RANGE_COLUMNS=1` | on | 14,004,891 | 2.63% | 7,978,384 | 1.35% | spans.fieldnorms, spans.span_lists, spans.word_lists, traces.fieldnorms, traces.span_lists, traces.word_lists |
+| `MAGPIE_EXP_RANGE_COLUMNS=1` | off | 13,999,278 | 2.61% | 7,991,984 | 1.34% | spans.fieldnorms, spans.span_lists, spans.word_lists, traces.fieldnorms, traces.span_lists, traces.word_lists |
+| both | on | 17,644,806 | 3.32% | 10,296,440 | 1.75% | spans.fieldnorms, spans.span_lists, spans.word_lists, traces.fieldnorms, traces.span_lists, traces.word_lists |
+| both | off | 17,644,222 | 3.29% | 10,304,334 | 1.72% | spans.fieldnorms, spans.span_lists, spans.word_lists, traces.fieldnorms, traces.span_lists, traces.word_lists |
+| sstable word lists | on | 25,182,799 | 4.73% | 37,261,123 | 6.32% | spans.word_lists, traces.word_lists |
+| sstable word lists | off | 21,562,834 | 4.03% | 32,087,682 | 5.36% | spans.word_lists, traces.word_lists |
+| `MAGPIE_EXP_NO_PREVIEWS=1` | on | 19,381,649 | 3.64% | 31,720,164 | 5.38% | spans.doc_store, traces.doc_store |
+| `MAGPIE_EXP_NO_PREVIEWS=1` | off | 17,715,024 | 3.31% | 30,765,932 | 5.14% | traces.doc_store |
+
+**Answers.** With pieces off, every checked answer is right; each query once, times not used (`query-checks.json`: the query id, ok, status and counts of each run, no text). No norms: Q1 to Q8 only, on both data sets. Range columns, both, and sstable: Q1 to Q8 on both data sets, and on `small` also Q12 to Q23 after the extra load (scores, sessions, sums by hour, time ranges), 22 checks. The combined run: Q1 to Q8 on both, before its merge. The previews switch changes answers on purpose (no preview): its bytes are the price of the feature, not an option.
+
+**Why the range columns are safe to try.** Tantivy 0.27 `RangeQuery::weight` (`query/range_query/range_query.rs`) uses the column (`FastFieldRangeWeight`) for any fast field of a number type, and every query of these five fields in the engine is a `RangeQuery` (`query.rs` `time_range`, the saved sums `ru_hour`, scores `sc_value`, the deletes of `retain` and of a rebuild): their word lists and span lists are written and never read. The query path is the same code with or without `INDEXED`. Not timed: one busy-machine load of `small` with the switch took 264 s against 79 s for the control just before it; the sweep, the dictionary test and other helpers' runs shared the machine, so that number says nothing, and the quiet run must time the load and the time-range queries.
+
+### 5. Each idea alone, and the lossless ones together
+
+Against the store with pieces on (`summary.json` `ideas`). The two dictionary rows are ESTIMATES: the offline ratio of the held-out blocks times the doc store of the real store, minus one dictionary; no store with a dictionary was built. Gap columns: the bytes still to save after the idea alone; a negative gap means smaller than the rival. On `real-wildchat` the only reference is the EMULATED Quickwit mapping with sstable (490,762,969; not Quickwit, and it does not search Chinese words inside a run).
+
+| idea | small saved | % | real-wildchat saved | % | small: gap to Quickwit after | small: gap to OpenObserve after | wildchat: gap to the emulated Quickwit after | source |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| zstd 19, span blocks 1 MiB (as today) | 8,962,340 | 1.68% | 15,301,997 | 2.60% | 45,992,138 | 18,462,922 | 83,185,865 | sweep |
+| zstd 22, span blocks 1 MiB | 9,041,302 | 1.70% | 15,351,450 | 2.61% | 45,913,176 | 18,383,960 | 83,136,412 | sweep |
+| zstd 19, span blocks 4 MiB | 23,137,108 | 4.35% | 29,590,286 | 5.02% | 31,817,370 | 4,288,154 | 68,897,576 | sweep |
+| ESTIMATE: zstd dictionary on span blocks (level 9, 1 MiB; best size; offline ratio x the real doc store, net of the dictionary) | 18,888,284 | 3.55% | 14,999,825 | 2.55% | 36,066,194 | 8,536,978 | 83,488,037 | dict, estimate |
+| summary blocks zstd 19 (16 KiB as today) | 815,354 | 0.15% | 2,980,359 | 0.51% | 54,139,124 | 26,609,908 | 95,507,503 | sweep |
+| ESTIMATE: zstd dictionary on summary blocks (level 3, 16 KiB; best size; offline ratio x the real doc store, net) | 3,107,485 | 0.58% | 6,950,020 | 1.18% | 51,846,993 | 24,317,777 | 91,537,842 | dict, estimate |
+| no fieldnorms on the 9 number fields | 8,211,297 | 1.54% | 5,198,246 | 0.88% | 46,743,181 | 19,213,965 | 93,289,616 | load |
+| range-only fields as columns, not indexed (5 fields) | 14,004,891 | 2.63% | 7,978,384 | 1.35% | 40,949,587 | 13,420,371 | 90,509,478 | load |
+| the two above together | 17,644,806 | 3.32% | 10,296,440 | 1.75% | 37,309,672 | 9,780,456 | 88,191,422 | load |
+| one segment per index | 9,824,177 | 1.85% | 19,253,838 | 3.27% | 45,130,301 | 17,601,085 | 79,234,024 | merge |
+| word lists as sstable (Tantivy feature `quickwit`) | 25,182,799 | 4.73% | 37,261,123 | 6.32% | 29,771,679 | 2,242,463 | 61,226,739 | load |
+| COMBINED, one real run: no norms + range columns + zstd 19 / 1 MiB + one segment | 36,409,462 | 6.84% | 45,112,615 | 7.66% | 18,545,016 | -8,984,200 | 53,375,247 | load+merge |
+| (a cost, not an option) no previews: tr_input/tr_output + pv_in/pv_out | 19,381,649 | 3.64% | 31,720,164 | 5.38% | 35,572,829 | 8,043,613 | 66,767,698 | load |
+| (a ceiling, not an option) W: all its bytes (F68) | 35,104,850 | 6.60% | 18,933,750 | 3.21% | 19,849,628 | -7,679,588 | 79,554,112 | parts |
+
+The ideas share bytes: the level, the dictionary and the previews all act on the doc stores, and sstable and one segment both act on the word lists. Only the COMBINED row is a sum that was measured as one store: `small` with pieces on: 495,651,192 bytes (0.4376 of raw), 36,409,462 (6.84%) less than today: **8,984,200 bytes under OpenObserve's old run, 18,545,016 bytes over Quickwit's**. `real-wildchat`: 544,138,216 bytes (0.6051 of raw), 45,112,615 (7.66%) less; 53,375,247 over the emulated Quickwit mapping. With pieces off: `small` 500,830,134 (-6.48%), `real-wildchat` 556,293,956 (-7.05%). Q1 to Q8 right on both with pieces off (`combo.sh`). The sum of the three parts measured alone was 36,431,323 on `small` and 44,852,275 on `real-wildchat`: these three do add up.
+
+### 6. What it says
+
+1. **On `small`, a copy of Quickwit's mapping says the gap is mostly what Magpie keeps beside the text, not the text (an inference from a measured copy).** Quickwit's field list in our Tantivy, with sstable word lists as Quickwit has them, is 470.7 MB, 1.33% under Quickwit's old 477.1 MB; the two are counted in other ways (file lengths against `du`) and built by other Tantivy revisions, and the 6.4 MB between them is not explained part by part. In the copy, the stored spans, the span lists and the positions of the text cost the same as in Magpie (within 3%). What Magpie keeps beside the text, each measured alone in Magpie (they share bytes; do not add them): the traces index (36.9 MB, of it 17.7 MB previews), FST in place of sstable word lists (25.2 MB), fieldnorms and the never-read indexes of five number fields (17.6 MB together), three segments in place of one (9.8 MB) and seven more span columns (7.4 MB). Quickwit pays 7.7 MB for indexes Magpie does not keep.
+2. **17.6 MB of `small` (3.3%) and 10.3 MB of `real-wildchat` (1.75%) are bytes no query reads**: fieldnorms (nothing scores) and the word and span lists of five fields that only a range reads (Tantivy answers a range from the column). Every checked answer is the same without them. This is the cleanest saving found: it changes no query code path.
+3. **The level is worth more than F46 showed, the block size still more.** At today's 1 MiB blocks, zstd 19 packs the span blocks 5.4% (`small`) and 7.8% (`real-wildchat`) smaller than zstd 9; level 22 adds at most 0.05% of them. Level 15 gives only a fifth to a quarter of that: the gain is in zstd's strongest levels (16 and up). 4 MiB blocks at level 19 save 4.4% and 5.0% of the store, with 4 times the bytes to unpack per read.
+4. **The lossless set, level 19 and one segment, measured as one store: `small` 495.7 MB (0.4376 of raw), under OpenObserve's old 504.6 MB, 18.5 MB over Quickwit's 477.1 MB.** `real-wildchat` 544.1 MB (-7.7%).
+5. **A dictionary is the next big lever, and it adds to level 19**: 1 MiB dictionaries make the span blocks 16.3% (`small`) and 9.2% (`real-wildchat`) smaller than level 19 alone, gross, and 15.53% and 8.59% net of the dictionary (offline, on held-out trace-hours); 15% and 20% net of the summary blocks; a small dictionary makes big blocks worse. It needs a codec of our own (Tantivy 0.27 has none). Estimate, not one store: the combined store of 4 with both dictionaries would be about 468.1 MB on `small`, 9.0 MB under Quickwit (the real run of 4 minus the two offline savings: 24,506,746 and 3,068,198 bytes); on `real-wildchat` about 521.6 MB.
+6. **sstable word lists are the largest single saving (4.7%, 6.3%), and the one we already know the price of**: warm text queries 10 to 20 times slower (F15). Most of the word-list bytes on `small` are ids (`span_id` 14.5 MB of 35.3 MB in the span index), not text.
+7. **Previews are the price of a fast list page**: 3.6% of `small` and 5.4% of `real-wildchat`. A summary dictionary takes back 3.1 and 7.0 MB of it.
+8. **On real chat the emulated Quickwit store is 16.7% smaller than Magpie, and part of that is search Quickwit does not do.** Magpie's tokenizer finds a Chinese word inside a run of characters; it costs 58.1 MB of span lists and positions on `real-wildchat` and saves 105.6 MB of FST word lists against Quickwit's tokenizer. After the combined run and the dictionaries, the estimate is still about 31 MB over the emulated Quickwit: the rest is the traces index (55.5 MB with 30.8 MB of previews) and the word-list form.
+
+### 7. Recommendation (no decision taken here)
+
+In this order; each step is its own change with a test that fails without it, and none changes a default before the quiet timed run.
+
+1. **Schema 12, the lossless trims: -17.6 MB on `small` (3.3%), -10.3 MB on `real-wildchat` (1.75%).** `started_at`, `tr_started_at`, `ss_started_at`, `ru_hour` and `sc_value` become columns (and stored) without `INDEXED`; `doc_type`, `is_root`, `has_error` and `tr_has_error` stay indexed without fieldnorms (`NumericOptions::set_indexed()`). The query code does not change: Tantivy already answers every one of these ranges from the column. To do with it: `SCHEMA_VERSION` 12 and a plan for stores of schema 11 (`open` refuses another schema today: accept both, or keep 11 until a store is written again); the quiet run of the load and of the queries with a time range (Q19 and the others of `bench/SPEC.md` that have one) and the retention delete, which should not move. Lowest risk, first.
+2. **zstd 19 for the span blocks at 1 MiB: -9.0 MB (1.7%) and -15.3 MB (2.6%).** A read unpacks the same bytes. The risk is the load: zstd 19 packs much slower than 9 (the gate of the research report: load at most 1.10 times). If it is too slow, pack at 9 when a commit writes and at 19 when a merge writes the segment again (Tantivy stacks blocks at a merge: that needs our own step).
+3. **Fewer, larger segments for hours that are done: up to -9.8 MB (1.9%) and -19.3 MB (3.3%)** (one segment is the ceiling). Measure what the merge rule of ANU-65 can reach with a larger final size; it writes more.
+4. **Then a doc store dictionary (the step that passes Quickwit on `small`, by the estimate): about -24.5 MB on the span blocks after level 19 and -3.1 MB on the summaries on `small` (-15.7 and -6.8 MB on `real-wildchat`).** A codec of our own in the doc store, a dictionary per generation of files that is masked, purged and backed up with the store; train on earlier trace-hours. Build it behind a switch and measure 1+2+3+4 as one store before any claim.
+5. **Experiment B (one W for the spans of an hour) after that**: W is 35.1 MB on `small` (6.6%), 18.9 MB on `real-wildchat`; its gate of 50% net is 17.6 and 9.5 MB.
+6. **Not now**: sstable (-4.7%, -6.3%) until a choice per field exists (sstable for ids, FST for text): Tantivy 0.27 has none. An audit item: most `span_id` lookups in the code read here go with a trace id (`export.rs`, `store.rs`), and `score_agg.rs` looks up root span ids as a set; if every use can find the trace first, a lookup by the column inside the trace would drop the 14.5 MB `span_id` word list on `small`. The same for the summary's second word list of the trace id (3.2 MB). Keep the previews.
+
+With 1 to 3 Magpie is measured under OpenObserve's old `small` run; with 4 it is estimated under Quickwit's. Both rivals were run long ago on `small` only: before a claim, run them again on the same data with the same disk count (`bench/run-fair.sh`, Docker), and run one rival on `real-wildchat`.
+
+**Limits.** One machine, busy: no time here is a result, and the costs in time of every idea are OPEN until the quiet run. Two data sets with few repeats (one made up, one real chat); no attribute-heavy OpenTelemetry data. The rivals are old runs on `small` only, with their own disk counts (Quickwit `du`, OpenObserve blocks, Magpie file lengths). The Quickwit emulation is Tantivy 0.27 with Quickwit's settings, not Quickwit 0.9.3 (its own Tantivy fork), and is 1.3% under the measured Quickwit on `small`. The sweep packs the stored documents again into a counter (`disk::recompress`): a real load with blocks over 1 MiB keeps the stacked ends of merged segments and can be a little larger. The dictionary is offline, with python-zstandard (zstd 1.5.6), not the store's zstd 1.6.0 (zstd-sys 2.2.0); on 30 blocks the CLI 1.5.7 gave the same direction with up to 2% other bytes. One segment is `merge_one` (no size limit), not a merge rule a live store can keep. The first copy of Quickwit's mapping used two writer threads and is wrong (`first-try/`, docs/agents/lessons.md).

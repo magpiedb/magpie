@@ -1,0 +1,93 @@
+{
+  "data": "/Users/anuragojha/.t3/worktrees/magpie/t3-ae0cd488/data/real-wildchat/spans.ndjson",
+  "disk_bytes": 490762969,
+  "files": {
+    "fast": 11135136,
+    "fieldnorm": 454550,
+    "idx": 110274926,
+    "other": 4137,
+    "pos": 114116782,
+    "store": 197677947,
+    "term": 57099491
+  },
+  "segments_merged": 1,
+  "spans": 454445,
+  "tantivy": {
+    "columns": {
+      "inputTokens": 766128,
+      "model": 113636,
+      "outputTokens": 657941,
+      "spanId": 4355069,
+      "spanType": 56888,
+      "startedAt": 1647392,
+      "traceId": 3025510,
+      "userId": 512310
+    },
+    "columns_total": 11134874,
+    "deleted_docs": 0,
+    "deletes": 0,
+    "docs": 454445,
+    "fieldnorms": {
+      "_field_presence": 454445
+    },
+    "fieldnorms_total": 454445,
+    "positions": {
+      "_field_presence": 0,
+      "endedAt": 0,
+      "input": 44307010,
+      "inputTokens": 0,
+      "model": 0,
+      "name": 0,
+      "output": 69809583,
+      "outputTokens": 0,
+      "parentSpanId": 0,
+      "spanId": 0,
+      "spanType": 0,
+      "startedAt": 0,
+      "traceId": 0,
+      "userId": 0
+    },
+    "positions_total": 114116593,
+    "segments": 1,
+    "span_lists": {
+      "_field_presence": 126128,
+      "endedAt": 1086478,
+      "input": 33888516,
+      "inputTokens": 689997,
+      "model": 190661,
+      "name": 264604,
+      "output": 68806332,
+      "outputTokens": 637040,
+      "parentSpanId": 569980,
+      "spanId": 1346831,
+      "spanType": 128879,
+      "startedAt": 1086312,
+      "traceId": 689693,
+      "userId": 763264
+    },
+    "span_lists_total": 110274715,
+    "stored_docs": {
+      "blocks": 197672317,
+      "places_of_blocks": 5508
+    },
+    "total": 490757740,
+    "word_lists": {
+      "_field_presence": 96,
+      "endedAt": 1729783,
+      "input": 6736777,
+      "inputTokens": 14312,
+      "model": 86,
+      "name": 108,
+      "output": 40189965,
+      "outputTokens": 7067,
+      "parentSpanId": 1038912,
+      "spanId": 3383767,
+      "spanType": 87,
+      "startedAt": 1729212,
+      "traceId": 2267282,
+      "userId": 1834
+    },
+    "word_lists_total": 57099288
+  },
+  "what": "SSTABLE word lists (Tantivy feature `quickwit`, results/disk-nonrepeat/sstable-rival). The spans of a data set in one Tantivy 0.27 index with the doc mapping of bench/quickwit/index.yaml and Quickwit 0.9.3's settings (crates/core/src/disk.rs, test `rival`, F71). Not Quickwit: word lists are sstable here, as in Quickwit; no split footer or hot cache. No times."
+}

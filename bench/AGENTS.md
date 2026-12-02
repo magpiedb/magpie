@@ -52,6 +52,12 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 - In the LMCache data the reply text is not a field: it is the assistant message in a later call's input. 2,548 of 24,880 calls have no output, and every root span output is empty. Its dates are made up and its file is not in time order.
 - `convert.mjs` writes one or more data sets per run through `sink`/`emit`. After a change there, run the two old modes and compare the md5 of their four files with the ones on disk.
 
+## Disk measurements
+
+- `disk::recompress` predicts the doc store of a setting from a store on disk: its try with the store's own setting was within 0.07% of the span `.store` files (F71); the summaries of a real load were up to 1.6% larger than their try. A real load with a block size over 1 MiB can be a little larger: a merge stacks the blocks of its segments and never packs them again (Tantivy 0.27 `store/plugin.rs`).
+- A zstd dictionary SMALLER than about 256 KiB made blocks of 1 MiB larger, not smaller (16 KiB: +5 to +7%), with python-zstandard (zstd 1.5.6) and the zstd CLI 1.5.7 alike (`results/disk-nonrepeat/dict-probe-small-on.json`). A dictionary pays on 1 MiB blocks only from 256 KiB up; on small blocks it pays at every size.
+- `disk::rival` builds Quickwit's mapping in our Tantivy (FST word lists); `results/disk-nonrepeat/sstable-rival` builds the same with sstable word lists, as Quickwit has them: 470.7 MB on `small`, against 477.1 MB measured for Quickwit 0.9.3.
+
 ## Other places
 
 - See `crates/core/docs/agent-pieces.md`: the bench steps of pieces.
