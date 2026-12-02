@@ -201,8 +201,10 @@ pub(crate) struct Here<'a> {
 /// positions (all that a stitch can take from it). A piece is tokenized once in a batch, not once for each text
 /// that sends it again: a call of an agent sends its whole history, so a text of the history was tokenized again in
 /// every later call of its trace (the profile of D167: the writer thread spent most of a load there).
-/// It is a cache: what is not in it is made from the text in work (the bytes of a pointer piece are the bytes of
-/// its owner). Dropped with the batch, and emptied when it holds `BATCH_WORDS_IDS` words.
+/// It is a cache: what is not in it is made from the text in work. A piece number keeps the words of the first text
+/// of the batch that has it, not of its owner: equal by the identity rule (3.3), and an accepted limit when two
+/// pieces with other bytes have one identity (D171). Dropped with the batch, and emptied before a text when it holds
+/// `BATCH_WORDS_IDS` distinct words: a count, not a byte budget (D157, gate 6).
 #[derive(Default)]
 pub(crate) struct BatchWords {
     ids: HashMap<String, u32>,
