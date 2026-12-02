@@ -962,9 +962,11 @@ impl State {
             return None;
         }
         let mut hits: Vec<&Span> = self.spans.iter().filter(|s| matches(f, s)).collect();
-        // ties: span id, then trace id
-        hits.sort_by(|a, b| a.trace_id.cmp(&b.trace_id));
-        sort_by_time(&mut hits, sort, |s| (s.started_at, s.span_id.as_str()));
+        // ties: span id, then trace id; copies of one span (one key) by the copy order (D143)
+        hits.sort_by(|a, b| {
+            let time = if sort == Sort::Newest { b.started_at.cmp(&a.started_at) } else { a.started_at.cmp(&b.started_at) };
+            time.then(a.span_id.cmp(&b.span_id)).then(a.trace_id.cmp(&b.trace_id)).then_with(|| copy_cmp(a, b))
+        });
         Some(hits)
     }
 
@@ -1377,17 +1379,6 @@ fn sort_rows(mut rows: Vec<GroupRow>, sort: Option<GroupSort>, limit: Option<usi
     rows
 }
 
-fn sort_by_time<'a, T>(v: &mut [&'a T], sort: Sort, key: impl Fn(&'a T) -> (i64, &'a str)) {
-    v.sort_by(|a, b| {
-        let (ta, ia) = key(a);
-        let (tb, ib) = key(b);
-        match sort {
-            Sort::Newest => tb.cmp(&ta).then(ia.cmp(ib)),
-            Sort::Oldest => ta.cmp(&tb).then(ia.cmp(ib)),
-        }
-    });
-}
-
 /// The reference store: `cur` has every operation, `vis` what the last commit made visible.
 #[derive(Default)]
 struct Model {
@@ -1421,8 +1412,7 @@ struct Gen {
     /// Random numbers for the queries that build step 3 added to `cut_needles` (one word of a cut text). An `Rng`
     /// of their own: `r` gives every case of build step 2 the numbers it had.
     r2: Rng,
-    /// Copies with other content (`other_copy`): on, and their own random numbers.
-    copies: bool,
+    /// The random numbers of the copies with other content (`other_copy`).
     r3: Rng,
 }
 
@@ -1463,7 +1453,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), copies: true, r3: Rng::new(seed ^ 0xC0B1E5) }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5) }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -2964,8 +2954,7 @@ fn check(st: &Store, m: &State, q: &Q) -> Result<(), String> {
                     None => break,
                 }
             }
-            let key = |r: &SpanRef| (r.started_at, r.span_id.clone(), r.trace_id.clone());
-            if in_runs(got.clone(), key) != in_runs(want.clone(), key) {
+            if got != want {
                 return diff("search pages", &got, &want);
             }
         }
@@ -3529,8 +3518,8 @@ fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
             None => break,
         }
     }
-    // Copies with one start come in no promised order (D143): compared as a multiset.
-    if in_runs(got.clone(), |r| (r.started_at, r.span_id.clone())) != in_runs(rows.clone(), |r| (r.started_at, r.span_id.clone())) {
+    // Copies with one start by the copy order (D143), as `get_trace`.
+    if got != rows {
         return diff(&format!("trace_spans({t:?})"), &got, &rows);
     }
     // The copy with the latest start; of copies that start together, the least by the copy order: the first of them
@@ -3546,18 +3535,6 @@ fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
         Ok(None) => Ok(()),
         got => diff(&format!("get_span({t:?}, no such span)"), &got, &"None"),
     }
-}
-
-/// Rows with each run of one key in an order of their own (their text): copies of one span id with one start in a
-/// list come in no promised order (D143).
-fn in_runs<T: std::fmt::Debug, K: PartialEq>(mut rows: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
-    let mut start = 0;
-    while start < rows.len() {
-        let end = start + rows[start..].iter().take_while(|r| key(r) == key(&rows[start])).count();
-        rows[start..end].sort_by_cached_key(|r| format!("{r:?}"));
-        start = end;
-    }
-    rows
 }
 
 /// A span for comparing export lines: all fields but the costs as text, and the costs as the store keeps them. (An
@@ -4387,7 +4364,7 @@ fn print_other_copies(test: &str) -> [usize; 3] {
 }
 
 impl Gen {
-    /// Sometimes (`copies`) a copy of a live span with other content, for `write`, which then stores both: the copy
+    /// Sometimes a copy of a live span with other content, for `write`, which then stores both: the copy
     /// order decides which one an answer takes (D140). Three forms: (0) one start and another fact part: a name of
     /// its own, and sometimes other texts, the other root flag or another end; (1) one start, the same fact part, other texts
     /// (and sometimes other tags);
@@ -4396,7 +4373,7 @@ impl Gen {
     /// D142), and copies equal in the fact part and the kept texts are exact copies (`copy_cmp`). Random numbers of
     /// its own (`r3`): `r` gives the other operations the numbers they had.
     fn other_copy(&mut self, cur: &State) -> Option<Span> {
-        if !self.copies || !self.r3.chance(40) {
+        if !self.r3.chance(40) {
             return None;
         }
         let ti = self.r3.below(self.tids.len() as u64) as usize;
@@ -4914,9 +4891,6 @@ fn model_cursor_walk_with_writes() {
     par(seeds(0..12), |seed| {
         let dir = TempDir::new(&format!("walk{seed}"));
         let mut g = Gen::new(seed, SAFE, 3 + seed as usize % 5);
-        // Copies with one key come in a list in no promised order (D143): a page of this walk could not be checked
-        // exactly. `check_state` checks them, as a multiset, in a whole list.
-        g.copies = false;
         let mut cur = State::default();
         let st = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..small() }).unwrap();
         for _ in 0..25 {
