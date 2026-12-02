@@ -285,7 +285,7 @@ fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
 }
 
 /// The deepest record that `whole` reads past the limit of the reader of JSON. What the store lets in is far
-/// under it (a delete by a filter of 64 levels of `and`: 132; a span of an older build: 131).
+/// under it (a delete by a filter of 64 levels of `and`: 132; a span of an older build that came in as JSON: 130).
 const DEEPEST_RECORD: usize = 200;
 
 /// How deep the lists and objects of a JSON text are in each other, by a pass over its bytes (a text in quotes is
@@ -897,6 +897,19 @@ mod tests {
             let (Op::Delete(back), places) = decode(body, true).unwrap() else { panic!("not a delete") };
             assert!(places.is_empty());
             assert_eq!(serde_json::to_string(&back).unwrap(), serde_json::to_string(&what).unwrap());
+        }
+        // A span of a build from before the depth rule, with attributes `d` levels deep: a record of `d` + 4 levels.
+        // The reader reads it by itself up to 123 (a store with a deeper one did not open after a crash); `whole`
+        // reads it up to 196. (126 is the deepest that came in as JSON: the reader of a span line stops there.)
+        for (d, by_itself, read) in [(123, true, true), (124, false, true), (126, false, true), (196, false, true), (197, false, false)] {
+            let mut s = Span::new("t", "s", "k", 1);
+            s.attributes = Some((1..d).fold(serde_json::json!({"k": 1}), |v, _| serde_json::Value::Object(serde_json::Map::from_iter([("k".to_string(), v)]))));
+            let rec = Wal::encode(&OpRef::Spans { replace: false, spans: std::slice::from_ref(&s) }, false).unwrap();
+            let body = &rec.bytes[HEADER..];
+            assert_eq!(json_depth(body), d + 4);
+            assert_eq!(serde_json::from_slice::<Op>(body).is_ok(), by_itself, "the reader by itself, {d} levels");
+            assert_eq!(decode(body, false).is_ok(), read, "`whole`, {d} levels");
+            assert_eq!(serde_json::from_str::<Span>(&serde_json::to_string(&s).unwrap()).is_ok(), d <= 126, "a span line, {d} levels");
         }
         // Deeper than any record of a store: the error of the reader, as before.
         let deep = format!(r#"{{"Delete":{{"filter":{}{{}}{}}}}}"#, r#"{"not":"#.repeat(300), "}".repeat(300));

@@ -26,6 +26,7 @@ RUNS = [
     ("model_json", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_json"]),
     ("server", ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "server", "--test", "import"]),
     ("depth", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "depth"]),
+    ("http", ["cargo", "test", "--release", "-p", "magpie-server", "--test", "server", "--test", "examples"]),
 ]
 CORE = ["unit", "references", "model_small", "model_json"]  # the runs of a bug that names none
 DEPTH = ["unit", "references", "depth"]
@@ -207,6 +208,9 @@ BUGS = [
         (STORE, "                [s.attributes.take(), s.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);", "                let _ = &s;")], DEPTH),
     ("third review: the write log does not read a record that is deeper than the reader of JSON goes by itself (the code before)", [
         (WAL, '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD => {', '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD && false => {')], DEPTH),
+    ("third review, the code before: the filter of a query is not counted (`count`, `find_traces`): the server answers a filter of 65 levels", [
+        (QUERY, "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n        filter.check_depth()?;\n", "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n"),
+        (QUERY, "        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), \"\")?;\n", "")], ["http"]),
 ]
 
 
