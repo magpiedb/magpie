@@ -4459,3 +4459,72 @@ What it says. (1) `get_span` of a span with a pointer reads 2 stored documents o
 | `real-lmcache` | 48,034 | 17.36 to 17.42 | 45.01 to 45.26 | **2.598** (2.593 to 2.599) | 745 to 778 | 376 to 380 | 0.505 |
 
 **The stop rule of change 3b-2 is hit** (a load more than 20% slower): `heavy` 1.69 and `real-lmcache` 2.60 times the load with pieces off. Peak memory is in the rule (at most 1.153; `real-lmcache` needs half). The loss grows with the share of repeats (`small` has few, `real-lmcache` 96%): the work of a text with pointers costs more than the bytes it saves. The cause is NOT measured yet (D167): a profile of the load comes first, then the remedy, then this timed run again. Limits: one machine, one session, 3 rounds; the load only (the queries with pieces on are slow until gate 4, F68 above).
+
+## F69. Pieces: why a load with pieces on was slow (D167), and the remedy inside the writer (D170 to D173)
+
+**Status: CAUSE FOUND and REMEDY BUILT; NOT TIMED** (the main session runs `results/anu72-step3/timed-3b2.sh` on a quiet machine). Date: 2026-12-03. Base: `main` at `b22bf10` (F68 with its timed loads, D167). Branch `t3/piece-resolver-reads`. Every time in this section is DIRECTION ONLY: during this work other agents kept the load average of the machine between 10 and 35.
+
+**In plain words.** With pieces on, a load was 1.1 to 2.6 times as long. The cause is one thread. The writer of the store plans each long text one after the other, and for each text with a pointer it read every word of the whole text again to make the word list W and the stitches. An agent sends its whole history in every call, so the writer read the history again in every call. With pieces off the same words are read once, by the index of Tantivy, on its own thread. Now the writer reads each piece's words once in a batch and builds W from those. The plan is the same, text for text; only the work is less.
+
+**The profile before the change** (`results/anu72-step3/profile-d170/before.json`; `sample <pid>` of `magpie-bench ingest`, code of `b22bf10`, load average about 2.8; busy seconds of each thread by the innermost named stage of its stack: D173).
+
+| Stage (busy seconds; direction only) | `real-lmcache` off | on | `heavy` off | on |
+|---|---:|---:|---:|---:|
+| tantivy: index thread | 17.2 | 5.9 | 47.5 | 43.0 |
+| writer: plan, word sets of W (BTreeSet<&str>, memcmp) | 0.0 | 13.9 | 0.0 | 23.7 |
+| writer: plan, rest (the identity walk, the stitch filter, sets) | 0.0 | 11.7 | 0.0 | 22.0 |
+| other threads (the doc store compressor) | 3.5 | 1.3 | 21.4 | 18.3 |
+| tantivy: merge threads | 2.6 | 1.1 | 19.9 | 17.5 |
+| caller: cut (tokenize, piece ends) | 0.0 | 7.0 | 0.0 | 13.4 |
+| writer: plan, tokenize the text again for W and the stitches | 0.0 | 8.1 | 0.0 | 9.8 |
+| writer: plan, a String for every word, and its free | 0.0 | 6.2 | 0.0 | 7.5 |
+| tantivy: segment updater | 1.0 | 1.1 | 2.8 | 3.1 |
+| caller: other | 0.4 | 0.8 | 0.8 | 2.1 |
+| caller: hash of pieces | 0.0 | 1.0 | 0.0 | 1.9 |
+| writer: put_texts | 0.0 | 0.8 | 0.0 | 1.5 |
+| caller: log record (the spool of Durability::None with pieces) | 0.0 | 1.4 | 0.0 | 1.5 |
+| writer: apply, rest | 0.0 | 0.6 | 0.1 | 1.0 |
+| caller: parse JSON (the bench) | 0.9 | 1.0 | 0.7 | 0.6 |
+| writer: commit | 0.1 | 0.1 | 0.2 | 0.3 |
+| caller: to_doc, rest | 0.1 | 0.1 | 0.3 | 0.3 |
+| caller: prepare_spans, rest | 0.0 | 0.0 | 0.1 | 0.1 |
+| **the load (wall, s)** | 18.4 | 49.5 | 52.2 | 90.4 |
+
+
+What it says:
+- With pieces OFF the main thread waits in `commit` 89% of the load, for the one index thread of Tantivy (`indexing_threads` is 1): the index thread is the critical path (17.2 s busy of a load of 18.4 s on `real-lmcache`, 47.5 of 52.2 on `heavy`).
+- With pieces ON the main thread waits 76% of the load for the WRITER thread, which is busy 41.4 of 49.5 s (`real-lmcache`) and 65.9 of 90.4 s (`heavy`): the writer is the new critical path. Of its busy time, `plan::plan` is 96%: the sets of words of W (`BTreeSet<&str>` with a `memcmp` for each compare: 13.9 s on `real-lmcache`), the rest of the plan (11.7 s: the walk to find the same piece again in a text, O(pieces²); a filter of all words of the text for each stitch, O(seams x words)), the tokenizer run again on the whole text (8.1 s), a `String` for every word and its free (6.2 s).
+- The share of the difference (on minus off: 31.1 s on `real-lmcache`, 38.3 s on `heavy`): the critical path moved from the index thread (17.2 s) to the writer (41.4 s), and the plan is 39.9 s of the writer: all of the difference is the plan. On `heavy` the plan is 63.0 s of the writer's 65.9 s, against the 47.5 s of the index thread with pieces off.
+- Everything else costs less or a little: the cut and the hash on the caller's thread (8.0 s and 15.3 s, in parallel with the writer), the spool record of `Durability::None` with pieces (1.4 s), the index thread itself (5.9 s on, 17.2 s off: it indexes the own text only).
+- The merges and the close: the same segments and the same commits on and off (8, 11 and 3 segments; 64, 25 and 17 commits in the timed loads); the merge threads were busy less with pieces on (`real-lmcache` 1.1 against 2.6 s, `heavy` 17.5 against 19.9 s), because there is less text in the index. On `small` (few repeats) the index thread does more with pieces on (the piece columns, W, the stitches: about +16% of its CPU in the runs below) and its timed load was 1.10, in the rule.
+
+**The remedy (D170), inside the writer, the plans unchanged.** `plan::BatchWords`: for each piece number that a text of the batch has, its distinct words as ids and the words of its first and last 8 positions, made once in the batch from the piece's bytes (a piece ends between two words: its words alone are the words of the text there). W is the union of the word ids of the pointer pieces that no own piece has, one mark for each text, in the order the words come (the field keeps doc ids only: no sort). A stitch takes the edge words of the two pieces of its seam. The same piece again in a text is found by a map of identities. The cache is dropped with the batch and emptied before a text when it holds 4 Mi words (never in the middle of a text). The word sets use the keyed SipHash of std (D172: the words come from clients). One difference, only for a forced collision of identities over two batches (D171).
+
+**The same plans, proved.** `plan::tests::the_plan_is_the_reference` runs the plan of 3b-2 (`plan_reference`, kept in the tests) and the new plan on two tables that get the same texts in the same order, 40 seeds of 6 batches: histories sent again, a block twice, an input that is an output, the same piece again, texts cut by hand into pieces of 300 bytes with colliding identities (842 hits with other bytes), two hours, a dirty hour, the stop place, a small cache. Every plan (W as a set of words) and every table after each text is the same. Planted bugs of the new code (`results/planted-bugs-anu72-step3.jsonl`, step "D170 faster plan", `results/anu72-step3/plant-d170.py`, runs `unit`, `pointers`, `model_cut`): 8, all caught; bug 7 of round 1 (one stamp for the own words and for W) was not caught because it is no bug: the code was made one mark for each text, and bug 7 became a mark that is not new for a text, caught in round 2.
+
+**After the change (direction only).** CPU seconds of each thread (`runcpu.sh`: `proc_pidinfo` for the named threads, `/usr/bin/time -l` for the process; "index and merges" is the rest), the code of `b22bf10` ("before") and of now ("after") with pieces on, and pieces off, one after the other, at a load average of 20 to 35:
+
+| Data set | Form | CPU s, process | caller (main) | writer | index and merges (the rest) |
+|---|---|---:|---:|---:|---:|
+| `real-lmcache` | off | 38.8 | 2.1 | 0.1 | 32.2 + merges 3.2 |
+| | before (on, `b22bf10`) | 95.6 | 15.3 | **64.7** | 13.6 + 1.7 |
+| | after (on, now) | 30.8 | 15.2 | **4.1** | 9.0 + 1.9 |
+| `heavy` | off | 169.3 | 2.5 | 0.5 | 140.3 + 25.3 |
+| | before | 250.8 | 25.2 | **93.0** | 112.5 + 19.6 |
+| | after | 195.0 | 25.9 | **26.3** | 112.4 + 29.5 |
+| `small` | off | 50.6 | 1.9 | 1.9 | 34.2 + 11.8 |
+| | before | 68.9 | 6.5 | 10.6 | 39.8 + 11.2 |
+| | after | 84.5 | 7.4 | 9.5 | 43.9 + 23.2 |
+
+
+The writer is no longer the longest thread on `real-lmcache` (64.7 to 4.1 s) and on `heavy` (93.0 to 26.3 s); with pieces on the index thread there does less than with pieces off. On `small` the writer's CPU is mostly a spin of the full channel to the index thread (`cthread_yield` under `add_document`): it waits for Tantivy, as with pieces off.
+
+The loads, wall time, in two rounds back to back (`/tmp/prof/dir.sh`; load average at each start): `real-lmcache` off 87.7 s (11.8), before 128.5 (19.2), after 73.0 (9.9); again after 13.8 (8.7), off 17.3 (7.2), before 59.2 (6.2). `small` off 18.2 (4.4), before 20.0 (4.0), after 19.8 (3.9). `heavy` off 206.6 (8.8) and 198.4 (3.4), before 108.9 (5.5) and 105.7 (10.3), after 53.6 (4.5) and 48.0 (3.6). These do NOT compare: `heavy` with pieces off took 198 to 243 s this afternoon (243 s also with the binary of `b22bf10`, 122 s of CPU) against 47.7 s in the timed loads of F68. With pieces off the load waits for one index thread, and one thread is what other agents' work slows most. What does compare is the critical path by CPU above: after the change the longest thread of a load with pieces on is shorter than the index thread of the load with pieces off on `real-lmcache` (the caller, 15.2 s against 32.2) and on `heavy` (the index thread, 112.4 against 140.3 s); on `small` the index thread does more with pieces on (the timed load of F68 was 1.10, in the rule). The timed run decides.
+
+**The store bytes again** (`results/anu72-step3/disk-d170.sh`: a load with pieces on of each data set on the new code, `disk::parts`; `disk-parts-d170-<set>-on.json`): **the same on all seven** by every part that pieces make or change: W, the stitches, `r_piece`, the piece columns, the text index and the stored documents are equal to the byte with the loads of F68 (`disk-table-d170.json`); the files of the span index are equal in size, kind for kind. The whole store moved by -8,692 to +7,595 bytes (`small` +7,595, the others smaller), all in the traces index and the commit records: the noise of two loads of the same code (`small` with pieces off moved 13 KB between the rounds of the timed loads of F68). The export with pieces on is the same as with pieces off on `small` and `real-lmcache` (`same-export-d170-<set>.json`: 0 places that differ).
+
+**Suites.** `cargo check --workspace --all-targets`: 0 warnings. `cargo test --release -p magpiedb -- --test-threads=4`: 27 test binaries, 322 passed, 0 failed, 16 ignored (one more than F68: the test of the same plans); the same with `--features pieces-default`: 322 passed. `cargo test --release -p magpie-server`: 66 passed, plain and with `--features magpiedb/pieces-default`. `tests/model.rs` alone: 21 passed. The planted bugs above. `python3 docs/agents/check-split.py`: pass.
+
+**Limits.** One machine, shared with other agents during the whole work: the profiles before the change are of a load average of about 2.8, the runs after it of 10 to 35, so no time here compares to the timed loads of F68. The raw sample files of the first profile were overwritten by a later run with the same file names (`before.json` holds the numbers the parser printed then). The CPU per thread of the short-lived index threads of Tantivy is the rest of the process's CPU, not read per thread. Not measured: the peak memory of the new cache on a real store (it is bounded by the words of one batch, and dropped with it).
+
+**What is next if the timed run is still over 1.20.** On `real-lmcache` the caller's thread is now the longest (the cut and the hash of every long text: 15 s of CPU in the runs above, against the index thread's 32 s with pieces off): the cut tokenizes every text, as the plan did. On `heavy` the index thread indexes W (all words of a history that the own text does not have, again in every call of the trace): a W shared by the spans of an hour (design, section 14) is a change of the design, not of the writer, and would be asked first. On `small` the extra work of the index thread is the piece columns and W.
