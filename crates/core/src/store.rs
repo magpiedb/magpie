@@ -23,7 +23,7 @@ use hashbrown::HashTable;
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
-use tantivy::schema::IndexRecordOption;
+use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
@@ -194,6 +194,14 @@ struct PendingTrace {
     num: u64,
     /// The trace had no summary in the index when it got its number, so no span there either.
     new: bool,
+    /// The dirty hours of the trace (docs/DESIGN-PIECES.md 3.7; an hour is `started_at.div_euclid(HOUR_MS)`): the
+    /// commit deletes every document of the trace and hour and writes each again, whole (`Writer::rebuild`). From
+    /// its mark on, a write to the hour is not given to the index: the rebuild adds it. Several marks of one hour
+    /// are one entry and one rebuild. The value: the place (file, first byte: `Ref`) of the span whose write made
+    /// the mark; a pending span of the hour with a lower place was given to the index before the mark. A
+    /// `delete_trace` makes a new `PendingTrace`, so its marks go. Change 3a-2 has no hard case yet: only the test
+    /// hook `testing::DIRTY` makes a mark.
+    dirty: std::collections::BTreeMap<i64, (u64, u64)>,
 }
 
 /// A trace with at least this many spans gets an index of its span ids and a running summary (`Big`). A smaller
@@ -747,7 +755,7 @@ pub mod testing {
         #[cfg(not(feature = "pieces-default"))]
         false
     }
-    pub use crate::scan::{pieces_of, SpanPieces, TextPieces};
+    pub use crate::scan::{documents, pieces_of, IndexedSpan, SpanPieces, TextPieces};
     /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
@@ -809,6 +817,50 @@ pub mod testing {
     pub fn build_reads_back() -> bool {
         crate::json::check_build().is_ok()
     }
+    /// The rebuild of a dirty trace and hour (ANU-72 build step 3, change 3a-2; docs/DESIGN-PIECES.md 3.7, 5.1):
+    /// what it did in this process, one number per name of `REBUILD_NAMES`. Counts, not times. `rebuild_counts`
+    /// gives the same numbers for one store. The counts of the design that need the table of a trace or the
+    /// resolver of owners (the hard cases by row, texts kept, texts written whole because the trace does not
+    /// share, pointer pieces, owner documents asked for, cache misses) come with that code, in gate 3b.
+    pub static REBUILD_DONE: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+    pub const REBUILD_NAMES: [&str; 11] = [
+        // In the place of the hard cases of the design, which come with the pointers.
+        "trace hours marked dirty by the test hook",
+        "trace hours rebuilt",
+        "documents written by a rebuild: the copy of a committed document",
+        // Each one was read back from the write log or the spool by its reference.
+        "documents written by a rebuild: a pending span, read back by its reference",
+        "documents given to the index and then deleted by a rebuild",
+        "writes to a dirty hour that were not given to the index",
+        // 5.1: the live documents of the trace, in the segments that hold the hour, whose columns a rebuild read.
+        "column visits",
+        "stored documents read by a rebuild",
+        // 5.1: the bytes of the inputs and outputs of the documents that a rebuild wrote.
+        "bytes put together",
+        // Not a sum: the largest one.
+        "the largest pending span that a rebuild read back, in bytes of JSON",
+        // Of "trace hours rebuilt": those of the commit of `Store::open`, after it applied the write log again.
+        "trace hours rebuilt in a replay",
+    ];
+    pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
+        std::array::from_fn(|i| store.rebuilt[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The kill points inside a rebuild, for the crash test (`magpie-stress crash --rebuild`): the process aborts
+    /// when a rebuild of this process passes a place for the n-th time (0: never). [0]: after the delete of a
+    /// rebuild, before its first add. [1]: between two adds of one rebuild.
+    pub static ABORT_IN_REBUILD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    pub(crate) fn abort_in_rebuild(place: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if ABORT_IN_REBUILD[place].load(Relaxed) > 0 && ABORT_IN_REBUILD[place].fetch_sub(1, Relaxed) == 1 {
+            std::process::abort();
+        }
+    }
+    /// Changes `DIRTY` for one open store, from the next span that its writer thread takes from the queue. Returns
+    /// what it was. The store must keep references (it was opened with `DIRTY`, `READ_BACK` or `CUT_TEXTS` on, or
+    /// it has pieces): a rebuild reads the pending spans back, and fails the store when it cannot.
+    pub fn dirty(store: &super::Store, how: u64) -> u64 {
+        store.force.swap(how, std::sync::atomic::Ordering::Relaxed)
+    }
     /// How often the mark `wal/DAMAGED` was flushed to the drive in this process: [the file, its folder].
     pub static MARK_FLUSHES: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
     /// A place where one thread waits for a test (`HOLD`). For one store or one thread, not for the whole process
@@ -839,6 +891,17 @@ pub mod testing {
         HOLD.with_borrow_mut(|h| if h.as_ref().is_some_and(|(at, _)| *at == place) { h.take().map(|(_, hold)| hold) } else { None })
     }
     thread_local! {
+        /// The test hook of the dirty mark (ANU-72 build step 3, change 3a-2; docs/DESIGN-PIECES.md 3.7 and section
+        /// 13). A store that this thread opens marks trace hours dirty by itself, as a hard case will from gate 3b
+        /// on: when its writer thread takes a span from the queue, the hour of that span of its trace gets dirty.
+        /// 0: never (every store of the product). 1: with every span, so every trace hour that a commit writes to
+        /// is rebuilt. Any other number is a seed: with one span in three, by a generator that starts from the
+        /// seed. Also in the replay of `open`. Such a store keeps references, as a store with pieces does (a
+        /// rebuild reads the pending spans back). `dirty` changes it for one open store.
+        pub static DIRTY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The writer thread of a store that this thread opens panics in its first rebuild (not in the commits of
+        /// `open`).
+        pub static PANIC_IN_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens keeps a reference for each pending span, also when it has no pieces (and
         /// with `Durability::None` it writes the spool), and before EACH commit, also the commits of `open`, it
         /// reads every pending span back by its reference and compares it with the span that `apply` got: every
@@ -991,6 +1054,14 @@ struct Writer {
     hold: Option<Arc<testing::Hold>>,
     /// `testing::FAIL_APPLY`.
     fail_apply: bool,
+    /// `testing::DIRTY`, shared with the store (`testing::dirty`), and the generator of its seed: (the seed it
+    /// started from, its state).
+    force: Arc<std::sync::atomic::AtomicU64>,
+    force_rng: (u64, u64),
+    /// `testing::rebuild_counts`.
+    rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]>,
+    /// `testing::PANIC_IN_REBUILD`.
+    panic_in_rebuild: bool,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1086,13 +1157,27 @@ impl Writer {
                     }
                     self.text_bytes += text;
                     self.spans += 1;
-                    // An `upsert` gives new numbers too: the old version and its pieces go (no pointers yet).
-                    self.next_piece = self.fields.number_pieces(&mut doc, pieces, self.next_piece);
                     // Until the commit, the fact also holds the start of the span's input and output: the summary of
                     // its trace may need them, and the index cannot give them back before the commit.
                     self.uncommitted_bytes += text as usize + FACT_BYTES + fact.text_bytes();
+                    let forced = self.forced();
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
-                    doc.add_u64(self.fields.trace_num, p.num);
+                    // The dirty mark (3.7). Change 3a-2 knows no hard case: only the test hook marks, and it marks
+                    // the hour of the span that is written.
+                    let hour = fact.started_at.div_euclid(HOUR_MS);
+                    if forced && !p.dirty.contains_key(&hour) {
+                        p.dirty.insert(hour, fact.at.as_deref().map_or((0, 0), |r| (r.file, r.at)));
+                        self.rebuilt[0].fetch_add(1, Relaxed);
+                        testing::REBUILD_DONE[0].fetch_add(1, Relaxed);
+                    }
+                    // A write to a dirty hour is not given to the index: the rebuild of the hour adds it, whole
+                    // (3.2). Its fact, its reference and its delete (for an `upsert`) are made as for any write.
+                    let dirty = p.dirty.contains_key(&hour);
+                    if !dirty {
+                        // An `upsert` gives new numbers too: the old version and its pieces go (no pointers yet).
+                        self.next_piece = self.fields.number_pieces(&mut doc, pieces, self.next_piece);
+                        doc.add_u64(self.fields.trace_num, p.num);
+                    }
                     if replace {
                         // The versions of this span written since the last commit go. In a big trace they are
                         // found by id, with no look at its other spans (`Facts`).
@@ -1126,7 +1211,12 @@ impl Writer {
                         }
                     }
                     p.facts.push(fact, self.big_from);
-                    self.index.add_document(doc)?;
+                    if dirty {
+                        self.rebuilt[5].fetch_add(1, Relaxed);
+                        testing::REBUILD_DONE[5].fetch_add(1, Relaxed);
+                    } else {
+                        self.index.add_document(doc)?;
+                    }
                     if std::mem::take(&mut self.fail_apply) {
                         return Err(refuse("testing::FAIL_APPLY".into()));
                     }
@@ -1306,6 +1396,147 @@ impl Writer {
             }
         }
         self.kept.clear(); // what is left: spans that an `upsert` or a `delete_trace` took away
+        Ok(())
+    }
+
+    /// `testing::DIRTY`: does the span that `apply` takes now mark its hour dirty?
+    fn forced(&mut self) -> bool {
+        match self.force.load(Relaxed) {
+            0 => false,
+            1 => true,
+            seed => {
+                if self.force_rng.0 != seed {
+                    self.force_rng = (seed, seed | 1);
+                }
+                let x = &mut self.force_rng.1;
+                *x ^= *x << 13;
+                *x ^= *x >> 7;
+                *x ^= *x << 17;
+                *x % 3 == 0
+            }
+        }
+    }
+
+    fn count_rebuild(&self, i: usize, n: usize) {
+        self.rebuilt[i].fetch_add(n as u64, Relaxed);
+        testing::REBUILD_DONE[i].fetch_add(n as u64, Relaxed);
+    }
+
+    /// The rebuild of every dirty trace and hour of this commit (docs/DESIGN-PIECES.md 3.7), at the start of
+    /// `commit_inner`: before the summaries and before the first of the two commits. One trace and hour at a time.
+    /// Every text is written whole.
+    ///
+    /// 1. The final documents of the hour, from the whole trace. Committed: every live document of the trace in
+    ///    the last commit that starts in the hour, by document (two copies of a span id are two documents),
+    ///    without the span ids that an `upsert` of this commit replaced (`PendingTrace::replaced`: their delete
+    ///    is in the index writer already), and none at all after a `delete_trace` (`reset`). Pending: every fact
+    ///    of `PendingTrace::facts` that starts in the hour, with its reference: the spans of this commit that
+    ///    are left (`Facts::take` already took the ones that were replaced).
+    /// 2. One delete: the term of the trace and `started_at` in the hour. It kills the committed documents of the
+    ///    hour and the ones that this commit gave to the index before the mark. Every delete of this commit for
+    ///    the trace has a lower operation number than the adds below, and Tantivy applies a delete to documents
+    ///    with a lower number only.
+    /// 3. The adds: the committed documents in the order of the index (`copy_document`), then the pending spans
+    ///    in the order of the queue: read back by the reference, `to_doc` with no cutter, and the trace number as
+    ///    `apply` adds it. The number is the one the trace already has in this commit: no new one is taken. The
+    ///    record holds the span after `normalize`, `settle_cost` and the mask: none of the three runs again.
+    ///
+    /// The facts are not touched: a rebuild is not a write. It calls no `apply`, no `Facts::take`, and it counts
+    /// nothing in `text_bytes` and `spans`: the summaries, the saved sums and the session rows are made from the
+    /// facts as in any commit. An error fails the commit before the traces commit, and so the store (D68).
+    fn rebuild(&mut self) -> Result<()> {
+        let mut todo: Vec<(String, i64)> = self.pending.iter().flat_map(|(id, p)| p.dirty.keys().map(move |hour| (id.clone(), *hour))).collect();
+        if todo.is_empty() {
+            return Ok(());
+        }
+        if self.panic_in_rebuild {
+            panic!("testing::PANIC_IN_REBUILD");
+        }
+        todo.sort_unstable();
+        let fs = self.fields;
+        // The last commit: one searcher, held for the whole rebuild.
+        let searcher = self.view.searcher();
+        for (trace_id, hour) in todo {
+            // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
+            // times too). Where a line would pass the ends of `i64`, that end of the range is open.
+            let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
+            let p = &self.pending[&trace_id];
+            let (num, mark) = (p.num, p.dirty[&hour]);
+            let (mut committed, mut visits): (Vec<(usize, DocId)>, usize) = (Vec::new(), 0);
+            if !p.reset {
+                for (ord, seg) in searcher.segment_readers().iter().enumerate() {
+                    let ff = seg.fast_fields();
+                    let time = ff.i64(f::STARTED_AT)?;
+                    if from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
+                        continue; // no span of the segment starts in the hour
+                    }
+                    let inv = seg.inverted_index(fs.trace_id)?;
+                    let Some(info) = inv.terms().get(trace_id.as_bytes())? else { continue };
+                    let ids = ff.str(f::SPAN_ID)?.expect("the schema has a span id column");
+                    let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+                    let mut doc = list.doc();
+                    while doc != TERMINATED {
+                        if !seg.is_deleted(doc) {
+                            visits += 1;
+                            let inside = time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour);
+                            if inside && !column_text(&ids, doc)?.is_some_and(|id| p.replaced.contains(&id)) {
+                                committed.push((ord, doc));
+                            }
+                        }
+                        doc = list.advance();
+                    }
+                }
+            }
+            let mut pending: Vec<Ref> = Vec::new();
+            for x in p.facts.iter().filter(|x| x.started_at.div_euclid(HOUR_MS) == hour) {
+                let at = x.at.as_deref().ok_or_else(|| refuse(format!("a rebuild needs the pending span {:?} of trace {trace_id:?} again, and it has no reference into the write log or the spool", x.span_id)))?;
+                pending.push(*at);
+            }
+            pending.sort_unstable_by_key(|r| (r.file, r.at)); // the order of the queue
+            self.count_rebuild(1, 1);
+            self.count_rebuild(10, self.replaying as usize);
+            self.count_rebuild(4, pending.iter().filter(|r| (r.file, r.at) < mark).count());
+            self.count_rebuild(6, visits);
+
+            let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
+            gone.extend(time_range(fs.started_at, from, to));
+            self.index.delete_query(Box::new(BooleanQuery::intersection(gone)))?;
+            testing::abort_in_rebuild(0);
+
+            let mut added = 0;
+            let mut open: Option<(usize, tantivy::store::StoreReader, CopyColumns)> = None;
+            for (ord, doc) in committed {
+                if open.as_ref().is_none_or(|o| o.0 != ord) {
+                    let seg = searcher.segment_reader(ord as u32);
+                    // One block: the documents of a segment are read in their order.
+                    open = Some((ord, seg.get_store_reader(1)?, CopyColumns::open(seg)?));
+                }
+                let (_, stored, columns) = open.as_ref().expect("opened above");
+                let (new, bytes) = copy_document(&fs, &stored.get(doc)?, columns, doc);
+                if std::mem::replace(&mut added, 1) > 0 {
+                    testing::abort_in_rebuild(1);
+                }
+                self.index.add_document(new)?;
+                self.count_rebuild(2, 1);
+                self.count_rebuild(7, 1);
+                self.count_rebuild(8, bytes);
+            }
+            drop(open);
+            for at in pending {
+                let span = self.read_span(&at)?;
+                let bytes = span.input.len() + span.output.len();
+                let (mut doc, _) = fs.to_doc(span, None)?;
+                doc.add_u64(fs.trace_num, num);
+                if std::mem::replace(&mut added, 1) > 0 {
+                    testing::abort_in_rebuild(1);
+                }
+                self.index.add_document(doc)?;
+                self.count_rebuild(3, 1);
+                self.count_rebuild(8, bytes);
+                self.rebuilt[9].fetch_max(at.len as u64, Relaxed);
+                testing::REBUILD_DONE[9].fetch_max(at.len as u64, Relaxed);
+            }
+        }
         Ok(())
     }
 
@@ -1530,6 +1761,7 @@ impl Writer {
         if self.check {
             self.check_read_back()?;
         }
+        self.rebuild()?;
         let (dropped, erased, taken) = match alone {
             Some(Alone::Drop(d)) => (Some(d), None, HashMap::new()),
             Some(Alone::Delete(nums, taken)) => (None, Some(nums), taken),
@@ -1926,6 +2158,72 @@ impl Writer {
         let _ = self.index.wait();
         let _ = self.traces.wait();
     }
+}
+
+/// The columns of the eight fields of a span document that are not stored (span.rs `before_pieces`), for one
+/// segment: a rebuild copies them from here (`copy_document`).
+struct CopyColumns {
+    numbers: [(Field, tantivy::columnar::Column<u64>); 4],
+    flags: [(Field, tantivy::columnar::Column<bool>); 4],
+}
+
+/// The fields of a span document that are not stored: `copy_document` takes them from their columns. A new field
+/// of a span that is not stored must be put here (or `copy_document` must make it in another way): the test
+/// `a_rebuild_copies_every_field_that_is_not_stored` walks the schema and fails until it is.
+const COPIED_NUMBERS: [&str; 4] = [f::DOC_TYPE, f::TRACE_NUM, f::DURATION_MS, f::TOTAL_TOKENS];
+const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT];
+
+impl CopyColumns {
+    fn open(seg: &SegmentReader) -> Result<CopyColumns> {
+        let (ff, schema) = (seg.fast_fields(), seg.schema());
+        let field = |name: &str| schema.get_field(name).expect("a field of the schema");
+        let number = |name: &str| Ok::<_, Error>((field(name), ff.u64(name)?));
+        let flag = |name: &str| Ok::<_, Error>((field(name), ff.bool(name)?));
+        Ok(CopyColumns {
+            numbers: [number(COPIED_NUMBERS[0])?, number(COPIED_NUMBERS[1])?, number(COPIED_NUMBERS[2])?, number(COPIED_NUMBERS[3])?],
+            flags: [flag(COPIED_FLAGS[0])?, flag(COPIED_FLAGS[1])?, flag(COPIED_FLAGS[2])?, flag(COPIED_FLAGS[3])?],
+        })
+    }
+}
+
+/// The copy of a committed span document that a rebuild writes (docs/DESIGN-PIECES.md 3.7, step 3): a PHYSICAL
+/// copy, with its two texts whole. Returns the document and the bytes of its two texts.
+///
+/// Each stored value goes into the new document as it is stored and in the stored order: an integer as an integer
+/// (the three costs are `u64` nano-dollars), the attributes as the stored object. But for the fields of pieces:
+/// the values of `input` and of `output` with their end bytes are put together (`Fields::text`) and added as ONE
+/// value, at the place of the first of them; a text that is empty gets no value; every other field of pieces, also
+/// the stored ones (`r_in_end`, `r_out_end`, `pv_in`, `pv_out`), is left out: the whole text has the end bytes
+/// already. The eight fields that are not stored come from their columns.
+///
+/// Not through `from_doc`, `Span` and `to_doc`: that way divides a cost by 1e9 and multiplies it again
+/// (4300341406454789 nano-dollars came back as 4300341406454790), and it checks a span that was accepted long ago.
+fn copy_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, doc: DocId) -> (TantivyDocument, usize) {
+    let (mut new, mut done, mut bytes) = (TantivyDocument::default(), [false; 2], 0);
+    for (field, value) in stored.field_values() {
+        if let Some(which) = (0..2).find(|&i| field == [fs.input, fs.output][i] || field == fs.r_end[i]) {
+            if !std::mem::replace(&mut done[which], true) {
+                let text = fs.text(stored, which);
+                if !text.is_empty() {
+                    bytes += text.len();
+                    new.add_text([fs.input, fs.output][which], text);
+                }
+            }
+        } else if !fs.pv.contains(&field) {
+            new.add_field_value(field, value);
+        }
+    }
+    for (field, column) in &columns.numbers {
+        if let Some(n) = column.first(doc) {
+            new.add_u64(*field, n);
+        }
+    }
+    for (field, column) in &columns.flags {
+        if let Some(b) = column.first(doc) {
+            new.add_bool(*field, b);
+        }
+    }
+    (new, bytes)
 }
 
 /// The payload of a commit that holds every log record up to `seq`.
@@ -2439,6 +2737,10 @@ pub struct Store {
     /// `testing::SCAN_SEARCH`: a text condition is answered by the scan search for every span with a cut text
     /// (query.rs `build`). The writer's view of the store has the same switch.
     pub(crate) scan: Arc<ScanState>,
+    /// `testing::DIRTY` of the thread that opened the store, shared with its writer thread (`testing::dirty`).
+    force: Arc<std::sync::atomic::AtomicU64>,
+    /// `testing::rebuild_counts`.
+    rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]>,
 }
 
 /// The scan search of one store (`testing::SCAN_SEARCH`, scan.rs): if it is on, and what it read
@@ -2625,6 +2927,8 @@ impl Store {
         let executor = search_executor()?;
         testing::hold(1);
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
+        let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
+        let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
             // The writer locks FIRST. `Wal::open` deletes log files that the last commit covers and starts a new one:
@@ -2636,8 +2940,9 @@ impl Store {
             // A store that has pieces or makes them keeps a reference for each pending span: its log records come
             // with the place of each span, and with no log its spans go to a spool. A store with no piece runs
             // as it always did: no reference, no spool (docs/DESIGN-PIECES.md 3.2, 3.8, 9).
+            // (And a store whose test hook marks hours dirty: its rebuilds read the pending spans back.)
             check = testing::READ_BACK.get();
-            refs = cut || next_piece > 0 || check;
+            refs = cut || next_piece > 0 || check || testing::DIRTY.get() != 0;
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None)?;
             let back = refs.then(|| wal.read_back());
             let wal = Arc::new(Mutex::new(wal));
@@ -2703,6 +3008,8 @@ impl Store {
                     keep: false,
                     read_back: read_back.clone(),
                     scan: scan.clone(),
+                    force: force.clone(),
+                    rebuilt: rebuilt.clone(),
                 },
                 opts: opts.clone(),
                 back,
@@ -2712,6 +3019,10 @@ impl Store {
                 replaying: true,
                 hold: None,
                 fail_apply: false,
+                force: force.clone(),
+                force_rng: (0, 0),
+                rebuilt: rebuilt.clone(),
+                panic_in_rebuild: false,
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the
@@ -2748,6 +3059,7 @@ impl Store {
             // After the commits of this open: the two are for the writer thread.
             w.hold = testing::take_hold(1);
             w.fail_apply = testing::FAIL_APPLY.get();
+            w.panic_in_rebuild = testing::PANIC_IN_REBUILD.get();
             *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
@@ -2782,6 +3094,8 @@ impl Store {
             keep: check,
             read_back,
             scan,
+            force,
+            rebuilt,
         })
     }
 
@@ -2834,6 +3148,8 @@ impl Store {
             keep: false,
             read_back: Arc::default(),
             scan: ScanState::new(),
+            force: Arc::default(),
+            rebuilt: Arc::default(),
         })
     }
 
@@ -3386,6 +3702,24 @@ mod tests {
         }
         assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");
     }
+    /// The physical copy of a rebuild (`copy_document`) copies every stored value as it is, whatever its field. A
+    /// field that is NOT stored must be named: this test walks the schema, and each such field is in the copy
+    /// list, or is a field of pieces (a rebuilt text is whole and has none), or is a field of the documents of the
+    /// traces index (by its name). A new field of a span that is not stored fails here until somebody decides.
+    #[test]
+    fn a_rebuild_copies_every_field_that_is_not_stored() {
+        let pieces: Vec<&str> = f::PIECE_COLUMNS.into_iter().chain([f::R_PIECE]).chain(f::PIECE_WORDS).chain(f::PIECE_STITCHES).collect();
+        let not_of_a_span = ["tr_", "sc_", "cm_", "ru_", "ss_"];
+        let (schema, mut copied) = (schema(), 0);
+        for (_, entry) in schema.fields().filter(|(_, entry)| !entry.is_stored()) {
+            let name = entry.name();
+            let is_copied = COPIED_NUMBERS.contains(&name) || COPIED_FLAGS.contains(&name);
+            copied += is_copied as usize;
+            assert!(is_copied || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
+        }
+        assert_eq!(copied, 8, "a name of the copy list is not a field that is not stored");
+    }
+
     /// A writer thread that ends by a panic must not leave a caller waiting for room in the queue. The queue holds
     /// one write here: the first write goes in and the writer panics on it, so the room of the second never comes.
     /// Before ANU-64 the second write waited for ever.

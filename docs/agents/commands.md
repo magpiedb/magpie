@@ -69,6 +69,7 @@ cargo run --release -p magpie-scale -- run --spans N --span-bytes B   # see benc
 cargo run --release -p magpie-scale -- pages --name N --out F          # on a store kept with --keep: trace pages 1, 10, 100, 1,000 from their cursors
 cargo run --release -p magpie-scale -- segments --name N --out F       # on a kept store (or --store DIR): how well the segments follow time (counts, no times)
 cargo run --release -p magpie-scale -- scores --name N --scores 20000 --out F   # on a kept store: writes scores and checks 6 sums of scores (CHANGES the store)
+cargo run --release -p magpie-scale -- touch --name N --every 100 [--rebuild] --out F   # on a COPY of a kept store: the oldest span of one trace in 100 by a plain upsert, or with its trace hour rebuilt (the test hook), then the segments report (ANU-72 change 3a-2; counts, no times; CHANGES the store)
 cargo run --release -p magpie-scale -- retention --name N --keep-share 0.5 --out F   # on a kept store: drops its older half ([--steps K] [--rewrite-dead]); CHANGES the store
 cargo run --release -p magpie-scale -- run --spans N --span-bytes B --zstd-level 3 --block-bytes 16384   # a scale run with other doc store settings (here: the old default; the scale results before F50 have it)
 ```
@@ -87,6 +88,10 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 cargo run --release -p magpie-stress -- bigtrace-work --tag NAME   # counts of the writer's work per batch of one big trace -> results/bigtrace-work-NAME.json (no times)
 cargo run --release -p magpie-stress -- crash --durability disk --n 20 --big-from 2 --tag x-big-disk   # the crash test with every trace taken as a big one
 cargo run --release -p magpie-stress -- crash --cut --durability disk --n 20 --tag anu72-step2-disk   # the crash test with the switch on and long texts (only `crash` takes --cut); the result says how many texts were cut
+cargo run --release -p magpie-stress -- crash --rebuild 7 --cut --durability disk --n 20 --tag 3a2-cut-disk   # the crash test with forced rebuilds (1: every span marks its hour; another number: a seed) and kill points inside a rebuild (ANU-72 change 3a-2)
+cargo run --release -p magpie-stress -- bigtrace-work --tag NAME --rebuild   # one rebuild of one hour of 10,000 and 100,000 spans, counted -> results/bigtrace-work-NAME.json
+cargo test --release -p magpiedb --test rebuild   # the rebuild of a trace hour against a control store (ANU-72 change 3a-2); `-- --ignored` runs the one test that waits for ANU-82 (it fails today)
+python3 results/anu72-step3/plant-3a2.py <a copy of the repo> <out.json>   # the planted bugs of change 3a-2 (ONLY=3,14; RUNS=model_rebuild); about 3 minutes for each bug; never in the checkout you work in
 ```
 
 ## Store inspection

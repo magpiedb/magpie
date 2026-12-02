@@ -79,6 +79,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use magpiedb::*;
 use serde_json::{json, Value};
 
+#[path = "shared/documents.rs"]
+mod documents;
+
 /// `MODEL_LOG=1`: print every operation (for minimizing a failure).
 macro_rules! log {
     ($($t:tt)*) => {
@@ -198,8 +201,15 @@ struct Cfg {
     /// Spans get the keys that `serde_json` itself reads in another way in some builds (`Gen::reserved`): in their
     /// attributes and in their events. Only `model_json` has it on; with it off the generator is as before.
     json: bool,
+    /// Check 5 of docs/DESIGN-PIECES.md 12.1 (ANU-72 build step 3, change 3a-2): a forced rebuild changes nothing.
+    /// The stores of the case mark trace hours dirty by themselves (`testing::DIRTY`: one seed in four marks with
+    /// every span, the others with one span in three), so their commits, also the commit of a replay, rebuild
+    /// hours. Every answer must still be the reference's. And a control store gets the same calls with no rebuild
+    /// and no cut: after every commit the two hold the same documents (`shared/documents.rs`). Only
+    /// `model_rebuild` has it on; it changes no random number of the generator.
+    rebuild: bool,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -3762,7 +3772,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         };
         // Go on writing to the copy (record numbers go on), crash it again, open the second copy twice.
         for _ in 0..1 + g.r.below(4) {
-            apply_random_op(g, &c, &mut m);
+            apply_random_op(g, &c, None, &mut m);
         }
         let copy2 = TempDir::new("crash2");
         if opts.durability != Durability::None {
@@ -3785,7 +3795,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         let i = verify_prefix(&format!("{ctx} torn log"), &c, hist, &tids);
         let mut m = hist[i].clone();
         for _ in 0..1 + g.r.below(3) {
-            apply_random_op(g, &c, &mut m);
+            apply_random_op(g, &c, None, &mut m);
         }
         let again = TempDir::new("torn2");
         crash_copy(&torn.0, &again.0);
@@ -3856,6 +3866,13 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     if cfg.cut {
         testing::CUT_TEXTS.set(true);
     }
+    // Check 5 (`Cfg::rebuild`): every store that this thread opens from here on marks hours dirty by itself, the
+    // crash copies and the store that an export is loaded into too. Such a case says for itself if it cuts: half
+    // of the seeds of `model_rebuild` do, whatever the switch of the whole run is.
+    testing::DIRTY.set(if !cfg.rebuild { 0 } else if seed % 4 == 0 { 1 } else { seed });
+    if cfg.rebuild {
+        testing::CUT_TEXTS.set(cfg.cut);
+    }
     let opts = opts_for(seed);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
@@ -3869,11 +3886,35 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         docstore_block_bytes: [200, 1 << 20, 16_384][(seed / 7 % 3) as usize],
         ..opts.clone()
     };
+    // The control store of check 5: the same calls in the same order, the same commits and reopens, no rebuild
+    // and no cut. (It keeps references too, as every store of this file: the two then commit at the same writes
+    // when `max_queued_bytes` makes them commit.)
+    let control_dir = TempDir::new(&format!("{seed}-control"));
+    let open_control = |o: &Options| {
+        let (cut, dirty) = (testing::CUT_TEXTS.replace(false), testing::DIRTY.replace(0));
+        let c = Store::open(&control_dir.0, o.clone()).unwrap();
+        testing::CUT_TEXTS.set(cut);
+        testing::DIRTY.set(dirty);
+        c
+    };
+    let mut control: Option<Store> = cfg.rebuild.then(|| open_control(&opts));
+    // After a commit of both: the same documents. The trace numbers too, but for two stores with a commit timer
+    // (a trace that is deleted and written again keeps its number only when no commit came between the two).
+    let same_documents = |c: usize, what: &str, st: &Store, control: &Option<Store>| {
+        let Some(control) = control else { return };
+        match documents::same_documents(st, control, opts.commit_interval.is_none()) {
+            Ok(n) => {
+                REBUILT_DOCS[0].fetch_add(n[0], Ordering::Relaxed);
+                REBUILT_DOCS[1].fetch_add(n[1], Ordering::Relaxed);
+            }
+            Err(e) => panic!("{}: THE DOCUMENTS OF THE STORE WITH FORCED REBUILDS ARE NOT THOSE OF THE CONTROL STORE: {e}", ctx(c, what)),
+        }
+    };
     for c in 0..commits {
         // hist[i]: the last commit plus the first i writes since
         let mut hist = vec![m.vis.clone()];
         for _ in 0..1 + g.r.below(8) {
-            let op = apply_random_op(&mut g, &st, &mut m.cur);
+            let op = apply_random_op(&mut g, &st, control.as_ref(), &mut m.cur);
             hist.extend(op.between);
             hist.push(m.cur.clone());
             if op.committed {
@@ -3883,6 +3924,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 m.vis = m.cur.clone();
                 hist = vec![m.vis.clone()];
                 verify(&ctx(c, "after a call that commits (drop_before, delete_traces)"), &st, &m.vis, &g.tids, &[]);
+                same_documents(c, "after a call that commits (drop_before, delete_traces)", &st, &control);
             }
         }
         match g.r.below(8) {
@@ -3900,12 +3942,18 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     testing::CUT_TEXTS.set(g.r.chance(75));
                 }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
+                if let Some(old) = control.take() {
+                    old.close().unwrap();
+                    control = Some(open_control(&reopen));
+                }
                 count_moves(&opts, &m.vis, &m.cur);
                 count_previews(&m.vis, &m.cur);
                 m.vis = m.cur.clone();
                 verify(&ctx(c, "reopened with uncommitted writes"), &st, &m.vis, &g.tids, &[]);
+                same_documents(c, "reopened with uncommitted writes", &st, &control);
             }
-            1 => {
+            // (Two times as often in a case of `model_rebuild`: each is a replay with rebuilds.)
+            n if n == 1 || (cfg.rebuild && n == 2) => {
                 JSON_MADE[2].fetch_add(cfg.json as usize, Ordering::Relaxed);
                 crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g)
             }
@@ -3913,6 +3961,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
         log!("C");
         st.commit().unwrap();
+        if let Some(control) = &control {
+            control.commit().unwrap();
+        }
+        same_documents(c, "after commit", &st, &control);
         count_moves(&opts, &m.vis, &m.cur);
         count_previews(&m.vis, &m.cur);
         m.vis = m.cur.clone();
@@ -3933,7 +3985,12 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     testing::CUT_TEXTS.set(g.r.chance(75));
                 }
                 st = Store::open(&dir.0, reopen.clone()).unwrap();
+                if let Some(old) = control.take() {
+                    old.close().unwrap();
+                    control = Some(open_control(&reopen));
+                }
                 verify(&ctx(c, "reopened"), &st, &m.vis, &g.tids, &qs);
+                same_documents(c, "reopened", &st, &control);
             }
             1 => {
                 // A second writer is refused; a read-only store sees the same data and refuses every write.
@@ -3980,6 +4037,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
     }
     st.close().unwrap();
+    if let Some(control) = control {
+        control.close().unwrap();
+    }
     for (total, n) in INSIDE_MADE.iter().zip(g.inside) {
         total.fetch_add(n, Ordering::Relaxed);
     }
@@ -4133,6 +4193,10 @@ fn ids(v: &[Span]) -> Vec<(&str, &str, Option<&str>, i64)> {
 /// (each opens a copy of the store, which applies the write log again).
 static JSON_MADE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
+/// `Cfg::rebuild`: documents of a store with forced rebuilds that were compared with the control store's, as they
+/// are (no pieces: every rebuilt one), and in their whole form (still with pieces).
+static REBUILT_DOCS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
 /// The least number of spans read back and compared, for each of the first five names of `READ_BACK_NAMES`, in
 /// `model_small` and in `model_cut`.
 const READ_BACK_FLOOR: u64 = 30;
@@ -4190,7 +4254,7 @@ fn print_session_scores(test: &str) -> [usize; 5] {
 }
 
 /// A `delete_traces` of a random kind, sometimes with a `purge_deleted` after it.
-fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
+fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -> Applied {
     let (kind, what) = match g.r.below(10) {
         0..=2 => (0, DeleteTraces::UserId(g.val(USERS))),
         3 | 4 => {
@@ -4212,6 +4276,9 @@ fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
         DeleteTraces::Filter(tf) => !valid_trace(tf) || serde_json::to_value(tf).unwrap() == serde_json::to_value(TraceFilter::default()).unwrap(),
     };
     let got = st.delete_traces(&what);
+    if let (false, Some(c)) = (refused, ctl) {
+        c.delete_traces(&what).unwrap_or_else(|e| panic!("delete_traces({what:?}) failed in the control store: {e}"));
+    }
     if refused {
         assert!(matches!(got, Err(Error::InvalidQuery(_))), "delete_traces({what:?}) must be refused, got {got:?}");
         count(1, 1);
@@ -4234,6 +4301,9 @@ fn apply_delete(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
     if g.r.chance(30) {
         log!("P");
         let p = st.purge_deleted().unwrap_or_else(|e| panic!("purge_deleted failed: {e}"));
+        if let Some(c) = ctl {
+            c.purge_deleted().unwrap_or_else(|e| panic!("purge_deleted failed in the control store: {e}"));
+        }
         let dead: Vec<SegmentInfo> = st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).collect();
         assert!(p.segments_with_deleted == 0 && dead.is_empty(), "purge_deleted left deleted documents: {p:?} {dead:?}");
         for (n, v) in PURGES.iter().zip([1, p.segments_rewritten, p.docs_removed]) {
@@ -4252,12 +4322,17 @@ struct Applied {
     committed: bool,
 }
 
-/// One random write call (two for delete + write again), or a `drop_before`.
-fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
+/// One random write call (two for delete + write again), or a `drop_before`. `ctl`: the control store of
+/// `Cfg::rebuild`, which gets every call that the store accepts.
+fn apply_random_op(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -> Applied {
     if g.cfg.drop_pct > 0 && g.r.chance(g.cfg.drop_pct) {
         let c = g.cutoff(cur);
         log!("R {c}");
         let got = st.drop_before(c).unwrap_or_else(|e| panic!("drop_before({c}) failed: {e}"));
+        if let Some(ctl) = ctl {
+            let control = ctl.drop_before(c).unwrap_or_else(|e| panic!("drop_before({c}) failed in the control store: {e}"));
+            assert_eq!(DropReport { segments_removed: 0, ..got.clone() }, DropReport { segments_removed: 0, ..control }, "drop_before({c}): the store and the control store");
+        }
         let before = on_sessions(cur);
         let want = cur.drop_before(c);
         SESSION_SCORES[3].fetch_add(before - on_sessions(cur), Ordering::Relaxed);
@@ -4268,7 +4343,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
         return Applied { between: None, committed: true };
     }
     if g.cfg.delete_pct > 0 && g.r.chance(g.cfg.delete_pct) {
-        return apply_delete(g, st, cur);
+        return apply_delete(g, st, ctl, cur);
     }
     let mut between = None;
     let ti = g.r.below(g.tids.len() as u64) as usize;
@@ -4292,6 +4367,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             }
             log!("W {}", serde_json::to_string(&batch).unwrap());
             assert_eq!(st.write(batch.clone()).unwrap(), batch.len());
+            ctl.map(|c| c.write(batch.clone()).unwrap());
             cur.write(&batch);
         }
         // upsert: changed versions of live spans (also of spans written with `write`, also twice in one batch)
@@ -4319,6 +4395,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             }
             log!("U {}", serde_json::to_string(&batch).unwrap());
             assert_eq!(st.upsert(batch.clone()).unwrap(), batch.len());
+            ctl.map(|c| c.upsert(batch.clone()).unwrap());
             cur.upsert(&batch);
         }
         // delete a trace; sometimes write it again (old span ids, changed) in the same commit
@@ -4327,6 +4404,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             let old = cur.live(&t);
             log!("D {}", serde_json::to_string(&t).unwrap());
             st.delete_trace(&t).unwrap();
+            ctl.map(|c| c.delete_trace(&t).unwrap());
             cur.delete(&t);
             between = Some(cur.clone());
             if t != "nope" && g.r.chance(50) {
@@ -4350,10 +4428,12 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
                 if g.r.chance(50) {
                     log!("W {}", serde_json::to_string(&again).unwrap());
                     st.write(again.clone()).unwrap();
+                    ctl.map(|c| c.write(again.clone()).unwrap());
                     cur.write(&again);
                 } else {
                     log!("U {}", serde_json::to_string(&again).unwrap());
                     st.upsert(again.clone()).unwrap();
+                    ctl.map(|c| c.upsert(again.clone()).unwrap());
                     cur.upsert(&again);
                 }
             }
@@ -4364,6 +4444,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, cur: &mut State) -> Applied {
             SESSION_SCORES[0].fetch_add(batch.iter().filter(|s| s.session_id.is_some()).count(), Ordering::Relaxed);
             log!("S {}", serde_json::to_string(&batch).unwrap());
             assert_eq!(st.write_scores(batch.clone()).unwrap(), batch.len());
+            ctl.map(|c| c.write_scores(batch.clone()).unwrap());
             cur.write_scores(&batch);
         }
         // a batch with one invalid span or score is refused whole
@@ -4419,7 +4500,7 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false, rebuild: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -4464,7 +4545,7 @@ fn model_small() {
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false, rebuild: false }, 12, 20, 40));
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
@@ -4474,7 +4555,7 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false, rebuild: false }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
     print_moves("model_retention");
     let n = print_session_scores("model_retention");
@@ -4488,7 +4569,7 @@ fn model_retention() {
 fn model_big_traces() {
     // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
-    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false }, 1 + seed as usize % 3, 20, 8));
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
     let largest = LARGEST_TRACE.load(Ordering::Relaxed);
     // This test alone (2026-11-30): see the line it prints.
@@ -4503,7 +4584,7 @@ fn model_big_traces() {
 #[test]
 fn model_cut() {
     par(seeds(5000..5024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false, rebuild: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n: Vec<usize> = CUTS.iter().map(|n| n.load(Ordering::Relaxed)).collect();
@@ -4526,6 +4607,42 @@ fn model_cut() {
     }
 }
 
+/// Check 5 of docs/DESIGN-PIECES.md 12.1 (ANU-72 build step 3, change 3a-2): A FORCED REBUILD CHANGES NOTHING. In
+/// seeds of their own the stores mark trace hours dirty by themselves (`Cfg::rebuild`), so commits delete hours and
+/// write them again: committed documents as physical copies, pending spans read back from the write log or the
+/// spool. The answers, the texts, the summaries, the saved sums and the session rows must be the reference's:
+/// after every commit, after a reopen, from a crash copy (a replay with rebuilds), read-only, and from an export
+/// loaded into a store that rebuilds too. And by document: a control store gets the same calls with no rebuild and
+/// no cut, and after every commit every span has the same stored values in the same order, the same value in
+/// every column and the same entries in every word list. With the cut on (even seeds) and off, with drops,
+/// deletes, traces that grow, JSON with the reserved keys, big numbers and times at the ends of `i64`.
+#[test]
+fn model_rebuild() {
+    par(seeds(7000..7024), |seed| {
+        let i = seed as usize;
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 8][i / 2 % 2], big_traces: seed % 8 == 1, cut: seed % 2 == 0, json: seed % 8 >= 6, rebuild: true };
+        run_case(seed, cfg, 2 + i % 5, 6 + i % 5, 25)
+    });
+    let n = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in testing::REBUILD_NAMES.iter().zip(n) {
+        eprintln!("model_rebuild, {name}: {n}");
+    }
+    let docs = [0, 1].map(|i| REBUILT_DOCS[i].load(Ordering::Relaxed));
+    eprintln!("model_rebuild, documents compared with the control store's as they are (no pieces): {}; in their whole form (with pieces): {}", docs[0], docs[1]);
+    print_read_back("model_rebuild");
+    print_drops("model_rebuild");
+    print_deletes("model_rebuild");
+    if std::env::var_os("MODEL_SEED").is_none() {
+        // This test alone (2026-12-02): see the lines it prints. A floor for each count that a rebuild moves: marks,
+        // trace hours rebuilt, copies of committed documents, pending spans read back, documents given to the index
+        // before the mark, writes not given to the index, rebuilds in a replay.
+        for (i, floor) in [(0, 300), (1, 300), (2, 300), (3, 300), (4, 30), (5, 300), (10, 20)] {
+            assert!(n[i] >= floor, "too few of {:?} in the stores of model_rebuild: {} (floor {floor})", testing::REBUILD_NAMES[i], n[i]);
+        }
+        assert!(docs[0] >= 1_500 && docs[1] >= 80, "too few documents were compared with the control store's: {docs:?}");
+    }
+}
+
 /// JSON that a build can read in two ways (finding 1 of the review of ANU-72 change 3a-1). The spans carry the
 /// keys that `serde_json` reads in its own way with one of its features on, in their attributes and their events
 /// (`Gen::reserved`); the tests of this crate are built with that feature on. Every span must come back as it was
@@ -4534,7 +4651,7 @@ fn model_cut() {
 #[test]
 fn model_json() {
     par(seeds(6000..6016), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true, rebuild: false };
         run_case(seed, cfg, 2 + seed as usize % 4, 8, 15)
     });
     let n = [0, 1, 2].map(|i| JSON_MADE[i].load(Ordering::Relaxed));
@@ -4546,7 +4663,7 @@ fn model_json() {
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false, rebuild: false }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
     print_moves("model_deletes");
     let n = print_session_scores("model_deletes");
@@ -4649,7 +4766,7 @@ fn model_cursor_walk_with_writes() {
         let mut cur = State::default();
         let st = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, ..small() }).unwrap();
         for _ in 0..25 {
-            apply_random_op(&mut g, &st, &mut cur);
+            apply_random_op(&mut g, &st, None, &mut cur);
         }
         st.commit().unwrap();
         for walk in 0..12 {
@@ -4695,7 +4812,7 @@ fn model_cursor_walk_with_writes() {
                 // Writes between the pages, for the first pages of the walk.
                 if pages < 8 {
                     for _ in 0..g.r.below(4) {
-                        apply_random_op(&mut g, &st, &mut cur);
+                        apply_random_op(&mut g, &st, None, &mut cur);
                     }
                     st.commit().unwrap();
                 }
@@ -5061,7 +5178,7 @@ fn concurrent_case(seed: u64) {
                     g.score_sessions = format!("w{w}-");
                     let mut m = State { priced, ..Default::default() };
                     for _ in 0..ops {
-                        apply_random_op(&mut g, st, &mut m);
+                        apply_random_op(&mut g, st, None, &mut m);
                     }
                     let mut tids = g.tids.clone();
                     tids.push(g.orphan.clone());
