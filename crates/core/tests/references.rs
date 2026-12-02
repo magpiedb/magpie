@@ -62,7 +62,21 @@ fn sp(trace: &str, id: &str, at: i64, mark: &str) -> Span {
 fn open(d: &Path, o: Options, check: bool) -> Result<Store> {
     testing::CUT_TEXTS.set(true);
     testing::READ_BACK.set(check);
+    testing::DIRTY.set(0);
     Store::open(d, o)
+}
+
+/// The same store with the test hook of change 3a-2 on (`testing::DIRTY`: every span marks its hour dirty) and no
+/// check of `READ_BACK`: its commits rebuild every hour that was written to, and the rebuild is what reads the
+/// pending spans back by their references. The tests that the design gives "a forced rebuild" run a second time
+/// with it (`for rebuild in [false, true]`); before change 3a-2 only `testing::read_back` and the check stood in.
+fn open_rebuilding(d: &Path, o: Options) -> Result<Store> {
+    testing::CUT_TEXTS.set(true);
+    testing::READ_BACK.set(false);
+    testing::DIRTY.set(1);
+    let st = Store::open(d, o);
+    testing::DIRTY.set(0);
+    st
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -237,10 +251,11 @@ fn two_records(log: &[u8]) -> [std::ops::Range<usize>; 2] {
 /// One committed trace, then two answered writes (`Durability::Disk`) in one log file, then one letter of the
 /// first of them is changed on disk (the JSON stays good JSON: only a checksum can see it). The commit reads the
 /// spans back (`testing::READ_BACK`), so it fails. Returns the folder, the name of the log file, the bytes of
-/// that file, and the place of the changed byte. The store is dropped.
-fn damaged_store(tag: &str) -> Result<(PathBuf, String, Vec<u8>, usize)> {
+/// that file, and the place of the changed byte. The store is dropped. `rebuild`: no check of `READ_BACK`; the
+/// commit rebuilds the hours of the two writes (`open_rebuilding`), and that rebuild reads the spans back.
+fn damaged_store(tag: &str, rebuild: bool) -> Result<(PathBuf, String, Vec<u8>, usize)> {
     let d = dir(tag);
-    let st = open(&d, opts(Durability::Disk), true)?;
+    let st = if rebuild { open_rebuilding(&d, opts(Durability::Disk))? } else { open(&d, opts(Durability::Disk), true)? };
     st.write(vec![sp("c", "s", 1, "committed")])?;
     st.commit()?;
     st.write(vec![sp("a", "s", 2, "FIRSTWRITE")])?;
@@ -282,17 +297,19 @@ fn damaged_store(tag: &str) -> Result<(PathBuf, String, Vec<u8>, usize)> {
 #[test]
 fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
     let _together = together();
-    let (d, name, bytes, _) = damaged_store("bad-checksum")?;
-    let log = files(&d, "wal");
-    let on_disk = &log.iter().find(|f| f.0 == name).expect("the log file is gone").1;
-    let second = two_records(&bytes)[1].clone();
-    assert!(on_disk.len() >= second.end && on_disk[second.clone()] == bytes[second], "a byte of the second write is gone from the log file");
-    for read_only in [false, true, false] {
-        let e = err(Store::open(&d, Options { read_only, ..opts(Durability::Disk) }));
-        assert!(e.contains("marked as damaged") && e.contains("DAMAGED") && e.contains(&name) && e.contains("remove the file"), "read-only {read_only}: {e}");
-        assert!(files(&d, "wal") == log, "read-only {read_only}: an open of a marked store changed a file of the log folder");
+    for rebuild in [false, true] {
+        let (d, name, bytes, _) = damaged_store(&format!("bad-checksum-{rebuild}"), rebuild)?;
+        let log = files(&d, "wal");
+        let on_disk = &log.iter().find(|f| f.0 == name).expect("the log file is gone").1;
+        let second = two_records(&bytes)[1].clone();
+        assert!(on_disk.len() >= second.end && on_disk[second.clone()] == bytes[second], "a byte of the second write is gone from the log file");
+        for read_only in [false, true, false] {
+            let e = err(Store::open(&d, Options { read_only, ..opts(Durability::Disk) }));
+            assert!(e.contains("marked as damaged") && e.contains("DAMAGED") && e.contains(&name) && e.contains("remove the file"), "read-only {read_only}: {e}");
+            assert!(files(&d, "wal") == log, "read-only {read_only}: an open of a marked store changed a file of the log folder");
+        }
+        std::fs::remove_dir_all(&d)?;
     }
-    std::fs::remove_dir_all(&d)?;
     Ok(())
 }
 
@@ -301,15 +318,17 @@ fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
 #[test]
 fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
     let _together = together();
-    let (d, ..) = damaged_store("mark-removed")?;
-    std::fs::remove_file(d.join("wal/DAMAGED"))?;
-    let st = open(&d, opts(Durability::Disk), true)?;
-    assert_eq!((st.span_count(), st.get_trace("c")?.len(), st.get_trace("a")?.len(), st.get_trace("b")?.len()), (1, 1, 0, 0));
-    st.write(vec![sp("d", "s", 4, "after")])?;
-    st.commit()?;
-    assert_eq!(st.span_count(), 2);
-    st.close()?;
-    std::fs::remove_dir_all(&d)?;
+    for rebuild in [false, true] {
+        let (d, ..) = damaged_store(&format!("mark-removed-{rebuild}"), rebuild)?;
+        std::fs::remove_file(d.join("wal/DAMAGED"))?;
+        let st = if rebuild { open_rebuilding(&d, opts(Durability::Disk))? } else { open(&d, opts(Durability::Disk), true)? };
+        assert_eq!((st.span_count(), st.get_trace("c")?.len(), st.get_trace("a")?.len(), st.get_trace("b")?.len()), (1, 1, 0, 0));
+        st.write(vec![sp("d", "s", 4, "after")])?;
+        st.commit()?;
+        assert_eq!(st.span_count(), 2);
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
     Ok(())
 }
 
@@ -341,6 +360,30 @@ fn a_transient_read_failure_replays() -> Result<()> {
         assert!(!d.join("wal/DAMAGED").exists(), "{fail}: a read call that failed left the mark");
         let st = open(&d, opts(Durability::Os), true)?;
         assert_eq!([st.get_trace("a")?.len(), st.get_trace("b")?.len(), st.get_trace("c")?.len()], [1, 2, if fail == 1 { 1 } else { 0 }], "{fail}: an answered write is gone after the reopen");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+
+        // The same by a forced rebuild: the commit is what reads the spans back.
+        let d = dir(&format!("transient-rebuild-{fail}"));
+        testing::FAIL_READS.set([1, 3][fail - 1]);
+        let st = open_rebuilding(&d, opts(Durability::Os));
+        testing::FAIL_READS.set(0);
+        let st = st?;
+        st.write(vec![sp("a", "s", 1, "one")])?;
+        st.write(vec![sp("b", "s", 2, "two"), sp("b", "t", 3, "three")])?;
+        let committed = st.commit();
+        if fail == 1 {
+            committed?;
+            assert_eq!((testing::read_back_counts(&st)[5], testing::rebuild_counts(&st)[3], st.span_count()), (1, 3, 3), "one read was tried a second time, and the rebuild wrote the three spans");
+        } else {
+            let e = err(committed);
+            assert!(e.contains("the read failed two times") && e.contains("No mark was written"), "{e}");
+            assert!(err(st.write(vec![sp("c", "s", 4, "four")])).contains("failed earlier"), "the store takes a write after a rebuild that failed");
+        }
+        drop(st);
+        assert!(!d.join("wal/DAMAGED").exists(), "{fail}: a read call that failed in a rebuild left the mark");
+        let st = open(&d, opts(Durability::Os), true)?;
+        assert_eq!([st.get_trace("a")?.len(), st.get_trace("b")?.len()], [1, 2], "{fail}: an answered write is gone after the reopen");
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
@@ -403,11 +446,11 @@ fn inflight_submit_after_partial_append_is_refused() -> Result<()> {
 #[test]
 fn log_rotation_with_a_queued_tail() -> Result<()> {
     let _together = together();
-    for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
-        let d = dir(&format!("rotation-{sub}"));
+    for (durability, sub, rebuild) in [(Durability::Os, "wal", false), (Durability::None, "spool", false), (Durability::Os, "wal", true), (Durability::None, "spool", true)] {
+        let d = dir(&format!("rotation-{sub}-{rebuild}"));
         let hold = Arc::new(testing::Hold::default());
         testing::HOLD.set(Some((1, hold.clone())));
-        let st = Arc::new(open(&d, opts(durability), false)?);
+        let st = Arc::new(if rebuild { open_rebuilding(&d, opts(durability))? } else { open(&d, opts(durability), false)? });
         let _let_go = LetGo(hold.clone());
         st.write(vec![sp("a", "s", 1, "one")])?;
         let committer = st.clone();
@@ -424,7 +467,12 @@ fn log_rotation_with_a_queued_tail() -> Result<()> {
         assert_eq!(ids(&back), [("b", "s"), ("b", "t")], "{sub}");
         assert!(back[1].input.contains("three again"));
         assert!(record_bytes(&d, sub) > 0, "{sub}");
+        let before = testing::rebuild_counts(&st)[3];
         st.commit()?;
+        // With the hook: the rebuild of this commit read the two spans of the tail by their references, from the
+        // file that the commit before left.
+        assert_eq!(testing::rebuild_counts(&st)[3] - before, if rebuild { 2 } else { 0 }, "{sub}: pending spans that the rebuild of the next commit read back");
+        assert_eq!(st.get_span("b", "t")?.map(|s| s.input.contains("three again")), Some(true), "{sub}");
         assert_eq!((st.span_count(), record_bytes(&d, sub)), (3, 0), "{sub}: the file goes at the commit that holds its last record");
         assert!(testing::read_back(&st)?.is_empty());
         drop(_let_go);
@@ -457,6 +505,9 @@ fn repair_keeps_the_references() -> Result<()> {
     let d = dir("repair");
     child("repair_keeps_the_references_child", "MAGPIE_REFERENCES_REPAIR", &d)?;
     let _together = together();
+    // The folder as the crash left it, a second time: for the replay with a forced rebuild.
+    let again = dir("repair-rebuild");
+    copy_dir(&d, &again);
     let st = open(&d, opts(Durability::Os), true)?;
     let n = testing::read_back_counts(&st);
     // The pending spans at the commit of the replay: a/u, a/s (the upsert), b/s (the upsert), c/s.
@@ -464,6 +515,14 @@ fn repair_keeps_the_references() -> Result<()> {
     assert_eq!((st.span_count(), st.get_trace("a")?.len(), st.count(&Filter { text: Some(Text::words("again")), ..Default::default() })?), (5, 3, 2));
     st.close()?;
     std::fs::remove_dir_all(&d)?;
+    // The replay with a forced rebuild: the commit of the open rebuilds the hours of a, b and c, and every
+    // reference of the replay is read by a rebuild. a/t is committed and not replaced: it is copied.
+    let st = open_rebuilding(&again, opts(Durability::Os))?;
+    let (n, r) = (testing::read_back_counts(&st), testing::rebuild_counts(&st));
+    assert_eq!((n[0], n[3], r[1], r[2], r[3], r[10]), (4, 4, 3, 1, 4, 3), "the replay with a rebuild: spans read back {n:?}, the rebuilds {r:?}");
+    assert_eq!((st.span_count(), st.get_trace("a")?.len(), st.count(&Filter { text: Some(Text::words("again")), ..Default::default() })?), (5, 3, 2));
+    st.close()?;
+    std::fs::remove_dir_all(&again)?;
     Ok(())
 }
 
@@ -473,8 +532,9 @@ fn repair_keeps_the_references() -> Result<()> {
 #[test]
 fn second_writer_cannot_clear_spool() -> Result<()> {
     let _together = together();
-    let d = dir("second-writer");
-    let live = open(&d, opts(Durability::None), false)?;
+    for rebuild in [false, true] {
+    let d = dir(&format!("second-writer-{rebuild}"));
+    let live = if rebuild { open_rebuilding(&d, opts(Durability::None))? } else { open(&d, opts(Durability::None), false)? };
     live.write(vec![sp("a", "s", 1, "one")])?;
     live.commit()?;
     live.write(vec![sp("b", "s", 2, "two")])?;
@@ -491,13 +551,17 @@ fn second_writer_cannot_clear_spool() -> Result<()> {
     let named = Arc::new(std::sync::Mutex::new(Vec::new()));
     let names = named.clone();
     live.on_commit(move |cp| names.lock().unwrap().extend(cp.files().unwrap()))?;
+    let before = testing::rebuild_counts(&live)[3];
     live.commit()?;
+    // With the hook: a rebuild of the live store still read the two pending spans from the spool.
+    assert_eq!((testing::rebuild_counts(&live)[3] - before, live.span_count()), (if rebuild { 2 } else { 0 }, 3), "rebuild {rebuild}");
     let named = named.lock().unwrap();
     assert!(!named.is_empty() && named.iter().all(|f| !f.starts_with("spool") && !f.starts_with("wal")), "a commit point names a file of the spool or of the log: {named:?}");
     assert_eq!(record_bytes(&d, "spool"), 0, "the spool is thrown away at the commit");
     drop(named);
     live.close()?;
     std::fs::remove_dir_all(&d)?;
+    }
     Ok(())
 }
 
@@ -675,11 +739,22 @@ fn a_span_read_back_is_not_priced_or_masked_again() -> Result<()> {
     drop(first);
     let prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-4o": {"input": 2.5, "output": 10}}}"#).unwrap();
     let mask = MaskPolicy { rules: vec![MaskRule::builtin("email")], ..Default::default() };
-    let st = open(&stopped, Options { prices: Some(prices), mask: Some(mask), ..opts(Durability::Os) }, true)?;
+    // The same folder a second time, for a replay with a forced rebuild: there the span that is read back is the
+    // span that the index gets.
+    let again = d.with_extension("stopped-rebuild");
+    let _ = std::fs::remove_dir_all(&again);
+    copy_dir(&stopped, &again);
+    let with = Options { prices: Some(prices), mask: Some(mask), ..opts(Durability::Os) };
+    let st = open(&stopped, with.clone(), true)?;
     assert_eq!(testing::read_back_counts(&st)[3], 1, "the replay read no span back");
-    assert_eq!(st.get_trace("t")?, vec![s]);
+    assert_eq!(st.get_trace("t")?, vec![s.clone()]);
     st.close()?;
     std::fs::remove_dir_all(&stopped)?;
+    let st = open_rebuilding(&again, with)?;
+    assert_eq!((testing::read_back_counts(&st)[3], testing::rebuild_counts(&st)[3]), (1, 1), "the rebuild of the replay read no span back");
+    assert_eq!(st.get_trace("t")?, vec![s]);
+    st.close()?;
+    std::fs::remove_dir_all(&again)?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

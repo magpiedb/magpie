@@ -8,6 +8,7 @@ mod queries;
 mod retention;
 mod scores;
 mod segments;
+mod touch;
 mod verify;
 
 use std::collections::VecDeque;
@@ -64,6 +65,9 @@ struct Cli {
     /// `run`: how the stored spans are packed (`Options::compression` zstd level, `Options::docstore_block_bytes`).
     zstd_level: i32,
     block_bytes: usize,
+    /// `touch`: one trace in this many; with rebuilds forced (the test hook).
+    every: u64,
+    rebuild: bool,
 }
 
 impl Cli {
@@ -73,7 +77,7 @@ impl Cli {
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
-            zstd_level: 9, block_bytes: Options::default().docstore_block_bytes,
+            zstd_level: 9, block_bytes: Options::default().docstore_block_bytes, every: 100, rebuild: false,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -106,6 +110,8 @@ impl Cli {
                 "--scores" => c.scores = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
                 "--zstd-level" => c.zstd_level = val(&mut it)?.parse().map_err(bad(a))?,
                 "--block-bytes" => c.block_bytes = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
+                "--every" => c.every = val(&mut it)?.parse::<u64>().map_err(bad(a))?.max(1),
+                "--rebuild" => c.rebuild = true,
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -602,6 +608,7 @@ fn cmd_report(cli: Cli, name: &str, run: fn(&Store) -> Result<serde_json::Value,
 fn cmd_retention(cli: Cli, what: &str) -> i32 {
     let delete = what == "delete";
     let res = match what {
+        "touch" => touch::run(&cli.dir(), cli.every, cli.rebuild),
         "delete" => delete::run(&cli.dir(), &cli.user),
         "scores" => scores::run(&cli.dir(), cli.scores),
         _ => retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead),
@@ -621,7 +628,7 @@ fn cmd_retention(cli: Cli, what: &str) -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -638,7 +645,7 @@ fn main() {
         "gen-only" => cmd_gen_only(cli),
         "pages" => cmd_report(cli, "pages", pages::run),
         "segments" => cmd_report(cli, "segments", segments::run),
-        "retention" | "delete" | "scores" => cmd_retention(cli, cmd),
+        "retention" | "delete" | "scores" | "touch" => cmd_retention(cli, cmd),
         _ => {
             eprintln!("{usage}");
             2

@@ -332,6 +332,89 @@ fn nothing_private_reaches_the_store() -> Result<()> {
     }
     std::fs::remove_dir_all(&d)?;
     std::fs::remove_dir_all(&stopped)?;
+    // With pieces on and forced rebuilds, with a write log and with a spool (docs/DESIGN-PIECES.md 12.3).
+    for durability in [Durability::Os, Durability::None] {
+        nothing_private_with_rebuilds(&x, durability)?;
+    }
+    Ok(())
+}
+
+/// A store that cuts long texts and rebuilds every hour that a commit writes to (`testing::DIRTY`).
+fn open_rebuilding(d: &Path, o: Options) -> Result<Store> {
+    let (cut, dirty) = (testing::CUT_TEXTS.replace(true), testing::DIRTY.replace(1));
+    let st = Store::open(d, o);
+    testing::CUT_TEXTS.set(cut);
+    testing::DIRTY.set(dirty);
+    st
+}
+
+/// `nothing_private_reaches_the_store` for a store with forced rebuilds: a rebuild reads each pending span back
+/// from the write log (`Os`) or from the spool (`None`) and writes it again, and it copies committed documents.
+/// The span it reads back is the masked span, and nothing masks it a second time. The same places, and the spool:
+/// no file holds a secret before the first commit, after the rebuilds, after the close, or after a stop before the
+/// commit (the log is applied again, with rebuilds, by a store with no policy; a spool is thrown away).
+fn nothing_private_with_rebuilds(x: &Secrets, durability: Durability) -> Result<()> {
+    let ctx = |what: &str| format!("forced rebuilds, {durability:?}, {what}");
+    let with = |mask| Options { durability, ..opts(mask) };
+    // The scores are in no spool: it holds records of spans only.
+    let in_a_record = |i: usize| durability != Durability::None || ![7, 8, 11].contains(&i);
+    // The control: no policy. The secrets are in the log or the spool before the commit, so the check can fail.
+    let c = dir(&format!("rebuild-control-{durability:?}"));
+    let st = open_rebuilding(&c, with(None))?;
+    fill(&st, x)?;
+    for (i, w) in x.words.iter().enumerate().filter(|(i, _)| in_a_record(*i)) {
+        assert!(holding(&c, w).contains("log"), "{}", ctx(&format!("control: the secret in {} is not in the log or the spool before the commit", PLACES[i])));
+    }
+    assert_eq!(c.join("spool").exists(), durability == Durability::None, "{}", ctx("control: the spool folder"));
+    st.close()?;
+    std::fs::remove_dir_all(&c)?;
+
+    let d = dir(&format!("rebuild-masked-{durability:?}"));
+    let st = open_rebuilding(&d, with(Some(policy())))?;
+    fill(&st, x)?;
+    for (i, w) in x.words.iter().enumerate() {
+        assert_eq!(holding(&d, w), BTreeSet::new(), "{}", ctx(&format!("the secret in {} is in a file before the commit", PLACES[i])));
+    }
+    let stopped = dir(&format!("rebuild-stopped-{durability:?}"));
+    copy_dir(&d, &stopped);
+    // The first commit rebuilds the hours of both traces from pending spans only.
+    st.commit()?;
+    let n = testing::rebuild_counts(&st);
+    assert_eq!((n[1], n[2], n[3]), (2, 0, 4), "{}", ctx(&format!("the first commit: {n:?}")));
+    check_masked(&st, x, &ctx("after the first commit"))?;
+    // The second: one span of each trace is written again as it was (with its secret): its hour is rebuilt, the
+    // other span of the trace is a committed document and is copied.
+    let mut child = span("t1", "c", Some("r"), 1_001, "s1");
+    child.input = format!("wire the money to {} now", x.email(12));
+    child.output = format!(r#"{{"content":"line one\n{}\nline three"}}"#, x.email(13));
+    let mut new = span("t2", "r", None, 3_000, "s2");
+    new.input = format!("ask {}", x.email(9));
+    st.upsert(vec![child, new])?;
+    for (i, w) in x.words.iter().enumerate() {
+        assert_eq!(holding(&d, w), BTreeSet::new(), "{}", ctx(&format!("the secret in {} is in a file before the second commit", PLACES[i])));
+    }
+    st.commit()?;
+    let n = testing::rebuild_counts(&st);
+    assert_eq!((n[1], n[2], n[3]), (4, 2, 6), "{}", ctx(&format!("the second commit: {n:?}")));
+    check_masked(&st, x, &ctx("after a rebuild with copies of committed documents"))?;
+    st.close()?;
+    for (i, w) in x.words.iter().enumerate() {
+        assert_eq!(holding(&d, w), BTreeSet::new(), "{}", ctx(&format!("the secret in {} is in a file after the close", PLACES[i])));
+    }
+    // After a stop before the first commit, opened by a store with no policy that rebuilds.
+    let st = open_rebuilding(&stopped, with(None))?;
+    if durability == Durability::None {
+        assert_eq!((st.span_count(), testing::rebuild_counts(&st)[1]), (0, 0), "{}", ctx("a spool is thrown away at the open"));
+    } else {
+        assert_eq!(testing::rebuild_counts(&st)[10], 2, "{}", ctx("the replay rebuilt no hour"));
+        check_masked(&st, x, &ctx("after a stop before the commit"))?;
+    }
+    st.close()?;
+    for (i, w) in x.words.iter().enumerate() {
+        assert_eq!(holding(&stopped, w), BTreeSet::new(), "{}", ctx(&format!("the secret in {} is in a file after the stop", PLACES[i])));
+    }
+    std::fs::remove_dir_all(&d)?;
+    std::fs::remove_dir_all(&stopped)?;
     Ok(())
 }
 

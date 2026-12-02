@@ -1,0 +1,110 @@
+{
+  "batch_spans": 100,
+  "name": "bigtrace-work-3a2-rebuild",
+  "not_counted": "No owner document is asked for: change 3a-2 has no pointer and no resolver of owners, so there is no count that could move.",
+  "pass": true,
+  "power": "AC Power",
+  "rough_clock": "rebuild_commit_rough_ms is one reading of a wall clock around the commit that rebuilds, on a machine that was not kept quiet: for the direction only, never a result to compare.",
+  "runs": [
+    {
+      "cut_texts": false,
+      "failures": [],
+      "pass": true,
+      "rebuild": {
+        "bytes put together": 762878,
+        "column visits": 10000,
+        "documents given to the index and then deleted by a rebuild": 0,
+        "documents written by a rebuild: a pending span, read back by its reference": 1,
+        "documents written by a rebuild: the copy of a committed document": 10000,
+        "stored documents read by a rebuild": 10000,
+        "the largest pending span that a rebuild read back, in bytes of JSON": 503,
+        "trace hours marked dirty by the test hook": 1,
+        "trace hours rebuilt": 1,
+        "trace hours rebuilt in a replay": 0,
+        "writes to a dirty hour that were not given to the index": 1
+      },
+      "rebuild_commit_rough_ms": 819.546,
+      "span_segments_after": 1,
+      "span_segments_before_the_rebuild": 3,
+      "spans": 10000,
+      "text_bytes_of_the_hour": 762878,
+      "writer_work_in_the_rebuild_commit": {
+        "apply_deletes_asked": 0,
+        "apply_facts_looked_at": 0,
+        "commit_facts_passed_over": 1,
+        "commit_facts_summarized": 0,
+        "commit_span_docs_read_from_index": 0,
+        "commit_stored_spans_read_for_previews": 0,
+        "commit_summaries_read_for_session_rows": 0,
+        "commit_summary_terms_written": 30
+      }
+    },
+    {
+      "cut_texts": false,
+      "failures": [],
+      "pass": true,
+      "rebuild": {
+        "bytes put together": 7828872,
+        "column visits": 100000,
+        "documents given to the index and then deleted by a rebuild": 0,
+        "documents written by a rebuild: a pending span, read back by its reference": 1,
+        "documents written by a rebuild: the copy of a committed document": 100000,
+        "stored documents read by a rebuild": 100000,
+        "the largest pending span that a rebuild read back, in bytes of JSON": 605,
+        "trace hours marked dirty by the test hook": 1,
+        "trace hours rebuilt": 1,
+        "trace hours rebuilt in a replay": 0,
+        "writes to a dirty hour that were not given to the index": 1
+      },
+      "rebuild_commit_rough_ms": 2259.7435,
+      "span_segments_after": 1,
+      "span_segments_before_the_rebuild": 9,
+      "spans": 100000,
+      "text_bytes_of_the_hour": 7828872,
+      "writer_work_in_the_rebuild_commit": {
+        "apply_deletes_asked": 0,
+        "apply_facts_looked_at": 0,
+        "commit_facts_passed_over": 1,
+        "commit_facts_summarized": 0,
+        "commit_span_docs_read_from_index": 0,
+        "commit_stored_spans_read_for_previews": 0,
+        "commit_summaries_read_for_session_rows": 0,
+        "commit_summary_terms_written": 30
+      }
+    },
+    {
+      "cut_texts": true,
+      "failures": [],
+      "pass": true,
+      "rebuild": {
+        "bytes put together": 327708490,
+        "column visits": 100000,
+        "documents given to the index and then deleted by a rebuild": 0,
+        "documents written by a rebuild: a pending span, read back by its reference": 1,
+        "documents written by a rebuild: the copy of a committed document": 100000,
+        "stored documents read by a rebuild": 100000,
+        "the largest pending span that a rebuild read back, in bytes of JSON": 605,
+        "trace hours marked dirty by the test hook": 1,
+        "trace hours rebuilt": 1,
+        "trace hours rebuilt in a replay": 0,
+        "writes to a dirty hour that were not given to the index": 1
+      },
+      "rebuild_commit_rough_ms": 7324.5266249999995,
+      "span_segments_after": 1,
+      "span_segments_before_the_rebuild": 16,
+      "spans": 100000,
+      "text_bytes_of_the_hour": 327708490,
+      "writer_work_in_the_rebuild_commit": {
+        "apply_deletes_asked": 0,
+        "apply_facts_looked_at": 0,
+        "commit_facts_passed_over": 1,
+        "commit_facts_summarized": 0,
+        "commit_span_docs_read_from_index": 0,
+        "commit_stored_spans_read_for_previews": 0,
+        "commit_summaries_read_for_session_rows": 0,
+        "commit_summary_terms_written": 30
+      }
+    }
+  ],
+  "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2, gate 3a: no pointer). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read."
+}
