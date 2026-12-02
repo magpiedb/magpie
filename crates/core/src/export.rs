@@ -299,6 +299,7 @@ impl Store {
     // ponytail: in a store written in no time order, the rows of a chunk are spread over the whole document store,
     // so nearly every span costs the decompression of one block (16 KB). A bigger look-ahead if such exports show.
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
+        q.filter.check_depth()?;
         let query = self.build(&q.filter)?;
         Export::new(&self.searcher(), &*query, self.fields, Kind::Spans)
     }

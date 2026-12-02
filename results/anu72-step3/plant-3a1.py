@@ -8,7 +8,9 @@ priced again). 14, 15 and 28 put back the code of `main` for three bugs that thi
 more bugs of the same code. 29 to 38 are the bugs of the review of change 3a-1: its four findings, each as the code
 before its fix, and more bugs of the code that the fixes added. 39 to 50 are of the second review: the readers of
 JSON of the server and of the packages, the depth rule, the retry of a read-back. A bug can name its runs (the
-bugs in the code of the server run the tests of the server).
+bugs in the code of the server run the tests of the server). 51 to 60 are of the third review: the depth rule for a
+value that Rust code builds (the count after a step that calls itself, the count on the JSON, a query that is not
+asked). A test of `depth` that overflows its stack stops the test process: that run is then "stopped", not FAILED.
 Usage: plant-3a1.py <repo> <out.json>   (ONLY=3,14 for some of the bugs)
 Nothing else may build in the checkout while it runs. About 2.5 minutes for each bug."""
 import json, os, re, subprocess, sys
@@ -23,8 +25,12 @@ RUNS = [
     ("model_small", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_small"]),
     ("model_json", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_json"]),
     ("server", ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "server", "--test", "import"]),
+    ("depth", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "depth"]),
+    ("http", ["cargo", "test", "--release", "-p", "magpie-server", "--test", "server", "--test", "examples"]),
 ]
 CORE = ["unit", "references", "model_small", "model_json"]  # the runs of a bug that names none
+DEPTH = ["unit", "references", "depth"]
+EXPORT_RS = "crates/core/src/export.rs"
 LIB, DELETE = "crates/core/src/lib.rs", "crates/core/src/store/delete.rs"
 API, GENAI, IMPORT, LANGSMITH = "crates/server/src/api.rs", "crates/server/src/genai.rs", "crates/server/src/import.rs", "crates/server/src/import/langsmith.rs"
 QUERY, JSON = "crates/core/src/query.rs", "crates/core/src/json.rs"
@@ -168,19 +174,43 @@ BUGS = [
         (LIB, "        let err = match serde_json::from_str::<Vec<T>>(arg) {\n            Ok(items) => return Ok(items),\n            Err(e) => e.to_string(),\n        };",
          "        let through = serde_json::from_str::<Vec<serde_json::Value>>(arg).map_err(|e| e.to_string()).and_then(|v| v.into_iter().map(|v| serde_json::from_value::<T>(v).map_err(|e| e.to_string())).collect::<Result<Vec<T>, String>>());\n        let err = match through {\n            Ok(items) => return Ok(items),\n            Err(e) => e,\n        };")], ["unit"]),
     ("second review 5: the depth rule lets 65 levels in", [
-        (SPAN, "crate::json::deeper_than(v, crate::json::MAX_JSON_DEPTH))", "crate::json::deeper_than(v, crate::json::MAX_JSON_DEPTH + 1))")]),
+        (SPAN, "crate::json::deeper_than(v, crate::json::MAX_JSON_DEPTH))", "crate::json::deeper_than(v, crate::json::MAX_JSON_DEPTH + 1))")], DEPTH),
     ("second review 5: the depth rule is asked when a record of the write log is applied again (a record of an older build stops the open)", [
-        (SPAN, "        s.rules()?; // not `validate`: this is also the way of a record that is applied again (`check_depth`)", "        s.validate()?;")]),
+        (SPAN, "        s.rules()?; // not `validate`: this is also the way of a record that is applied again (`check_depth`)", "        s.validate()?;")], DEPTH),
     ("second review 5, the code of `main`: `Store::add` does not ask the depth rule", [
-        (STORE, "        spans.iter().try_for_each(Span::check_depth)?;\n", "")]),
+        (STORE, "        if let Err(e) = spans.iter().try_for_each(Span::check_depth) {", "        if let (Err(e), true) = (spans.iter().try_for_each(Span::check_depth), false) {")], DEPTH),
     ("second review 5: the depth rule does not look at `events`", [
-        (SPAN, '        for (name, value) in [("attributes", &self.attributes), ("events", &self.events)] {', '        for (name, value) in [("attributes", &self.attributes)] {')]),
+        (SPAN, '        for (name, value) in [("attributes", &self.attributes), ("events", &self.events)] {', '        for (name, value) in [("attributes", &self.attributes)] {')], DEPTH),
     ("second review 5, the code of `main`: a delete by a filter of any depth goes into the log", [
-        (DELETE, "        if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) {", "        if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) && false {")]),
+        (DELETE, '            tf.check_depth("delete: ")?;', "            let _ = tf;")], DEPTH),
     ("second review 5: the depth of a value does not count what is inside an object", [
         (JSON, "            Value::Object(object) if level <= max => todo.extend(object.values().filter(inside).map(|c| (c, level + 1))),", "            Value::Object(object) if level <= max => drop(object),")], ["unit"]),
     ("second review 7: wrong bytes in the first try leave the mark though the second try read the span", [
         (WAL, "            (Ok(bytes), _) => Ok(bytes),\n            (Err(Bad::Bytes(what)), _)", "            (Ok(bytes), Bad::Call(_)) => Ok(bytes),\n            (Ok(_), Bad::Bytes(what)) => Err(Bad::Bytes(what)),\n            (Err(Bad::Bytes(what)), _)")]),
+    # the third review of change 3a-1
+    ("third review, the code before: the depth of a delete is counted after the delete was made into JSON (a step that calls itself for each level)", [
+        (DELETE, '            tf.check_depth("delete: ")?;', '            let _ = serde_json::to_value(what);\n            tf.check_depth("delete: ")?;')], DEPTH),
+    ("third review, the code before: the levels of a delete are counted on its JSON, where an `and` is two levels and the envelope three more", [
+        (DELETE, '            tf.check_depth("delete: ")?;', '            let json = serde_json::to_value(what).map_err(|e| Error::InvalidQuery(format!("delete: {e}")))?;\n            if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) {\n                return Err(Error::InvalidQuery("delete: the filter is nested deeper than 64 levels".into()));\n            }\n            let _ = tf;')], DEPTH),
+    ("third review, the code of `main`: the filter of a query is not asked (`count`)", [
+        (QUERY, "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n        filter.check_depth()?;\n", "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n")], DEPTH),
+    ("third review: `search` copies the filter (a step that calls itself) before the depth is asked", [
+        (QUERY, "        filter.check_depth()?; // before the clone, which calls itself for each level\n", "")], DEPTH),
+    ("third review: the span conditions of a trace query itself (`root`, `any_span`) are not counted", [
+        (QUERY, "check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), \"\")?;", "check_levels([(Levels::Trace(&tq.filter), 0)], \"\")?;")], DEPTH),
+    ("third review: a span condition of a trace filter is no level", [
+        (QUERY, "                todo.extend(t.root.iter().chain(&t.any_span).map(|c| (Levels::Span(c), level + 1)));", "                todo.extend(t.root.iter().chain(&t.any_span).map(|c| (Levels::Span(c), level)));")], DEPTH),
+    ("third review: a value of an attribute condition is not counted", [
+        (QUERY, "                f.attributes.iter().any(|(_, v)| crate::json::deeper_than(v, max - level))", "                f.attributes.iter().any(|(_, v)| crate::json::deeper_than(v, max - level) && false)")], DEPTH),
+    ("third review: the count of the levels of a filter starts at 1 (64 levels are refused)", [
+        (QUERY, "            _ if level > max => true,", "            _ if level >= max => true,")], DEPTH),
+    ("third review, the code before: a span that the store refuses for its depth is dropped as it is (its drop calls itself for each level)", [
+        (STORE, "                [s.attributes.take(), s.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);", "                let _ = &s;")], DEPTH),
+    ("third review: the write log does not read a record that is deeper than the reader of JSON goes by itself (the code before)", [
+        (WAL, '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD => {', '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD && false => {')], DEPTH),
+    ("third review, the code before: the filter of a query is not counted (`count`, `find_traces`): the server answers a filter of 65 levels", [
+        (QUERY, "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n        filter.check_depth()?;\n", "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n"),
+        (QUERY, "        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), \"\")?;\n", "")], ["http"]),
 ]
 
 
@@ -200,6 +230,9 @@ def run(names=None):
         if "error: could not compile" in text or "error[E" in text:
             return None, text[-3000:]
         failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
+        if r.returncode != 0 and not failed and "overflowed its stack" in text:
+            running = re.findall(r"thread '([^']+)' \(\d+\) has overflowed its stack", text)
+            failed = [f"(the test process stopped: a stack overflow, thread {running[0] if running else '?'})"]
         assert (r.returncode == 0) == (not failed), f"{name}: exit {r.returncode} with failed tests {failed}:\n{text[-2000:]}"
         res[name] = failed or None
     return res, ""

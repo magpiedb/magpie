@@ -610,6 +610,9 @@ impl Store {
     /// span per such trace. The trace is read as it is now: a score that came before its trace, or before a
     /// change of the trace, is in the group that the trace has at the commit the query reads.
     pub fn aggregate_scores(&self, q: &ScoreAggregateQuery) -> Result<Vec<ScoreRow>> {
+        if let Some(tf) = &q.traces {
+            tf.check_depth("")?;
+        }
         let bad = |m: String| Err(Error::InvalidQuery(m));
         if q.score.name.is_empty() {
             return bad("aggregate_scores: score.name must be given".into());

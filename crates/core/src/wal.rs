@@ -284,6 +284,49 @@ fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
     Some((*replace, spans, places))
 }
 
+/// The deepest record that `whole` reads past the limit of the reader of JSON. What the store lets in is far
+/// under it (a delete by a filter of 64 levels of `and`: 132; a span of an older build that came in as JSON: 130).
+const DEEPEST_RECORD: usize = 200;
+
+/// How deep the lists and objects of a JSON text are in each other, by a pass over its bytes (a text in quotes is
+/// passed over).
+fn json_depth(text: &[u8]) -> usize {
+    let (mut depth, mut deepest, mut in_text, mut escaped) = (0usize, 0usize, false, false);
+    for &b in text {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if in_text => escaped = true,
+            b'"' => in_text = !in_text,
+            b'[' | b'{' if !in_text => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' if !in_text => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// A whole record. The reader of JSON stops at 128 levels. A record can be deeper and still be a record that the
+/// store accepted: a delete by a filter of 64 levels (the depth rule counts the levels of the filter, and one
+/// `and` is two levels of JSON), or a span of an older build, from before the rule, with a value of up to 126
+/// levels (such a span stopped the open of its store: "recursion limit exceeded"). So a record that the reader
+/// refuses for its depth, and that is not deeper than `DEEPEST_RECORD` (counted on the bytes first, with no call
+/// that goes deeper with the text), is read again with the limit of the reader off.
+fn whole(body: &[u8]) -> serde_json::Result<Op> {
+    match serde_json::from_slice::<Op>(body) {
+        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD => {
+            let mut reader = serde_json::Deserializer::from_slice(body);
+            reader.disable_recursion_limit();
+            let op = Op::deserialize(&mut reader)?;
+            reader.end()?;
+            Ok(op)
+        }
+        other => other,
+    }
+}
+
 /// The op of a record. With `refs`, for a record of spans: also the place of each span in the record (a record
 /// in another layout than `encode` writes gives its spans and no place: no code makes one).
 fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
@@ -292,7 +335,7 @@ fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
             return Ok((Op::Spans { replace, spans }, places));
         }
     }
-    Ok((serde_json::from_slice::<Op>(body)?, Vec::new()))
+    Ok((whole(body)?, Vec::new()))
 }
 
 impl Wal {
@@ -830,6 +873,48 @@ mod tests {
                 assert_eq!(texts, [crate::json::PROBE, PLAIN]);
             }
         }
+    }
+
+    /// A record deeper than the reader of JSON goes by itself: read, when the store could have accepted it.
+    #[test]
+    fn a_record_deeper_than_the_reader_goes_is_read() {
+        for (text, depth) in [("0", 0), (r#"{"a":[1,{"b":"]]]{{{ \" [ \\"}]}"#, 3), ("[[[]],[[[[]]]]]", 5), (r#""[[[[""#, 0), ("[", 1)] {
+            assert_eq!(json_depth(text.as_bytes()), depth, "{text}");
+        }
+        // A delete by a filter of 64 levels of `and`, and one of `not`: the record of the first is 132 levels deep.
+        let levels = |and: bool| {
+            (0..64).fold(crate::TraceFilter { user_id: Some("u".into()), ..Default::default() }, |f, _| match and {
+                true => crate::TraceFilter { and: vec![f], ..Default::default() },
+                false => crate::TraceFilter { not: Some(Box::new(f)), ..Default::default() },
+            })
+        };
+        for and in [true, false] {
+            let what = DeleteTraces::Filter(levels(and));
+            let rec = Wal::encode(&OpRef::Delete(&what), true).unwrap();
+            let body = &rec.bytes[HEADER..];
+            assert_eq!(json_depth(body), if and { 132 } else { 68 });
+            assert_eq!(serde_json::from_slice::<Op>(body).is_err(), and, "the plain reader, and {and}");
+            let (Op::Delete(back), places) = decode(body, true).unwrap() else { panic!("not a delete") };
+            assert!(places.is_empty());
+            assert_eq!(serde_json::to_string(&back).unwrap(), serde_json::to_string(&what).unwrap());
+        }
+        // A span of a build from before the depth rule, with attributes `d` levels deep: a record of `d` + 4 levels.
+        // The reader reads it by itself up to 123 (a store with a deeper one did not open after a crash); `whole`
+        // reads it up to 196. (126 is the deepest that came in as JSON: the reader of a span line stops there.)
+        for (d, by_itself, read) in [(123, true, true), (124, false, true), (126, false, true), (196, false, true), (197, false, false)] {
+            let mut s = Span::new("t", "s", "k", 1);
+            s.attributes = Some((1..d).fold(serde_json::json!({"k": 1}), |v, _| serde_json::Value::Object(serde_json::Map::from_iter([("k".to_string(), v)]))));
+            let rec = Wal::encode(&OpRef::Spans { replace: false, spans: std::slice::from_ref(&s) }, false).unwrap();
+            let body = &rec.bytes[HEADER..];
+            assert_eq!(json_depth(body), d + 4);
+            assert_eq!(serde_json::from_slice::<Op>(body).is_ok(), by_itself, "the reader by itself, {d} levels");
+            assert_eq!(decode(body, false).is_ok(), read, "`whole`, {d} levels");
+            assert_eq!(serde_json::from_str::<Span>(&serde_json::to_string(&s).unwrap()).is_ok(), d <= 126, "a span line, {d} levels");
+        }
+        // Deeper than any record of a store: the error of the reader, as before.
+        let deep = format!(r#"{{"Delete":{{"filter":{}{{}}{}}}}}"#, r#"{"not":"#.repeat(300), "}".repeat(300));
+        assert_eq!(json_depth(deep.as_bytes()), 303);
+        assert!(decode(deep.as_bytes(), false).err().unwrap().to_string().starts_with("recursion limit exceeded"));
     }
 
     /// A file of the log: records come back with the file, the place and the spans' places that `append` and

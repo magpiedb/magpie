@@ -1128,10 +1128,15 @@ fn log_record(seq: u64, json: &str) -> Vec<u8> {
 /// The depth rule is for a span that comes in. A record that an OLDER build wrote, with a span 100 levels deep
 /// (more than the rule, fewer than the old limit), is in a write log: the store must apply it again as it is,
 /// with pieces off and on. A check at the replay would stop the open of a store that was good.
+///
+/// And a span with attributes 126 levels deep, the deepest that an older build took as JSON (a package call, a
+/// request, an import line: the reader of a span stops there): its record is 130 levels deep,
+/// more than the reader of JSON reads by itself, and the store of such a build did not open again after a crash
+/// ("recursion limit exceeded"). The log now reads such a record (wal.rs `whole`): that store opens.
 #[test]
 fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> {
     let _together = together();
-    let old = deep("old", 100, 100);
+    let old = deep("old", 126, 100);
     assert!(err(old.validate()).contains("64 levels"));
     for cut in [false, true] {
         let d = dir(&format!("depth-old-{cut}"));

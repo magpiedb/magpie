@@ -23,6 +23,13 @@ use serde_json::{Map, Number, Value};
 /// holds a span puts levels of its own around it (a record of the write log: four around `attributes`; a line of an
 /// export; an answer of the server). A span that was just under 128 was accepted, its write was answered, and the
 /// store could not read its own log after a crash. 64 is far under every reader, and far over what a trace holds.
+///
+/// The same number holds for every filter that enters the engine, in a query and in a delete (`query::Levels`):
+/// each `and`, `or`, `not` and each span condition of a trace filter (`root`, `any_span`) is one level deeper than
+/// the filter it is in, and a list or an object in a value of `attributes` counts on from there. The levels are
+/// counted on the value itself, with a loop, before anything that calls itself for each level touches it: so a
+/// value of any depth that Rust code builds gets an error, not a stack overflow. A caller that keeps such a value
+/// still owns it: its own drop calls itself for each level, and a very deep value must be taken apart by the caller.
 pub const MAX_JSON_DEPTH: usize = 64;
 
 /// Is the value nested deeper than `max` levels? With a list of its own, not by calls of itself: a value that a
@@ -39,6 +46,20 @@ pub(crate) fn deeper_than(v: &Value, max: usize) -> bool {
         }
     }
     false
+}
+
+/// Lets a JSON value go level by level, with a work list. The value's own drop calls itself for each level, so the
+/// drop of a value 200,000 levels deep ends the process (a stack overflow). For a value that the store took over
+/// and refuses (`Store::add`): the error must reach the caller.
+pub(crate) fn drop_flat(v: Value) {
+    let mut todo = vec![v];
+    while let Some(v) = todo.pop() {
+        match v {
+            Value::Array(list) => todo.extend(list),
+            Value::Object(object) => todo.extend(object.into_iter().map(|(_, v)| v)),
+            _ => {}
+        }
+    }
 }
 
 /// Reads any JSON value into a `Value`. Every key of an object is a plain key.

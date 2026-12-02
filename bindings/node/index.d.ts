@@ -1,6 +1,12 @@
 // Types of the magpiedb Node package. These are the types of the Rust crate in their JSON shape, the same as in the magpie-server API:
 // camelCase names, unknown fields refused, null = not set. Examples with answers: testdata/query-examples.json.
 // Times are Unix milliseconds. Integers are exact up to 2^53; a sum above that is an error, not a rounded number.
+//
+// THE DEPTH RULE, for the spans of `write` and `upsert` and for the filter of every query and delete.
+// At most 64 levels.
+// In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper.
+// In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there.
+// A deeper span or filter is refused.
 
 export type Status = 'unset' | 'ok' | 'error'
 
@@ -32,11 +38,11 @@ export interface Span {
   input?: string
   output?: string
   /**
-   * A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). At most 64 levels deep (a
-   * list or an object inside another is one level): `write` and `upsert` refuse a span with a deeper value.
+   * A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). The depth rule holds for it
+   * (the top of this file).
    */
   attributes?: Record<string, unknown> | null
-  /** A JSON array of span events. Stored, not indexed. At most 64 levels deep, as `attributes`. */
+  /** A JSON array of span events. Stored, not indexed. The depth rule holds for it, as for `attributes`. */
   events?: unknown[] | null
   /**
    * Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
@@ -809,7 +815,7 @@ export interface DropReport {
 }
 
 /**
- * Which traces `deleteTraces` removes. Exactly one of (a filter nested deeper than 64 levels is refused):
+ * Which traces `deleteTraces` removes. Exactly one of (the depth rule holds for the filter):
  * - `{ userId }`: every trace that has a span with this `userId`. A trace with spans of two users goes whole.
  * - `{ sessionId }`: every trace that has a span with this `sessionId`.
  * - `{ traceIds }`: these traces. Scores of a listed trace go also when the trace has no span.
