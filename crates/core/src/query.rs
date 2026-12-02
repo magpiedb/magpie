@@ -46,6 +46,63 @@ pub(crate) fn limit_or_default<'de, D: Deserializer<'de>>(d: D) -> std::result::
     Ok(Option::<usize>::deserialize(d)?.unwrap_or(DEFAULT_LIMIT))
 }
 
+/// A filter that enters the engine, for the count of its levels (`check_levels`).
+#[derive(Clone, Copy)]
+pub(crate) enum Levels<'a> {
+    Span(&'a Filter),
+    Trace(&'a TraceFilter),
+}
+
+/// The depth rule of a filter (`json::MAX_JSON_DEPTH`, D107), the SAME for a query and for a delete: each `and`,
+/// `or`, `not` and each span condition of a trace filter (`root`, `any_span`) is one level deeper than the filter
+/// it is in, and a list or an object in a value of `attributes` counts on from there. At most 64 levels.
+///
+/// `tops`: the filters of the call with the level of each (0: the filter of a query or a delete; 1: a span
+/// condition of a trace query). `what`: the start of the error text.
+///
+/// Counted on the typed value with a work list, never by a call of itself and never on the JSON of the filter:
+/// this runs BEFORE everything that calls itself for each level (a `clone`, a serializer, the build of the
+/// query), so a filter of any depth gets this error and no stack overflow. Every public call that takes a filter
+/// asks it first.
+pub(crate) fn check_levels<'a>(tops: impl IntoIterator<Item = (Levels<'a>, usize)>, what: &str) -> Result<()> {
+    let max = crate::json::MAX_JSON_DEPTH;
+    let mut todo: Vec<(Levels, usize)> = tops.into_iter().collect();
+    while let Some((node, level)) = todo.pop() {
+        let too_deep = match node {
+            _ if level > max => true,
+            Levels::Span(f) => {
+                todo.extend(f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).map(|c| (Levels::Span(c), level + 1)));
+                f.attributes.iter().any(|(_, v)| crate::json::deeper_than(v, max - level))
+            }
+            Levels::Trace(t) => {
+                todo.extend(t.root.iter().chain(&t.any_span).map(|c| (Levels::Span(c), level + 1)));
+                todo.extend(t.and.iter().chain(t.or.iter().flatten()).chain(t.not.as_deref()).map(|c| (Levels::Trace(c), level + 1)));
+                false
+            }
+        };
+        if too_deep {
+            return Err(Error::InvalidQuery(format!(
+                "{what}the filter is nested deeper than {max} levels (each `and`, `or`, `not` and each span condition of a trace filter is one level; a list or an object in a value of `attributes` counts on from there)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+impl Filter {
+    /// The depth rule (`check_levels`) for a filter on spans that is the filter of a call.
+    pub(crate) fn check_depth(&self) -> Result<()> {
+        check_levels([(Levels::Span(self), 0)], "")
+    }
+}
+
+impl TraceFilter {
+    /// The depth rule (`check_levels`) for a filter on traces that is the filter of a call.
+    pub(crate) fn check_depth(&self, what: &str) -> Result<()> {
+        check_levels([(Levels::Trace(self), 0)], what)
+    }
+}
+
 /// `[["path", value], ...]` or `{"path": value, ...}`.
 fn attributes<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<(String, serde_json::Value)>, D::Error> {
     match crate::json::optional(d)? {
@@ -722,12 +779,14 @@ pub struct GroupRow {
 impl Store {
     /// The first `limit` matching spans, sorted. Ids come from columns; no stored text is read.
     pub fn search(&self, filter: &Filter, sort: Sort, limit: usize) -> Result<Vec<SpanRef>> {
+        filter.check_depth()?; // before the clone, which calls itself for each level
         Ok(self.search_query(&SearchQuery { filter: filter.clone(), sort, limit, ..Default::default() })?.spans)
     }
 
     /// One page of matching spans, sorted, from `q.cursor` on. Ids come from columns; stored text is read only for
     /// previews (one stored span per row).
     pub fn search_query(&self, q: &SearchQuery) -> Result<SpanList> {
+        q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let s = self.searcher();
         let query = self.build(&q.filter)?;
@@ -753,6 +812,7 @@ impl Store {
     }
 
     pub fn count(&self, filter: &Filter) -> Result<u64> {
+        filter.check_depth()?;
         let s = self.searcher();
         Ok(s.search(&*self.build(filter)?, &Count)? as u64)
     }
@@ -814,6 +874,8 @@ impl Store {
     /// The list reads the newest segments only (`top_by_time`) with every shape; the count of a query that is not
     /// one term visits every match.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
+        // The depth rule: the filter, and the span conditions of the query itself (each is one level).
+        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), "")?;
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         let none = || TraceList { count: 0, traces: vec![], next_cursor: None };
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
@@ -1147,6 +1209,7 @@ impl Store {
     /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
     /// The same as `aggregate_query` with no percentiles, sort or limit.
     pub fn aggregate(&self, filter: &Filter, group_by: GroupBy, metrics: &[Metric]) -> Result<Vec<GroupRow>> {
+        filter.check_depth()?; // before the clone
         self.aggregate_query(&AggregateQuery { filter: filter.clone(), group_by, metrics: metrics.to_vec(), ..Default::default() })
     }
 
@@ -1161,6 +1224,7 @@ impl Store {
     /// and `model` only. Anything else visits every matching span: any other field, a tag, an attribute, a bucket
     /// that is not whole hours, any percentile.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
+        q.filter.check_depth()?;
         let (filter, metrics) = (&q.filter, &q.metrics);
         let bad = |m: String| Err(Error::InvalidQuery(m));
         if matches!(q.group_by, GroupBy::Time { bucket_ms } if bucket_ms <= 0) {

@@ -114,12 +114,14 @@ impl Store {
     pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         // An invalid delete is refused here: once it is in the log, the store could not open again.
-        // The depth rule of a span holds for a delete too (`json::MAX_JSON_DEPTH`): a filter is a tree, its JSON is
-        // a record of the log, and a record deeper than the reader of JSON goes cannot be read back. A filter 126
-        // levels deep was taken, and a store that stopped before the commit of the delete did not open again.
-        let json = serde_json::to_value(what).map_err(|e| Error::InvalidQuery(format!("delete: {e}")))?;
-        if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) {
-            return Err(Error::InvalidQuery(format!("delete: the filter is nested deeper than {} levels (an `and`, `or` or `not` inside another is one level)", crate::json::MAX_JSON_DEPTH)));
+        // The depth rule first, the same count as for the filter of a query (`query::check_levels`), on the filter
+        // itself and before anything that calls itself for each level (a serializer, the plan, the clone for the
+        // writer thread): a filter is a tree, and its JSON is a record of the log. (The first rule here counted the
+        // levels of the JSON of the delete, AFTER it had made that JSON: a filter of 20,000 `not` ended the
+        // process, and the count was not the count of a query. A filter 126 levels deep was once taken, and a store
+        // that stopped before the commit of the delete did not open again.)
+        if let DeleteTraces::Filter(tf) = what {
+            tf.check_depth("delete: ")?;
         }
         match what {
             DeleteTraces::UserId(id) | DeleteTraces::SessionId(id) if id.is_empty() => {

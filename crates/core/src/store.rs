@@ -752,6 +752,7 @@ pub mod testing {
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
     pub fn query(store: &super::Store, filter: &crate::Filter) -> crate::Result<Box<dyn tantivy::query::Query>> {
+        filter.check_depth()?;
         store.build(filter)
     }
     /// Turns the scan search on or off for one open store (`SCAN_SEARCH`), also for the queries that its writer
@@ -2939,7 +2940,14 @@ impl Store {
         spans.iter_mut().for_each(Span::normalize);
         // The depth rule, for every way a span comes in, before the log record: a record of the log puts levels
         // of its own around a span, and a span that the log cannot read back stops the next open (span.rs).
-        spans.iter().try_for_each(Span::check_depth)?;
+        if let Err(e) = spans.iter().try_for_each(Span::check_depth) {
+            // The store took the spans over. A value that is very deep must go level by level, or its own drop
+            // (which calls itself for each level) ends the process before the caller has the error.
+            for s in &mut spans {
+                [s.attributes.take(), s.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);
+            }
+            return Err(e);
+        }
         // Before the log record is made: the log and the index hold the cost as it was computed now.
         spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));
         // Also before the log record: the log, the index and everything made from the spans hold masked text only.

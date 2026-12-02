@@ -14,7 +14,11 @@ pieces-default = []
 [dependencies]
 tantivy.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# unbounded_depth: it adds ONE method to the reader of `serde_json` (`disable_recursion_limit`) and changes nothing
+# for code that does not call it. The write log calls it for a whole record that is deeper than the reader's 128
+# levels and that the store let in by its own rule (wal.rs `whole`). No feature that changes how JSON is READ may
+# ever be here (`crates/core/AGENTS.md`, "JSON from outside").
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror = "2"
 crc32fast = "1"
 base64 = "0.23"
@@ -30,4 +34,4 @@ hashbrown = { version = "0.17", default-features = false }
 # this crate can have it too. With it on, `serde_json` reads an object whose first key is
 # `$serde_json::private::RawValue` in another way. The store must not: `src/json.rs`, test
 # `json_values_survive_recovery`, the seeds of `model_json`. The library itself never asks for the feature.
-serde_json = { workspace = true, features = ["raw_value"] }
+serde_json = { workspace = true, features = ["raw_value", "unbounded_depth"] }
