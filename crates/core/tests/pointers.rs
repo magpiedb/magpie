@@ -562,3 +562,41 @@ fn a_pending_version_of_a_dirty_hour_is_not_looked_up() -> Result<()> {
     check(&stores, "two upserts in a dirty hour", &[Text::phrase("aw2 aw3"), Text::words("two")])?;
     close(stores, dirs)
 }
+
+/// An owner that moves to another hour (planted bug 3 of change 3b-2): O, which P points to, is written again with
+/// the same text at a start in the hour after, and in a second trace in the hour before. Its old version is lost in
+/// its OLD hour: that hour is dirty and rebuilt (P is written whole), not the new one. Once with the trace in the
+/// cache (row 1), once after a reopen (row 2, from the index).
+#[test]
+fn an_owner_moves_to_another_hour() -> Result<()> {
+    for reopen in [false, true] {
+        let tag = if reopen { "move-hour-reopen" } else { "move-hour" };
+        let (stores, dirs) = two(tag, &manual())?;
+        let a = words("a", 1500);
+        let p = format!("{a}{}", words("p", 30));
+        let start = |t: &str| if t == "t" { HOUR + 1_000 } else { HOUR + 5_000 };
+        for t in ["t", "u"] {
+            both(&stores, &[sp(t, "O", start(t), &a, ""), sp(t, "P", start(t) + 100, &p, "")], false)?;
+        }
+        assert!(testing::pieces_of(&stores[0])?.iter().any(|x| x.span_id == "P" && !x.pointers.is_empty()), "P points to O");
+        let stores = if reopen {
+            let [x, y] = stores;
+            x.close()?;
+            y.close()?;
+            [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?]
+        } else {
+            stores
+        };
+        // t: one hour later; u: one hour earlier.
+        both(&stores, &[sp("t", "O", 2 * HOUR + 1_000, &a, "later"), sp("u", "O", 5_000, &a, "earlier")], true)?;
+        let rows = testing::piece_counts(&stores[0]);
+        assert_eq!(rows[16] + rows[17], 2, "{tag}: two hard cases (row 1 or row 2): {rows:?}");
+        assert_eq!(testing::rebuild_counts(&stores[0])[1], 2, "{tag}: the two old hours are rebuilt");
+        for t in ["t", "u"] {
+            assert_eq!(stores[0].get_span(t, "P")?.map(|s| s.input), Some(p.clone()), "{tag}: the text of P of {t}");
+        }
+        check(&stores, tag, &[Text::phrase("aw2 aw3"), Text::words("later"), Text::prefix("pw2")])?;
+        close(stores, dirs)?;
+    }
+    Ok(())
+}

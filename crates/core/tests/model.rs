@@ -1428,8 +1428,8 @@ struct Gen {
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 22] = [const { AtomicUsize::new(0) }; 22];
-const CUT_NAMES: [&str; 22] = [
+static CUTS: [AtomicUsize; 23] = [const { AtomicUsize::new(0) }; 23];
+const CUT_NAMES: [&str; 23] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1452,6 +1452,7 @@ const CUT_NAMES: [&str; 22] = [
     "long texts that hold the same block twice",
     "spans whose input is the output of another span of the trace",
     "updates with the same input and a new output (the parent pattern)",
+    "updates that move a span to the hour before or after",
 ];
 
 impl Gen {
@@ -1996,6 +1997,11 @@ impl Gen {
                 _ => {
                     let ti = self.tids.iter().position(|t| *t == s.trace_id).unwrap();
                     s.started_at = self.time(ti);
+                    // To the hour before or after (change 3b-2): an owner that moves loses its text in its OLD hour.
+                    if self.cfg.cut && self.r4.chance(35) {
+                        s.started_at = s.started_at.saturating_add(if self.r4.chance(50) { 3_600_000 } else { -3_600_000 });
+                        CUTS[22].fetch_add(1, Ordering::Relaxed);
+                    }
                     if s.ended_at.is_some_and(|e| e < s.started_at) {
                         s.ended_at = Some(s.started_at);
                     }
@@ -4854,7 +4860,7 @@ fn model_cut() {
         // 3, so the seeds must make pointers, stitches, hard cases of each row of 3.7 and rebuilds, and texts written
         // whole because the trace does not share. This test alone (2026-12-02): see the lines it prints; a floor is
         // about half of it.
-        assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..]);
+        assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10 && n[22] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..]);
         for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }
