@@ -7,7 +7,8 @@ The bugs: G1 to G13 are the list of the design for gate 4 (docs/DESIGN-PIECES.md
 E24 are the bugs of bench step 1e (results/pieces-planted-bugs-step1e.jsonl) whose rule is in the store's code
 (fast.rs for the search, plan.rs for the stitches and the ends that the search reads); V1 is a variant that must
 PASS (D tests every span with a pointer, with no filter by words: slower, the same answers). A bug of either list
-whose rule has no code in the store is a row with `"planted": false` and the reason.
+whose rule has no code in the store is a row with `"planted": false` and the reason. F1 and F2 are of the filter of
+D by the stitches (D186), which came after the design; V2 must pass too.
 
 Usage: plant-gate4.py <repo> <out.json>   (ONLY=G1,E3 for some of the bugs)
 Run it in a scratch copy of the checkout (`git worktree add --detach <dir> <commit>`): it edits the source. Three to
@@ -83,7 +84,7 @@ BUGS = [
         (FAST, "            for q in &places[part.of[first]] {", "            for q in places[part.of[first]].iter().take(1) {")]),
     ("E10", "1e-candidates-input-only: D tests the input only", ALL, [(FAST, D_ON, "        if self.part.len > STITCH_PHRASE && self.which == 0 {")]),
     ("E11", "1e-candidates-own-only (and 1e-lead-own-only): a candidate of D needs every word in its own text (W is not looked at)", ALL, [
-        (FAST, "(&winv, wfield, info.has_w[which])", "(&winv, wfield, false)")]),
+        (FAST, "if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }", "None")]),
     ("E12", "1e-candidate-needs-a-word-in-w: a segment with no words field has no candidate of D", ALL, [
         (FAST, "        let work = Arc::new(Mutex::new(DWork {", "        if !info.has_w[which] {\n            cands.clear();\n        }\n        let work = Arc::new(Mutex::new(DWork {")]),
     ("E13", "1e-owners-in-the-span-s-segment (as: the map of owners of D reads one segment, the first)", ALL, [
@@ -115,8 +116,14 @@ BUGS = [
     ("E26", "stay-output-numbers-from-first", ALL, None, "no code: the store has one counter of numbers for both texts of a span (plan.rs `next`), no number of the output from the first of the input"),
     ("E27", "1e-variant-owner-lists, 1e-anchor-in-the-first-trace-only, 1e-anchor-of-a-trace-in-one-segment", ALL, None,
      "no code: the store's D reads the anchor in the owners of each candidate's own recipe (no list of a trace, no walk of the anchor by trace); E13 and E14 plant the owners of D"),
+    ("F1", "the filter of D by the stitches takes a window of 9 positions after the seam (a stitch holds 8)", ALL, [
+        (FAST, "let b = part.words.partition_point(|w| (w.0 as i64) < d + 8);", "let b = part.words.partition_point(|w| (w.0 as i64) < d + 9);")]),
+    ("F2", "the filter of D by the stitches puts the middle of a slot one position off", ALL, [
+        (FAST, "let base = *y as i64 - half - rel;", "let base = *y as i64 - half - rel + 1;")]),
+    ("V2", "MUST PASS: D tests its candidates with no filter by the stitches (slower, the same answers)", ALL, [
+        (FAST, "                over_a_stitch(&self.part, &places)\n", "                over_a_stitch(&self.part, &places) || true\n")]),
     ("V1", "MUST PASS: D tests every span with a pointer that has the rarest word of the phrase, with no filter by the other words (1e-long-phrase-tests-every-candidate)", ALL, [
-        (FAST, "            cands.retain(|d| lists[u].iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));", "            let _ = u;")]),
+        (FAST, "            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));", "            let _ = &mut lists;")]),
 ]
 
 

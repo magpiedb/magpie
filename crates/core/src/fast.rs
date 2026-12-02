@@ -477,6 +477,9 @@ pub(crate) struct Part {
     of: Vec<usize>,
     /// Positions from the first word to the last.
     len: u32,
+    /// Some offset `d` of the phrase has no word in `d - 8 .. d + 8` (64 or fewer words too long to index in a row
+    /// around it): no window of a stitch says anything about such a phrase (`over_a_stitch`).
+    holes: bool,
     /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
     /// fields. Kept while the query lives: what one search keeps for itself (6.7 point 3).
     cells: Cells,
@@ -519,7 +522,8 @@ impl Part {
             .collect();
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
         let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
-        Some(Part { kind, words, uniq, of, len, cells, cols: Mutex::default() })
+        let holes = (1..len as i64).any(|d| !words.iter().any(|w| (w.0 as i64) >= d - 8 && (w.0 as i64) < d + 8));
+        Some(Part { kind, words, uniq, of, len, holes, cells, cols: Mutex::default() })
     }
 
     fn kind_index(&self) -> usize {
@@ -913,25 +917,27 @@ impl FastWeight {
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(self.fs.w[which])?);
         let wfield = self.fs.w[which];
         // The lists of each word: in the own text, and in W (a pointer text whose W is empty is still a candidate:
-        // by its own words).
-        let mut lists: Vec<Vec<SegmentPostings>> = Vec::with_capacity(self.part.uniq.len());
-        let mut freq = vec![0u32; self.part.uniq.len()];
-        for (u, word) in self.part.uniq.iter().enumerate() {
-            let mut of_word = Vec::new();
-            for (inv, field, look) in [(&inv, field, true), (&winv, wfield, info.has_w[which])] {
-                if let Some(l) = look.then(|| inv.read_postings(&Term::from_field_text(field, word), IndexRecordOption::Basic)).transpose()?.flatten() {
-                    freq[u] += l.doc_freq();
-                    of_word.push(l);
+        // by its own words). Their sizes first; a list is opened only while candidates are left.
+        let lists_of = |word: &str| -> tantivy::Result<[Option<TermInfo>; 2]> {
+            Ok([inv.get_term_info(&Term::from_field_text(field, word))?, if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }])
+        };
+        let infos: Vec<[Option<TermInfo>; 2]> = self.part.uniq.iter().map(|w| lists_of(w)).collect::<tantivy::Result<_>>()?;
+        let freq: Vec<u32> = infos.iter().map(|i| i.iter().flatten().map(|t| t.doc_freq).sum()).collect();
+        let open = |u: usize| -> tantivy::Result<Vec<SegmentPostings>> {
+            let mut out = Vec::with_capacity(2);
+            for (inv, info) in [&inv, &winv].into_iter().zip(&infos[u]) {
+                if let Some(info) = info {
+                    out.push(inv.read_postings_from_terminfo(info, IndexRecordOption::Basic)?);
                 }
             }
-            lists.push(of_word);
-        }
+            Ok(out)
+        };
         // The candidates: the spans of the rarest word (in either list) with a pointer in the field, that are no
         // answer yet; then each other word, by a seek in its lists.
-        let mut order: Vec<usize> = (0..lists.len()).collect();
+        let mut order: Vec<usize> = (0..infos.len()).collect();
         order.sort_by_key(|u| (freq[*u], *u));
         let mut cands: Vec<DocId> = Vec::new();
-        for l in &mut lists[order[0]] {
+        for mut l in open(order[0])? {
             while l.doc() != TERMINATED {
                 cands.push(l.doc());
                 l.advance();
@@ -944,7 +950,33 @@ impl FastWeight {
             if cands.is_empty() {
                 break;
             }
-            cands.retain(|d| lists[u].iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
+            let mut lists = open(u)?;
+            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
+        }
+        // A match that A and B do not find goes over a seam of the span, and the span has the stitch of that seam:
+        // the words of the phrase around the seam are in its stitches, in one slot. A candidate with no such window
+        // of the phrase in its stitches has no answer of D (the test below would read its owners for nothing).
+        if !cands.is_empty() {
+            let xinv = seg.inverted_index(self.fs.x[which])?;
+            let mut lists = Vec::with_capacity(self.part.uniq.len());
+            for word in &self.part.uniq {
+                lists.push(xinv.read_postings(&Term::from_field_text(self.fs.x[which], word), IndexRecordOption::WithFreqsAndPositions)?);
+            }
+            let mut places: Vec<Vec<u32>> = vec![Vec::new(); lists.len()];
+            cands.retain(|d| {
+                for (l, out) in lists.iter_mut().zip(places.iter_mut()) {
+                    out.clear();
+                    if let Some(l) = l {
+                        if l.doc() < *d {
+                            l.seek(*d);
+                        }
+                        if l.doc() == *d {
+                            l.positions(out);
+                        }
+                    }
+                }
+                over_a_stitch(&self.part, &places)
+            });
         }
         let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
         if cands.is_empty() {
@@ -1329,6 +1361,30 @@ fn accepts(a: &Regex, word: &[u8]) -> bool {
         s = a.accept(&s, *b);
     }
     a.is_match(&s)
+}
+
+/// The stitches of a span (`places`: the positions of each word of the phrase in them) hold the phrase around some
+/// offset `d` of it (a seam between offsets `d - 1` and `d`): every word of the offsets `d - 8 .. d + 8` at its place
+/// in one slot, the word of offset `d` at the middle of the slot. The words of a part are in the order of their
+/// offsets, so a window is a slice of them. A phrase with a window of no word (words too long to index all around
+/// an offset) is not filtered (`Part::holes`).
+fn over_a_stitch(part: &Part, places: &[Vec<u32>]) -> bool {
+    if part.holes {
+        return true;
+    }
+    if places.iter().all(Vec::is_empty) {
+        return false;
+    }
+    let (slot, half) = (cut::SLOT_POSITIONS as i64, cut::SLOT_POSITIONS as i64 / 2);
+    (1..part.len as i64).any(|d| {
+        let a = part.words.partition_point(|w| (w.0 as i64) < d - 8);
+        let b = part.words.partition_point(|w| (w.0 as i64) < d + 8);
+        let rel = part.words[a].0 as i64 - d;
+        places[part.of[a]].iter().any(|y| {
+            let base = *y as i64 - half - rel;
+            base >= 0 && base % slot == 0 && (a..b).all(|i| places[part.of[i]].binary_search(&((base + half + part.words[i].0 as i64 - d) as u32)).is_ok())
+        })
+    })
 }
 
 /// The recipe names `lo ..= hi` one after the other.
