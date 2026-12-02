@@ -146,6 +146,18 @@ fn peak_rss_bytes() -> u64 {
     if cfg!(target_os = "macos") { m } else { m * 1024 } // macOS: bytes, Linux: KiB
 }
 
+/// What the writer of the store did in this process (ANU-72 change 3b-2, docs/DESIGN-PIECES.md 4.3): the counts of the
+/// pointer writer, of the rebuilds and of the resolver of owners, by name. Counts, not times. (Test hooks of the crate:
+/// `magpiedb::testing` is public and hidden from the docs; they count and change nothing.)
+fn writer_counts(store: &Store) -> Value {
+    let named = |names: &[&str], values: &[u64]| -> Value { names.iter().zip(values).map(|(n, v)| (n.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>().into() };
+    json!({
+        "pieces": named(&magpiedb::testing::PIECE_NAMES, &magpiedb::testing::piece_counts(store)),
+        "rebuilds": named(&magpiedb::testing::REBUILD_NAMES, &magpiedb::testing::rebuild_counts(store)),
+        "owners": named(&magpiedb::testing::OWNER_NAMES, &magpiedb::testing::owner_counts(store)),
+    })
+}
+
 fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let _ = fs::remove_dir_all(dir);
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
@@ -172,6 +184,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     store.commit()?;
     commits += 1;
     let masked = store.mask_counts(); // with MAGPIE_MASK: what the policy replaced in this load
+    let counts = writer_counts(&store);
     store.close()?; // waits for merges
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -181,6 +194,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
+        "writer_counts": counts,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -294,6 +308,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     store.write_scores(scored.iter().enumerate().filter(|(k, _)| k % 2 == 0).map(|(_, t)| Score::new(t.as_str(), SCORE_NAME, SCORE_NEW, at + 1)))?;
     commit(&mut commit_ms)?;
     let masked = store.mask_counts();
+    let counts = writer_counts(&store);
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -315,6 +330,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
         "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "pieces": pieces(),
+        "writer_counts": counts,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -643,6 +659,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         "mask": ing["mask"],
         // true: the stores were opened with `Options::pieces` (PIECES=1): a repeated piece of a long text is kept once.
         "pieces": ing["pieces"],
+        "writer_counts": ing["writer_counts"],
         // The test switch of ANU-72 build step 2 (CUT=1) is gone: always false, kept for the readers of old files.
         "cut_texts": false,
     });

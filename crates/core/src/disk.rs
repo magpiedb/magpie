@@ -587,3 +587,35 @@ fn reindex() {
         "index_options": rows.into_iter().collect::<Map<String, Value>>(),
     }));
 }
+
+/// `DISK_STORE=<store> DISK_CONTROL=<store> [DISK_OUT=<file>]`: the export of a store and the export of its control
+/// store (the same spans with `Options::pieces` off) hold the same lines (ANU-72 change 3b-2: every text reads back
+/// whole). Each line is known by a hash and its length; the lists are sorted (copies with one start come in no
+/// promised order, D144). Counts and the verdict only: no text.
+#[test]
+#[ignore]
+fn same_export() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let lines = |dir: &str| -> Vec<(u64, usize)> {
+        let st = Store::open(dir, Options { read_only: true, ..Default::default() }).unwrap();
+        let mut out = Vec::new();
+        for chunk in st.export(&crate::ExportQuery::default()).unwrap() {
+            for line in chunk.unwrap().lines() {
+                let mut h = DefaultHasher::new(); // fixed keys: the same in both lists
+                line.hash(&mut h);
+                out.push((h.finish(), line.len()));
+            }
+        }
+        out.sort_unstable();
+        out
+    };
+    let (a, b) = (lines(&env("DISK_STORE")), lines(&env("DISK_CONTROL")));
+    let same = a == b;
+    let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count() + a.len().abs_diff(b.len());
+    out(&json!({
+        "what": "The export of a store with pieces and of its control store with none: the same lines (crates/core/src/disk.rs, test `same_export`). Lines compared by a hash and their length, sorted. No text.",
+        "lines": [a.len(), b.len()], "bytes": [a.iter().map(|x| x.1 as u64).sum::<u64>(), b.iter().map(|x| x.1 as u64).sum::<u64>()],
+        "same": same, "places_that_differ": differ,
+    }));
+    assert!(same, "the exports differ in {differ} places");
+}
