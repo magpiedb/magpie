@@ -1135,7 +1135,7 @@ fn log_record(seq: u64, json: &str) -> Vec<u8> {
 /// levels (its record is 127). A store that has or makes pieces reads a record span by span: a span of 126 levels,
 /// the deepest that an older build took as JSON (a package call, a request, an import line). One level more is
 /// the error of `main`, "record N is whole but cannot be read": so a store of an older build with a span of 124 to
-/// 126 levels in its log does not open after a crash when it has no pieces, as before this change.
+/// 126 levels in its log does not open after a crash when it has no pieces, as with the code of `main` (`4adb084`).
 #[test]
 fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> {
     let _together = together();

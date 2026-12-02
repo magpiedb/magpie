@@ -12,7 +12,8 @@ bugs in the code of the server run the tests of the server). 51 to 61 are of the
 value that Rust code builds (the count after a step that calls itself, the count on the JSON, a query that is not
 asked; 60 is gone with its code, the 200-level reader of the write log). 62 to 68 are of the fourth review: the
 limit of a filter (32), the depth rule before every other return, the bound of 100 levels for a log record, the
-thread that reads the log (a debug run), the stored events that cannot be read. A test of `depth` that overflows its
+thread that reads the log (a debug run), the stored events that cannot be read. 69 and 70 are of the fifth review:
+a delete and a drop whose record is in the log and in no commit (the open must do them, not pass them by). A test of `depth` that overflows its
 stack stops the test process: that run is then "stopped", not FAILED.
 Usage: plant-3a1.py <repo> <out.json>   (ONLY=3,14 for some of the bugs)
 Nothing else may build in the checkout while it runs. About 2.5 minutes for each bug."""
@@ -228,6 +229,10 @@ BUGS = [
         (SPAN, "        let events = match d.get_first(self.events).and_then(|v| v.as_str()) {", "        let events = match d.get_first(self.events).and_then(|v| v.as_str()).filter(|t| crate::json::from_str(t).is_ok()) {")], ["unit"]),
     ("fourth review: a delete answers `ReadOnly` before it asks the depth of its filter", [
         (DELETE, '        if let DeleteTraces::Filter(tf) = what {\n            tf.check_depth("delete: ")?;\n        }\n        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;', '        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        if let DeleteTraces::Filter(tf) = what {\n            tf.check_depth("delete: ")?;\n        }')], DEPTH),
+    ("fifth review: the open passes by the record of a delete that no commit knows (a crash before the first commit of the delete)", [
+        (STORE, "                        w.delete_traces(&what, seq)?;\n                        continue;", "                        let _ = &what;\n                        continue;")], ["depth"]),
+    ("fifth review: the open passes by the record of a drop by time that no commit knows", [
+        (STORE, "                        w.drop_old(cutoff, seq)?;\n                        continue;", "                        let _ = cutoff;\n                        continue;")], ["depth"]),
 ]
 
 
