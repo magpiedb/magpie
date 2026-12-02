@@ -15,19 +15,20 @@ RUNS = [
     ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "wal::"]),
     ("record_memory", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "record_memory"]),
     ("references", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "references"]),
-    # Two seeds in five have blocks of 64 or 700 bytes (`record_block` in tests/model.rs): seed 1 has 64, seed 3 has
-    # 700. One seed each (MODEL_SEED), not the 32 of `model_small`: on a busy disk the whole test took 4 minutes for
-    # each bug. (Bugs 1 to 3 were run with the whole `model_small` before that; their rows say so.)
-    ("model_seed_1", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_small"], {"MODEL_SEED": "1"}),
-    ("model_seed_3", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_small"], {"MODEL_SEED": "3"}),
+    # In a build with the test feature `test-record-blocks`, two seeds in five have blocks of 64 or 700 bytes
+    # (`record_block` in tests/model.rs): seed 1 has 64, seed 3 has 700. One seed each (MODEL_SEED), not the 32 of
+    # `model_small`: on a busy disk the whole test took 4 minutes for each bug. (Bugs 1 to 3 were run with the whole
+    # `model_small` before that, in a build where the size worked without the feature; their rows say so.)
+    ("model_seed_1", ["cargo", "test", "--release", "-p", "magpiedb", "--features", "test-record-blocks", "--test", "model", "model_small"], {"MODEL_SEED": "1"}),
+    ("model_seed_3", ["cargo", "test", "--release", "-p", "magpiedb", "--features", "test-record-blocks", "--test", "model", "model_small"], {"MODEL_SEED": "3"}),
 ]
-WAL = "crates/core/src/wal.rs"
+WAL, STORE = "crates/core/src/wal.rs", "crates/core/src/store.rs"
 SEAL = "                let full = std::mem::replace(&mut self.last, Vec::with_capacity(self.block));"
 CAPACITY = "                let capacity = (self.last.capacity() * 2).max(self.last.len() + take).min(self.block);"
 
 BUGS = [
     ("the fix taken out: a record is one buffer that grows by doubling (a block has no size limit)", [
-        (WAL, "        let block = match testing::RECORD_BLOCK.get() {\n            0 => BLOCK,", "        let block = match testing::RECORD_BLOCK.get() {\n            0 => usize::MAX,")]),
+        (WAL, "        let block = match testing::record_block() {\n            0 => BLOCK,", "        let block = match testing::record_block() {\n            0 => usize::MAX,")]),
     ("a block after the first one starts empty and grows by doubling: it is copied as it grows", [
         (WAL, SEAL, "                let full = std::mem::take(&mut self.last);")]),
     ("the first block grows past the block size", [
@@ -56,6 +57,12 @@ BUGS = [
         (WAL, "                    let (at, mark) = (buf.len(), buf.mark());", "                    let (at, mark) = (buf.mark().1, buf.mark());")]),
     ("the test switch of the block size does nothing (so the model test has no record of many blocks)", [
         (WAL, "            n => n.max(HEADER), // the header of a record is in its first block", "            _ => BLOCK,")]),
+    # The review of ANU-80 (findings 1 and 4).
+    ("the size of the blocks is set in an ordinary build too (the gate of the test feature taken out)", [
+        (STORE, "        if RECORD_BLOCK_SWITCH {\n            RECORD_BLOCK.get()", "        if true {\n            RECORD_BLOCK.get()")]),
+    ("`testing::FAIL_APPEND` writes half of the first block only (the hook before the review): no test of an append that fails after whole blocks", [
+        (WAL, "                let res = whole.iter().try_for_each(|block| (&*self.file).write_all(block)).and_then(|()| (&*self.file).write_all(&last[..last.len() / 2]));",
+         "                let res = (&*self.file).write_all(&blocks[0][..blocks[0].len() / 2]);\n                let _ = (last, whole);")]),
 ]
 
 

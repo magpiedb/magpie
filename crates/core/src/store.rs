@@ -732,6 +732,25 @@ pub mod testing {
         /// hash of the piece with these bytes. A test gives two unequal pieces one hash with it (3.3).
         pub static PIECE_HASH: std::cell::Cell<Option<fn(&[u8]) -> Option<u128>>> = const { std::cell::Cell::new(None) };
     }
+    /// The size of the blocks of a log record can be set: `RECORD_BLOCK` and MAGPIE_TESTING_RECORD_BLOCK work. Only in
+    /// a build with the test feature `test-record-blocks` (and in the unit tests of this crate).
+    pub const RECORD_BLOCK_SWITCH: bool = cfg!(any(test, feature = "test-record-blocks"));
+    /// The words that only a build with the test feature `test-record-blocks` has in its file (`release-check.sh`).
+    #[cfg(feature = "test-record-blocks")]
+    pub static RECORD_BLOCK_MARK: &str = "magpiedb-built-with-test-feature:test-record-blocks";
+    /// The size of the blocks of the next log record of this thread that `RECORD_BLOCK` sets: 0 (the size of the
+    /// product) in an ordinary build. Read for every record, so a build with the feature keeps its mark.
+    pub(crate) fn record_block() -> usize {
+        #[cfg(feature = "test-record-blocks")]
+        if std::hint::black_box(RECORD_BLOCK_MARK).is_empty() {
+            return 0;
+        }
+        if RECORD_BLOCK_SWITCH {
+            RECORD_BLOCK.get()
+        } else {
+            0
+        }
+    }
     /// The test feature `pieces-default` of this crate is on: `Options::default().pieces` is true, and every store
     /// starts with `CUT_TEXTS` on. For runs of whole test suites only. A release must never have it:
     /// `.github/release-check.sh` looks for `TEST_FEATURE_MARK` in the built library.
@@ -863,8 +882,10 @@ pub mod testing {
         /// The size of the blocks that hold the bytes of a record of the write log that this thread makes
         /// (`wal::Bytes`). 0: the size of the product, `wal::BLOCK`. With a small size, records of a few spans
         /// are in many blocks, and spans go over the edges of blocks (the model test; the crash test). The start
-        /// value of a thread: `MAGPIE_TESTING_RECORD_BLOCK=<bytes>`.
-        pub static RECORD_BLOCK: std::cell::Cell<usize> = std::cell::Cell::new(std::env::var("MAGPIE_TESTING_RECORD_BLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        /// value of a thread: `MAGPIE_TESTING_RECORD_BLOCK=<bytes>`. ONLY in a build with the test feature
+        /// `test-record-blocks` (`RECORD_BLOCK_SWITCH`): an ordinary build reads no variable and makes every
+        /// record in blocks of `wal::BLOCK`, whatever this says (`record_block`).
+        pub static RECORD_BLOCK: std::cell::Cell<usize> = std::cell::Cell::new(if RECORD_BLOCK_SWITCH { std::env::var("MAGPIE_TESTING_RECORD_BLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(0) } else { 0 });
         /// The writer thread of a store that this thread opens gets an error (not a panic) in its first batch of
         /// spans, after it gave the first span of the batch to the index.
         pub static FAIL_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

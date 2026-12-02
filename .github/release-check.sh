@@ -1,7 +1,9 @@
 #!/bin/sh
-# A release must never be built with a test feature of magpiedb (`pieces-default`, crates/core/Cargo.toml: with it
-# `Options::default().pieces` is true and every store cuts its long texts). A library built with the feature has a
-# mark in its file (`testing::TEST_FEATURE_MARK`, crates/core/src/store.rs). This script refuses such a file.
+# A release must never be built with a test feature of magpiedb (crates/core/Cargo.toml): `pieces-default` (with it
+# `Options::default().pieces` is true and every store cuts its long texts) or `test-record-blocks` (with it
+# MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record). A library built with one has a mark in
+# its file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, crates/core/src/store.rs). This script
+# refuses such a file.
 #
 #   .github/release-check.sh <file> ...     each file is a built library (.node, .so, .dylib, .dll) or a wheel (.whl).
 #                                           Exit 1 when one of them has the mark. A file that is not there: exit 2.
@@ -10,7 +12,7 @@
 #                                           default feature of the crate. Exit 1 if one does. Can stand before files.
 #   .github/release-check.sh --self-test    the proof that the check works (the CI job
 #                                           `a_release_refuses_the_test_feature`): builds the Node binding without the
-#                                           feature (must pass) and with it (must be refused). Two release builds.
+#                                           features (must pass) and with each (must be refused). Three release builds.
 set -eu
 MARK='magpiedb-built-with-test-feature:'
 cd_root() { cd "$(dirname "$0")/.."; }
@@ -18,6 +20,7 @@ cd_root() { cd "$(dirname "$0")/.."; }
 manifests() {
   (cd_root && cargo metadata --no-deps --format-version 1) | python3 -c '
 import json, sys
+TEST = ["pieces-default", "test-record-blocks"]  # the test features of magpiedb
 bad = []
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == "magpiedb":
@@ -27,14 +30,13 @@ for p in json.load(sys.stdin)["packages"]:
             if f not in seen:
                 seen.add(f)
                 on += p["features"].get(f, [])
-        if "pieces-default" in seen:
-            bad.append("magpiedb: pieces-default is a default feature")
+        bad += ["magpiedb: " + t + " is a default feature" for t in TEST if t in seen]
     for d in p["dependencies"]:
-        if d["name"] == "magpiedb" and "pieces-default" in d["features"]:
-            bad.append(p["name"] + ": its dependency on magpiedb turns pieces-default on")
+        if d["name"] == "magpiedb":
+            bad += [p["name"] + ": its dependency on magpiedb turns " + t + " on" for t in TEST if t in d["features"]]
     for name, turns_on in p["features"].items():
-        if p["name"] != "magpiedb" and any(t.endswith("magpiedb/pieces-default") for t in turns_on):
-            bad.append(p["name"] + ": its feature " + name + " turns pieces-default on")
+        if p["name"] != "magpiedb":
+            bad += [p["name"] + ": its feature " + name + " turns " + t + " on" for t in TEST if any(x.endswith("magpiedb/" + t) for x in turns_on)]
 for b in bad:
     print("release-check: " + b + ". Never release it.")
 sys.exit(1 if bad else 0)'
@@ -66,12 +68,14 @@ case "${1:-}" in
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
     cargo build --release -p magpie-node
     "$me" --manifests "$(lib target)"
-    cargo build --release -p magpie-node --features magpiedb/pieces-default --target-dir target/test-feature
-    if "$me" "$(lib target/test-feature)"; then
-      echo "release-check: SELF-TEST FAILED: a library built with pieces-default was not refused"
-      exit 1
-    fi
-    echo "release-check: self-test passed: a library built with pieces-default is refused, one built without it is not"
+    for feature in pieces-default test-record-blocks; do
+      cargo build --release -p magpie-node --features magpiedb/$feature --target-dir target/test-feature-$feature
+      if "$me" "$(lib target/test-feature-$feature)"; then
+        echo "release-check: SELF-TEST FAILED: a library built with $feature was not refused"
+        exit 1
+      fi
+    done
+    echo "release-check: self-test passed: a library built with pieces-default or with test-record-blocks is refused, one built without them is not"
     ;;
   --manifests)
     shift

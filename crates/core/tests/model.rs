@@ -3815,8 +3815,12 @@ fn big_from(seed: u64) -> usize {
 }
 
 /// The size of the blocks of a log record for the stores of this seed (`testing::RECORD_BLOCK`). 0: the size of the
-/// product. With MAGPIE_TESTING_RECORD_BLOCK set, that size for every seed.
+/// product. With MAGPIE_TESTING_RECORD_BLOCK set, that size for every seed. Only in a build with the test feature
+/// `test-record-blocks` (`testing::RECORD_BLOCK_SWITCH`): an ordinary build makes every record in blocks of 1 MiB.
 fn record_block(seed: u64) -> usize {
+    if !testing::RECORD_BLOCK_SWITCH {
+        return 0;
+    }
     match std::env::var("MAGPIE_TESTING_RECORD_BLOCK").ok().and_then(|v| v.parse().ok()) {
         Some(n) => n,
         None => [0, 64, 0, 700, 0][(seed % 5) as usize],
@@ -3861,8 +3865,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // differs fails the commit, and so the case. `print_read_back` has the counts.
     testing::READ_BACK.set(true);
     // The bytes of a record of the write log are in blocks (ANU-80, `wal::Bytes`): of 1 MiB in the product, which no
-    // record of this test fills. For two seeds in five the blocks are small, so that records have many blocks and
-    // spans lie over their edges: in the file, in the references, in a crash copy.
+    // record of this test fills. In a build with the test feature `test-record-blocks`, for two seeds in five the
+    // blocks are small, so that records have many blocks and spans lie over their edges: in the file, in the
+    // references, in a crash copy (`cargo test -p magpiedb --features test-record-blocks`, docs/agents/commands.md).
     testing::RECORD_BLOCK.set(record_block(seed));
     // (With `cut` off the switch stays as the thread has it: off, or on when the whole suite runs with
     // MAGPIE_TESTING_CUT_TEXTS=1. Then every case of this file cuts its texts of 256 bytes or more.)

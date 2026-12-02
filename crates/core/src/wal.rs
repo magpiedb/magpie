@@ -185,13 +185,14 @@ pub(crate) struct Bytes {
     full: Vec<Vec<u8>>,
     last: Vec<u8>,
     len: usize,
-    /// `BLOCK`, or `testing::RECORD_BLOCK`.
+    /// `BLOCK`, or `testing::RECORD_BLOCK` in a build with the test feature `test-record-blocks`.
     block: usize,
 }
 
 impl Bytes {
     fn new() -> Bytes {
-        let block = match testing::RECORD_BLOCK.get() {
+        // `record_block` is 0 in an ordinary build: a test size only with the test feature `test-record-blocks`.
+        let block = match testing::record_block() {
             0 => BLOCK,
             n => n.max(HEADER), // the header of a record is in its first block
         };
