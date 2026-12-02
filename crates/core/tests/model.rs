@@ -4340,8 +4340,9 @@ impl Gen {
             form = 0; // other texts would change the fact part (has input, has output)
         }
         let tag = |g: &mut Gen| format!("copy {} ", g.r3.next() % 1_000_000);
-        // Half of the new texts are longer than a summary keeps: a list with long previews reads them.
-        let longer = |g: &mut Gen, t: String| if g.r3.chance(50) { t + &" more words".repeat(KEPT_PREVIEW_CHARS / 10) } else { t };
+        // Most new texts are longer than a summary keeps: a list with long previews reads them, and meets the other
+        // copy when it lies first in the index (about half of the times: `COPY_TIES[1]`).
+        let longer = |g: &mut Gen, t: String| if g.r3.chance(85) { t + &" more words".repeat(KEPT_PREVIEW_CHARS / 10) } else { t };
         match form {
             0 => {
                 s.name = tag(self);
@@ -4376,7 +4377,7 @@ impl Gen {
                 if s.ended_at.is_some_and(|e| e < s.started_at) {
                     s.ended_at = Some(s.started_at);
                 }
-                if !s.input.is_empty() && self.r3.chance(50) {
+                if !s.input.is_empty() && self.r3.chance(80) {
                     let new = tag(self) + &s.input;
                     s.input = longer(self, new);
                 }
