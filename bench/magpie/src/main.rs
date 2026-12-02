@@ -33,6 +33,11 @@ mod repeats;
 const COMMIT_EVERY_BYTES: u64 = 64 << 20; // same as bench/tantivy
 const BATCH: usize = 1000;
 const RUNS: usize = 8;
+/// The runs of each query: 8, or `MAGPIE_BENCH_RUNS` for a run that checks answers only (a store whose text queries
+/// take minutes; never for a timed result: its times are then of fewer runs, and the result file says how many).
+fn runs() -> usize {
+    std::env::var("MAGPIE_BENCH_RUNS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(RUNS)
+}
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -417,10 +422,10 @@ fn median(v: &[f64]) -> f64 {
     v.sort_by(f64::total_cmp);
     v[v.len() / 2]
 }
-/// 8 timed runs of `run` (API call + decoding), each result checked outside the timer.
+/// 8 timed runs of `run` (API call + decoding; `runs()`), each result checked outside the timer.
 fn bench<T>(run: impl Fn() -> T, check: impl Fn(&T) -> Result<String, String>) -> Value {
     let (mut times, mut note, mut ok) = (Vec::new(), String::new(), true);
-    for _ in 0..RUNS {
+    for _ in 0..runs() {
         let t = Instant::now();
         let r = run();
         times.push(ms(t));
@@ -556,7 +561,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         }
         (median(&t), t[0], t.iter().cloned().fold(0.0, f64::max), bytes, err)
     };
-    let runs: Vec<_> = (0..RUNS).map(|_| q4_run()).collect();
+    let runs: Vec<_> = (0..runs()).map(|_| q4_run()).collect();
     let err = runs.iter().find_map(|r| r.4.clone());
     q.insert("Q4".into(), json!({
         "ok": err.is_none(), "cold_ms": runs[0].0, "warm_ms": runs[1..].iter().map(|r| r.0).collect::<Vec<_>>(),
@@ -656,7 +661,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             "checks": checks.iter().map(|(n, ok, note)| json!({"name": n, "ok": ok, "note": note})).collect::<Vec<_>>(),
         }) } else { Value::Null },
         "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
-        "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "queries": q,
+        "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "runs_per_query": self::runs(), "queries": q,
         // null: no mask policy. Else the rules of the policy and how many matches each replaced in the load.
         "mask": ing["mask"],
         // true: the stores were opened with `Options::pieces` (PIECES=1): a repeated piece of a long text is kept once.
@@ -952,6 +957,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
     for (k, v) in &q {
         result["queries"][k] = v.clone();
     }
+    result["runs_per_query_extra"] = json!(runs());
     result["extra"] = json!({
         "extra_seconds": ext["extra_seconds"], "span_upserts": ext["span_upserts"], "scores": ext["scores"], "commits": ext["commits"],
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
