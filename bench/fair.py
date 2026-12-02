@@ -1,9 +1,12 @@
 # The strong Q4 check of bench/fair.mjs for the Python harnesses (bench/chdb, bench/python); keep the two the same.
 # bench/q4-ref.mjs writes <data>/q4-ref.ndjson: the data lines of the traces in truth.q4_traces, checked against the
 # truth's counts and bytes. Every span read back must be one of its trace's lines with all 14 fields EQUAL
-# (str ==, int ==, None), and no span twice or missing. Run it OUTSIDE the timed part.
+# (str ==, integers exactly, None), and no span twice or missing. Run it OUTSIDE the timed part.
+import decimal
 import json
+import math
 import os
+import re
 import subprocess
 
 FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
@@ -29,10 +32,33 @@ def load_q4_ref(data_dir):
     return ref
 
 
-def _norm(f, v):
-    if v is None:
+_INT_STR = re.compile(r'-?(0|[1-9][0-9]*)')
+
+
+def _int_of(v):
+    """An integer field read back, or None when it is not an integer: bool, '', fractions, nan and inf are refused
+    BEFORE any conversion (int(True) is 1, int(1.9) is 1). A driver string of digits is parsed on purpose. A float or
+    Decimal with an integer value passes (JS cannot tell 1.0 from 1, so fair.mjs cannot refuse it either)."""
+    if isinstance(v, bool):
         return None
-    return int(v) if f in NUM else v
+    if isinstance(v, int):
+        return v
+    if isinstance(v, str):
+        return int(v) if _INT_STR.fullmatch(v) else None
+    if isinstance(v, float):
+        return int(v) if math.isfinite(v) and v.is_integer() and abs(v) <= 2 ** 53 else None
+    if isinstance(v, decimal.Decimal):
+        return int(v) if v.is_finite() and v == v.to_integral_value() else None
+    return None
+
+
+def _same(f, got, want):
+    if got is None or want is None:
+        return got is None and want is None
+    if f in NUM:
+        g = _int_of(got)
+        return g is not None and type(want) is int and g == want
+    return type(got) is str and got == want
 
 
 def check_q4_trace(ref, rows, t):
@@ -50,7 +76,6 @@ def check_q4_trace(ref, rows, t):
             return False, f"trace {tid}: span {s.get('spanId')} is not in the trace or comes twice"
         seen.add(s['spanId'])
         for f in FIELDS:
-            v = _norm(f, s.get(f))
-            if v != want[f] or type(v) is not type(want[f]):
+            if not _same(f, s.get(f), want[f]):
                 return False, f"trace {tid} span {s['spanId']}: {f} differs from the data"
     return True, ''

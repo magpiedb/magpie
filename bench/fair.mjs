@@ -15,7 +15,7 @@ export const resultFile = name => {
 
 // Q4, strong check, value by value. bench/q4-ref.mjs writes data/<profile>/q4-ref.ndjson: the data lines of the
 // traces in truth.q4_traces, checked against the truth's span counts and bytes. Every span a harness reads back must
-// be one of its trace's lines, with all 14 fields EQUAL (strings ===, numbers as numbers, null as null), and no span
+// be one of its trace's lines, with all 14 fields EQUAL (strings ===, integers exactly, null as null), and no span
 // twice or missing. A byte count alone is weaker: a changed letter keeps the length. Run it OUTSIDE the timed part.
 // Call useQ4Ref(dataDir) once before the queries (it makes the file if it is missing).
 export const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
@@ -37,7 +37,24 @@ export const useQ4Ref = dataDir => {
     t.spans.set(o.spanId, o);
   }
 };
-const norm = (f, v) => (v === undefined || v === null ? null : NUM.has(f) ? Number(v) : v);
+// An integer field read back, as a BigInt, or undefined when it is not an integer. Booleans, '', fractions, NaN and
+// Infinity are refused BEFORE any conversion (Number(true) is 1 and Number('') is 0). A driver string of digits (pg
+// bigint, ClickHouse Int64 as text) is parsed on purpose. Exact, as the Rust checkers (serde_json Value equality).
+const INT_STR = /^-?(0|[1-9][0-9]*)$/;
+const intOf = v => {
+  if (typeof v === 'bigint') return v;
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? BigInt(v) : undefined;
+  if (typeof v === 'string' && INT_STR.test(v)) return BigInt(v);
+  return undefined;
+};
+const sameValue = (f, got, want) => {
+  if (got === undefined || got === null || want === null) return (got ?? null) === want;
+  if (NUM.has(f)) {
+    const g = intOf(got);
+    return g !== undefined && g === intOf(want);
+  }
+  return got === want; // strings: === is byte for byte
+};
 
 // rows: the spans one engine call returned for trace t (an entry of truth.q4_traces). Returns [ok, why].
 export const checkQ4Trace = (rows, t) => {
@@ -51,8 +68,8 @@ export const checkQ4Trace = (rows, t) => {
     if (!want || seen.has(s.spanId)) return [false, `trace ${t.traceId}: span ${s.spanId} is not in the trace or comes twice`];
     seen.add(s.spanId);
     for (const f of FIELDS) {
-      const v = norm(f, s[f]);
-      if (v !== want[f]) return [false, `trace ${t.traceId} span ${s.spanId}: ${f} differs (${typeof v} of length ${String(v).length}, data: ${typeof want[f]} of length ${String(want[f]).length})`];
+      const v = s[f];
+      if (!sameValue(f, v, want[f])) return [false, `trace ${t.traceId} span ${s.spanId}: ${f} differs (${typeof v} of length ${String(v).length}, data: ${typeof want[f]} of length ${String(want[f]).length})`];
     }
   }
   return [true, ''];
