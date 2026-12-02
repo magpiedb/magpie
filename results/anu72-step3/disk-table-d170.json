@@ -1,0 +1,184 @@
+{
+ "real-lmcache-new": {
+  "3b2": {
+   "disk": 61386571,
+   "stored_docs_compressed": 15488959,
+   "stored_input_output_before_compression": 121931031,
+   "stored_previews_before_compression": 483112,
+   "index_of_input_output": 37168653,
+   "index_of_W": 2833485,
+   "index_of_stitches": 837936,
+   "index_of_r_piece": 332704,
+   "piece_columns": 632860,
+   "rest": 4091974
+  },
+  "now": {
+   "disk": 61386531,
+   "stored_docs_compressed": 15488959,
+   "stored_input_output_before_compression": 121931031,
+   "stored_previews_before_compression": 483112,
+   "index_of_input_output": 37168653,
+   "index_of_W": 2833485,
+   "index_of_stitches": 837936,
+   "index_of_r_piece": 332704,
+   "piece_columns": 632860,
+   "rest": 4091934
+  }
+ },
+ "real-wildchat": {
+  "3b2": {
+   "disk": 589238176,
+   "stored_docs_compressed": 196214200,
+   "stored_input_output_before_compression": 629038068,
+   "stored_previews_before_compression": 18595525,
+   "index_of_input_output": 270836801,
+   "index_of_W": 18933750,
+   "index_of_stitches": 1027315,
+   "index_of_r_piece": 1549169,
+   "piece_columns": 3553740,
+   "rest": 97123201
+  },
+  "now": {
+   "disk": 589229484,
+   "stored_docs_compressed": 196214200,
+   "stored_input_output_before_compression": 629038068,
+   "stored_previews_before_compression": 18595525,
+   "index_of_input_output": 270836801,
+   "index_of_W": 18933750,
+   "index_of_stitches": 1027315,
+   "index_of_r_piece": 1549169,
+   "piece_columns": 3553740,
+   "rest": 97114509
+  }
+ },
+ "real-swe-smith": {
+  "3b2": {
+   "disk": 345682271,
+   "stored_docs_compressed": 97010725,
+   "stored_input_output_before_compression": 696661596,
+   "stored_previews_before_compression": 5246410,
+   "index_of_input_output": 189789367,
+   "index_of_W": 18066544,
+   "index_of_stitches": 5458550,
+   "index_of_r_piece": 2885606,
+   "piece_columns": 3590216,
+   "rest": 28881263
+  },
+  "now": {
+   "disk": 345681613,
+   "stored_docs_compressed": 97010725,
+   "stored_input_output_before_compression": 696661596,
+   "stored_previews_before_compression": 5246410,
+   "index_of_input_output": 189789367,
+   "index_of_W": 18066544,
+   "index_of_stitches": 5458550,
+   "index_of_r_piece": 2885606,
+   "piece_columns": 3590216,
+   "rest": 28880605
+  }
+ },
+ "small": {
+  "3b2": {
+   "disk": 532055124,
+   "stored_docs_compressed": 166012986,
+   "stored_input_output_before_compression": 681725891,
+   "stored_previews_before_compression": 38356000,
+   "index_of_input_output": 208201458,
+   "index_of_W": 35104850,
+   "index_of_stitches": 10217784,
+   "index_of_r_piece": 2652380,
+   "piece_columns": 5479620,
+   "rest": 104386046
+  },
+  "now": {
+   "disk": 532062719,
+   "stored_docs_compressed": 166012986,
+   "stored_input_output_before_compression": 681725891,
+   "stored_previews_before_compression": 38356000,
+   "index_of_input_output": 208201458,
+   "index_of_W": 35104850,
+   "index_of_stitches": 10217784,
+   "index_of_r_piece": 2652380,
+   "piece_columns": 5479620,
+   "rest": 104393641
+  }
+ },
+ "real-swe-smith-full-history": {
+  "3b2": {
+   "disk": 763659207,
+   "stored_docs_compressed": 104069879,
+   "stored_input_output_before_compression": 1034300557,
+   "stored_previews_before_compression": 35982460,
+   "index_of_input_output": 285969934,
+   "index_of_W": 191083810,
+   "index_of_stitches": 130276733,
+   "index_of_r_piece": 11693746,
+   "piece_columns": 12337111,
+   "rest": 28227994
+  },
+  "now": {
+   "disk": 763659133,
+   "stored_docs_compressed": 104069879,
+   "stored_input_output_before_compression": 1034300557,
+   "stored_previews_before_compression": 35982460,
+   "index_of_input_output": 285969934,
+   "index_of_W": 191083810,
+   "index_of_stitches": 130276733,
+   "index_of_r_piece": 11693746,
+   "piece_columns": 12337111,
+   "rest": 28227920
+  }
+ },
+ "real-lmcache": {
+  "3b2": {
+   "disk": 130342093,
+   "stored_docs_compressed": 17516931,
+   "stored_input_output_before_compression": 178747101,
+   "stored_previews_before_compression": 5108901,
+   "index_of_input_output": 54106810,
+   "index_of_W": 32516230,
+   "index_of_stitches": 17860626,
+   "index_of_r_piece": 2345250,
+   "piece_columns": 1835353,
+   "rest": 4160893
+  },
+  "now": {
+   "disk": 130341577,
+   "stored_docs_compressed": 17516931,
+   "stored_input_output_before_compression": 178747101,
+   "stored_previews_before_compression": 5108901,
+   "index_of_input_output": 54106810,
+   "index_of_W": 32516230,
+   "index_of_stitches": 17860626,
+   "index_of_r_piece": 2345250,
+   "piece_columns": 1835353,
+   "rest": 4160377
+  }
+ },
+ "heavy": {
+  "3b2": {
+   "disk": 1206061952,
+   "stored_docs_compressed": 406545987,
+   "stored_input_output_before_compression": 1314941258,
+   "stored_previews_before_compression": 11702200,
+   "index_of_input_output": 421986870,
+   "index_of_W": 303077183,
+   "index_of_stitches": 47139484,
+   "index_of_r_piece": 8719377,
+   "piece_columns": 4109663,
+   "rest": 14483388
+  },
+  "now": {
+   "disk": 1206061377,
+   "stored_docs_compressed": 406545987,
+   "stored_input_output_before_compression": 1314941258,
+   "stored_previews_before_compression": 11702200,
+   "index_of_input_output": 421986870,
+   "index_of_W": 303077183,
+   "index_of_stitches": 47139484,
+   "index_of_r_piece": 8719377,
+   "piece_columns": 4109663,
+   "rest": 14482813
+  }
+ }
+}
