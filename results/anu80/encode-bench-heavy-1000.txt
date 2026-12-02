@@ -1,0 +1,34 @@
+# magpie-bench encode-bench data/heavy/spans.ndjson 4000 1000 9 (the scratch bench of scratch.diff). For the direction only: load { 13.65 13.65 11.15 }, other builds and tests ran. Two passes over every row.
+spans 4000 batches 4 of 1000; record bytes 151815608; input+output bytes 150046504 (98.8% of the record); bytes that need an escape 19514 (one in 7689)
+no refs, today (buffer from 16 bytes, 1 checksum pass)     best    70.10 ms  median    76.87 ms  page faults in a round   9273
+no refs, the buffer at its exact size at once              best    47.32 ms  median    57.07 ms  page faults in a round      8
+refs, today (buffer from 16 bytes, 2 checksum passes)      best    60.66 ms  median    66.18 ms  page faults in a round   9322
+refs, the buffer at its exact size at once                 best    61.26 ms  median    78.75 ms  page faults in a round      8
+refs, 1 checksum pass (combine)                            best    63.65 ms  median    69.49 ms  page faults in a round   9164
+refs, 1 checksum pass + the buffer at its size             best    52.51 ms  median    63.10 ms  page faults in a round      8
+no refs, the draft of the blocks                           best    50.52 ms  median    57.48 ms  page faults in a round    305
+refs, the draft of the blocks                              best    53.71 ms  median    55.31 ms  page faults in a round     14
+no refs, ANU-80 (blocks of 1 MiB)                          best    48.21 ms  median    53.30 ms  page faults in a round      0
+refs, ANU-80 (blocks of 1 MiB, 2 checksum passes)          best    54.88 ms  median    59.83 ms  page faults in a round   1885
+part: one checksum pass over the records                   best     1.97 ms  median     2.60 ms  page faults in a round      0
+part: one copy of the records (alloc + memcpy)             best     2.79 ms  median     3.27 ms  page faults in a round      0
+part: input+output as JSON strings, serde_json             best    46.14 ms  median    50.87 ms  page faults in a round   2036
+part: input+output as JSON strings, 8 bytes at a time      best    15.98 ms  median    16.53 ms  page faults in a round   1017
+part: the spans with empty input and output (+ a clone)    best     5.16 ms  median     5.90 ms  page faults in a round      0
+
+no refs, today (buffer from 16 bytes, 1 checksum pass)     best    64.35 ms  median    72.83 ms  page faults in a round  10031
+no refs, the buffer at its exact size at once              best    48.82 ms  median    54.72 ms  page faults in a round    284
+refs, today (buffer from 16 bytes, 2 checksum passes)      best    73.79 ms  median    81.86 ms  page faults in a round  11473
+refs, the buffer at its exact size at once                 best    59.24 ms  median    67.15 ms  page faults in a round    276
+refs, 1 checksum pass (combine)                            best    70.57 ms  median    81.59 ms  page faults in a round   6911
+refs, 1 checksum pass + the buffer at its size             best    58.26 ms  median    61.34 ms  page faults in a round    284
+no refs, the draft of the blocks                           best    56.86 ms  median    68.20 ms  page faults in a round      0
+refs, the draft of the blocks                              best    62.01 ms  median    72.78 ms  page faults in a round      0
+no refs, ANU-80 (blocks of 1 MiB)                          best    52.59 ms  median    57.56 ms  page faults in a round      0
+refs, ANU-80 (blocks of 1 MiB, 2 checksum passes)          best    49.64 ms  median    54.55 ms  page faults in a round      0
+part: one checksum pass over the records                   best     2.01 ms  median     2.38 ms  page faults in a round      0
+part: one copy of the records (alloc + memcpy)             best     2.80 ms  median     3.18 ms  page faults in a round      0
+part: input+output as JSON strings, serde_json             best    44.77 ms  median    49.89 ms  page faults in a round      0
+part: input+output as JSON strings, 8 bytes at a time      best    14.50 ms  median    14.97 ms  page faults in a round      0
+part: the spans with empty input and output (+ a clone)    best     5.30 ms  median     6.78 ms  page faults in a round      0
+

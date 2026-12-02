@@ -1,0 +1,578 @@
+diff --git a/bench/magpie/Cargo.toml b/bench/magpie/Cargo.toml
+index beceab8..8552443 100644
+--- a/bench/magpie/Cargo.toml
++++ b/bench/magpie/Cargo.toml
+@@ -12,6 +12,7 @@ tantivy.workspace = true
+ serde.workspace = true
+ serde_json.workspace = true
+ libc = "0.2"
++crc32fast = "1"
+ # repeats.rs compresses text the way the doc store does. Already in the tree (tantivy uses it).
+ zstd = "0.14"
+ # pieces.rs writes the needles of real data sets as a SHA-256 hash. Already in the tree (the server's TLS uses it).
+diff --git a/bench/magpie/src/main.rs b/bench/magpie/src/main.rs
+index 2f8416e..2726e9b 100644
+--- a/bench/magpie/src/main.rs
++++ b/bench/magpie/src/main.rs
+@@ -30,8 +30,448 @@ use serde_json::{json, Value};
+ mod pieces;
+ mod repeats;
+ 
++
++// SCRATCH (ANU-80, not committed): where the bytes are.
++mod probe {
++    use std::alloc::{GlobalAlloc, Layout, System};
++    use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
++    pub static LIVE: AtomicI64 = AtomicI64::new(0);
++    pub static PEAK: AtomicI64 = AtomicI64::new(0);
++    /// Live blocks of 1 MiB and more, by log2 of the size (20..=40), count and bytes.
++    pub static BIG_N: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
++    pub static BIG_B: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
++    /// How many blocks of 1 MiB and more were asked for in all, and how many reallocs of such.
++    pub static BIG_ALLOCS: AtomicU64 = AtomicU64::new(0);
++    pub static BIG_REALLOCS: AtomicU64 = AtomicU64::new(0);
++    pub struct Counting;
++    fn add(n: usize) {
++        let l = LIVE.fetch_add(n as i64, Relaxed) + n as i64;
++        PEAK.fetch_max(l, Relaxed);
++        if n >= 1 << 20 {
++            let b = (usize::BITS - 1 - n.leading_zeros()) as usize - 20;
++            BIG_N[b.min(23)].fetch_add(1, Relaxed);
++            BIG_B[b.min(23)].fetch_add(n as i64, Relaxed);
++        }
++    }
++    fn sub(n: usize) {
++        LIVE.fetch_sub(n as i64, Relaxed);
++        if n >= 1 << 20 {
++            let b = (usize::BITS - 1 - n.leading_zeros()) as usize - 20;
++            BIG_N[b.min(23)].fetch_sub(1, Relaxed);
++            BIG_B[b.min(23)].fetch_sub(n as i64, Relaxed);
++        }
++    }
++    unsafe impl GlobalAlloc for Counting {
++        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
++            if l.size() >= 1 << 20 { BIG_ALLOCS.fetch_add(1, Relaxed); }
++            add(l.size());
++            unsafe { System.alloc(l) }
++        }
++        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
++            if l.size() >= 1 << 20 { BIG_ALLOCS.fetch_add(1, Relaxed); }
++            add(l.size());
++            unsafe { System.alloc_zeroed(l) }
++        }
++        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
++            sub(l.size());
++            unsafe { System.dealloc(p, l) }
++        }
++        unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
++            if new >= 1 << 20 { BIG_REALLOCS.fetch_add(1, Relaxed); }
++            sub(l.size());
++            add(new);
++            unsafe { System.realloc(p, l, new) }
++        }
++    }
++    pub fn os() -> (u64, u64) {
++        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
++        unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, &mut info as *mut _ as *mut libc::rusage_info_t) };
++        (info.ri_phys_footprint, info.ri_resident_size)
++    }
++    /// A line every 50 ms to the file of MAGPIE_PROBE: ms, live heap, footprint, resident, then "log2:count:MiB" of the big blocks.
++    pub fn start() {
++        let Ok(path) = std::env::var("MAGPIE_PROBE") else { return };
++        std::thread::spawn(move || {
++            use std::io::Write;
++            let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
++            let t0 = std::time::Instant::now();
++            loop {
++                let (foot, res) = os();
++                let big: Vec<String> = (0..24).filter(|b| BIG_N[*b].load(Relaxed) != 0).map(|b| format!("{}:{}:{}", b + 20, BIG_N[b].load(Relaxed), BIG_B[b].load(Relaxed) >> 20)).collect();
++                writeln!(f, "{} live={} peak={} foot={} res={} bigallocs={} bigreallocs={} big=[{}]", t0.elapsed().as_millis(), LIVE.load(Relaxed) >> 20, PEAK.load(Relaxed) >> 20, foot >> 20, res >> 20, BIG_ALLOCS.load(Relaxed), BIG_REALLOCS.load(Relaxed), big.join(" ")).unwrap();
++                f.flush().unwrap();
++                std::thread::sleep(std::time::Duration::from_millis(50));
++            }
++        });
++    }
++}
++#[global_allocator]
++static ALLOC: probe::Counting = probe::Counting;
++
++// SCRATCH (ANU-80, not committed): the ways to make a record of spans, timed.
++mod encbench {
++    use magpiedb::Span;
++    use std::time::Instant;
++    const HEAD: &[u8] = br#"{"Spans":{"replace":false,"spans":["#;
++    const END: &[u8] = b"]}}";
++
++    /// Today (`Wal::encode` with references): a buffer that starts at 16 bytes, a checksum of each span, then one of the whole.
++    pub fn today(spans: &[Span], refs: bool, cap: usize) -> (Vec<u8>, Vec<u32>) {
++        let mut buf = Vec::with_capacity(cap.max(16));
++        buf.resize(16, 0);
++        let mut crcs = Vec::new();
++        buf.extend_from_slice(HEAD);
++        for (i, s) in spans.iter().enumerate() {
++            if i > 0 { buf.push(b','); }
++            let at = buf.len();
++            serde_json::to_writer(&mut buf, s).unwrap();
++            if refs { crcs.push(crc32fast::hash(&buf[at..])); }
++        }
++        buf.extend_from_slice(END);
++        let crc = crc32fast::hash(&buf[16..]);
++        buf[4..8].copy_from_slice(&crc.to_le_bytes());
++        (buf, crcs)
++    }
++
++    /// One pass: the checksum of the record made from the checksums of its parts.
++    pub fn combined(spans: &[Span], cap: usize) -> (Vec<u8>, Vec<u32>) {
++        let mut buf = Vec::with_capacity(cap.max(16));
++        buf.resize(16, 0);
++        let mut crcs = Vec::new();
++        buf.extend_from_slice(HEAD);
++        let mut all = crc32fast::Hasher::new();
++        all.update(HEAD);
++        for (i, s) in spans.iter().enumerate() {
++            if i > 0 { buf.push(b','); all.update(b","); }
++            let at = buf.len();
++            serde_json::to_writer(&mut buf, s).unwrap();
++            let mut one = crc32fast::Hasher::new();
++            one.update(&buf[at..]);
++            all.combine(&one);
++            crcs.push(one.finalize());
++        }
++        buf.extend_from_slice(END);
++        all.update(END);
++        buf[4..8].copy_from_slice(&all.finalize().to_le_bytes());
++        (buf, crcs)
++    }
++
++    /// The bytes of a JSON string as `serde_json` writes them, with a search of 8 bytes at a time for a byte that needs an escape.
++    pub fn fast_str(out: &mut Vec<u8>, s: &str) {
++        const HEX: &[u8; 16] = b"0123456789abcdef";
++        let b = s.as_bytes();
++        out.push(b'"');
++        let (mut start, mut i) = (0, 0);
++        while i < b.len() {
++            // skip 8 bytes at a time while none needs an escape
++            while i + 8 <= b.len() {
++                let w = u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
++                const L: u64 = 0x0101_0101_0101_0101;
++                const H: u64 = 0x8080_8080_8080_8080;
++                let lt20 = w.wrapping_sub(L * 0x20) & !w;
++                let q = w ^ (L * 0x22);
++                let bs = w ^ (L * 0x5c);
++                let hit = (lt20 | (q.wrapping_sub(L) & !q) | (bs.wrapping_sub(L) & !bs)) & H;
++                if hit != 0 { break; }
++                i += 8;
++            }
++            if i >= b.len() { break; }
++            let c = b[i];
++            let esc: Option<&[u8]> = match c {
++                b'"' => Some(b"\\\""), b'\\' => Some(b"\\\\"), b'\n' => Some(b"\\n"), b'\r' => Some(b"\\r"), b'\t' => Some(b"\\t"),
++                0x08 => Some(b"\\b"), 0x0c => Some(b"\\f"), _ => None,
++            };
++            if c < 0x20 || esc.is_some() {
++                out.extend_from_slice(&b[start..i]);
++                match esc {
++                    Some(e) => out.extend_from_slice(e),
++                    None => out.extend_from_slice(&[b'\\', b'u', b'0', b'0', HEX[(c >> 4) as usize], HEX[(c & 15) as usize]]),
++                }
++                start = i + 1;
++            }
++            i += 1;
++        }
++        out.extend_from_slice(&b[start..]);
++        out.push(b'"');
++    }
++
++
++    /// The code of `wal::Bytes` (ANU-80), copied.
++    pub struct Blocks { pub full: Vec<Vec<u8>>, pub last: Vec<u8>, pub len: usize, pub block: usize }
++    impl std::io::Write for Blocks {
++        #[inline]
++        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { self.push(buf); Ok(buf.len()) }
++        #[inline]
++        fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> { self.push(buf); Ok(()) }
++        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
++    }
++    impl Blocks {
++        #[inline]
++        fn push(&mut self, bytes: &[u8]) {
++            self.len += bytes.len();
++            if bytes.len() <= self.last.capacity() - self.last.len() {
++                self.last.extend_from_slice(bytes);
++            } else {
++                self.grow(bytes);
++            }
++        }
++        #[cold]
++        fn grow(&mut self, mut bytes: &[u8]) {
++            while !bytes.is_empty() {
++                if self.last.len() >= self.block {
++                    let full = std::mem::replace(&mut self.last, Vec::with_capacity(self.block));
++                    self.full.push(full);
++                }
++                let take = bytes.len().min(self.block - self.last.len());
++                if take > self.last.capacity() - self.last.len() {
++                    let capacity = (self.last.capacity() * 2).max(self.last.len() + take).min(self.block);
++                    self.last.reserve_exact(capacity - self.last.len());
++                }
++                self.last.extend_from_slice(&bytes[..take]);
++                bytes = &bytes[take..];
++            }
++        }
++        fn blocks(&self) -> impl Iterator<Item = &[u8]> { self.full.iter().chain(std::iter::once(&self.last)).map(Vec::as_slice) }
++        fn mark(&self) -> (usize, usize) { (self.full.len(), self.last.len()) }
++        fn crc_from(&self, (block, at): (usize, usize)) -> u32 {
++            let mut hasher = crc32fast::Hasher::new();
++            for (i, bytes) in self.blocks().enumerate().skip(block) { hasher.update(&bytes[if i == block { at } else { 0 }..]); }
++            hasher.finalize()
++        }
++        pub fn concat(&self) -> Vec<u8> { self.blocks().collect::<Vec<_>>().concat() }
++        fn header(&mut self) -> &mut [u8] { &mut self.full.first_mut().unwrap_or(&mut self.last)[..16] }
++    }
++    /// `Wal::encode` of ANU-80, copied. `passes` 2: refs. 0: no refs.
++    pub fn blocks(spans: &[Span], passes: u8, block: usize) -> (Blocks, Vec<u32>) {
++        let mut buf = Blocks { full: Vec::new(), last: Vec::new(), len: 0, block };
++        buf.push(&[0u8; 16]);
++        let mut crcs = Vec::new();
++        buf.push(HEAD);
++        for (i, s) in spans.iter().enumerate() {
++            if i > 0 { buf.push(b","); }
++            let mark = buf.mark();
++            serde_json::to_writer(&mut buf, s).unwrap();
++            if passes > 0 { crcs.push(buf.crc_from(mark)); }
++        }
++        buf.push(END);
++        let crc = buf.crc_from((0, 16));
++        buf.header()[4..8].copy_from_slice(&crc.to_le_bytes());
++        (buf, crcs)
++    }
++
++
++    /// The earlier draft of the block writer (it measured as fast as a buffer at its size), for a bisect.
++    pub mod draft {
++        use magpiedb::Span;
++        pub struct Blocks { pub full: Vec<Vec<u8>>, pub last: Vec<u8>, pub len: usize, pub block: usize }
++        impl std::io::Write for Blocks {
++            #[inline]
++            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { self.write_all(buf)?; Ok(buf.len()) }
++            #[inline]
++            fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
++                self.len += buf.len();
++                if buf.len() <= self.last.capacity() - self.last.len() {
++                    self.last.extend_from_slice(buf);
++                } else {
++                    self.slow(buf);
++                }
++                Ok(())
++            }
++            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
++        }
++        impl Blocks {
++            #[cold]
++            fn slow(&mut self, mut buf: &[u8]) {
++                while !buf.is_empty() {
++                    if self.last.len() == self.block {
++                        let full = std::mem::replace(&mut self.last, Vec::with_capacity(self.block));
++                        self.full.push(full);
++                    }
++                    let take = buf.len().min(self.block - self.last.len());
++                    if self.last.capacity() - self.last.len() < take {
++                        let want = (self.last.capacity() * 2).max(self.last.len() + take).min(self.block);
++                        self.last.reserve_exact(want - self.last.len());
++                    }
++                    self.last.extend_from_slice(&buf[..take]);
++                    buf = &buf[take..];
++                }
++            }
++            fn block_of(&self, i: usize) -> &[u8] { if i < self.full.len() { &self.full[i] } else { &self.last } }
++            fn crc(&self, from: usize, to: usize, h: &mut crc32fast::Hasher) {
++                let (mut at, b) = (from, self.block);
++                while at < to {
++                    let end = to.min((at / b + 1) * b);
++                    h.update(&self.block_of(at / b)[at % b..end - (at / b) * b]);
++                    at = end;
++                }
++            }
++            fn head(&mut self) -> &mut [u8] { if self.full.is_empty() { &mut self.last } else { &mut self.full[0] } }
++        }
++        /// `variant` 0: the draft as it was. 1: the first bytes with `write_all` as the draft, the checksums by marks is not possible here.
++        pub fn blocks(spans: &[Span], passes: u8, block: usize) -> (Blocks, Vec<u32>) {
++            use std::io::Write;
++            let mut buf = Blocks { full: Vec::new(), last: Vec::new(), len: 0, block };
++            buf.write_all(&[0u8; 16]).unwrap();
++            let mut crcs = Vec::new();
++            buf.write_all(super::HEAD).unwrap();
++            for (i, s) in spans.iter().enumerate() {
++                if i > 0 { buf.write_all(b",").unwrap(); }
++                let at = buf.len;
++                serde_json::to_writer(&mut buf, s).unwrap();
++                if passes > 0 {
++                    let mut one = crc32fast::Hasher::new();
++                    buf.crc(at, buf.len, &mut one);
++                    crcs.push(one.finalize());
++                }
++            }
++            buf.write_all(super::END).unwrap();
++            let mut h = crc32fast::Hasher::new();
++            buf.crc(16, buf.len, &mut h);
++            let crc = h.finalize();
++            buf.head()[4..8].copy_from_slice(&crc.to_le_bytes());
++            (buf, crcs)
++        }
++    }
++
++    fn best<T>(n: usize, mut f: impl FnMut() -> T) -> (f64, f64, T) {
++        let mut times = Vec::new();
++        let mut last = None;
++        for _ in 0..n {
++            let t = Instant::now();
++            let v = f();
++            times.push(t.elapsed().as_secs_f64() * 1e3);
++            last = Some(std::hint::black_box(v));
++        }
++        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
++        (times[0], times[n / 2], last.unwrap())
++    }
++
++    pub fn main(spans: Vec<Span>, batch: usize, rounds: usize) {
++        let batches: Vec<&[Span]> = spans.chunks(batch).collect();
++        let text: usize = spans.iter().map(|s| s.input.len() + s.output.len()).sum();
++        let (ref_bytes, ref_crcs): (Vec<Vec<u8>>, Vec<Vec<u32>>) = batches.iter().map(|b| today(b, true, 0)).unzip();
++        let json: usize = ref_bytes.iter().map(Vec::len).sum();
++        let esc: usize = spans.iter().map(|s| s.input.bytes().chain(s.output.bytes()).filter(|c| *c < 0x20 || *c == b'"' || *c == b'\\').count()).sum();
++        println!("spans {} batches {} of {batch}; record bytes {json}; input+output bytes {text} ({:.1}% of the record); bytes that need an escape {esc} (one in {:.0})", spans.len(), batches.len(), 100.0 * text as f64 / json as f64, text as f64 / esc.max(1) as f64);
++        let row = |name: &str, (b, m): (f64, f64)| println!("{name:<58} best {b:8.2} ms  median {m:8.2} ms");
++        for _pass in 0..2 {
++            let (b, m, _) = best(rounds, || batches.iter().map(|b| today(b, false, 0).0.len()).sum::<usize>());
++            row("no refs, today (buffer from 16 bytes, 1 checksum pass)", (b, m));
++            let (b, m, _) = best(rounds, || batches.iter().zip(&ref_bytes).map(|(b, r)| today(b, false, r.len()).0.len()).sum::<usize>());
++            row("no refs, the buffer at its exact size at once", (b, m));
++            let (b, m, _) = best(rounds, || batches.iter().map(|b| today(b, true, 0).0.len()).sum::<usize>());
++            row("refs, today (buffer from 16 bytes, 2 checksum passes)", (b, m));
++            let (b, m, _) = best(rounds, || batches.iter().zip(&ref_bytes).map(|(b, r)| today(b, true, r.len()).0.len()).sum::<usize>());
++            row("refs, the buffer at its exact size at once", (b, m));
++            let (b, m, out) = best(rounds, || batches.iter().map(|b| combined(b, 0)).collect::<Vec<_>>());
++            row("refs, 1 checksum pass (combine)", (b, m));
++            for (i, (bytes, crcs)) in out.iter().enumerate() {
++                assert!(bytes[4..] == ref_bytes[i][4..] && *crcs == ref_crcs[i], "combine: not the bytes of today");
++            }
++            let (b, m, _) = best(rounds, || batches.iter().zip(&ref_bytes).map(|(b, r)| combined(b, r.len()).0.len()).sum::<usize>());
++            row("refs, 1 checksum pass + the buffer at its size", (b, m));
++            for block in [1usize << 20] {
++                let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 0, block).0.len).sum::<usize>());
++                row("no refs, the draft of the blocks", (b, m));
++                let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 2, block).0.len).sum::<usize>());
++                row("refs, the draft of the blocks", (b, m));
++                let (b, m, _) = best(rounds, || batches.iter().map(|b| blocks(b, 0, block).0.len).sum::<usize>());
++                row("no refs, ANU-80 (blocks of 1 MiB)", (b, m));
++                let (b, m, out) = best(rounds, || batches.iter().map(|b| blocks(b, 2, block)).collect::<Vec<_>>());
++                row("refs, ANU-80 (blocks of 1 MiB, 2 checksum passes)", (b, m));
++                for (i, (bytes, crcs)) in out.iter().enumerate() {
++                    assert!(bytes.concat()[4..] == ref_bytes[i][4..] && *crcs == ref_crcs[i], "blocks: not the bytes of today");
++                }
++            }
++            // the parts
++            let (b, m, _) = best(rounds, || ref_bytes.iter().map(|r| crc32fast::hash(&r[16..])).fold(0u32, |a, c| a ^ c));
++            row("part: one checksum pass over the records", (b, m));
++            let (b, m, _) = best(rounds, || ref_bytes.iter().map(|r| r.to_vec().len()).sum::<usize>());
++            row("part: one copy of the records (alloc + memcpy)", (b, m));
++            let (b, m, a) = best(rounds, || {
++                let mut out = Vec::with_capacity(text + text / 8);
++                for s in &spans { serde_json::to_writer(&mut out, &s.input).unwrap(); serde_json::to_writer(&mut out, &s.output).unwrap(); }
++                out
++            });
++            row("part: input+output as JSON strings, serde_json", (b, m));
++            let (b, m, f) = best(rounds, || {
++                let mut out = Vec::with_capacity(text + text / 8);
++                for s in &spans { fast_str(&mut out, &s.input); fast_str(&mut out, &s.output); }
++                out
++            });
++            row("part: input+output as JSON strings, 8 bytes at a time", (b, m));
++            assert!(a == f, "the fast string writer: not the bytes of serde_json");
++            let (b, m, _) = best(rounds, || {
++                let mut out = Vec::with_capacity(json);
++                for s in &spans { let mut t = s.clone(); t.input = String::new(); t.output = String::new(); serde_json::to_writer(&mut out, &t).unwrap(); }
++                out.len()
++            });
++            row("part: the spans with empty input and output (+ a clone)", (b, m));
++            println!();
++        }
++    }
++}
++
++// SCRATCH (ANU-80, not committed): what the allocator of the system does with the buffer of a record, alone.
++mod allocbench {
++    /// alloc-bench <double|exact|chunks> <iters> <noise 0|1>: `iters` buffers of about 37 MB, each filled 37 KB at a time and freed.
++    pub fn main(mode: &str, iters: usize, noise: bool) {
++        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
++        // Another thread that asks for blocks of 1 MiB and frees them, as the writer thread of a store does.
++        let other = noise.then(|| {
++            let stop = stop.clone();
++            std::thread::spawn(move || {
++                let mut held: std::collections::VecDeque<Vec<u8>> = Default::default();
++                let mut n = 0u64;
++                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
++                    held.push_back(vec![1u8; (1 << 20) + (n as usize % 7) * 4096]);
++                    if held.len() > 40 { held.pop_front(); }
++                    n += 1;
++                    std::thread::sleep(std::time::Duration::from_micros(300));
++                }
++            })
++        });
++        let piece = vec![b'x'; 37_000];
++        let (mut max_res, mut max_foot) = (0, 0);
++        let mut seed = 12345u64;
++        let t = std::time::Instant::now();
++        for _ in 0..iters {
++            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++            let spans = 950 + (seed >> 33) as usize % 100; // 35 to 39 MB
++            match mode {
++                "double" => {
++                    let mut buf = vec![0u8; 16];
++                    for _ in 0..spans { buf.extend_from_slice(&piece); }
++                    std::hint::black_box(&buf);
++                }
++                "exact" => {
++                    let mut buf = Vec::with_capacity(16 + spans * piece.len());
++                    buf.resize(16, 0);
++                    for _ in 0..spans { buf.extend_from_slice(&piece); }
++                    std::hint::black_box(&buf);
++                }
++                "chunks" => {
++                    let mut bufs: Vec<Vec<u8>> = Vec::new();
++                    for _ in 0..spans {
++                        if bufs.last().is_none_or(|b| b.len() + piece.len() > b.capacity()) { bufs.push(Vec::with_capacity(1 << 20)); }
++                        bufs.last_mut().unwrap().extend_from_slice(&piece);
++                    }
++                    std::hint::black_box(&bufs);
++                }
++                _ => panic!("mode"),
++            }
++            let (foot, res) = super::probe::os();
++            (max_res, max_foot) = (max_res.max(res), max_foot.max(foot));
++        }
++        let ms = t.elapsed().as_millis();
++        stop.store(true, std::sync::atomic::Ordering::Relaxed);
++        if let Some(o) = other { o.join().unwrap(); }
++        println!("{mode:<7} noise={} iters={iters}: {ms} ms; after a free: max resident {} MiB, max footprint {} MiB; peak rss {} MiB; peak live heap {} MiB", noise as u8, max_res >> 20, max_foot >> 20, super::peak_rss_bytes() >> 20, super::probe::PEAK.load(std::sync::atomic::Ordering::Relaxed) >> 20);
++    }
++}
++
+ const COMMIT_EVERY_BYTES: u64 = 64 << 20; // same as bench/tantivy
+-const BATCH: usize = 1000;
++static BATCH_N: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::env::var("MAGPIE_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(1000));
+ const RUNS: usize = 8;
+ 
+ #[derive(Deserialize, Clone)]
+@@ -154,12 +594,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+     let store = Store::open(dir, o)?;
+     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
+     let (mut spans, mut commits, mut uncommitted) = (0u64, 0u64, 0u64);
+-    let (mut batch, mut line) = (Vec::with_capacity(BATCH), String::new());
++    let (mut batch, mut line) = (Vec::with_capacity(*BATCH_N), String::new());
+     while r.read_line(&mut line)? > 0 {
+         uncommitted += line.len() as u64;
+         batch.push(to_span(serde_json::from_str::<In>(&line).expect("bad span line")));
+         line.clear();
+-        if batch.len() == BATCH {
++        if batch.len() == *BATCH_N {
+             spans += store.write(std::mem::take(&mut batch))? as u64;
+             if uncommitted >= COMMIT_EVERY_BYTES {
+                 store.commit()?;
+@@ -174,6 +614,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+     store.close()?; // waits for merges
+     let secs = t0.elapsed().as_secs_f64();
+     let rss = peak_rss_bytes();
++    eprintln!("PROBE peak_live_heap_mib={} peak_rss_mib={} big_allocs={} big_reallocs={}", probe::PEAK.load(std::sync::atomic::Ordering::Relaxed) >> 20, rss >> 20, probe::BIG_ALLOCS.load(std::sync::atomic::Ordering::Relaxed), probe::BIG_REALLOCS.load(std::sync::atomic::Ordering::Relaxed));
+     let ro = Store::open(dir, opts(variant, true))?;
+     assert_eq!(ro.span_count(), spans, "stored span count != ingested");
+     let stats = json!({
+@@ -333,7 +774,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+     let t0 = Instant::now();
+     let store = Store::open(dir, opts(variant, false))?;
+     let mut r = BufReader::with_capacity(8 << 20, File::open(&file)?);
+-    let (mut spans, mut scores): (Vec<Span>, Vec<Score>) = (Vec::with_capacity(BATCH), Vec::new());
++    let (mut spans, mut scores): (Vec<Span>, Vec<Score>) = (Vec::with_capacity(*BATCH_N), Vec::new());
+     let (mut n_spans, mut n_scores, mut commits, mut uncommitted) = (0u64, 0u64, 0u64, 0u64);
+     // One kind is waiting at a time, so the file order holds: a later version of a span or score comes later.
+     let flush = |spans: &mut Vec<Span>, scores: &mut Vec<Score>, n_spans: &mut u64, n_scores: &mut u64| -> magpiedb::Result<()> {
+@@ -365,7 +806,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+             }
+             op => panic!("unknown op {op:?}"),
+         }
+-        if spans.len() == BATCH || scores.len() == BATCH {
++        if spans.len() == *BATCH_N || scores.len() == *BATCH_N {
+             flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
+         }
+         if uncommitted >= COMMIT_EVERY_BYTES {
+@@ -881,12 +1322,26 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
+ }
+ 
+ fn main() -> magpiedb::Result<()> {
++    probe::start();
+     let a: Vec<String> = std::env::args().collect();
+     match a.get(1).map(String::as_str) {
+         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
+         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
+         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
++        Some("encode-bench") => {
++            // encode-bench <spans.ndjson> <spans> <batch> <rounds>
++            let n: usize = a[3].parse().unwrap();
++            let mut r = BufReader::with_capacity(8 << 20, File::open(&a[2])?);
++            let (mut spans, mut line) = (Vec::new(), String::new());
++            while spans.len() < n && r.read_line(&mut line)? > 0 {
++                spans.push(to_span(serde_json::from_str::<In>(&line).expect("bad span line")));
++                line.clear();
++            }
++            encbench::main(spans, a[4].parse().unwrap(), a[5].parse().unwrap());
++            Ok(())
++        }
++        Some("alloc-bench") => Ok(allocbench::main(&a[2], a[3].parse().unwrap(), a[4] == "1")),
+         Some("pieces") => Ok(pieces::main(&a[2..])),
+         Some("pieces-count") => Ok(pieces::count_main(&a[2..])),
+         Some("pieces-time") => Ok(pieces::time_main(&a[2..])),
+diff --git a/crates/core/src/wal.rs b/crates/core/src/wal.rs
+index e59b3c0..3ac6f41 100644
+--- a/crates/core/src/wal.rs
++++ b/crates/core/src/wal.rs
+@@ -1341,4 +1341,39 @@ mod tests {
+         }
+         let _ = fs::remove_dir_all(&dir);
+     }
++
++    /// SCRATCH (ANU-80, not committed): the time of `Wal::encode` itself. ENC=<set>,<spans>,<batch>
++    #[test]
++    #[ignore]
++    fn scratch_time_of_encode() {
++        use std::io::BufRead;
++        let arg = std::env::var("ENC").unwrap_or_else(|_| "heavy,4000,1000".into());
++        let a: Vec<&str> = arg.split(',').collect();
++        let (n, batch): (usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap());
++        let file = std::io::BufReader::new(File::open(format!("/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/{}/spans.ndjson", a[0])).unwrap());
++        let spans: Vec<Span> = file
++            .lines()
++            .take(n)
++            .map(|l| {
++                let v: serde_json::Value = serde_json::from_str(&l.unwrap()).unwrap();
++                let t = |k: &str| v[k].as_str().map(String::from);
++                let mut s = Span::new(t("traceId").unwrap(), t("spanId").unwrap(), t("spanType").unwrap(), v["startedAt"].as_i64().unwrap());
++                (s.parent_span_id, s.name, s.model, s.user_id) = (t("parentSpanId"), t("name").unwrap(), t("model"), t("userId"));
++                (s.input, s.output, s.error) = (t("input").unwrap(), t("output").unwrap(), t("error"));
++                (s.ended_at, s.input_tokens, s.output_tokens) = (v["endedAt"].as_i64(), v["inputTokens"].as_u64().unwrap(), v["outputTokens"].as_u64().unwrap());
++                s
++            })
++            .collect();
++        for refs in [false, true, false, true] {
++            let mut times = Vec::new();
++            let mut bytes = 0;
++            for _ in 0..11 {
++                let t = std::time::Instant::now();
++                bytes = spans.chunks(batch).map(|b| Wal::encode(&OpRef::Spans { replace: false, spans: b }, refs).unwrap().bytes.len()).sum::<usize>();
++                times.push(t.elapsed().as_secs_f64() * 1e3);
++            }
++            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
++            println!("ENC {arg} refs={refs}: {bytes} bytes; best {:.2} ms, median {:.2} ms", times[0], times[5]);
++        }
++    }
+ }

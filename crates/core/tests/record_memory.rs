@@ -67,6 +67,8 @@ fn batch() -> Vec<Span> {
 /// the bytes of the record: of the files of the write log and of the spool (nothing commits here).
 fn one_write(tag: &str, durability: Durability, cut: bool) -> Result<(usize, usize, u64)> {
     testing::CUT_TEXTS.set(cut);
+    // The blocks of the product, also when the whole suite runs with MAGPIE_TESTING_RECORD_BLOCK (small blocks).
+    testing::RECORD_BLOCK.set(0);
     let dir = std::env::temp_dir().join(format!("magpie-record-memory-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?;

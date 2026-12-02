@@ -1,0 +1,7 @@
+samples 978
+max resident : 59334 live=89 peak=272 foot=119 res=770 bigallocs=8739 bigreallocs=930 big=[20:1:1 21:3:8 23:1:8]
+max footprint: 54031 live=269 peak=269 foot=167 res=324 bigallocs=8299 bigreallocs=892 big=[20:22:23 21:4:10 22:1:4 23:1:8 26:1:67]
+max live heap: 54031 live=269 peak=269 foot=167 res=324 bigallocs=8299 bigreallocs=892 big=[20:22:23 21:4:10 22:1:4 23:1:8 26:1:67]
+PROBE peak_live_heap_mib=272 peak_rss_mib=770 big_allocs=8739 big_reallocs=930
+ingest {"commits":64,"cut_texts":true,"disk_bytes":2009370466,"ingest_seconds":59.371973209,"ingest_spans_per_sec":2130.668616228911,"mask":null,"peak_rss_bytes":808288256,"raw_bytes":4757883053,"segments":8,"spans":126502,"writer_heap_bytes":268435456}
+rc=0
