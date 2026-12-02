@@ -6,8 +6,8 @@ each replaces `code` with `planted` in `file`. The unchanged code must pass firs
 Bugs 1 to 12 and 14 to 16 are the bugs of the table in docs/DESIGN-PIECES.md section 13, "Change 3a-2", with the
 numbers of the table (13 is of gate 3b: it needs the resolver of owners). Bugs of the table that name two faults are
 two or three rows here: 17 and 18 are the second fault of 6 (the lines of the hour at the ends of `i64`, in two
-forms), 19 and 20 are 8 for two more fields, 21 is the second fault of 15 (a new trace number). 22 to 26 are more
-bugs of the same code. Bug 16 is planted for `r_in_end` and `r_out_end` only: no writer makes a stored preview
+forms), 19 and 20 are 8 for two more fields, 21 is the second fault of 15 (a new trace number). 22 to 29 are more
+bugs of the same code and of its hook (27: an error of a rebuild; 28: a panic in one; 29: the seed of the hook). Bug 16 is planted for `r_in_end` and `r_out_end` only: no writer makes a stored preview
 (`pv_in`) before gate 3b.
 
 The runs: `tests/rebuild.rs`, and `model_rebuild` of `tests/model.rs` (check 5 of 12.1).
@@ -133,6 +133,12 @@ BUGS = [
     (26, "a write to a hour that is dirty is given to the index, and the rebuild leaves it out (the delete of the rebuild kills it)", [
         (STORE, "                    let dirty = p.dirty.contains_key(&hour);\n", "                    let dirty = p.dirty.contains_key(&hour) && false;\n"),
         (STORE, "            for at in pending {\n", "            for at in pending.into_iter().filter(|r| (r.file, r.at) < mark) {\n")]),
+    (27, "an error of a rebuild is dropped: the commit goes on without the documents that the rebuild did not write", [
+        (STORE, "        self.rebuild()?;\n        let (dropped, erased, taken) = match alone {", "        let _ = self.rebuild();\n        let (dropped, erased, taken) = match alone {")]),
+    (28, "the code before ANU-64: a writer thread that ends by a panic (here: in a rebuild) does not wake the callers that wait for room in the queue", [
+        (STORE, "                    self.0.space.notify_all();\n", "")]),
+    (29, "the hook with a seed marks with every span (the seed is not used)", [
+        (STORE, "                *x % 3 == 0\n", "                *x % 3 == 0 || *x % 3 != 0\n")]),
 ]
 
 
