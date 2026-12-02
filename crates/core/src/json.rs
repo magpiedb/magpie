@@ -257,6 +257,8 @@ mod tests {
         assert!(e(r#""spans""#).starts_with("expected an array of span objects"));
         assert!(e("null").starts_with("expected an array of span objects"));
         assert!(e("[1").starts_with("expected an array of span objects"), "{}", e("[1"));
+        // A key two times in one span: refused (a typed read takes a field once).
+        assert!(e(r#"[{"traceId":"t","spanId":"x","kind":"k","startedAt":1,"kind":"k2"}]"#).contains("duplicate field `kind`"));
         let score = items::<crate::Score>(r#"[{"traceId":"t","name":"q","value":{"$serde_json::private::RawValue":"0.5"},"at":1}]"#, "score").unwrap_err();
         assert!(score.starts_with("score 0: invalid type: map"), "{score}");
     }

@@ -472,6 +472,17 @@ async fn a_value_nested_too_deep_gets_400() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _, _) = e.otlp(request(vec![span(0x32, 1, None, "fits", 0, vec![kv("k", lists(40))])]).encode_to_vec(), "application/x-protobuf", false).await;
     assert_eq!(status, StatusCode::OK);
+    // The same in OTLP/JSON: a list in a list is three levels of JSON there, and the reader of JSON stops at 128.
+    let json_lists = |n: usize| (0..n).fold(json!({"intValue": "7"}), |v, _| json!({"arrayValue": {"values": [v]}}));
+    let body = |trace: u8, n: usize| {
+        let mut req = serde_json::to_value(request(vec![span(trace, 1, None, "json", 0, vec![])])).unwrap();
+        req["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"] = json!([{"key": "k", "value": json_lists(n)}]);
+        req.to_string().into_bytes()
+    };
+    let (status, _, _) = e.otlp(body(0x33, 65), "application/json", false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "65 lists in OTLP/JSON");
+    let (status, _, answer) = e.otlp(body(0x34, 30), "application/json", false).await;
+    assert_eq!(status, StatusCode::OK, "30 lists in OTLP/JSON: {}", String::from_utf8_lossy(&answer));
     e.store.commit().unwrap();
     assert_eq!((e.store.get_trace(&hexid(0x31, 16)).unwrap().len(), e.store.get_trace(&hexid(0x32, 16)).unwrap().len()), (0, 1));
     e.finish();

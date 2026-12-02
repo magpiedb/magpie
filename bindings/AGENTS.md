@@ -13,4 +13,5 @@ testdata/           query-examples.json: queries with answers that the Node pack
 
 - In `testdata/query-examples.json`, cases after the `write` case see 5 more spans. Put new cases that do not need them above it.
 - See `crates/core/AGENTS.md`: a JSON change hits all three.
+- The spans and scores of a `write`, `upsert` or `writeScores` are read by ONE function of the engine in both packages: `magpiedb::internals::items` (straight into the values; see "JSON from outside" in `crates/core/AGENTS.md`). The Node package read them into `serde_json::Value` first, and in a build with the feature `raw_value` on (a build of the whole workspace) the attributes of a span changed on the way. Never put a reader of JSON of your own into a package.
 - See `crates/core/docs/agent-queries.md`: packages must call `aggregate_query`.
