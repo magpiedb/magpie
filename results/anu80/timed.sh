@@ -40,7 +40,9 @@ load() { # root, tag, profile, case (off-os | cut)
   case $4 in cut*) cut=1 ;; esac
   case $4 in *-os) dur=os ;; esac
   echo "$(date +%T) START r$R $2 $3 $4 load=$(sysctl -n vm.loadavg) builds=$(pgrep -f 'rustc|maturin' | wc -l | tr -d ' ')" >> $LOG
-  (cd $1 && CUT=$cut MAGPIE_DURABILITY=$dur RESULTS=$out bench/magpie/run.sh $3 zstd9-b1048576) > $out/$3.out 2>&1; echo "$(date +%T) END rc=$? r$R $2 $3 $4" >> $LOG
+  (cd $1 && CUT=$cut MAGPIE_DURABILITY=$dur RESULTS=$out bench/magpie/run.sh $3 zstd9-b1048576) > $out/$3.out 2>&1
+  local rc=$? # first: in `echo "$(date) rc=$?"` the `$?` is the status of `date`, always 0
+  echo "$(date +%T) END rc=$rc r$R $2 $3 $4" >> $LOG
 }
 quiet
 echo "$(date) start; new $(git -C $NEW rev-parse --short HEAD); old $(git -C $OLD rev-parse --short HEAD)" >> $LOG

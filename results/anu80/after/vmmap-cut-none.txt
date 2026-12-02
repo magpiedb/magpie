@@ -1,0 +1,24 @@
+Physical footprint:         353.3M
+Physical footprint (peak):  353.3M
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+MALLOC guard page                 3792K       0K       0K       0K       0K       0K       0K        4 
+MALLOC metadata                   2320K    1792K    1776K       0K       0K       0K       0K        7 
+MALLOC_LARGE                      12.8M    12.8M    12.8M       0K       0K       0K       0K        3         see MALLOC ZONE table below
+MALLOC_LARGE (empty)              38.7M    37.3M    37.3M       0K       0K       0K       0K        9         see MALLOC ZONE table below
+MALLOC_SMALL                     216.0M   207.1M   197.7M       0K       0K       0K       0K       54         see MALLOC ZONE table below
+MALLOC_SMALL (empty)             124.0M   119.6M   101.2M       0K       0K       0K       0K       31         see MALLOC ZONE table below
+MALLOC_TINY                       4096K     144K     144K       0K       0K       0K       0K        1         see MALLOC ZONE table below
+Stack                             52.7M     496K     496K       0K       0K       0K       0K       23 
+Stack Guard                       56.0M       0K       0K       0K       0K       0K       0K        1 
+VM_ALLOCATE                        384K       0K       0K       0K       0K       0K       0K       24 
+VM_ALLOCATE (reserved)            2944K       0K       0K       0K       0K       0K       0K       23         reserved VM address space (unallocated)
+mapped file                        1.5G   185.9M       0K       0K       0K       0K       0K      175 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                              2.8G   643.2M   353.3M       0K       0K       0K       0K      630 
+TOTAL, minus reserved VM space     2.8G   643.2M   353.3M       0K       0K       0K       0K      630 
+                                 VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                         SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                      =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x103a98000     359.0M     341.3M     313.6M         0K     508841     167.6M     145.9M     47%      94

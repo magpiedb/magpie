@@ -1,3 +1,15 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 25a22f5..e347257 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1263,6 +1263,7 @@ checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+ name = "magpie-bench"
+ version = "0.1.0"
+ dependencies = [
++ "crc32fast",
+  "libc",
+  "magpiedb",
+  "ring",
 diff --git a/bench/magpie/Cargo.toml b/bench/magpie/Cargo.toml
 index beceab8..8552443 100644
 --- a/bench/magpie/Cargo.toml
@@ -11,10 +23,10 @@ index beceab8..8552443 100644
  zstd = "0.14"
  # pieces.rs writes the needles of real data sets as a SHA-256 hash. Already in the tree (the server's TLS uses it).
 diff --git a/bench/magpie/src/main.rs b/bench/magpie/src/main.rs
-index 2f8416e..2726e9b 100644
+index 2f8416e..b15d3b9 100644
 --- a/bench/magpie/src/main.rs
 +++ b/bench/magpie/src/main.rs
-@@ -30,8 +30,448 @@ use serde_json::{json, Value};
+@@ -30,8 +30,459 @@ use serde_json::{json, Value};
  mod pieces;
  mod repeats;
  
@@ -321,15 +333,24 @@ index 2f8416e..2726e9b 100644
 +        }
 +    }
 +
++    fn faults() -> i64 {
++        let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
++        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
++        ru.ru_minflt
++    }
++    thread_local! { static FAULTS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) }; }
++    /// The best and the median time of `n` rounds; FAULTS: the page faults of one round (the mean).
 +    fn best<T>(n: usize, mut f: impl FnMut() -> T) -> (f64, f64, T) {
 +        let mut times = Vec::new();
 +        let mut last = None;
++        let before = faults();
 +        for _ in 0..n {
 +            let t = Instant::now();
 +            let v = f();
 +            times.push(t.elapsed().as_secs_f64() * 1e3);
 +            last = Some(std::hint::black_box(v));
 +        }
++        FAULTS.set((faults() - before) / n as i64);
 +        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
 +        (times[0], times[n / 2], last.unwrap())
 +    }
@@ -341,7 +362,7 @@ index 2f8416e..2726e9b 100644
 +        let json: usize = ref_bytes.iter().map(Vec::len).sum();
 +        let esc: usize = spans.iter().map(|s| s.input.bytes().chain(s.output.bytes()).filter(|c| *c < 0x20 || *c == b'"' || *c == b'\\').count()).sum();
 +        println!("spans {} batches {} of {batch}; record bytes {json}; input+output bytes {text} ({:.1}% of the record); bytes that need an escape {esc} (one in {:.0})", spans.len(), batches.len(), 100.0 * text as f64 / json as f64, text as f64 / esc.max(1) as f64);
-+        let row = |name: &str, (b, m): (f64, f64)| println!("{name:<58} best {b:8.2} ms  median {m:8.2} ms");
++        let row = |name: &str, (b, m): (f64, f64)| println!("{name:<58} best {b:8.2} ms  median {m:8.2} ms  page faults in a round {:6}", FAULTS.get());
 +        for _pass in 0..2 {
 +            let (b, m, _) = best(rounds, || batches.iter().map(|b| today(b, false, 0).0.len()).sum::<usize>());
 +            row("no refs, today (buffer from 16 bytes, 1 checksum pass)", (b, m));
@@ -359,10 +380,12 @@ index 2f8416e..2726e9b 100644
 +            let (b, m, _) = best(rounds, || batches.iter().zip(&ref_bytes).map(|(b, r)| combined(b, r.len()).0.len()).sum::<usize>());
 +            row("refs, 1 checksum pass + the buffer at its size", (b, m));
 +            for block in [1usize << 20] {
-+                let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 0, block).0.len).sum::<usize>());
-+                row("no refs, the draft of the blocks", (b, m));
-+                let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 2, block).0.len).sum::<usize>());
-+                row("refs, the draft of the blocks", (b, m));
++                if std::env::var_os("NO_DRAFT").is_none() {
++                    let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 0, block).0.len).sum::<usize>());
++                    row("no refs, the draft of the blocks", (b, m));
++                    let (b, m, _) = best(rounds, || batches.iter().map(|b| draft::blocks(b, 2, block).0.len).sum::<usize>());
++                    row("refs, the draft of the blocks", (b, m));
++                }
 +                let (b, m, _) = best(rounds, || batches.iter().map(|b| blocks(b, 0, block).0.len).sum::<usize>());
 +                row("no refs, ANU-80 (blocks of 1 MiB)", (b, m));
 +                let (b, m, out) = best(rounds, || batches.iter().map(|b| blocks(b, 2, block)).collect::<Vec<_>>());
@@ -464,7 +487,7 @@ index 2f8416e..2726e9b 100644
  const RUNS: usize = 8;
  
  #[derive(Deserialize, Clone)]
-@@ -154,12 +594,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+@@ -154,12 +605,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
      let store = Store::open(dir, o)?;
      let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
      let (mut spans, mut commits, mut uncommitted) = (0u64, 0u64, 0u64);
@@ -479,7 +502,7 @@ index 2f8416e..2726e9b 100644
              spans += store.write(std::mem::take(&mut batch))? as u64;
              if uncommitted >= COMMIT_EVERY_BYTES {
                  store.commit()?;
-@@ -174,6 +614,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+@@ -174,6 +625,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
      store.close()?; // waits for merges
      let secs = t0.elapsed().as_secs_f64();
      let rss = peak_rss_bytes();
@@ -487,7 +510,7 @@ index 2f8416e..2726e9b 100644
      let ro = Store::open(dir, opts(variant, true))?;
      assert_eq!(ro.span_count(), spans, "stored span count != ingested");
      let stats = json!({
-@@ -333,7 +774,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+@@ -333,7 +785,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
      let t0 = Instant::now();
      let store = Store::open(dir, opts(variant, false))?;
      let mut r = BufReader::with_capacity(8 << 20, File::open(&file)?);
@@ -496,7 +519,7 @@ index 2f8416e..2726e9b 100644
      let (mut n_spans, mut n_scores, mut commits, mut uncommitted) = (0u64, 0u64, 0u64, 0u64);
      // One kind is waiting at a time, so the file order holds: a later version of a span or score comes later.
      let flush = |spans: &mut Vec<Span>, scores: &mut Vec<Score>, n_spans: &mut u64, n_scores: &mut u64| -> magpiedb::Result<()> {
-@@ -365,7 +806,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+@@ -365,7 +817,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
              }
              op => panic!("unknown op {op:?}"),
          }
@@ -505,7 +528,7 @@ index 2f8416e..2726e9b 100644
              flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
          }
          if uncommitted >= COMMIT_EVERY_BYTES {
-@@ -881,12 +1322,26 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
+@@ -881,12 +1333,26 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
  }
  
  fn main() -> magpiedb::Result<()> {
@@ -532,47 +555,3 @@ index 2f8416e..2726e9b 100644
          Some("pieces") => Ok(pieces::main(&a[2..])),
          Some("pieces-count") => Ok(pieces::count_main(&a[2..])),
          Some("pieces-time") => Ok(pieces::time_main(&a[2..])),
-diff --git a/crates/core/src/wal.rs b/crates/core/src/wal.rs
-index e59b3c0..3ac6f41 100644
---- a/crates/core/src/wal.rs
-+++ b/crates/core/src/wal.rs
-@@ -1341,4 +1341,39 @@ mod tests {
-         }
-         let _ = fs::remove_dir_all(&dir);
-     }
-+
-+    /// SCRATCH (ANU-80, not committed): the time of `Wal::encode` itself. ENC=<set>,<spans>,<batch>
-+    #[test]
-+    #[ignore]
-+    fn scratch_time_of_encode() {
-+        use std::io::BufRead;
-+        let arg = std::env::var("ENC").unwrap_or_else(|_| "heavy,4000,1000".into());
-+        let a: Vec<&str> = arg.split(',').collect();
-+        let (n, batch): (usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap());
-+        let file = std::io::BufReader::new(File::open(format!("/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/{}/spans.ndjson", a[0])).unwrap());
-+        let spans: Vec<Span> = file
-+            .lines()
-+            .take(n)
-+            .map(|l| {
-+                let v: serde_json::Value = serde_json::from_str(&l.unwrap()).unwrap();
-+                let t = |k: &str| v[k].as_str().map(String::from);
-+                let mut s = Span::new(t("traceId").unwrap(), t("spanId").unwrap(), t("spanType").unwrap(), v["startedAt"].as_i64().unwrap());
-+                (s.parent_span_id, s.name, s.model, s.user_id) = (t("parentSpanId"), t("name").unwrap(), t("model"), t("userId"));
-+                (s.input, s.output, s.error) = (t("input").unwrap(), t("output").unwrap(), t("error"));
-+                (s.ended_at, s.input_tokens, s.output_tokens) = (v["endedAt"].as_i64(), v["inputTokens"].as_u64().unwrap(), v["outputTokens"].as_u64().unwrap());
-+                s
-+            })
-+            .collect();
-+        for refs in [false, true, false, true] {
-+            let mut times = Vec::new();
-+            let mut bytes = 0;
-+            for _ in 0..11 {
-+                let t = std::time::Instant::now();
-+                bytes = spans.chunks(batch).map(|b| Wal::encode(&OpRef::Spans { replace: false, spans: b }, refs).unwrap().bytes.len()).sum::<usize>();
-+                times.push(t.elapsed().as_secs_f64() * 1e3);
-+            }
-+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-+            println!("ENC {arg} refs={refs}: {bytes} bytes; best {:.2} ms, median {:.2} ms", times[0], times[5]);
-+        }
-+    }
- }
