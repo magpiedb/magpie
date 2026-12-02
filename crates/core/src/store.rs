@@ -853,6 +853,39 @@ pub mod testing {
     pub fn scan_batches(store: &super::Store) -> Vec<[u64; 2]> {
         std::mem::take(&mut *store.scan.batches.lock().unwrap())
     }
+    /// The most text bytes of one batch of the scan search of one store (`scan::BATCH_BYTES` when 0). Returns what
+    /// it was.
+    pub fn scan_batch_bytes(store: &super::Store, bytes: usize) -> usize {
+        store.scan.batch_bytes.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The scan lock of one store (one batch in work at a time, 6.7): [the most batches in work at one time, turns
+    /// that had to wait for another batch, turns], since the store opened.
+    pub fn scan_turns(store: &super::Store) -> [u64; 3] {
+        std::array::from_fn(|i| store.scan.turns[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Starts (`true`) or ends the list of the threads of the turns of the scan of one store: their names, in the
+    /// order in which they took the lock. Returns the list so far.
+    pub fn scan_log(store: &super::Store, on: bool) -> Vec<String> {
+        let mut log = store.scan.log.lock().unwrap();
+        let was = log.take().unwrap_or_default();
+        if on {
+            *log = Some(Vec::new());
+        }
+        was
+    }
+    /// The next batch of the scan of one store waits on this hold once it has the scan lock.
+    pub fn scan_hold(store: &super::Store, hold: std::sync::Arc<Hold>) {
+        *store.scan.hold.lock().unwrap() = Some(hold);
+    }
+    /// The count of a filter with the segments of the store's searcher spread over a pool of `threads` threads
+    /// (Tantivy's executor), as a search on the search threads does: the scan of several segments at once.
+    pub fn count_on_threads(store: &super::Store, filter: &crate::Filter, threads: usize) -> crate::Result<u64> {
+        filter.check_depth()?;
+        let q = store.build(filter)?;
+        let s = store.searcher();
+        let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
+        Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
+    }
     /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
     /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
     /// too many, which no answer shows (the end bytes of a text hold no word).
@@ -2871,8 +2904,9 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
 }
 
-/// The scan search of one store (`testing::SCAN_SEARCH`, scan.rs): if it is on, and what it read
-/// (`testing::scan_read`).
+/// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
+/// (`testing::scan_read`), and its lock: one batch in work at a time for the store (docs/DESIGN-PIECES.md 6.7,
+/// points 5 to 7).
 #[derive(Default)]
 pub(crate) struct ScanState {
     pub on: AtomicBool,
@@ -2880,11 +2914,64 @@ pub(crate) struct ScanState {
     /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
     /// (`testing::scan_batches`, which also empties the list).
     pub batches: Mutex<Vec<[u64; 2]>>,
+    /// The scan lock, first come first served: (the next ticket, the ticket whose batch is in work).
+    turn: Mutex<(u64, u64)>,
+    turned: Condvar,
+    /// `testing::scan_batch_bytes`: the most text bytes of a batch (0: `scan::BATCH_BYTES`).
+    pub batch_bytes: std::sync::atomic::AtomicUsize,
+    /// `testing::scan_turns`: [the most batches in work at one time, turns that waited for another batch, turns].
+    pub turns: [std::sync::atomic::AtomicU64; 3],
+    in_work: std::sync::atomic::AtomicU64,
+    /// `testing::scan_log`: when Some, the name of the thread of each turn, in the order of the turns.
+    pub log: Mutex<Option<Vec<String>>>,
+    /// `testing::scan_hold`: the next turn waits here once it has the lock.
+    pub hold: Mutex<Option<Arc<testing::Hold>>>,
 }
 
 impl ScanState {
     fn new() -> Arc<ScanState> {
         Arc::new(ScanState { on: AtomicBool::new(testing::SCAN_SEARCH.get()), ..Default::default() })
+    }
+
+    /// Takes the scan lock of the store for ONE batch, in the order of the callers (a ticket): a worker that ends a
+    /// batch takes a new ticket for its next one, at the end of the queue. Waits only while another batch is in
+    /// work: the holder of the lock is a batch, which always ends. The lock goes when the `Turn` is dropped.
+    pub(crate) fn turn(&self) -> Turn<'_> {
+        let mut t = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = t.0;
+        t.0 += 1;
+        if t.1 != mine {
+            self.turns[1].fetch_add(1, Relaxed);
+        }
+        while t.1 != mine {
+            t = self.turned.wait(t).unwrap_or_else(|e| e.into_inner());
+        }
+        drop(t);
+        let now = self.in_work.fetch_add(1, Relaxed) + 1;
+        self.turns[0].fetch_max(now, Relaxed);
+        self.turns[2].fetch_add(1, Relaxed);
+        if let Some(log) = self.log.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            log.push(std::thread::current().name().unwrap_or("").to_string());
+        }
+        let turn = Turn(self);
+        let hold = self.hold.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(h) = hold {
+            h.wait();
+        }
+        turn
+    }
+}
+
+/// One batch of the scan search in work: it holds the scan lock of its store until it is dropped.
+pub(crate) struct Turn<'a>(&'a ScanState);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.in_work.fetch_sub(1, Relaxed);
+        let mut t = self.0.turn.lock().unwrap_or_else(|e| e.into_inner());
+        t.1 += 1;
+        drop(t);
+        self.0.turned.notify_all();
     }
 }
 

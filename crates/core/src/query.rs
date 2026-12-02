@@ -1438,12 +1438,13 @@ impl Store {
                         ([], None) => Box::new(EmptyQuery), // not reached: a part with no word is left out above
                     })
                 };
-                // With the scan search on (a test switch, scan.rs): the same query, and a span with a cut text in
-                // the field is answered by a scan of its whole text. `error` is never cut.
+                // The input and the output: the same query, and a span with a pointer in the field (with the test
+                // switch of the scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment
+                // with no such span: today's query alone. `error` is never cut.
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
-                    let which = [fs.input, fs.output].iter().position(|cut| cut == fld).filter(|_| scan);
+                    let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone() }),
+                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),
                         None => today(*fld)?,
                     })
                 };

@@ -387,3 +387,298 @@ fn the_columns_of_a_trace_hour_are_visited_once() -> Result<()> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- the scan search over spans with a pointer
+
+fn text(t: Text) -> Filter {
+    Filter { text: Some(t), ..Default::default() }
+}
+
+/// The answers of a query on the store laid out by hand, with the scan switch off (the scan answers the spans with
+/// a pointer) and on (it answers every span with a recipe), must be the control's.
+fn same_answers(hand: &Store, control: &Store, f: &Filter) -> std::result::Result<u64, String> {
+    let want = control.count(f).map_err(|e| e.to_string());
+    for on in [false, true] {
+        testing::scan_search(hand, on);
+        let got = hand.count(f).map_err(|e| e.to_string());
+        testing::scan_search(hand, false);
+        assert_eq!(got, want, "switch {on}: {f:?}");
+    }
+    want
+}
+
+/// The review's case with pointers: `refund policy` is the end of a piece of one owner and the start of a piece of
+/// another, and P is made of the two pointers only. Found by `contains("fund pol")` and by `prefix("ref")`, not by
+/// `prefix("fund")`. A span whose words field is empty (its own text has every word of its pointer piece) is still
+/// a candidate of the scan. The answers of every call with a text condition are the control's.
+#[test]
+fn pointer_only_refund_policy() -> Result<()> {
+    let (stores, dirs) = two("refund", &manual())?;
+    let spans = vec![
+        hand("t", "O1", 1_000, Some(lay(1, &[(None, "we read the refund ")], "")), None),
+        hand("t", "O2", 1_100, Some(lay(2, &[(None, "policy of the shop ")], "")), None),
+        hand("t", "P", 1_200, Some(lay(10, &[(Some(1), "we read the refund "), (Some(2), "policy of the shop ")], "")), None),
+        hand("t", "P2", 1_300, None, Some(lay(20, &[(Some(2), "policy of the shop "), (Some(1), "we read the refund ")], ""))),
+        // its own text has every word of the pointer piece: its words field is empty
+        hand("t", "W", 1_400, Some(lay(30, &[(None, "the refund we read "), (Some(1), "we read the refund ")], "")), None),
+        plain("t", "other", 1_500, "the refunded policies", "refund"),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    let w = testing::pieces_of(&stores[0])?.into_iter().find(|p| p.span_id == "W").expect("W");
+    assert!(w.texts[0].words.is_empty() && w.texts[0].has_recipe, "W has a pointer and an empty words field: {:?}", w.texts[0]);
+    let count = |t: Text| same_answers(&stores[0], &stores[1], &text(t)).unwrap();
+    assert_eq!(count(Text::contains("fund pol")), 1, "P");
+    assert_eq!(count(Text::prefix("ref")), 5, "every span with a word that starts with ref");
+    assert_eq!(count(Text::prefix("fund")), 0);
+    assert_eq!(count(Text::phrase("refund policy")), 1);
+    assert_eq!(count(Text::phrase("read the refund")), 4, "O1, P, P2, W (in its pointer piece only)");
+    assert_eq!(count(Text::phrase("shop we read")), 1, "P2, over the seam of two pointers");
+    assert_eq!(count(Text::words("policy refund")), 2, "P, P2");
+    let read = testing::scan_read(&stores[0]);
+    assert!(read[0] > 0, "the scan read the texts with a pointer");
+    // every call with a text condition
+    let f = text(Text::contains("fund pol"));
+    let calls = |st: &Store| -> Result<Vec<String>> {
+        Ok(vec![
+            format!("{:?}", st.search_query(&SearchQuery { filter: f.clone(), limit: 10, preview_chars: Some(300), ..Default::default() })?),
+            format!("{:?}", st.find_traces(&TraceQuery { filter: TraceFilter { any_span: vec![f.clone()], ..Default::default() }, limit: 10, ..Default::default() })?),
+            lines(st.export(&ExportQuery { filter: f.clone() })?)?,
+        ])
+    };
+    assert_eq!(calls(&stores[0])?, calls(&stores[1])?);
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0, "no scan waited: nothing else ran");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The tokenizer gives two words at one position for a word after a JSON escape (`\nRefund`: `nrefund` and
+/// `refund`). A query with such an escape asks for both at that place. With the escape in a pointer piece, and over
+/// the seam of two pointers: the answers of the store laid out by hand are the control's, by both modes.
+#[test]
+fn escape_variants_at_one_position() -> Result<()> {
+    let (stores, dirs) = two("escape", &manual())?;
+    let (a, b) = (r#"{"a":"x\nRefund "#, r#"policy\n été","b":"\nwordAb"} "#);
+    let spans = vec![
+        hand("t", "O", 1_000, Some(lay(1, &[(None, a), (None, b)], "")), None),
+        hand("t", "P", 1_100, Some(lay(10, &[(None, "the start "), (Some(1), a), (Some(2), b)], "")), None),
+        hand("t", "Q", 1_200, None, Some(lay(20, &[(Some(2), b), (None, r#"x\tRefund "#)], ""))),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    let queries = [
+        Text::phrase(r"x\nRefund policy"),
+        Text::phrase(r#""a":"x\nRefund policy\\n été""#),
+        Text::phrase("x refund policy"),
+        Text::phrase("x nrefund policy"),
+        Text::phrase(r"the\nRefund policy"),
+        Text::phrase(r"start a x\nRefund"),
+        Text::contains(r"x\nRefund pol"),
+        Text::contains(r"\nRefund policy\\n é"),
+        Text::prefix(r"x\nRef"),
+        Text::prefix(r"a x\nRefund policy n ét"),
+        Text::words(r"\nRefund été \nwordAb"),
+        Text::phrase(r"n t n nwordAb"),
+        Text::prefix(r"\tRefund"),
+        Text::phrase(r"b nwordAb x\tRefund"),
+    ];
+    let mut found = 0;
+    for t in queries {
+        found += same_answers(&stores[0], &stores[1], &text(t.clone())).map_err(|e| Error::InvalidQuery(format!("{t:?}: {e}")))?;
+    }
+    assert!(found > 10, "{found}");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// A text of exactly `bytes` bytes of made-up words, ending with a space.
+fn sized(tag: &str, bytes: usize) -> String {
+    let mut t = words(tag, bytes);
+    t.truncate(bytes - 1);
+    t + " "
+}
+
+/// 6.7 point 5 with pointers: a batch of the scan is closed by the bytes of its texts, counted before a text goes
+/// into it; a text that would pass the limit closes the batch before it and is the first of the next; a text over
+/// the limit is a batch alone. With a limit of 300 bytes (`testing::scan_batch_bytes`), texts of 120, 100, 400,
+/// 90 and 90 bytes put together from owners: [220], [400], [180]. Never two batches in work in the store.
+#[test]
+fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+    let (stores, dirs) = two("batches", &manual())?;
+    let sizes = [120usize, 100, 400, 90, 90];
+    let own: Vec<String> = sizes.iter().enumerate().map(|(i, b)| sized(&format!("o{i}x"), b - 30)).collect();
+    let mut spans = vec![hand("t", "O", 1_000, Some(lay(1, &own.iter().map(|t| (None, t.as_str())).collect::<Vec<_>>(), "")), None)];
+    for (i, b) in sizes.iter().enumerate() {
+        let mine = sized(&format!("p{i}x"), 30);
+        let (t, l) = lay(100 + i as u64 * 10, &[(Some(1 + i as u64), own[i].as_str()), (None, mine.as_str())], "");
+        assert_eq!(t.len(), *b);
+        spans.push(hand("t", &format!("P{i}"), 2_000 + i as i64, Some((t, l)), None));
+    }
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    testing::scan_batch_bytes(&stores[0], 300);
+    for on in [false, true] {
+        testing::scan_search(&stores[0], on);
+        testing::scan_batches(&stores[0]);
+        for (t, n) in [(Text::words("p2x0"), 1), (Text::prefix("o4x"), 2), (Text::words("o0x1 p0x0"), 1)] {
+            assert_eq!(stores[0].count(&text(t.clone()))?, n, "{t:?}");
+            assert_eq!(stores[1].count(&text(t.clone()))?, n, "{t:?}: the control");
+            let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
+            assert_eq!(testing::scan_batches(&stores[0]), vec![[220, 2], [400, 1], [180, 2]].repeat(parts), "switch {on}, {t:?}: [bytes, texts]");
+        }
+    }
+    testing::scan_search(&stores[0], false);
+    let turns = testing::scan_turns(&stores[0]);
+    assert!(turns[0] == 1 && turns[1] == 0 && turns[2] >= 12, "one batch in work at a time, no wait: {turns:?}");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// V5 in change 3b-1 (no reader budget yet: gate 4): a trace and hour whose map of owners is larger than the cache
+/// of the resolver (a cache of 1 KB, a map of 2,000 owners). One scan, nothing else running: it takes the scan
+/// lock at once (no turn waited) and ends, with the control's answer. Then a query on an old searcher over a
+/// commit: an export with a text condition made before a commit and read after it gives the lines of the commit it
+/// was made on.
+#[test]
+fn scan_workspace_larger_than_budget() -> Result<()> {
+    let (stores, dirs) = two("workspace", &manual())?;
+    let mut spans: Vec<Hand> = (0..2_000u64).map(|i| hand("t", &format!("O{i}"), 1_000 + i as i64, Some(lay(1 + i, &[(None, &format!("own{i} words "))], "")), None)).collect();
+    spans.push(hand("t", "X", 5_000, Some(lay(9_000, &[(Some(2_000), "own1999 words "), (Some(8), "own7 words "), (None, "the end ")], "")), None));
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    testing::OWNER_CACHE.set(Some(1 << 10));
+    let f = text(Text::phrase("words own7 words the"));
+    let before = testing::owner_counts(&stores[0]);
+    assert_eq!(stores[0].count(&f)?, 1);
+    assert_eq!(stores[1].count(&f)?, 1);
+    assert_eq!(testing::owner_counts(&stores[0])[0] - before[0], 2_001, "the map visited the columns of every span of the hour once");
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0, "the scan did not wait");
+    // an export made on the commit before, read after another commit
+    let export = stores[0].export(&ExportQuery { filter: f.clone() })?;
+    put(&stores[0], &[plain("t", "late", 6_000, "words own7 words the late one", "")], false, false)?;
+    stores[0].commit()?;
+    assert_eq!(lines(export)?, lines(stores[1].export(&ExportQuery { filter: f.clone() })?)?);
+    assert_eq!(stores[0].count(&f)?, 2, "the new commit has the late span");
+    testing::OWNER_CACHE.set(None);
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// 6.7 point 7: one query that falls back to the scan in several segments at once (the segments spread over the
+/// threads of a pool, as the search threads do). Each worker takes the scan lock for its own batches, one batch at
+/// a time: the query ends, its answers are the control's, and never two batches are in work in the store. (No cells
+/// of a reader budget before gate 4: what such a query holds is its scorers.)
+#[test]
+fn parallel_segment_fallback_releases_query_leases() -> Result<()> {
+    let (stores, dirs) = two("parallel", &manual())?;
+    for part in 0..6u64 {
+        let at = 1_000 + part as i64 * 100;
+        let mut spans: Vec<Hand> = (0..4u64).map(|i| hand(&format!("t{part}"), &format!("O{i}"), at + i as i64, Some(lay(part * 1_000 + i, &[(None, &format!("piece{i} of part{part} "))], "")), None)).collect();
+        for k in 0..20u64 {
+            let (a, b) = (k % 4, (k + 1) % 4);
+            let (pa, pb) = (format!("piece{a} of part{part} "), format!("piece{b} of part{part} "));
+            spans.push(hand(&format!("t{part}"), &format!("P{k}"), at + 10 + k as i64, Some(lay(part * 1_000 + 100 + k * 10, &[(Some(part * 1_000 + a), &pa), (None, "and then "), (Some(part * 1_000 + b), &pb)], "")), None));
+        }
+        for (st, by_hand) in stores.iter().zip([true, false]) {
+            put(st, &spans, by_hand, false)?;
+            st.commit()?;
+        }
+    }
+    let segments = stores[0].segments()?.iter().filter(|s| s.index == "spans").count();
+    assert!(segments >= 2, "{segments} segments");
+    let before = testing::scan_turns(&stores[0]);
+    for t in [Text::phrase("of part3 and then piece2"), Text::words("piece1 then"), Text::contains("ece3 of par"), Text::prefix("part5 and")] {
+        let f = text(t.clone());
+        assert_eq!(testing::count_on_threads(&stores[0], &f, 4)?, stores[1].count(&f)?, "{t:?}");
+    }
+    let turns = testing::scan_turns(&stores[0]);
+    assert!(turns[0] == 1 && turns[2] - before[2] >= 4 * segments as u64, "one batch in work at a time: {turns:?} ({segments} segments)");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// 6.7 point 6: the scan lock is first come, first served. A holds the lock with its batch (a test hold); B comes
+/// and waits; then C comes and waits. When A lets go, B scans before C.
+#[test]
+fn a_waiting_scan_gets_its_turn() -> Result<()> {
+    let (stores, dirs) = two("turn", &manual())?;
+    let spans = vec![
+        hand("t", "O", 1_000, Some(lay(1, &[(None, "owner words here ")], "")), None),
+        hand("t", "P", 1_100, Some(lay(10, &[(Some(1), "owner words here "), (None, "and more ")], "")), None),
+    ];
+    put(&stores[0], &spans, true, false)?;
+    stores[0].commit()?;
+    let st = std::sync::Arc::new(stores);
+    let hold = std::sync::Arc::new(testing::Hold::default());
+    struct LetGo(std::sync::Arc<testing::Hold>);
+    impl Drop for LetGo {
+        fn drop(&mut self) {
+            self.0.release.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let _guard = LetGo(hold.clone());
+    testing::scan_log(&st[0], true);
+    testing::scan_hold(&st[0], hold.clone());
+    let f = text(Text::phrase("here and more"));
+    let start = |name: &str| {
+        let (st, f) = (st.clone(), f.clone());
+        std::thread::Builder::new().name(name.into()).spawn(move || st[0].count(&f).unwrap()).unwrap()
+    };
+    let wait = |what: &dyn Fn() -> bool| {
+        let t = std::time::Instant::now();
+        while !what() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "the test waited for one minute");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let a = start("A");
+    wait(&|| hold.waiting.load(std::sync::atomic::Ordering::Relaxed));
+    let b = start("B");
+    wait(&|| testing::scan_turns(&st[0])[1] == 1);
+    let c = start("C");
+    wait(&|| testing::scan_turns(&st[0])[1] == 2);
+    hold.release.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!([a.join().unwrap(), b.join().unwrap(), c.join().unwrap()], [1, 1, 1]);
+    assert_eq!(testing::scan_log(&st[0], false), ["A", "B", "C"], "the order of the turns");
+    let [hand_store, control] = std::sync::Arc::into_inner(st).expect("the threads are done");
+    hand_store.close()?;
+    control.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
