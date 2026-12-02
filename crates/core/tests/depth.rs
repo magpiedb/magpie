@@ -63,6 +63,22 @@ fn on_stack<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| std::thread::Builder::new().stack_size(bytes).spawn_scoped(s, f).unwrap().join().unwrap())
 }
 
+/// Opens the store on a thread of its own with a stack of 1 MiB. The switch of pieces is set ON that thread: a
+/// switch of `testing` belongs to one thread, and a new thread starts with the value of the environment, not with
+/// the value of the thread that made it. (The fifth review: the opens of these tests once ran with the switch of
+/// the environment, whatever the case said.)
+fn open_small(d: &Path, o: Options, cut: bool) -> Result<Store> {
+    open_on_stack(1 << 20, d, o, cut)
+}
+
+fn open_on_stack(bytes: usize, d: &Path, o: Options, cut: bool) -> Result<Store> {
+    on_stack(bytes, || {
+        testing::CUT_TEXTS.set(cut);
+        testing::READ_BACK.set(false);
+        Store::open(d, o)
+    })
+}
+
 /// Runs `f` on a thread whose stack is 192 KB: a few hundred calls deep is the most it holds.
 fn small_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     on_stack(192 << 10, f)
@@ -599,6 +615,8 @@ fn the_deepest_record_child() -> Result<()> {
     (gone.user_id, gone.attributes, gone.input) = (Some("u".into()), Some(json!({"k": 1})), "gone".into());
     st.write(vec![gone, Span::new("kept", "s", "k", 3 * 3_600_000)])?;
     st.commit()?;
+    // The store as it is before the delete or the drop: the parent puts the log of the stopped child into it.
+    copy_dir(Path::new(&d), &Path::new(&d).with_extension("before"));
     if case == "drop" {
         testing::ABORT_IN_DROP.store(true, Relaxed);
         let _ = st.drop_before(3_600_000);
@@ -617,8 +635,9 @@ fn the_deepest_record_child() -> Result<()> {
 /// pieces off and on:
 /// - the JSON depth of every record in the log files is measured with a loop over its bytes;
 /// - the store is stopped (a copy of its folder as a crash leaves it; for a delete by filter and a drop, which
-///   commit by themselves, a child process that stops between their two commits), opened again, and what the
-///   record says is in the store.
+///   commit by themselves, a child process that stops between their two commits, and the same log with the
+///   two indexes of before the delete: a crash before its first commit), opened again on a thread with a stack
+///   of 1 MiB, and what the record says is in the store.
 ///
 /// And the spool (`Durability::None` with pieces on): its records are the same bytes.
 ///
@@ -665,7 +684,10 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
             copy_dir(&d, &stopped);
             st.close()?;
             testing::READ_BACK.set(false);
-            let again = on_stack(1 << 20, || Store::open(&stopped, Options { durability: Durability::Disk, ..opts() })).map_err(|e| Error::InvalidQuery(format!("cut {cut}: the store does not open after a crash: {e}")))?;
+            let again = open_small(&stopped, Options { durability: Durability::Disk, ..opts() }, cut).map_err(|e| Error::InvalidQuery(format!("cut {cut}: the store does not open after a crash: {e}")))?;
+            // Which way the open read the records: a store with pieces keeps a reference for each span that it
+            // applied again, and reads it back; a store with none keeps no reference.
+            assert_eq!(testing::read_back(&again).is_ok(), cut, "cut {cut}: the open did not read the log the way of this case");
             let mut read = again.get_trace("deep")?;
             read.retain(|s| s.span_id != "plain");
             read.sort_by(|a, b| b.span_id.cmp(&a.span_id));
@@ -680,10 +702,13 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
                 std::fs::remove_dir_all(dir)?;
             }
         }
-        // 2. A delete by the deepest filter of each kind, and a drop by time: a child that stops between the two commits.
+        // 2. A delete by the deepest filter of each kind, and a drop by time: a child that stops between the two
+        // commits, and its log with the indexes of before the first one.
         let cases: Vec<String> = (0..deepest_filters().len()).map(|i| i.to_string()).chain(["drop".to_string()]).collect();
         for case in cases {
             let d = dir(&format!("worst-child-{cut}-{case}"));
+            let before = d.with_extension("before");
+            let _ = std::fs::remove_dir_all(&before);
             {
                 let _alone = CHILDREN.write().unwrap_or_else(|e| e.into_inner());
                 let out = std::process::Command::new(std::env::current_exe()?)
@@ -695,11 +720,20 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
             let _together = together();
             let what = if case == "drop" { "a drop by time".to_string() } else { format!("a delete by {}", deepest_filters()[case.parse::<usize>().unwrap()].0) };
             assert_eq!(measure(&d, "wal"), 1, "cut {cut}, {what}: the child left no record of it in the log: the filter was refused");
-            testing::CUT_TEXTS.set(cut);
-            let st = on_stack(1 << 20, || Store::open(&d, Options { durability: Durability::Disk, ..opts() })).map_err(|e| Error::InvalidQuery(format!("cut {cut}, {what}: it was taken, and the store does not open after a crash: {e}")))?;
-            assert_eq!((st.get_trace("gone")?.len(), st.get_trace("kept")?.len()), (0, 1), "cut {cut}, {what}: it was not finished by the open");
-            st.close()?;
-            std::fs::remove_dir_all(&d)?;
+            // a. A crash BEFORE the first commit of the delete: the two indexes as they were before it (the copy
+            // that the child made), with the log of the stopped child. No commit knows the record: the open
+            // reads the filter from the log and DOES the delete. (The fifth review: the test once had case b
+            // only, where the open finishes a delete that is half committed and passes its record by.)
+            std::fs::remove_dir_all(before.join("wal"))?;
+            copy_dir(&d.join("wal"), &before.join("wal"));
+            assert_eq!(measure(&before, "wal"), 1, "cut {cut}, {what}: the copy has not the record");
+            // b. The crash of the child: between the two commits of the delete. The open finishes it.
+            for (dir, crash) in [(&before, "before its first commit"), (&d, "between its two commits")] {
+                let st = open_small(dir, Options { durability: Durability::Disk, ..opts() }, cut).map_err(|e| Error::InvalidQuery(format!("cut {cut}, {what}: it was taken, and the store does not open after a crash {crash}: {e}")))?;
+                assert_eq!((st.get_trace("gone")?.len(), st.get_trace("kept")?.len()), (0, 1), "cut {cut}, {what}: it was not done by the open after a crash {crash}");
+                st.close()?;
+                std::fs::remove_dir_all(dir)?;
+            }
         }
     }
     // 3. The spool: a store with no log that makes pieces. Its records of spans are the same bytes, and the commit
@@ -764,7 +798,7 @@ fn a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error() -> Result
             assert!(json_depth(body.as_bytes()) >= 128, "{what}");
             // The record after the last commit (number 2), and a good record behind it.
             std::fs::write(&log, [log_record(2, body), log_record(3, r#"{"DeleteTrace":"before"}"#)].concat())?;
-            let opened = on_stack(1 << 20, || Store::open(&d, opts()).map(|st| st.get_trace("t").map(|t| t.iter().map(|s| s.events.is_some()).collect::<Vec<_>>())));
+            let opened = open_small(&d, opts(), cut).map(|st| st.get_trace("t").map(|t| t.iter().map(|s| s.events.is_some()).collect::<Vec<_>>()));
             let e = match opened {
                 Ok(spans) => panic!("cut {cut}, {what}: the store opens; the events of the span are there: {spans:?}"),
                 Err(e) => e.to_string(),
@@ -777,6 +811,43 @@ fn a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error() -> Result
         assert_eq!(st.get_trace("before")?.len(), 1);
         st.close()?;
         std::fs::remove_dir_all(&d)?;
+    }
+    testing::CUT_TEXTS.set(false);
+    Ok(())
+}
+
+/// A delete by filter of an OLDER build, from before the rule of 32 levels (the code of `main` had no limit for a
+/// filter): its record is in the log and in no commit. The open does not ask the rule of a record that it applies
+/// again. It reads what the reader of JSON reads (127 levels: 124 `not`), and does the delete: with 123 `not` every
+/// trace whose user is not `nobody` goes, with 124 `not` none. One `not` more is the error of the test above, on
+/// `main` too. With pieces off and on. And the record behind the delete is applied too.
+///
+/// The stack: the open on a thread with 1 MiB, but for 123 and 124 `not` in a debug build 2 MiB (what a thread of
+/// Rust has when nobody sets it). Measured (F62): a debug build needs more than 1 MiB for them, a release build
+/// at most 1 MiB. It is not the reader of JSON (that has a thread of its own): the open DOES
+/// the delete on the thread of its caller, and the plan of a filter calls itself for each level. A filter of this
+/// build has at most 32 levels; 64 `not` are done on 1 MiB in both builds.
+#[test]
+fn a_delete_of_an_older_build_with_a_deeper_filter_is_applied_again() -> Result<()> {
+    let _together = together();
+    let nots = |n: usize| format!(r#"{{"Delete":{{"filter":{}{{"userId":"nobody"}}{}}}}}"#, r#"{"not":"#.repeat(n), "}".repeat(n));
+    for cut in [false, true] {
+        for n in [33usize, 64, 123, 124] {
+            let d = dir(&format!("old-delete-{cut}-{n}"));
+            testing::CUT_TEXTS.set(cut);
+            let st = Store::open(&d, opts())?;
+            st.write(vec![Span::new("before", "s", "k", 1), Span::new("other", "s", "k", 2)])?;
+            st.commit()?;
+            st.close()?;
+            let log = std::fs::read_dir(d.join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
+            assert_eq!(json_depth(nots(n).as_bytes()), n + 3);
+            std::fs::write(&log, [log_record(2, &nots(n)), log_record(3, r#"{"DeleteTrace":"other"}"#)].concat())?;
+            let stack = if cfg!(debug_assertions) && n > 64 { 2 << 20 } else { 1 << 20 };
+            let st = open_on_stack(stack, &d, opts(), cut).map_err(|e| Error::InvalidQuery(format!("cut {cut}, {n} `not`: the store does not open: {e}")))?;
+            assert_eq!((st.get_trace("before")?.len(), st.get_trace("other")?.len()), ((n + 1) % 2, 0), "cut {cut}, {n} `not`");
+            st.close()?;
+            std::fs::remove_dir_all(&d)?;
+        }
     }
     testing::CUT_TEXTS.set(false);
     Ok(())
