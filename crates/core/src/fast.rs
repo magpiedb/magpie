@@ -401,12 +401,23 @@ impl Measure for Words {
 }
 
 impl Words {
-    fn each(&self) -> impl Iterator<Item = &[u8]> {
-        self.ends.iter().scan(0usize, |at, end| {
-            let w = &self.bytes[*at..*end as usize];
-            *at = *end as usize;
-            Some(w)
-        })
+    fn word(&self, i: usize) -> &[u8] {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        &self.bytes[start..self.ends[i] as usize]
+    }
+
+    /// The words from the first one that is not before `start` (the list is in the order of the bytes).
+    fn from(&self, start: &[u8]) -> impl Iterator<Item = &[u8]> {
+        let (mut lo, mut hi) = (0, self.ends.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.word(mid) < start {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo..self.ends.len()).map(|i| self.word(i))
     }
 }
 
@@ -455,8 +466,7 @@ pub(crate) enum Kind {
     Within(bool),
 }
 
-/// One part of a text condition, for the fast search.
-#[derive(Clone, Debug)]
+/// One part of a text condition, for the fast search. Its input and its output search share it, and its cells.
 pub(crate) struct Part {
     kind: Kind,
     /// (offset from the first position, word): each word at each place is a requirement of its own (two words at
@@ -467,6 +477,9 @@ pub(crate) struct Part {
     of: Vec<usize>,
     /// Positions from the first word to the last.
     len: u32,
+    /// The cells of B: the matches in the segments Y, by segment, for the search of both text fields (a cell has
+    /// the matches of both fields of Y). Kept while the query lives: what one search keeps for itself (6.7 point 3).
+    cells: Cells,
 }
 
 impl Part {
@@ -493,7 +506,8 @@ impl Part {
             })
             .collect();
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
-        Some(Part { kind, words, uniq, of, len })
+        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
+        Some(Part { kind, words, uniq, of, len, cells })
     }
 
     fn kind_index(&self) -> usize {
@@ -518,8 +532,6 @@ pub(crate) struct FastWeight {
     stitches: Option<Box<dyn Weight>>,
     /// `Within`: the pattern of `contains.rs`.
     pattern: Option<Regex>,
-    /// The cells of B: the matches of each segment Y, by its place in the searcher.
-    cells: Cells,
 }
 
 /// The cells of one search, with the bytes it holds (6.7 point 3).
@@ -531,7 +543,7 @@ struct Cells {
 
 #[derive(Default)]
 struct CellMap {
-    map: HashMap<u32, CellSlot>,
+    map: HashMap<SegmentId, CellSlot>,
     tick: u64,
 }
 
@@ -572,8 +584,7 @@ impl FastWeight {
                 pattern = Some(Regex::new(&p).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))?);
             }
         }
-        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
-        Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern, cells })
+        Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern })
     }
 
     fn reader(&self) -> &ReaderState {
@@ -653,7 +664,12 @@ impl FastWeight {
         let mut words = None;
         if has_w {
             let Some(w) = self.reader().part(seg.segment_id(), WORDS + self.which as u8, |st| words_only(st, seg, &self.fs, self.which))? else { return Ok(None) };
-            for word in w.each() {
+            // The list is in the order of the bytes: a `prefix` tests only the words that start with its word.
+            let start: &[u8] = match self.part.kind {
+                Kind::Within(false) => self.part.words[0].1.as_bytes(),
+                _ => b"",
+            };
+            for word in w.from(start).take_while(|x| x.starts_with(start)) {
                 if accepts(regex, word) {
                     if let Some(info) = winv.terms().get(word)? {
                         put(&winv, &info, &mut block, &mut out)?;
@@ -699,12 +715,12 @@ impl FastWeight {
             let Some(bits) = self.reader().part(seg.segment_id(), BITS, |st| bits(st, seg, &self.fs, pointed))? else { return Ok(None) };
             let pieces = seg.inverted_index(self.fs.r_piece)?;
             let mut recipe = Vec::new();
-            for (y, yseg) in self.searcher.segment_readers().iter().enumerate() {
+            for yseg in self.searcher.segment_readers() {
                 let Some(yinfo) = self.info(yseg)? else { return Ok(None) };
                 if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
                     continue;
                 }
-                let Some(cell) = self.cell(y as u32, yseg)? else { return Ok(None) };
+                let Some(cell) = self.cell(yseg)? else { return Ok(None) };
                 for &(lo, hi) in &cell.ranges {
                     if lo < pointed.0 || lo > pointed.1 || !bits.has(lo) {
                         continue;
@@ -735,9 +751,11 @@ impl FastWeight {
         Ok(Some(found))
     }
 
-    /// The cell of segment `y` of the searcher, made when first asked for. None: it did not fit.
-    fn cell(&self, y: u32, yseg: &SegmentReader) -> tantivy::Result<Option<Arc<Cell>>> {
-        let mut m = lock(&self.cells.map);
+    /// The cell of segment `yseg`, made when first asked for. None: it did not fit.
+    fn cell(&self, yseg: &SegmentReader) -> tantivy::Result<Option<Arc<Cell>>> {
+        let y = yseg.segment_id();
+        let cells = &self.part.cells;
+        let mut m = lock(&cells.map);
         loop {
             m.tick += 1;
             let tick = m.tick;
@@ -752,12 +770,12 @@ impl FastWeight {
             if !wait {
                 break;
             }
-            m = self.cells.made.wait(m).unwrap_or_else(|e| e.into_inner());
+            m = cells.made.wait(m).unwrap_or_else(|e| e.into_inner());
         }
         m.map.insert(y, CellSlot::Making);
         drop(m);
         let made = self.make_cell(yseg);
-        let mut m = lock(&self.cells.map);
+        let mut m = lock(&cells.map);
         let out = match made {
             Ok(Some(c)) => {
                 let c = Arc::new(c);
@@ -773,7 +791,7 @@ impl FastWeight {
             }
         };
         drop(m);
-        self.cells.made.notify_all();
+        cells.made.notify_all();
         if let Ok(Some(c)) = &out {
             self.reader().register(Arc::downgrade(c) as Weak<dyn Measure>);
         }
@@ -783,7 +801,7 @@ impl FastWeight {
     /// A lease in the budget of the store and of this search: the cells used longest ago that no worker holds go
     /// first when the search is over its limit. None: no room.
     fn search_lease(&self) -> Lease {
-        Lease { bytes: 0, used: self.reader().used.clone(), search: Some(self.cells.bytes.clone()) }
+        Lease { bytes: 0, used: self.reader().used.clone(), search: Some(self.part.cells.bytes.clone()) }
     }
 
     fn search_grow(&self, lease: &mut Lease, n: usize) -> bool {
@@ -791,8 +809,9 @@ impl FastWeight {
             0 => SEARCH_BUDGET,
             n => n,
         };
-        let mut m = lock(&self.cells.map);
-        while self.cells.bytes.load(Relaxed) + n > limit {
+        let cells = &self.part.cells;
+        let mut m = lock(&cells.map);
+        while cells.bytes.load(Relaxed) + n > limit {
             let victim = m.map.iter().filter_map(|(k, s)| match s {
                 CellSlot::Ready(c, t) if Arc::strong_count(c) == 1 => Some((*t, *k)),
                 _ => None,
@@ -804,7 +823,7 @@ impl FastWeight {
         if !self.reader().grow(lease, n) {
             return false;
         }
-        self.cells.bytes.fetch_add(n, Relaxed);
+        cells.bytes.fetch_add(n, Relaxed);
         true
     }
 
@@ -853,27 +872,42 @@ impl FastWeight {
     /// their own text or in W, each tested against its recipe. None: the work did not fit.
     fn long(&self, seg: &SegmentReader, info: &SegInfo, r: &Column<u64>, p: &Column<u64>, found: &mut BitSet) -> tantivy::Result<Option<Arc<Mutex<DWork>>>> {
         let which = self.which;
-        let mut cands: Vec<DocId> = (0..seg.max_doc())
-            .filter(|d| !found.contains(*d) && !seg.is_deleted(*d))
-            .filter(|d| r.values_for_doc(*d).next().is_some() && !r.values_for_doc(*d).eq(p.values_for_doc(*d)))
-            .collect();
         let field = [self.fs.input, self.fs.output][which];
         let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(self.fs.w[which])?);
-        let mut freq = vec![0u32; self.part.uniq.len()];
         let wfield = self.fs.w[which];
+        // The lists of each word: in the own text, and in W (a pointer text whose W is empty is still a candidate:
+        // by its own words).
+        let mut lists: Vec<Vec<SegmentPostings>> = Vec::with_capacity(self.part.uniq.len());
+        let mut freq = vec![0u32; self.part.uniq.len()];
         for (u, word) in self.part.uniq.iter().enumerate() {
-            if cands.is_empty() {
-                break;
-            }
-            // A word is in the own text or in W (a pointer text whose W is empty is still a candidate: its own words).
-            let mut lists = Vec::new();
+            let mut of_word = Vec::new();
             for (inv, field, look) in [(&inv, field, true), (&winv, wfield, info.has_w[which])] {
                 if let Some(l) = look.then(|| inv.read_postings(&Term::from_field_text(field, word), IndexRecordOption::Basic)).transpose()?.flatten() {
                     freq[u] += l.doc_freq();
-                    lists.push(l);
+                    of_word.push(l);
                 }
             }
-            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
+            lists.push(of_word);
+        }
+        // The candidates: the spans of the rarest word (in either list) with a pointer in the field, that are no
+        // answer yet; then each other word, by a seek in its lists.
+        let mut order: Vec<usize> = (0..lists.len()).collect();
+        order.sort_by_key(|u| (freq[*u], *u));
+        let mut cands: Vec<DocId> = Vec::new();
+        for l in &mut lists[order[0]] {
+            while l.doc() != TERMINATED {
+                cands.push(l.doc());
+                l.advance();
+            }
+        }
+        cands.sort_unstable();
+        cands.dedup();
+        cands.retain(|d| !found.contains(*d) && !seg.is_deleted(*d) && r.values_for_doc(*d).next().is_some() && !r.values_for_doc(*d).eq(p.values_for_doc(*d)));
+        for &u in &order[1..] {
+            if cands.is_empty() {
+                break;
+            }
+            cands.retain(|d| lists[u].iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
         }
         let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
         if cands.is_empty() {

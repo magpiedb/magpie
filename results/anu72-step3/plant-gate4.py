@@ -114,8 +114,8 @@ BUGS = [
     ("E26", "stay-output-numbers-from-first", ALL, None, "no code: the store has one counter of numbers for both texts of a span (plan.rs `next`), no number of the output from the first of the input"),
     ("E27", "1e-variant-owner-lists, 1e-anchor-in-the-first-trace-only, 1e-anchor-of-a-trace-in-one-segment", ALL, None,
      "no code: the store's D reads the anchor in the owners of each candidate's own recipe (no list of a trace, no walk of the anchor by trace); E13 and E14 plant the owners of D"),
-    ("V1", "MUST PASS: D tests every span with a pointer, with no filter by words (1e-long-phrase-tests-every-candidate)", ALL, [
-        (FAST, "            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));", "            let _ = &mut lists;")]),
+    ("V1", "MUST PASS: D tests every span with a pointer that has the rarest word of the phrase, with no filter by the other words (1e-long-phrase-tests-every-candidate)", ALL, [
+        (FAST, "            cands.retain(|d| lists[u].iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));", "            let _ = u;")]),
 ]
 
 
