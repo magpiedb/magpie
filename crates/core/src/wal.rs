@@ -588,8 +588,11 @@ impl Wal {
             // Block after block. A write that fails leaves a part of the record in the file, as one write of the
             // whole record did.
             let res = if testing::FAIL_APPEND.replace(false) {
-                let first = buf.blocks().next().unwrap_or_default();
-                (&*self.file).write_all(&first[..first.len() / 2]).and(Err(std::io::Error::other("testing::FAIL_APPEND: the append stopped after a part of the record")))
+                // Every block but the last, then half of the last (a record of one block: half of it).
+                let blocks: Vec<&[u8]> = buf.blocks().collect();
+                let (last, whole) = blocks.split_last().expect("a record has a block");
+                let res = whole.iter().try_for_each(|block| (&*self.file).write_all(block)).and_then(|()| (&*self.file).write_all(&last[..last.len() / 2]));
+                res.and(Err(std::io::Error::other("testing::FAIL_APPEND: the append stopped after a part of the record")))
             } else {
                 buf.blocks().try_for_each(|block| (&*self.file).write_all(block))
             };
@@ -1394,8 +1397,9 @@ mod tests {
     /// cut record ends its file, and a record after it would be lost. The log refuses by itself, under its lock.
     #[test]
     fn no_record_follows_an_append_that_failed() {
-        // The second round: a record in many blocks (`Bytes`).
-        for block in [0, 64] {
+        // The rounds after the first: a record in many blocks (`Bytes`), and the append fails after one or more
+        // whole blocks (`testing::FAIL_APPEND`: every block but the last, then half of the last).
+        for block in [0, 64, 100] {
             testing::RECORD_BLOCK.set(block);
             let dir = std::env::temp_dir().join(format!("magpie-wal-broken-{}-{block}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
@@ -1408,6 +1412,16 @@ mod tests {
             assert!(wal.append(rec()).is_err());
             let len = wal.bytes();
             assert!(len > whole && len < 2 * whole, "the append that failed left {} bytes of a record of {whole}", len - whole);
+            // What the failed append left is the first bytes of its record, in order: with small blocks, one whole
+            // block or more of them.
+            let file = fs::read(file_for(&dir.join("wal"), 1)).unwrap();
+            let mut second = rec().unwrap().bytes.to_vec();
+            second[8..16].copy_from_slice(&2u64.to_le_bytes());
+            let left = &file[whole as usize..];
+            assert!(second.starts_with(left), "blocks of {block}: the failed append left bytes that are not the start of its record");
+            if block > 0 {
+                assert!(left.len() > block, "blocks of {block}: the append failed after {} bytes, inside its first block", left.len());
+            }
             for record in [rec(), None] {
                 let e = wal.append(record).err().expect("an append after a failed one").to_string();
                 assert!(e.contains("failed earlier"), "{e}");

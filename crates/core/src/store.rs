@@ -857,7 +857,8 @@ pub mod testing {
         /// opens (the deletes of a commit, not those of the open).
         pub static FAIL_UNLINKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The next append of a record to a write log or a spool that this thread makes (its next write) writes
-        /// the first half of the record and fails.
+        /// every block of the record but the last (`wal::Bytes`), then the first half of the last block, and fails.
+        /// A record of one block (every record under 1 MiB, with the blocks of the product): its first half.
         pub static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The size of the blocks that hold the bytes of a record of the write log that this thread makes
         /// (`wal::Bytes`). 0: the size of the product, `wal::BLOCK`. With a small size, records of a few spans
