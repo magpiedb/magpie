@@ -3443,6 +3443,8 @@ Once, with the switches off: Node 275 of 275 (273 before: the two new shared exa
 
 ### F62, after the third review of change 3a-1 (2026-12-02): one depth rule for every filter and every JSON value, counted on the value
 
+(Read with the part after the fourth review: the limit of a filter in this part, 64 levels, is now 32, and the reader of 200 levels of this part is out.)
+
 The third review of `a665178..0b120ef` found the three ways in of the second review closed and no accepted write that changes. It said: do not merge, for one P2 and two P3. Each point is closed here; each test was SEEN TO FAIL before the fix. Code at `87bdb4b`. No number is a time.
 
 **P2: a very deep value that Rust code builds stopped the process** (a stack overflow; the same on `a665178` and on `main`). Three places: a delete made the JSON of its filter BEFORE it counted the levels; `Store::add` found a span that was too deep and then let it go with a drop that calls itself for each level; a query had no limit and its build calls itself. A JSON text from outside could not do this: the readers of JSON stop at 128 levels.
@@ -3466,7 +3468,7 @@ How it is asked: the levels are counted on the typed value with a work list (`qu
 | `a_record_deeper_than_the_reader_goes_is_read` (`wal.rs`) | written with the new read of the log (below); it fails with that read off (planted bug 60) |
 | `a_filter_nested_too_deep_gets_400` (`crates/server/tests/server.rs`), two cases in `testdata/query-examples.json` | written after the fix; seen to fail as planted bug 61 (the count of `count` and `find_traces` taken out): the run of the shared examples failed (`query_examples`), and `a_filter_nested_too_deep_gets_400`, run by hand with the same edits: "/v1/count: {"count":0}", 200 where 400 is expected |
 
-**A thing that the rule made necessary: the write log reads a record deeper than 128 levels.** The rule counts 64 levels on the filter. A delete by a filter of 64 levels of `and` is then a log record of 132 levels of JSON (an `and` is a list and an object), and the reader of JSON stops at 128: the store took the delete and could not apply it again after a crash (the test `a_delete_of_64_levels_is_applied_again_after_a_crash`, above). Two ways out: refuse such a filter for a delete only (then a query and a delete differ, against the decision), or read the record. Done: `wal::whole` reads a whole record that the reader refuses for its depth again with the limit of the reader off, when a pass over its bytes says that it is not deeper than 200 levels (`DEEPEST_RECORD`). For that `crates/core` asks for the feature `unbounded_depth` of `serde_json`. Its source was read: it adds the one method `disable_recursion_limit` and changes no read that does not call it (the rule "no feature of `serde_json` in the engine" is now "no feature that changes how JSON is read"; D105).
+**A thing that the rule made necessary: the write log reads a record deeper than 128 levels.** (TAKEN OUT after the fourth review, below: this reader was not asked for, and it was unsafe. The limit of a filter is now 32 levels, and the log reads with the reader of `serde_json` only.) The rule counts 64 levels on the filter. A delete by a filter of 64 levels of `and` is then a log record of 132 levels of JSON (an `and` is a list and an object), and the reader of JSON stops at 128: the store took the delete and could not apply it again after a crash (the test `a_delete_of_64_levels_is_applied_again_after_a_crash`, above). Two ways out: refuse such a filter for a delete only (then a query and a delete differ, against the decision), or read the record. Done: `wal::whole` reads a whole record that the reader refuses for its depth again with the limit of the reader off, when a pass over its bytes says that it is not deeper than 200 levels (`DEEPEST_RECORD`). For that `crates/core` asks for the feature `unbounded_depth` of `serde_json`. Its source was read: it adds the one method `disable_recursion_limit` and changes no read that does not call it (the rule "no feature of `serde_json` in the engine" is now "no feature that changes how JSON is read"; D105).
 
 **P3 (a): a store of a build from before the rule.** What was measured. The reviewer, on the code of `a665178`: a store with spans of 65 to 122 levels in `attributes` opens after a crash and exports as before (the same 40,356 export bytes with pieces off and on); `magpie-server import --format magpie` of that export into a new store refuses each of those lines (exit 1, `skippedLines: 58`, `spansInStore: 0`). That is the rule: an import is a write, and a write of more than 64 levels is refused. Here (`wal.rs`, `a_record_deeper_than_the_reader_goes_is_read`): the reader of a span line stops above 126 levels, so 126 is the deepest that came in as JSON (a package call, a request, an import line); the reader reads a log record with such a span by itself up to 123 levels, and `wal::whole` reads it up to 196. So a store of an older build with a span of 124 to 126 levels, which did not open after a crash ("recursion limit exceeded"; test `a_record_of_an_older_build_with_a_deeper_value_still_replays`, planted bug 60), opens now. The replay does not ask the rule, so every such store opens, answers and exports as before; only the import of its export skips those lines, and counts and names them. Nobody has such a store: nothing is published. The server README says this in its part on bad lines of an import. Not measured: a span deeper than 126 levels that Rust code gave to an older build.
 
@@ -3518,3 +3520,146 @@ The core suite is 237 where it was 227: the nine tests of `tests/depth.rs` and o
 **Not done, limits.** Nothing timed. The suites that this round's code does not touch were not run again: S3 on MinIO, `bench/magpie/run.sh`, `bench/import/run.sh`, `cargo test -p magpie-bench`, the server suite with the cut switch, the crash test with `--cut`. Planted bugs 1 to 43 and 50 were not planted again (44 to 49 and 51 to 61 were). The two bench readers keep the reader of `Value`. A value that the caller keeps and that is deeper than its stack still stops the process at the caller's own drop. The limit of `wal::whole` (200 levels) is a chosen number; the open of a store with a record that deep was not run on a thread with a small stack. One machine, macOS.
 
 **Decisions: D107 (rewritten: one rule, counted on the value), D105 (the note on `unbounded_depth`).**
+
+### F62, after the fourth review of change 3a-1 (2026-12-02): the reader of 200 levels is out; a filter has at most 32 levels; no log record is deeper than 100 levels
+
+The fourth review of `0b120ef..c9188ad` found the faults of the third round closed (the aborts of a write, a delete and a query; the count at the edges; all 253 shared API answers the same). It said: do not merge, for three faults, all PROVED. Their one cause is a thing that the third round built without a request: **a reader in the write log that read a record of up to 200 levels**, made so that a delete by a filter of 64 levels (a record of 133 levels) could be read back. That reader was built, reviewed, found unsafe, and is taken out. The two proofs of the review:
+
+- **It stopped the process at `open`.** A whole record with 197 `not` in each other (200 levels of JSON, a good checksum) overflowed the stack at `open` on a thread with 1 MiB in a release build and 3 MiB in a debug build; the code before returned a read error on the same stacks. The pass over the bytes bounded the nesting, not the stack, and it ran after a first parse that calls itself.
+- **It let data through that another reader then dropped without a word.** A record with a span whose `events` have 128 levels now opened, and the span came back with NO events, in `get_trace`, in the export and after a reopen: the reader of the stored events has the limit of 128 and turned its error into "no events". Before: an error of the open.
+
+The third fault was next to it: `write` and `upsert` on a READ-ONLY store answered `ReadOnly` before the depth check, and the drop of the span that they had taken over stopped the process (200,000 lists; on `main` too).
+
+Code at `0787b20`. No number is a time.
+
+**The rule now (D107), the same words in the READMEs, the type files and `crates/core/AGENTS.md`:**
+
+> A span has at most 64 levels, a filter at most 32. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused.
+
+**What was done.**
+
+1. The reader of 200 levels and the feature `unbounded_depth` are out. The write log reads a record with the reader of `serde_json` only, as on `main`; `crates/core/Cargo.toml` is the file of `0b120ef` again.
+2. A filter has at most 32 levels (`MAX_FILTER_DEPTH`), in a query and in a delete, counted as before. A span keeps 64.
+3. The bound is proved by measure (below).
+4. `open` reads the records of the log on a thread of its own with a stack of 16 MiB (D108, below).
+5. `write`, `upsert` and `delete_traces` ask the depth rule FIRST, before every other reason to return; the calls of a query did already.
+6. A stored text of events that cannot be read is an error that names the span, not a span with no events (D109).
+
+**Each test, and what it showed on the code before** (`c9188ad`, in a copy of the checkout with the new test file; the constant that the file names was added there with the old value).
+
+| Test | What it showed before the fix |
+|---|---|
+| `a_filter_of_32_levels_is_taken_and_33_are_refused` (`tests/depth.rs`; `not`, `and`, `or`, `anySpan`, `root`, a mix, a value of an attribute condition; a query and a delete) | the limits were (64, 64): 33 levels were taken |
+| `the_depth_rule_comes_before_every_other_return` (a span of 200,000 lists and a filter of 20,000 levels, on a thread with 192 KiB, for a store that writes, a read-only store and a store that has failed; with a span and a filter that are also invalid in another way) | a store that writes: every call returned its error. A read-only store: the test process stopped, a stack overflow (release) |
+| `the_deepest_record_of_each_kind_is_applied_again_after_a_crash` | "a record of Delete is 132 levels deep" (release and debug) |
+| `a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error` (the two records of the review, and 128, 200, 300, 5,000 and 200,000 levels as events, as `not` and as `and`; pieces off and on; the open on a thread with 1 MiB) | the test process stopped at the first record (197 `not`), a stack overflow, in release and in debug |
+| `the_reader_of_json_stops_a_deeper_text_by_itself`, in a DEBUG build | the test file of `c9188ad` stopped the debug test process in this test (a stack overflow: 127 levels of `not` on the 2 MiB of a test thread). The test now reads on a thread with 16 MiB: it is about the error of the reader, not about a stack |
+| `no_record_of_this_build_is_deeper_than_100_levels` (`wal.rs`) | with the limit of a filter at 64: "the rule lets in a record of 133 levels" |
+| `the_events_of_an_older_build_read_back` (`span.rs`) | written with the fix; with the old read put back (planted bug 67) it fails: 128 levels gave a span with no events |
+| `a_record_deeper_than_the_reader_goes_stops_the_open`, `the_reader_reads_a_record_of_127_levels`, `the_stack_of_the_replay_is_enough` (`wal.rs`) | written with the fix; not run on the code before (they name what is new) |
+| `a_record_of_an_older_build_with_a_deeper_value_still_replays` (`tests/references.rs`), changed | not run on the code before in its new form |
+| `a_filter_nested_too_deep_gets_400` (the server), four cases in `testdata/query-examples.json` (32 levels are answered, 33 are refused; a `count` and a `findTraces`) | changed to the new numbers; they fail without the count of a query (planted bug 61) |
+
+**The bound, measured: the JSON depth of the deepest record of each kind.** The depth is counted with a loop over the bytes of the record.
+
+| Kind of record | The deepest value that the rule lets in | Levels of JSON |
+|---|---|---|
+| `Spans` (`write`, `upsert`) | `attributes` and `events` of 64 levels: objects, lists, and both by turns | 68 (64 and four around them) |
+| `Scores` | a score with every text set (nothing nests) | 3 |
+| `DeleteTrace` | a trace id | 1 |
+| `DropBefore` | a time | 1 |
+| `Delete` by a user or a session | a text | 2 |
+| `Delete` by a list of ids | a list of texts | 3 |
+| `Delete` by a filter | 32 levels of `and` (or `or`; or `and` down to a span condition), with a score condition or an attribute condition in the last filter | 69 (5 for a filter with no level, and two for each level) |
+
+So the deepest record of this build has 69 levels, against a bound of 100 and a reader that stops at 128.
+
+How it is proved, in two tests:
+
+- `wal.rs`, `no_record_of_this_build_is_deeper_than_100_levels`. A record of each kind is encoded as the store encodes it (the same bytes with and without references, so the same in the spool). For a filter: EVERY way to nest a filter up to 5 levels (`and`, `or`, `not` of a trace filter; `anySpan`, `root`; `and`, `or`, `not` of a span filter; each with an attribute value of 0, 1 and 3 levels of lists; more than 3,000 filters) adds at most two levels of JSON for each level of the filter and one for each level of the value. So a filter of 32 levels is at most 5 + 2 x 32 = 69. Then 17 filters of the full 32 levels are measured one by one (`and` in `and`; `or`; `not`; `and` and `or` by turns; down to a span condition; a span condition first; a value with 1, 8 and 31 lists at the level where the rule still lets it): none is over 69, and for each, one level more is refused by the rule.
+- `tests/depth.rs`, `the_deepest_record_of_each_kind_is_applied_again_after_a_crash`. The same on the FILES of a store with `Durability::Disk`, with pieces off and on: the deepest spans by `write` and `upsert`, scores, a delete of one trace, a delete by a user, a drop by time and a delete by each of 8 deepest filters. Every record in the log files is measured (the numbers of the table: `Spans` 68, `Scores` 3, `DeleteTrace` 1, `DropBefore` 1, `Delete` 69). Then the store is stopped and opened again, on a thread with a stack of 1 MiB: a copy of the folder as a crash leaves it for the records that wait for a commit; a child process that stops between the two commits for a drop and for a delete by filter (they commit by themselves). After the open, what each record says is in the store (the spans equal, the score, the traces gone). And the spool (`Durability::None` with pieces): its two records are measured, and the commit reads each span back from them.
+
+A value with a list in an attribute condition is counted by the rule but is no accepted delete (a list is no value of an attribute condition: refused for that, before the log), so no file has such a record; the unit test measures it as if it were.
+
+**The stack question (D108).** The reader of `serde_json` calls itself for each level of a text until its limit of 128, and only then gives its error. How much stack that takes was measured (`results/anu72-step3/replay-stack-probe.txt`: each parse in a process of its own, on a thread with a set stack; the smallest stack of a list on which the parse returned):
+
+| The text (127 levels and more) | Debug build | Release build |
+|---|---|---|
+| `not` in `not`, a filter on traces | more than 2 MiB, at most 3 MiB | more than 512 KiB, at most 1 MiB |
+| `and` or `or`, a filter on traces; `not` of a span filter | more than 1 MiB, at most 2 MiB | more than 256 KiB, at most 512 KiB |
+| `and` of a span filter | more than 512 KiB, at most 1 MiB | more than 128 KiB, at most 256 KiB |
+| lists in a value of an attribute condition; `events` and `attributes` of a span | more than 128 KiB, at most 256 KiB | at most 64 KiB |
+
+A thread of Rust has 2 MiB when nobody sets its stack. So in a debug build a log record of 128 `not` stopped the process at `open` on such a thread, with the reader of `main` too (the review saw it on the code before this change).
+
+What `open` needs now, and how it is made sure: `Wal::open` reads the records on a thread of its own with a stack of 16 MiB (`REPLAY_STACK`; the thread ends before `open` goes on). So `open` needs NO stack of its caller for the reader of JSON, whatever the log file holds. `the_stack_of_the_replay_is_enough` reads the deepest texts (60 to 5,000 levels; a span and each kind of nesting of a filter; with and without references) on a QUARTER of that stack, 4 MiB, in a debug and a release build. The records are applied on the thread of the caller, as before: the two store tests above open a store with the deepest records of this build on a thread with 1 MiB, in both builds. Not measured: an open on less than 1 MiB.
+
+**A record of an older build** (from before the depth rule; `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `the_reader_reads_a_record_of_127_levels`). The reader reads 127 levels. A span of 65 to 123 levels in the log replays, and comes back with its attributes and its events from the replay, from its stored document after a commit and a reopen, in `get_span` and in an export line. A span of 124 to 126 levels (126 is the deepest that came in as JSON) is a record of 128 to 130 levels: a store with no pieces reads a record whole and does not open after a crash, "record N is whole but cannot be read", as before this change. A store that has or makes pieces reads a record span by span (the references of this change), and a span alone is three levels less than its record: there 124 to 126 are read, and come back with their events. 127 and more are the error in both. What is already in a commit (no crash) is not read from the log: a store with spans of 65 to 126 levels opens.
+
+**The stored events (D109, `span.rs` `Fields::from_doc`).** The question: with the reader of `serde_json` and the rule of 64 levels, can a value that the store accepted, or that an older build accepted, fail at the read of the stored text of `events`? Found: no for this build (64 levels), and no for what an older build took as JSON (at most 126 levels). `the_events_of_an_older_build_read_back` stores a span with attributes and events of 1, 64, 65, 126 and 127 levels (as a replay stores it) and reads the same span back; 128 and 300 levels, and a text that is cut, give the error. What CAN fail there: a span of 128 levels or more that Rust code gave to an older build (the Rust API had no limit) and that was committed with no crash, and a damaged file. It was a span with no events; it is now an error that names the span and the trace. `get_trace` of a trace with one such span then fails whole.
+
+**Planted bugs after the fourth review.** 26 planted, all caught (`results/planted-bugs-anu72-step3.jsonl`, the rows with `"step": "3a-1, after the fourth review"`; code at `0787b20`): three older bugs whose code this round moved (10, 26, 32: the loop that reads the log files, the read of the stored events), the bugs of the depth rule again (44 to 49, 51 to 59, 61), and seven new ones (62 to 68). Bug 60 is gone with its code, the reader of 200 levels. Where a row says that the run stopped with a stack overflow, the test process ended with a signal: a call went deeper than the small stack of the test, which is the bug.
+
+| # | Bug | Caught by |
+|---|---|---|
+| 10 | The spool is replayed at `open` | `the_mark_and_the_spool`, `a_spool_that_cannot_be_emptied_stops_the_open`, `an_interrupted_spool_record`, `inflight_submit_after_partial_append_is_refused`, and 2 more |
+| 26 | A replayed record gets the place of the record after it | `a_span_is_read_back_by_its_reference`, `a_failed_store_does_not_commit_on_the_timer`, `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log`, and 6 more |
+| 32 | Finding 1, the code of `main`: the stored events of a span are read with the reader of `serde_json::Value` at every read | `json_values_survive_recovery`, `model_json` |
+| 44 | Second review 5: the depth rule lets 65 levels in | `the_events_of_an_older_build_read_back`, `no_record_of_this_build_is_deeper_than_100_levels`, `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log`, and 1 more |
+| 45 | Second review 5: the depth rule is asked when a record of the write log is applied again (a record of an older build stops the open) | `the_events_of_an_older_build_read_back`, `a_record_of_an_older_build_with_a_deeper_value_still_replays` |
+| 46 | Second review 5, the code of `main`: `Store::add` does not ask the depth rule | `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log`, the run of `tests/depth.rs` stopped: a stack overflow |
+| 47 | Second review 5: the depth rule does not look at `events` | `no_record_of_this_build_is_deeper_than_100_levels`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log`, `the_deepest_record_of_each_kind_is_applied_again_after_a_crash`, `the_reader_of_json_stops_a_deeper_text_by_itself` |
+| 48 | Second review 5, the code of `main`: a delete by a filter of any depth goes into the log | `a_delete_filter_nested_too_deep_is_refused_before_the_log`, the run of `tests/depth.rs` stopped: a stack overflow |
+| 49 | Second review 5: the depth of a value does not count what is inside an object | `the_depth_of_a_value`, `no_record_of_this_build_is_deeper_than_100_levels` |
+| 51 | Third review, the code before: the depth of a delete is counted after the delete was made into JSON (a step that calls itself for each level) | the run of `tests/depth.rs` stopped: a stack overflow |
+| 52 | Third review, the code before: the levels of a delete are counted on its JSON, where an `and` is two levels and the envelope three more | the run of `tests/depth.rs` stopped: a stack overflow |
+| 53 | Third review, the code of `main`: the filter of a query is not asked (`count`) | the run of `tests/depth.rs` stopped: a stack overflow |
+| 54 | Third review: `search` copies the filter (a step that calls itself) before the depth is asked | the run of `tests/depth.rs` stopped: a stack overflow |
+| 55 | Third review: the span conditions of a trace query itself (`root`, `any_span`) are not counted | `a_filter_of_32_levels_is_taken_and_33_are_refused` |
+| 56 | Third review: a span condition of a trace filter is no level | `no_record_of_this_build_is_deeper_than_100_levels`, `a_filter_of_32_levels_is_taken_and_33_are_refused` |
+| 57 | Third review: a value of an attribute condition is not counted | `no_record_of_this_build_is_deeper_than_100_levels`, `a_filter_of_32_levels_is_taken_and_33_are_refused` |
+| 58 | Third review: the count of the levels of a filter starts at 1 (64 levels are refused) | `no_record_of_this_build_is_deeper_than_100_levels`, `a_filter_of_32_levels_is_taken_and_33_are_refused`, `the_deepest_record_of_each_kind_is_applied_again_after_a_crash`, `the_depth_rule_comes_before_every_other_return` |
+| 59 | Third review, the code before: a span that the store refuses for its depth is dropped as it is (its drop calls itself for each level) | the run of `tests/depth.rs` stopped: a stack overflow |
+| 61 | Third review, the code before: the filter of a query is not counted (`count`, `find_traces`): the server answers a filter of 65 levels | `query_examples` |
+| 62 | Fourth review, the code before: the limit of a filter is 64 levels (a delete by 64 `and` is a log record of 133 levels) | `no_record_of_this_build_is_deeper_than_100_levels`, `a_delete_filter_nested_too_deep_is_refused_before_the_log`, `a_filter_of_32_levels_is_taken_and_33_are_refused`, `a_query_with_a_very_deep_filter_is_an_error` |
+| 63 | Fourth review, the code before and of `main`: `write` and `upsert` answer `ReadOnly` before they ask the depth (the drop of the span they took over then calls itself) | the run of `tests/depth.rs` stopped: a stack overflow |
+| 64 | Fourth review: the deepest record is over the bound: a span may have 97 levels (a record of 101) | `the_depth_of_a_value`, `the_events_of_an_older_build_read_back`, `no_record_of_this_build_is_deeper_than_100_levels`, `a_record_of_an_older_build_with_a_deeper_value_still_replays`, and 5 more |
+| 65 | Fourth review: the deepest record is over the bound: a filter may have 48 levels (a delete of 101) | `no_record_of_this_build_is_deeper_than_100_levels`, `a_delete_filter_nested_too_deep_is_refused_before_the_log`, `a_filter_of_32_levels_is_taken_and_33_are_refused`, `a_query_with_a_very_deep_filter_is_an_error` |
+| 66 | Fourth review, the code of `main`: the records of the log are read on the thread that calls `open` (a debug build: 128 levels of `not` are more than a stack of 1 MiB) | the run of `tests/depth.rs` stopped: a stack overflow (a debug build) |
+| 67 | Fourth review, the code before and of `main`: a stored text of events that cannot be read gives a span with no events | `the_events_of_an_older_build_read_back` |
+| 68 | Fourth review: a delete answers `ReadOnly` before it asks the depth of its filter | `the_depth_rule_comes_before_every_other_return` |
+
+**Suites after the fourth review** (each log read; one script, while the planted bugs ran in three copies of the checkout; nothing timed).
+
+| Suite | Switches off | `MAGPIE_TESTING_CUT_TEXTS=1` | cut and `MAGPIE_TESTING_SCAN_SEARCH=1` |
+|---|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 243 passed, 0 failed, 11 ignored (19 files) | 243, 0, 11 | 243, 0, 11 |
+| DEBUG build: the unit tests of `wal.rs`, `json.rs` and `span.rs` (`cargo test -p magpiedb --lib -- wal:: json:: span::tests`) | 21 of 21 | not run | not run |
+| DEBUG build: `cargo test -p magpiedb --test depth` | 11 of 11 | not run | not run |
+| DEBUG build: `cargo test -p magpiedb --test references` | 28 of 28 | not run | not run |
+| `cargo test --release -p magpie-server` | 62 passed, 0 failed (9 of them are the S3 tests, which skip themselves with no MinIO; the next row runs them) | not run | not run |
+| S3 on MinIO (`--test s3`, `S3_TESTS=require`) | 9 of 9 | not run | not run |
+| Node (`npm ci && npm run build && npm test`) | 279 of 279 | not run | not run |
+| Python (`unittest discover`) | 24 of 24 | not run | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks | not run | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576 live` | 12 of 12 | not run | not run |
+| `bench/import/run.sh dev 256` | 8 of 8 checks, the two exports equal | not run | not run |
+| `magpie-stress crash --durability disk --n 20` | 20 kills, 0 of 755 answered writes lost; 4,517 spans written with attributes and a reserved key, 3,014 with events | not run | not run |
+| `magpie-stress crash --durability os --n 20` | 0 of 1,026; 6,077 and 4,051 | not run | not run |
+| `magpie-stress crash --durability none --n 20` | pass (124 of 807 answered writes were not committed and are gone, as a store with no log says); 3,980 and 2,654 | not run | not run |
+| `cargo check --workspace --all-targets` | 0 warnings, before and after the suites | | |
+| `tests/build_check.rs` with `--features serde_json/arbitrary_precision` | 1 of 1 (every open refused) | | |
+
+The core suite is 243 where it was 237: two tests more in `tests/depth.rs` (11), three more unit tests of `wal.rs` and one of `span.rs`. Node is 279 where it was 277 (the two examples of 32 levels that are answered). The crash results: `results/anu72-step3/stress-crash-3a1u-off-*.json` (558, 658 and 485 traces at the end, far under the 6,000 where the compare of spans becomes a sample). All of this ran on `0787b20`. The bench and import runs wrote their result files outside `results/`: their times are from a busy machine and are not results.
+
+**Seen outside the task, not changed** (for a decision):
+
+1. The two ways to read a record of spans do not go equally deep (above): with pieces a record of an older build with a span of 124 to 126 levels is read, without pieces it stops the open. Both are the reader of `serde_json`; the second is the behaviour of `main`.
+2. The readers of JSON of a package call and of a request of the server run on the thread of their caller. By the table above, a JSON text of a query with 127 `not` needs more than 2 MiB of stack in a DEBUG build: a debug build of the server or of a package could be stopped by one request on a thread with 2 MiB. A release build needs at most 1 MiB for the same text (not tested on a running server; what stack the threads of the server and of Node have was not looked up).
+3. `internals::SpanDocs::doc` (hidden, for the bench) takes a span over and has no depth check (the review).
+4. `Fields::from_doc` reads `attributes` with `unwrap_or_default()`: an error there would be `null` with no word. No way to make it fail was found (attributes of 196 levels read back in a scratch run).
+5. `get_trace` and an export now fail for a whole trace or a whole export when one stored span has events that cannot be read (D109). That is the decision "an error, not a missing field"; a way to read the other spans is not built.
+
+**Not done, limits.** Nothing timed. A real store of an older build was not used: its records were written by hand in the form that every build writes. The stack numbers are from one machine and one compiler; another target can need more. The planted bugs 1 to 9, 11 to 25, 27 to 31, 33 to 43 and 50 were not planted again. One machine, macOS.
+
+**Decisions: D107 (rewritten: two numbers, and the bound), D108 (the thread that reads the log), D109 (stored events that cannot be read).**

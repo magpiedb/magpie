@@ -43,7 +43,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `Store.open(path, **options)` (same as `Store(path, **options)`) | `Store` | |
 | `write(spans)` | count written. Does not look for an older version. | |
 | `upsert(spans)` | count. Replaces the span with the same `traceId` + `spanId`. | |
-| | The depth rule, for the spans of `write` and `upsert` and for the filter of every query and delete. At most 64 levels. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused. | |
+| | The depth rule, for the spans of `write` and `upsert` and for the filter of every query and delete. A span has at most 64 levels, a filter at most 32. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused. | |
 | `write_scores(scores)` | count. Replaces the score with the same target (trace, span or session), name, source, author and eval id. | |
 | `delete_trace(trace_id)` | `None` | |
 | `drop_before(cutoff_ms)` | `{cutoff, spansDropped, tracesDropped, tracesCut, segmentsRemoved}`. Retention: removes every span that started before the cutoff, and commits. See below. | |
