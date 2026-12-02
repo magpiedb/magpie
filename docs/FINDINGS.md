@@ -3782,3 +3782,13 @@ So in a release build no door stopped on these threads; the margin was the 2 MiB
 **`SpanDocs::doc`** (the hidden helper of the bench) now asks the depth rule first, as `Store::add` does, and lets a refused span go level by level: a span 65 levels deep was made into a document before (`span_docs_asks_the_depth_rule`, seen to fail), and 200,000 levels are an error on a stack of 192 KiB.
 
 **Not tested, limits.** One machine, macOS. Linux threads (glibc, musl) not measured: a Python thread on Linux takes its stack from the system. A Python thread with a stack that the caller set small was not tested: a text of up to 16 levels and the store call itself still run on it. The JSON readers of configuration files (`--prices`, `--mask`, `--keys-file`) and of the S3 bucket (manifests, notes) were not changed: their texts come from the operator or the bucket, not from a caller (D131). The protobuf of OTLP is limited by prost, not by the door. A text that is wrong before its 128th level (a bad byte, then 128 brackets) now gets the depth as its reason, where the reader named the first bad byte: an error either way.
+
+**After the review (2026-12-02, another model, read-only): "merge", nothing to fix now.** Four points for the backlog (ANU-81), and one correction of the words above:
+
+- **"No limit changed" is too wide.** The count of levels is the count of every `[` and `{`. The reader of `serde_json` does not count the levels of a value that it skips (a field that the type does not have, in a type that takes unknown fields: the OTLP request). So a text with 128 levels inside an UNKNOWN field was read before and is an error now. No span and no filter of a client is such a text.
+- The door is not the only reader: the texts inside a field (the GenAI message strings of OTLP, the JSON columns of a LangSmith line), the cursor of a list, and the plain reader for the text of an error still read on the thread of their caller, with the limit of the reader (128 levels).
+- A text of 17 to 127 levels starts one thread, and the tokio worker waits for it. Not measured under load.
+- Most of the new tests of the server and the packages start at 127 levels, where the count alone refuses: they do not show that a text of 17 to 127 levels goes to the thread at each door. `crates/core/tests/door.rs` shows it for the shared reader.
+
+**Not timed.** The door adds one pass over the bytes of every JSON text from outside. Its cost on a write through the server or a package is not measured; it is on the list of the next timed run (ANU-63). The tests of this section ran on the helper's branch (`7f26d29`); the merge changed no file of `crates/` or `bindings/`.
+
