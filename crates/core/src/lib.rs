@@ -77,6 +77,15 @@ pub mod internals {
         crate::json::from_str(text)
     }
 
+    /// A JSON text of a caller (a request of the server, a call of a package, a line of an import) -> a typed value,
+    /// with the reader of `serde_json`, and with no more stack of the caller's thread than 16 levels need: the
+    /// levels are counted first, a text that the reader would stop in (128 levels) is its error at once, and a
+    /// deeper text than 16 levels is read on a thread with a stack of 16 MiB (json.rs `read`, F65). Every typed read
+    /// of a text from outside in this repo goes through here.
+    pub fn read_json<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<T> {
+        crate::json::read(text)
+    }
+
     /// The same reader for a field of a struct of this repo that must hold JSON of a client as a `Value`:
     /// `#[serde(deserialize_with = "magpiedb::internals::plain_value")]`, or called from a function of that kind.
     pub fn plain_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<serde_json::Value, D::Error> {
@@ -90,8 +99,8 @@ pub mod internals {
     /// takes a reserved key in its own way in some builds (json.rs), so the attributes of a span changed before
     /// the store saw them (the Node package did that). Only a text that could not be read is read a second time,
     /// with the plain reader, item by item, to name the item in the error.
-    pub fn items<T: serde::de::DeserializeOwned>(arg: &str, what: &str) -> Result<Vec<T>, String> {
-        let err = match serde_json::from_str::<Vec<T>>(arg) {
+    pub fn items<T: serde::de::DeserializeOwned + Send>(arg: &str, what: &str) -> Result<Vec<T>, String> {
+        let err = match crate::json::read::<Vec<T>>(arg.as_bytes()) {
             Ok(items) => return Ok(items),
             Err(e) => e.to_string(),
         };
@@ -129,7 +138,13 @@ pub mod internals {
             crate::span::Fields::new(schema).map(SpanDocs)
         }
 
+        /// The depth rule of a span (`Span::check_depth`) first, as `Store::add` asks it: a refused span is let go
+        /// level by level.
         pub fn doc(&self, mut span: crate::Span) -> crate::Result<tantivy::TantivyDocument> {
+            if let Err(e) = span.check_depth() {
+                [span.attributes.take(), span.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);
+                return Err(e);
+            }
             span.normalize();
             Ok(self.0.to_doc(span, None)?.0)
         }

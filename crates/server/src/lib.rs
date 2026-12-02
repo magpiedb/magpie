@@ -258,7 +258,7 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         .blocking(tenant, true, move |store| {
             let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
             let req = if json {
-                serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {e}")))?
+                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {e}")))?
             } else {
                 ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?
             };

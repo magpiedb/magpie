@@ -79,10 +79,11 @@ fn bad(m: String) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, m)
 }
 
-/// JSON body -> request. An empty body is `{}`.
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+/// JSON body -> request. An empty body is `{}`. Read with `internals::read_json`: a deep body needs no stack of
+/// the tokio thread that has the request (F65).
+fn parse<T: DeserializeOwned + Send>(body: &[u8]) -> Result<T, ApiError> {
     let body: &[u8] = if body.iter().all(u8::is_ascii_whitespace) { b"{}" } else { body };
-    serde_json::from_slice(body).map_err(|e| bad(format!("bad request body: {e}")))
+    magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {e}")))
 }
 
 fn check_limit(l: usize) -> Result<(), ApiError> {
@@ -284,7 +285,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
 /// then on no query gives the data. A tenant with no store has nothing to delete: `404`, and no folder is made.
 async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
     srv.no_writes()?;
-    let what: DeleteTraces = serde_json::from_slice(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
+    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
 }
 

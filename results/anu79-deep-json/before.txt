@@ -1,0 +1,74 @@
+# ANU-79: very deep JSON at the doors of magpie-server and the packages, BEFORE the fix (code of main at 0add860 plus
+# the new tests only). One machine (macOS 26.5.2, Apple silicon), 2026-12-02. No number here is a time.
+# The output of each run, as printed (lines cut to the part that matters). Tests:
+#   crates/server/tests/deep.rs (the real binary as a child), bindings/node/test/deep.test.mjs, bindings/python/tests/test_deep.py.
+
+## cargo test --release -p magpie-server --test deep   (the first version of the gRPC test asked for INVALID_ARGUMENT)
+test a_very_deep_grpc_export_is_an_error_and_the_server_goes_on ... FAILED
+test a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on ... ok
+test a_very_deep_line_of_an_import_is_refused_and_the_import_goes_on ... ok
+test a_very_deep_otlp_body_is_an_error_and_the_server_goes_on ... ok
+assertion `left == right` failed: OTLP/gRPC, lists, 127 levels
+  left: Err("Internal")
+ right: Err("InvalidArgument")
+# -> the server did not stop; tonic-prost answers a body that prost cannot decode with INTERNAL. The test now asks
+#    for INTERNAL with "recursion limit reached", and passes on this code in release and debug.
+
+## cargo test -p magpie-server --test deep   (debug; the test starts a new server after each stop and lists them)
+test a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on ... FAILED
+test a_very_deep_line_of_an_import_is_refused_and_the_import_goes_on ... ok
+test a_very_deep_otlp_body_is_an_error_and_the_server_goes_on ... ok
+test a_very_deep_grpc_export_is_an_error_and_the_server_goes_on ... ok
+the server STOPPED (a stack overflow ends the process) after 15 requests:
+/v1/traces/find, not, 127 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/delete, not, 127 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/scores/aggregate, not, 127 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/find, not, 128 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/delete, not, 128 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/scores/aggregate, not, 128 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/find, not, 129 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/delete, not, 129 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/scores/aggregate, not, 129 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/find, not, 5000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/delete, not, 5000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/scores/aggregate, not, 5000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/find, not, 200000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/traces/delete, not, 200000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+/v1/scores/aggregate, not, 200000 levels: exit Some(ExitStatus(unix_wait_status(6)))
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.40s
+# (wait status 6: SIGABRT, the abort of Rust after "has overflowed its stack")
+
+## Node: (cd bindings/node && npm ci && npm run build) then node --test test/deep.test.mjs   (release addon)
+✔ a very deep JSON text in any call is an error, and the next call is answered (1283.748458ms)
+✔ a very deep value through the Store class is an error, and the next call is answered (543.92225ms)
+ℹ pass 2
+ℹ fail 0
+
+## Node: npm run build:debug then node --test test/deep.test.mjs   (debug addon)
+✖ test/deep.test.mjs (2054.393ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+# The same call alone, on the debug addon (node -e, a store with durability none):
+#   count with 127 levels of `not` (a span filter): "Error: recursion limit exceeded at line 1 column 890"
+#   findTraces with 127 levels of `not` (a trace filter): the Node process ended, exit 132 (a signal), no answer
+
+## Python: maturin develop --release, then python -m unittest tests.test_deep   (Python 3.10.13)
+Ran 3 tests in 3.531s
+OK
+## Python: maturin develop (debug), then python -m unittest tests.test_deep
+Ran 3 tests in 2.859s
+OK
+# The stack of the threads of these runs (pthread_get_stacksize_np, from Python with ctypes):
+#   main thread 8176 KiB; a threading.Thread with threading.stack_size() == 0: 16396 KiB.
+
+## cargo test --release -p magpiedb --test door, with the door turned off (a planted bug: every text read on the
+## caller's thread, no refusal at 128 levels; json.rs INLINE_DEPTH = 100_000_000 and the check at READER_DEPTH off)
+thread '<unknown>' has overflowed its stack
+fatal runtime error: stack overflow, aborting
+process didn't exit successfully: `.../door-8b9d73b7bf60c505 a_deep` (signal: 6, SIGABRT: process abort signal)
+
+## cargo test --release -p magpiedb --test door span_docs   (before `SpanDocs::doc` asked the depth rule)
+thread 'span_docs_asks_the_depth_rule' panicked at crates/core/tests/door.rs:115:29:
+called `Result::unwrap_err()` on an `Ok` value: CompactDoc { ... }
+# -> a span with `attributes` 65 levels deep was made into a document.
