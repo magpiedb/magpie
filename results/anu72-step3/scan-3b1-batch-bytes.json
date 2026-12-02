@@ -1,0 +1,84 @@
+{
+  "kinds": [
+    {
+      "batches_bytes_texts": [
+        [
+          4000000,
+          40
+        ]
+      ],
+      "found": 41,
+      "kind": "few words, many times",
+      "peak_bytes_in_use_during_the_count_over_before": 16031867,
+      "peak_over_the_text_bytes_of_the_largest_batch": 4.00796675,
+      "text_bytes_with_a_pointer": 4000000
+    },
+    {
+      "batches_bytes_texts": [
+        [
+          4000000,
+          40
+        ]
+      ],
+      "found": 1,
+      "kind": "many different words",
+      "peak_bytes_in_use_during_the_count_over_before": 62573239,
+      "peak_over_the_text_bytes_of_the_largest_batch": 15.64330975,
+      "text_bytes_with_a_pointer": 4000000
+    },
+    {
+      "batches_bytes_texts": [
+        [
+          3999920,
+          40
+        ]
+      ],
+      "found": 41,
+      "kind": "Han",
+      "peak_bytes_in_use_during_the_count_over_before": 19016617,
+      "peak_over_the_text_bytes_of_the_largest_batch": 4.754249334986699,
+      "text_bytes_with_a_pointer": 3999920
+    },
+    {
+      "batches_bytes_texts": [
+        [
+          4000000,
+          40
+        ]
+      ],
+      "found": 41,
+      "kind": "escape variants",
+      "peak_bytes_in_use_during_the_count_over_before": 21325194,
+      "peak_over_the_text_bytes_of_the_largest_batch": 5.3312985,
+      "text_bytes_with_a_pointer": 4000000
+    },
+    {
+      "batches_bytes_texts": [
+        [
+          6000000,
+          1
+        ]
+      ],
+      "found": 1,
+      "kind": "one text over the batch size (6 MB)",
+      "peak_bytes_in_use_during_the_count_over_before": 115455651,
+      "peak_over_the_text_bytes_of_the_largest_batch": 19.2426085,
+      "text_bytes_with_a_pointer": 6000000
+    },
+    {
+      "batches_bytes_texts": [
+        [
+          243090,
+          20
+        ]
+      ],
+      "found": 2,
+      "kind": "a large map: 5,000 owners in the trace and hour, 20 texts of 200 pointers",
+      "peak_bytes_in_use_during_the_count_over_before": 14635523,
+      "peak_over_the_text_bytes_of_the_largest_batch": 60.20619112262948,
+      "text_bytes_with_a_pointer": 243090
+    }
+  ],
+  "limits": "One machine, one run. The count includes all that the count of one segment allocates: today's query, the stored blocks read, the resolver of owners, the small index and the texts of the batch. Not the memory of the process: no stack, no mapped file, no slack of the allocator. The batch size is 4 MiB (scan::BATCH_BYTES). Texts laid out by hand (testing::BY_HAND): each text a pointer to a piece of one owner, then a piece of its own, made-up words.",
+  "what": "The bytes that one count of a text condition allocates while the scan search answers it in one batch (or, for a text over the batch size, a batch of that text alone), by kind of text (ANU-72 change 3b-1, design 6.7 point 5). Counted by an allocator of the test (crates/core/tests/scan_memory.rs): the peak of the bytes in use during the count, minus the bytes in use before it. Written down, not a bound. No times."
+}

@@ -638,3 +638,57 @@ fn the_cache_does_not_keep_the_texts_of_committed_spans() {
     // Two previews of at most N characters of at most 4 bytes, by capacity (twice that at most).
     assert!(long >= empty && long - empty <= 2 * 2 * 4 * N as u64, "the cache holds {long} bytes for 200 spans with long texts and {empty} for 200 spans with none");
 }
+
+/// 5.3 with pointers (ANU-72 change 3b-1, documents laid out by hand: `testing::BY_HAND`): a page of 50 rows whose
+/// inputs start with text of their own in Han (3 bytes a character) and go on with a pointer to a piece of another
+/// span. A pointer that starts inside the first 200 characters has a stored preview (`pv_in`; 200 CHARACTERS, not
+/// bytes): the page of 200 characters reads the 50 stored rows and no owner. A pointer that starts at character
+/// 199 (a stored preview), 200 or 201 (none: the own text holds them). With 201 characters the owner is read for
+/// the rows whose pointer starts before character 201. Every preview is the one of a store with whole texts.
+#[test]
+fn fifty_rows_with_an_own_han_start_and_a_pointer() {
+    let _one = one();
+    let dirs = [dir("han-hand"), dir("han-control")];
+    testing::CUT_TEXTS.set(false);
+    let stores = [Store::open(&dirs[0], manual()).unwrap(), Store::open(&dirs[1], manual()).unwrap()];
+    let han = |n: usize| "人人生而自由在尊嚴和權利上一律平等".chars().cycle().take(n).collect::<String>();
+    let tail = "owner tail words ";
+    let mut spans = vec![sp("t", "O", None, 1_000, Some(1_001), tail, "")];
+    let mut layouts = vec![[Some(testing::HandText { first: 1, pieces: vec![testing::HandPiece::Own(tail.len())] }), None]];
+    let starts: Vec<usize> = std::iter::repeat_n(150, 47).chain([199, 200, 201]).collect();
+    for (i, chars) in starts.iter().enumerate() {
+        let own = han(*chars);
+        let mut s = sp("t", &format!("row{i:02}"), Some("O"), 2_000 + i as i64, Some(2_100), &format!("{own}{tail}"), "");
+        s.kind = "row".into();
+        spans.push(s);
+        layouts.push([Some(testing::HandText { first: 100 + i as u64, pieces: vec![testing::HandPiece::Own(own.len()), testing::HandPiece::Pointer(1, tail.len())] }), None]);
+    }
+    testing::BY_HAND.with_borrow_mut(|m| {
+        for (s, l) in spans.iter().zip(&layouts) {
+            m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back(l.clone());
+        }
+    });
+    for st in &stores {
+        st.write(spans.clone()).unwrap();
+        st.commit().unwrap();
+    }
+    let pv: Vec<bool> = testing::pieces_of(&stores[0]).unwrap().iter().filter(|p| p.span_id.starts_with("row")).map(|p| p.texts[0].preview.is_some()).collect();
+    assert_eq!(pv, starts.iter().map(|c| *c < N).collect::<Vec<_>>(), "a stored preview when a pointer starts inside the first 200 characters");
+    let page = |st: &Store, n: usize| st.search_query(&SearchQuery { filter: Filter { kind: Some("row".into()), ..Default::default() }, limit: 50, preview_chars: Some(n), ..Default::default() }).unwrap();
+    for (n, owners_read) in [(N, 0), (N + 1, 1)] {
+        let before = testing::owner_counts(&stores[0]);
+        testing::DOC_READS.set(Some(Vec::new()));
+        let (got, read) = read_by(|| page(&stores[0], n));
+        let docs = testing::DOC_READS.take().unwrap();
+        let counts = testing::owner_counts(&stores[0]);
+        assert_eq!(got, page(&stores[1], n), "{n} characters: the previews");
+        assert_eq!((got.spans.len(), read), (50, [50, 0]), "{n} characters: 50 stored rows");
+        assert_eq!((counts[3] - before[3], docs.len() as u64), (owners_read, 50 + owners_read), "{n} characters: owner documents read, stored documents read");
+    }
+    for st in stores {
+        st.close().unwrap();
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

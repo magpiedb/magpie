@@ -14,6 +14,10 @@ pieces-default = []
 # the blocks of a log record can be set (`testing::RECORD_BLOCK`, MAGPIE_TESTING_RECORD_BLOCK=<bytes>). Without it
 # every record is in blocks of 1 MiB (`wal::BLOCK`), whatever the variable says.
 test-record-blocks = []
+# For test runs only, never in a release (`.github/release-check.sh` refuses a library built with it): a writer of
+# span documents made by hand, with pointers to the pieces of other spans (`testing::BY_HAND`, ANU-72 change 3b-1).
+# The tests of this crate turn it on (the dev-dependency on the crate itself, below).
+test-pieces-by-hand = []
 
 [dependencies]
 tantivy.workspace = true
@@ -35,3 +39,5 @@ hashbrown = { version = "0.17", default-features = false }
 # `$serde_json::private::RawValue` in another way. The store must not: `src/json.rs`, test
 # `json_values_survive_recovery`, the seeds of `model_json`. The library itself never asks for the feature.
 serde_json = { workspace = true, features = ["raw_value"] }
+# The tests of this crate (also the files in `tests/`) are built with the test feature `test-pieces-by-hand`.
+magpiedb = { path = ".", features = ["test-pieces-by-hand"] }

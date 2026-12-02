@@ -1,0 +1,184 @@
+warning: method `text` is never used
+   --> crates/core/src/owners.rs:250:19
+    |
+173 | impl<'a> Texts<'a> {
+    | ------------------ method in this implementation
+...
+250 |     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
+    |                   ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `turn`, `turned`, and `in_work` are never read
+    --> crates/core/src/store.rs:2918:5
+     |
+2911 | pub(crate) struct ScanState {
+     |                   --------- fields in this struct
+...
+2918 |     turn: Mutex<(u64, u64)>,
+     |     ^^^^
+2919 |     turned: Condvar,
+     |     ^^^^^^
+...
+2924 |     in_work: std::sync::atomic::AtomicU64,
+     |     ^^^^^^^
+
+warning: method `turn` is never used
+    --> crates/core/src/store.rs:2939:19
+     |
+2931 | impl ScanState {
+     | -------------- method in this implementation
+...
+2939 |     pub(crate) fn turn(&self) -> Turn<'_> {
+     |                   ^^^^
+
+warning: struct `Turn` is never constructed
+    --> crates/core/src/store.rs:2966:19
+     |
+2966 | pub(crate) struct Turn<'a>(&'a ScanState);
+     |                   ^^^^
+
+warning: `magpiedb` (lib) generated 4 warnings
+
+running 12 tests
+test escape_variants_at_one_position ... FAILED
+test one_pointer_run_crosses_many_owners ... ok
+test every_read_gives_the_whole_texts ... ok
+test a_pointer_with_no_owner_is_an_error ... ok
+test one_text_repeats_one_owner_beyond_cache ... ok
+test pointer_only_refund_policy ... FAILED
+test scan_batches_are_closed_by_text_bytes ... FAILED
+test scan_workspace_larger_than_budget ... FAILED
+test parallel_segment_fallback_releases_query_leases ... FAILED
+test the_columns_of_a_trace_hour_are_visited_once ... ok
+test the_hand_writer_lays_out_what_it_is_given ... ok
+test a_waiting_scan_gets_its_turn has been running for over 60 seconds
+test a_waiting_scan_gets_its_turn ... FAILED
+
+failures:
+
+---- escape_variants_at_one_position stdout ----
+
+thread 'escape_variants_at_one_position' (46869283) panicked at crates/core/tests/owners.rs:405:9:
+assertion `left == right` failed: switch false: Filter { text: Some(Phrase("x\\nRefund policy")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }
+  left: Ok(1)
+ right: Ok(2)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- pointer_only_refund_policy stdout ----
+
+thread 'pointer_only_refund_policy' (46872107) panicked at crates/core/tests/owners.rs:405:9:
+assertion `left == right` failed: switch false: Filter { text: Some(Contains("fund pol")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }
+  left: Ok(0)
+ right: Ok(1)
+
+---- scan_batches_are_closed_by_text_bytes stdout ----
+
+thread 'scan_batches_are_closed_by_text_bytes' (46872823) panicked at crates/core/tests/owners.rs:543:13:
+assertion `left == right` failed: switch false, Words("p2x0"): [bytes, texts]
+  left: []
+ right: [[220, 2], [400, 1], [180, 2]]
+
+---- scan_workspace_larger_than_budget stdout ----
+
+thread 'scan_workspace_larger_than_budget' (46872970) panicked at crates/core/tests/owners.rs:575:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+---- parallel_segment_fallback_releases_query_leases stdout ----
+
+thread 'parallel_segment_fallback_releases_query_leases' (46871356) panicked at crates/core/tests/owners.rs:621:9:
+assertion `left == right` failed: Phrase("of part3 and then piece2")
+  left: 0
+ right: 5
+
+---- a_waiting_scan_gets_its_turn stdout ----
+
+thread 'a_waiting_scan_gets_its_turn' (46869282) panicked at crates/core/tests/owners.rs:664:13:
+the test waited for one minute
+
+
+failures:
+    a_waiting_scan_gets_its_turn
+    escape_variants_at_one_position
+    parallel_segment_fallback_releases_query_leases
+    pointer_only_refund_policy
+    scan_batches_are_closed_by_text_bytes
+    scan_workspace_larger_than_budget
+
+test result: FAILED. 6 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.91s
+
+error: test failed, to rerun pass `-p magpiedb --test owners`
+--- the two tests again after a fix of their own expectations (numbers of owners, a count), on the scan of the commit before (the store hooks of the scan lock already there):
+warning: method `text` is never used
+   --> crates/core/src/owners.rs:250:19
+    |
+173 | impl<'a> Texts<'a> {
+    | ------------------ method in this implementation
+...
+250 |     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
+    |                   ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `turn`, `turned`, and `in_work` are never read
+    --> crates/core/src/store.rs:2918:5
+     |
+2911 | pub(crate) struct ScanState {
+     |                   --------- fields in this struct
+...
+2918 |     turn: Mutex<(u64, u64)>,
+     |     ^^^^
+2919 |     turned: Condvar,
+     |     ^^^^^^
+...
+2924 |     in_work: std::sync::atomic::AtomicU64,
+     |     ^^^^^^^
+
+warning: method `turn` is never used
+    --> crates/core/src/store.rs:2939:19
+     |
+2931 | impl ScanState {
+     | -------------- method in this implementation
+...
+2939 |     pub(crate) fn turn(&self) -> Turn<'_> {
+     |                   ^^^^
+
+warning: struct `Turn` is never constructed
+    --> crates/core/src/store.rs:2966:19
+     |
+2966 | pub(crate) struct Turn<'a>(&'a ScanState);
+     |                   ^^^^
+
+warning: `magpiedb` (lib) generated 4 warnings
+
+running 2 tests
+test pointer_only_refund_policy ... FAILED
+test scan_workspace_larger_than_budget ... FAILED
+
+failures:
+
+---- pointer_only_refund_policy stdout ----
+
+thread 'pointer_only_refund_policy' (46956044) panicked at crates/core/tests/owners.rs:405:9:
+assertion `left == right` failed: switch false: Filter { text: Some(Contains("fund pol")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }
+  left: Ok(0)
+ right: Ok(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- scan_workspace_larger_than_budget stdout ----
+
+thread 'scan_workspace_larger_than_budget' (46956045) panicked at crates/core/tests/owners.rs:575:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+
+failures:
+    pointer_only_refund_policy
+    scan_workspace_larger_than_budget
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.36s
+
+error: test failed, to rerun pass `-p magpiedb --test owners`

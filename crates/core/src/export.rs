@@ -2,6 +2,7 @@
 //! by its ids, and every span of a filter (or every score) as JSON lines.
 
 use std::cmp::Reverse;
+use std::borrow::Cow;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::sync::OnceLock;
 
@@ -14,7 +15,10 @@ use tantivy::schema::{Field, OwnedValue, Value as _};
 use tantivy::store::StoreReader;
 use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument};
 
+use crate::owners::{Texts, CALL_CACHE, EXPORT_CACHE};
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, Pos};
+use crate::rollup::HOUR_MS;
+use crate::store::testing;
 use crate::span::{dollars, f, Fields, DOC_SCORE};
 use crate::trace::{copy_cmp, SpanFact};
 use crate::{Filter, Result, Sort, Span, Store};
@@ -263,7 +267,13 @@ impl Store {
                 Some(std::cmp::Ordering::Less) => {}
             }
         }
-        let read = |a: DocAddress| -> Result<TantivyDocument> { Ok(s.segment_reader(a.segment_ord).get_store_reader(0)?.get(a.doc_id)?) };
+        // A text with a pointer is put together from its owners (owners.rs): the copy order sees whole texts too.
+        let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone());
+        let mut read = |a: DocAddress| -> Result<TantivyDocument> {
+            let seg = s.segment_reader(a.segment_ord);
+            testing::doc_read(a.segment_ord, a.doc_id);
+            texts.whole(seg, a.doc_id, seg.get_store_reader(0)?.get(a.doc_id)?)
+        };
         let d = match latest.as_slice() {
             [] => return Ok(None),
             [(_, a)] => read(*a)?,
@@ -315,7 +325,7 @@ impl Store {
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
         q.filter.check_depth()?;
         let query = self.build(&q.filter)?;
-        Export::new(&self.searcher(), &*query, self.fields, Kind::Spans)
+        Export::new(&self.searcher(), &*query, self.fields, Kind::Spans, self.owner_counts.clone())
     }
 
     /// Every score (with a time range on `at`, if given) as JSON lines: one score per line, in the JSON shape of
@@ -328,7 +338,7 @@ impl Store {
     pub fn export_scores(&self, q: &ScoreExportQuery) -> Result<Export> {
         let mut must = vec![self.of_type(DOC_SCORE)];
         must.extend(time_range(self.fields.sc_at, q.from, q.to));
-        Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores)
+        Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
     }
 }
 
@@ -355,6 +365,7 @@ struct Open {
     out: usize,
     /// Keeps one decompressed block.
     store: StoreReader,
+    seg: SegmentReader,
 }
 
 /// The chunks of an export (`Store::export`, `Store::export_scores`): an iterator of `Result<String>`. After an
@@ -369,15 +380,37 @@ pub struct Export {
     open: Vec<Option<Open>>,
     /// (key of its next row, slot) of every open segment that has rows to hand out.
     heap: BinaryHeap<Reverse<(i64, usize)>>,
-    /// (slot, document) of rows handed out and not yet in a chunk, in order.
-    pending: VecDeque<(usize, DocId)>,
+    /// (key, slot, document) of rows handed out and not yet in a chunk, in order.
+    pending: VecDeque<(i64, usize, DocId)>,
     /// Rows to try for the next chunk.
     batch: usize,
+    /// The owners of the pieces that a text with a pointer points to (owners.rs, docs/DESIGN-PIECES.md 5.2): looked
+    /// for in a list of ALL segments of the commit that own a piece, kept apart from the rows. A segment there is
+    /// not one of `waiting` or `open`: an owner can be in a segment with no matching row, or in one that the rows
+    /// have not reached (its spans start later in the hour).
+    texts: Texts<'static>,
+    /// For each segment of that list: the end of the last hour that a span of it starts in (ms; None: the end of
+    /// time). It leaves the list when every row that starts before that is a line (`drop_owners`).
+    owner_ends: Vec<(tantivy::index::SegmentId, Option<i64>)>,
 }
 
 impl Export {
-    fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind) -> Result<Export> {
+    fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
         let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
+        let (mut owners, mut owner_ends) = (Vec::new(), Vec::new());
+        if let Kind::Spans = kind {
+            for seg in s.segment_readers() {
+                let ff = seg.fast_fields();
+                let own = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
+                if own.iter().all(|c| c.values.num_vals() == 0) {
+                    continue; // owns no piece: a store with no pieces keeps nothing here
+                }
+                let last = ff.i64(f::STARTED_AT)?.max_value();
+                owner_ends.push((seg.segment_id(), last.div_euclid(HOUR_MS).checked_add(1).and_then(|h| h.checked_mul(HOUR_MS))));
+                owners.push(seg.clone());
+            }
+        }
+        let texts = Texts::new(fields, Cow::Owned(owners), EXPORT_CACHE, counts);
         let mut waiting = Vec::with_capacity(s.segment_readers().len());
         for (i, seg) in s.segment_readers().iter().enumerate() {
             let lo = match kind {
@@ -395,7 +428,7 @@ impl Export {
         }
         waiting.sort_by_key(|x| Reverse(x.0));
         // Only the segments are kept, not the searcher: a segment's files are free when the export has passed it.
-        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64 })
+        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, texts, owner_ends })
     }
 
     /// Finds the matching documents of a segment and puts it among the open ones.
@@ -419,12 +452,12 @@ impl Export {
         }
         rows.sort_unstable();
         self.heap.push(Reverse((rows[0].0, self.open.len())));
-        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader(1)? }));
+        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader(1)?, seg }));
         Ok(())
     }
 
-    /// The next row in order: (slot, document).
-    fn next_row(&mut self) -> Result<Option<(usize, DocId)>> {
+    /// The next row in order: (key, slot, document).
+    fn next_row(&mut self) -> Result<Option<(i64, usize, DocId)>> {
         loop {
             // A segment that can hold a row at or before the best row of the open ones is opened first.
             let best = self.heap.peek().map(|x| x.0 .0);
@@ -435,21 +468,23 @@ impl Export {
             }
             let Some(Reverse((_, slot))) = self.heap.pop() else { return Ok(None) };
             let o = self.open[slot].as_mut().expect("a slot in the heap is open");
-            let doc = o.rows[o.at].1;
+            let (key, doc) = o.rows[o.at];
             (o.at, o.out) = (o.at + 1, o.out + 1);
             match o.rows.get(o.at) {
                 Some(next) => self.heap.push(Reverse((next.0, slot))),
                 None => o.rows = Vec::new(), // all handed out: free the list
             }
-            return Ok(Some((slot, doc)));
+            return Ok(Some((key, slot, doc)));
         }
     }
 
     /// The stored document of a row as one JSON line (no `\n` at its end).
-    fn line(&self, (slot, doc): (usize, DocId)) -> Result<String> {
-        let d: TantivyDocument = self.open[slot].as_ref().expect("a row keeps its segment open").store.get(doc)?;
+    fn line(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<String> {
+        let o = self.open[slot].as_ref().expect("a row keeps its segment open");
+        let d: TantivyDocument = o.store.get(doc)?;
         match self.kind {
             Kind::Spans => {
+                let d = self.texts.whole(&o.seg, doc, d)?;
                 let span = exact_span(&self.fields, &d)?;
                 drop(d); // one copy of a big span less while its JSON is made
                 span_line(&span)
@@ -458,8 +493,20 @@ impl Export {
         }
     }
 
+    /// Lets go of every segment of the owners whose last hour no row that is not a line yet starts in: the rows not
+    /// made into lines are the ones handed out and waiting (`pending`), the ones of the open segments, and the ones
+    /// of the segments not opened yet. (Not the rows handed out alone: their lines may be made in a later chunk.)
+    fn drop_owners(&mut self) {
+        let next = [self.pending.front().map(|r| r.0), self.heap.peek().map(|x| x.0 .0), self.waiting.last().map(|w| w.0)].into_iter().flatten().min();
+        let done: Vec<tantivy::index::SegmentId> = self.owner_ends.iter().filter(|(_, end)| next.is_none_or(|n| end.is_some_and(|end| end <= n))).map(|(id, _)| *id).collect();
+        for id in done {
+            self.texts.forget_segment(id);
+            self.owner_ends.retain(|(i, _)| *i != id);
+        }
+    }
+
     fn chunk(&mut self) -> Result<Option<String>> {
-        let mut rows: Vec<(usize, DocId)> = self.pending.drain(..self.batch.min(self.pending.len())).collect();
+        let mut rows: Vec<(i64, usize, DocId)> = self.pending.drain(..self.batch.min(self.pending.len())).collect();
         while rows.len() < self.batch {
             match self.next_row()? {
                 Some(r) => rows.push(r),
@@ -472,7 +519,7 @@ impl Export {
         // Read in the order of the document store, so that rows of one block follow each other. Stop when the
         // lines hold `CHUNK_BYTES`: the chunk is then the rows from the first up to the first one not read.
         let mut by_place: Vec<usize> = (0..rows.len()).collect();
-        by_place.sort_unstable_by_key(|&i| rows[i]);
+        by_place.sort_unstable_by_key(|&i| (rows[i].1, rows[i].2));
         let mut lines: Vec<Option<String>> = vec![None; rows.len()];
         let (mut held, mut read) = (0, 0);
         for i in by_place {
@@ -488,7 +535,7 @@ impl Export {
         }
         let n = lines.iter().take_while(|l| l.is_some()).count();
         let mut out = String::with_capacity(lines[..n].iter().flatten().map(|l| l.len() + 1).sum());
-        for (line, &(slot, _)) in lines.drain(..n).flatten().zip(&rows) {
+        for (line, &(_, slot, _)) in lines.drain(..n).flatten().zip(&rows) {
             out.push_str(&line);
             out.push('\n');
             let o = self.open[slot].as_mut().expect("a row keeps its segment open");
@@ -510,6 +557,7 @@ impl Export {
             true if held < CHUNK_BYTES / 4 => (self.batch * 2).min(CHUNK_ROWS),
             true => self.batch,
         };
+        self.drop_owners();
         Ok(Some(out))
     }
 }
@@ -525,7 +573,8 @@ impl Iterator for Export {
     fn next(&mut self) -> Option<Result<String>> {
         let res = self.chunk();
         if res.is_err() {
-            (self.waiting, self.open, self.heap, self.pending) = Default::default(); // nothing more after an error
+            (self.waiting, self.open, self.heap, self.pending, self.owner_ends) = Default::default(); // nothing more after an error
+            self.texts = Texts::new(self.fields, Cow::Owned(Vec::new()), 0, crate::owners::counts());
         }
         res.transpose()
     }

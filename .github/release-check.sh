@@ -1,9 +1,12 @@
 #!/bin/sh
 # A release must never be built with a test feature of magpiedb (crates/core/Cargo.toml): `pieces-default` (with it
-# `Options::default().pieces` is true and every store cuts its long texts) or `test-record-blocks` (with it
-# MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record). A library built with one has a mark in
-# its file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, crates/core/src/store.rs). This script
-# refuses such a file.
+# `Options::default().pieces` is true and every store cuts its long texts), `test-record-blocks` (with it
+# MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record) or `test-pieces-by-hand` (with it a test
+# can write span documents with pointers by hand, `testing::BY_HAND`). A library built with one has a mark in its
+# file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, `testing::BY_HAND_MARK`,
+# crates/core/src/store.rs). This script refuses such a file. (The tests of magpiedb itself turn
+# `test-pieces-by-hand` on with a dev-dependency of the crate on itself: that is not a release, and `--manifests`
+# allows it.)
 #
 #   .github/release-check.sh <file> ...     each file is a built library (.node, .so, .dylib, .dll) or a wheel (.whl).
 #                                           Exit 1 when one of them has the mark. A file that is not there: exit 2.
@@ -20,7 +23,7 @@ cd_root() { cd "$(dirname "$0")/.."; }
 manifests() {
   (cd_root && cargo metadata --no-deps --format-version 1) | python3 -c '
 import json, sys
-TEST = ["pieces-default", "test-record-blocks"]  # the test features of magpiedb
+TEST = ["pieces-default", "test-record-blocks", "test-pieces-by-hand"]  # the test features of magpiedb
 bad = []
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == "magpiedb":
@@ -32,7 +35,7 @@ for p in json.load(sys.stdin)["packages"]:
                 on += p["features"].get(f, [])
         bad += ["magpiedb: " + t + " is a default feature" for t in TEST if t in seen]
     for d in p["dependencies"]:
-        if d["name"] == "magpiedb":
+        if d["name"] == "magpiedb" and not (p["name"] == "magpiedb" and d.get("kind") == "dev"):
             bad += [p["name"] + ": its dependency on magpiedb turns " + t + " on" for t in TEST if t in d["features"]]
     for name, turns_on in p["features"].items():
         if p["name"] != "magpiedb":
@@ -68,14 +71,14 @@ case "${1:-}" in
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
     cargo build --release -p magpie-node
     "$me" --manifests "$(lib target)"
-    for feature in pieces-default test-record-blocks; do
+    for feature in pieces-default test-record-blocks test-pieces-by-hand; do
       cargo build --release -p magpie-node --features magpiedb/$feature --target-dir target/test-feature-$feature
       if "$me" "$(lib target/test-feature-$feature)"; then
         echo "release-check: SELF-TEST FAILED: a library built with $feature was not refused"
         exit 1
       fi
     done
-    echo "release-check: self-test passed: a library built with pieces-default or with test-record-blocks is refused, one built without them is not"
+    echo "release-check: self-test passed: a library built with pieces-default, test-record-blocks or test-pieces-by-hand is refused, one built without them is not"
     ;;
   --manifests)
     shift

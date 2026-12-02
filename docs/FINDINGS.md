@@ -4180,3 +4180,98 @@ So in a release build no door stopped on these threads; the margin was the 2 MiB
 **Suites after the fix.** On `4e18227` (the fix, the model change and the plant list), in a second checkout with its own build folder: `cargo check --workspace --all-targets` 0 warnings; `cargo test --release -p magpiedb -- --test-threads=4` 22 test files, 275 passed, 0 failed; the same with `MAGPIE_TESTING_CUT_TEXTS=1` 275 passed, 0 failed; `cargo test --release -p magpie-server` 66 passed, 0 failed; `bench/magpie/run.sh dev zstd9-b1048576` 22 checks `ok=true`, `... live` 12 `ok=true` (times not results: a busy machine). On `a41a57b` (one more test after it): `tests/copies.rs` 9, `tests/rebuild.rs` 16, `tests/model.rs` 21 passed, plain and with the cut.
 
 **After the merge of `main` at `5cb7676`** (ANU-70, ANU-80; merge commit `7db5e3e`, one conflict: two lessons at the end of `docs/agents/lessons.md`, both kept). `cargo check --workspace --all-targets`: 0 warnings. `cargo test --release -p magpiedb -- --test-threads=4`: 23 test files, 280 passed, 0 failed (11 ignored); with `MAGPIE_TESTING_CUT_TEXTS=1`: 280 passed, 0 failed; `MAGPIE_TESTING_RECORD_BLOCK=64 cargo test --release -p magpiedb --features test-record-blocks`: 280 passed, 0 failed. `cargo test --release -p magpie-server`: 66 passed, 0 failed. `bench/magpie/run.sh dev zstd9-b1048576`: 22 checks `ok=true`; `... live`: 12 `ok=true` (times not results: a busy machine).
+
+## F67. Pieces, build step 3, change 3b-1: reads through owners, against documents laid out by hand; the scan search over spans with a pointer, one batch at a time for a store
+
+**Status: BUILT, TESTED and COUNTED. Not timed** (the timed runs are for the main session, on a quiet machine). Date: 2026-12-02. Base: `main` at `faac355` (gate T and the purge test with stored pieces). Branch `t3/55d1deb8`. Design: `docs/DESIGN-PIECES.md` version 7, 5.1 to 5.3, 6.6, 6.7 points 5 to 7, "Change 3b-1". Decisions D150 to D157. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** With pointers, a span keeps only the new pieces of its text; for a piece that an earlier span of its trace and hour already holds, it keeps the number of that piece. Every read must then put the whole text together from those other spans (the "owners"). This change builds that reader, and the search for such spans, BEFORE any writer of the product makes a pointer: the tests make the documents with pointers by hand, and every read is compared with a store that got the same spans with whole texts.
+
+**No format change.** `SCHEMA_VERSION` stays 11. No product path writes a pointer: the only writer of pointers is the writer by hand of the tests, behind a new test feature (below). A store with no pieces reads and searches as before.
+
+**What was built.**
+
+| Part | Where | What it does |
+|---|---|---|
+| The resolver of owners | `crates/core/src/owners.rs` (`Texts`, `Recipes`) | A text has a pointer when its recipe is not its own run (D150). The other numbers of its recipe are pieces of live spans of its trace that start in its hour: the map of their own runs is made from columns once for a resolver; the owner reads are grouped by the document in work, one read for an owner (D152); a cache of pieces with a byte limit (4 MB a call, 64 MB an export, 32 MB a rebuild); a piece with no live owner is an error ("the store is damaged"), never a shorter text |
+| Every read through it | `export.rs` (`get_span`, `Export`), `query.rs` (`get_trace`, `search_query`, `stored_texts`, `TopByTime::finish`), `store.rs` (`Writer::rebuild`) | `get_span` and the copy order on whole texts; `get_trace` in two steps, its owners only among the documents it read (D154); the export with a list of every segment that owns a piece, apart from its rows, and a segment leaves it only when every row of its hours is a line (D153); previews up to 200 characters from the stored preview `pv_*` or the own values, never an owner read when `pv_*` is there; more than 200 characters from the owners of the pieces that hold them; the writer's `stored_texts`; the rebuild puts the texts together on the searcher of the last commit (also from an owner that the commit replaces) |
+| The scan search over spans with a pointer | `crates/core/src/scan.rs`, `Store::build` | The text query of `input` and `output` is wrapped in the scan always (D151). A candidate: a live span with a pointer in the field (with the test switch `SCAN_SEARCH`: every span with a recipe, gate 2). A segment with no candidate is today's query in every way Tantivy asks a weight |
+| One batch at a time for a store | `store.rs` (`ScanState::turn`, `Turn`) | A lock of tickets for each store, first come first served, taken for one batch and let go after its small index is searched and thrown away (D156) |
+| The writer by hand (tests only) | `crates/core/src/hand.rs`, `testing::BY_HAND`, `crates/core/Cargo.toml` (`test-pieces-by-hand`), `.github/release-check.sh` | Lays out the document of a span from a layout that the test gives (own pieces and pointers by number): values with gaps, `p`, `o`, `r` (only with a pointer), `r_piece`, W, a stitch at every seam, `pv` (by characters), end bytes. Behind the test feature `test-pieces-by-hand` with its mark; the tests of `magpiedb` turn it on by a dev-dependency of the crate on itself; the release check refuses a library with the mark (D155) |
+| Counts and hooks | `testing::owner_counts`, `OWNERS_DONE`, `OWNER_NAMES`, `DOC_READS`, `OWNER_CACHE`, `scan_batch_bytes`, `scan_turns`, `scan_log`, `scan_hold`, `count_on_threads` | The counts of 5.1 (column visits, pointer-piece occurrences, owner documents asked for, cache misses, bytes put together), the stored documents a read reads, and the scan lock |
+
+**What a store with no pieces does more** (read in the code, not timed): for each call of `get_span`, `get_trace`, a page with previews, the writer's `stored_texts` and the rebuild, one look at four columns (`p_in`, `p_out`, `r_in`, `r_out`) of each segment it reads a document of; for each part of a text condition, one look at one column (`r_in` or `r_out`) of each segment; for an export, two columns of each segment at its start. No other read: `a_store_with_no_copies_reads_what_it_read` (`tests/copies.rs`), `a_page_of_50_rows_reads_no_stored_span` (`tests/previews.rs`) and `the_scan_reads_each_cut_text_whole` (`tests/pieces.rs`, nothing read by the scan with its switch off) pass with their counts unchanged.
+
+**The tests, and how each failed before.** Every test of the reads compares with a control store that got the same spans with whole texts. "Before" is the code of `faac355` with the writer by hand (the writer is of this change, so the tests cannot run on `faac355` itself): the reads had no resolver. Kept: `results/anu72-step3/owners-3b1-before.txt`, `scan-3b1-before.txt`, `rebuild-3b1-before.txt`, and planted bug 11 below (the reads with no resolver, on the final code).
+
+| Test | Before | Now |
+|---|---|---|
+| `tests/owners.rs` `the_hand_writer_lays_out_what_it_is_given` | passed (it tests the writer by hand, new in this change) | passes |
+| `every_read_gives_the_whole_texts` (export, export by trace and from hour 1, `get_trace`, `get_span`, pages with previews of 0 to 1,000 characters, traces with previews; after a reopen and on a read-only open) | FAILED: the export gave the input of P as `papa pear !!` (its own piece and end bytes) | passes |
+| `a_pointer_with_no_owner_is_an_error` (no owner; an owner in another hour; another trace; an owner replaced, dead and not purged, and after a purge) | FAILED: a short text, no error | passes |
+| `one_pointer_run_crosses_many_owners` (V7: the run [1, 2] of two owners, a cache of 4 bytes) | FAILED | passes: two owners asked for, two read |
+| `one_text_repeats_one_owner_beyond_cache` (N6: [A, B, A], a cache of 1 byte; and a span whose two texts point into one owner) | FAILED | passes: one owner read for the document |
+| `the_columns_of_a_trace_hour_are_visited_once` | FAILED | passes: 11 visits for a span of the hour of 11 documents, 0 for a span that points only to itself |
+| `pointer_only_refund_policy` (pointers only; a span whose words field is empty) | FAILED: `contains("fund pol")` found 0 for 1 | passes, with the switch on and off |
+| `escape_variants_at_one_position` (escapes in pointer pieces and over the seam of two pointers) | FAILED: 1 for 2 | passes |
+| `scan_batches_are_closed_by_text_bytes` (a limit of 300 bytes: [220], [400], [180]) | FAILED: no batch | passes, never two batches in work |
+| `scan_workspace_larger_than_budget` (the form of 3b-1: a map of 2,000 owners, a cache of 1 KB; an export on an old searcher over a commit) | FAILED: 0 for 1 (also after a fix of the test's own owner numbers) | passes, no turn waited |
+| `parallel_segment_fallback_releases_query_leases` (6 segments, a pool of 4 threads) | FAILED: 0 for 5 | passes, one batch in work at a time |
+| `a_waiting_scan_gets_its_turn` (6.7 point 6: A holds, B waits, C waits: B before C) | FAILED: no lock (the test waited a minute) | passes |
+| `a_rebuild_of_an_hour_with_pointers_writes_whole_texts` (`testing::DIRTY`; the owner replaced in the commit of the rebuild) | FAILED with the rebuild's resolver call taken out: span L without its pointer text | passes: the documents are the control's, value for value (`documents::same_documents`) |
+| `tests/export.rs` `a_filtered_export_needs_an_owner_it_does_not_match` (an owner segment with no matching row; one that starts later; one passed while the row with the pointer waited for the next chunk) | planted bugs 3, 4, 5, 11 | passes |
+| `tests/previews.rs` `fifty_rows_with_an_own_han_start_and_a_pointer` (pointers at characters 150, 199, 200, 201) | planted bugs 6, 7, 11 | passes: 50 stored documents and no owner for 200 characters, one owner for 201 |
+
+Two test mistakes were found by the compare with the control store, not by the code: two pointers named the wrong owner numbers, and the first queue of layouts held one layout per span id (two copies of one span id). Both were fixed in the tests.
+
+**Planted bugs** (`results/planted-bugs-anu72-step3.jsonl`, `"step": "3b-1"`; `results/anu72-step3/plant-3b1.py`, run in a scratch copy at `2e7713b`; the runs `owners`, `export`, `previews`): 11 bugs, **all caught**, and the code put back passed.
+
+| n | Bug | Caught by |
+|---|---|---|
+| 1 | a read takes a deleted document as the owner | `a_pointer_with_no_owner_is_an_error` |
+| 2 | the resolver visits the columns of the trace for each text | `the_columns_of_a_trace_hour_are_visited_once` |
+| 3 | the export drops an owner segment that has no matching row | `a_filtered_export_needs_an_owner_it_does_not_match` |
+| 4 | the export drops an owner segment that starts later (its owners are the segments the rows reach first) | `a_filtered_export_needs_an_owner_it_does_not_match` |
+| 5 | the export lets a segment go when its row was only handed out | `a_filtered_export_needs_an_owner_it_does_not_match` |
+| 6 | the preview is taken from a pointer's owner when `pv_*` is there | `fifty_rows_with_an_own_han_start_and_a_pointer` |
+| 7 | the limit of the preview is counted in bytes | `fifty_rows_with_an_own_han_start_and_a_pointer` |
+| 8 | the scan leaves out a span whose W is empty | `pointer_only_refund_policy` |
+| 9 | a scan waits when nothing is held | four tests of the scan |
+| 10 | the resolver of a rebuild leaves out an owner that is in `replaced` (bug 13 of the table of 3a-2) | `a_rebuild_of_an_hour_with_pointers_writes_whole_texts` |
+| 11 | the code before 3b-1: no read puts a text together from owners | every read test (12 of 13 in `tests/owners.rs`), the export test, the previews test |
+
+**The counts** (`results/anu72-step3/owners-3b1-counts.json`; `owners.rs` `counts_of_the_shape_of_real_lmcache`, ignored). A store laid out by hand in the SHAPE of `real-lmcache` (no text of it: `results/pieces-1f-real-lmcache.json` gives 767 traces of 63 spans on average, 94% of the cut text pointers, pieces of about 1 KB): 8 traces of 60 spans, one hour each, the input of span i points to the input and the output piece of every span before it and has one own piece of 1,000 bytes. The control store has the same spans whole. Doc store blocks of 1 MB, zstd 9 (D74); "MB unpacked" by Tantivy's block rule (`disk::unpacked`), each block once a call.
+
+| Call | Store | Stored documents read | Column visits | Owners asked for | Cache misses | Blocks / MB unpacked |
+|---|---|---|---|---|---|---|
+| `get_span`, span 1 (2 pointer pieces, 1 owner) | by hand | 2 | 60 | 1 | 1 | 1 / 0.14 |
+| `get_span`, span 30 (60 pointer pieces, 30 owners) | by hand | 31 | 60 | 30 | 30 | 1 / 0.14 |
+| `get_span`, span 59 (118 pointer pieces, 59 owners) | by hand | 60 | 60 | 59 | 59 | 1 / 0.14 |
+| `get_span`, span 1 / 30 / 59 | control | 1 | 0 | 0 | 0 | 1 / 1.06, 1.06, 0.35 |
+| the page of 50 with previews of 200 characters | by hand | 50 | 0 | 0 | 0 | 1 / 0.14 |
+| the page of 50 with previews of 201 characters | by hand | 51 | 60 | 50 | 1 | 1 / 0.14 |
+| the page of 50, 200 or 201 characters | control | 50 | 0 | 0 | 0 | 4 / 3.67 |
+| `get_trace` of 60 spans | by hand | 60 (its own) | 0 | (from the documents read) | 0 | |
+
+Read with care: in this store a trace is one segment of 0.14 MB, so every owner of a trace is in the one block the span is in; a store with many traces in a segment has owners in other blocks (not measured: the real numbers come with the writer of 3b-2). The count of owner reads of `get_span` grows with the owners of the text (59 for the last span of a chat of 60 calls), as the design said (5.1: "no rule says that owner reads are under the pointer runs").
+
+**The bytes of a scan batch** (`results/anu72-step3/scan-3b1-batch-bytes.json`; `tests/scan_memory.rs`, ignored, an allocator of its own): the peak of the bytes in use during one count that the scan answers in one batch, over the bytes in use before it. One run. Written down, not a bound (6.7 point 5).
+
+| Kind of text | Text bytes of the batch | Peak bytes in use | Peak / text |
+|---|---|---|---|
+| few words, many times | 4,000,000 (40 texts) | 16,031,867 | 4.0 |
+| many different words | 4,000,000 (40) | 62,573,239 | 15.6 |
+| Han | 3,999,920 (40) | 19,016,617 | 4.8 |
+| JSON escape variants | 4,000,000 (40) | 21,325,194 | 5.3 |
+| one text of 6 MB (a batch alone) | 6,000,000 (1) | 115,455,651 | 19.2 |
+| a large map (5,000 owners; 20 texts of 200 pointers) | 243,090 (20) | 14,635,523 | 60.2 |
+
+The batch size stays 4 MiB (D157): OPEN for the main session. A text larger than a batch is a batch alone by the rule, so its bytes are not bounded by the batch size (19 times its bytes in this run).
+
+**Suites** (on the code of `ddd2897`: the later commits change docs only; this checkout, one after the other; each result read from its log). `cargo check --workspace --all-targets`: 0 warnings. `cargo test --release -p magpiedb -- --test-threads=4`: 25 test files, 296 passed, 0 failed, 13 ignored (`tests/model.rs` 21, `tests/owners.rs` 13). The same with `MAGPIE_TESTING_CUT_TEXTS=1`: 296 passed, 0 failed. `cargo test --release -p magpie-server`: 66 passed, 0 failed. `bench/magpie/run.sh dev zstd9-b1048576`: 22 checks `ok=true`, 0 wrong; `... live`: 12 `ok=true` (the times of these runs are not results: not a quiet run). Node (`npm ci && npm run build && npm test`): 281 tests, 281 pass. The release check: the Node library of that build has no test feature; a release build of the Node binding with `--features magpiedb/test-pieces-by-hand` is refused (`release-check.sh`, exit 1). Not run: Python, the crash test, the S3 tests (no code of theirs changed).
+
+**What differs from the design.** (1) The tests are in `tests/owners.rs`; the pointer forms of `pointer_only_refund_policy`, `escape_variants_at_one_position` and `scan_batches_are_closed_by_text_bytes` are there, and their gate-2 forms stay in `tests/pieces.rs`. (2) "A text has a pointer" is "its recipe is not its own run", not "`r_in` has a value": the cut of build step 2 writes the recipe of every cut text (D150). (3) The scan wraps the text query always, not only with the test switch (D151). (4) The owner reads are grouped by the document in work for whole texts (D152). (5) `scan_workspace_larger_than_budget` and `parallel_segment_fallback_releases_query_leases` have no reader budget and no cells (gate 4, D156). (6) One test more than the list: `a_waiting_scan_gets_its_turn` (6.7 point 6 names it for 3b-1). (7) The counts are per store and per process (`testing::owner_counts`, `OWNERS_DONE`), not in `testing::WORK`. (8) The writer by hand counts `o_in` in words of the plain analyzer (no reader of 3b-1 reads it) and puts a stitch at every seam, glued pairs of pointers too (it has no table). (9) Planted bug 4 ("an owner segment that starts later") is the owner list of the segments that the rows reach first. (10) The batch size is not changed by the measure (D157).
+
+**Limits.** One machine. Nothing timed. The documents with pointers are made by hand, not by the pointer writer of 3b-2; what that writer makes can differ (stitches at glued pairs, positions of `o_in`, rule 2 of the cut). The store of the counts is synthetic, in a shape of the data set, and small (a trace is one segment and one block). The bytes of a batch are of one run and count the Rust allocations only. Not tested here: S3 cold reads, an export of more than one chunk of owners' maps (the map cache forgets every map when its bytes pass the limit), a read-only store that follows a writer through commits that change owners (one reopen and one read-only open are tested).
+
+**What is left for 3b-2.** The pointer writer (the table, the plan of a span in `apply`, W, a stitch at every seam, the stored preview, the conservative rule of 3.7 with the hard cases by row), the end of the test switch `CUT_TEXTS` and of the recipe for a text with no pointer (2.2), `Options::pieces`, and the counts and measures of gate 3b that need real pointers (the bytes of the seven data sets, the hours that end PLAIN, `get_span` and the page of 50 on real data). The model test checks 1, 2, 4, 5 of 12.1 with pointers.

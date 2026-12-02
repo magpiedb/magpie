@@ -1,42 +1,55 @@
 //! The scan search of pieces, and the test-only list of what the index says about the pieces of each span
-//! (ANU-72 build step 3, gates 1 and 2; docs/DESIGN-PIECES.md 6.6 and 12.1). Both read the index as it is.
+//! (ANU-72 build step 3, gates 1 and 2, change 3b-1; docs/DESIGN-PIECES.md 6.6, 6.7 and 12.1). Both read the index
+//! as it is.
 //!
-//! The scan search is exact and slow. It is the reference that the fast search of pointers (a later gate) must
-//! agree with, on the same store. For one part of a text condition and one text field (`Store::build`):
+//! The scan search is exact and slow. It is the search of the spans with a pointer until the fast search (gate 4),
+//! and then its reference. For one part of a text condition and one text field (`Store::build` wraps today's query
+//! of each part on `input` and on `output` in a `Scan`, always):
 //! - a span whose text is not a candidate is answered by today's query, as today;
-//! - a candidate is answered by a scan alone: its whole text is put together from its stored document
-//!   (`Fields::text`: all values, then the end bytes), put into a small index in memory with the store's schema and
-//!   the analyzer of the text fields, and TODAY'S QUERY runs on it. No word list picks the candidates.
+//! - a candidate is answered by a scan alone: its whole text is put together from its stored document and, for a
+//!   text with a pointer, from the owners of its pieces (owners.rs), put into a small index in memory with the
+//!   store's schema and the analyzer of the text fields, and TODAY'S QUERY runs on it. No word list picks the
+//!   candidates (a span whose words field is empty is a candidate too).
+//!
+//! A candidate: a live span with a POINTER in the field (a recipe that is not its own run). With the test switch
+//! `testing::SCAN_SEARCH` on: every live span with a recipe in the field (gate 2: every cut text, as the cut of
+//! build step 2 writes the recipe of each). A segment with no candidate is answered by today's query alone, by
+//! every way Tantivy asks a weight (`count`, `for_each_no_score`, ...): a store with no pieces searches as before.
 //!
 //! So the rule of a match is today's code for every mode: the same `PhraseQuery`, `RegexQuery` and
 //! `RegexPhraseQuery` that `build` makes, with the patterns of `contains.rs`, each word at its own offset (two
 //! words at one position stay two requirements), and Tantivy's own count of the words that the patterns match.
 //!
-//! A candidate today (gate 2: every piece is the span's own): every span with a cut text in the field. From gate 3
-//! on: every span with a pointer in the field.
-//!
 //! The word limit of `contains` and `prefix` (`contains::MAX_WORDS`) is counted for each segment. Today's query is
 //! asked first for the segment, so a query that is refused today is refused here, by the same error. The small
-//! index holds texts of the segment: its words are words of the segment (but for the end mark, which no pattern
-//! of a query matches), so it never counts more of them.
+//! index holds texts of the segment and of their owners in the same trace and hour.
+//!
+//! ONE BATCH AT A TIME FOR A STORE (6.7, points 5 to 7): a batch takes the scan lock of the store
+//! (`ScanState::turn`, first come first served) before its first text is put together, and lets it go after its
+//! small index is searched and thrown away. The texts of a batch are counted before one of them goes into it: a
+//! text that would take the batch over `BATCH_BYTES` closes it and is the first of the next one; a text over it is
+//! a batch alone. A scan waits for the lock only, never for anything that a batch holds: the segments of one query
+//! on the search threads go one batch after the other through the lock, and the query ends.
 
+use std::borrow::Cow;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tantivy::directory::RamDirectory;
 use tantivy::postings::Postings as _;
 use tantivy::query::{BitSetDocSet, ConstScorer, EnableScoring, Explanation, Query, Scorer, Weight};
 use tantivy::schema::{IndexRecordOption, Schema, Value as _};
 use tantivy::tokenizer::TokenizerManager;
-use tantivy::{BitSet, DocId, DocSet, Index, SegmentReader, SingleSegmentIndexWriter, TantivyDocument, TERMINATED};
+use tantivy::{BitSet, DocId, DocSet, Index, Searcher, SeekDangerResult, SegmentReader, SingleSegmentIndexWriter, TantivyDocument, TERMINATED};
 
+use crate::owners::{Counts, Texts, CALL_CACHE};
 use crate::span::{f, Fields};
 use crate::store::{testing, ScanState};
 use crate::{cut, tokenizer, Result, Store};
 
 /// The most text bytes of one small index (a batch), but for a batch of one text that alone is larger
 /// (docs/DESIGN-PIECES.md version 7, 6.7 point 5). A segment with more text in its candidates is scanned in
-/// several batches, one after the other.
+/// several batches, one after the other. (`testing::scan_batch_bytes` sets another number for one store.)
 const BATCH_BYTES: usize = 4 << 20;
 
 /// See the module doc. `today`: today's query of one part of a text condition on the input (`which` 0) or the
@@ -45,13 +58,17 @@ pub(crate) struct Scan {
     pub today: Box<dyn Query>,
     pub which: usize,
     pub fields: Fields,
-    /// Of the store: the counts of what the scan read go there.
+    /// Of the store: the scan lock, and the counts of what the scan read.
     pub state: Arc<ScanState>,
+    /// The test switch `testing::SCAN_SEARCH` when the query was built: every text with a recipe is a candidate.
+    pub every: bool,
+    /// Of the store: the counts of the resolver of owners.
+    pub counts: Counts,
 }
 
 impl Clone for Scan {
     fn clone(&self) -> Scan {
-        Scan { today: self.today.box_clone(), which: self.which, fields: self.fields, state: self.state.clone() }
+        Scan { today: self.today.box_clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, counts: self.counts.clone() }
     }
 }
 
@@ -63,20 +80,35 @@ impl std::fmt::Debug for Scan {
 
 impl Query for Scan {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        let schema = scoring.schema().clone();
-        // The same query for the small index: it has the schema of the store, so the same field.
-        let small = self.today.weight(EnableScoring::disabled_from_schema(&schema))?;
-        Ok(Box::new(ScanWeight { today: self.today.weight(scoring)?, small, which: self.which, fields: self.fields, schema, state: self.state.clone() }))
+        Ok(Box::new(ScanWeight {
+            today: self.today.weight(scoring)?,
+            query: self.today.box_clone(),
+            small: OnceLock::new(),
+            which: self.which,
+            fields: self.fields,
+            schema: scoring.schema().clone(),
+            // The owners of a text are looked for in the segments of the searcher that the query runs on.
+            searcher: scoring.searcher().cloned(),
+            state: self.state.clone(),
+            every: self.every,
+            counts: self.counts.clone(),
+        }))
     }
 }
 
 struct ScanWeight {
     today: Box<dyn Weight>,
-    small: Box<dyn Weight>,
+    query: Box<dyn Query>,
+    /// The same query for the small index (it has the schema of the store, so the same field): made once, when
+    /// a segment first has a candidate.
+    small: OnceLock<Box<dyn Weight>>,
     which: usize,
     fields: Fields,
     schema: Schema,
+    searcher: Option<Searcher>,
     state: Arc<ScanState>,
+    every: bool,
+    counts: Counts,
 }
 
 /// The texts of some candidates of a segment, in a small index that is not finished yet.
@@ -85,6 +117,13 @@ struct Small {
     /// The document of the segment, for each document of the small index.
     docs: Vec<DocId>,
     bytes: usize,
+}
+
+fn error(e: crate::Error) -> tantivy::TantivyError {
+    match e {
+        crate::Error::Index(e) => e,
+        e => tantivy::TantivyError::InternalError(e.to_string()),
+    }
 }
 
 impl ScanWeight {
@@ -97,13 +136,34 @@ impl ScanWeight {
         Ok(Small { writer, docs: Vec::new(), bytes: 0 })
     }
 
+    /// The live spans of the segment that the scan answers: with a pointer in the field (with the test switch:
+    /// with a recipe). A segment with no recipe in the field has none, and costs one look at one column.
+    fn candidates(&self, seg: &SegmentReader) -> tantivy::Result<Vec<DocId>> {
+        let ff = seg.fast_fields();
+        let r = ff.u64(f::PIECE_COLUMNS[4 + self.which])?;
+        if r.values.num_vals() == 0 {
+            return Ok(Vec::new());
+        }
+        let p = ff.u64(f::PIECE_COLUMNS[self.which])?;
+        let alive = seg.alive_bitset();
+        let take = |doc: DocId| r.values_for_doc(doc).next().is_some() && (self.every || !r.values_for_doc(doc).eq(p.values_for_doc(doc)));
+        Ok((0..seg.max_doc()).filter(|doc| alive.is_none_or(|a| a.is_alive(*doc)) && take(*doc)).collect())
+    }
+
     /// Runs today's query on a small index: the candidates that match go into `out`.
     fn matches(&self, small: Small, out: &mut BitSet) -> tantivy::Result<()> {
         self.state.batches.lock().unwrap().push([small.bytes as u64, small.docs.len() as u64]);
         let index = small.writer.finalize()?;
+        let weight = match self.small.get() {
+            Some(w) => w,
+            None => {
+                let w = self.query.weight(EnableScoring::disabled_from_schema(&self.schema))?;
+                self.small.get_or_init(|| w)
+            }
+        };
         for segment in index.searchable_segments()? {
             let reader = SegmentReader::open(&segment)?;
-            let mut hits = self.small.scorer(&reader, 1.0)?;
+            let mut hits = weight.scorer(&reader, 1.0)?;
             let mut doc = hits.doc();
             while doc != TERMINATED {
                 out.insert(small.docs[doc as usize]);
@@ -112,51 +172,157 @@ impl ScanWeight {
         }
         Ok(())
     }
-}
 
-impl Weight for ScanWeight {
-    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+    /// The answer of a segment with candidates: today's answer for the others, a scan for the candidates.
+    fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
         // Today's answer first: a query that today's search refuses for this segment is refused here too.
         let mut today = self.today.scorer(seg, boost)?;
-        // A candidate: a span with a cut text in this field (a value in `o_in` / `o_out`: one for each own piece).
-        let cut = seg.fast_fields().u64(f::PIECE_COLUMNS[2 + self.which])?;
-        let alive = seg.alive_bitset();
-        let candidates: Vec<DocId> = (0..seg.max_doc()).filter(|doc| cut.first(*doc).is_some() && alive.is_none_or(|a| a.is_alive(*doc))).collect();
-        if candidates.is_empty() {
-            return Ok(today);
+        let mut is_candidate = BitSet::with_max_value(seg.max_doc());
+        for d in &candidates {
+            is_candidate.insert(*d);
         }
         let mut docs = BitSet::with_max_value(seg.max_doc());
         let mut doc = today.doc();
         while doc != TERMINATED {
-            // The scan answers alone for a span with a cut text: today's answer for it is not taken.
-            if cut.first(doc).is_none() {
+            // The scan answers alone for a candidate: today's answer for it is not taken.
+            if !is_candidate.contains(doc) {
                 docs.insert(doc);
             }
             doc = today.advance();
         }
+        let Some(searcher) = &self.searcher else {
+            return Err(tantivy::TantivyError::InternalError("the scan search of a text with a pointer needs the searcher of its query (a text condition in a delete of the index writer)".into()));
+        };
         let store = seg.get_store_reader(1)?;
         let field = [self.fields.input, self.fields.output][self.which];
-        let mut small = self.small()?;
-        for doc in candidates {
-            let stored: TantivyDocument = store.get(doc)?;
-            let text = self.fields.text(&stored, self.which);
-            for (count, n) in self.state.read.iter().zip([1, text.len() as u64, testing::text_sum(&text)]) {
-                count.fetch_add(n, Relaxed); // the sum wraps: `fetch_add` does
+        let limit = match self.state.batch_bytes.load(Relaxed) {
+            0 => BATCH_BYTES,
+            n => n,
+        };
+        // A text that closed the batch before it: the first of the next one (built once).
+        let mut waiting: Option<(DocId, String)> = None;
+        let mut next = 0;
+        while next < candidates.len() || waiting.is_some() {
+            let _turn = self.state.turn(); // ONE batch in work in the store; let go at the end of this loop
+            let mut texts = Texts::new(self.fields, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, self.counts.clone());
+            let mut small = self.small()?;
+            let add = |small: &mut Small, doc: DocId, text: String| -> tantivy::Result<()> {
+                let mut d = TantivyDocument::default();
+                small.bytes += text.len();
+                d.add_text(field, text);
+                small.writer.add_document(d)?;
+                small.docs.push(doc);
+                Ok(())
+            };
+            if let Some((doc, text)) = waiting.take() {
+                add(&mut small, doc, text)?;
             }
-            // The bytes are counted before the text goes into the small index. A text that would take the batch
-            // over the limit closes the batch BEFORE it, and is the first text of the next one. So a batch has at
-            // most `BATCH_BYTES` of text, or it is one text that alone is larger.
-            if !small.docs.is_empty() && small.bytes + text.len() > BATCH_BYTES {
-                self.matches(std::mem::replace(&mut small, self.small()?), &mut docs)?;
+            while next < candidates.len() {
+                let doc = candidates[next];
+                next += 1;
+                let stored: TantivyDocument = store.get(doc)?;
+                let text = texts.text(seg, doc, &stored, self.which).map_err(error)?.into_owned();
+                for (count, n) in self.state.read.iter().zip([1, text.len() as u64, testing::text_sum(&text)]) {
+                    count.fetch_add(n, Relaxed); // the sum wraps: `fetch_add` does
+                }
+                // The bytes are counted before the text goes into the small index. A text that would take the
+                // batch over the limit closes the batch BEFORE it, and is the first text of the next one. So a
+                // batch has at most the limit of text, or it is one text that alone is larger.
+                if !small.docs.is_empty() && small.bytes + text.len() > limit {
+                    waiting = Some((doc, text));
+                    break;
+                }
+                add(&mut small, doc, text)?;
             }
-            let mut d = TantivyDocument::default();
-            small.bytes += text.len();
-            d.add_text(field, text);
-            small.writer.add_document(d)?;
-            small.docs.push(doc);
+            self.matches(small, &mut docs)?; // never empty: a batch starts with a text
         }
-        self.matches(small, &mut docs)?; // never empty: a segment with no candidate has left above
         Ok(Box::new(ConstScorer::new(BitSetDocSet::from(docs), boost)))
+    }
+}
+
+impl Weight for ScanWeight {
+    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+        match self.candidates(seg)? {
+            c if c.is_empty() => self.today.scorer(seg, boost),
+            c => self.scan(seg, c, boost),
+        }
+    }
+
+    // A segment with no candidate is today's in every way Tantivy asks it (a count of a word can then be the length
+    // of its list, a collect can read blocks): a store with no pieces searches as before.
+
+    fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
+        let c = self.candidates(seg)?;
+        if c.is_empty() {
+            return self.today.scorer_danger(seg, target, boost);
+        }
+        let mut scorer = self.scan(seg, c, boost)?;
+        let doc = scorer.doc();
+        let found = match doc.cmp(&target) {
+            std::cmp::Ordering::Less => scorer.seek_danger(target),
+            std::cmp::Ordering::Equal => SeekDangerResult::Found,
+            std::cmp::Ordering::Greater => SeekDangerResult::SeekLowerBound(doc),
+        };
+        Ok((found, scorer))
+    }
+
+    fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
+        let c = self.candidates(seg)?;
+        if c.is_empty() {
+            return self.today.count(seg);
+        }
+        let mut scorer = self.scan(seg, c, 1.0)?;
+        Ok(match seg.alive_bitset() {
+            Some(alive) => scorer.count(alive),
+            None => scorer.count_including_deleted(),
+        })
+    }
+
+    fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
+        let c = self.candidates(seg)?;
+        if c.is_empty() {
+            return self.today.for_each(seg, callback);
+        }
+        let mut scorer = self.scan(seg, c, 1.0)?;
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            callback(doc, scorer.score());
+            doc = scorer.advance();
+        }
+        Ok(())
+    }
+
+    fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
+        let c = self.candidates(seg)?;
+        if c.is_empty() {
+            return self.today.for_each_no_score(seg, callback);
+        }
+        let mut scorer = self.scan(seg, c, 1.0)?;
+        let mut docs = Vec::new();
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            docs.push(doc);
+            doc = scorer.advance();
+        }
+        docs.chunks(tantivy::COLLECT_BLOCK_BUFFER_LEN).for_each(|chunk| callback(chunk));
+        Ok(())
+    }
+
+    fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
+        let c = self.candidates(seg)?;
+        if c.is_empty() {
+            return self.today.for_each_pruning(threshold, seg, callback);
+        }
+        let (mut scorer, mut threshold) = (self.scan(seg, c, 1.0)?, threshold);
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            let score = scorer.score();
+            if score > threshold {
+                threshold = callback(doc, score);
+            }
+            doc = scorer.advance();
+        }
+        Ok(())
     }
 
     fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {

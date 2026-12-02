@@ -1366,6 +1366,7 @@ dependencies = [
  "crc32fast",
  "hashbrown",
  "libc",
+ "magpiedb",
  "regex",
  "serde",
  "serde_json",

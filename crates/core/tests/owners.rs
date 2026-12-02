@@ -1,0 +1,728 @@
+//! Reads through owners (ANU-72 build step 3, change 3b-1; docs/DESIGN-PIECES.md 5.1 to 5.3), against stores whose
+//! documents are laid out by hand (`testing::BY_HAND`, a test feature that the tests of this crate turn on): texts
+//! with pointers to pieces that other spans of the trace and hour own, gaps, stitches, words fields, stored
+//! previews. No writer of the product makes a pointer yet (change 3b-2).
+//!
+//! THE RULE OF THESE TESTS: a control store gets the same spans written as the store writes them (whole texts), and
+//! every read of the two is the same. The store that is laid out by hand reads its texts through the resolver of
+//! owners (owners.rs); the counts of the resolver (`testing::owner_counts`) say how.
+
+use magpiedb::testing::{HandPiece, HandText};
+use magpiedb::*;
+
+fn dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("magpie-owners-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn manual() -> Options {
+    Options { commit_interval: None, durability: Durability::None, ..Default::default() }
+}
+
+/// A piece of a text laid out by hand: its words, and the number of the piece it points to (None: its own).
+type Pc<'a> = (Option<u64>, &'a str);
+
+/// A text made of pieces, and its layout: the own pieces take the numbers from `first` on; `end`: its end bytes.
+fn lay(first: u64, pieces: &[Pc], end: &str) -> (String, HandText) {
+    let mut text = String::new();
+    let mut layout = HandText { first, pieces: Vec::new() };
+    for (to, words) in pieces {
+        text.push_str(words);
+        layout.pieces.push(match to {
+            None => HandPiece::Own(words.len()),
+            Some(n) => HandPiece::Pointer(*n, words.len()),
+        });
+    }
+    text.push_str(end);
+    (text, layout)
+}
+
+/// A span with texts that may be laid out by hand.
+#[derive(Clone)]
+struct Hand {
+    span: Span,
+    layout: [Option<HandText>; 2],
+}
+
+fn hand(trace: &str, id: &str, at: i64, input: Option<(String, HandText)>, output: Option<(String, HandText)>) -> Hand {
+    let mut span = Span::new(trace, id, "model_generation", at);
+    span.ended_at = Some(at + 5);
+    let mut layout = [None, None];
+    if let Some((t, l)) = input {
+        (span.input, layout[0]) = (t, Some(l));
+    }
+    if let Some((t, l)) = output {
+        (span.output, layout[1]) = (t, Some(l));
+    }
+    Hand { span, layout }
+}
+
+fn plain(trace: &str, id: &str, at: i64, input: &str, output: &str) -> Hand {
+    let mut span = Span::new(trace, id, "tool_call", at);
+    (span.input, span.output, span.ended_at) = (input.to_string(), output.to_string(), Some(at + 5));
+    Hand { span, layout: [None, None] }
+}
+
+/// Writes the spans; with `by_hand`, their documents get the layouts (on this thread, taken by this write).
+fn put(st: &Store, spans: &[Hand], by_hand: bool, upsert: bool) -> Result<()> {
+    if by_hand {
+        testing::BY_HAND.with_borrow_mut(|m| {
+            for h in spans.iter().filter(|h| h.layout.iter().any(Option::is_some)) {
+                m.entry((h.span.trace_id.clone(), h.span.span_id.clone())).or_default().push_back(h.layout.clone());
+            }
+        });
+    }
+    let all: Vec<Span> = spans.iter().map(|h| h.span.clone()).collect();
+    match upsert {
+        true => st.upsert(all)?,
+        false => st.write(all)?,
+    };
+    assert!(testing::BY_HAND.with_borrow(|m| m.is_empty()), "every layout was taken");
+    Ok(())
+}
+
+/// A store laid out by hand and its control store (whole texts), each opened with the cut switch off.
+fn two(tag: &str, opts: &Options) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
+    let dirs = [dir(&format!("{tag}-hand")), dir(&format!("{tag}-control"))];
+    testing::CUT_TEXTS.set(false);
+    Ok(([Store::open(&dirs[0], opts.clone())?, Store::open(&dirs[1], opts.clone())?], dirs))
+}
+
+/// The pieces of the fixture. Each ends with a space, so that the words of two pieces stay apart.
+const A: &str = "alpha apple anchor ";
+const B: &str = "bravo banana bridge ";
+const C: &str = "charlie cherry castle ";
+const D: &str = "delta date dune ";
+const HOUR: i64 = 3_600_000;
+
+/// Words of made-up letters, so that a text is long: `n` words, each with the tag.
+fn words(tag: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{tag}{i} ")).collect()
+}
+
+/// The batches of the fixture: three commits, so owners and pointers are in other segments. Trace t, hour 0:
+/// - O owns A B C (input, 100 to 102) and D (output, 103); its input has end bytes;
+/// - P: A B (pointers) + an own piece + C (a pointer), end bytes; its output is D only (a text of pointers only);
+/// - Q: an own piece, B, an own piece (a gap between two runs of own pieces); a plain short input;
+/// - R: A B A from one owner (one owner, a piece twice);
+/// - S: an input of its own, and an output that points to the pieces of that input (the span is its own owner);
+/// - T: an own piece and a pointer to it, in one text;
+/// - L: 190 characters of its own, then A: a pointer that starts inside the first 200 characters (a stored preview);
+/// - M: 210 characters of its own, then B: no stored preview, the first 200 characters are its own;
+/// - two copies of c (one start, `write` twice): the same own start, then C or B: the copy order needs the whole
+///   texts (by its own values the two are the same).
+/// Trace t, hour 1: O2 owns E (400), P2 points to it. Trace u, hour 0: U owns F (300), V points to it.
+fn fixture() -> Vec<Vec<Hand>> {
+    let long190 = words("ll", 60)[..190].to_string() + " ";
+    let long210 = words("mm", 60)[..210].to_string() + " ";
+    let e = "echo eagle elm ";
+    let f = "foxtrot fig fern ";
+    vec![
+        vec![
+            hand("t", "O", 1_000, Some(lay(100, &[(None, A), (None, B), (None, C)], "...\n")), Some(lay(103, &[(None, D)], ""))),
+            hand("u", "U", 1_500, Some(lay(300, &[(None, f)], "")), None),
+            hand("t", "O2", HOUR + 10, Some(lay(400, &[(None, e)], "")), None),
+        ],
+        vec![
+            hand("t", "P", 2_000, Some(lay(200, &[(Some(100), A), (Some(101), B), (None, "papa pear "), (Some(102), C)], "!!")), Some(lay(201, &[(Some(103), D)], ""))),
+            hand("t", "Q", 2_100, None, Some(lay(210, &[(None, "quebec quince "), (Some(101), B), (None, "quiet quill ")], ""))),
+            hand("t", "R", 2_200, Some(lay(220, &[(Some(100), A), (Some(101), B), (Some(100), A)], "")), None),
+            hand("u", "V", 2_300, Some(lay(310, &[(None, "victor vine "), (Some(300), f)], "")), None),
+            hand("t", "P2", HOUR + 20, None, Some(lay(410, &[(Some(400), e), (None, "papa two ")], ""))),
+            plain("t", "plain", 2_400, "a plain input", "a plain output"),
+        ],
+        vec![
+            hand("t", "S", 3_000, Some(lay(230, &[(None, "sierra sun "), (None, "salt sea ")], "")), Some(lay(232, &[(Some(231), "salt sea "), (Some(230), "sierra sun ")], ""))),
+            hand("t", "T", 3_100, Some(lay(240, &[(None, "tango tea "), (Some(240), "tango tea ")], "")), None),
+            hand("t", "L", 3_200, Some(lay(250, &[(None, &long190), (Some(100), A), (None, "lima ")], "")), None),
+            hand("t", "M", 3_300, Some(lay(260, &[(None, &long210), (Some(101), B)], "")), None),
+            hand("t", "c", 3_400, Some(lay(270, &[(None, "copy words "), (Some(102), C)], "")), None),
+            hand("t", "c", 3_400, Some(lay(280, &[(None, "copy words "), (Some(101), B)], "")), None),
+        ],
+    ]
+}
+
+/// The lines of an export, sorted: copies with one start come in no promised order (D144).
+fn lines(e: Export) -> Result<String> {
+    let text: String = e.collect::<Result<_>>()?;
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort_unstable();
+    Ok(lines.join("\n"))
+}
+
+/// Every read that gives a text, each with a name: the export (all, and by trace; its lines sorted), `get_trace`,
+/// `get_span`, pages with previews of several lengths, traces with previews.
+fn reads(st: &Store) -> Result<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let export = lines(st.export(&ExportQuery::default())?)?;
+    let spans: Vec<Span> = export.lines().map(|l| serde_json::from_str(l).expect("an export line is a span")).collect();
+    out.push(("export".into(), export));
+    let mut traces: Vec<&str> = spans.iter().map(|s| s.trace_id.as_str()).collect();
+    traces.sort_unstable();
+    traces.dedup();
+    for t in &traces {
+        out.push((format!("get_trace {t}"), format!("{:?}", st.get_trace(t)?)));
+        let by_trace = ExportQuery { filter: Filter { trace_id: Some(t.to_string()), ..Default::default() } };
+        out.push((format!("export of {t}"), lines(st.export(&by_trace)?)?));
+        let one_hour = ExportQuery { filter: Filter { trace_id: Some(t.to_string()), from: Some(HOUR), ..Default::default() } };
+        out.push((format!("export of {t} from hour 1"), lines(st.export(&one_hour)?)?));
+    }
+    for s in &spans {
+        out.push((format!("get_span {} {}", s.trace_id, s.span_id), format!("{:?}", st.get_span(&s.trace_id, &s.span_id)?)));
+    }
+    for n in [0, 1, 5, 40, 190, 199, KEPT_PREVIEW_CHARS, KEPT_PREVIEW_CHARS + 1, 215, 1000] {
+        for sort in [Sort::Oldest, Sort::Newest] {
+            let page = st.search_query(&SearchQuery { limit: 1000, sort, preview_chars: Some(n), ..Default::default() })?;
+            out.push((format!("search_query with {n} characters, {sort:?}"), format!("{page:?}")));
+        }
+        out.push((format!("find_traces with {n} characters"), format!("{:?}", st.find_traces(&TraceQuery { limit: 1000, preview_chars: Some(n), ..Default::default() })?)));
+    }
+    Ok(out)
+}
+
+/// Stops at the first read that differs, and shows a few bytes of it.
+fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
+    assert_eq!(got.iter().map(|r| &r.0).collect::<Vec<_>>(), want.iter().map(|r| &r.0).collect::<Vec<_>>(), "{when}: the reads");
+    for ((name, a), (_, b)) in got.iter().zip(want) {
+        if a != b {
+            let at = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+            let show = |t: &str| String::from_utf8_lossy(&t.as_bytes()[at.saturating_sub(80)..(at + 80).min(t.len())]).to_string();
+            panic!("{when}: `{name}` differs at byte {at} ({} and {} bytes): {:?} and {:?}", a.len(), b.len(), show(a), show(b));
+        }
+    }
+}
+
+/// The fixture in both stores, with a commit after each batch.
+fn fill(stores: &[Store; 2]) -> Result<()> {
+    for batch in fixture() {
+        put(&stores[0], &batch, true, false)?;
+        put(&stores[1], &batch, false, false)?;
+        for st in stores {
+            st.commit()?;
+        }
+    }
+    Ok(())
+}
+
+/// The store laid out by hand has what the fixture says: pointers, a recipe only for a text with a pointer, a gap,
+/// words of W, stitches, stored previews. Read from the index (`testing::pieces_of`), not from the writer.
+#[test]
+fn the_hand_writer_lays_out_what_it_is_given() -> Result<()> {
+    let (stores, dirs) = two("layout", &manual())?;
+    fill(&stores)?;
+    let pieces = testing::pieces_of(&stores[0])?;
+    let of = |id: &str| pieces.iter().find(|p| p.span_id == id).unwrap_or_else(|| panic!("no span {id}")).clone();
+    let (o, p, q) = (of("O"), of("P"), of("Q"));
+    assert_eq!((o.texts[0].own.clone(), o.texts[0].has_recipe, o.texts[0].end.as_str(), o.texts[1].own.clone()), (vec![100, 101, 102], false, "...\n", vec![103]));
+    assert_eq!((p.pointers.clone(), p.texts[0].own.clone(), p.texts[0].recipe.clone(), p.texts[1].recipe.clone(), p.texts[1].values.clone()), (vec![100, 101, 102, 103], vec![200], vec![100, 101, 200, 102], vec![103], vec![]));
+    assert_eq!(p.texts[0].values, vec![10], "one own piece: one value, no gap");
+    assert_eq!((q.texts[1].values.clone(), q.texts[1].ends.iter().map(|e| e.1).collect::<Vec<_>>()), (vec![14, 0, 12], vec![true, false]), "a gap between two runs of own pieces");
+    assert_eq!(p.texts[0].words, vec!["alpha", "anchor", "apple", "bravo", "banana", "bridge", "castle", "charlie", "cherry"].into_iter().map(String::from).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+    assert!(!p.texts[0].stitches.is_empty() && p.texts[0].preview.as_deref().is_some_and(|v| v.starts_with("alpha apple")), "{:?}", p.texts[0]);
+    assert!(of("M").texts[0].preview.is_none() && of("L").texts[0].preview.is_some(), "a stored preview only when a pointer starts inside the first 200 characters");
+    assert!(pieces.iter().all(|s| s.texts.iter().all(|t| t.has_recipe == (t.recipe != t.own))), "a recipe only for a text with a pointer");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// Every read call gives the whole texts: the store laid out by hand against its control store, after the
+/// commits, and after a reopen (a read-only open too). The counts of the resolver: something was put together.
+#[test]
+fn every_read_gives_the_whole_texts() -> Result<()> {
+    let (stores, dirs) = two("reads", &manual())?;
+    fill(&stores)?;
+    let want = reads(&stores[1])?;
+    same_reads("after the commits", &reads(&stores[0])?, &want);
+    let c = testing::owner_counts(&stores[0]);
+    assert!(c[5] > 0 && c[3] > 0 && c[0] > 0, "the resolver put texts together: {c:?}");
+    assert_eq!(testing::owner_counts(&stores[1]), [0; 6], "a store with no pointer makes no resolver");
+    let [hand, control] = stores;
+    hand.close()?;
+    control.close()?;
+    let read_only = Store::open(&dirs[0], Options { read_only: true, ..manual() })?;
+    same_reads("a read-only open", &reads(&read_only)?, &want);
+    drop(read_only);
+    let hand = Store::open(&dirs[0], manual())?;
+    same_reads("after a reopen", &reads(&hand)?, &want);
+    hand.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// A damaged store gives an ERROR, never a short text: a pointer to a piece that no span owns; a pointer to a piece
+/// of another hour of the trace; a pointer whose owner was replaced (its old document is dead and not purged), and
+/// after a purge. For `get_span`, `get_trace`, the export, a long preview.
+#[test]
+fn a_pointer_with_no_owner_is_an_error() -> Result<()> {
+    let (stores, dirs) = two("damaged", &manual())?;
+    fill(&stores)?;
+    let st = &stores[0];
+    put(
+        st,
+        &[
+            hand("t", "nobody", 4_000, Some(lay(500, &[(None, "november "), (Some(999), "nothing here ")], "")), None),
+            hand("t", "other-hour", 4_100, Some(lay(510, &[(Some(400), "echo eagle elm ")], "")), None),
+            hand("u", "other-trace", 4_200, Some(lay(520, &[(Some(100), A)], "")), None),
+        ],
+        true,
+        false,
+    )?;
+    st.commit()?;
+    let damaged = |what: Result<String>, case: &str| match what {
+        Ok(text) => panic!("{case}: a text with a piece that has no live owner was read: {text:?}"),
+        Err(e) => assert!(e.to_string().contains("the store is damaged") && e.to_string().contains("has no live owner"), "{case}: {e}"),
+    };
+    for (trace, id) in [("t", "nobody"), ("t", "other-hour"), ("u", "other-trace")] {
+        damaged(st.get_span(trace, id).map(|s| format!("{s:?}")), id);
+        damaged(st.get_trace(trace).map(|s| format!("{s:?}")), id);
+        let only = ExportQuery { filter: Filter { trace_id: Some(trace.into()), ..Default::default() } };
+        damaged(st.export(&only).and_then(|e| e.collect::<Result<String>>()), id);
+        let page = SearchQuery { filter: Filter { trace_id: Some(trace.into()), ..Default::default() }, limit: 100, preview_chars: Some(1000), ..Default::default() };
+        damaged(st.search_query(&page).map(|p| format!("{p:?}")), id);
+    }
+    // The owner O is replaced by an upsert with another text: P, Q, R point to pieces of a dead document.
+    put(st, &[plain("t", "O", 1_000, "a new input", "a new output")], false, true)?;
+    st.commit()?;
+    assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "the old O is a dead document");
+    damaged(st.get_span("t", "P").map(|s| format!("{s:?}")), "a dead owner");
+    damaged(st.get_span("t", "R").map(|s| format!("{s:?}")), "a dead owner");
+    st.purge_deleted()?;
+    damaged(st.get_span("t", "P").map(|s| format!("{s:?}")), "a dead owner after a purge");
+    let [a, b] = stores;
+    a.close()?;
+    b.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// V7: one pointer run crosses many owners. A owns piece 1, B owns piece 2, P has the run [1, 2] (one value of
+/// `r_in`), and P is first in the index. A cache of a few bytes: two owner documents are asked for and two are
+/// read, and the text is right.
+#[test]
+fn one_pointer_run_crosses_many_owners() -> Result<()> {
+    let (stores, dirs) = two("run", &manual())?;
+    let spans = [
+        hand("t", "P", 3_000, Some(lay(10, &[(Some(1), A), (Some(2), B)], "")), None),
+        hand("t", "A", 1_000, Some(lay(1, &[(None, A)], "")), None),
+        hand("t", "B", 2_000, Some(lay(2, &[(None, B)], "")), None),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    let p = testing::pieces_of(&stores[0])?.into_iter().find(|p| p.span_id == "P").expect("P");
+    assert_eq!(p.texts[0].recipe, vec![1, 2]);
+    testing::OWNER_CACHE.set(Some(4));
+    let before = testing::owner_counts(&stores[0]);
+    let got = stores[0].get_span("t", "P")?;
+    testing::OWNER_CACHE.set(None);
+    let c = testing::owner_counts(&stores[0]);
+    assert_eq!(got, stores[1].get_span("t", "P")?);
+    assert_eq!(got.map(|s| s.input), Some(format!("{A}{B}")));
+    // [column visits, pointer pieces, owners asked for, owners read, bytes, texts]
+    assert_eq!(std::array::from_fn::<u64, 6, _>(|i| c[i] - before[i]), [3, 2, 2, 2, (A.len() + B.len()) as u64, 1]);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// N6: one text repeats pieces of one owner, [A, B, A], and the cache is smaller than one piece: one owner document
+/// is read, and the text is right. The same with the default cache. And `get_span` of a span whose input and output
+/// both point into one owner reads it once.
+#[test]
+fn one_text_repeats_one_owner_beyond_cache() -> Result<()> {
+    let (stores, dirs) = two("repeat", &manual())?;
+    fill(&stores)?;
+    for cache in [Some(1), None] {
+        testing::OWNER_CACHE.set(cache);
+        for (id, read) in [("R", 1), ("P", 1)] {
+            let before = testing::owner_counts(&stores[0]);
+            let got = stores[0].get_span("t", id)?;
+            let c = testing::owner_counts(&stores[0]);
+            assert_eq!(got, stores[1].get_span("t", id)?, "{id}, cache {cache:?}");
+            assert_eq!(c[3] - before[3], read, "{id}, cache {cache:?}: owner documents read");
+        }
+    }
+    testing::OWNER_CACHE.set(None);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The map of a trace and hour is made once for a resolver: `get_span` of a span with a pointer in both texts
+/// visits the columns of each live document of its trace and hour once, and of no other (5.1). In the fixture,
+/// trace t has 11 live documents in hour 0 and 2 in hour 1.
+#[test]
+fn the_columns_of_a_trace_hour_are_visited_once() -> Result<()> {
+    let (stores, dirs) = two("visits", &manual())?;
+    fill(&stores)?;
+    for (id, visits) in [("P", 11), ("P2", 2), ("S", 0), ("T", 0), ("O", 0), ("plain", 0)] {
+        let before = testing::owner_counts(&stores[0]);
+        stores[0].get_span("t", id)?;
+        assert_eq!(testing::owner_counts(&stores[0])[0] - before[0], visits, "{id}");
+    }
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- the scan search over spans with a pointer
+
+fn text(t: Text) -> Filter {
+    Filter { text: Some(t), ..Default::default() }
+}
+
+/// The answers of a query on the store laid out by hand, with the scan switch off (the scan answers the spans with
+/// a pointer) and on (it answers every span with a recipe), must be the control's.
+fn same_answers(hand: &Store, control: &Store, f: &Filter) -> std::result::Result<u64, String> {
+    let want = control.count(f).map_err(|e| e.to_string());
+    for on in [false, true] {
+        testing::scan_search(hand, on);
+        let got = hand.count(f).map_err(|e| e.to_string());
+        testing::scan_search(hand, false);
+        assert_eq!(got, want, "switch {on}: {f:?}");
+    }
+    want
+}
+
+/// The review's case with pointers: `refund policy` is the end of a piece of one owner and the start of a piece of
+/// another, and P is made of the two pointers only. Found by `contains("fund pol")` and by `prefix("ref")`, not by
+/// `prefix("fund")`. A span whose words field is empty (its own text has every word of its pointer piece) is still
+/// a candidate of the scan. The answers of every call with a text condition are the control's.
+#[test]
+fn pointer_only_refund_policy() -> Result<()> {
+    let (stores, dirs) = two("refund", &manual())?;
+    let spans = vec![
+        hand("t", "O1", 1_000, Some(lay(1, &[(None, "we read the refund ")], "")), None),
+        hand("t", "O2", 1_100, Some(lay(2, &[(None, "policy of the shop ")], "")), None),
+        hand("t", "P", 1_200, Some(lay(10, &[(Some(1), "we read the refund "), (Some(2), "policy of the shop ")], "")), None),
+        hand("t", "P2", 1_300, None, Some(lay(20, &[(Some(2), "policy of the shop "), (Some(1), "we read the refund ")], ""))),
+        // its own text has every word of the pointer piece: its words field is empty
+        hand("t", "W", 1_400, Some(lay(30, &[(None, "the refund we read "), (Some(1), "we read the refund ")], "")), None),
+        plain("t", "other", 1_500, "the refunded policies", "refund"),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    let w = testing::pieces_of(&stores[0])?.into_iter().find(|p| p.span_id == "W").expect("W");
+    assert!(w.texts[0].words.is_empty() && w.texts[0].has_recipe, "W has a pointer and an empty words field: {:?}", w.texts[0]);
+    let count = |t: Text| same_answers(&stores[0], &stores[1], &text(t)).unwrap();
+    assert_eq!(count(Text::contains("fund pol")), 1, "P");
+    assert_eq!(count(Text::prefix("ref")), 5, "every span with a word that starts with ref");
+    assert_eq!(count(Text::prefix("fund")), 0);
+    assert_eq!(count(Text::phrase("refund policy")), 1);
+    assert_eq!(count(Text::phrase("read the refund")), 4, "O1, P, P2, W (in its pointer piece only)");
+    assert_eq!(count(Text::phrase("shop we read")), 1, "P2, over the seam of two pointers");
+    assert_eq!(count(Text::words("policy refund")), 2, "P, P2");
+    let read = testing::scan_read(&stores[0]);
+    assert!(read[0] > 0, "the scan read the texts with a pointer");
+    // every call with a text condition
+    let f = text(Text::contains("fund pol"));
+    let calls = |st: &Store| -> Result<Vec<String>> {
+        Ok(vec![
+            format!("{:?}", st.search_query(&SearchQuery { filter: f.clone(), limit: 10, preview_chars: Some(300), ..Default::default() })?),
+            format!("{:?}", st.find_traces(&TraceQuery { filter: TraceFilter { any_span: vec![f.clone()], ..Default::default() }, limit: 10, ..Default::default() })?),
+            lines(st.export(&ExportQuery { filter: f.clone() })?)?,
+        ])
+    };
+    assert_eq!(calls(&stores[0])?, calls(&stores[1])?);
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0, "no scan waited: nothing else ran");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The tokenizer gives two words at one position for a word after a JSON escape (`\nRefund`: `nrefund` and
+/// `refund`). A query with such an escape asks for both at that place. With the escape in a pointer piece, and over
+/// the seam of two pointers: the answers of the store laid out by hand are the control's, by both modes.
+#[test]
+fn escape_variants_at_one_position() -> Result<()> {
+    let (stores, dirs) = two("escape", &manual())?;
+    let (a, b) = (r#"{"a":"x\nRefund "#, r#"policy\n été","b":"\nwordAb"} "#);
+    let spans = vec![
+        hand("t", "O", 1_000, Some(lay(1, &[(None, a), (None, b)], "")), None),
+        hand("t", "P", 1_100, Some(lay(10, &[(None, "the start "), (Some(1), a), (Some(2), b)], "")), None),
+        hand("t", "Q", 1_200, None, Some(lay(20, &[(Some(2), b), (None, r#"x\tRefund "#)], ""))),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    let queries = [
+        Text::phrase(r"x\nRefund policy"),
+        Text::phrase(r#""a":"x\nRefund policy\\n été""#),
+        Text::phrase("x refund policy"),
+        Text::phrase("x nrefund policy"),
+        Text::phrase(r"the\nRefund policy"),
+        Text::phrase(r"start a x\nRefund"),
+        Text::contains(r"x\nRefund pol"),
+        Text::contains(r"\nRefund policy\\n é"),
+        Text::prefix(r"x\nRef"),
+        Text::prefix(r"a x\nRefund policy n ét"),
+        Text::words(r"\nRefund été \nwordAb"),
+        Text::phrase(r"n t n nwordAb"),
+        Text::prefix(r"\tRefund"),
+        Text::phrase(r"b nwordAb x\tRefund"),
+    ];
+    let mut found = 0;
+    for t in queries {
+        found += same_answers(&stores[0], &stores[1], &text(t.clone())).map_err(|e| Error::InvalidQuery(format!("{t:?}: {e}")))?;
+    }
+    assert!(found > 10, "{found}");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// A text of exactly `bytes` bytes of made-up words, ending with a space.
+fn sized(tag: &str, bytes: usize) -> String {
+    let mut t = words(tag, bytes);
+    t.truncate(bytes - 1);
+    t + " "
+}
+
+/// 6.7 point 5 with pointers: a batch of the scan is closed by the bytes of its texts, counted before a text goes
+/// into it; a text that would pass the limit closes the batch before it and is the first of the next; a text over
+/// the limit is a batch alone. With a limit of 300 bytes (`testing::scan_batch_bytes`), texts of 120, 100, 400,
+/// 90 and 90 bytes put together from owners: [220], [400], [180]. Never two batches in work in the store.
+#[test]
+fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+    let (stores, dirs) = two("batches", &manual())?;
+    let sizes = [120usize, 100, 400, 90, 90];
+    let own: Vec<String> = sizes.iter().enumerate().map(|(i, b)| sized(&format!("o{i}x"), b - 30)).collect();
+    let mut spans = vec![hand("t", "O", 1_000, Some(lay(1, &own.iter().map(|t| (None, t.as_str())).collect::<Vec<_>>(), "")), None)];
+    for (i, b) in sizes.iter().enumerate() {
+        let mine = sized(&format!("p{i}x"), 30);
+        let (t, l) = lay(100 + i as u64 * 10, &[(Some(1 + i as u64), own[i].as_str()), (None, mine.as_str())], "");
+        assert_eq!(t.len(), *b);
+        spans.push(hand("t", &format!("P{i}"), 2_000 + i as i64, Some((t, l)), None));
+    }
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    testing::scan_batch_bytes(&stores[0], 300);
+    for on in [false, true] {
+        testing::scan_search(&stores[0], on);
+        testing::scan_batches(&stores[0]);
+        for (t, n) in [(Text::words("p2x0"), 1), (Text::prefix("o4x"), 2), (Text::words("o0x1 p0x0"), 1)] {
+            assert_eq!(stores[0].count(&text(t.clone()))?, n, "{t:?}");
+            assert_eq!(stores[1].count(&text(t.clone()))?, n, "{t:?}: the control");
+            let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
+            assert_eq!(testing::scan_batches(&stores[0]), vec![[220, 2], [400, 1], [180, 2]].repeat(parts), "switch {on}, {t:?}: [bytes, texts]");
+        }
+    }
+    testing::scan_search(&stores[0], false);
+    let turns = testing::scan_turns(&stores[0]);
+    assert!(turns[0] == 1 && turns[1] == 0 && turns[2] >= 12, "one batch in work at a time, no wait: {turns:?}");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// V5 in change 3b-1 (no reader budget yet: gate 4): a trace and hour whose map of owners is larger than the cache
+/// of the resolver (a cache of 1 KB, a map of 2,000 owners). One scan, nothing else running: it takes the scan
+/// lock at once (no turn waited) and ends, with the control's answer. Then a query on an old searcher over a
+/// commit: an export with a text condition made before a commit and read after it gives the lines of the commit it
+/// was made on.
+#[test]
+fn scan_workspace_larger_than_budget() -> Result<()> {
+    let (stores, dirs) = two("workspace", &manual())?;
+    let mut spans: Vec<Hand> = (0..2_000u64).map(|i| hand("t", &format!("O{i}"), 1_000 + i as i64, Some(lay(1 + i, &[(None, &format!("own{i} words "))], "")), None)).collect();
+    spans.push(hand("t", "X", 5_000, Some(lay(9_000, &[(Some(2_000), "own1999 words "), (Some(8), "own7 words "), (None, "the end ")], "")), None));
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    testing::OWNER_CACHE.set(Some(1 << 10));
+    let f = text(Text::phrase("words own7 words the"));
+    let before = testing::owner_counts(&stores[0]);
+    assert_eq!(stores[0].count(&f)?, 1);
+    assert_eq!(stores[1].count(&f)?, 1);
+    assert_eq!(testing::owner_counts(&stores[0])[0] - before[0], 2_001, "the map visited the columns of every span of the hour once");
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0, "the scan did not wait");
+    // an export made on the commit before, read after another commit
+    let export = stores[0].export(&ExportQuery { filter: f.clone() })?;
+    put(&stores[0], &[plain("t", "late", 6_000, "words own7 words the late one", "")], false, false)?;
+    stores[0].commit()?;
+    assert_eq!(lines(export)?, lines(stores[1].export(&ExportQuery { filter: f.clone() })?)?);
+    assert_eq!(stores[0].count(&f)?, 2, "the new commit has the late span");
+    testing::OWNER_CACHE.set(None);
+    assert_eq!(testing::scan_turns(&stores[0])[1], 0);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// 6.7 point 7: one query that falls back to the scan in several segments at once (the segments spread over the
+/// threads of a pool, as the search threads do). Each worker takes the scan lock for its own batches, one batch at
+/// a time: the query ends, its answers are the control's, and never two batches are in work in the store. (No cells
+/// of a reader budget before gate 4: what such a query holds is its scorers.)
+#[test]
+fn parallel_segment_fallback_releases_query_leases() -> Result<()> {
+    let (stores, dirs) = two("parallel", &manual())?;
+    for part in 0..6u64 {
+        let at = 1_000 + part as i64 * 100;
+        let mut spans: Vec<Hand> = (0..4u64).map(|i| hand(&format!("t{part}"), &format!("O{i}"), at + i as i64, Some(lay(part * 1_000 + i, &[(None, &format!("piece{i} of part{part} "))], "")), None)).collect();
+        for k in 0..20u64 {
+            let (a, b) = (k % 4, (k + 1) % 4);
+            let (pa, pb) = (format!("piece{a} of part{part} "), format!("piece{b} of part{part} "));
+            spans.push(hand(&format!("t{part}"), &format!("P{k}"), at + 10 + k as i64, Some(lay(part * 1_000 + 100 + k * 10, &[(Some(part * 1_000 + a), &pa), (None, "and then "), (Some(part * 1_000 + b), &pb)], "")), None));
+        }
+        for (st, by_hand) in stores.iter().zip([true, false]) {
+            put(st, &spans, by_hand, false)?;
+            st.commit()?;
+        }
+    }
+    let segments = stores[0].segments()?.iter().filter(|s| s.index == "spans").count();
+    assert!(segments >= 2, "{segments} segments");
+    let before = testing::scan_turns(&stores[0]);
+    for t in [Text::phrase("of part3 and then piece2"), Text::words("piece1 then"), Text::contains("ece3 of par"), Text::prefix("part5 and")] {
+        let f = text(t.clone());
+        assert_eq!(testing::count_on_threads(&stores[0], &f, 4)?, stores[1].count(&f)?, "{t:?}");
+    }
+    let turns = testing::scan_turns(&stores[0]);
+    assert!(turns[0] == 1 && turns[2] - before[2] >= 4 * segments as u64, "one batch in work at a time: {turns:?} ({segments} segments)");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// 6.7 point 6: the scan lock is first come, first served. A holds the lock with its batch (a test hold); B comes
+/// and waits; then C comes and waits. When A lets go, B scans before C.
+#[test]
+fn a_waiting_scan_gets_its_turn() -> Result<()> {
+    let (stores, dirs) = two("turn", &manual())?;
+    let spans = vec![
+        hand("t", "O", 1_000, Some(lay(1, &[(None, "owner words here ")], "")), None),
+        hand("t", "P", 1_100, Some(lay(10, &[(Some(1), "owner words here "), (None, "and more ")], "")), None),
+    ];
+    put(&stores[0], &spans, true, false)?;
+    stores[0].commit()?;
+    let st = std::sync::Arc::new(stores);
+    let hold = std::sync::Arc::new(testing::Hold::default());
+    struct LetGo(std::sync::Arc<testing::Hold>);
+    impl Drop for LetGo {
+        fn drop(&mut self) {
+            self.0.release.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let _guard = LetGo(hold.clone());
+    testing::scan_log(&st[0], true);
+    testing::scan_hold(&st[0], hold.clone());
+    let f = text(Text::phrase("here and more"));
+    let start = |name: &str| {
+        let (st, f) = (st.clone(), f.clone());
+        std::thread::Builder::new().name(name.into()).spawn(move || st[0].count(&f).unwrap()).unwrap()
+    };
+    let wait = |what: &dyn Fn() -> bool| {
+        let t = std::time::Instant::now();
+        while !what() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "the test waited for one minute");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let a = start("A");
+    wait(&|| hold.waiting.load(std::sync::atomic::Ordering::Relaxed));
+    let b = start("B");
+    wait(&|| testing::scan_turns(&st[0])[1] == 1);
+    let c = start("C");
+    wait(&|| testing::scan_turns(&st[0])[1] == 2);
+    hold.release.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!([a.join().unwrap(), b.join().unwrap(), c.join().unwrap()], [1, 1, 1]);
+    assert_eq!(testing::scan_log(&st[0], false), ["A", "B", "C"], "the order of the turns");
+    let [hand_store, control] = std::sync::Arc::into_inner(st).expect("the threads are done");
+    hand_store.close()?;
+    control.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- a rebuild of an hour with pointers
+
+#[path = "shared/documents.rs"]
+mod documents;
+
+/// A forced rebuild (`testing::DIRTY`) of trace hours laid out by hand with pointers writes every text whole: the
+/// documents of the store are then the control's, value for value (`documents::same_documents`), and every read is
+/// the control's. The owner O is replaced in the commit of the rebuild: the copies of the spans that point to it
+/// read it from the last commit, where it is still live (5.2: also an owner that is not a final document).
+#[test]
+fn a_rebuild_of_an_hour_with_pointers_writes_whole_texts() -> Result<()> {
+    let dirs = [dir("rebuild-hand"), dir("rebuild-control")];
+    testing::CUT_TEXTS.set(false);
+    testing::DIRTY.set(1); // the store keeps references: a rebuild reads its pending spans back
+    let hand_store = Store::open(&dirs[0], manual())?;
+    testing::DIRTY.set(0);
+    testing::dirty(&hand_store, 0);
+    let stores = [hand_store, Store::open(&dirs[1], manual())?];
+    fill(&stores)?;
+    assert!(testing::pieces_of(&stores[0])?.iter().any(|p| !p.pointers.is_empty()), "pointers before the rebuild");
+    testing::read_back(&stores[0])?; // the writer has every batch: the hook starts with the next span
+    testing::dirty(&stores[0], 1);
+    let again = [plain("t", "O", 1_000, "a new input of O", "a new output of O"), plain("t", "late", HOUR + 30, "late in hour 1", ""), plain("u", "late", 2_500, "late in u", "")];
+    put(&stores[0], &again, false, true)?;
+    put(&stores[1], &again, false, true)?;
+    for st in &stores {
+        st.commit()?;
+    }
+    let rebuilt = testing::rebuild_counts(&stores[0]);
+    assert_eq!(rebuilt[1], 3, "trace hours rebuilt: {rebuilt:?}");
+    let [same, whole] = documents::same_documents(&stores[0], &stores[1], true).map_err(Error::InvalidQuery)?;
+    assert!(same > 10 && whole == 0, "documents compared as they are: {same}, in their whole form: {whole}");
+    assert!(testing::owner_counts(&stores[0])[3] > 0, "the rebuild read owners: {:?}", testing::owner_counts(&stores[0]));
+    assert!(testing::pieces_of(&stores[0])?.iter().all(|p| p.pointers.is_empty() && p.texts.iter().all(|t| t.own.is_empty() && !t.has_recipe)), "a rebuilt hour has no piece");
+    same_reads("after the rebuild", &reads(&stores[0])?, &reads(&stores[1])?);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}

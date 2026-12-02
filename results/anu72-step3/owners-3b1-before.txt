@@ -1,0 +1,224 @@
+warning: constant `CALL_CACHE` is never used
+  --> crates/core/src/owners.rs:38:18
+   |
+38 | pub(crate) const CALL_CACHE: usize = 4 << 20;
+   |                  ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `EXPORT_CACHE` is never used
+  --> crates/core/src/owners.rs:40:18
+   |
+40 | pub(crate) const EXPORT_CACHE: usize = 64 << 20;
+   |                  ^^^^^^^^^^^^
+
+warning: constant `REBUILD_CACHE` is never used
+  --> crates/core/src/owners.rs:42:18
+   |
+42 | pub(crate) const REBUILD_CACHE: usize = 32 << 20;
+   |                  ^^^^^^^^^^^^^
+
+warning: function `count` is never used
+  --> crates/core/src/owners.rs:51:4
+   |
+51 | fn count(c: &Counts, i: usize, n: usize) {
+   |    ^^^^^
+
+warning: function `damaged` is never used
+  --> crates/core/src/owners.rs:56:4
+   |
+56 | fn damaged(what: String) -> Error {
+   |    ^^^^^^^
+
+warning: struct `Recipes` is never constructed
+  --> crates/core/src/owners.rs:61:19
+   |
+61 | pub(crate) struct Recipes {
+   |                   ^^^^^^^
+
+warning: associated items `open`, `has_recipe`, `pointed`, `own`, and `recipe` are never used
+  --> crates/core/src/owners.rs:71:19
+   |
+68 | impl Recipes {
+   | ------------ associated items in this implementation
+...
+71 |     pub(crate) fn open(seg: &SegmentReader) -> Result<Option<Recipes>> {
+   |                   ^^^^
+...
+84 |     pub(crate) fn has_recipe(&self, doc: DocId, which: usize) -> bool {
+   |                   ^^^^^^^^^^
+...
+89 |     pub(crate) fn pointed(&self, doc: DocId, which: usize) -> bool {
+   |                   ^^^^^^^
+...
+93 |     fn own(&self, doc: DocId) -> [Vec<u64>; 2] {
+   |        ^^^
+...
+97 |     fn recipe(&self, doc: DocId, which: usize) -> Vec<u64> {
+   |        ^^^^^^
+
+warning: struct `Run` is never constructed
+   --> crates/core/src/owners.rs:105:8
+    |
+105 | struct Run {
+    |        ^^^
+
+warning: struct `Plan` is never constructed
+   --> crates/core/src/owners.rs:116:8
+    |
+116 | struct Plan {
+    |        ^^^^
+
+warning: struct `OwnTexts` is never constructed
+   --> crates/core/src/owners.rs:127:8
+    |
+127 | struct OwnTexts([Vec<String>; 2]);
+    |        ^^^^^^^^
+
+warning: static `TEXT_FIELDS` is never used
+   --> crates/core/src/owners.rs:130:8
+    |
+130 | static TEXT_FIELDS: OnceLock<[Field; 4]> = OnceLock::new();
+    |        ^^^^^^^^^^^
+
+warning: struct `Texts` is never constructed
+   --> crates/core/src/owners.rs:153:19
+    |
+153 | pub(crate) struct Texts<'a> {
+    |                   ^^^^^
+
+warning: multiple associated items are never used
+   --> crates/core/src/owners.rs:174:19
+    |
+173 | impl<'a> Texts<'a> {
+    | ------------------ associated items in this implementation
+174 |     pub(crate) fn new(fs: Fields, segs: Cow<'a, [SegmentReader]>, limit: usize, counts: Counts) -> Texts<'a> {
+    |                   ^^^
+...
+181 |     pub(crate) fn of_trace(fs: Fields, counts: Counts) -> Texts<'static> {
+    |                   ^^^^^^^^
+...
+187 |     pub(crate) fn segments(&self) -> &[SegmentReader] {
+    |                   ^^^^^^^^
+...
+192 |     pub(crate) fn forget_segment(&mut self, id: SegmentId) {
+    |                   ^^^^^^^^^^^^^^
+...
+198 |     pub(crate) fn recipes(&mut self, seg: &SegmentReader) -> Result<Option<Arc<Recipes>>> {
+    |                   ^^^^^^^
+...
+208 |     pub(crate) fn pointed(&mut self, seg: &SegmentReader, doc: DocId) -> Result<[bool; 2]> {
+    |                   ^^^^^^^
+...
+216 |     pub(crate) fn keep_own(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument) -> Result<()> {
+    |                   ^^^^^^^^
+...
+239 |     pub(crate) fn whole(&mut self, seg: &SegmentReader, doc: DocId, d: TantivyDocument) -> Result<TantivyDocument> {
+    |                   ^^^^^
+...
+254 |     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
+    |                   ^^^^
+...
+264 |     pub(crate) fn start(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument, which: usize, n: usize) -> Result<String> {
+    |                   ^^^^^
+...
+283 |     fn build(&mut self, seg: &SegmentReader, doc: DocId, d: &TantivyDocument, which: &[usize], chars: Option<usize>) -> Result<Vec<...
+    |        ^^^^^
+...
+390 |     fn read_owner(&mut self, (seg, doc): (u32, DocId), plans: &mut [Plan]) -> Result<()> {
+    |        ^^^^^^^^^^
+...
+417 |     fn cached(&mut self, n: u64) -> Option<Arc<str>> {
+    |        ^^^^^^
+...
+427 |     fn keep(&mut self, n: u64, bytes: Arc<str>) {
+    |        ^^^^
+...
+445 |     fn map(&mut self, trace: &str, hour: i64) -> Result<Arc<Vec<Run>>> {
+    |        ^^^
+
+warning: function `id_of` is never used
+   --> crates/core/src/owners.rs:492:4
+    |
+492 | fn id_of(d: &TantivyDocument, field: Field) -> String {
+    |    ^^^^^
+
+warning: function `start_of` is never used
+   --> crates/core/src/owners.rs:496:4
+    |
+496 | fn start_of(fs: &Fields, d: &TantivyDocument) -> i64 {
+    |    ^^^^^^^^
+
+warning: function `own_values` is never used
+   --> crates/core/src/owners.rs:502:4
+    |
+502 | fn own_values<'d>(fs: &Fields, d: &'d TantivyDocument) -> [Vec<&'d str>; 2] {
+    |    ^^^^^^^^^^
+
+warning: function `with_texts` is never used
+   --> crates/core/src/owners.rs:510:4
+    |
+510 | fn with_texts(fs: &Fields, d: &TantivyDocument, texts: &[String; 2]) -> TantivyDocument {
+    |    ^^^^^^^^^^
+
+warning: function `doc_read` is never used
+   --> crates/core/src/store.rs:935:19
+    |
+935 |     pub(crate) fn doc_read(seg: u32, doc: u32) {
+    |                   ^^^^^^^^
+
+warning: `magpiedb` (lib) generated 18 warnings
+
+running 6 tests
+test one_pointer_run_crosses_many_owners ... FAILED
+test one_text_repeats_one_owner_beyond_cache ... FAILED
+test every_read_gives_the_whole_texts ... FAILED
+test a_pointer_with_no_owner_is_an_error ... FAILED
+test the_columns_of_a_trace_hour_are_visited_once ... FAILED
+test the_hand_writer_lays_out_what_it_is_given ... ok
+
+failures:
+
+---- one_pointer_run_crosses_many_owners stdout ----
+
+thread 'one_pointer_run_crosses_many_owners' (46531091) panicked at crates/core/tests/owners.rs:322:5:
+assertion `left == right` failed
+  left: Some(Span { trace_id: "t", span_id: "P", parent_span_id: None, name: "", kind: "model_generation", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 3000, ended_at: Some(3005), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: "", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false })
+ right: Some(Span { trace_id: "t", span_id: "P", parent_span_id: None, name: "", kind: "model_generation", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 3000, ended_at: Some(3005), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: "alpha apple anchor bravo banana bridge ", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- one_text_repeats_one_owner_beyond_cache stdout ----
+
+thread 'one_text_repeats_one_owner_beyond_cache' (46531092) panicked at crates/core/tests/owners.rs:348:13:
+assertion `left == right` failed: R, cache Some(1)
+  left: Some(Span { trace_id: "t", span_id: "R", parent_span_id: None, name: "", kind: "model_generation", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 2200, ended_at: Some(2205), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: "", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false })
+ right: Some(Span { trace_id: "t", span_id: "R", parent_span_id: None, name: "", kind: "model_generation", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 2200, ended_at: Some(2205), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: "alpha apple anchor bravo banana bridge alpha apple anchor ", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false })
+
+---- every_read_gives_the_whole_texts stdout ----
+
+thread 'every_read_gives_the_whole_texts' (46531090) panicked at crates/core/tests/owners.rs:183:13:
+after the commits: `export` differs at byte 1057 (5717 and 5993 bytes): "utTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"unset\",\"error\":null,\"input\":\"papa pear !!\",\"output\":\"\",\"attributes\":null,\"events\":null}\n{\"traceId\":\"t\",\"spanI" and "utTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"unset\",\"error\":null,\"input\":\"alpha apple anchor bravo banana bridge papa pear charlie cherry castle !!\",\"outp"
+
+---- a_pointer_with_no_owner_is_an_error stdout ----
+
+thread 'a_pointer_with_no_owner_is_an_error' (46531089) panicked at crates/core/tests/owners.rs:272:21:
+nobody: a text with a piece that has no live owner was read: "Some(Span { trace_id: \"t\", span_id: \"nobody\", parent_span_id: None, name: \"\", kind: \"model_generation\", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 4000, ended_at: Some(4005), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: \"november \", output: \"\", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false })"
+
+---- the_columns_of_a_trace_hour_are_visited_once stdout ----
+
+thread 'the_columns_of_a_trace_hour_are_visited_once' (46531497) panicked at crates/core/tests/owners.rs:372:9:
+assertion `left == right` failed: P
+  left: 0
+ right: 11
+
+
+failures:
+    a_pointer_with_no_owner_is_an_error
+    every_read_gives_the_whole_texts
+    one_pointer_run_crosses_many_owners
+    one_text_repeats_one_owner_beyond_cache
+    the_columns_of_a_trace_hour_are_visited_once
+
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+
+error: test failed, to rerun pass `-p magpiedb --test owners`

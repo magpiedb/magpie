@@ -375,7 +375,7 @@ fn blocks_of(doc_bytes: &[usize], block_bytes: usize) -> (Vec<usize>, Vec<u64>) 
 
 /// What a read of these stored documents of one index unpacks, for each block size: the blocks that hold them
 /// (each once), and their bytes before compression.
-fn unpacked(s: &Searcher, rows: &[tantivy::DocAddress], block_sizes: &[usize]) -> Vec<Value> {
+pub(crate) fn unpacked(s: &Searcher, rows: &[tantivy::DocAddress], block_sizes: &[usize]) -> Vec<Value> {
     let mut by_segment: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for a in rows {
         by_segment.entry(a.segment_ord).or_default().push(a.doc_id);

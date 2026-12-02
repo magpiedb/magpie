@@ -29,6 +29,8 @@ ALLOW = {
         "the gap of an empty value is 64 positions since schema 11 (D91)",
     "- Two analyzers (`tokenizer.rs`). `field_analyzer()` is the one registered under `magpie`, for `error`, `input`, `output`: the words of the plain one at the same positions, each 0 positions long, plus two marks that are words of the index: U+0002 at the position of a last word that is too long to index, and U+0003 (4,096 positions long, `GAP`) for an empty value. `analyzer()` is the plain one: queries (`tokenize` in `query.rs`), the cutter of a later step, the reference copies in `tests/model.rs` and `bench/real/convert.mjs`. For a text with one value the index has the words and positions of the plain one (test `one_value_has_the_positions_of_the_plain_analyzer`), so those copies did not change.":
         "the gap mark is 64 positions long since schema 11 (D91)",
+    '- Every read of `input` or `output` from a stored document goes through `Fields::text` (all values, one after the other, then the end bytes) or `Fields::text_start` (the first n characters: it copies only the values that hold them). Never `get_first` for these two fields, and never join all values for a preview. `a_cut_text_reads_back_everywhere` (`tests/pieces.rs`) compares every read call with a store that cut nothing; a read of the first value only fails it (planted bugs 17 and 18 of step 2; in step 1 the second one could not be caught).':
+        "since ANU-72 change 3b-1 (F67) a text can have a pointer: a read of a stored span goes through the resolver of owners (owners::Texts), which uses Fields::text and Fields::text_start for a text with no pointer",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],
