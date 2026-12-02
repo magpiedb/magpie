@@ -69,6 +69,8 @@ How a harness loads it:
 
 Parameters are in `truth-extra.json` `params`. "Newest" as above; for traces, by trace start (the start of its earliest span). "Contains word W" as above. Costs are compared as integer nano-dollars: the sum of `round(cost x 10^9)`. An engine that adds dollars as floats must round each value first.
 
+"The root span" and "the earliest span" of a trace: a span id stored twice with one start (copies that differ) gives the one that is least by Magpie's copy order (D140: its fields, then the first 200 characters of its input and output, then its export line). On `dev` every check gave the same answer after that rule as before (F66; the plain load writes each line of the data once with `write`, `live` replaces with `upsert`). Whether a data set has one span id twice with other content was not checked.
+
 | id | question | must equal |
 |---|---|---|
 | Q12 | count of spans whose `input` or `output` contains the string `SUBSTRING` anywhere (also inside a word), and the 50 newest `spanId` | `q12_spans`, `q12_newest50`. `SUBSTRING` occurs only inside longer words: a word search for it finds 0 spans (`q12_word_spans`) |

@@ -1,0 +1,47 @@
+# The tests of gate T run on a checkout of main at 6edabd0 (tests/copies.rs as on the branch, without the counter COPY_TIES that main lacks; the error test of export.rs with summary() for summary(copies)). Lines cut at 400 characters. 2026-12-02.
+## cargo test --release -p magpiedb --test copies -- --nocapture --test-threads=1
+test a_merge_between_two_reads_changes_no_answer ... ok
+test a_store_with_no_copies_reads_what_it_read ... no copies: stored spans read at the commit 80; a page of 50 with previews of 200: [0, 50], of 201: [67, 50]; copies met [0, 0]
+test a_summary_read_again_from_the_index_is_the_same ... 
+thread 'a_summary_read_again_from_the_index_is_the_same' (39628039) panicked at crates/core/tests/copies.rs:180:9:
+assertion `left == right` failed: A first: true
+  left: (Some("sA"), Some("B word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 w"))
+test copies_with_one_start_and_two_texts ... 
+thread 'copies_with_one_start_and_two_texts' (39628075) panicked at crates/core/tests/copies.rs:142:17:
+assertion `left == right` failed: case a, A first false, two commits false, big false
+  left: ("B word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 ", "b word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word
+test get_span_and_get_trace_order_copies ... 
+thread 'get_span_and_get_trace_order_copies' (39628162) panicked at crates/core/tests/copies.rs:268:9:
+assertion `left == right` failed: order [0, 1, 2, 3]: get_span is the first copy of get_trace
+  left: Some(Span { trace_id: "t", span_id: "s", parent_span_id: None, name: "y", kind: "agent_run", model: None, user_id: None, session_id: None, service: None, environment: None, tags: [], started_at: 10, ended_at: Some(15), input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: "in", output: "out", attributes: Some(Object {"k": Number(2)}), events: None, cache_read_to
+test the_two_previews_take_the_same_copy ... 
+thread 'the_two_previews_take_the_same_copy' (39628244) panicked at crates/core/tests/copies.rs:100:9:
+assertion `left == right` failed: A first: false
+  left: ("A word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 ", "B word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word é 漢 word
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+## cargo test --release -p magpiedb --lib no_copy
+test export::tests::no_copy_starts_with_the_kept_preview_is_an_error ... FAILED
+thread 'export::tests::no_copy_starts_with_the_kept_preview_is_an_error' (39628962) panicked at crates/core/src/export.rs:588:26:
+called `Result::unwrap_err()` on an `Ok` value: TraceList { count: 1, traces: [TraceRef { trace_id: "t", root_span_id: "s", started_at: 10, ended_at: None, name: None, user_id: None, session_id: None, span_count: 1, error_count: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, input_cost_nanos: 0, output_cost_nanos: 0, time_to_f
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.19s
+
+# The FINAL tests/copies.rs (commit after dfbfe34) run on 6edabd0 the same way. 2026-12-02.
+## cargo test --release -p magpiedb --test copies -- --nocapture --test-threads=1
+test a_merge_between_two_reads_changes_no_answer ... ok
+test a_store_with_no_copies_reads_what_it_read ... no copies: stored spans read at the commit 80; a page of 50 with previews of 200: [0, 50], of 201: [67, 50]; copies met [0, 0]
+test a_summary_read_again_from_the_index_is_the_same ... 
+thread 'a_summary_read_again_from_the_index_is_the_same' (42758499) panicked at crates/core/tests/copies.rs:191:9:
+assertion `left == right` failed: A first: true
+test copies_with_another_root_flag_or_end ... 
+thread 'copies_with_another_root_flag_or_end' (42758566) panicked at crates/core/tests/copies.rs:244:9:
+assertion `left == right` failed: (ii) R first: true: the output of the span that ended last
+test copies_with_one_start_and_two_texts ... 
+thread 'copies_with_one_start_and_two_texts' (42758750) panicked at crates/core/tests/copies.rs:151:17:
+assertion `left == right` failed: case a, A first false, two commits false, big false
+test get_span_and_get_trace_order_copies ... 
+thread 'get_span_and_get_trace_order_copies' (42758920) panicked at crates/core/tests/copies.rs:318:9:
+assertion `left == right` failed: order [0, 1, 2, 3]: get_span is the first copy of get_trace
+test the_two_previews_take_the_same_copy ... 
+thread 'the_two_previews_take_the_same_copy' (42759047) panicked at crates/core/tests/copies.rs:100:9:
+assertion `left == right` failed: A first: false
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
