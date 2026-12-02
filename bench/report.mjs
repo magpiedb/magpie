@@ -1,25 +1,38 @@
 // Print one markdown table per profile from results/*.json. usage: node bench/report.mjs [profile]
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 const dir = process.env.RESULTS ?? path.resolve(import.meta.dirname, '../results'); // RESULTS: another folder, for checks
 const only = process.argv[2];
-const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('deep-') && !f.startsWith('stress-') && !f.startsWith('scale-')).map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))).filter(r => r.engine && r.profile); // engine runs only (not s3-*, ...)
+// The result files written before every record had a status, pinned by their sha256 (bench/report-legacy.json).
+const LEGACY = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'report-legacy.json'), 'utf8')).files;
+const read = f => {
+  const buf = fs.readFileSync(path.join(dir, f));
+  const r = JSON.parse(buf);
+  Object.defineProperty(r, 'legacy', { value: LEGACY[createHash('sha256').update(buf).digest('hex')] ?? null });
+  return r;
+};
+const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('deep-') && !f.startsWith('stress-') && !f.startsWith('scale-')).map(read).filter(r => r.engine && r.profile); // engine runs only (not s3-*, ...)
 const med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
 const fmt = n => (n >= 100 ? Math.round(n).toLocaleString('en-US') : n >= 10 ? n.toFixed(1) : n.toFixed(2));
 const QS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
 const QX = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23']; // after the extra load (SPEC)
-// n/a only for a query its harness declared unsupported: `status: 'unsupported'` (bench/fair.mjs runQueries). Result
-// files written before the status field have the declared cells in this list (from those harnesses' code), never from
-// the text of a note: an error message can say "not supported" too.
-const LEGACY_UNSUPPORTED = { 'magpie/zstd': ['Q12', 'Q16b'], 'mastra-duckdb/api': ['Q1', 'Q2', 'Q3', 'Q8'] };
-const hasStatus = r => Object.values(r.queries ?? {}).some(x => x.status);
+// n/a only for a query its harness declared unsupported: `status: 'unsupported'` (bench/fair.mjs runQueries), never
+// from the text of a note (an error message can say "not supported" too). Every record of a new file must have a status,
+// and a new file must have every Q1..Q8: else FAIL. Only the old files pinned by sha256 in bench/report-legacy.json are
+// read by the old rule (no status; n/a for the cells listed with them): a new file never inherits it, even with the
+// same engine and variant.
 const cell = (r, q, missing) => {
   const x = r.queries?.[q];
-  if (!x) return hasStatus(r) && QS.includes(q) ? 'FAIL' : missing; // a new result file must have every Q1..Q8
-  const unsupported = x.status ? x.status === 'unsupported' : (LEGACY_UNSUPPORTED[`${r.engine}/${r.variant}`] ?? []).includes(q);
-  if (unsupported) return 'n/a';
-  if (x.ok !== true || (x.status && x.status !== 'ok')) return 'FAIL';
+  if (r.legacy) {
+    if (!x) return missing;
+    if (r.legacy.unsupported.includes(q)) return 'n/a';
+    return x.ok === true ? fmt(med(x.warm_ms)) + (x.client_side ? '*' : '') : 'FAIL';
+  }
+  if (!x) return QS.includes(q) ? 'FAIL' : missing;
+  if (x.status === 'unsupported') return 'n/a';
+  if (x.status !== 'ok' || x.ok !== true) return 'FAIL';
   return fmt(med(x.warm_ms)) + (x.client_side ? '*' : '');
 };
 

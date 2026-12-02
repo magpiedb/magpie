@@ -83,6 +83,37 @@ expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
   fs.rmSync(rdir, { recursive: true, force: true });
 }
 
+// report.mjs, new result files that share the name of an old one (magpie/zstd had Q12 and Q16b declared unsupported in
+// old files): a failure must show FAIL, never n/a; a record with no status, or a missing query, is FAIL too.
+{
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-report2-'));
+  const write = (name, queries) => fs.writeFileSync(path.join(rdir, `${name}.json`), JSON.stringify({
+    engine: 'magpie', variant: 'zstd', profile: name, ingest_seconds: 1, ingest_spans_per_sec: 1, disk_bytes: 1, raw_bytes: 1, queries }));
+  const okRec = { ok: true, cold_ms: 1, warm_ms: [1, 1, 1, 1, 1, 1, 1], note: '' };
+  const base = Object.fromEntries(fair.QUERY_IDS.map(id => [id, { ...okRec, status: 'ok' }]));
+  const failQ12 = { ok: false, note: 'error: actual query failed', warm_ms: [] };
+  write('pa', { ...base, Q12: failQ12 });                                       // reviewer case 1 (Q1..Q8 with status)
+  write('pb', { Q1: { ok: true, status: 'ok', warm_ms: [1] }, Q12: failQ12 });  // reviewer case 2
+  write('pc', { ...Object.fromEntries(fair.QUERY_IDS.filter(id => id !== 'Q5').map(id => [id, okRec])) }); // no status at all, Q5 missing
+  write('pd', { ...base, Q3: okRec });                                          // one record without a status
+  const out = spawnSync(process.execPath, [path.join(import.meta.dirname, 'report.mjs')], { env: { ...process.env, RESULTS: rdir }, encoding: 'utf8' }).stdout;
+  // the cell of query id in the table of profile p (Q1..Q8 table, or the Q12..Q23 table)
+  const cellIn = (p, id) => {
+    const extra = !fair.QUERY_IDS.includes(id);
+    const part = out.split('\n### ').find(x => x.startsWith(extra ? `${p}, Q12 to Q23` : `${p} (`)) ?? '';
+    const lines = part.split('\n').filter(l => l.startsWith('|'));
+    const head = lines[0]?.split('|').map(c => c.trim()) ?? [];
+    const row = lines.find(l => l.startsWith('| magpie/zstd |'))?.split('|').map(c => c.trim()) ?? [];
+    return row[head.indexOf(id)];
+  };
+  expect(cellIn('pa', 'Q12') === 'FAIL', `report: a new magpie/zstd Q12 failure is FAIL (got ${cellIn('pa', 'Q12')})`);
+  expect(cellIn('pb', 'Q12') === 'FAIL', `report: the same with only Q1 given is FAIL (got ${cellIn('pb', 'Q12')})`);
+  expect(cellIn('pc', 'Q5') === 'FAIL', `report: a missing Q5 in a new file without any status is FAIL (got ${cellIn('pc', 'Q5')})`);
+  expect(cellIn('pd', 'Q3') === 'FAIL', `report: a record without a status in a new file is FAIL (got ${cellIn('pd', 'Q3')})`);
+  expect(cellIn('pd', 'Q1') === '1.00', `report: a record with status ok shows its time (got ${cellIn('pd', 'Q1')})`);
+  fs.rmSync(rdir, { recursive: true, force: true });
+}
+
 // An empty Q4 sample cannot pass: useQ4Ref refuses it.
 {
   const e = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-empty-'));
