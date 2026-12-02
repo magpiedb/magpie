@@ -725,3 +725,26 @@ fn d_tests_every_word_of_the_phrase() -> Result<()> {
     assert!(n[11] >= 2, "D tested the span: {n:?}");
     close(stores, dirs)
 }
+
+/// A word in every span of a segment, in the own text of some and in W of the others (the two lists never share a
+/// span, I2): the fast search answers "every span" without a walk of the lists, and the answer is the control's.
+#[test]
+fn a_word_in_every_span() -> Result<()> {
+    let (stores, dirs) = two("every-span", &manual())?;
+    let first = format!("everyw {}", words("e", 300));
+    for st in &stores {
+        st.write(vec![sp("t", "owner", 1_000, &first, "")])?;
+        st.commit()?;
+        // One segment: spans that point to the first piece (the word in their W) and one that has it in its own text.
+        let mut spans: Vec<Span> = (0..5).map(|i| sp("t", &format!("p{i}"), 1_100 + i, &format!("{first}{}", words(&format!("p{i}x"), 40)), "")).collect();
+        spans.push(sp("u", "own", 1_200, "everyw is here", ""));
+        st.write(spans)?;
+        st.commit()?;
+    }
+    let p = testing::pieces_of(&stores[0])?;
+    assert!(p.iter().filter(|r| r.texts[0].words.iter().any(|w| w == "everyw")).count() == 5, "the word is in W of the five spans that point");
+    assert_eq!(same(&stores[0], &stores[1], &text(Text::words("everyw"))), 7);
+    // A word in all but one span of that segment (in W of the five): their lists do not cover it.
+    assert_eq!(same(&stores[0], &stores[1], &text(Text::words("ew7"))), 6);
+    close(stores, dirs)
+}

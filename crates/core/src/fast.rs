@@ -631,7 +631,17 @@ impl FastWeight {
     /// kind it needs the first part of the segment: with no room for it, the scan answers.
     fn word_scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         let Some(info) = self.info(seg)? else { return Ok(None) };
-        let out = self.word.as_ref().expect("a word has its weight").scorer(seg, boost)?;
+        // The two lists never share a span (I2): when their lengths sum to the documents of the segment, every
+        // span has the word, and nothing is read (as Tantivy's own list of a word in every document).
+        let w = &self.part.words[0].1;
+        let mut n = 0;
+        for field in [[self.fs.input, self.fs.output][self.which], self.fs.w[self.which]] {
+            n += seg.inverted_index(field)?.get_term_info(&Term::from_field_text(field, w))?.map_or(0, |t| t.doc_freq);
+        }
+        let out: Box<dyn Scorer> = match n == seg.max_doc() {
+            true => Box::new(tantivy::query::AllScorer::new(seg.max_doc())),
+            false => self.word.as_ref().expect("a word has its weight").scorer(seg, boost)?,
+        };
         self.hold();
         drop(info);
         Ok(Some(out))

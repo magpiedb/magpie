@@ -70,6 +70,8 @@ BUGS = [
     ("G13", "a query waits while it holds cells: with no room in its search it waits (90 s) for room", ALL, [
         (FAST, "            let Some((_, y)) = victim.min_by_key(|v| v.0) else { return false };",
          "            let Some((_, y)) = victim.min_by_key(|v| v.0) else {\n                drop(m);\n                std::thread::sleep(std::time::Duration::from_secs(90));\n                return false;\n            };")]),
+    ("G14", "the rule of every span of `Word` takes the lengths of the two lists as every span when they are one short", ALL, [
+        (FAST, "let out: Box<dyn Scorer> = match n == seg.max_doc() {", "let out: Box<dyn Scorer> = match n + 1 >= seg.max_doc() {")]),
     ("E1", "1e-no-search-in-the-stitches", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| false)")]),
     ("E2", "1e-stitches-of-the-input-only", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| info.has_x[self.which] && self.which == 0)")]),
     ("E3", "1e-pieces-of-a-match-in-the-input-only: B reads the cells of the input of each segment Y only", ALL, [(FAST, "                for ywhich in 0..2 {", "                for ywhich in 0..1 {")]),
