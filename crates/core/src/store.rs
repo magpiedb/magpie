@@ -859,6 +859,11 @@ pub mod testing {
         /// The next append of a record to a write log or a spool that this thread makes (its next write) writes
         /// the first half of the record and fails.
         pub static FAIL_APPEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The size of the blocks that hold the bytes of a record of the write log that this thread makes
+        /// (`wal::Bytes`). 0: the size of the product, `wal::BLOCK`. With a small size, records of a few spans
+        /// are in many blocks, and spans go over the edges of blocks (the model test; the crash test). The start
+        /// value of a thread: `MAGPIE_TESTING_RECORD_BLOCK=<bytes>`.
+        pub static RECORD_BLOCK: std::cell::Cell<usize> = std::cell::Cell::new(std::env::var("MAGPIE_TESTING_RECORD_BLOCK").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
         /// The writer thread of a store that this thread opens gets an error (not a panic) in its first batch of
         /// spans, after it gave the first span of the batch to the index.
         pub static FAIL_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

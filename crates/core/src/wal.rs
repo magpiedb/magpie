@@ -163,8 +163,128 @@ impl Place {
 
 /// The bytes of a record (`Wal::encode`), and the place of each of its spans when the store keeps references.
 pub(crate) struct Record {
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
     pub spans: Vec<Place>,
+}
+
+/// The largest block of memory that a record asks for (`Bytes`).
+pub(crate) const BLOCK: usize = 1 << 20;
+
+/// The bytes of a record, in blocks of at most `BLOCK` bytes: never one buffer of the size of the record.
+///
+/// A record was one `Vec` that grew by doubling: for a batch of 37 MB a chain of blocks of 1, 2, 4 .. 64 MiB, each
+/// asked for, copied into and given back, for every batch. The allocator of macOS keeps the big blocks that a
+/// program gives back (they stay resident, up to about 2 GiB), and the chain of the next batch did not use them: a
+/// load of big texts with a write log peaked at 2.7 GiB of memory with under 300 MiB in use (F64). Blocks of one
+/// size are used again, nothing is copied when a record grows, and a record holds at most one block more than its
+/// bytes.
+///
+/// Every block but the last has `block` bytes. The last one grows as a `Vec` does, up to `block`: a record of one
+/// small span asks for no more than it did.
+pub(crate) struct Bytes {
+    full: Vec<Vec<u8>>,
+    last: Vec<u8>,
+    len: usize,
+    /// `BLOCK`, or `testing::RECORD_BLOCK`.
+    block: usize,
+}
+
+impl Bytes {
+    fn new() -> Bytes {
+        let block = match testing::RECORD_BLOCK.get() {
+            0 => BLOCK,
+            n => n.max(HEADER), // the header of a record is in its first block
+        };
+        Bytes { full: Vec::new(), last: Vec::new(), len: 0, block }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn push(&mut self, bytes: &[u8]) {
+        self.len += bytes.len();
+        if bytes.len() <= self.last.capacity() - self.last.len() {
+            self.last.extend_from_slice(bytes);
+        } else {
+            self.grow(bytes);
+        }
+    }
+
+    /// `push` when the last block has no room for the bytes.
+    #[cold]
+    fn grow(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.last.len() >= self.block {
+                let full = std::mem::replace(&mut self.last, Vec::with_capacity(self.block));
+                self.full.push(full);
+            }
+            let take = bytes.len().min(self.block - self.last.len());
+            if take > self.last.capacity() - self.last.len() {
+                let capacity = (self.last.capacity() * 2).max(self.last.len() + take).min(self.block);
+                self.last.reserve_exact(capacity - self.last.len());
+            }
+            self.last.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+        }
+    }
+
+    /// The blocks, in order: the bytes of the record are their bytes one after the other.
+    fn blocks(&self) -> impl Iterator<Item = &[u8]> {
+        self.full.iter().chain(std::iter::once(&self.last)).map(Vec::as_slice)
+    }
+
+    /// Where the next byte goes: the number of its block, and its place in the block.
+    fn mark(&self) -> (usize, usize) {
+        (self.full.len(), self.last.len())
+    }
+
+    /// The checksum of the bytes from a mark to the end: the one of `crc32fast::hash` over them.
+    fn crc_from(&self, (block, at): (usize, usize)) -> u32 {
+        let mut hasher = crc32fast::Hasher::new();
+        for (i, bytes) in self.blocks().enumerate().skip(block) {
+            hasher.update(&bytes[if i == block { at } else { 0 }..]);
+        }
+        hasher.finalize()
+    }
+
+    /// The header of the record: its first `HEADER` bytes (`encode` pushes them first, so they are in one block).
+    fn header(&mut self) -> &mut [u8] {
+        &mut self.full.first_mut().unwrap_or(&mut self.last)[..HEADER]
+    }
+
+    /// A record with these bytes (a test makes a record by hand).
+    #[cfg(test)]
+    fn of(bytes: &[u8]) -> Bytes {
+        let mut b = Bytes::new();
+        b.push(bytes);
+        b
+    }
+
+    #[cfg(test)]
+    fn to_vec(&self) -> Vec<u8> {
+        self.blocks().collect::<Vec<_>>().concat()
+    }
+}
+
+/// For `serde_json::to_writer`. Nothing here fails.
+impl Write for Bytes {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.push(bytes);
+        Ok(bytes.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.push(bytes);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// What `Wal::append` gave a record: its number, and where its first byte is (0, 0 when no record was written).
@@ -418,33 +538,36 @@ impl Wal {
     /// The bytes of a record, without its number. Done outside the log's lock: it is the slow part.
     /// `refs`: with the place and the checksum of each span (a record of spans).
     pub fn encode(op: &OpRef<'_>, refs: bool) -> Result<Record> {
-        let mut buf = vec![0u8; HEADER];
+        let mut buf = Bytes::new();
+        buf.push(&[0u8; HEADER]);
         let mut places = Vec::new();
         match op {
             // The bytes that `serde_json::to_writer(op)` writes (test `a_record_of_spans_is_coded_span_by_span`),
             // made span by span: so the place of each span is known.
             OpRef::Spans { replace, spans } => {
-                buf.extend_from_slice(SPANS_HEAD[usize::from(*replace)].0);
+                buf.push(SPANS_HEAD[usize::from(*replace)].0);
                 places.reserve(if refs { spans.len() } else { 0 });
                 for (i, span) in spans.iter().enumerate() {
                     if i > 0 {
-                        buf.push(b',');
+                        buf.push(b",");
                     }
-                    let at = buf.len();
+                    let (at, mark) = (buf.len(), buf.mark());
                     serde_json::to_writer(&mut buf, span).map_err(std::io::Error::other)?;
                     if refs {
-                        // ponytail: the bytes of a span are hashed two times (here, and in the checksum of the
-                        // record). `crc32fast::Hasher::combine` makes the second from the first if a load shows it.
-                        places.push(Place { at: at as u64, len: record_len(buf.len() - at)?, crc: crc32fast::hash(&buf[at..]) });
+                        // The bytes of a span are hashed two times (here, and in the checksum of the record).
+                        // `crc32fast::Hasher::combine` makes the second from the first: measured and NOT built
+                        // (F64): it is 3% of the making of a record of spans of 37 KB, and each call costs more
+                        // than the pass it saves for a span of 1 KB (the record took 17% longer to make).
+                        places.push(Place { at: at as u64, len: record_len(buf.len() - at)?, crc: buf.crc_from(mark) });
                     }
                 }
-                buf.extend_from_slice(SPANS_END);
+                buf.push(SPANS_END);
             }
             _ => serde_json::to_writer(&mut buf, op).map_err(std::io::Error::other)?,
         }
-        let (len, crc) = (record_len(buf.len() - HEADER)?, crc32fast::hash(&buf[HEADER..]));
-        buf[0..4].copy_from_slice(&len.to_le_bytes());
-        buf[4..8].copy_from_slice(&crc.to_le_bytes());
+        let (len, crc) = (record_len(buf.len() - HEADER)?, buf.crc_from((0, HEADER)));
+        buf.header()[0..4].copy_from_slice(&len.to_le_bytes());
+        buf.header()[4..8].copy_from_slice(&crc.to_le_bytes());
         Ok(Record { bytes: buf, spans: places })
     }
 
@@ -461,11 +584,14 @@ impl Wal {
         let seq = self.next_seq;
         let mut place = Appended { seq, file: 0, at: 0 };
         if let Some(Record { bytes: mut buf, .. }) = record {
-            buf[8..16].copy_from_slice(&seq.to_le_bytes());
+            buf.header()[8..16].copy_from_slice(&seq.to_le_bytes());
+            // Block after block. A write that fails leaves a part of the record in the file, as one write of the
+            // whole record did.
             let res = if testing::FAIL_APPEND.replace(false) {
-                (&*self.file).write_all(&buf[..buf.len() / 2]).and(Err(std::io::Error::other("testing::FAIL_APPEND: the append stopped after a part of the record")))
+                let first = buf.blocks().next().unwrap_or_default();
+                (&*self.file).write_all(&first[..first.len() / 2]).and(Err(std::io::Error::other("testing::FAIL_APPEND: the append stopped after a part of the record")))
             } else {
-                (&*self.file).write_all(&buf)
+                buf.blocks().try_for_each(|block| (&*self.file).write_all(block))
             };
             if let Err(e) = res {
                 let why = format!("an append to {} failed ({e}); a part of the record can be in the file", self.current.display());
@@ -720,18 +846,18 @@ mod tests {
         let mut sc = Score::new("t", "q", 0.30000000000000004, 9);
         (sc.span_id, sc.label, sc.source, sc.comment) = (Some("s".into()), Some("l".into()), Some("src".into()), Some("c".into()));
         let spans = vec![s, Span::new("t", "s2", "k", 0)];
-        let buf = Wal::encode(&OpRef::Spans { replace: true, spans: &spans }, false).unwrap().bytes;
+        let buf = Wal::encode(&OpRef::Spans { replace: true, spans: &spans }, false).unwrap().bytes.to_vec();
         let Op::Spans { replace: true, spans: back } = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not spans") };
         assert_eq!(back, spans);
-        let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc)), false).unwrap().bytes;
+        let buf = Wal::encode(&OpRef::Scores(std::slice::from_ref(&sc)), false).unwrap().bytes.to_vec();
         let Op::Scores(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not scores") };
         assert_eq!(back, vec![sc]);
-        let buf = Wal::encode(&OpRef::DropBefore(-7_200_000), false).unwrap().bytes;
+        let buf = Wal::encode(&OpRef::DropBefore(-7_200_000), false).unwrap().bytes.to_vec();
         assert!(matches!(serde_json::from_slice(&buf[HEADER..]).unwrap(), Op::DropBefore(-7_200_000)));
         // A delete by filter: the whole tree comes back (a filter writes `null` for what is not set, and reads it).
         let tree: DeleteTraces = serde_json::from_str(r#"{"filter": {"or": [{"userId": "u"}, {"anySpan": [{"text": {"words": "x y"}, "attributes": {"a.b": 1.5}}]}], "not": {"costNanos": {"min": 7}}}}"#).unwrap();
         for d in [tree, DeleteTraces::UserId("ü".into()), DeleteTraces::SessionId("s".into()), DeleteTraces::TraceIds(vec!["a".into(), "b".into()])] {
-            let buf = Wal::encode(&OpRef::Delete(&d), true).unwrap().bytes;
+            let buf = Wal::encode(&OpRef::Delete(&d), true).unwrap().bytes.to_vec();
             let Op::Delete(back) = serde_json::from_slice(&buf[HEADER..]).unwrap() else { panic!("not a delete") };
             assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&d).unwrap());
         }
@@ -779,7 +905,7 @@ mod tests {
                 bad[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
                 bad[4..8].copy_from_slice(&crc32fast::hash(body).to_le_bytes());
                 bad.extend_from_slice(body);
-                wal.append(Some(Record { bytes: bad, spans: vec![] })).unwrap();
+                wal.append(Some(Record { bytes: Bytes::of(&bad), spans: vec![] })).unwrap();
                 wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, refs).unwrap())).unwrap();
             }
             let e = Wal::open(&dir, 0, false, refs, false).err().expect("open must fail").to_string();
@@ -808,24 +934,25 @@ mod tests {
             let spans: Vec<Span> = (0..n).map(rich).collect();
             let op = OpRef::Spans { replace, spans: &spans };
             let rec = Wal::encode(&op, true).unwrap();
-            assert_eq!(&rec.bytes[HEADER..], &serde_json::to_vec(&op).unwrap()[..], "{n} spans");
-            assert_eq!(Wal::encode(&op, false).unwrap().bytes, rec.bytes);
+            let bytes = rec.bytes.to_vec();
+            assert_eq!(&bytes[HEADER..], &serde_json::to_vec(&op).unwrap()[..], "{n} spans");
+            assert_eq!(Wal::encode(&op, false).unwrap().bytes.to_vec(), bytes);
             assert!(Wal::encode(&op, false).unwrap().spans.is_empty());
             assert_eq!(rec.spans.len(), n);
             for (place, span) in rec.spans.iter().zip(&spans) {
-                let bytes = &rec.bytes[place.at as usize..place.at as usize + place.len as usize];
+                let bytes = &bytes[place.at as usize..place.at as usize + place.len as usize];
                 assert_eq!(bytes, &serde_json::to_vec(span).unwrap()[..]);
                 assert_eq!(place.crc, crc32fast::hash(bytes));
                 assert_eq!(&serde_json::from_slice::<Span>(bytes).unwrap(), span);
             }
-            let (back, places) = decode(&rec.bytes[HEADER..], true).unwrap();
+            let (back, places) = decode(&rec.bytes.to_vec()[HEADER..], true).unwrap();
             let Op::Spans { replace: r, spans: read } = back else { panic!("not spans") };
             assert_eq!((r, &read, &places), (replace, &spans, &rec.spans));
             // Without references, and for a record that is not of spans: today's read, and no place.
-            assert!(decode(&rec.bytes[HEADER..], false).unwrap().1.is_empty());
+            assert!(decode(&rec.bytes.to_vec()[HEADER..], false).unwrap().1.is_empty());
         }
         let rec = Wal::encode(&OpRef::DeleteTrace("t"), true).unwrap();
-        assert!(matches!(decode(&rec.bytes[HEADER..], true).unwrap(), (Op::DeleteTrace(t), p) if t == "t" && p.is_empty()));
+        assert!(matches!(decode(&rec.bytes.to_vec()[HEADER..], true).unwrap(), (Op::DeleteTrace(t), p) if t == "t" && p.is_empty()));
         // A record of spans in another layout (spaces, the fields in another order; no code writes one): the same
         // spans, read as a whole record, and no place.
         let body = br#" { "Spans" : { "spans" : [ {"traceId":"t","spanId":"a","kind":"k","startedAt":1} , {"traceId":"t","spanId":"b","kind":"k","startedAt":2} ], "replace" : true } } "#;
@@ -849,8 +976,8 @@ mod tests {
         let old = serde_json::to_vec(&op).unwrap();
         for refs in [false, true] {
             let rec = Wal::encode(&op, refs).unwrap();
-            assert_eq!(std::str::from_utf8(&rec.bytes[HEADER..]).unwrap(), fixed, "refs {refs}: the bytes of a record changed");
-            assert_eq!(&rec.bytes[HEADER..], &old[..]);
+            assert_eq!(std::str::from_utf8(&rec.bytes.to_vec()[HEADER..]).unwrap(), fixed, "refs {refs}: the bytes of a record changed");
+            assert_eq!(&rec.bytes.to_vec()[HEADER..], &old[..]);
             let (Op::Spans { replace: true, spans: back }, places) = decode(fixed.as_bytes(), refs).unwrap() else { panic!("not spans") };
             assert_eq!(back, spans, "refs {refs}: a record of `main` is not read back as its spans");
             assert_eq!(places, rec.spans);
@@ -884,8 +1011,8 @@ mod tests {
     /// The JSON depth of the record of `op`, the same with and without references (the same bytes).
     fn depth_of(op: &OpRef<'_>) -> usize {
         let rec = Wal::encode(op, true).unwrap();
-        assert_eq!(rec.bytes, Wal::encode(op, false).unwrap().bytes, "a record with references has other bytes");
-        json_depth(&rec.bytes[HEADER..])
+        assert_eq!(rec.bytes.to_vec(), Wal::encode(op, false).unwrap().bytes.to_vec(), "a record with references has other bytes");
+        json_depth(&rec.bytes.to_vec()[HEADER..])
     }
 
     /// A span filter with every kind of condition that is no level: the deepest JSON that a filter of 0 levels has.
@@ -1117,7 +1244,7 @@ mod tests {
                     rec[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
                     rec[4..8].copy_from_slice(&crc32fast::hash(body.as_bytes()).to_le_bytes());
                     rec.extend_from_slice(body.as_bytes());
-                    wal.append(Some(Record { bytes: rec, spans: vec![] })).unwrap();
+                    wal.append(Some(Record { bytes: Bytes::of(&rec), spans: vec![] })).unwrap();
                 }
                 let opened = on_stack(1 << 20, || Wal::open(&dir, 0, false, refs, false).map(|(_, replay)| replay.len())).unwrap();
                 let e = opened.err().unwrap_or_else(|| panic!("{what}, refs {refs}: the log opens")).to_string();
@@ -1140,7 +1267,7 @@ mod tests {
             s.attributes = Some((1..d).fold(serde_json::json!({"k": 1}), |v, _| serde_json::Value::Object(serde_json::Map::from_iter([("k".to_string(), v)]))));
             s.events = Some(lists(d));
             let rec = Wal::encode(&OpRef::Spans { replace: false, spans: std::slice::from_ref(&s) }, false).unwrap();
-            let body = &rec.bytes[HEADER..];
+            let body = &rec.bytes.to_vec()[HEADER..];
             assert_eq!(json_depth(body), d + 4);
             // With references (a store that has or makes pieces) a record of spans is read span by span, and a span
             // alone is three levels less than its record: 126 levels of a span are read there.
@@ -1267,23 +1394,152 @@ mod tests {
     /// cut record ends its file, and a record after it would be lost. The log refuses by itself, under its lock.
     #[test]
     fn no_record_follows_an_append_that_failed() {
-        let dir = std::env::temp_dir().join(format!("magpie-wal-broken-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let spans = vec![rich(1)];
-        let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, false).unwrap());
-        let (mut wal, _) = Wal::open(&dir, 0, false, false, false).unwrap();
-        wal.append(rec()).unwrap();
-        testing::FAIL_APPEND.set(true);
-        assert!(wal.append(rec()).is_err());
-        let len = wal.bytes();
-        for record in [rec(), None] {
-            let e = wal.append(record).err().expect("an append after a failed one").to_string();
-            assert!(e.contains("failed earlier"), "{e}");
+        // The second round: a record in many blocks (`Bytes`).
+        for block in [0, 64] {
+            testing::RECORD_BLOCK.set(block);
+            let dir = std::env::temp_dir().join(format!("magpie-wal-broken-{}-{block}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let spans = vec![rich(1)];
+            let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, false).unwrap());
+            let (mut wal, _) = Wal::open(&dir, 0, false, false, false).unwrap();
+            wal.append(rec()).unwrap();
+            let whole = wal.bytes();
+            testing::FAIL_APPEND.set(true);
+            assert!(wal.append(rec()).is_err());
+            let len = wal.bytes();
+            assert!(len > whole && len < 2 * whole, "the append that failed left {} bytes of a record of {whole}", len - whole);
+            for record in [rec(), None] {
+                let e = wal.append(record).err().expect("an append after a failed one").to_string();
+                assert!(e.contains("failed earlier"), "{e}");
+            }
+            assert_eq!(wal.bytes(), len, "a record was appended after the cut one");
+            drop(wal);
+            assert_eq!(Wal::open(&dir, 0, false, false, false).unwrap().1.len(), 1);
+            let _ = fs::remove_dir_all(&dir);
         }
-        assert_eq!(wal.bytes(), len, "a record was appended after the cut one");
-        drop(wal);
-        assert_eq!(Wal::open(&dir, 0, false, false, false).unwrap().1.len(), 1);
-        let _ = fs::remove_dir_all(&dir);
+        testing::RECORD_BLOCK.set(0);
+    }
+
+    /// The size of the blocks of a record that this thread makes now (`Bytes::new`).
+    fn block_size() -> usize {
+        match testing::RECORD_BLOCK.get() {
+            0 => BLOCK,
+            n => n.max(HEADER),
+        }
+    }
+
+    /// The bytes of a record are in blocks (ANU-80, F64): every block but the last has the block size, no block
+    /// is larger, and a record holds at most one block more than its bytes: never one buffer of its whole size,
+    /// and never a buffer that it grew out of. A record of a few bytes asks for a few bytes. The bytes, and the
+    /// checksum of every range, are those of one buffer.
+    #[test]
+    fn the_bytes_of_a_record_are_in_blocks() {
+        let text: Vec<u8> = (0..5 * BLOCK + 77).map(|i| (i * 31 % 251) as u8).collect();
+        // The block size of the test switch (0: the size of the product), and the lengths of the writes.
+        let cases: [(usize, Vec<usize>); 7] = [
+            (0, vec![16, 1, 7, 4096, BLOCK - 4120 - 1, 1, 1, BLOCK + 3, 2 * BLOCK, 99]),
+            (0, vec![5 * BLOCK + 77]),
+            (0, vec![BLOCK; 3]),
+            (0, vec![16, 35, 300, 3]),
+            (64, vec![16, 48, 1, 63, 64, 65, 1000, 3]),
+            (16, vec![16, 1, 15, 16, 40]),
+            (1, vec![16, 5]), // a size under the header: the header size
+        ];
+        for (block, steps) in cases {
+            testing::RECORD_BLOCK.set(block);
+            let size = block_size();
+            // A mark before each write: the checksum from it to the end must be the one of these bytes, after
+            // every later write (over the edges of blocks, inside one block, nothing at all).
+            let (mut bytes, mut n, mut marks) = (Bytes::new(), 0, Vec::new());
+            for step in steps {
+                marks.push((bytes.mark(), n));
+                bytes.write_all(&text[n..n + step]).unwrap();
+                n += step;
+                marks.push((bytes.mark(), n));
+                let what = format!("blocks of {size}, {n} bytes after a write of {step}");
+                assert_eq!(bytes.len(), n, "{what}");
+                assert!(bytes.to_vec() == text[..n], "{what}: the bytes");
+                assert!(bytes.full.iter().all(|b| b.len() == size && b.capacity() == size), "{what}: a full block is not of the block size");
+                assert_eq!(bytes.full.len(), (n - 1) / size, "{what}: the count of full blocks");
+                assert!(bytes.last.capacity() <= size, "{what}: the last block can hold {}", bytes.last.capacity());
+                let held: usize = bytes.full.iter().map(Vec::capacity).sum::<usize>() + bytes.last.capacity();
+                assert!(held <= n + size && held <= 2 * n.max(HEADER), "{what}: the record holds {held} bytes");
+                for (mark, from) in &marks {
+                    assert_eq!(bytes.crc_from(*mark), crc32fast::hash(&text[*from..n]), "{what}: the checksum from byte {from}");
+                }
+                assert_eq!(bytes.crc_from((0, HEADER)), crc32fast::hash(&text[HEADER..n]), "{what}: the checksum after the header");
+            }
+            // The header is the first bytes of the first block.
+            bytes.header().copy_from_slice(&[0xEE; HEADER]);
+            let now = bytes.to_vec();
+            assert!(now[..HEADER] == [0xEE; HEADER] && now[HEADER..] == text[HEADER..n]);
+        }
+        testing::RECORD_BLOCK.set(0);
+    }
+
+    /// A record of many blocks goes through the log as its bytes: in the file, they are the bytes that serde
+    /// writes, after the header; each place is its span, also a span that lies over the edge of two blocks; a
+    /// span is read back by its reference; a replay gives the spans and the same places. With the block size of
+    /// the product (a record of 3 MB) and with small blocks.
+    #[test]
+    fn a_record_of_many_blocks_goes_through_the_log() {
+        for block in [0, 64, 1000] {
+            testing::RECORD_BLOCK.set(block);
+            let size = block_size();
+            let spans: Vec<Span> = (0..if block == 0 { 40 } else { 9 })
+                .map(|i| {
+                    let mut s = rich(i);
+                    if block == 0 {
+                        s.output = format!("{i} \"q\" ").repeat(9_000 + i * 97);
+                    }
+                    s
+                })
+                .collect();
+            let op = OpRef::Spans { replace: false, spans: &spans };
+            let whole = serde_json::to_vec(&op).unwrap();
+            let rec = Wal::encode(&op, true).unwrap();
+            let bytes = rec.bytes.to_vec();
+            assert!(rec.bytes.full.len() >= 2, "blocks of {size}: the record of {} bytes has {} full blocks", bytes.len(), rec.bytes.full.len());
+            assert!(rec.spans.iter().any(|p| p.at as usize / size != (p.at as usize + p.len as usize - 1) / size), "blocks of {size}: no span lies over an edge");
+            assert!(bytes[HEADER..] == whole[..], "blocks of {size}: the bytes of the record are not the bytes of serde");
+            assert_eq!(rec.spans.len(), spans.len());
+            for (place, span) in rec.spans.iter().zip(&spans) {
+                let json = &bytes[place.at as usize..place.at as usize + place.len as usize];
+                assert!(json == &serde_json::to_vec(span).unwrap()[..], "blocks of {size}: the place of span {}", span.span_id);
+                assert_eq!(place.crc, crc32fast::hash(json), "blocks of {size}: the checksum of span {}", span.span_id);
+            }
+            assert!(Wal::encode(&op, false).unwrap().bytes.to_vec() == bytes);
+            let places = rec.spans.clone();
+            let dir = std::env::temp_dir().join(format!("magpie-wal-blocks-{}-{block}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+            wal.append(Some(Wal::encode(&OpRef::DeleteTrace("first"), true).unwrap())).unwrap();
+            let at = wal.append(Some(rec)).unwrap();
+            // The file: the first record, then the header of this one (length, checksum, number) and its bytes.
+            let file = fs::read(file_for(&dir.join("wal"), 1)).unwrap();
+            let start = at.at as usize;
+            assert!((at.seq, at.file) == (2, 1) && start > HEADER && file.len() == start + HEADER + whole.len());
+            assert_eq!(file[start..start + 4], (whole.len() as u32).to_le_bytes());
+            assert_eq!(file[start + 4..start + 8], crc32fast::hash(&whole).to_le_bytes());
+            assert_eq!(file[start + 8..start + 16], 2u64.to_le_bytes());
+            assert!(file[start + HEADER..] == whole[..], "blocks of {size}: the bytes in the file are not the bytes of serde");
+            // The record after it starts where this one ends.
+            let next = wal.append(Some(Wal::encode(&OpRef::DeleteTrace("last"), true).unwrap())).unwrap();
+            assert_eq!((next.seq, next.file, next.at as usize), (3, 1, file.len()), "blocks of {size}: the place of the next record");
+            let mut back = wal.read_back();
+            for (place, span) in places.iter().zip(&spans) {
+                let (Ok(json), false) = back.read(&place.in_file(at.file, at.at)) else { panic!("blocks of {size}: span {} is not read back", span.span_id) };
+                assert_eq!(&serde_json::from_slice::<Span>(&json).unwrap(), span);
+            }
+            drop(wal);
+            let (_, replay) = Wal::open(&dir, 0, false, true, false).unwrap();
+            assert_eq!(replay.len(), 3);
+            let Op::Spans { replace: false, spans: read } = &replay[1].op else { panic!("not spans") };
+            assert!((read, &replay[1].spans, replay[1].at) == (&spans, &places, at.at), "blocks of {size}: the replay");
+            assert!(matches!(&replay[2].op, Op::DeleteTrace(t) if t == "last") && replay[2].at == next.at);
+            let _ = fs::remove_dir_all(&dir);
+        }
+        testing::RECORD_BLOCK.set(0);
     }
 
     /// The mark: `open` refuses, changes nothing, and names the file; no file of the log goes while it is there.
