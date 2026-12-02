@@ -845,6 +845,16 @@ pub mod testing {
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
         std::array::from_fn(|i| store.rebuilt[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// The kill points inside a rebuild, for the crash test (`magpie-stress crash --rebuild`): the process aborts
+    /// when a rebuild of this process passes a place for the n-th time (0: never). [0]: after the delete of a
+    /// rebuild, before its first add. [1]: between two adds of one rebuild.
+    pub static ABORT_IN_REBUILD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    pub(crate) fn abort_in_rebuild(place: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if ABORT_IN_REBUILD[place].load(Relaxed) > 0 && ABORT_IN_REBUILD[place].fetch_sub(1, Relaxed) == 1 {
+            std::process::abort();
+        }
+    }
     /// Changes `DIRTY` for one open store, from the next span that its writer thread takes from the queue. Returns
     /// what it was. The store must keep references (it was opened with `DIRTY`, `READ_BACK` or `CUT_TEXTS` on, or
     /// it has pieces): a rebuild reads the pending spans back, and fails the store when it cannot.
@@ -1491,7 +1501,9 @@ impl Writer {
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
             gone.extend(time_range(fs.started_at, from, to));
             self.index.delete_query(Box::new(BooleanQuery::intersection(gone)))?;
+            testing::abort_in_rebuild(0);
 
+            let mut added = 0;
             let mut open: Option<(usize, tantivy::store::StoreReader, CopyColumns)> = None;
             for (ord, doc) in committed {
                 if open.as_ref().is_none_or(|o| o.0 != ord) {
@@ -1501,6 +1513,9 @@ impl Writer {
                 }
                 let (_, stored, columns) = open.as_ref().expect("opened above");
                 let (new, bytes) = copy_document(&fs, &stored.get(doc)?, columns, doc);
+                if std::mem::replace(&mut added, 1) > 0 {
+                    testing::abort_in_rebuild(1);
+                }
                 self.index.add_document(new)?;
                 self.count_rebuild(2, 1);
                 self.count_rebuild(7, 1);
@@ -1512,6 +1527,9 @@ impl Writer {
                 let bytes = span.input.len() + span.output.len();
                 let (mut doc, _) = fs.to_doc(span, None)?;
                 doc.add_u64(fs.trace_num, num);
+                if std::mem::replace(&mut added, 1) > 0 {
+                    testing::abort_in_rebuild(1);
+                }
                 self.index.add_document(doc)?;
                 self.count_rebuild(3, 1);
                 self.count_rebuild(8, bytes);

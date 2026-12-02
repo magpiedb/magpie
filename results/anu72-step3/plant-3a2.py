@@ -11,7 +11,7 @@ bugs of the same code and of its hook (27: an error of a rebuild; 28: a panic in
 (`pv_in`) before gate 3b.
 
 The runs: `tests/rebuild.rs`, and `model_rebuild` of `tests/model.rs` (check 5 of 12.1).
-Usage: plant-3a2.py <repo> <out.json>   (ONLY=3,14 for some of the bugs)
+Usage: plant-3a2.py <repo> <out.json>   (ONLY=3,14 for some of the bugs; RUNS=model_rebuild for some of the runs)
 Nothing else may build in the checkout while it runs. About 3 minutes for each bug. A run that does not end in 15
 minutes is stopped (its own processes only)."""
 import json, os, re, signal, subprocess, sys
@@ -24,6 +24,8 @@ RUNS = [
     ("rebuild", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "rebuild"]),
     ("model_rebuild", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_rebuild"]),
 ]
+if os.environ.get("RUNS"):  # RUNS=model_rebuild: some of the runs only
+    RUNS = [r for r in RUNS if r[0] in os.environ["RUNS"].split(",")]
 STORE = "crates/core/src/store.rs"
 COMMITTED = """                            if inside && !column_text(&ids, doc)?.is_some_and(|id| p.replaced.contains(&id)) {
                                 committed.push((ord, doc));
@@ -37,8 +39,8 @@ COPY = "                let (new, bytes) = copy_document(&fs, &stored.get(doc)?,
 LAST_ADD = """                testing::REBUILD_DONE[9].fetch_max(at.len as u64, Relaxed);
             }
 """
-PENDING_ADD = """                doc.add_u64(fs.trace_num, num);
-                self.index.add_document(doc)?;
+KILL_POINT = "                if std::mem::replace(&mut added, 1) > 0 {\n                    testing::abort_in_rebuild(1);\n                }\n"
+PENDING_ADD = "                doc.add_u64(fs.trace_num, num);\n" + KILL_POINT + """                self.index.add_document(doc)?;
                 self.count_rebuild(3, 1);
 """
 NUMBER = "        if let Some(n) = column.first(doc) {\n            new.add_u64(*field, n);"
@@ -63,7 +65,7 @@ BUGS = [
                             }
 """)]),
     (4, "the delete of a rebuild is given after its adds", [
-        (STORE, DELETE + "\n            let mut open:", "\n            let mut open:"),
+        (STORE, DELETE + "            testing::abort_in_rebuild(0);\n", "            testing::abort_in_rebuild(0);\n"),
         (STORE, LAST_ADD, LAST_ADD + DELETE)]),
     (5, "the delete of a rebuild has no hour (it kills the trace)", [
         (STORE, RANGE, "            let _ = (from, to);\n")]),
@@ -92,17 +94,13 @@ BUGS = [
         (STORE, "                self.count_rebuild(2, 1);\n", "                self.count_rebuild(2, 1);\n                self.spans += 1;\n                self.text_bytes += bytes as u64;\n"),
         (STORE, "                self.count_rebuild(3, 1);\n", "                self.count_rebuild(3, 1);\n                self.spans += 1;\n                self.text_bytes += bytes as u64;\n")]),
     (11, "a write to a dirty hour is also given to the index after the delete of the rebuild (a span two times)", [
-        (STORE, PENDING_ADD, """                doc.add_u64(fs.trace_num, num);
-                self.index.add_document(doc.clone())?;
-                self.index.add_document(doc)?;
-                self.count_rebuild(3, 1);
-""")]),
+        (STORE, PENDING_ADD, PENDING_ADD.replace("                self.index.add_document(doc)?;\n", "                self.index.add_document(doc.clone())?;\n                self.index.add_document(doc)?;\n"))]),
     (12, "after a `delete_trace` a rebuild adds the committed documents again", [
         (STORE, "            if !p.reset {\n                for (ord, seg) in searcher.segment_readers().iter().enumerate() {", "            if !p.reset || p.reset {\n                for (ord, seg) in searcher.segment_readers().iter().enumerate() {")]),
     (14, "two marks of one hour give two rebuilds in one commit", [
         (STORE, "        todo.sort_unstable();\n        let fs = self.fields;", "        todo.sort_unstable();\n        todo = todo.iter().flat_map(|t| [t.clone(), t.clone()]).collect();\n        let fs = self.fields;")]),
     (15, "a pending span that a rebuild writes again gets no `trace_num`", [
-        (STORE, PENDING_ADD, "                let _ = num;\n                self.index.add_document(doc)?;\n                self.count_rebuild(3, 1);\n")]),
+        (STORE, PENDING_ADD, PENDING_ADD.replace("                doc.add_u64(fs.trace_num, num);\n", "                let _ = num;\n"))]),
     (16, "the copy of a committed document also copies `r_in_end` and `r_out_end`", [
         (STORE, TEXT_FIELD, "        if let Some(which) = (0..2).find(|&i| field == [fs.input, fs.output][i]) {\n")]),
     (17, "bug 6, second fault: the lines of the hour wrap at the ends of `i64`", [
@@ -114,12 +112,7 @@ BUGS = [
     (20, "bug 8 for another field: `total_tokens` is left out of the copy", [
         (STORE, NUMBER, "        if let Some(n) = column.first(doc).filter(|_| *field != fs.total_tokens) {\n            new.add_u64(*field, n);")]),
     (21, "bug 15, second fault: a pending span that a rebuild writes again gets a new trace number", [
-        (STORE, PENDING_ADD, """                let _ = num;
-                doc.add_u64(fs.trace_num, self.next_num);
-                self.next_num += 1;
-                self.index.add_document(doc)?;
-                self.count_rebuild(3, 1);
-""")]),
+        (STORE, PENDING_ADD, PENDING_ADD.replace("                doc.add_u64(fs.trace_num, num);\n", "                let _ = num;\n                doc.add_u64(fs.trace_num, self.next_num);\n                self.next_num += 1;\n"))]),
     (22, "the hour of a committed document is made by a division that rounds to zero (a span at -1 is taken into hour 0)", [
         (STORE, INSIDE, "                            let inside = time.first(doc).is_some_and(|t| t / HOUR_MS == hour);\n")]),
     (23, "the hour of the mark is made by a division that rounds to zero (a span at -1 marks hour 0, and no rebuild adds it)", [
