@@ -1,0 +1,7 @@
+# tests/copies.rs pages_of_one_commit_survive_a_merge on 2310f60 + the test (before the fix of P1 of the review of gate T). 2026-12-02.
+thread 'pages_of_one_commit_survive_a_merge' (43725910) panicked at crates/core/tests/copies.rs:333:9:
+assertion `left == right` failed: trace_spans: a merge with no new write must not repeat or skip a copy (all: [("trace_spans", ["A", "A"]), ("search_query", ["A", "A"])])
+  left: ["A", "A"]
+ right: ["A", "B"]
+test pages_of_one_commit_survive_a_merge ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.73s

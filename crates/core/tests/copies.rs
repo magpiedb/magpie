@@ -247,6 +247,93 @@ fn copies_with_another_root_flag_or_end() {
     }
 }
 
+/// Releases a merge that the hook `HOLD_MERGE_END` holds, also when the test fails: a held merge keeps its store
+/// from closing.
+struct Release;
+impl Drop for Release {
+    fn drop(&mut self) {
+        testing::HOLD_RELEASE.store(true, std::sync::atomic::Ordering::Relaxed);
+        testing::HOLD_MERGE_END.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The review of gate T, P1 (D143): the pages of ONE commit while a normal background merge moves the documents.
+/// Two copies of span s with one start (names A and B, inputs A and B) and unrelated spans, in eight or more small
+/// commits until the merge rule starts a merge; the hook `HOLD_MERGE_END` holds that merge before it publishes (it
+/// changes the timing only). A read-only store reads page 1 (one row) of `trace_spans`, or of `search_query` with
+/// a preview of one character; then the merge is let go, and once the segments changed (no write, no commit: the
+/// same commit), the read-only store refreshes and reads page 2 with the cursor of page 1. The two pages must be
+/// A and B once each, in the copy order (A first). Before the fix the cursor skipped a count of rows in the order
+/// of their places in the index, which the merge changed: the pages were A and A (`/tmp/magpie-gate-t-review.md`).
+#[test]
+fn pages_of_one_commit_survive_a_merge() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::time::{Duration, Instant};
+    let _one = one();
+    let mut pages = Vec::new();
+    for search in [false, true] {
+        let d = dir(&format!("merge-pages-{search}"));
+        let st = Store::open(&d, manual()).unwrap();
+        testing::HOLD_WAITING.store(false, Relaxed);
+        testing::HOLD_RELEASE.store(false, Relaxed);
+        testing::HOLD_MERGE_END.store(true, Relaxed);
+        let release = Release;
+        let began = testing::MERGES_STARTED.load(Relaxed);
+        for i in 0..100i64 {
+            let mut batch: Vec<Span> = (0..if i == 0 { 22 } else { 20 }).map(|j| Span::new(format!("other{i}"), format!("c{j}"), "agent_run", i * 100 + j + 20)).collect();
+            if i < 2 {
+                let (name, text) = if i == 0 { ("A", "A text") } else { ("B", "B text") };
+                let mut s = sp("s", None, 10, text, "");
+                s.name = name.into();
+                batch.push(s);
+            }
+            st.write(batch).unwrap();
+            st.commit().unwrap();
+            if testing::MERGES_STARTED.load(Relaxed) > began {
+                break;
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(60);
+        while !testing::HOLD_WAITING.load(Relaxed) {
+            assert!(Instant::now() < until, "search {search}: no merge reached the hold");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let rd = Store::open(&d, Options { read_only: true, ..Default::default() }).unwrap();
+        // One row per page: the name of the copy (`trace_spans`), or its input (`search_query`, a preview of 1).
+        let page = |cursor: Option<String>| -> (String, Option<String>) {
+            if search {
+                let filter = Filter { trace_id: Some("t".into()), ..Default::default() };
+                let p = rd.search_query(&SearchQuery { filter, sort: Sort::Oldest, limit: 1, cursor, preview_chars: Some(1) }).unwrap();
+                (p.spans.into_iter().map(|r| r.input_preview.unwrap()).collect(), p.next_cursor)
+            } else {
+                let p = rd.trace_spans(&TraceSpansQuery { trace_id: "t".into(), limit: 1, cursor }).unwrap();
+                (p.spans.into_iter().map(|r| r.name).collect(), p.next_cursor)
+            }
+        };
+        let (first, cursor) = page(None);
+        // The merge saves the `meta.json` of the span index with other segments and the same commit payload.
+        let meta = || std::fs::read_to_string(d.join("meta.json")).unwrap();
+        let had = meta();
+        drop(release);
+        let until = Instant::now() + Duration::from_secs(60);
+        while meta() == had {
+            assert!(Instant::now() < until, "search {search}: the merge did not publish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let payload = |m: &str| m.split("\"payload\"").nth(1).map(str::to_string);
+        assert_eq!(payload(&meta()), payload(&had), "search {search}: the merge changed the commit");
+        rd.refresh().unwrap();
+        let (second, _) = page(cursor);
+        drop(rd);
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        pages.push((if search { "search_query" } else { "trace_spans" }, [first, second]));
+    }
+    for (list, got) in &pages {
+        assert_eq!(got, &["A", "B"], "{list}: a merge with no new write must not repeat or skip a copy (all: {pages:?})");
+    }
+}
+
 /// Copies in two segments; the segments are written again by `purge_deleted`: every answer is the same.
 #[test]
 fn a_merge_between_two_reads_changes_no_answer() {
