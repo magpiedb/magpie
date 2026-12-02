@@ -2167,6 +2167,12 @@ struct CopyColumns {
     flags: [(Field, tantivy::columnar::Column<bool>); 4],
 }
 
+/// The fields of a span document that are not stored: `copy_document` takes them from their columns. A new field
+/// of a span that is not stored must be put here (or `copy_document` must make it in another way): the test
+/// `a_rebuild_copies_every_field_that_is_not_stored` walks the schema and fails until it is.
+const COPIED_NUMBERS: [&str; 4] = [f::DOC_TYPE, f::TRACE_NUM, f::DURATION_MS, f::TOTAL_TOKENS];
+const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT];
+
 impl CopyColumns {
     fn open(seg: &SegmentReader) -> Result<CopyColumns> {
         let (ff, schema) = (seg.fast_fields(), seg.schema());
@@ -2174,8 +2180,8 @@ impl CopyColumns {
         let number = |name: &str| Ok::<_, Error>((field(name), ff.u64(name)?));
         let flag = |name: &str| Ok::<_, Error>((field(name), ff.bool(name)?));
         Ok(CopyColumns {
-            numbers: [number(f::DOC_TYPE)?, number(f::TRACE_NUM)?, number(f::DURATION_MS)?, number(f::TOTAL_TOKENS)?],
-            flags: [flag(f::IS_ROOT)?, flag(f::HAS_ERROR)?, flag(f::HAS_INPUT)?, flag(f::HAS_OUTPUT)?],
+            numbers: [number(COPIED_NUMBERS[0])?, number(COPIED_NUMBERS[1])?, number(COPIED_NUMBERS[2])?, number(COPIED_NUMBERS[3])?],
+            flags: [flag(COPIED_FLAGS[0])?, flag(COPIED_FLAGS[1])?, flag(COPIED_FLAGS[2])?, flag(COPIED_FLAGS[3])?],
         })
     }
 }
@@ -3696,6 +3702,24 @@ mod tests {
         }
         assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");
     }
+    /// The physical copy of a rebuild (`copy_document`) copies every stored value as it is, whatever its field. A
+    /// field that is NOT stored must be named: this test walks the schema, and each such field is in the copy
+    /// list, or is a field of pieces (a rebuilt text is whole and has none), or is a field of the documents of the
+    /// traces index (by its name). A new field of a span that is not stored fails here until somebody decides.
+    #[test]
+    fn a_rebuild_copies_every_field_that_is_not_stored() {
+        let pieces: Vec<&str> = f::PIECE_COLUMNS.into_iter().chain([f::R_PIECE]).chain(f::PIECE_WORDS).chain(f::PIECE_STITCHES).collect();
+        let not_of_a_span = ["tr_", "sc_", "cm_", "ru_", "ss_"];
+        let (schema, mut copied) = (schema(), 0);
+        for (_, entry) in schema.fields().filter(|(_, entry)| !entry.is_stored()) {
+            let name = entry.name();
+            let is_copied = COPIED_NUMBERS.contains(&name) || COPIED_FLAGS.contains(&name);
+            copied += is_copied as usize;
+            assert!(is_copied || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
+        }
+        assert_eq!(copied, 8, "a name of the copy list is not a field that is not stored");
+    }
+
     /// A writer thread that ends by a panic must not leave a caller waiting for room in the queue. The queue holds
     /// one write here: the first write goes in and the writer panics on it, so the room of the second never comes.
     /// Before ANU-64 the second write waited for ever.
