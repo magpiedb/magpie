@@ -19,6 +19,8 @@ old = [json.loads(l) for l in open(os.path.join(repo, "results/planted-bugs-anu4
 BUGS = []
 for r in old:
     edits = [(r["file"], r["code"], r["planted"])]
+    if "code2" in r:  # a bug of two edits (bug 2)
+        edits.append((r["file"], r["code2"], r["planted2"]))
     if r["n"] == 1:
         edits = [(STORE,
                   "        let masked = self.mask.as_ref().map(|m| {\n            let mut tally = m.tally();\n            spans.iter_mut().for_each(|s| m.span(s, &mut tally));\n            (m, tally)\n        });\n        let n = spans.len();\n        if n == 0 {\n            return Ok(0);\n        }\n        // The log record is made from the spans before they are turned into documents (which uses them up).\n        let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;\n",
