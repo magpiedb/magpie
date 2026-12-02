@@ -109,6 +109,14 @@ pub fn same_documents(st: &Store, control: &Store, trace_num: bool) -> Result<[u
     let mut compared = [0; 2];
     for ((whole_got, got), (whole_want, want)) in got.iter().zip(&want) {
         let name = format!("span {:?} of trace {:?} (start {})", got.span_id, got.trace_id, got.started_at);
+        // A document with a pointer (change 3b-2): its texts are compared whole (`testing::documents` put them
+        // together from their owners); its words of `input` and `output` in the index are those of its own pieces,
+        // so they are left out on both sides (the invariants and the answers of the searches hold them).
+        let own_words_only = |d: &IndexedSpan| IndexedSpan { terms: d.terms.iter().filter(|t| t.0 != "input" && t.0 != "output" && !PIECE_TERMS.contains(&t.0.as_str())).cloned().collect(), pointed: false, ..d.clone() };
+        let (whole_got, whole_want) = match got.pointed {
+            true => (&own_words_only(whole_got), &own_words_only(whole_want)),
+            false => (whole_got, whole_want),
+        };
         if whole_got != whole_want {
             return Err(format!("the document of {name} is not the control's, in its whole form (pieces: {}): {}", has_pieces(got), first_difference(whole_got, whole_want)));
         }

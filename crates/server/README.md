@@ -27,6 +27,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
 | `--prices` | (no cost is computed) | A price table file (JSON). The cost of a model call that comes with tokens and no cost is computed from it. See "Cost". |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
+| `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
@@ -115,6 +116,7 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
 | `--prices` | (none) | The price table of the server (`--prices` there). A span that comes with tokens and no cost then gets the cost that live ingest gives it, with `costComputed`. Without it a span keeps the cost it comes with, or has none. |
 | `--mask` | (none) | The mask policy of the server (`--mask` there). Old traces are then masked as live ingest masks them, before they are stored. See "Masking". |
+| `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
 
 **The server must not run on the same store.** A store has one writer, and the import is a writer: with a server on the store, the import ends with an error and writes nothing. Stop the server, import, start it again. Or import into a new store, and point the server at it after.
 

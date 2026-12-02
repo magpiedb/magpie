@@ -196,7 +196,7 @@ struct Cfg {
     /// Traces that grow: four in five of the `delete_trace` operations are an `upsert` in their place, and four in
     /// ten of the replaced spans are the one that holds a value of the summary (`Gen::aim`).
     big_traces: bool,
-    /// The stores cut long texts into pieces (`testing::CUT_TEXTS`, ANU-72 build step 2), the generator makes texts
+    /// The stores keep a repeated piece once (`Options::pieces`, ANU-72 build step 3), the generator makes texts
     /// long enough to be cut, and queries for the words on the two sides of a cut (`Gen::cut_text`,
     /// `Gen::cut_needles`). Only `model_cut` has it on. With it off the generator takes the same random numbers as
     /// before it was there, so the cases of the other tests did not change.
@@ -3906,19 +3906,16 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // blocks are small, so that records have many blocks and spans lie over their edges: in the file, in the
     // references, in a crash copy (`cargo test -p magpiedb --features test-record-blocks`, docs/agents/commands.md).
     testing::RECORD_BLOCK.set(record_block(seed));
-    // (With `cut` off the switch stays as the thread has it: off, or on when the whole suite runs with
-    // MAGPIE_TESTING_CUT_TEXTS=1. Then every case of this file cuts its texts of 256 bytes or more.)
-    if cfg.cut {
-        testing::CUT_TEXTS.set(true);
-    }
+    // (With `cut` off the option is the default: off, or on in a build with the test feature `pieces-default`.
+    // Then every case of this file makes pieces.)
     // Check 5 (`Cfg::rebuild`): every store that this thread opens from here on marks hours dirty by itself, the
     // crash copies and the store that an export is loaded into too. Such a case says for itself if it cuts: half
     // of the seeds of `model_rebuild` do, whatever the switch of the whole run is.
     testing::DIRTY.set(if !cfg.rebuild { 0 } else if seed % 4 == 0 { 1 } else { seed });
-    if cfg.rebuild {
-        testing::CUT_TEXTS.set(cfg.cut);
-    }
-    let opts = opts_for(seed);
+    let opts = match cfg.cut || cfg.rebuild {
+        true => Options { pieces: cfg.cut, ..opts_for(seed) },
+        false => opts_for(seed),
+    };
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
@@ -3936,9 +3933,8 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     // when `max_queued_bytes` makes them commit.)
     let control_dir = TempDir::new(&format!("{seed}-control"));
     let open_control = |o: &Options| {
-        let (cut, dirty) = (testing::CUT_TEXTS.replace(false), testing::DIRTY.replace(0));
-        let c = Store::open(&control_dir.0, o.clone()).unwrap();
-        testing::CUT_TEXTS.set(cut);
+        let dirty = testing::DIRTY.replace(0);
+        let c = Store::open(&control_dir.0, Options { pieces: false, ..o.clone() }).unwrap();
         testing::DIRTY.set(dirty);
         c
     };
@@ -3982,11 +3978,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     log!("REOPEN after drop");
                     drop(st);
                 }
-                if cfg.cut {
-                    // One reopen in four writes whole texts from here on: the store then holds texts of both kinds.
-                    testing::CUT_TEXTS.set(g.r.chance(75));
-                }
-                st = Store::open(&dir.0, reopen.clone()).unwrap();
+                // One reopen in four of a cut case writes whole texts from here on: the store then holds texts of both
+                // kinds.
+                let pieces = if cfg.cut { g.r.chance(75) } else { reopen.pieces };
+                st = Store::open(&dir.0, Options { pieces, ..reopen.clone() }).unwrap();
                 if let Some(old) = control.take() {
                     old.close().unwrap();
                     control = Some(open_control(&reopen));
@@ -4026,10 +4021,8 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             0 => {
                 log!("REOPEN");
                 st.close().unwrap();
-                if cfg.cut {
-                    testing::CUT_TEXTS.set(g.r.chance(75));
-                }
-                st = Store::open(&dir.0, reopen.clone()).unwrap();
+                let pieces = if cfg.cut { g.r.chance(75) } else { reopen.pieces };
+                st = Store::open(&dir.0, Options { pieces, ..reopen.clone() }).unwrap();
                 if let Some(old) = control.take() {
                     old.close().unwrap();
                     control = Some(open_control(&reopen));

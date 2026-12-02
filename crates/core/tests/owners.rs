@@ -17,7 +17,7 @@ fn dir(tag: &str) -> std::path::PathBuf {
 }
 
 fn manual() -> Options {
-    Options { commit_interval: None, durability: Durability::None, ..Default::default() }
+    Options { commit_interval: None, durability: Durability::None, pieces: false, ..Default::default() }
 }
 
 /// A piece of a text laid out by hand: its words, and the number of the piece it points to (None: its own).
@@ -58,6 +58,13 @@ fn hand(trace: &str, id: &str, at: i64, input: Option<(String, HandText)>, outpu
     Hand { span, layout }
 }
 
+/// The same span, with a short text of its own in the field that has no layout (written whole: one value, no piece).
+fn with_plain(mut h: Hand, which: usize, text: &str) -> Hand {
+    assert!(h.layout[which].is_none());
+    *[&mut h.span.input, &mut h.span.output][which] = text.to_string();
+    h
+}
+
 fn plain(trace: &str, id: &str, at: i64, input: &str, output: &str) -> Hand {
     let mut span = Span::new(trace, id, "tool_call", at);
     (span.input, span.output, span.ended_at) = (input.to_string(), output.to_string(), Some(at + 5));
@@ -82,10 +89,9 @@ fn put(st: &Store, spans: &[Hand], by_hand: bool, upsert: bool) -> Result<()> {
     Ok(())
 }
 
-/// A store laid out by hand and its control store (whole texts), each opened with the cut switch off.
+/// A store laid out by hand and its control store (whole texts), each opened with `opts` (`manual`: `Options::pieces` off).
 fn two(tag: &str, opts: &Options) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
     let dirs = [dir(&format!("{tag}-hand")), dir(&format!("{tag}-control"))];
-    testing::CUT_TEXTS.set(false);
     Ok(([Store::open(&dirs[0], opts.clone())?, Store::open(&dirs[1], opts.clone())?], dirs))
 }
 
@@ -126,7 +132,7 @@ fn fixture() -> Vec<Vec<Hand>> {
         ],
         vec![
             hand("t", "P", 2_000, Some(lay(200, &[(Some(100), A), (Some(101), B), (None, "papa pear "), (Some(102), C)], "!!")), Some(lay(201, &[(Some(103), D)], ""))),
-            hand("t", "Q", 2_100, None, Some(lay(210, &[(None, "quebec quince "), (Some(101), B), (None, "quiet quill ")], ""))),
+            with_plain(hand("t", "Q", 2_100, None, Some(lay(210, &[(None, "quebec quince "), (Some(101), B), (None, "quiet quill ")], ""))), 0, "q in"),
             hand("t", "R", 2_200, Some(lay(220, &[(Some(100), A), (Some(101), B), (Some(100), A)], "")), None),
             hand("u", "V", 2_300, Some(lay(310, &[(None, "victor vine "), (Some(300), f)], "")), None),
             hand("t", "P2", HOUR + 20, None, Some(lay(410, &[(Some(400), e), (None, "papa two ")], ""))),
@@ -258,8 +264,8 @@ fn every_read_gives_the_whole_texts() -> Result<()> {
 }
 
 /// A damaged store gives an ERROR, never a short text: a pointer to a piece that no span owns; a pointer to a piece
-/// of another hour of the trace; a pointer whose owner was replaced (its old document is dead and not purged), and
-/// after a purge. For `get_span`, `get_trace`, the export, a long preview.
+/// of another hour of the trace; a pointer to a piece of a document that is dead and not purged, and after a purge.
+/// For `get_span`, `get_trace`, the export, a long preview.
 #[test]
 fn a_pointer_with_no_owner_is_an_error() -> Result<()> {
     let (stores, dirs) = two("damaged", &manual())?;
@@ -288,14 +294,27 @@ fn a_pointer_with_no_owner_is_an_error() -> Result<()> {
         let page = SearchQuery { filter: Filter { trace_id: Some(trace.into()), ..Default::default() }, limit: 100, preview_chars: Some(1000), ..Default::default() };
         damaged(st.search_query(&page).map(|p| format!("{p:?}")), id);
     }
-    // The owner O is replaced by an upsert with another text: P, Q, R point to pieces of a dead document.
-    put(st, &[plain("t", "O", 1_000, "a new input", "a new output")], false, true)?;
-    st.commit()?;
-    assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "the old O is a dead document");
-    damaged(st.get_span("t", "P").map(|s| format!("{s:?}")), "a dead owner");
-    damaged(st.get_span("t", "R").map(|s| format!("{s:?}")), "a dead owner");
-    st.purge_deleted()?;
-    damaged(st.get_span("t", "P").map(|s| format!("{s:?}")), "a dead owner after a purge");
+    // A dead owner. Since change 3b-2 the writer protects a piece that a span points to: an `upsert` of its owner
+    // makes the hour dirty, and the rebuild writes the pointers whole (row 2 of 3.7). So the damage is made as only a
+    // writer by hand can: a span that owns a piece nobody points to is replaced (nothing to protect: no rebuild), and
+    // in the same commit a span points to that piece of the now dead document. A store of its own with two commits
+    // (two segments do not merge alone), so that the dead document stays until the purge.
+    let d3 = dir("damaged-dead");
+    let st3 = Store::open(&d3, manual())?;
+    let fillers: Vec<Hand> = (0..5).map(|i| plain("t", &format!("f{i}"), 4_000 + i, "filler", "filler")).collect();
+    put(&st3, &[vec![hand("t", "lonely", 4_300, Some(lay(600, &[(None, "lonely words here ")], "")), None)], fillers].concat(), true, false)?;
+    st3.commit()?;
+    put(&st3, &[plain("t", "lonely", 4_300, "a new input", "a new output")], false, true)?;
+    put(&st3, &[hand("t", "late", 4_400, Some(lay(610, &[(Some(600), "lonely words here "), (None, "and more ")], "")), None)], true, false)?;
+    st3.commit()?;
+    assert!(st3.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "the old lonely is a dead document");
+    assert_eq!(testing::rebuild_counts(&st3)[1], 0, "nothing pointed to the replaced text: no rebuild");
+    damaged(st3.get_span("t", "late").map(|s| format!("{s:?}")), "a dead owner");
+    damaged(st3.get_trace("t").map(|s| format!("{s:?}")), "a dead owner");
+    st3.purge_deleted()?;
+    damaged(st3.get_span("t", "late").map(|s| format!("{s:?}")), "a dead owner after a purge");
+    st3.close()?;
+    std::fs::remove_dir_all(&d3)?;
     let [a, b] = stores;
     a.close()?;
     b.close()?;
@@ -540,7 +559,9 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
             assert_eq!(stores[0].count(&text(t.clone()))?, n, "{t:?}");
             assert_eq!(stores[1].count(&text(t.clone()))?, n, "{t:?}: the control");
             let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
-            assert_eq!(testing::scan_batches(&stores[0]), vec![[220, 2], [400, 1], [180, 2]].repeat(parts), "switch {on}, {t:?}: [bytes, texts]");
+            // With the switch on, every text with a piece is read: the owner (650 bytes, a batch alone) too.
+            let want = if on { vec![[650, 1], [220, 2], [400, 1], [180, 2]] } else { vec![[220, 2], [400, 1], [180, 2]] };
+            assert_eq!(testing::scan_batches(&stores[0]), want.repeat(parts), "switch {on}, {t:?}: [bytes, texts]");
         }
     }
     testing::scan_search(&stores[0], false);
@@ -695,7 +716,6 @@ mod documents;
 #[test]
 fn a_rebuild_of_an_hour_with_pointers_writes_whole_texts() -> Result<()> {
     let dirs = [dir("rebuild-hand"), dir("rebuild-control")];
-    testing::CUT_TEXTS.set(false);
     testing::DIRTY.set(1); // the store keeps references: a rebuild reads its pending spans back
     let hand_store = Store::open(&dirs[0], manual())?;
     testing::DIRTY.set(0);
@@ -718,6 +738,34 @@ fn a_rebuild_of_an_hour_with_pointers_writes_whole_texts() -> Result<()> {
     assert!(testing::owner_counts(&stores[0])[3] > 0, "the rebuild read owners: {:?}", testing::owner_counts(&stores[0]));
     assert!(testing::pieces_of(&stores[0])?.iter().all(|p| p.pointers.is_empty() && p.texts.iter().all(|t| t.own.is_empty() && !t.has_recipe)), "a rebuilt hour has no piece");
     same_reads("after the rebuild", &reads(&stores[0])?, &reads(&stores[1])?);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The review of 3b-1 (P2): a text with pointers next to a short text of the same document that is written whole
+/// (one value, and no piece number). Both directions: a pointer input with a plain output, a pointer output with a
+/// plain input; and an owner whose other text is plain. Every read is the control's.
+#[test]
+fn a_pointer_text_next_to_a_plain_text() -> Result<()> {
+    let (stores, dirs) = two("mixed", &manual())?;
+    let spans = vec![
+        with_plain(hand("t", "owner", 1_000, Some(lay(1, &[(None, A), (None, B)], "")), None), 1, "the owner's plain output"),
+        with_plain(hand("t", "pointer-in", 1_100, Some(lay(10, &[(Some(1), A), (Some(2), B)], "")), None), 1, "plain output"),
+        with_plain(hand("t", "pointer-out", 1_200, None, Some(lay(20, &[(Some(2), B), (None, "own words ")], ""))), 0, "plain input"),
+    ];
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        put(st, &spans, by_hand, false)?;
+        st.commit()?;
+    }
+    same_reads("a pointer text next to a plain text", &reads(&stores[0])?, &reads(&stores[1])?);
+    for f in [text(Text::words("plain")), text(Text::phrase("anchor bravo")), text(Text::words("owner's"))] {
+        assert_eq!(stores[0].count(&f)?, stores[1].count(&f)?, "{f:?}");
+    }
     for st in stores {
         st.close()?;
     }

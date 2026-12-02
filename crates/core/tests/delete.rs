@@ -449,9 +449,8 @@ fn long_with(seed: u64, secrets: &[&str], often: Option<&str>) -> String {
 fn bytes_gone_with_rebuilds(durability: Durability) -> Result<()> {
     let ctx = format!("pieces and forced rebuilds, {durability:?}");
     let d = dir(&format!("bytes-rebuild-{durability:?}"));
-    let (cut_was, dirty_was) = (testing::CUT_TEXTS.replace(true), testing::DIRTY.replace(1));
-    let st = Store::open(&d, Options { compression: Compression::Lz4, ..manual(durability) });
-    testing::CUT_TEXTS.set(cut_was);
+    let dirty_was = testing::DIRTY.replace(1);
+    let st = Store::open(&d, Options { compression: Compression::Lz4, pieces: true, ..manual(durability) });
     testing::DIRTY.set(dirty_was);
     let st = st?;
     let [own, cut, old, pend, uid, tid, keep] = [11, 12, 13, 14, 15, 16, 17].map(unique);
@@ -547,9 +546,8 @@ fn shown_text(shown: &str) -> &str {
 fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     let ctx = format!("stored pieces, then forced rebuilds, {durability:?}");
     let d = dir(&format!("bytes-pieces-{durability:?}"));
-    let (cut_was, dirty_was) = (testing::CUT_TEXTS.replace(true), testing::DIRTY.replace(0));
-    let st = Store::open(&d, Options { compression: Compression::Lz4, ..manual(durability) });
-    testing::CUT_TEXTS.set(cut_was);
+    let dirty_was = testing::DIRTY.replace(0);
+    let st = Store::open(&d, Options { compression: Compression::Lz4, pieces: true, ..manual(durability) });
     testing::DIRTY.set(dirty_was);
     let st = st?;
     // The tags of the first store of `the_bytes_are_gone_after_a_purge`: a store of its own (`unique` has no word

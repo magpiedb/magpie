@@ -50,21 +50,18 @@ fn sp(trace: &str, id: &str, at: i64, mark: &str) -> Span {
     s
 }
 
-/// A store whose hook marks hours dirty (`how`: `testing::DIRTY`), with the cut on or off.
+/// A store whose hook marks hours dirty (`how`: `testing::DIRTY`), with `Options::pieces` on or off (`cut`).
 fn open_forced(d: &Path, o: &Options, cut: bool, how: u64) -> Result<Store> {
-    testing::CUT_TEXTS.set(cut);
     testing::DIRTY.set(how);
-    let st = Store::open(d, o.clone());
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(d, Options { pieces: cut, ..o.clone() });
     testing::DIRTY.set(0);
     st
 }
 
 /// The control: no rebuild, no cut.
 fn open_control(d: &Path, o: &Options) -> Result<Store> {
-    testing::CUT_TEXTS.set(false);
     testing::DIRTY.set(0);
-    Store::open(d, o.clone())
+    Store::open(d, Options { pieces: false, ..o.clone() })
 }
 
 /// Two stores for the same writes: `[0]` rebuilds every hour that a commit writes to, `[1]` is the control.

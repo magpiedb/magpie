@@ -341,9 +341,8 @@ fn nothing_private_reaches_the_store() -> Result<()> {
 
 /// A store that cuts long texts and rebuilds every hour that a commit writes to (`testing::DIRTY`).
 fn open_rebuilding(d: &Path, o: Options) -> Result<Store> {
-    let (cut, dirty) = (testing::CUT_TEXTS.replace(true), testing::DIRTY.replace(1));
-    let st = Store::open(d, o);
-    testing::CUT_TEXTS.set(cut);
+    let dirty = testing::DIRTY.replace(1);
+    let st = Store::open(d, Options { pieces: true, ..o });
     testing::DIRTY.set(dirty);
     st
 }
