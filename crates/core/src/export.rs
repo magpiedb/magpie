@@ -555,6 +555,21 @@ pub(crate) fn stored_fact(fs: &Fields, d: &TantivyDocument) -> Result<SpanFact> 
     Ok(SpanFact::of(&exact_span(fs, d)?))
 }
 
+/// Stored copies of one span in the copy order (D140): their places in `docs`, the least first. The key of each
+/// copy is made once. Copies with the same line are the same answer, in any order.
+pub(crate) fn order_copies(fs: &Fields, docs: &[TantivyDocument]) -> Result<Vec<usize>> {
+    let keys = docs
+        .iter()
+        .map(|d| {
+            let span = exact_span(fs, d)?;
+            Ok((SpanFact::of(&span), span_line(&span)?))
+        })
+        .collect::<Result<Vec<(SpanFact, String)>>>()?;
+    let mut order: Vec<usize> = (0..docs.len()).collect();
+    order.sort_by(|a, b| copy_cmp(&keys[*a].0, &keys[*b].0).then_with(|| keys[*a].1.cmp(&keys[*b].1)));
+    Ok(order)
+}
+
 /// Of stored copies of one span (not empty): the place of the least by the copy order (D140): the fact part, the
 /// kept texts (`copy_cmp`), then the line of `export`. Copies with the same line are the same answer.
 pub(crate) fn least_copy(fs: &Fields, docs: &[TantivyDocument]) -> Result<usize> {

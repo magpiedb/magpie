@@ -19,7 +19,7 @@ use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
-use crate::export::{least_copy, stored_fact};
+use crate::export::{least_copy, order_copies, stored_fact};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -792,7 +792,7 @@ impl Store {
         let s = self.searcher();
         let query = self.build(&q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
-        let hits = c.finish(&s, self.top_by_time(&s, &*query, &c, false)?.1)?;
+        let hits = c.finish(&s, &self.fields, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
         // block one after the other, so each block is unpacked once. (A reader keeps few big blocks,
@@ -1775,6 +1775,7 @@ impl TraceColumns {
 }
 
 /// A row of a sorted list: its sort key (time, id, id2) and where it is.
+#[derive(Clone)]
 pub(crate) struct Hit {
     pub time: i64,
     pub id: String,
@@ -2035,7 +2036,7 @@ impl Store {
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
         let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after);
         let (count, top) = self.top_by_time(s, q, &c, true)?;
-        let (top, next) = c.page(c.finish(s, top)?, list, limit);
+        let (top, next) = c.page(c.finish(s, &self.fields, top)?, list, limit);
         Ok((count, top, next))
     }
 
@@ -2190,6 +2191,10 @@ struct TopByTimeSeg {
     limit: usize,
     after: Option<SegPos>,
     heap: BinaryHeap<Reverse<(i64, u64, u64, DocId)>>,
+    /// Documents with the same (rank, id, id2) as the worst one in the full heap: copies of one span (`write`
+    /// twice). They stay candidates, all of them, so that `finish` orders the copies of a key by the copy order and
+    /// never by their places in the index (D143). Empty in a store with no copies.
+    ties: Vec<(i64, u64, u64, DocId)>,
 }
 
 impl Collector for TopByTime {
@@ -2217,6 +2222,7 @@ impl Collector for TopByTime {
             limit: self.limit,
             after,
             heap: BinaryHeap::new(),
+            ties: Vec::new(),
         })
     }
     fn requires_scoring(&self) -> bool {
@@ -2247,13 +2253,27 @@ impl SegmentCollector for TopByTimeSeg {
         let key = (rank, !o1, !o2, doc);
         if !full {
             self.heap.push(Reverse(key));
-        } else if key > self.heap.peek().unwrap().0 {
-            self.heap.pop();
-            self.heap.push(Reverse(key));
+            return;
+        }
+        let worst = self.heap.peek().unwrap().0;
+        match (key.0, key.1, key.2).cmp(&(worst.0, worst.1, worst.2)) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => self.ties.push(key), // a copy of the worst row
+            std::cmp::Ordering::Greater => {
+                let Reverse(out) = self.heap.pop().unwrap();
+                self.heap.push(Reverse(key));
+                let now = self.heap.peek().unwrap().0;
+                if (out.0, out.1, out.2) == (now.0, now.1, now.2) {
+                    self.ties.push(out); // still a copy of the worst row
+                }
+            }
         }
     }
     fn harvest(self) -> Vec<Cand> {
-        self.heap.into_iter().map(|Reverse((k, o1, o2, doc))| (k, o1, o2, DocAddress::new(self.seg, doc))).collect()
+        // The copies of the worst row kept; the ties of a worse row are out.
+        let worst = self.heap.peek().map(|Reverse(w)| (w.0, w.1, w.2));
+        let ties = self.ties.into_iter().filter(|t| Some((t.0, t.1, t.2)) == worst);
+        self.heap.into_iter().map(|Reverse(k)| k).chain(ties).map(|(k, o1, o2, doc)| (k, o1, o2, DocAddress::new(self.seg, doc))).collect()
     }
 }
 
@@ -2272,8 +2292,11 @@ impl TopByTime {
         TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new) }
     }
 
-    /// Candidates of all segments -> the best `limit` hits, in order.
-    fn finish(&self, s: &Searcher, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
+    /// Candidates of all segments -> the best `limit` hits, in order. Rows with one key are copies of one span
+    /// (`write` twice): of a list of spans, they come by the copy order of their stored values (export.rs
+    /// `order_copies`, D143), so that the `n` of a cursor skips the same copies on every page of one commit, also
+    /// when a merge moved the documents between two pages. A key with one row does no such work.
+    fn finish(&self, s: &Searcher, fs: &Fields, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
         // Everything strictly better than the time at the cut is in. Ties at the cut are decided by the ids.
         cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         if cands.len() > self.limit {
@@ -2302,15 +2325,28 @@ impl TopByTime {
             })
             .collect::<Result<Vec<Hit>>>()?;
         let newest = self.newest;
-        // Rows with one key are copies of one span (`write` twice). They come in one order on every page of one
-        // commit, so that the `n` of a cursor skips the copies that the page before gave (D143): by segment, then
-        // the later document first, as the heap of a segment keeps them. (Before, two copies with other content could
-        // come as one copy twice.) The compare goes on only for two rows with one key.
+        // Copies are seen by the sort itself: a list with no copies does no other compare.
+        let copies = std::cell::Cell::new(false);
         hits.sort_unstable_by(|a, b| {
-            (if newest { b.time.cmp(&a.time) } else { a.time.cmp(&b.time) })
-                .then_with(|| (&a.id, &a.id2).cmp(&(&b.id, &b.id2)))
-                .then_with(|| a.addr.segment_ord.cmp(&b.addr.segment_ord).then(b.addr.doc_id.cmp(&a.addr.doc_id)))
+            (if newest { b.time.cmp(&a.time) } else { a.time.cmp(&b.time) }).then_with(|| (&a.id, &a.id2).cmp(&(&b.id, &b.id2))).then_with(|| {
+                copies.set(true);
+                std::cmp::Ordering::Equal
+            })
         });
+        if copies.get() {
+            for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
+                if self.time_field == f::STARTED_AT {
+                    let docs = run.iter().map(|h| s.doc::<TantivyDocument>(h.addr)).collect::<tantivy::Result<Vec<_>>>()?;
+                    let was: Vec<Hit> = run.to_vec();
+                    for (slot, i) in run.iter_mut().zip(order_copies(fs, &docs)?) {
+                        *slot = was[i].clone();
+                    }
+                } else {
+                    // A summary or a session row has one document per key; never two at one commit.
+                    run.sort_unstable_by_key(|h| h.addr);
+                }
+            }
+        }
         hits.truncate(self.limit);
         Ok(hits)
     }
