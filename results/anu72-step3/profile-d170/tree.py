@@ -9,7 +9,7 @@ for raw in open(f, errors='replace'):
         on = want in m.group(2); continue
     if not on: continue
     m = line_re.match(raw.rstrip('\n'))
-    if not m: 
+    if not m:
         if raw.strip()=='' : on=False
         continue
     depth = len(m.group(1)); n = int(m.group(2))

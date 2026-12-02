@@ -8,7 +8,7 @@ sleep 0.3
 PID=$(pgrep -n -f "ingest data/$1 $S ")
 python3 /tmp/prof/cpu.py $PID /tmp/prof/$1-$L.cpu.json &
 CP=$!
-wait; 
+wait;
 rm -rf $S
 python3 - $1 $L <<'PY'
 import json, re, sys

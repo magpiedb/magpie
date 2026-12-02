@@ -23,8 +23,8 @@ BUGS = [
         (PLAN, "                if at < STITCH || at + STITCH >= positions {", "                if at < STITCH {")]),
     ("2", "the last STITCH positions of a piece are one too few (at + STITCH > positions)", ALL, [
         (PLAN, "                if at < STITCH || at + STITCH >= positions {", "                if at < STITCH || at + STITCH > positions {")]),
-    ("3", "W has the words of the own pieces too", ALL, [
-        (PLAN, "            if *m != own_mark && *m != w_mark {", "            if *m != w_mark {")]),
+    ("3", "W has the words of the own pieces too: the own words get no mark (the W stamp stays)", ALL, [
+        (PLAN, "            bw.mark[id as usize] = mark;", "            let _ = id;")]),
     ("4", "the same piece again in one text is taken by its identity alone (no compare of the bytes)", ALL, [
         (PLAN, "        let first = new_here.get(&id).and_then(|js| js.iter().copied().find(|&j| bytes(j) == bytes(i)));",
          "        let first = new_here.get(&id).and_then(|js| js.first().copied());")]),
