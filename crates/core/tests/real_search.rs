@@ -1,0 +1,221 @@
+//! Not a test: the fast search of pieces on real stores (ANU-72 build step 3, gate 4; F70). For each kind of text
+//! query: are the answers of a store with pieces the answers of the same data with pieces off, how often a segment
+//! fell back to the scan, what D tested, and the DIRECTION of the time against pieces off. The clocks are rough (3
+//! runs, the median, on a machine that may be busy): a direction, never a timed result. Never a text of the data:
+//! a query goes into the file as its kind and its number of words only.
+//!
+//! `SEARCH_ON=<store, pieces on> SEARCH_OFF=<store of the same data, pieces off> SEARCH_OUT=<file> [SEARCH_N=12]
+//!  [SEARCH_SEED=1] cargo test --release -p magpiedb --test real_search -- --ignored --nocapture`
+//!
+//! The queries are made from texts of spans of the store with pieces off (chosen at random among the 200,000 newest):
+//! a word; a phrase inside one piece (2 to 4 words, and 10 to 20); a phrase over a cut of the text (the cut of the
+//! store, `internals::Cutter`: 2 to 6 words, and 10 to 20); a phrase over two cuts (a whole piece and words on both
+//! sides); `contains` and `prefix` of one word, `contains` of several words (gate 5: the scan); a phrase over a cut
+//! and a word next to a filter on the trace id of their span, and a phrase next to the hour of its span.
+
+use std::time::Instant;
+
+use magpiedb::internals::{Cutter, Tok, CUT_FROM, TARGET};
+use magpiedb::*;
+use serde_json::{json, Value};
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+}
+
+const KINDS: [&str; 13] = [
+    "word",
+    "phrase of 2 to 4 words inside a piece",
+    "phrase of 2 to 6 words over a cut",
+    "phrase of 10 to 20 words inside a piece",
+    "phrase of 10 to 20 words over a cut",
+    "phrase over two cuts (a whole piece and words on both sides)",
+    "contains of one word",
+    "prefix of one word",
+    "contains of several words (gate 5: the scan)",
+    "word, with the trace id of its span",
+    "phrase of 2 to 6 words over a cut, with the trace id of its span",
+    "phrase of 10 to 20 words over a cut, with the trace id of its span",
+    "phrase of 2 to 6 words over a cut, with the hour of its span",
+];
+
+/// A query of a kind from one text, or None (the text has no place for it).
+fn needle(kind: usize, text: &str, toks: &[Tok], pieces: &[(usize, u32)], r: &mut Rng) -> Option<Text> {
+    let raw = |a: usize, b: usize| text[toks[a].from as usize..toks[b].to as usize].to_string();
+    let word = |r: &mut Rng| -> Option<&str> {
+        let t = toks[r.below(toks.len() as u64) as usize];
+        let w = &text[t.from as usize..t.to as usize];
+        (w.len() < 256 && w.chars().count() >= 4).then_some(w)
+    };
+    // The tokens of piece i, and the first token after cut i.
+    let first_of = |i: usize| -> usize { if i == 0 { 0 } else { toks.partition_point(|t| (t.from as usize) < pieces[i - 1].0) } };
+    let inside = |n: usize, r: &mut Rng| -> Option<Text> {
+        let i = r.below(pieces.len() as u64) as usize;
+        let (a, b) = (first_of(i), first_of(i + 1).min(toks.len()));
+        if b < a + n {
+            return None;
+        }
+        let s = a + r.below((b - a - n + 1) as u64) as usize;
+        Some(Text::phrase(raw(s, s + n - 1)))
+    };
+    let over = |before: usize, after: usize, r: &mut Rng| -> Option<Text> {
+        if pieces.len() < 2 {
+            return None;
+        }
+        let next = first_of(1 + r.below(pieces.len() as u64 - 1) as usize);
+        (next >= before && next + after <= toks.len() && next < toks.len()).then(|| Text::phrase(raw(next - before, next + after - 1)))
+    };
+    match kind {
+        0 | 9 => word(r).map(Text::words),
+        1 => inside(2 + r.below(3) as usize, r),
+        3 => inside(10 + r.below(11) as usize, r),
+        2 | 10 | 12 => over(1 + r.below(3) as usize, 1 + r.below(3) as usize, r),
+        4 | 11 => {
+            let b = 1 + r.below(12) as usize;
+            over(b, (10 + r.below(11) as usize).saturating_sub(b).max(1), r)
+        }
+        5 => {
+            if pieces.len() < 3 {
+                return None;
+            }
+            let i = 1 + r.below(pieces.len() as u64 - 2) as usize;
+            let (a, b) = (first_of(i), first_of(i + 1));
+            let (x, y) = (1 + r.below(3) as usize, 1 + r.below(3) as usize);
+            (a >= x && b + y <= toks.len() && b > a).then(|| Text::phrase(raw(a - x, b + y - 1)))
+        }
+        6 => word(r).filter(|w| w.is_ascii()).map(|w| Text::contains(&w[1..w.len() - 1])),
+        7 => word(r).filter(|w| w.is_ascii()).map(|w| Text::prefix(&w[..w.len() - 1])),
+        _ => {
+            // contains of 2 or 3 words: inside a word at both ends
+            let n = 2 + r.below(2) as usize;
+            let s = r.below((toks.len().saturating_sub(n) + 1) as u64) as usize;
+            if s + n > toks.len() {
+                return None;
+            }
+            let t = raw(s, s + n - 1);
+            (t.is_ascii() && t.len() > 4).then(|| Text::contains(&t[1..t.len() - 1]))
+        }
+    }
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// The answer of a filter (its count and the 50 newest) and the median times of three runs of the count, the list
+/// and a count on 4 search threads, in ms.
+fn run(st: &Store, f: &Filter, runs: usize) -> (String, [f64; 3]) {
+    let count = st.count(f).map_err(|e| e.to_string());
+    let list = st.search(f, Sort::Newest, 50).map(|v| v.iter().map(|s| format!("{}/{}", s.trace_id, s.span_id)).collect::<Vec<_>>()).map_err(|e| e.to_string());
+    let threads = testing::count_on_threads(st, f, 4).map_err(|e| e.to_string());
+    let answer = format!("{count:?} {list:?} {threads:?}");
+    let time = |q: &dyn Fn()| median((0..runs).map(|_| (Instant::now(), q()).0.elapsed().as_secs_f64() * 1e3).collect());
+    (answer, [time(&|| drop(st.count(f))), time(&|| drop(st.search(f, Sort::Newest, 50))), time(&|| drop(testing::count_on_threads(st, f, 4)))])
+}
+
+#[test]
+#[ignore]
+fn search() {
+    let on = Store::open(std::env::var("SEARCH_ON").expect("SEARCH_ON=<store with pieces>"), Options { read_only: true, ..Default::default() }).unwrap();
+    let off = Store::open(std::env::var("SEARCH_OFF").expect("SEARCH_OFF=<store with pieces off>"), Options { read_only: true, ..Default::default() }).unwrap();
+    let out = std::env::var("SEARCH_OUT").expect("SEARCH_OUT=<file>");
+    let n: usize = std::env::var("SEARCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+    let mut r = Rng(std::env::var("SEARCH_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1) * 0x9E37_79B9_7F4A_7C15 | 1);
+    assert_eq!(on.span_count(), off.span_count(), "the two stores hold the same spans");
+    let refs = off.search(&Filter::default(), Sort::Newest, 200_000).unwrap();
+    let mut cutter = Cutter::new(TARGET);
+    let mut toks = Vec::new();
+    // (kind, filter) for each query; the texts are read from the store with pieces off.
+    let mut queries: Vec<(usize, Filter, usize)> = Vec::new();
+    let mut tries = 0;
+    for kind in 0..KINDS.len() {
+        let want = if kind == 8 { 2 } else { n };
+        let mut made = 0;
+        while made < want && tries < 200_000 {
+            tries += 1;
+            let s = &refs[r.below(refs.len() as u64) as usize];
+            let Some(span) = off.get_span(&s.trace_id, &s.span_id).unwrap() else { continue };
+            let text = if r.below(2) == 0 && span.input.len() >= CUT_FROM { &span.input } else { &span.output };
+            if text.len() < CUT_FROM {
+                continue;
+            }
+            let cut = cutter.cut(text);
+            cutter.words(text, &mut toks);
+            if toks.len() < 30 {
+                continue;
+            }
+            let Some(t) = needle(kind, text, &toks, &cut.pieces, &mut r) else { continue };
+            let words = match &t {
+                Text::Words(x) | Text::Phrase(x) | Text::Contains(x) | Text::Prefix(x) => x.split_whitespace().count(),
+            };
+            let hour = span.started_at.div_euclid(3_600_000) * 3_600_000;
+            let f = match kind {
+                9..=11 => Filter { trace_id: Some(span.trace_id.clone()), text: Some(t), ..Default::default() },
+                12 => Filter { from: Some(hour), to: Some(hour + 3_600_000), text: Some(t), ..Default::default() },
+                _ => Filter { text: Some(t), ..Default::default() },
+            };
+            queries.push((kind, f, words));
+            made += 1;
+        }
+    }
+    let mut per: Vec<Value> = Vec::new();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut first = None;
+    for (kind, f, words) in &queries {
+        let before = testing::fast_counts(&on);
+        let runs = if *kind == 8 { 1 } else { 3 };
+        let (a_on, t_on) = run(&on, f, runs);
+        if first.is_none() {
+            first = Some(testing::state_used(&on));
+        }
+        let fast: Vec<u64> = testing::fast_counts(&on).iter().zip(before).map(|(a, b)| a - b).collect();
+        let (a_off, t_off) = run(&off, f, runs);
+        let count = off.count(f).unwrap_or(0);
+        rows.push(json!({"kind": kind, "words": words, "spans": count, "same_answer": a_on == a_off, "on_ms": t_on, "off_ms": t_off, "fast": fast}));
+    }
+    for (kind, name) in KINDS.iter().enumerate() {
+        let of: Vec<&Value> = rows.iter().filter(|x| x["kind"] == kind).collect();
+        let sum = |key: &str, i: usize| of.iter().map(|x| x[key][i].as_f64().unwrap()).sum::<f64>();
+        let fast = |i: usize| of.iter().map(|x| x["fast"][i].as_u64().unwrap()).sum::<u64>();
+        per.push(json!({
+            "kind": name,
+            "queries": of.len(),
+            "found a span": of.iter().filter(|x| x["spans"].as_u64() > Some(0)).count(),
+            "answers not the same": of.iter().filter(|x| x["same_answer"] == false).count(),
+            "count on/off": sum("on_ms", 0) / sum("off_ms", 0),
+            "newest 50 on/off": sum("on_ms", 1) / sum("off_ms", 1),
+            "count on 4 threads on/off": sum("on_ms", 2) / sum("off_ms", 2),
+            "segments answered by the fast search": fast(0) + fast(1) + fast(2),
+            "segments that fell back to the scan": fast(3) + fast(4) + fast(5),
+            "segments answered by the scan (gate 5)": fast(6),
+            "spans tested by D": fast(11),
+            "of them answers": fast(12),
+        }));
+    }
+    let report = json!({
+        "what": "ANU-72 gate 4, the fast search on a real store against the same data with pieces off: answers, falls to the scan, and the direction of the time (rough clocks, median of 3 runs, a machine that may be busy: NOT a timed result)",
+        "spans": on.span_count(),
+        "segments": on.segments().unwrap().iter().filter(|s| s.index == "spans").count(),
+        "reader state bytes after the first query": first,
+        "reader state bytes at the end": testing::state_used(&on),
+        "fast counts of the store": testing::FAST_NAMES.iter().zip(testing::fast_counts(&on)).map(|(n, v)| json!([n, v])).collect::<Vec<_>>(),
+        "kinds": per,
+        "queries": rows,
+    });
+    std::fs::write(&out, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    for p in report["kinds"].as_array().unwrap() {
+        eprintln!("{p}");
+    }
+    assert!(rows.iter().all(|x| x["same_answer"] == true), "an answer of the store with pieces is not the answer with pieces off");
+}

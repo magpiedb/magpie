@@ -1431,8 +1431,8 @@ struct Gen {
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 27] = [const { AtomicUsize::new(0) }; 27];
-const CUT_NAMES: [&str; 27] = [
+static CUTS: [AtomicUsize; 29] = [const { AtomicUsize::new(0) }; 29];
+const CUT_NAMES: [&str; 29] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1460,6 +1460,8 @@ const CUT_NAMES: [&str; 27] = [
     "a phrase of 10 positions or more over a cut: found a span",
     "a phrase over two cuts (a whole piece and words on both sides): asked",
     "a phrase over two cuts: found a span",
+    "a phrase of 9 positions over a cut (1 to 8 words before it): asked",
+    "a phrase of 9 positions over a cut: found a span",
 ];
 
 impl Gen {
@@ -1604,7 +1606,29 @@ impl Gen {
             self.needles.push(if self.r2.chance(50) { (4, Text::prefix(&raw[..raw.len() - last])) } else { (5, Text::contains(&raw[first..raw.len() - last])) });
         }
         // Gate 4: phrases that the stitches cannot answer (D of docs/DESIGN-PIECES.md 6.3): 10 positions or more over
-        // one cut, and over two cuts (a whole piece with words on both sides).
+        // one cut, and over two cuts (a whole piece with words on both sides). Then the longest phrases that a stitch
+        // holds: 9 positions, with 1 to 8 of them before the cut (the stitch has 8 on each side).
+        for _ in 0..if texts.is_empty() { 0 } else { 3 } {
+            let text = *self.r5.pick(&texts);
+            let cut = self.cutter.cut(text);
+            if cut.pieces.len() < 2 {
+                continue;
+            }
+            self.cutter.words(text, &mut toks);
+            let at = cut.pieces[self.r5.below(cut.pieces.len() as u64 - 1) as usize].0;
+            let next = toks.partition_point(|t| (t.from as usize) < at);
+            let before = 1 + self.r5.below(8) as usize;
+            if next < before || next - before + 9 > toks.len() {
+                continue;
+            }
+            // 9 positions: the words from `next - before` while their positions stay within 9 of the first.
+            let p0 = toks[next - before].pos;
+            let last = (next - before..toks.len()).take_while(|i| toks[*i].pos < p0 + 9).last().expect("one word");
+            if last < next || toks[last].pos != p0 + 8 {
+                continue;
+            }
+            self.needles.push((8, Text::phrase(&text[toks[next - before].from as usize..toks[last].to as usize])));
+        }
         for _ in 0..if texts.is_empty() { 0 } else { 6 } {
             let text = *self.r5.pick(&texts);
             let cut = self.cutter.cut(text);
@@ -3321,8 +3345,8 @@ thread_local! {
 /// step 3, gate 2), by mode: [asked, of them with a scan that read a stored span (the store had a cut text where
 /// the query looked)]. A condition on the error text is one mode: the error text is never cut, so its scan reads
 /// nothing by itself. `model_cut` fails when a mode is under its floor.
-static SCANS: [[AtomicUsize; 2]; 15] = [const { [const { AtomicUsize::new(0) }; 2] }; 15];
-const SCAN_NAMES: [&str; 15] = [
+static SCANS: [[AtomicUsize; 2]; 16] = [const { [const { AtomicUsize::new(0) }; 2] }; 16];
+const SCAN_NAMES: [&str; 16] = [
     "words",
     "phrase",
     "contains, one piece",
@@ -3338,6 +3362,7 @@ const SCAN_NAMES: [&str; 15] = [
     "one word of a cut text: contains",
     "over a cut: a phrase of 10 positions or more",
     "over two cuts: a phrase",
+    "over a cut: a phrase of 9 positions",
 ];
 
 /// The mode (`SCAN_NAMES`) of every text condition of a query, wherever it is: read from the JSON of the query,
@@ -3408,7 +3433,7 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
 const FAST_FLOORS: [(usize, u64); 6] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50)];
 const FLOOR_LONG: usize = 80;
 
-fn print_fast(test: &str) -> [u64; 14] {
+fn print_fast(test: &str) -> [u64; 15] {
     let n = testing::FAST_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     for (name, n) in testing::FAST_NAMES.iter().zip(n) {
         eprintln!("{test}, the fast search: {name}: {n}");
@@ -3977,7 +4002,7 @@ fn record_block(seed: u64) -> usize {
 /// `Cfg::cut`: each query of `Gen::cut_needles` alone, as a count, against the reference.
 fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]) {
     for (kind, t) in needles {
-        // The two counts of the kind in `CUTS` (the long phrases of gate 4 come after the shapes of pointers).
+        // The two counts of the kind in `CUTS` (the phrases of gate 4 come after the shapes of pointers).
         let at = if *kind < 6 { 6 + 2 * kind } else { 23 + 2 * (kind - 6) };
         let f = Filter { text: Some(t.clone()), ..Default::default() };
         let (got, want) = (st.count(&f).ok(), m.search(&f, Sort::Newest).map(|v| v.len() as u64));
@@ -4907,7 +4932,7 @@ fn model_cut() {
         // about half of it.
         assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10 && n[22] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..23]);
         // Gate 4: the long phrases (D of docs/DESIGN-PIECES.md 6.3), each against the reference and the scan.
-        assert!(n[23] >= FLOOR_LONG && n[24] * 2 >= n[23] && n[25] >= FLOOR_LONG && n[26] * 2 >= n[25], "too few long phrases over a cut, or too few of them find a span: {:?}", &n[23..]);
+        assert!(n[23] >= FLOOR_LONG && n[24] * 2 >= n[23] && n[25] >= FLOOR_LONG && n[26] * 2 >= n[25] && n[27] >= FLOOR_LONG && n[28] * 2 >= n[27], "too few phrases of gate 4 over a cut, or too few of them find a span: {:?}", &n[23..]);
         // Check 3 of 12.1 (gate 4): the fast search answered each kind in segments with a pointer, D tested spans
         // against their recipes and found some, and C found answers that no own text has. This test alone
         // (2026-12-03): see the lines it prints; a floor is about half of it.

@@ -92,7 +92,7 @@ fn same(st: &Store, control: &Store, f: &Filter) -> u64 {
 }
 
 /// The counts of the fast search of a store since `before` (`testing::FAST_NAMES`).
-fn fast_since(st: &Store, before: [u64; 14]) -> [u64; 14] {
+fn fast_since(st: &Store, before: [u64; 15]) -> [u64; 15] {
     let now = testing::fast_counts(st);
     std::array::from_fn(|i| now[i] - before[i])
 }
@@ -401,11 +401,18 @@ fn two_searches_under_one_budget() -> Result<()> {
         state_holds(&st[0], budget, "a search held");
     }
     state_holds(&st[0], budget, "two searches held");
+    // A third search while the two are held, with room for little more than what they hold: it can only drop the
+    // parts that nobody holds, or fall back to the scan. Its answer is the control's.
+    let tight = testing::state_used(&st[0]) + 400;
+    testing::state_budget(&st[0], tight);
+    let third = text(Text::phrase(&over("b4a0", "b4q1", 3, 3, 40)));
+    assert_eq!(st[0].count(&third)?, st[1].count(&third)?);
+    state_holds(&st[0], tight, "a third search next to two held");
     holds.iter().for_each(|h| h.release.store(true, Relaxed));
     let got: Vec<u64> = threads.into_iter().map(|t| t.join().unwrap()).collect();
     assert_eq!(got, fs.iter().map(|f| st[1].count(f).unwrap()).collect::<Vec<_>>());
     assert!(got.iter().all(|n| *n > 0));
-    state_holds(&st[0], budget, "after the searches");
+    state_holds(&st[0], tight, "after the searches");
     let [a, b] = Arc::into_inner(st).expect("the threads are done");
     close([a, b], dirs)
 }

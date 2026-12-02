@@ -907,7 +907,7 @@ pub mod testing {
     /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
     /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
     pub use crate::fast::{FAST_DONE, FAST_NAMES};
-    pub fn fast_counts(store: &super::Store) -> [u64; 14] {
+    pub fn fast_counts(store: &super::Store) -> [u64; 15] {
         std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     /// The reader budget of one store (fast.rs `BUDGET`, 64 MiB, when 0). The parts that no search holds are

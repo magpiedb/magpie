@@ -69,7 +69,7 @@ const STITCH_PHRASE: u32 = 9;
 
 /// The counts of the fast search (`testing::fast_counts`, `FAST_DONE`). A segment is one part of a text condition on
 /// one field of one segment that has a recipe in that field.
-pub const FAST_NAMES: [&str; 14] = [
+pub const FAST_NAMES: [&str; 15] = [
     "segments answered by the fast search: one word",
     "segments answered by the fast search: a phrase",
     "segments answered by the fast search: contains or prefix of one word",
@@ -84,6 +84,7 @@ pub const FAST_NAMES: [&str; 14] = [
     "spans tested against their recipes (D)",
     "of them, an answer",
     "answers found only in a stitch (C)",
+    "bytes of the parts dropped for room",
 ];
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
@@ -95,9 +96,10 @@ const CELLS_DROPPED: usize = 10;
 const TESTED: usize = 11;
 const TESTED_YES: usize = 12;
 const BY_STITCH: usize = 13;
+const DROPPED_BYTES: usize = 14;
 
 /// In this process, one number for each name of `FAST_NAMES` (`testing::FAST_DONE`).
-pub static FAST_DONE: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+pub static FAST_DONE: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -132,8 +134,8 @@ pub(crate) trait Measure: Send + Sync {
 enum Slot {
     /// A search makes it; the others wait for it (`ReaderState::made`).
     Making,
-    /// The part, and the tick of its last use.
-    Ready(Arc<dyn Any + Send + Sync>, u64),
+    /// The part, the tick of its last use, and the bytes it reserved when it was made.
+    Ready(Arc<dyn Any + Send + Sync>, u64, usize),
 }
 
 #[derive(Default)]
@@ -154,7 +156,7 @@ pub(crate) struct ReaderState {
     cache: Mutex<Cache>,
     made: Condvar,
     /// `testing::fast_counts`.
-    pub counts: [AtomicU64; 14],
+    pub counts: [AtomicU64; 15],
     /// `testing::state_parts`: when Some (a test asked), every part, cell and work made since, while it is alive.
     pub live: Mutex<Option<Vec<Weak<dyn Measure>>>>,
     /// `testing::fast_hold`: the next segment of a fast search waits here once it holds its parts and cells.
@@ -207,12 +209,15 @@ impl ReaderState {
                 return true;
             }
             let victim = c.map.iter().filter_map(|(k, s)| match s {
-                Slot::Ready(p, t) if Arc::strong_count(p) == 1 => Some((*t, *k)),
+                Slot::Ready(p, t, b) if Arc::strong_count(p) == 1 => Some((*t, *k, *b)),
                 _ => None,
             });
-            let Some((_, key)) = victim.min_by_key(|v| v.0) else { return false };
-            c.map.remove(&key); // its lease goes back when the part drops: here, as nobody else holds it
+            let Some((_, key, bytes)) = victim.min_by_key(|v| v.0) else { return false };
+            // Its lease goes back when the part drops: here, as nobody else holds it. (A part that a search still
+            // holds is never taken out: its bytes are counted until that search lets go.)
+            c.map.remove(&key);
             self.count(DROPPED, 1);
+            self.count(DROPPED_BYTES, bytes as u64);
         }
     }
 
@@ -241,7 +246,7 @@ impl ReaderState {
             c.tick += 1;
             let tick = c.tick;
             let wait = match c.map.get_mut(&key) {
-                Some(Slot::Ready(p, t)) => {
+                Some(Slot::Ready(p, t, _)) => {
                     *t = tick;
                     let p = p.clone();
                     drop(c);
@@ -265,7 +270,7 @@ impl ReaderState {
             Some(p) => {
                 c.tick += 1;
                 let tick = c.tick;
-                c.map.insert(key, Slot::Ready(p.clone(), tick));
+                c.map.insert(key, Slot::Ready(p.clone(), tick, p.measure().1));
                 self.count(MADE, 1);
             }
             None => drop(c.map.remove(&key)),
@@ -281,7 +286,7 @@ impl ReaderState {
 
     /// The cache forgets every part that no search holds (`testing::state_budget`: a new budget acts at once).
     pub(crate) fn forget(&self) {
-        lock(&self.cache).map.retain(|_, slot| !matches!(slot, Slot::Ready(p, _) if Arc::strong_count(p) == 1));
+        lock(&self.cache).map.retain(|_, slot| !matches!(slot, Slot::Ready(p, ..) if Arc::strong_count(p) == 1));
     }
 
     /// The cache forgets the parts of segments that are not in `searcher` and that no search holds (a commit or a
@@ -289,7 +294,7 @@ impl ReaderState {
     fn prune(&self, searcher: &Searcher) {
         let ids: Vec<SegmentId> = searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
         let mut c = lock(&self.cache);
-        c.map.retain(|(seg, _), slot| ids.contains(seg) || !matches!(slot, Slot::Ready(p, _) if Arc::strong_count(p) == 1));
+        c.map.retain(|(seg, _), slot| ids.contains(seg) || !matches!(slot, Slot::Ready(p, ..) if Arc::strong_count(p) == 1));
     }
 }
 
