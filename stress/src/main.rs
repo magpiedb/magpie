@@ -1892,14 +1892,17 @@ fn bigtrace_work(a: &[String]) -> R<()> {
 /// rebuild; then one more span of the trace is written to that hour with the hook `testing::DIRTY` on, and the
 /// commit rebuilds the hour: one delete, and every document of it again. Counted: what the rebuild did
 /// (`testing::REBUILD_NAMES`) and the work of the writer in that commit (`testing::WORK`). The column visits and
-/// the stored documents read must be the documents of the hour, each once. The last case opens its store with
-/// `Options::pieces` (the child gets `--pieces`).
+/// the stored documents read must be the documents of the hour, each once. The last three cases open their store
+/// with `Options::pieces` (the child gets `--pieces`), so the hour has pointers (change 3b-2), with the rebuild's
+/// cache of pieces at 32 MB (the design), at 64 KB and at 1 GB (`testing::REBUILD_CACHE`): the counts of 5.1 and
+/// its rules (column visits are the documents of the hour; cache misses at most the owner documents asked for, and
+/// with a cache that holds the text of the hour at most the documents of the hour; nothing asked with no pointer).
 fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
     let (mut runs, mut pass) = (vec![], true);
-    for (n, with_pieces) in [(10_000u64, false), (100_000, false), (100_000, true)] {
+    for (n, with_pieces, cache) in [(10_000u64, false, 0usize), (100_000, false, 0), (100_000, true, 0), (100_000, true, 64 << 10), (100_000, true, 1 << 30)] {
         let d = dir.join("store");
         let mut cmd = Command::new(exe());
-        cmd.args(["child-bigrebuild", d.to_str().unwrap(), &s(n)]).stderr(Stdio::inherit());
+        cmd.args(["child-bigrebuild", d.to_str().unwrap(), &s(n), &cache.to_string()]).stderr(Stdio::inherit());
         if with_pieces {
             cmd.arg("--pieces");
         }
@@ -1909,14 +1912,13 @@ fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
         let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let ok = o.status.code() == Some(0) && v["pass"] == true;
         pass &= ok;
-        eprintln!("bigtrace-work --rebuild {n} spans, pieces {with_pieces}: {}{}", v["rebuild"], if ok { "" } else { "  FAILED" });
+        eprintln!("bigtrace-work --rebuild {n} spans, pieces {with_pieces}, rebuild cache {cache}: {} {}{}", v["rebuild"], v["owners_in_the_rebuild"], if ok { "" } else { "  FAILED" });
         runs.push(if v.is_object() { v } else { json!({"pass": false, "exit_code": o.status.code(), "spans": n, "cut_texts": with_pieces, "pieces": with_pieces}) });
     }
     let _ = fs::remove_dir_all(dir);
     let v = json!({"name": format!("bigtrace-work-{tag}"), "pass": pass, "batch_spans": BIG_BATCH, "power": power(),
-        "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2, gate 3a: no pointer). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
+        "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2; gate 3a: no pointer; gate 3b, change 3b-2: with pieces, pointers). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). pieces_of_the_load: magpiedb::testing::PIECE_NAMES of the store after the load. owners_in_the_rebuild: magpiedb::testing::OWNER_NAMES of the rebuild commit (5.1), with the cache of pieces of the rebuild at rebuild_cache_bytes (0: the design's 32 MB). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
         "rough_clock": "rebuild_commit_rough_ms is one reading of a wall clock around the commit that rebuilds, on a machine that was not kept quiet: for the direction only, never a result to compare.",
-        "not_counted": "No owner document is asked for: change 3a-2 has no pointer and no resolver of owners, so there is no count that could move.",
         "runs": runs});
     fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
@@ -1924,7 +1926,8 @@ fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
 }
 
 fn child_bigrebuild(a: &[String]) -> R<()> {
-    let (dir, n): (&str, u64) = (&a[2], a[3].parse()?);
+    let (dir, n, cache): (&str, u64, usize) = (&a[2], a[3].parse()?, a[4].parse()?);
+    testing::REBUILD_CACHE.store(cache, std::sync::atomic::Ordering::Relaxed);
     // The store keeps references (the hook is on at the open); the hook is turned off for the load.
     testing::DIRTY.set(1);
     let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, pieces: pieces(), ..Options::default() })?;
@@ -1939,6 +1942,7 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
     }
     st.commit()?;
     let before = (testing::rebuild_counts(&st), testing::work_now(), st.segments()?.iter().filter(|x| x.index == "spans").count());
+    let (load, owners_before) = (testing::piece_counts(&st), testing::owner_counts(&st));
     // The rebuild: one new span of the trace in the hour.
     testing::dirty(&st, 1);
     let mut new = work_span(n, n, true);
@@ -1951,7 +1955,21 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
     let rough_ms = t.elapsed().as_secs_f64() * 1000.0;
     let (rebuilt, work) = (testing::rebuild_counts(&st), testing::work_now());
     let count = |i: usize| rebuilt[i] - before.0[i];
+    let owners: Vec<u64> = testing::owner_counts(&st).iter().zip(owners_before).map(|(a, b)| a - b).collect();
     let mut f: Vec<String> = vec![];
+    // The rules of 5.1. (Column visits: the documents of the hour, checked below with the counts of the rebuild.)
+    if owners[3] > owners[2] {
+        f.push(format!("cache misses {} above the owner documents asked for {}", owners[3], owners[2]));
+    }
+    if load[1] == 0 && owners[2] > 0 {
+        f.push(format!("no text has a pointer, and {} owner documents were asked for", owners[2]));
+    }
+    if pieces() && load[1] == 0 {
+        f.push("the store with pieces made no pointer: the case has nothing to count".to_string());
+    }
+    if cache >= 1 << 30 && owners[3] > n + 1 {
+        f.push(format!("with a cache of 1 GB: {} cache misses, above the {} documents of the hour", owners[3], n + 1));
+    }
     if hours.len() != 1 {
         f.push(format!("the spans of the trace start in {} hours, the case is one hour", hours.len()));
     }
@@ -1991,6 +2009,9 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
     println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": n, "cut_texts": pieces(), "pieces": pieces(), "text_bytes_of_the_hour": text_bytes,
         "span_segments_before_the_rebuild": before.2, "span_segments_after": st.segments()?.iter().filter(|x| x.index == "spans").count(),
         "rebuild": named(&testing::REBUILD_NAMES, (0..rebuilt.len()).map(count).collect()),
+        "rebuild_cache_bytes": cache,
+        "pieces_of_the_load": named(&testing::PIECE_NAMES, load.to_vec()),
+        "owners_in_the_rebuild": named(&testing::OWNER_NAMES, owners),
         "writer_work_in_the_rebuild_commit": named(&testing::WORK_NAMES, (0..8).map(|i| work[i] - before.1[i]).collect()),
         "rebuild_commit_rough_ms": rough_ms}));
     st.close()?;

@@ -1035,6 +1035,9 @@ pub mod testing {
     /// when a rebuild of this process passes a place for the n-th time (0: never). [0]: after the delete of a
     /// rebuild, before its first add. [1]: between two adds of one rebuild.
     pub static ABORT_IN_REBUILD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    /// The byte limit of the cache of pieces of every rebuild in this process (0: `owners::REBUILD_CACHE`, 32 MB).
+    /// For the counts of 5.1 with a small and a large cache (`magpie-stress bigtrace-work --rebuild`).
+    pub static REBUILD_CACHE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     pub(crate) fn abort_in_rebuild(place: usize) {
         use std::sync::atomic::Ordering::Relaxed;
         if ABORT_IN_REBUILD[place].load(Relaxed) > 0 && ABORT_IN_REBUILD[place].fetch_sub(1, Relaxed) == 1 {
@@ -1861,7 +1864,10 @@ impl Writer {
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
         let searcher = self.view.searcher();
-        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), crate::owners::REBUILD_CACHE, self.view.owner_counts.clone());
+        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), match testing::REBUILD_CACHE.load(Relaxed) {
+            0 => crate::owners::REBUILD_CACHE,
+            n => n,
+        }, self.view.owner_counts.clone());
         for (trace_id, hour) in todo {
             // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
