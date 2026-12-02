@@ -305,6 +305,201 @@
      3
     ],
     "scratch_disk_bytes": 535533618,
+    "sweep": {
+     "control_try_spans_store": 166037033,
+     "actual_spans_store": 166057563,
+     "control_traces_store_3_16384": 19900669,
+     "rows": [
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 631632359,
+       "spans_store_bytes": 262396080,
+       "traces_store_bytes": 19900669,
+       "zstd_level": 3,
+       "whole_store": 631889703,
+       "saved": -96359047
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 626923093,
+       "spans_store_bytes": 258235237,
+       "traces_store_bytes": 19352246,
+       "zstd_level": 9,
+       "whole_store": 627728860,
+       "saved": -92198204
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 621281740,
+       "spans_store_bytes": 252852690,
+       "traces_store_bytes": 19093440,
+       "zstd_level": 19,
+       "whole_store": 622346313,
+       "saved": -86815657
+      },
+      {
+       "block_bytes": 1000000,
+       "disk_bytes_with_it": 531054753,
+       "spans_store_bytes": 166542088,
+       "traces_store_bytes": 15177055,
+       "zstd_level": 8,
+       "whole_store": 536035711,
+       "saved": -505055
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 530494579,
+       "spans_store_bytes": 166037033,
+       "traces_store_bytes": 15121936,
+       "zstd_level": 9,
+       "whole_store": 535530656,
+       "saved": 0
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 529058707,
+       "spans_store_bytes": 164752855,
+       "traces_store_bytes": 14970242,
+       "zstd_level": 12,
+       "whole_store": 534246478,
+       "saved": 1284178
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 527996696,
+       "spans_store_bytes": 163786808,
+       "traces_store_bytes": 14874278,
+       "zstd_level": 15,
+       "whole_store": 533280431,
+       "saved": 2250225
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 521494954,
+       "spans_store_bytes": 157994277,
+       "traces_store_bytes": 14165067,
+       "zstd_level": 19,
+       "whole_store": 527487900,
+       "saved": 8042756
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 521288487,
+       "spans_store_bytes": 157788028,
+       "traces_store_bytes": 14164849,
+       "zstd_level": 22,
+       "whole_store": 527281651,
+       "saved": 8249005
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 524185221,
+       "spans_store_bytes": 160253108,
+       "traces_store_bytes": 14596503,
+       "zstd_level": 9,
+       "whole_store": 529746731,
+       "saved": 5783925
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 522093521,
+       "spans_store_bytes": 158360709,
+       "traces_store_bytes": 14397202,
+       "zstd_level": 12,
+       "whole_store": 527854332,
+       "saved": 7676324
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 520820143,
+       "spans_store_bytes": 157227805,
+       "traces_store_bytes": 14256728,
+       "zstd_level": 15,
+       "whole_store": 526721428,
+       "saved": 8809228
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 513203299,
+       "spans_store_bytes": 150338796,
+       "traces_store_bytes": 13528893,
+       "zstd_level": 19,
+       "whole_store": 519832419,
+       "saved": 15698237
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 512978038,
+       "spans_store_bytes": 150113451,
+       "traces_store_bytes": 13528977,
+       "zstd_level": 22,
+       "whole_store": 519607074,
+       "saved": 15923582
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 519090945,
+       "spans_store_bytes": 155417239,
+       "traces_store_bytes": 14338096,
+       "zstd_level": 9,
+       "whole_store": 524910862,
+       "saved": 10619794
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 516197746,
+       "spans_store_bytes": 152758233,
+       "traces_store_bytes": 14103903,
+       "zstd_level": 12,
+       "whole_store": 522251856,
+       "saved": 13278800
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 514652453,
+       "spans_store_bytes": 151394893,
+       "traces_store_bytes": 13921950,
+       "zstd_level": 15,
+       "whole_store": 520888516,
+       "saved": 14642140
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 505928449,
+       "spans_store_bytes": 143430848,
+       "traces_store_bytes": 13161991,
+       "zstd_level": 19,
+       "whole_store": 512924471,
+       "saved": 22606185
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 505675467,
+       "spans_store_bytes": 143179415,
+       "traces_store_bytes": 13160442,
+       "zstd_level": 22,
+       "whole_store": 512673038,
+       "saved": 22857618
+      }
+     ],
+     "traces_16k": [
+      {
+       "zstd_level": 3,
+       "block_bytes": 16384,
+       "traces_store_bytes": 19900669
+      },
+      {
+       "zstd_level": 9,
+       "block_bytes": 16384,
+       "traces_store_bytes": 19352246
+      },
+      {
+       "zstd_level": 19,
+       "block_bytes": 16384,
+       "traces_store_bytes": 19093440
+      }
+     ]
+    },
     "dict_best": {
      "spans": {
       "dict_size_asked": 1048576,
@@ -470,6 +665,201 @@
      6
     ],
     "scratch_disk_bytes": 589230656,
+    "sweep": {
+     "control_try_spans_store": 196091008,
+     "actual_spans_store": 196214200,
+     "control_traces_store_3_16384": 33614189,
+     "rows": [
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 667302054,
+       "spans_store_bytes": 274796276,
+       "traces_store_bytes": 33614189,
+       "zstd_level": 3,
+       "whole_store": 667956099,
+       "saved": -78705268
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 650108852,
+       "spans_store_bytes": 258995940,
+       "traces_store_bytes": 32221323,
+       "zstd_level": 9,
+       "whole_store": 652155763,
+       "saved": -62904932
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 637828663,
+       "spans_store_bytes": 248303244,
+       "traces_store_bytes": 30633830,
+       "zstd_level": 19,
+       "whole_store": 641463067,
+       "saved": -52212236
+      },
+      {
+       "block_bytes": 1000000,
+       "disk_bytes_with_it": 579222015,
+       "spans_store_bytes": 196902409,
+       "traces_store_bytes": 23428017,
+       "zstd_level": 8,
+       "whole_store": 590062232,
+       "saved": -811401
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 578265979,
+       "spans_store_bytes": 196091008,
+       "traces_store_bytes": 23283382,
+       "zstd_level": 9,
+       "whole_store": 589250831,
+       "saved": 0
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 577236321,
+       "spans_store_bytes": 195248673,
+       "traces_store_bytes": 23096059,
+       "zstd_level": 12,
+       "whole_store": 588408496,
+       "saved": 842335
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 575183814,
+       "spans_store_bytes": 193386662,
+       "traces_store_bytes": 22905563,
+       "zstd_level": 15,
+       "whole_store": 586546485,
+       "saved": 2704346
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 561013167,
+       "spans_store_bytes": 180789011,
+       "traces_store_bytes": 21332567,
+       "zstd_level": 19,
+       "whole_store": 573948834,
+       "saved": 15301997
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 560963156,
+       "spans_store_bytes": 180739558,
+       "traces_store_bytes": 21332009,
+       "zstd_level": 22,
+       "whole_store": 573899381,
+       "saved": 15351450
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 569790092,
+       "spans_store_bytes": 188949246,
+       "traces_store_bytes": 21949257,
+       "zstd_level": 9,
+       "whole_store": 582109069,
+       "saved": 7141762
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 568095398,
+       "spans_store_bytes": 187556498,
+       "traces_store_bytes": 21647311,
+       "zstd_level": 12,
+       "whole_store": 580716321,
+       "saved": 8534510
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 565429515,
+       "spans_store_bytes": 185151586,
+       "traces_store_bytes": 21386340,
+       "zstd_level": 15,
+       "whole_store": 578311409,
+       "saved": 10939422
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 551951724,
+       "spans_store_bytes": 173047548,
+       "traces_store_bytes": 20012587,
+       "zstd_level": 19,
+       "whole_store": 566207371,
+       "saved": 23043460
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 551898880,
+       "spans_store_bytes": 172995329,
+       "traces_store_bytes": 20011962,
+       "zstd_level": 22,
+       "whole_store": 566155152,
+       "saved": 23095679
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 563301021,
+       "spans_store_bytes": 183599837,
+       "traces_store_bytes": 20809595,
+       "zstd_level": 9,
+       "whole_store": 576759660,
+       "saved": 12491171
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 560623365,
+       "spans_store_bytes": 181405907,
+       "traces_store_bytes": 20325869,
+       "zstd_level": 12,
+       "whole_store": 574565730,
+       "saved": 14685101
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 557208856,
+       "spans_store_bytes": 178341768,
+       "traces_store_bytes": 19975499,
+       "zstd_level": 15,
+       "whole_store": 571501591,
+       "saved": 17749240
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 544142594,
+       "spans_store_bytes": 166500722,
+       "traces_store_bytes": 18750283,
+       "zstd_level": 19,
+       "whole_store": 559660545,
+       "saved": 29590286
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 544085255,
+       "spans_store_bytes": 166444265,
+       "traces_store_bytes": 18749401,
+       "zstd_level": 22,
+       "whole_store": 559604088,
+       "saved": 29646743
+      }
+     ],
+     "traces_16k": [
+      {
+       "zstd_level": 3,
+       "block_bytes": 16384,
+       "traces_store_bytes": 33614189
+      },
+      {
+       "zstd_level": 9,
+       "block_bytes": 16384,
+       "traces_store_bytes": 32221323
+      },
+      {
+       "zstd_level": 19,
+       "block_bytes": 16384,
+       "traces_store_bytes": 30633830
+      }
+     ]
+    },
     "dict_best": {
      "spans": {
       "dict_size_asked": 1048576,
@@ -556,6 +946,227 @@
      6
     ],
     "scratch_disk_bytes": 598513175,
+    "sweep": {
+     "control_try_spans_store": 195263307,
+     "actual_spans_store": 195245246,
+     "control_traces_store_3_16384": 33600799,
+     "rows": [
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 688461705,
+       "spans_store_bytes": 285725686,
+       "traces_store_bytes": 33600799,
+       "zstd_level": 3,
+       "whole_store": 688970948,
+       "saved": -90462379
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 670949712,
+       "spans_store_bytes": 269605950,
+       "traces_store_bytes": 32208542,
+       "zstd_level": 9,
+       "whole_store": 672851212,
+       "saved": -74342643
+      },
+      {
+       "block_bytes": 16384,
+       "disk_bytes_with_it": 658012000,
+       "spans_store_bytes": 258257288,
+       "traces_store_bytes": 30619492,
+       "zstd_level": 19,
+       "whole_store": 661502550,
+       "saved": -62993981
+      },
+      {
+       "block_bytes": 1000000,
+       "disk_bytes_with_it": 588596848,
+       "spans_store_bytes": 196038891,
+       "traces_store_bytes": 23422737,
+       "zstd_level": 8,
+       "whole_store": 599284153,
+       "saved": -775584
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 587668280,
+       "spans_store_bytes": 195263307,
+       "traces_store_bytes": 23269753,
+       "zstd_level": 9,
+       "whole_store": 598508569,
+       "saved": 0
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 586762774,
+       "spans_store_bytes": 194544064,
+       "traces_store_bytes": 23083490,
+       "zstd_level": 12,
+       "whole_store": 597789326,
+       "saved": 719243
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 584538513,
+       "spans_store_bytes": 192510444,
+       "traces_store_bytes": 22892849,
+       "zstd_level": 15,
+       "whole_store": 595755706,
+       "saved": 2752863
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 570620252,
+       "spans_store_bytes": 180160333,
+       "traces_store_bytes": 21324699,
+       "zstd_level": 19,
+       "whole_store": 583405595,
+       "saved": 15102974
+      },
+      {
+       "block_bytes": 1048576,
+       "disk_bytes_with_it": 570556774,
+       "spans_store_bytes": 180096877,
+       "traces_store_bytes": 21324677,
+       "zstd_level": 22,
+       "whole_store": 583342139,
+       "saved": 15166430
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 578916640,
+       "spans_store_bytes": 187840594,
+       "traces_store_bytes": 21940826,
+       "zstd_level": 9,
+       "whole_store": 591085856,
+       "saved": 7422713
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 577397395,
+       "spans_store_bytes": 186620713,
+       "traces_store_bytes": 21641462,
+       "zstd_level": 12,
+       "whole_store": 589865975,
+       "saved": 8642594
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 574629996,
+       "spans_store_bytes": 184114327,
+       "traces_store_bytes": 21380449,
+       "zstd_level": 15,
+       "whole_store": 587359589,
+       "saved": 11148980
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 561396319,
+       "spans_store_bytes": 172254189,
+       "traces_store_bytes": 20006910,
+       "zstd_level": 19,
+       "whole_store": 575499451,
+       "saved": 23009118
+      },
+      {
+       "block_bytes": 2097152,
+       "disk_bytes_with_it": 561331029,
+       "spans_store_bytes": 172189005,
+       "traces_store_bytes": 20006804,
+       "zstd_level": 22,
+       "whole_store": 575434267,
+       "saved": 23074302
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 572060307,
+       "spans_store_bytes": 182115374,
+       "traces_store_bytes": 20809713,
+       "zstd_level": 9,
+       "whole_store": 585360636,
+       "saved": 13147933
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 569601763,
+       "spans_store_bytes": 180139201,
+       "traces_store_bytes": 20327342,
+       "zstd_level": 12,
+       "whole_store": 583384463,
+       "saved": 15124106
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 566152395,
+       "spans_store_bytes": 177039682,
+       "traces_store_bytes": 19977493,
+       "zstd_level": 15,
+       "whole_store": 580284944,
+       "saved": 18223625
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 553344846,
+       "spans_store_bytes": 165458987,
+       "traces_store_bytes": 18750639,
+       "zstd_level": 19,
+       "whole_store": 568704249,
+       "saved": 29804320
+      },
+      {
+       "block_bytes": 4194304,
+       "disk_bytes_with_it": 553279034,
+       "spans_store_bytes": 165394264,
+       "traces_store_bytes": 18749550,
+       "zstd_level": 22,
+       "whole_store": 568639526,
+       "saved": 29869043
+      }
+     ],
+     "traces_16k": [
+      {
+       "zstd_level": 3,
+       "block_bytes": 16384,
+       "traces_store_bytes": 33600799
+      },
+      {
+       "zstd_level": 9,
+       "block_bytes": 16384,
+       "traces_store_bytes": 32208542
+      },
+      {
+       "zstd_level": 19,
+       "block_bytes": 16384,
+       "traces_store_bytes": 30619492
+      }
+     ]
+    },
+    "dict_best": {
+     "spans": {
+      "dict_size_asked": 1048576,
+      "dict_bytes": 1048576,
+      "train_samples": 36287,
+      "train_sample_bytes": 67110848,
+      "with_dict_bytes": 161501552,
+      "net_saving_bytes": 14378154,
+      "net_saving_of_plain": 0.08126543612739087,
+      "store_saving_bytes": 15975246.645977993,
+      "block_bytes": 1048576,
+      "zstd_level": 9
+     },
+     "traces": {
+      "dict_size_asked": 262144,
+      "dict_bytes": 262144,
+      "train_samples": 12212,
+      "train_sample_bytes": 5563222,
+      "with_dict_bytes": 23818672,
+      "net_saving_bytes": 6091997,
+      "net_saving_of_plain": 0.20190351492915162,
+      "store_saving_bytes": 6924614.487494022,
+      "block_bytes": 16384,
+      "zstd_level": 3
+     }
+    },
     "nonorms": {
      "disk_bytes": 593322011,
      "control_disk_bytes": 598513175,
@@ -675,28 +1286,28 @@
    "idea": "zstd 19, span blocks 1 MiB (as today)",
    "source": "sweep",
    "small": 8962340,
-   "real-wildchat": null,
+   "real-wildchat": 15301997,
    "gap_quickwit_small": 45992138,
    "gap_openobserve_small": 18462922,
-   "gap_emulated_quickwit_wildchat": false
+   "gap_emulated_quickwit_wildchat": 83185865
   },
   {
    "idea": "zstd 22, span blocks 1 MiB",
    "source": "sweep",
    "small": 9041302,
-   "real-wildchat": null,
+   "real-wildchat": 15351450,
    "gap_quickwit_small": 45913176,
    "gap_openobserve_small": 18383960,
-   "gap_emulated_quickwit_wildchat": false
+   "gap_emulated_quickwit_wildchat": 83136412
   },
   {
    "idea": "zstd 19, span blocks 4 MiB",
    "source": "sweep",
    "small": 23137108,
-   "real-wildchat": null,
+   "real-wildchat": 29590286,
    "gap_quickwit_small": 31817370,
    "gap_openobserve_small": 4288154,
-   "gap_emulated_quickwit_wildchat": false
+   "gap_emulated_quickwit_wildchat": 68897576
   },
   {
    "idea": "zstd dictionary on span blocks (level 9, 1 MiB; best size; net of the dictionary)",
@@ -711,10 +1322,10 @@
    "idea": "summary blocks zstd 19 (16 KiB as today)",
    "source": "sweep",
    "small": 815354,
-   "real-wildchat": null,
+   "real-wildchat": 2980359,
    "gap_quickwit_small": 54139124,
    "gap_openobserve_small": 26609908,
-   "gap_emulated_quickwit_wildchat": false
+   "gap_emulated_quickwit_wildchat": 95507503
   },
   {
    "idea": "zstd dictionary on summary blocks (level 3, 16 KiB; best size; net)",
@@ -737,20 +1348,20 @@
   {
    "idea": "range-only fields as columns, not indexed (5 fields)",
    "source": "load",
-   "small": null,
-   "real-wildchat": null,
-   "gap_quickwit_small": false,
-   "gap_openobserve_small": false,
-   "gap_emulated_quickwit_wildchat": false
+   "small": 14004891,
+   "real-wildchat": 7978384,
+   "gap_quickwit_small": 40949587,
+   "gap_openobserve_small": 13420371,
+   "gap_emulated_quickwit_wildchat": 90509478
   },
   {
    "idea": "the two above together",
    "source": "load",
-   "small": null,
-   "real-wildchat": null,
-   "gap_quickwit_small": false,
-   "gap_openobserve_small": false,
-   "gap_emulated_quickwit_wildchat": false
+   "small": 17644806,
+   "real-wildchat": 10296440,
+   "gap_quickwit_small": 37309672,
+   "gap_openobserve_small": 9780456,
+   "gap_emulated_quickwit_wildchat": 88191422
   },
   {
    "idea": "one segment per index",
@@ -764,20 +1375,20 @@
   {
    "idea": "word lists as sstable (Tantivy feature `quickwit`)",
    "source": "load",
-   "small": null,
-   "real-wildchat": null,
-   "gap_quickwit_small": false,
-   "gap_openobserve_small": false,
-   "gap_emulated_quickwit_wildchat": false
+   "small": 25182799,
+   "real-wildchat": 37261123,
+   "gap_quickwit_small": 29771679,
+   "gap_openobserve_small": 2242463,
+   "gap_emulated_quickwit_wildchat": 61226739
   },
   {
    "idea": "COMBINED, one real run: no norms + range columns + zstd 19 / 1 MiB + one segment",
    "source": "load+merge",
-   "small": null,
-   "real-wildchat": null,
-   "gap_quickwit_small": false,
-   "gap_openobserve_small": false,
-   "gap_emulated_quickwit_wildchat": false
+   "small": 36409462,
+   "real-wildchat": 45112615,
+   "gap_quickwit_small": 18545016,
+   "gap_openobserve_small": -8984200,
+   "gap_emulated_quickwit_wildchat": 53375247
   },
   {
    "idea": "(a cost, not an option) no previews: tr_input/tr_output + pv_in/pv_out",

@@ -254,3 +254,65 @@ for name, f, src in IDEAS:
 json.dump(summary, open(os.path.join(HERE, "summary.json"), "w"), indent=1)
 open(os.path.join(HERE, "TABLES.md"), "w").write("\n".join(md) + "\n")
 print("\n".join(md[-(len(IDEAS) + 4):]))
+
+# 8. The condensed tables of docs/FINDINGS.md F71 -> F71-tables.md.
+f71 = []
+f71.append("SWEEP\n\n| zstd | block | `small`: span doc store | whole store | saved | % | `real-wildchat`: span doc store | whole store | saved | % |")
+f71.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+keys = sorted({(r["zstd_level"], r["block_bytes"]) for s in SETS for r in summary["sets"][s]["on"].get("sweep", {}).get("rows", []) if r["block_bytes"] >= 1000000}, key=lambda k: (k[1], k[0]))
+for lvl, blk in keys:
+    cells = []
+    for s in SETS:
+        r = next((r for r in summary["sets"][s]["on"].get("sweep", {}).get("rows", []) if (r["zstd_level"], r["block_bytes"]) == (lvl, blk)), None)
+        base = summary["sets"][s]["on"]["disk_bytes"]
+        cells += [f"{r['spans_store_bytes']:,}", f"{r['whole_store']:,}", f"{r['saved']:,}", pct(r["saved"], base)] if r else ["n/a"] * 4
+    f71.append(f"| {lvl} | {blk:,} | " + " | ".join(cells) + " |")
+f71.append("\nSUMMARY BLOCKS (16 KiB)\n\n| zstd | `small` traces doc store | `real-wildchat` traces doc store |\n|---:|---:|---:|")
+for lvl in (3, 9, 19):
+    cells = [next((f"{t['traces_store_bytes']:,}" for t in summary["sets"][s]["on"].get("sweep", {}).get("traces_16k", []) if t["zstd_level"] == lvl), "n/a") for s in SETS]
+    f71.append(f"| {lvl} | " + " | ".join(cells) + " |")
+f71.append("\nDICT\n\n| index | zstd | block | dictionary | `small`: plain (test) | with | net % of plain | store saving | `real-wildchat`: plain (test) | with | net % of plain | store saving |")
+f71.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+ds = {s: load(f"dict-{s}-on.json") for s in SETS}
+if all(ds.values()):
+    for ix in ("spans", "traces"):
+        for ai, a in enumerate(ds["small"][ix]["arms"]):
+            for xi, x in enumerate(a["dicts"]):
+                cells = []
+                for s in SETS:
+                    aa = ds[s][ix]["arms"][ai]
+                    xx = aa["dicts"][xi]
+                    actual = summary["sets"][s]["on"]["parts"][f"{ix}.doc_store"]
+                    whole = ix == "traces" or (aa["block_bytes"] == 1048576 and aa["zstd_level"] == 9)
+                    sv = (1 - xx["with_dict_bytes"] / aa["plain_bytes"]) * actual - xx["dict_bytes"] if whole else None
+                    cells += [f"{aa['plain_bytes']:,}", f"{xx['with_dict_bytes']:,}", pct(xx["net_saving_bytes"], aa["plain_bytes"]), "" if sv is None else f"{sv:,.0f}"]
+                f71.append(f"| {ix} | {a['zstd_level']} | {a['block_bytes']:,} | {x['dict_bytes']:,} | " + " | ".join(cells) + " |")
+for s in SETS:
+    d19 = load(f"dict-level19-{s}-on.json")
+    if d19:
+        for a in d19["spans"]["arms"]:
+            for x in a["dicts"]:
+                f71.append(f"\nlevel {a['zstd_level']}, {s}: plain {a['plain_bytes']:,}, with a dictionary of {x['dict_bytes']:,}: {x['with_dict_bytes']:,}, net {pct(x['net_saving_bytes'], a['plain_bytes'])}")
+f71.append("\nMARGINAL\n")
+for tag, what, ctrl in (("nonorms", "`MAGPIE_EXP_NO_NORMS=1`", "scratch"), ("rangecol", "`MAGPIE_EXP_RANGE_COLUMNS=1`", "scratch"), ("lossless", "both", "scratch"), ("sstable", "sstable word lists", "base"), ("noprev", "`MAGPIE_EXP_NO_PREVIEWS=1`", "scratch")):
+    for m in MODES:
+        cells, moved = [], set()
+        for s in SETS:
+            p, c = parts(tag, s, m), parts(ctrl, s, m)
+            if not (p and c):
+                cells += ["n/a", ""]
+                continue
+            v = c["disk_bytes"] - p["disk_bytes"]
+            cells += [f"{v:,}", pct(v, c["disk_bytes"])]
+            kc, k = kinds(c), kinds(p)
+            moved |= {x for x in kc if kc[x] - k[x] > 100000}
+        f71.append(f"| {what} | {m} | " + " | ".join(cells) + f" | {', '.join(sorted(moved))} |")
+f71.append("\nCOMBO\n")
+for s in SETS:
+    for m in MODES:
+        p = parts("combo-one-segment", s, m)
+        if p:
+            base = summary["sets"][s][m]["disk_bytes"]
+            ing = load(f"combo-ingest-{s}-{m}.json")
+            f71.append(f"{s} {m}: {p['disk_bytes']:,} (saved {base - p['disk_bytes']:,}, {pct(base - p['disk_bytes'], base)}; /raw {p['disk_bytes'] / summary['sets'][s][m]['raw_bytes']:.4f})")
+open(os.path.join(HERE, "F71-tables.md"), "w").write("\n".join(f71) + "\n")
