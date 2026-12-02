@@ -127,12 +127,14 @@ pub struct Options {
     /// wrong rule fails `open`, never a write. A change of the policy changes new writes only. None (the default):
     /// nothing is masked, and a write does no extra work.
     pub mask: Option<MaskPolicy>,
-    /// NOT BUILT YET: today this option changes nothing, and a store is not smaller with it. It is here so that
-    /// the option and the file format (schema 10, then 11) come before the code that uses them (ANU-72,
-    /// docs/DESIGN-PIECES.md). What it will do: a long text of a span is cut into pieces of about 1 KB, and a
-    /// piece that an earlier span of the same trace and hour holds is kept once, as a pointer. Like
-    /// `docstore_block_bytes` it will not be a part of the file format: a store opens with either value. Default: false
-    /// (true only in a build with the test feature `pieces-default`, which no release has).
+    /// Store a repeated text once (ANU-72, docs/DESIGN-PIECES.md, F68): a long text of a span is cut into pieces of
+    /// about 1 KB, and a piece that an earlier span of the same trace and hour holds is kept once, as a pointer.
+    /// The rule is conservative: a trace shares only when the writer knew it from its first span; a replaced text
+    /// that others point to makes its hour be written whole again, and that hour then stays whole ("PLAIN"). Every
+    /// read gives the whole text back. Until the fast search (gate 4), a text query reads every span with a pointer,
+    /// so a search on a store with many pointers is slow. Not a part of the file format: a store opens with either
+    /// value, and the pointers it already has are read either way. Default: false (true only in a build with the
+    /// test feature `pieces-default`, which no release has).
     pub pieces: bool,
 }
 
