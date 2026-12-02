@@ -4319,7 +4319,7 @@ fn print_other_copies(test: &str) -> [usize; 3] {
 impl Gen {
     /// Sometimes (`copies`) a copy of a live span with other content, for `write`, which then stores both: the copy
     /// order decides which one an answer takes (D140). Three forms: (0) one start and another fact part: a name of
-    /// its own, and sometimes the other root flag or another end; (1) one start, the same fact part, other texts
+    /// its own, and sometimes other texts, the other root flag or another end; (1) one start, the same fact part, other texts
     /// (and sometimes other tags);
     /// (2) another start, and sometimes another input. A new text starts with a tag of its own, so two copies never
     /// have texts that are equal in their first `KEPT_PREVIEW_CHARS` characters and differ after (the limit of
@@ -4346,6 +4346,15 @@ impl Gen {
         match form {
             0 => {
                 s.name = tag(self);
+                // Sometimes other texts too: the read of a tied copy at a commit must hold it to the fact part.
+                if self.r3.chance(40) {
+                    for t in [&mut s.input, &mut s.output] {
+                        if !t.is_empty() {
+                            let new = tag(self) + t;
+                            *t = longer(self, new);
+                        }
+                    }
+                }
                 if self.r3.chance(30) {
                     s.parent_span_id = match s.parent_span_id {
                         Some(_) => None,

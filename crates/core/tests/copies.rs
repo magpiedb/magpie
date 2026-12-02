@@ -122,8 +122,14 @@ fn copies_with_one_start_and_two_texts() {
         ("c", "é".repeat(100) + &long("1"), String::new(), "é".repeat(100) + &long("2"), String::new(), true),
     ];
     for (case, in_a, out_a, in_b, out_b, exact) in cases {
-        let copy_a = sp("s", None, 10, &in_a, &out_a);
-        let copy_b = sp("s", None, 10, &in_b, &out_b);
+        // A cost whose whole nano-dollars (8,885,859,438,433,002) do not come back through `n / 1e9` (they give
+        // ...004): a stored copy must be compared with its stored nano-dollars, or it is not equal to itself.
+        let costly = |mut s: Span| {
+            s.cost = Some(8_885_859.438_433);
+            s
+        };
+        let copy_a = costly(sp("s", None, 10, &in_a, &out_a));
+        let copy_b = costly(sp("s", None, 10, &in_b, &out_b));
         let mut seen: Vec<(String, String, String)> = Vec::new();
         for (a_first, apart, big) in [(true, false, false), (false, false, false), (true, true, false), (false, true, false), (true, true, true), (false, true, true)] {
             testing::BIG_TRACE_SPANS.set(if big { 1 } else { 256 });
@@ -195,6 +201,45 @@ fn a_summary_read_again_from_the_index_is_the_same() {
         // The summary got one more span; the copies and the previews are the same.
         let strip = |a: &str| a.lines().nth(3).unwrap_or_default().to_string();
         assert_eq!(strip(&after).replace(", ", ""), strip(&before).replace(", ", ""), "A first: {a_first}: the copies");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Copies of one span id with one start and another root flag or end (D141): each is alone on the key of a pick, and
+/// the text of a source must be of the copy that the pick took. (i) The root R and a copy P with a parent: the input
+/// of the root, made again from the index. (ii) The root R with no end and a copy P that ended: the root gives the
+/// output; then an earlier root comes, and the output is of the span that ended last, P, not the text that the
+/// writer kept of R.
+#[test]
+fn copies_with_another_root_flag_or_end() {
+    let _one = one();
+    let with = |s: Span, parent: Option<&str>, end: Option<i64>| Span { parent_span_id: parent.map(str::to_string), ended_at: end, ..s };
+    for r_first in [true, false] {
+        let d = dir(&format!("flag-{r_first}"));
+        let st = Store::open(&d, manual()).unwrap();
+        let r = with(sp("s", None, 100, &long("R in"), ""), None, None);
+        let p = with(sp("s", None, 100, &long("P in"), ""), Some("x"), Some(150));
+        st.write(if r_first { vec![r, p] } else { vec![p, r] }).unwrap();
+        st.commit().unwrap();
+        st.close().unwrap();
+        let st = Store::open(&d, no_cache()).unwrap();
+        st.upsert(vec![sp("y", Some("s"), 120, "", "")]).unwrap();
+        st.commit().unwrap();
+        assert_eq!(input_previews(&st), (cut(&long("R in"), N), cut(&long("R in"), N + 1)), "(i) R first: {r_first}");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+
+        let d = dir(&format!("end-{r_first}"));
+        let st = Store::open(&d, manual()).unwrap();
+        let r = with(sp("s", None, 10, "", &long("partial")), None, None);
+        let p = with(sp("s", None, 10, "", &long("full")), Some("x"), Some(30));
+        st.write(if r_first { vec![r, p] } else { vec![p, r] }).unwrap();
+        st.commit().unwrap();
+        assert_eq!(traces(&st, N)[0].output_preview, Some(cut(&long("partial"), N)), "(ii) R first: {r_first}: the root's output");
+        st.write(vec![with(sp("z", None, 5, "", ""), None, None)]).unwrap();
+        st.commit().unwrap();
+        assert_eq!(traces(&st, N)[0].output_preview, Some(cut(&long("full"), N)), "(ii) R first: {r_first}: the output of the span that ended last");
         st.close().unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
