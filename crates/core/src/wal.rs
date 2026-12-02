@@ -173,14 +173,15 @@ pub(crate) const BLOCK: usize = 1 << 20;
 /// The bytes of a record, in blocks of at most `BLOCK` bytes: never one buffer of the size of the record.
 ///
 /// A record was one `Vec` that grew by doubling: for a batch of 37 MB a chain of blocks of 1, 2, 4 .. 64 MiB, each
-/// asked for, copied into and given back, for every batch. The allocator of macOS keeps the big blocks that a
-/// program gives back (they stay resident, up to about 2 GiB), and the chain of the next batch did not use them: a
-/// load of big texts with a write log peaked at 2.7 GiB of memory with under 300 MiB in use (F64). Blocks of one
-/// size are used again, nothing is copied when a record grows, and a record holds at most one block more than its
-/// bytes.
+/// asked for, copied into and given back, for every batch. In the measured loads of `heavy` (macOS; batches of 1,000
+/// spans of 37 KB, records of 37 MB), the peak memory with a write log was 2.0 to 2.8 GiB while the counted Rust
+/// allocations were under 300 MiB, and most of the excess was big blocks that the program had given back and the
+/// allocator of macOS kept (F64). Now blocks of one size can be used again, completed blocks are not copied (only the
+/// first block grows, as below), and a record holds at most one block more than its bytes.
 ///
 /// Every block but the last has `block` bytes. The last one grows as a `Vec` does, up to `block`: a record of one
-/// small span asks for no more than it did.
+/// small span asks for no more than it did. `block` is `BLOCK`, the 1 MiB is a bound on these blocks only: the
+/// batch, the decoded values and the places of the spans are other allocations.
 pub(crate) struct Bytes {
     full: Vec<Vec<u8>>,
     last: Vec<u8>,
