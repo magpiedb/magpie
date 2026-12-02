@@ -2302,8 +2302,14 @@ impl TopByTime {
             })
             .collect::<Result<Vec<Hit>>>()?;
         let newest = self.newest;
+        // Rows with one key are copies of one span (`write` twice). They come in one order on every page of one
+        // commit, so that the `n` of a cursor skips the copies that the page before gave (D143): by segment, then
+        // the later document first, as the heap of a segment keeps them. (Before, two copies with other content could
+        // come as one copy twice.) The compare goes on only for two rows with one key.
         hits.sort_unstable_by(|a, b| {
-            (if newest { b.time.cmp(&a.time) } else { a.time.cmp(&b.time) }).then_with(|| (&a.id, &a.id2).cmp(&(&b.id, &b.id2)))
+            (if newest { b.time.cmp(&a.time) } else { a.time.cmp(&b.time) })
+                .then_with(|| (&a.id, &a.id2).cmp(&(&b.id, &b.id2)))
+                .then_with(|| a.addr.segment_ord.cmp(&b.addr.segment_ord).then(b.addr.doc_id.cmp(&a.addr.doc_id)))
         });
         hits.truncate(self.limit);
         Ok(hits)

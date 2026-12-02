@@ -480,12 +480,31 @@ fn usage(s: &Span) -> [u64; 6] {
 const USAGE: [Metric; 6] =
     [Metric::CacheReadTokens, Metric::CacheWriteTokens, Metric::ReasoningTokens, Metric::InputCostNanos, Metric::OutputCostNanos, Metric::TimeToFirstTokenMs];
 
+/// The copy order (magpiedb trace.rs `fact_cmp`, D140): of copies of one span id on one key (`write` twice), a pick
+/// takes the least by the fact part, then by the first `KEPT_PREVIEW_CHARS` characters of the input and the output.
+/// (The store then compares the line of `export`; copies equal in all this give the same summary.)
+fn copy_cmp(a: &Span, b: &Span) -> std::cmp::Ordering {
+    let nanos = |c: Option<f64>| c.map_or(0, |c| (c * 1e9).round() as u64);
+    let fact = |s: &Span| {
+        let name = (!s.name.is_empty()).then(|| s.name.clone());
+        let text = (s.parent_span_id.is_none(), s.kind.clone(), name, s.model.clone(), s.user_id.clone(), s.session_id.clone(), s.service.clone(), s.environment.clone(), s.has_error(), s.ended_at);
+        let parts = [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, nanos(s.input_cost), nanos(s.output_cost)];
+        (text, (s.input_tokens, s.output_tokens, nanos(s.cost), parts, s.time_to_first_token_ms, !s.input.is_empty(), !s.output.is_empty()))
+    };
+    let kept = |s: &Span| -> (String, String) { (s.input.chars().take(KEPT_PREVIEW_CHARS).collect(), s.output.chars().take(KEPT_PREVIEW_CHARS).collect()) };
+    fact(a).cmp(&fact(b)).then_with(|| kept(a).cmp(&kept(b)))
+}
+
+/// The least by (start, span id), then by the copy order.
+fn earliest<'a>(sp: impl Iterator<Item = &'a Span>) -> Option<&'a Span> {
+    sp.min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)))
+}
+
 fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
-    let key = |s: &&Span| (s.started_at, s.span_id.clone());
     let started_at = sp.iter().map(|s| s.started_at).min().unwrap();
     let sum = |i: usize| sp.iter().map(|s| usage(s)[i]).sum::<u64>();
-    let root = sp.iter().filter(|s| s.parent_span_id.is_none()).min_by_key(key).or_else(|| sp.iter().min_by_key(key)).unwrap();
-    let first = |f: &dyn Fn(&Span) -> Option<String>| f(root).or_else(|| sp.iter().filter(|s| f(s).is_some()).min_by_key(key).and_then(|s| f(s)));
+    let root = earliest(sp.iter().filter(|s| s.parent_span_id.is_none())).or_else(|| earliest(sp.iter())).unwrap();
+    let first = |f: &dyn Fn(&Span) -> Option<String>| f(root).or_else(|| earliest(sp.iter().filter(|s| f(s).is_some())).and_then(|s| f(s)));
     TraceRef {
         trace_id: id.into(),
         root_span_id: root.span_id.clone(),
@@ -513,16 +532,15 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
 /// The first `n` characters of the input and of the output of a trace (the rule of magpiedb trace.rs `Running`): the
 /// root's input and output; a root with no input gives the input of the earliest span that has one; a root with
 /// no output gives the output of the span that ended last among those that have one (ties: earlier start, then
-/// smaller span id).
+/// smaller span id; of copies, the least by the copy order).
 fn expect_texts(sp: &[Span], n: usize) -> (String, String) {
     let cut = |s: &str| s.chars().take(n).collect::<String>();
-    let key = |s: &&Span| (s.started_at, s.span_id.clone());
-    let root = sp.iter().filter(|s| s.parent_span_id.is_none()).min_by_key(key).or_else(|| sp.iter().min_by_key(key)).unwrap();
-    let first = sp.iter().filter(|s| !s.input.is_empty()).min_by_key(key);
+    let root = earliest(sp.iter().filter(|s| s.parent_span_id.is_none())).or_else(|| earliest(sp.iter())).unwrap();
+    let first = earliest(sp.iter().filter(|s| !s.input.is_empty()));
     let last = sp
         .iter()
         .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
-        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)).then_with(|| copy_cmp(a, b)));
     let input = if root.input.is_empty() { first.map_or("", |s| &s.input) } else { &root.input };
     let output = if root.output.is_empty() { last.map_or("", |s| &s.output) } else { &root.output };
     (cut(input), cut(output))

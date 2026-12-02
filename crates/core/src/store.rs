@@ -2942,7 +2942,9 @@ impl Store {
     /// The cost of a span is settled here, once (`Span::settle_cost`): a `cost` that was not given is the sum of
     /// its given parts, or comes from the price table (`Options::prices`).
     ///
-    /// `write` does not look for an older version of a span: writing the same span twice stores it twice.
+    /// `write` does not look for an older version of a span: writing the same span twice stores it twice. Where an
+    /// answer takes one of such copies (the summary of a trace, `get_span`, `get_trace`), it takes the least by the
+    /// copy order (trace.rs `fact_cmp`, D140), not the one that came first.
     /// This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise.
     pub fn write(&self, spans: impl IntoIterator<Item = Span>) -> Result<usize> {
         self.add(spans, false)

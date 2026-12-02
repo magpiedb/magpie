@@ -108,8 +108,9 @@ fn the_two_previews_take_the_same_copy() {
 
 /// Two copies of root s with one start, equal in the fact part. (a) Their texts differ in the first 200 characters:
 /// the summary takes the copy with the smaller kept texts (part 2 of the copy order), and the long preview is of
-/// that copy. (b) Their texts are equal in the first 200 characters and differ after: the long preview starts with
-/// the kept one, but which copy it is can depend on the order of the index (the limit of D142).
+/// that copy; (c) the same, with texts equal in their first 200 bytes. (b) Their texts are equal in the first 200
+/// characters and differ after: the long preview starts with the kept one, but which copy it is can depend on the
+/// order of the index (the limit of D142).
 #[test]
 fn copies_with_one_start_and_two_texts() {
     let _one = one();
@@ -117,6 +118,8 @@ fn copies_with_one_start_and_two_texts() {
     let cases = [
         ("a", long("A"), long("a"), long("B"), long("b"), true),
         ("b", cut(&x, N) + "1 after the kept part", String::new(), cut(&x, N) + "2 after the kept part", String::new(), false),
+        // (c) As (a), and equal in their first 200 BYTES (100 characters of 2 bytes): "starts with" is on characters.
+        ("c", "é".repeat(100) + &long("1"), String::new(), "é".repeat(100) + &long("2"), String::new(), true),
     ];
     for (case, in_a, out_a, in_b, out_b, exact) in cases {
         let copy_a = sp("s", None, 10, &in_a, &out_a);
