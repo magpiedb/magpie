@@ -682,3 +682,47 @@ fn a_waiting_scan_gets_its_turn() -> Result<()> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- a rebuild of an hour with pointers
+
+#[path = "shared/documents.rs"]
+mod documents;
+
+/// A forced rebuild (`testing::DIRTY`) of trace hours laid out by hand with pointers writes every text whole: the
+/// documents of the store are then the control's, value for value (`documents::same_documents`), and every read is
+/// the control's. The owner O is replaced in the commit of the rebuild: the copies of the spans that point to it
+/// read it from the last commit, where it is still live (5.2: also an owner that is not a final document).
+#[test]
+fn a_rebuild_of_an_hour_with_pointers_writes_whole_texts() -> Result<()> {
+    let dirs = [dir("rebuild-hand"), dir("rebuild-control")];
+    testing::CUT_TEXTS.set(false);
+    testing::DIRTY.set(1); // the store keeps references: a rebuild reads its pending spans back
+    let hand_store = Store::open(&dirs[0], manual())?;
+    testing::DIRTY.set(0);
+    testing::dirty(&hand_store, 0);
+    let stores = [hand_store, Store::open(&dirs[1], manual())?];
+    fill(&stores)?;
+    assert!(testing::pieces_of(&stores[0])?.iter().any(|p| !p.pointers.is_empty()), "pointers before the rebuild");
+    testing::read_back(&stores[0])?; // the writer has every batch: the hook starts with the next span
+    testing::dirty(&stores[0], 1);
+    let again = [plain("t", "O", 1_000, "a new input of O", "a new output of O"), plain("t", "late", HOUR + 30, "late in hour 1", ""), plain("u", "late", 2_500, "late in u", "")];
+    put(&stores[0], &again, false, true)?;
+    put(&stores[1], &again, false, true)?;
+    for st in &stores {
+        st.commit()?;
+    }
+    let rebuilt = testing::rebuild_counts(&stores[0]);
+    assert_eq!(rebuilt[1], 3, "trace hours rebuilt: {rebuilt:?}");
+    let [same, whole] = documents::same_documents(&stores[0], &stores[1], true).map_err(Error::InvalidQuery)?;
+    assert!(same > 10 && whole == 0, "documents compared as they are: {same}, in their whole form: {whole}");
+    assert!(testing::owner_counts(&stores[0])[3] > 0, "the rebuild read owners: {:?}", testing::owner_counts(&stores[0]));
+    assert!(testing::pieces_of(&stores[0])?.iter().all(|p| p.pointers.is_empty() && p.texts.iter().all(|t| t.own.is_empty() && !t.has_recipe)), "a rebuilt hour has no piece");
+    same_reads("after the rebuild", &reads(&stores[0])?, &reads(&stores[1])?);
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}

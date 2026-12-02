@@ -1,0 +1,16 @@
+
+running 1 test
+test a_rebuild_of_an_hour_with_pointers_writes_whole_texts ... FAILED
+
+failures:
+
+---- a_rebuild_of_an_hour_with_pointers_writes_whole_texts stdout ----
+Error: InvalidQuery("the document of span \"L\" of trace \"t\" (start 3200) is not the control's, in its whole form (pieces: false): the stored values (8 and 8), entry 7: Some((\"input\", \"Str(\\\"ll0 ll1 ll2 ll3 ll4 ll5 ll6 ll7 ll8 ll9 ll10 ll11 ll12 ll13 ll14 ll15 ll16 ll17 ll18 ll19 ll20 ll21 ll22 ll23 ll24 ll25 ll26 ll27 ll28 ll29 ll30 ll31 ll32 ll33 ll34 ll35 ll36 ll37 ll38 ll39  lima \\\")\")) | the control: Some((\"input\", \"Str(\\\"ll0 ll1 ll2 ll3 ll4 ll5 ll6 ll7 ll8 ll9 ll10 ll11 ll12 ll13 ll14 ll15 ll16 ll17 ll18 ll19 ll20 ll21 ll22 ll23 ll24 ll25 ll26 ll27 ll28 ll29 ll30 ll31 ll32 ll33 ll34 ll35 ll36 ll37 ll38 ll39  alpha apple anchor lima \\\")\"))")
+
+
+failures:
+    a_rebuild_of_an_hour_with_pointers_writes_whole_texts
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.54s
+
+error: test failed, to rerun pass `-p magpiedb --test owners`

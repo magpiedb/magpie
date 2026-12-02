@@ -629,3 +629,71 @@ fn export_order_with_segments_in_any_time_order() {
         st.close().unwrap();
     }
 }
+
+/// A span whose input is laid out by hand (`testing::BY_HAND`, ANU-72 change 3b-1): (pointer number or None, words).
+fn laid_out(t: &str, s: &str, kind: &str, at: i64, first: u64, pieces: &[(Option<u64>, &str)]) -> (Span, testing::HandText) {
+    let mut x = sp(t, s, None, kind, at);
+    let mut layout = testing::HandText { first, pieces: Vec::new() };
+    for (to, words) in pieces {
+        x.input.push_str(words);
+        layout.pieces.push(match to {
+            None => testing::HandPiece::Own(words.len()),
+            Some(n) => testing::HandPiece::Pointer(*n, words.len()),
+        });
+    }
+    (x, layout)
+}
+
+/// Writes the batches (a commit after each: two segments, which do not merge alone) into a store laid out by hand
+/// and into a control store with whole texts, and gives the export of `kind` of both, line for line.
+fn exports_of(tag: &str, batches: Vec<Vec<(Span, Option<testing::HandText>)>>, kind: &str) -> (String, String) {
+    let dirs = [TempDir::new(&format!("{tag}-hand")), TempDir::new(&format!("{tag}-control"))];
+    let stores = [open(&dirs[0]), open(&dirs[1])];
+    for batch in batches {
+        testing::BY_HAND.with_borrow_mut(|m| {
+            for (s, layout) in &batch {
+                if let Some(l) = layout {
+                    m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(l.clone()), None]);
+                }
+            }
+        });
+        let spans: Vec<Span> = batch.into_iter().map(|(s, _)| s).collect();
+        for st in &stores {
+            st.write(spans.clone()).unwrap();
+            st.commit().unwrap();
+        }
+    }
+    assert_eq!(stores[0].segments().unwrap().iter().filter(|s| s.index == "spans").count(), 2, "{tag}: two segments");
+    let q = ExportQuery { filter: Filter { kind: Some(kind.into()), ..Default::default() } };
+    let out: Vec<String> = stores.iter().map(|st| st.export(&q).unwrap().collect::<Result<String>>().unwrap_or_else(|e| format!("ERROR {e}"))).collect();
+    (out[0].clone(), out[1].clone())
+}
+
+/// The export reads the owners of a text with a pointer in a list of ALL segments of its commit (docs/DESIGN-PIECES.md
+/// 5.2), kept apart from the rows: a filter that matches the span with the pointer and not its owner. (a) The owner
+/// is in a segment with no matching row. (b) The owner's segment starts later than the pointer (its spans start later
+/// in the same hour): the rows have not reached it. (c) The owner's segment has been passed: its one matching row (a
+/// text of 4.5 MB, so the chunk is full after it) is a line, and the row with the pointer was handed out in the same
+/// chunk and is not a line yet. The lines are those of a store with whole texts.
+#[test]
+fn a_filtered_export_needs_an_owner_it_does_not_match() {
+    let owner = "the owner words ";
+    // (a)
+    let (o, lo) = laid_out("t", "O", "owner", 100, 1, &[(None, owner)]);
+    let (p, lp) = laid_out("t", "P", "pointer", 1_000, 10, &[(Some(1), owner), (None, "and more ")]);
+    let (hand, control) = exports_of("no-row", vec![vec![(o, Some(lo))], vec![(p, Some(lp))]], "pointer");
+    assert!(hand == control && hand.contains("the owner words and more"), "(a): {hand:.300}");
+    // (b)
+    let (p, lp) = laid_out("t", "P", "pointer", 100, 10, &[(Some(2), owner), (None, "and more ")]);
+    let (o, lo) = laid_out("t", "O", "owner", 2_000, 2, &[(None, owner)]);
+    let batches = vec![vec![(p, Some(lp)), (sp("t", "R", None, "pointer", 150), None)], vec![(o, Some(lo)), (sp("t", "R2", None, "pointer", 2_500), None)]];
+    let (hand, control) = exports_of("later", batches, "pointer");
+    assert!(hand == control && hand.contains("the owner words and more"), "(b): {hand:.300}");
+    // (c)
+    let mut big = sp("t", "B", None, "pointer", 100);
+    big.input = "big words ".repeat(450_000);
+    let (o, lo) = laid_out("t", "O", "owner", 200, 3, &[(None, owner)]);
+    let (p, lp) = laid_out("t", "P", "pointer", 3_000, 10, &[(Some(3), owner), (None, "and more ")]);
+    let (hand, control) = exports_of("passed", vec![vec![(big, None), (o, Some(lo))], vec![(p, Some(lp))]], "pointer");
+    assert!(hand.len() > 4 << 20 && hand == control && hand.contains("the owner words and more"), "(c): {}", &hand[hand.len().saturating_sub(300)..]);
+}
