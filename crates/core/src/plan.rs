@@ -140,7 +140,7 @@ impl Tables {
 }
 
 /// A text as the plan has it: what the document of the span gets for it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Planned {
     /// The byte ranges of the own pieces in order; `None`: a gap (an empty value between two runs of own pieces).
     pub values: Vec<Option<(usize, usize)>>,
@@ -196,9 +196,80 @@ pub(crate) struct Here<'a> {
     pub texts: &'a [[Option<String>; 2]],
 }
 
+/// The words of the pieces of the batch in work (D170, F69): for each piece number that a text of the batch has
+/// (own, or pointed to), its words once, as ids of `ids`, and the words of its first and of its last `STITCH`
+/// positions (all that a stitch can take from it). A piece is tokenized once in a batch, not once for each text
+/// that sends it again: a call of an agent sends its whole history, so a text of the history was tokenized again in
+/// every later call of its trace (the profile of D167: the writer thread spent most of a load there).
+/// It is a cache: what is not in it is made from the text in work (the bytes of a pointer piece are the bytes of
+/// its owner). Dropped with the batch, and emptied when it holds `BATCH_WORDS_IDS` words.
+#[derive(Default)]
+pub(crate) struct BatchWords {
+    ids: HashMap<String, u32>,
+    words: Vec<String>,
+    pieces: HashMap<u64, PieceWords>,
+    /// For each id: the stamp of the last text (own: even, pointer: odd) or piece that met it.
+    mark: Vec<u64>,
+    stamp: u64,
+    /// 0: `BATCH_WORDS_IDS` (a test sets a small one).
+    cap: usize,
+}
+
+/// The words of one piece (`BatchWords`).
+struct PieceWords {
+    /// Its words, each once, in the order they first come.
+    words: Vec<u32>,
+    /// (position in the piece, word) of each word of its first and of its last `STITCH` positions.
+    edges: Vec<(u32, u32)>,
+}
+
+/// `BatchWords` is emptied at this many words (a cache: the next text makes what it needs again).
+const BATCH_WORDS_IDS: usize = 1 << 22;
+
+impl BatchWords {
+    /// Before a text: empties the cache when it holds `BATCH_WORDS_IDS` words (never in the middle of a text).
+    fn room(&mut self) {
+        if self.words.len() >= if self.cap == 0 { BATCH_WORDS_IDS } else { self.cap } {
+            *self = BatchWords { stamp: self.stamp, cap: self.cap, ..Default::default() };
+        }
+    }
+
+    /// The words of piece `number`, which is `bytes` with `positions` positions; from the cache, or made now.
+    fn piece(&mut self, number: u64, bytes: &str, positions: u32, a: &mut tantivy::tokenizer::TextAnalyzer) -> &PieceWords {
+        if !self.pieces.contains_key(&number) {
+            self.stamp += 1;
+            let mut pw = PieceWords { words: Vec::new(), edges: Vec::new() };
+            let mut s = a.token_stream(bytes);
+            while s.advance() {
+                let t = s.token();
+                let id = match self.ids.get(t.text.as_str()) {
+                    Some(id) => *id,
+                    None => {
+                        let id = self.words.len() as u32;
+                        self.ids.insert(t.text.clone(), id);
+                        self.words.push(t.text.clone());
+                        self.mark.push(0);
+                        id
+                    }
+                };
+                if self.mark[id as usize] != self.stamp {
+                    self.mark[id as usize] = self.stamp;
+                    pw.words.push(id);
+                }
+                let at = t.position as u32;
+                if at < STITCH || at + STITCH >= positions {
+                    pw.edges.push((at, id));
+                }
+            }
+            self.pieces.insert(number, pw);
+        }
+        &self.pieces[&number]
+    }
+}
+
 /// Steps 5 to 8 of 3.5 for one cut text of a span in `hour` of a trace that shares. None: the hour is PLAIN (the
 /// text is written whole). `next`: the counter of piece numbers.
-pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64) -> Option<Planned> {
+pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64, bw: &mut BatchWords) -> Option<Planned> {
     let limit = tables.limit;
     let table = match tables.hours.entry(hour).or_insert_with(|| Hour::Table(Table::default())) {
         Hour::Plain => return None,
@@ -209,12 +280,14 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
     let bytes = |i: usize| &text[start(i)..cut.pieces[i].0];
     let mut out = Planned { end: cut.end, ..Default::default() };
-    // 5. Each piece by its identity.
+    // 5. Each piece by its identity. The earlier NEW pieces of this text by identity: the first of them with the
+    // same bytes makes this one the same piece again (a map: a text of a long history has hundreds of pieces).
     let mut is: Vec<Is> = Vec::with_capacity(n);
+    let mut new_here: HashMap<PieceId, Vec<usize>> = HashMap::new();
     for i in 0..n {
         let id = cut.ids[i];
-        let first = (0..i).find(|&j| cut.ids[j] == id && is[j] == Is::New && bytes(j) == bytes(i));
-        is.push(match (table.by_id.get(&id).copied(), first) {
+        let first = new_here.get(&id).and_then(|js| js.iter().copied().find(|&j| bytes(j) == bytes(i)));
+        let x = match (table.by_id.get(&id).copied(), first) {
             (_, Some(j)) => Is::Again(j),
             (Some(number), None) => {
                 let e = table.entries[&number];
@@ -233,7 +306,11 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
                 }
             }
             (None, None) => Is::New,
-        });
+        };
+        if x == Is::New {
+            new_here.entry(id).or_default().push(i);
+        }
+        is.push(x);
     }
     // 6. The copy rule: a run of repeats under `COPY_UNDER` bytes, in a text that has other pieces too.
     let repeat = |x: Is| matches!(x, Is::Pointer(_) | Is::Again(_));
@@ -333,38 +410,62 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     }
     out.recipe = Some(number.clone());
     out.pointers = (0..n).filter(|i| !own(is[*i])).map(|i| number[i]).collect();
-    // One tokenizer pass: W, the stitches.
+    // W and the stitches, from the words of each piece (`BatchWords`: a piece is tokenized once in a batch). A piece
+    // ends between two words, so its words alone are the words of the text there, at positions from the first
+    // position of the piece on.
+    let first_pos = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].1 };
     let mut a = tokenizer::analyzer();
-    let mut s = a.token_stream(text);
-    let mut words: Vec<(usize, usize, u32, String)> = Vec::new();
-    while s.advance() {
-        let t = s.token();
-        words.push((t.offset_from, t.offset_to, t.position as u32, t.text.clone()));
+    bw.room();
+    let mut piece = |bw: &mut BatchWords, i: usize| {
+        bw.piece(number[i], bytes(i), cut.pieces[i].1 - first_pos(i), &mut a);
+    };
+    for i in 0..n {
+        piece(bw, i);
     }
-    let piece_of = |at: usize| cut.pieces.partition_point(|p| p.0 <= at);
-    let (mut own_words, mut pointer_words) = (BTreeSet::new(), BTreeSet::new());
-    for w in &words {
-        match piece_of(w.0) {
-            i if i < n && own(is[i]) => drop(own_words.insert(w.3.as_str())),
-            i if i < n => drop(pointer_words.insert(w.3.as_str())),
-            _ => {} // the end bytes hold no word
+    // W: the words of the pointer pieces that no own piece has, each once, in the order they first come (the field
+    // keeps no positions: `IndexRecordOption::Basic`).
+    bw.stamp += 2;
+    let (own_mark, w_mark) = (bw.stamp - 1, bw.stamp);
+    for i in (0..n).filter(|i| own(is[*i])) {
+        for &id in &bw.pieces[&number[i]].words {
+            bw.mark[id as usize] = own_mark;
         }
     }
-    let w: Vec<&str> = pointer_words.difference(&own_words).copied().collect();
+    let mut w: Vec<u32> = Vec::new();
+    for i in (0..n).filter(|i| !own(is[*i])) {
+        for &id in &bw.pieces[&number[i]].words {
+            let m = &mut bw.mark[id as usize];
+            if *m != own_mark && *m != w_mark {
+                *m = w_mark;
+                w.push(id);
+            }
+        }
+    }
     if !w.is_empty() {
-        out.words = Some(w.join(" "));
+        let mut words = String::new();
+        for (k, id) in w.iter().enumerate() {
+            if k > 0 {
+                words.push(' ');
+            }
+            words.push_str(&bw.words[*id as usize]);
+        }
+        out.words = Some(words);
     }
     // A stitch at every seam: the words of the 8 positions before it and the 8 after it, inside the two pieces of
     // the seam; the first position after the seam at the middle of slot `n - 1 - i`.
-    let first_pos = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].1 };
     let mut tokens = Vec::new();
     for i in (1..n).filter(|i| seam[*i]) {
         let p = first_pos(i);
         let (lo, hi) = (p.saturating_sub(STITCH).max(first_pos(i - 1)), (p + STITCH).min(if i + 1 < n { first_pos(i + 1) } else { u32::MAX }));
         let slot = (n - 1 - i) as u32 * SLOT_POSITIONS + SLOT_POSITIONS / 2;
         let before = tokens.len();
-        for w in words.iter().filter(|w| w.2 >= lo && w.2 < hi) {
-            tokens.push(Token { offset_from: 0, offset_to: 0, position: (slot + w.2 - p) as usize, text: w.3.clone(), position_length: 1 });
+        for k in [i - 1, i] {
+            for &(at, id) in &bw.pieces[&number[k]].edges {
+                let at = first_pos(k) + at;
+                if at >= lo && at < hi {
+                    tokens.push(Token { offset_from: 0, offset_to: 0, position: (slot + at - p) as usize, text: bw.words[id as usize].clone(), position_length: 1 });
+                }
+            }
         }
         out.counts.stitches += (tokens.len() > before) as u64;
     }
@@ -384,6 +485,195 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    /// The plan as change 3b-2 wrote it (before the profile of D167, F69): a set of words in a `BTreeSet` with a
+    /// `String` for each word of the text, the stitches by a filter of every word for each seam, the first own
+    /// piece with the same identity by a walk of the pieces before. The plan of now must give the same, for every
+    /// text (`the_plan_is_the_reference`).
+    #[allow(clippy::all)]
+    fn plan_reference(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, next: &mut u64) -> Option<Planned> {
+        let limit = tables.limit;
+        let table = match tables.hours.entry(hour).or_insert_with(|| Hour::Table(Table::default())) {
+            Hour::Plain => return None,
+            Hour::Table(t) => t,
+        };
+        let text = cut.text.as_str();
+        let n = cut.pieces.len();
+        let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
+        let bytes = |i: usize| &text[start(i)..cut.pieces[i].0];
+        let mut out = Planned { end: cut.end, ..Default::default() };
+        // 5. Each piece by its identity.
+        let mut is: Vec<Is> = Vec::with_capacity(n);
+        for i in 0..n {
+            let id = cut.ids[i];
+            let first = (0..i).find(|&j| cut.ids[j] == id && is[j] == Is::New && bytes(j) == bytes(i));
+            is.push(match (table.by_id.get(&id).copied(), first) {
+                (_, Some(j)) => Is::Again(j),
+                (Some(number), None) => {
+                    let e = table.entries[&number];
+                    let same = match e.at {
+                        // The owner is a span of this batch (or this span): its bytes are in memory.
+                        Some((batch, item, which, from, to)) if batch == here.batch => {
+                            here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()).is_some_and(|t| &t[from as usize..to as usize] == bytes(i))
+                        }
+                        _ => true, // the hash is trusted (3.3)
+                    };
+                    if same {
+                        Is::Pointer(number)
+                    } else {
+                        out.counts.other_bytes += 1;
+                        Is::Alone
+                    }
+                }
+                (None, None) => Is::New,
+            });
+        }
+        // 6. The copy rule: a run of repeats under `COPY_UNDER` bytes, in a text that has other pieces too.
+        let repeat = |x: Is| matches!(x, Is::Pointer(_) | Is::Again(_));
+        let mut i = 0;
+        while i < n {
+            let a = i;
+            while i < n && repeat(is[i]) == repeat(is[a]) {
+                i += 1;
+            }
+            let run: usize = (a..i).map(|k| bytes(k).len()).sum();
+            if repeat(is[a]) && i - a < n && run < COPY_UNDER {
+                is[a..i].iter_mut().for_each(|x| *x = Is::Alone);
+                out.counts.copies += (i - a) as u64;
+            }
+        }
+        // 7. The numbers of the own pieces, one after the other; the new ones go into the table while it learns.
+        let first = *next;
+        let mut number = vec![0u64; n];
+        for i in 0..n {
+            number[i] = match is[i] {
+                Is::New | Is::Alone => {
+                    let x = *next;
+                    *next += 1;
+                    x
+                }
+                Is::Pointer(x) => x,
+                Is::Again(j) => number[j],
+            };
+        }
+        out.own = (first, (*next - first) as u32);
+        for i in 0..n {
+            if !matches!(is[i], Is::New | Is::Alone) {
+                continue;
+            }
+            if tables.stop.is_some() || tables.entries >= limit {
+                // The table stops learning: this number and every later one has no entry (known: no pointer to it).
+                tables.stop.get_or_insert(number[i]);
+                out.counts.not_learned += 1;
+                continue;
+            }
+            let at = Some((here.batch, here.item, here.which, start(i) as u32, cut.pieces[i].0 as u32));
+            // An own piece that is never the target of a pointer (a copy, a hit with other bytes) has its entry, and is
+            // not in `by_id`: row 1 of 3.7 can prove that nothing points to it.
+            table.entries.insert(number[i], Entry { id: cut.ids[i], pointed: false, glued: false, at });
+            if is[i] == Is::New {
+                table.by_id.insert(cut.ids[i], number[i]);
+            }
+            tables.entries += 1;
+        }
+        out.counts.new = (0..n).filter(|i| is[*i] == Is::New).count() as u64;
+        // POINTED: for a pointer of another span. A pointer to a piece of this same span (made in this plan or in its
+        // other text) is not: when the span goes, all its texts go with it.
+        for i in 0..n {
+            if let Is::Pointer(x) = is[i] {
+                out.counts.pointers += 1;
+                let e = table.entries.get_mut(&x).expect("a pointer has its entry");
+                if !e.at.is_some_and(|(b, item, ..)| b == here.batch && item == here.item) {
+                    e.pointed = true;
+                }
+            }
+        }
+        // 8. Glued pairs and seams.
+        let own = |x: Is| matches!(x, Is::New | Is::Alone);
+        let mut seam = vec![false; n];
+        for i in 1..n {
+            let glued = if own(is[i - 1]) && own(is[i]) {
+                if let Some(e) = table.entries.get_mut(&number[i - 1]) {
+                    e.glued = true;
+                }
+                true
+            } else {
+                !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued)
+            };
+            seam[i] = !glued;
+        }
+        out.counts.seams = seam.iter().filter(|s| **s).count() as u64;
+        let pointed = is.iter().any(|x| !own(*x));
+        // The values: the own pieces in order, a gap between two runs of own pieces; the end positions.
+        let (mut base, mut last_own) = (0u64, None::<usize>);
+        for i in 0..n {
+            if !own(is[i]) {
+                continue;
+            }
+            if last_own.is_some_and(|l| l + 1 != i) {
+                out.values.push(None);
+                *out.o.last_mut().expect("an own piece before the gap") |= 1;
+                base += tokenizer::GAP as u64;
+            }
+            let positions = (cut.pieces[i].1 - if i == 0 { 0 } else { cut.pieces[i - 1].1 }) as u64;
+            base += positions;
+            out.values.push(Some((start(i), cut.pieces[i].0)));
+            out.o.push(base << 1);
+            last_own = Some(i);
+        }
+        if !pointed {
+            return Some(out);
+        }
+        out.recipe = Some(number.clone());
+        out.pointers = (0..n).filter(|i| !own(is[*i])).map(|i| number[i]).collect();
+        // One tokenizer pass: W, the stitches.
+        let mut a = tokenizer::analyzer();
+        let mut s = a.token_stream(text);
+        let mut words: Vec<(usize, usize, u32, String)> = Vec::new();
+        while s.advance() {
+            let t = s.token();
+            words.push((t.offset_from, t.offset_to, t.position as u32, t.text.clone()));
+        }
+        let piece_of = |at: usize| cut.pieces.partition_point(|p| p.0 <= at);
+        let (mut own_words, mut pointer_words) = (BTreeSet::new(), BTreeSet::new());
+        for w in &words {
+            match piece_of(w.0) {
+                i if i < n && own(is[i]) => drop(own_words.insert(w.3.as_str())),
+                i if i < n => drop(pointer_words.insert(w.3.as_str())),
+                _ => {} // the end bytes hold no word
+            }
+        }
+        let w: Vec<&str> = pointer_words.difference(&own_words).copied().collect();
+        if !w.is_empty() {
+            out.words = Some(w.join(" "));
+        }
+        // A stitch at every seam: the words of the 8 positions before it and the 8 after it, inside the two pieces of
+        // the seam; the first position after the seam at the middle of slot `n - 1 - i`.
+        let first_pos = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].1 };
+        let mut tokens = Vec::new();
+        for i in (1..n).filter(|i| seam[*i]) {
+            let p = first_pos(i);
+            let (lo, hi) = (p.saturating_sub(STITCH).max(first_pos(i - 1)), (p + STITCH).min(if i + 1 < n { first_pos(i + 1) } else { u32::MAX }));
+            let slot = (n - 1 - i) as u32 * SLOT_POSITIONS + SLOT_POSITIONS / 2;
+            let before = tokens.len();
+            for w in words.iter().filter(|w| w.2 >= lo && w.2 < hi) {
+                tokens.push(Token { offset_from: 0, offset_to: 0, position: (slot + w.2 - p) as usize, text: w.3.clone(), position_length: 1 });
+            }
+            out.counts.stitches += (tokens.len() > before) as u64;
+        }
+        if !tokens.is_empty() {
+            tokens.sort_by_key(|t| t.position);
+            out.stitches = Some(PreTokenizedString { text: String::new(), tokens });
+        }
+        // The stored preview: a pointer piece starts inside the first 200 characters (characters, not bytes).
+        if let Some(i) = (0..n).find(|i| !own(is[*i])) {
+            if text[..start(i)].chars().nth(KEPT_PREVIEW_CHARS - 1).is_none() {
+                out.preview = Some(text.chars().take(KEPT_PREVIEW_CHARS).collect());
+            }
+        }
+        Some(out)
+    }
     use crate::cut::{Cutter, PieceHasher, TARGET};
 
     fn cut_text(text: &str, hour: i64, h: &PieceHasher) -> CutText {
@@ -401,6 +691,167 @@ mod tests {
         CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids }
     }
 
+    /// What a table holds, in a fixed order (for a compare of two tables).
+    fn state(t: &Tables) -> String {
+        let mut hours: Vec<String> = t
+            .hours
+            .iter()
+            .map(|(h, x)| match x {
+                Hour::Plain => format!("{h}: PLAIN"),
+                Hour::Table(t) => {
+                    let mut e: Vec<_> = t.entries.iter().map(|(n, e)| format!("{n}:{:?}", e)).collect();
+                    let mut b: Vec<_> = t.by_id.iter().map(|(id, n)| format!("{id:?}>{n}")).collect();
+                    e.sort();
+                    b.sort();
+                    format!("{h}: {e:?} {b:?}")
+                }
+            })
+            .collect();
+        hours.sort();
+        format!("{hours:?} entries {} stop {:?}", t.entries, t.stop)
+    }
+
+    /// A small random source (xorshift).
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// A text of `words` words of many kinds: made-up words, Han, escapes, a word too long to index, signs.
+    fn words(r: &mut Rng, words: usize) -> String {
+        let mut s = String::new();
+        for _ in 0..words {
+            match r.below(30) {
+                0 => s.push_str(&"q".repeat(300)),
+                1 => s.push_str("漢字かな"),
+                2 => s.push_str("\\n\\u00e9 \"quoted\""),
+                3 => s.push_str("... --- !!!"),
+                4..=9 => s.push_str(["the", "and", "of", "Error", "TIMEOUT", "fn"][r.below(6) as usize]),
+                _ => s.push_str(&format!("w{}", r.below(4000))),
+            }
+            s.push_str([" ", "\n", ", ", "\t"][r.below(4) as usize]);
+        }
+        s
+    }
+
+    /// A text cut by hand into pieces of 50 words of 6 bytes (300 bytes each), whose identities collide on purpose:
+    /// piece k has the hash `k % 3` (and the length 300), so pieces with other bytes have one identity. Only inside
+    /// one batch (the batch is in the hash): there a hit is compared byte for byte. Over two batches the identity
+    /// is trusted (3.3): a forced collision there is no case of the rules (D171).
+    fn colliding(r: &mut Rng, pieces: usize, batch: u64) -> CutText {
+        let text: String = (0..pieces * 50).map(|_| format!("w{:04} ", r.below(3) * 1000 + r.below(4))).collect();
+        CutText {
+            pieces: (0..pieces).map(|k| (300 * (k + 1), 50 * (k + 1) as u32)).collect(),
+            end: text.len(),
+            ids: (0..pieces).map(|k| PieceId { hash: (batch as u128) << 8 | (k % 3) as u128, len: 300 }).collect(),
+            text,
+        }
+    }
+
+    /// The plan of now against the plan of change 3b-2 (`plan_reference`), text for text, on two tables that get
+    /// the same texts in the same order: every `Planned` and the tables after each text are the same. The texts are
+    /// the shapes of 12.1: a history sent again with more after it, a block twice in one text, an input that is an
+    /// output, the same piece again in one text, owners in the same batch (the compare of bytes) and in earlier
+    /// batches, two hours, a small table limit (the stop place), and (with the hook of the hash) pieces of one
+    /// length that have one hash and other bytes.
+    #[test]
+    fn the_plan_is_the_reference() {
+        // What the plans made: [texts with a pointer, pointer pieces, seams, stitches, hits with other bytes, copies,
+        // not learned, texts with W, the same piece again in one text].
+        let mut seen = [0u64; 9];
+        for seed in 1..=40u64 {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let h = PieceHasher::default();
+            let limit = if seed % 4 == 0 { 9 } else { TABLE_LIMIT };
+            let (mut new, mut old) = (Tables::new(limit), Tables::new(limit));
+            let (mut next_new, mut next_old) = (0u64, 0u64);
+            let mut history = String::new();
+            let mut made: Vec<String> = Vec::new();
+            for batch in 1..=6u64 {
+                // The texts of this batch, [input, output] of each item, made before the plans (as the writer has
+                // them in memory).
+                let mut items: Vec<[String; 2]> = Vec::new();
+                for _ in 0..1 + r.below(4) {
+                    let mut text = match r.below(6) {
+                        0 | 1 => { let n = 50 + r.below(300) as usize; format!("{history}{}", words(&mut r, n)) },
+                        2 if !made.is_empty() => made[r.below(made.len() as u64) as usize].clone(),
+                        3 => {
+                            let n = 150 + r.below(200) as usize;
+                            let block = words(&mut r, n);
+                            format!("{block} {block}")
+                        }
+                        _ => {
+                            let n = 60 + r.below(500) as usize;
+                            words(&mut r, n)
+                        }
+                    };
+                    if r.below(3) == 0 {
+                        text.push_str(&words(&mut r, 5));
+                    }
+                    history = text.clone();
+                    made.push(text.clone());
+                    let n = r.below(80) as usize;
+                    items.push([text, words(&mut r, n)]);
+                }
+                // Texts cut by hand with colliding identities (hits with other bytes, in a batch and in one text).
+                let hand: Vec<CutText> = (0..2).map(|_| { let k = 2 + r.below(6) as usize; colliding(&mut r, k, batch) }).collect();
+                for c in &hand {
+                    items.push([c.text.clone(), String::new()]);
+                }
+                let texts: Vec<[Option<String>; 2]> = items.iter().map(|[a, b]| [Some(a.clone()), Some(b.clone())]).collect();
+                // The words of the batch (dropped with it, as the writer does); a small cap in one seed in four.
+                let mut words = BatchWords { cap: if seed % 4 == 1 { 300 } else { 0 }, ..Default::default() };
+                for (k, item) in items.iter().enumerate() {
+                    let hour = (batch as i64 / 4) * 3_600_000;
+                    for which in 0..2 {
+                        if item[which].len() < crate::cut::CUT_FROM {
+                            continue;
+                        }
+                        let by_hand = k + hand.len() >= items.len();
+                        let cut = if by_hand && which == 0 {
+                            let c = &hand[k + hand.len() - items.len()];
+                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone() }
+                        } else {
+                            cut_text(&item[which], hour.div_euclid(3_600_000), &h)
+                        };
+                        let here = Here { batch, item: k as u32, which: which as u8, texts: &texts };
+                        let a = plan(&mut new, hour, &cut, &here, &mut next_new, &mut words);
+                        let b = plan_reference(&mut old, hour, &cut, &here, &mut next_old);
+                        if let Some(p) = &a {
+                            let c = p.counts;
+                            for (i, n) in [p.recipe.is_some() as u64, c.pointers, c.seams, c.stitches, c.other_bytes, c.copies, c.not_learned, p.words.is_some() as u64].into_iter().enumerate() {
+                                seen[i] += n;
+                            }
+                            seen[8] += p.recipe.as_ref().is_some_and(|r| (1..r.len()).any(|i| r[..i].contains(&r[i]) && p.pointers.contains(&r[i]))) as u64;
+                        }
+                        // W as a set of words (its order is no part of the index: `IndexRecordOption::Basic`).
+                        let set = |p: &Option<Planned>| p.as_ref().and_then(|p| p.words.as_ref()).map(|w| w.split(' ').map(str::to_string).collect::<BTreeSet<String>>());
+                        assert_eq!(set(&a), set(&b), "seed {seed}, batch {batch}, item {k}, text {which}: W differs");
+                        let rest = |p: &Option<Planned>| p.as_ref().map(|p| format!("{:?}", Planned { words: None, ..p.clone() }));
+                        assert_eq!(rest(&a), rest(&b), "seed {seed}, batch {batch}, item {k}, text {which}: the plans differ");
+                        assert_eq!(state(&new), state(&old), "seed {seed}, batch {batch}, item {k}: the tables differ");
+                        assert_eq!(next_new, next_old);
+                    }
+                }
+                if batch == 3 {
+                    // A dirty hour: both PLAIN, and an old version lost in the other.
+                    new.make_plain(0);
+                    old.make_plain(0);
+                }
+            }
+        }
+        eprintln!("the_plan_is_the_reference saw {seen:?}");
+        assert!(seen.iter().all(|n| *n >= 3), "a shape is missing: {seen:?}");
+    }
+
     /// Row 1 of 3.7 (planted bug 8 of change 3b-2): an own number below the stop place with no entry is a doubt
     /// (`lose` proves nothing and takes nothing out), as is a POINTED entry; numbers at or above the stop place have
     /// no entry and no pointer. No path of change 3b-2 takes an entry out below the stop place but `lose` itself (it
@@ -414,12 +865,12 @@ mod tests {
         let texts = vec![[Some(text.clone()), None]];
         let mut tables = Tables::new(TABLE_LIMIT);
         let mut next = 0;
-        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next).expect("an hour with a table");
+        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut BatchWords::default()).expect("an hour with a table");
         let (first, count) = planned.own;
         assert_eq!((first, count as usize), (0, cut.pieces.len()));
         // All entries there, none POINTED: proved, and they go.
         let mut t2 = Tables::new(TABLE_LIMIT);
-        plan(&mut t2, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut 0).unwrap();
+        plan(&mut t2, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut 0, &mut BatchWords::default()).unwrap();
         assert!(t2.lose(0, first, count));
         assert_eq!(t2.entries(), 0);
         // One entry missing below the stop place (there is none: the table learned all): a doubt, nothing goes.

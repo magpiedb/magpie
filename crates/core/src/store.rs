@@ -1292,6 +1292,8 @@ struct Writer {
     /// table whose owner is a span of this batch compares the bytes (3.3). Emptied when the batch is done.
     batch: u64,
     batch_texts: Vec<[Option<String>; 2]>,
+    /// The words of the pieces of the batch in work (`plan::BatchWords`, D170): dropped with the batch.
+    batch_words: crate::plan::BatchWords,
     /// `testing::TABLE_LIMIT`, else `plan::TABLE_LIMIT`.
     table_limit: usize,
     /// `testing::piece_counts`.
@@ -1379,6 +1381,7 @@ impl Writer {
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
                 self.batch_texts.clear();
+                self.batch_words = Default::default();
                 for (k, item) in items.into_iter().enumerate() {
                     let Item { trace_id, mut fact, text, doc, mut cuts, kept, at_least } = item;
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
@@ -1532,7 +1535,7 @@ impl Writer {
                             let planned = match (&mut p.tables, on) {
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
-                                    let planned = plan(tables, hour, &c, &here, &mut self.next_piece);
+                                    let planned = plan(tables, hour, &c, &here, &mut self.next_piece, &mut self.batch_words);
                                     if planned.is_none() {
                                         (counts[12], counts[13]) = (counts[12] + 1, counts[13] + len);
                                     }
@@ -1583,6 +1586,7 @@ impl Writer {
                     }
                 }
                 self.batch_texts.clear();
+                self.batch_words = Default::default();
             }
             Prepared::Scores(docs) => {
                 for (key, doc) in docs {
@@ -3524,6 +3528,7 @@ impl Store {
                 pieces: opts.pieces,
                 batch: 0,
                 batch_texts: Vec::new(),
+                batch_words: Default::default(),
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
