@@ -3737,3 +3737,189 @@ With the switch off and no log: 837 to 850 MiB old, 840 to 846 MiB new. On `smal
 **What is decided (D110).** Change 3a-1 goes to `main`. With the switch off (every build that a user can have) nothing is slower and nothing takes more memory. With the switch on, the loss is the cost of making a record, and its remedy is in the code that makes a record (`Wal::encode`), not in what this change built: a cheaper record helps every store with a log too. That work is ANU-80: first find the cause of the peak memory, then the time (one checksum pass in place of two; the buffer at its size at once; a faster search for the bytes that need an escape, with the same bytes as today). It comes before gate 3b. The rule stays for gate 6: pieces do not become the default for a store with no log while its load of `heavy` is more than 5% slower than `main`.
 
 **Limits.** One machine, one session. `heavy` has 3 rounds. The sample is one run. `heavy` with a log is one run for old and new, so its two times are no comparison. `real-*` data sets were not loaded here.
+
+## F63. Pieces, build step 3, change 3a-2: one hour of a trace can be deleted and written again at a commit (a "rebuild"), and the store after it is the store without it. Forced by a test hook; every piece is still the span's own
+
+**Status: BUILT, TESTED and COUNTED. Not timed** (the timed runs of the gate are for the main session, on a quiet machine). Date: 2026-12-02. Base: `main` at `0add860`. One machine (macOS). No number of this section is a time, but for two rough readings of a clock that are named as such. The design: `docs/DESIGN-PIECES.md` version 7, 3.2, 3.7, 5.1, check 5 of 12.1, and section 13, "Change 3a-2".
+
+**What a store writes into its indexes did not change for any store of the product.** No code of the product marks an hour dirty before gate 3b (pointers). A test hook does, and with it a commit deletes hours of traces and writes them again. This change proves that such a rebuild changes nothing, before a pointer can make one happen.
+
+**In plain words.** With pointers, a span can point to a piece of text that another span of its trace holds. When the span that holds the text is written again with other text, the store cannot always prove from memory that nothing points to the old text. Then the hour of that trace is "dirty": at the next commit the store deletes every document of that trace and hour and writes each one again with its texts whole. This change builds that step and the mark, with nothing that points yet.
+
+**What is built** (`crates/core/src/store.rs`; the rules for the next agent: `crates/core/docs/agent-pieces.md`, "The rebuild").
+
+1. **The dirty hours of a pending trace** (D111). `PendingTrace::dirty`: the hours, each with the place of the write that made the mark. A write to a dirty hour is not given to the index (`Writer::apply`); its fact, its reference into the write log and the delete of an `upsert` are made as for any write.
+2. **The rebuild** (D112; `Writer::rebuild`, the first step of `commit_inner`). For each dirty trace hour, one at a time, with one searcher of the last commit: the committed documents of the hour, by document, without the span ids that an `upsert` of this commit replaced, and none after a `delete_trace`; one delete of the trace and hour, a half-open range with an open end where the hour line is no `i64`; then the adds.
+3. **A committed document is copied as it is stored** (D113; `copy_document`): every stored value in its order, an integer as an integer; the values of a text and its end bytes as one value; the eight fields that are not stored from their columns. Never through `Span`.
+4. **A pending span is read back from the write log or the spool** by its reference (change 3a-1, F62) and written through `to_doc` with no cutter, with the trace number that its trace already has (D114).
+5. **A rebuild is not a write** (D115): the facts, the summary, the saved sums, the session rows and the span sizes of the commit payload are not touched.
+6. **The test hook** `testing::DIRTY` (D116): with every span, or by a seed with one span in three. Counts: `testing::REBUILD_DONE`, `rebuild_counts`. Two kill points for the crash test.
+
+`SCHEMA_VERSION` is 11. No new dependency, no new feature of a dependency, no new public API. `Wal::encode` and `Wal::append` are not changed.
+
+**The stop rule of the gate: a store after a forced rebuild that differs from the store without. It was not met.** Every test compares with a CONTROL store that got the same calls with no rebuild and no cut (D117): the same reads (`get_trace`, `get_span`, the export, previews, summaries, session rows, sums from the saved rows and by a pass over the spans); the same documents, value for value (`testing::documents`: every stored value in its order, every column with the trace number, every entry of every word list with its count and positions; two documents of one span id as a multiset); the same `text_bytes` and `spans` in the commit payload. No store differed, in any run of this section, but for the one answer of "A weakness of `main`" below, which no test of this section asserts as equal.
+
+**The model test, check 5** (`model_rebuild` in `crates/core/tests/model.rs`). 24 seeds; the even ones cut their texts; one seed in four marks with every span, the others by a seed; drops, deletes, traces that grow, JSON with the reserved keys, big numbers, times at the ends of `i64`, each durability, crash copies (a replay with rebuilds), read-only opens, an export loaded into a store that rebuilds. The control store gets every call that the store accepts, and after every commit the documents of the two are compared. One run of the test alone on the final code (`cargo test --release -p magpiedb --test model model_rebuild -- --nocapture`; the output is not kept; the counts move a little from run to run):
+
+| Count, all stores of the 24 cases | |
+|---|---|
+| Trace hours marked dirty by the hook | 810 |
+| Trace hours rebuilt | 800 |
+| of them in a replay (the commit of `Store::open`) | 55 |
+| Documents written by a rebuild: the copy of a committed document | 992 |
+| Documents written by a rebuild: a pending span, read back by its reference | 1,320 |
+| Documents given to the index and then deleted by a rebuild | 75 |
+| Writes to a dirty hour that were not given to the index | 1,383 |
+| Documents compared with the control store's as they are (no pieces: every rebuilt one) | 2,789 |
+| Documents compared in their whole form (written with the cut on and not rebuilt) | 173 |
+
+The test fails under a floor for each of these. **How long it takes, for the direction only**: 56.65 s for this run, alone, on AC power, with no other run of this work on the machine (a load average of about 2; the machine was not otherwise kept quiet). Other runs of the day, with builds of other work on the machine: 59 to 78 s. The whole model test file took 275 to 445 s in the suite runs of this section, with other builds on the machine.
+
+**Would 12 seeds do?** No. With seeds 7000 to 7011 and the same floors, the UNCHANGED code fails: 24 documents were given to the index and then deleted by a rebuild (floor 30; the test stops at this first floor), and the counts it printed are under three more floors: 19 trace hours rebuilt in a replay (floor 20), 24 documents compared in their whole form (floor 80) and 1,333 as they are (floor 1,500); and no store of the 12 has `Durability::Disk` (0 spans read back from a log with `Disk`; the first such seed is 7014). The test with 12 seeds took 45.6 s in that run. So the planted bugs were not run with 12 seeds: there is no passing run to compare with. 24 seeds stay.
+
+**The tests by name** (`crates/core/tests/rebuild.rs`: 14 tests and one that is ignored; each against a control store).
+
+| Test | What it shows |
+|---|---|
+| `pending_rebuild_keeps_trace_num` | An hour with committed and pending spans, and an hour with pending spans only, in two traces; a span that was given to the index before the mark. Every rebuilt document is the control's, the trace number too; a trace query with a text condition on a span finds both traces; a drop takes the right spans; after a reopen with a purge; a trace that the writer does not remember |
+| `rebuild_preserves_exact_cost_columns` | 18 costs whose nano-dollars do not come back through a float (4300341406454789 is one): after a rebuild that writes none of the spans, the three cost columns and the stored values are the same integers, and the sums agree (saved rows, a pass over the spans, the summary, the session row); after a reopen; after a purge |
+| `rebuild_extreme_timestamp_hours` | Spans at `i64::MIN`, one above, at both sides of each hour line, at -1, 0, one under `i64::MAX` and at it; a rebuild of four hours: only the documents of that hour are written again |
+| `upsert_then_write_in_two_hours` | `upsert(s, hour 1)` then `write(s, hour 0)` (two documents) and the other order (one), with no dirty hour, both dirty, and only the first one dirty; after the commit, a replay with rebuilds, a purge |
+| `two_copies_of_one_span_id_survive_a_rebuild` | Two committed copies and two pending copies of a span are two documents each after it |
+| `a_rebuild_after_a_delete_trace_adds_no_committed_document` | A `delete_trace` and new spans of the trace in one commit |
+| `error_heavy_batches` | Spans of 390 KB whose weight is in the error text, the attributes and the events: read back one at a time; the largest thing read is one span |
+| `one_oversized_batch_and_a_rebuild` | One batch larger than `max_queued_bytes`, with a write log and with the spool: 120 spans read back one by one |
+| `a_replay_with_a_rebuild` | A crash with an `upsert` and a `delete_trace` in the log; the commit of the open rebuilds; `Os` and `Disk` |
+| `a_panic_in_a_rebuild`, `a_read_error_in_a_rebuild` | The rebuild fails; a caller that waits for room in the queue is woken with an error; the store refuses writes and commits; no mark; the reopen applies the log again and is the control |
+| `the_export_of_a_store_with_rebuilds_has_the_same_bytes` | 400 spans, 8 commits, the hook by a seed: four exports (all, by text, by trace, by time) have the same bytes |
+| `the_hook_marks_by_a_seed` | The seed marks 15 to 45 of 90 spans, and the same seed the same spans |
+| `two_texts_of_one_span_id_and_a_rebuild`, and ignored: `a_long_preview_takes_the_same_copy_after_a_rebuild` | "A weakness of `main`", below |
+
+In other files: `a_rebuild_copies_every_field_that_is_not_stored` (a unit test of `store.rs`: the copy list against the schema); `the_bytes_are_gone_after_a_purge` (`tests/delete.rs`) and `nothing_private_reaches_the_store` (`tests/mask.rs`), each with a second part on stores that cut and rebuild, with a write log and with a spool; and seven tests of change 3a-1 in `tests/references.rs` that the design gives "a forced rebuild" and that had `testing::read_back` in its place: each keeps its first form and runs a second time where the commit rebuilds (`a_bad_checksum_at_read_back_marks_the_store`, `a_marked_store_opens_after_the_mark_is_removed`, `a_transient_read_failure_replays`, `log_rotation_with_a_queued_tail`, `repair_keeps_the_references`, `second_writer_cannot_clear_spool`, and `a_span_read_back_is_not_priced_or_masked_again`).
+
+**Privacy** (the design, 12.3; the places that exist before the pointers). `the_bytes_are_gone_after_a_purge`, for `Os`, `Disk` and `None` (the spool), with LZ4 so that a raw search of the files sees the stored text: a secret word in a piece of a document that a rebuild wrote again (and so in its old copy, a dead document); next to a cut; in an old version that an `upsert` replaced; in a span that was accepted and not committed when the delete came (in the log, or in the spool). After `delete_user` and `purge_deleted`: no segment has a deleted document, and no file of the store folder, the folders of the log and of the spool too, holds a secret; no word list has one. `nothing_private_reaches_the_store`, for `Os` and `None`: with a mask policy no file holds a secret before the first commit (the log, the spool), after a rebuild from pending spans, after a rebuild that copies committed documents, after the close, and after a replay with rebuilds by a store with no policy; a control with no policy has every secret in the log or the spool, so each check can fail. Not there, because nothing makes them before gate 3b: a piece that other spans point to, a word only in the words field or only in a stitch, a stored preview.
+
+**The crash test with forced rebuilds** (`magpie-stress crash --rebuild N`). The children and the parent mark hours dirty. Two kills in three are kill points inside a rebuild: the child stops itself (an abort) after the delete of a rebuild, or between two of its adds. After each kill the parent opens the store (a replay, with its own rebuilds) and compares every span, summary, saved sum and session row with its model.
+
+| Result file (`results/anu72-step3/`) | Durability | Cut | Hook | Kills | after the delete of a rebuild | between two adds | between the two commits | Answered writes lost | Trace hours rebuilt in the replays | Pending spans read back in them |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `stress-crash-3a2-all-big2-os.json` | os, every trace a big one | on | every span | 20 | 7 | 6 | 1 | 0 of 256 | 382 | 1,797 |
+| `stress-crash-3a2-cut-disk.json` | disk | on | seed 7 | 20 | 7 | 6 | 2 | 0 of 202 | 290 | 1,470 |
+| `stress-crash-3a2-cut-none.json` | none | on | seed 7 | 20 | 7 | 6 | 4 | pass: one whole state of the model after each kill (269 of 327 were not committed and are gone, as a store with no log says) | 0 | 0 |
+| `stress-crash-3a2-cut-os.json` | os | on | seed 7 | 20 | 7 | 6 | 3 | 0 of 257 | 338 | 1,715 |
+| `stress-crash-3a2-off-disk.json` | disk | off | seed 7 | 20 | 7 | 6 | 0 | 0 of 318 | 334 | 1,694 |
+| `stress-crash-3a2-off-none.json` | none | off | seed 7 | 20 | 7 | 6 | 2 | pass: one whole state of the model after each kill (350 of 435 were not committed and are gone, as a store with no log says) | 0 | 0 |
+| `stress-crash-3a2-off-os.json` | os | off | seed 7 | 20 | 7 | 6 | 1 | 0 of 256 | 338 | 1,715 |
+
+With `none` the parent rebuilds nothing: there is no log to apply again, and the spool is thrown away at the open (F62). The counts are of the parent only (the replays). No copy of a committed document was made in a replay of these runs: the count is 0 in each of the seven files (why, was not looked into). So the crash test checks the replay of pending spans and of documents given to the index before the mark (317 to 353 of them in each run with a log and a seed), not the copy path after a crash; `a_replay_with_a_rebuild` and `upsert_then_write_in_two_hours` copy committed documents in a replay. What the children rebuilt before each kill is not counted.
+
+**One rebuild of one hour of 100,000 spans** (`a_trace_of_100000_spans_work_count`: `magpie-stress bigtrace-work --tag 3a2-rebuild --rebuild`, `results/anu72-step3/bigtrace-work-3a2-rebuild.json`; AC Power). One trace in one hour, alone in a store, loaded with no rebuild; then one more span of the trace with the hook on. After it the summary and the session row were checked and every span was compared through the export.
+
+| Spans of the hour | Cut | Bytes of their texts | Trace hours rebuilt | Column visits | Stored documents read | Copies written | Pending spans read back | Bytes put together | Span documents read for the facts | Facts summarized again | Span segments | The commit that rebuilds, a rough clock |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10,000 | off | 762,878 | 1 | 10,000 | 10,000 | 10,000 | 1 | 762,878 | 0 | 0 | 3 to 1 | 0.8 s |
+| 100,000 | off | 7,828,872 | 1 | 100,000 | 100,000 | 100,000 | 1 | 7,828,872 | 0 | 0 | 9 to 1 | 2.3 s |
+| 100,000 | on | 327,708,490 | 1 | 100,000 | 100,000 | 100,000 | 1 | 327,708,490 | 0 | 0 | 16 to 1 | 7.3 s |
+
+The column visits and the stored documents read are the documents of the hour, each once. The facts are not read from the index again and the summary is not made from scratch: a rebuild is not a write. "No owner is asked for" has no count: there is no pointer and no resolver. **The last column is no result**: one reading of a wall clock, on a machine that was not kept quiet, for the direction only (seconds, not minutes, for 100,000 documents). The old segments lose every document, so they go as whole files: the hour is in one new segment after it.
+
+**The segments and time** (`magpie-scale touch`, on 2,000,000 spans of 1 KB that the scale tool loads in time order; `results/anu72-step3/segments-3a2-no-rebuild.json`, `touch-3a2-upsert.json`, `touch-3a2-rebuild.json`). "Segments that cover one moment" is `depth_mean` of `magpie-scale segments`.
+
+| Run | Traces touched | Span segments | Segments that cover one moment | at most | Dead documents |
+|---|---|---|---|---|---|
+| No rebuild, no upsert (the load alone) | | 8 | 1.0 | 1 | 0 |
+| A plain `upsert` of the oldest span of one trace in 100 (today) | 1,736 of 173,570 | 19 | 1.995 | 2 | 1,736 |
+| The same calls with the hook on: the hour of that span of its trace is rebuilt | 1,736 of 173,570 | 19 | 1.995 | 2 | 19,565 |
+
+With no rebuild the value is 1.0, as today (the stop rule "above 1.0 with no rebuild" is not met). With rebuilds it is 1.000 times the value with plain upserts (the stop rule: more than 1.1 times). A rebuild writes more documents again: 17,829 copies and 1,736 pending spans for 1,736 trace hours, where the plain run wrote 1,736 documents. **What the overlap costs** (lists that stop early, retention by whole files), and what the documents that are written again cost in merges, **is not measured** (D119). The data of `bench/import` was not used for this: it is in random time order, where every segment covers the whole range before any rebuild.
+
+**Planted bugs: 31, all caught on the final code** (`results/anu72-step3/plant-3a2.py`, in two copies of the checkout at `93bd574`; the rows are in `results/planted-bugs-anu72-step3.jsonl` with `"step": "3a-2"`; the rows of the first run, on `d1ac553`, are there too). 1 to 12 and 14 to 16 are the table of the design (13 is of gate 3b: it needs the resolver). 17 to 21 are the second fault of a bug of the table. 22 to 32 are more bugs of the same code, of its hook and of its tests.
+
+| # | Bug | Caught by |
+|---|---|---|
+| 1 | A rebuild reads one document for each span id | `two_copies_of_one_span_id_survive_a_rebuild`; `model_rebuild` |
+| 2 | A rebuild leaves out the pending spans of the hour | 14 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 3 | A rebuild adds a committed document whose span id is in `replaced` | 4 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 4 | The delete of a rebuild is given after its adds | 14 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 5 | The delete of a rebuild has no hour (it kills the trace) | 6 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 6 | The hour of the delete of a rebuild is a closed range (it takes the first millisecond of the next hour) | `rebuild_extreme_timestamp_hours`, `the_hook_marks_by_a_seed`; `model_rebuild` |
+| 7 | A committed document goes through `from_doc` and `to_doc` | `rebuild_preserves_exact_cost_columns` |
+| 8 | A field that is not stored is left out of the copy: `trace_num` | 9 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 9 | A rebuild calls `Facts::take` for the pending spans of its hour (the summary, the saved sums and the session row move) | 12 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 10 | A rebuild counts its documents in `Writer::spans` and `text_bytes` | 11 tests of `tests/rebuild.rs` |
+| 11 | A write to a dirty hour is also given to the index after the delete of the rebuild (a span two times) | 14 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 12 | After a `delete_trace` a rebuild adds the committed documents again | `a_rebuild_after_a_delete_trace_adds_no_committed_document`, `a_replay_with_a_rebuild`; `model_rebuild` |
+| 14 | Two marks of one hour give two rebuilds in one commit | 13 tests of `tests/rebuild.rs` |
+| 15 | A pending span that a rebuild writes again gets no `trace_num` | 13 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 16 | The copy of a committed document also copies `r_in_end` and `r_out_end` | 9 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 17 | Bug 6, second fault: the lines of the hour wrap at the ends of `i64` | `rebuild_extreme_timestamp_hours` |
+| 18 | Bug 6, second fault, another form: the lines of the hour stop at the ends of `i64` (the span at `i64::MAX` is outside its hour) | `rebuild_extreme_timestamp_hours` |
+| 19 | Bug 8 for another field: `has_error` is left out of the copy | 9 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 20 | Bug 8 for another field: `total_tokens` is left out of the copy | 9 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 21 | Bug 15, second fault: a pending span that a rebuild writes again gets a new trace number | 13 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 22 | The hour of a committed document is made by a division that rounds to zero (a span at -1 is taken into hour 0) | `rebuild_extreme_timestamp_hours`; `model_rebuild` |
+| 23 | The hour of the mark is made by a division that rounds to zero (a span at -1 marks hour 0, and no rebuild adds it) | `rebuild_extreme_timestamp_hours`; `model_rebuild` |
+| 24 | The copy of a committed document adds its two texts after every other stored value | `error_heavy_batches`; `model_rebuild` |
+| 25 | A rebuild cuts the text of a pending span again (it must be written whole) | 10 tests of `tests/rebuild.rs` |
+| 26 | A write to a hour that is dirty is given to the index, and the rebuild leaves it out (the delete of the rebuild kills it) | 14 tests of `tests/rebuild.rs`; `model_rebuild` |
+| 27 | An error of a rebuild is dropped: the commit goes on without the documents that the rebuild did not write | `a_read_error_in_a_rebuild` |
+| 28 | The code before ANU-64: a writer thread that ends by a panic (here: in a rebuild) does not wake the callers that wait for room in the queue | `a_panic_in_a_rebuild` |
+| 29 | The hook with a seed marks with every span (the seed is not used) | `the_export_of_a_store_with_rebuilds_has_the_same_bytes`, `the_hook_marks_by_a_seed`; `model_rebuild` |
+| 30 | Review of part 1: a field that is not stored is forgotten in the copy list of a rebuild (`has_output`) | 9 tests of `tests/rebuild.rs`; `store::tests::a_rebuild_copies_every_field_that_is_not_stored` |
+| 31 | The mask runs after the log record is made: the write log and the spool hold the text as it came, and a rebuild writes that text into the index | `nothing_private_reaches_the_store` |
+| 32 | A file of the write log or of the spool is not removed at the commit that holds its records (it is forgotten) | `the_bytes_are_gone_after_a_purge` |
+
+Two notes of the review of part 1 on these rows, as they are. Bug 25 (a rebuild cuts a pending span again) passes `model_rebuild`: the compare takes any document that still has pieces in its whole form, so the model does not prove by itself that every rebuilt document is whole; the counts of whole documents in `tests/rebuild.rs` catch it. Bug 14 passes the model too and is caught by the counts. Bug 26 couples two faults (the write is given to the index, and the rebuild leaves it out): its catch does not prove by itself that a write to a dirty hour is not given to the index, because such a document is deleted by the rebuild and the final documents are the same; only the count "writes to a dirty hour that were not given to the index" holds that rule. And a row keeps the names of the tests that failed, not the line of the assert.
+
+**All suites on the final code** (`93bd574`; each log read; one script ran them one after the other while the planted bugs ran in two other copies of the checkout).
+
+| Suite | Result |
+|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 260 passed, 0 failed, 12 ignored (20 files) |
+| the same with `MAGPIE_TESTING_CUT_TEXTS=1` | 260 passed, 0 failed, 12 ignored |
+| the same with `MAGPIE_TESTING_CUT_TEXTS=1 MAGPIE_TESTING_SCAN_SEARCH=1` | 260 passed, 0 failed, 12 ignored |
+| `cargo test --release -p magpie-server` | 62 passed, 0 failed; the 9 tests on S3 did not run (no MinIO binary on this machine) |
+| `cargo check --workspace --all-targets` | 0 warnings |
+| `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks, exit 0 |
+| `bench/magpie/run.sh dev zstd9-b1048576 live` | 12 of 12 checks, exit 0 |
+| Node (`npm ci && npm run build && npm test`) | 279 passed, 0 failed |
+| Python (`maturin develop`, `unittest discover`) | 24 tests, OK |
+
+One of the ignored tests is new: `a_long_preview_takes_the_same_copy_after_a_rebuild`. The benchmark result files went to a folder outside the repo (`RESULTS=`). The suites did not run with the hook on for every store: the hook is a switch of a thread, and there is no variable for it (the library reads none for it).
+
+**A weakness of `main` that a rebuild shows: the long preview of a trace with two documents of one span id (ANU-82, D118).** A list of traces gives a preview of the input and the output of each trace. Up to 200 characters it comes from the summary, which keeps the text of the span that the rules of the summary pick. For more than 200 characters the store reads a stored span by trace id and span id, and takes the FIRST live document with that span id in the order of the index; it does not ask for the start of the span that the summary picked (`query.rs` `trace_texts`, `stored_texts` with `started_at: None`). A span id has two live documents when `write` gives it twice. The model test keeps such copies identical. When they have different texts, the answer follows the order of the documents.
+
+The reproduction on a plain store of `main`, with no hook and no cut (three calls, two answers; a scratch test, run on 2026-12-02):
+
+1. `upsert` the span s of trace t, start 3,600,006 (hour 1), input 90 words "w0upserted w1upserted ..".
+2. `write` the span s of trace t, start 6 (hour 0), input 90 words "w0written w1written ..".
+3. `commit`.
+
+Then `find_traces` with `preview_chars: 200` gives the root s at 6 and a preview that starts with "w0written", and with `preview_chars: 201` a preview that starts with "w0upserted": two answers of one store that do not agree. A merge can change which one a long preview gives; a rebuild does too, because it writes documents again.
+
+The review of part 1 (another model, read-only) found the code of the rebuild sound and named this as its one thing to fix now, with a case of its own: `upsert` the child o at 20 and the root s at 10 with text A; `write` a second root s at one hour and 10 with text B, and ten children in that hour; commit; then, with the dirty mark on, `upsert` o with another text. Hour 0 is rebuilt, the copy of s with A is in a new segment, and the old segment with B comes first. The test `two_texts_of_one_span_id_and_a_rebuild` runs it and asserts what is true: the documents of the two stores are the same, the preview of 200 characters is A in both, and the control gives A for 201. The ignored test `a_long_preview_takes_the_same_copy_after_a_rebuild` asserts what is not. Run once with `--ignored` it fails with:
+
+`the preview of 201 characters: the store with the rebuild gives B (the second document of the span id, at one hour and 10), the control store gives A (the root at 10, which gives the summary its preview)`
+
+**The decision (main session, 2026-12-02): not fixed in this change.** It is a weakness of `main`; its fix is one rule for every place that picks one of several documents of a span id, it may need a stored value, and it is designed in ANU-82. Change 3a-2 can go to `main` with it open, because a rebuild runs only behind the test hook. **The fix is a precondition for the merge of gate 3b**: with pointers on, a rebuild is a thing that a normal write causes. The ignored test must pass first. Until then `upsert_then_write_in_two_hours` gives its two versions of a span the same texts, and says so.
+
+**What differs from the design** (version 7). The list is in `docs/DESIGN-PIECES.md`, section 13, "Change 3a-2", "What differs from the design": the test files; the counts as a list of their own and without the counts that need the table or the resolver; the hook marks only the hour of the span that is written; the dirty set is a map with the place of the mark; no resolver in the copy; the trace numbers of the model for stores with no timer only; the whole form of a document that still has pieces; the kill points as an abort of the child; the store of the scale tool for the count of the segments.
+
+**Limits, and what is not done.**
+- **Nothing is timed.** The gate has no timed rule of its own. With the hook off (every store of the product) the code that is new on the way of a write is: for each span, one load of an atomic (`forced`) and two looks into an empty map (`PendingTrace::dirty`); for each commit, one pass over the pending traces to find a dirty hour. What that costs is not measured.
+- No hard case is made by the product: every mark is the hook's. The hook marks the hour of the span that is written, so an hour that gets no write in a commit is never rebuilt by it (with pointers, an `upsert` that moves a span to another hour makes the OLD hour dirty).
+- A failure in the MIDDLE of a rebuild is tested by the kill points of the crash test only (a kill, then a replay). The panic of `a_panic_in_a_rebuild` comes before the first delete, and the read error of `a_read_error_in_a_rebuild` at the first read, with no committed document in the hour: backlog, below.
+- The long preview: above.
+- A rebuilt hour is not PLAIN for ever, as it will be with pointers: with every piece own there is nothing to keep it from a cut at the next write. The test `plain_is_the_end` is of gate 3b.
+- The suites did not run with S3 (no MinIO binary here). One machine, macOS; Linux by the same calls, not run.
+
+**For the backlog (ANU-81).** Cases that need an input no real client sends, or hardening with no known way to fail; not fixed here.
+1. (The review of part 1.) A failure in the middle of a rebuild is not tested in `crates/core/tests`, only at its start: `a_panic_in_a_rebuild` panics before any delete, and `a_read_error_in_a_rebuild` fails the first read in a store with no committed hour; both would pass with the loop of the committed copies taken out. The case to add: a committed hour and two pending spans, `READ_BACK` off, `FAIL_READS=0b110` (one read, then two failures), and a panic after the first add; then the old commit is what readers see, later commits are refused, and the reopen has every answered write. (The crash test of this section stops children after the delete and between two adds, and found nothing.)
+2. (The review of part 1.) A field added to the schema later and forgotten in the copy list: closed in this change by `a_rebuild_copies_every_field_that_is_not_stored`. Left: a STORED field whose value a physical copy must not take as it is (as the end bytes) has no such guard; no field of today is one.
+3. (The review of part 1, on the planted bugs.) Bug 25 is caught only by the counts of whole documents, bug 26 only together with a second fault; "a write to a dirty hour is not given to the index" is held by a count, not by a look at what the index writer got.
+4. The long preview with two documents of one span id that have different texts (above): ANU-82, not ANU-81; a client makes it with `upsert` of a span and then `write` of the same span id with another start and another text.
+5. `testing::dirty` on an open store that keeps no references fails the next rebuild of that store ("has no reference"). Only a test can call it.
+6. A rebuild holds the document addresses of one hour and the references of its pending spans in memory (8 and 24 bytes each), and reads the pending spans one at a time: no bound was measured for a trace hour of millions of spans.
+7. The crash test made no copy of a committed document in a replay (the count is 0 in all seven runs; why, was not looked into): the copy path after a crash is tested by `a_replay_with_a_rebuild` and `upsert_then_write_in_two_hours`, not by random kills. A crash test whose model writes spans of an old hour after a commit would cover it.
+
+**Decisions: D111 to D119.**
