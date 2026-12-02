@@ -1,0 +1,175 @@
+{
+ "what": "F72: schema 12 against main (F71's parts-base, schema 11) and against F71's scratch loads with the same trims; and schema 12 with zstd 19 and one segment per index (bench variant zstd19-b1048576-one) against F71's combined store. disk::parts after a fresh load with magpie-bench; bytes only.",
+ "schema12": [
+  {
+   "set": "small",
+   "pieces": "off",
+   "main_bytes": 535530656,
+   "schema12_bytes": 517876697,
+   "saved": 17653959,
+   "saved_pct": 3.297,
+   "f71_same_trims_bytes": 517889396,
+   "minus_f71_same_trims": -12699,
+   "minus_f71_same_trims_pct": -0.002,
+   "parts_that_moved": {
+    "spans.span_lists": -2205949,
+    "spans.word_lists": -5947801,
+    "spans.fieldnorms": -7289838,
+    "traces.word_lists": -1034219,
+    "traces.fieldnorms": -919881
+   },
+   "fieldnorms_left": 0,
+   "segments": [
+    3,
+    3
+   ],
+   "docs": [
+    809982,
+    94321
+   ]
+  },
+  {
+   "set": "small",
+   "pieces": "on",
+   "main_bytes": 532060654,
+   "schema12_bytes": 514406550,
+   "saved": 17654104,
+   "saved_pct": 3.318,
+   "f71_same_trims_bytes": 514418786,
+   "minus_f71_same_trims": -12236,
+   "minus_f71_same_trims_pct": -0.002,
+   "parts_that_moved": {
+    "spans.span_lists": -2205949,
+    "spans.word_lists": -5947801,
+    "spans.fieldnorms": -7289838,
+    "traces.word_lists": -1034219,
+    "traces.fieldnorms": -919881
+   },
+   "fieldnorms_left": 0,
+   "segments": [
+    3,
+    3
+   ],
+   "docs": [
+    809982,
+    94321
+   ]
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "off",
+   "main_bytes": 598508569,
+   "schema12_bytes": 588207703,
+   "saved": 10300866,
+   "saved_pct": 1.721,
+   "f71_same_trims_bytes": 588208841,
+   "minus_f71_same_trims": -1138,
+   "minus_f71_same_trims_pct": -0.0,
+   "parts_that_moved": {
+    "spans.span_lists": -1045578,
+    "spans.word_lists": -2620181,
+    "spans.fieldnorms": -4090005,
+    "traces.word_lists": -1141821,
+    "traces.fieldnorms": -1107918
+   },
+   "fieldnorms_left": 0,
+   "segments": [
+    7,
+    6
+   ],
+   "docs": [
+    454445,
+    122805
+   ]
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "on",
+   "main_bytes": 589250831,
+   "schema12_bytes": 578940988,
+   "saved": 10309843,
+   "saved_pct": 1.75,
+   "f71_same_trims_bytes": 578934216,
+   "minus_f71_same_trims": 6772,
+   "minus_f71_same_trims_pct": 0.001,
+   "parts_that_moved": {
+    "spans.span_lists": -1045578,
+    "spans.word_lists": -2620181,
+    "spans.fieldnorms": -4090005,
+    "traces.word_lists": -1141659,
+    "traces.fieldnorms": -1107918
+   },
+   "fieldnorms_left": 0,
+   "segments": [
+    7,
+    6
+   ],
+   "docs": [
+    454445,
+    122805
+   ]
+  }
+ ],
+ "schema12_zstd19_one_segment": [
+  {
+   "set": "small",
+   "pieces": "off",
+   "main_bytes": 535530656,
+   "schema12_zstd19_one_segment_bytes": 500825226,
+   "saved": 34705430,
+   "saved_pct": 6.481,
+   "f71_combined_bytes": 500830134,
+   "minus_f71_combined": -4908,
+   "minus_f71_combined_pct": -0.001,
+   "segments": [
+    1,
+    1
+   ]
+  },
+  {
+   "set": "small",
+   "pieces": "on",
+   "main_bytes": 532060654,
+   "schema12_zstd19_one_segment_bytes": 495651264,
+   "saved": 36409390,
+   "saved_pct": 6.843,
+   "f71_combined_bytes": 495651192,
+   "minus_f71_combined": 72,
+   "minus_f71_combined_pct": 0.0,
+   "segments": [
+    1,
+    1
+   ]
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "off",
+   "main_bytes": 598508569,
+   "schema12_zstd19_one_segment_bytes": 556289238,
+   "saved": 42219331,
+   "saved_pct": 7.054,
+   "f71_combined_bytes": 556293956,
+   "minus_f71_combined": -4718,
+   "minus_f71_combined_pct": -0.001,
+   "segments": [
+    1,
+    1
+   ]
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "on",
+   "main_bytes": 589250831,
+   "schema12_zstd19_one_segment_bytes": 544168557,
+   "saved": 45082274,
+   "saved_pct": 7.651,
+   "f71_combined_bytes": 544138216,
+   "minus_f71_combined": 30341,
+   "minus_f71_combined_pct": 0.006,
+   "segments": [
+    1,
+    1
+   ]
+  }
+ ]
+}

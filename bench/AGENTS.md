@@ -25,6 +25,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 
 - `MAGPIE_BENCH_RUNS=1` runs each query once (default 8): for a check of answers on a store whose text queries take minutes (pieces on, before the fast search). Never for a timed result; the result file says `runs_per_query`.
 - In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
+- A variant `<doc store>-one` (`zstd19-b1048576-one`, D212) merges both indexes into one segment after each load (`merge_to_one`), outside the store's merge rule: a measure of what one segment costs and gives, not a setting of a store. Read `one_segment` in the result file.
 - A ratio of two medians of 7 warm runs moves by 5 to 15% from round to round for a query under 1 ms (F56, timed part). Before you call a query "5% slower", run five back-to-back rounds and read the best run of each round too.
 
 ## Rival harnesses (ANU-70)

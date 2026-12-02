@@ -523,27 +523,28 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
     Ok(())
 }
 
-/// Schema 10, the format before this build's, is refused when ONE index has it, whichever it is, by every way
-/// to open a store: a writer, a read-only store, and a store on two folders (`Store::open_on`). Each names
-/// schema 10. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the test in
-/// `tests/scores.rs` changes both indexes to schema 10 at once.)
+/// Schema 11, the format before this build's (schema 12, D210), is refused when ONE index has it, whichever it is,
+/// by every way to open a store: a writer, a read-only store, and a store on two folders (`Store::open_on`). Each
+/// names schema 11. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the
+/// test in `tests/scores.rs` changes both indexes to schema 11 at once.) No store is migrated: Magpie has no
+/// release yet (gate D makes the format official).
 #[test]
-fn schema10_rejected_per_index_and_open_api() -> Result<()> {
-    let d = dir("schema-10");
+fn schema11_rejected_per_index_and_open_api() -> Result<()> {
+    let d = dir("schema-11");
     let st = Store::open(&d, manual())?;
     st.write(few("t", 0, 3))?;
     st.close()?;
     let folder = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
     for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
-        let old = change_payload(&meta, |p| p["schema_version"] = 10.into());
+        let old = change_payload(&meta, |p| p["schema_version"] = 11.into());
         let refusals = [
             ("a writer", Store::open(&d, manual()).err()),
             ("a read-only store", Store::open(&d, Options { read_only: true, ..manual() }).err()),
             ("open_on", Store::open_on(folder(d.clone()), folder(d.join("traces"))).err()),
         ];
         for (how, e) in refusals {
-            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 10", meta.display()));
-            assert!(e.to_string().contains("schema 10, this build reads magpie schema 11"), "{how}, {}: {e}", meta.display());
+            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 11", meta.display()));
+            assert!(e.to_string().contains("schema 11, this build reads magpie schema 12"), "{how}, {}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -553,6 +554,76 @@ fn schema10_rejected_per_index_and_open_api() -> Result<()> {
     let st = Store::open(&d, manual())?;
     assert_eq!(st.span_count(), 3);
     st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Schema 12 (D210, F72): no index of a store keeps bytes that no query reads. No field has fieldnorms (no query
+/// of the store scores: every search runs with scoring off), and the five fields that every query reads as a range
+/// (`started_at`, `tr_started_at`, `ss_started_at`, `ru_hour`, `sc_value`) are columns with no terms: Tantivy 0.27
+/// answers a `RangeQuery` on a fast field from the column. Each of the five ranges is answered first; then the
+/// segment files of both indexes are read.
+#[test]
+fn schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields() -> Result<()> {
+    const HOUR: i64 = 3_600_000;
+    let d = dir("schema-12");
+    let st = Store::open(&d, manual())?;
+    st.write((0..6i64).map(|t| {
+        let mut s = sp(&format!("t{t}"), "root", t * HOUR, "alpha words", "beta words");
+        s.session_id = Some(format!("session{}", t % 2)); // session0 starts at 0, session1 at one hour
+        s.error = (t == 3).then(|| "boom".to_string());
+        s
+    }))?;
+    st.write_scores((0..6i64).map(|t| Score::new(format!("t{t}"), "q", t as f64 / 10.0, t * HOUR)))?;
+    st.commit()?;
+    // started_at
+    assert_eq!(st.count(&Filter { from: Some(2 * HOUR), to: Some(4 * HOUR), ..Default::default() })?, 2);
+    // tr_started_at
+    let traces = |q: TraceQuery| st.find_traces(&TraceQuery { limit: 10, ..q }).map(|l| l.traces.into_iter().map(|t| t.trace_id).collect::<Vec<_>>());
+    assert_eq!(traces(TraceQuery { filter: TraceFilter { from: Some(4 * HOUR), ..Default::default() }, ..Default::default() })?, ["t5", "t4"]);
+    // sc_value (0.3 and 0.4 are in, 0.2 and 0.5 are out)
+    let scored = TraceQuery { any_score: vec![ScoreFilter { name: "q".into(), min: Some(0.25), max: Some(0.45), ..Default::default() }], ..Default::default() };
+    assert_eq!(traces(scored)?, ["t4", "t3"]);
+    // ss_started_at
+    let sessions = st.find_sessions(&SessionQuery { filter: SessionFilter { from: Some(HOUR), ..Default::default() }, limit: 10, ..Default::default() })?;
+    assert_eq!(sessions.sessions.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(), ["session1"]);
+    // ru_hour: sums by hour come from the saved rows; a drop deletes the rows before its hour
+    let by_hour = |st: &Store| st.aggregate(&Filter { from: Some(HOUR), to: Some(5 * HOUR), ..Default::default() }, GroupBy::Time { bucket_ms: HOUR }, &[Metric::ErrorCount]);
+    let rows = by_hour(&st)?;
+    assert_eq!(rows.iter().map(|r| (r.count, r.sums[0])).collect::<Vec<_>>(), [(1, 0), (1, 0), (1, 1), (1, 0)]);
+    assert_eq!(st.drop_before(2 * HOUR)?.spans_dropped, 2);
+    assert_eq!(by_hour(&st)?.len(), 3);
+    st.close()?;
+
+    let range_only = ["started_at", "tr_started_at", "ss_started_at", "ru_hour", "sc_value"];
+    for folder in [d.clone(), d.join("traces")] {
+        let index = tantivy::Index::open_in_dir(&folder).unwrap();
+        let schema = index.schema();
+        for name in range_only {
+            let entry = schema.get_field_entry(schema.get_field(name).unwrap());
+            assert!(entry.is_fast() && !entry.is_indexed(), "{name}: a column with no terms");
+        }
+        let searcher = index.reader().unwrap().searcher();
+        assert!(!searcher.segment_readers().is_empty(), "{}", folder.display());
+        let mut columns = std::collections::BTreeMap::new();
+        for seg in searcher.segment_readers() {
+            for (field, entry) in schema.fields() {
+                assert!(seg.fieldnorms_readers().get_field(field).unwrap().is_none(), "{}: fieldnorms of {}", folder.display(), entry.name());
+            }
+            for name in range_only {
+                assert_eq!(seg.inverted_index(schema.get_field(name).unwrap()).unwrap().terms().num_terms(), 0, "{}: terms of {name}", folder.display());
+                let values = match name {
+                    "sc_value" => seg.fast_fields().f64(name).unwrap().values.num_vals(),
+                    _ => seg.fast_fields().i64(name).unwrap().values.num_vals(),
+                };
+                *columns.entry(name).or_insert(0) += values;
+            }
+        }
+        // the fields are in use: the spans have `started_at`, the traces index the other four
+        let used: Vec<&str> = columns.into_iter().filter(|(_, n)| *n > 0).map(|(name, _)| name).collect();
+        let want: &[&str] = if folder == d { &["started_at"] } else { &["ru_hour", "sc_value", "ss_started_at", "tr_started_at"] };
+        assert_eq!(used, want, "{}", folder.display());
+    }
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }

@@ -4717,3 +4717,70 @@ In this order; each step is its own change with a test that fails without it, an
 With 1 to 3 Magpie is measured under OpenObserve's old `small` run; with 4 it is estimated under Quickwit's. Both rivals were run long ago on `small` only: before a claim, run them again on the same data with the same disk count (`bench/run-fair.sh`, Docker), and run one rival on `real-wildchat`.
 
 **Limits.** One machine, busy: no time here is a result, and the costs in time of every idea are OPEN until the quiet run. Two data sets with few repeats (one made up, one real chat); no attribute-heavy OpenTelemetry data. The rivals are old runs on `small` only, with their own disk counts (Quickwit `du`, OpenObserve blocks, Magpie file lengths). The Quickwit emulation is Tantivy 0.27 with Quickwit's settings, not Quickwit 0.9.3 (its own Tantivy fork), and is 1.3% under the measured Quickwit on `small`. The sweep packs the stored documents again into a counter (`disk::recompress`): a real load with blocks over 1 MiB keeps the stacked ends of merged segments and can be a little larger. The dictionary is offline, with python-zstandard (zstd 1.5.6), not the store's zstd 1.6.0 (zstd-sys 2.2.0); on 30 blocks the CLI 1.5.7 gave the same direction with up to 2% other bytes. One segment is `merge_one` (no size limit), not a merge rule a live store can keep. The first copy of Quickwit's mapping used two writer threads and is wrong (`first-try/`, docs/agents/lessons.md).
+
+## F72. Schema 12: no fieldnorms, and the five fields that only a range reads are columns with no terms. The store is 3.3% smaller on `small` and 1.7% on `real-wildchat`; every checked answer is the same
+
+**Status: BUILT, and MEASURED for bytes. No times** (two other builders ran on this machine: no time of these runs is a result; the quiet run times the two options of section 5). Date: 2026-12-03. Ticket ANU-72. Base: `main` at `24866a4`. Commits `534796b` (schema 12), `be3c261` (the bench variant `-one`). Decisions D210 to D212. Results: `results/schema12/` (`run.sh` the loads, `parts-*.json` the bytes, `table.py` -> `TABLES.md` and `summary.json`, `ledger.py` -> `query-checks.json`: query id, ok, status, counts; no text, no times). One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** The store kept two things that no question reads. (1) A "length" byte for each document in 9 number and yes/no fields: Tantivy keeps it to rank results by relevance, and Magpie never ranks that way. (2) A word index for 5 fields of times and score values: every question asks them as a range ("from .. to"), and Tantivy answers a range from the column, not from the word index. Schema 12 keeps neither. The store of `small` is 17.7 MB (3.3%) smaller and that of `real-wildchat` 10.3 MB (1.7%), with pieces on or off, and all 60 checked answers are the same. These are F71's numbers for the same two trims, about 0.002% (at most 0.0025%). A store of schema 11 does not open (no user has one: Magpie has no release yet).
+
+### 1. What changed, and why no answer can change
+
+| field | index | schema 11 | schema 12 | what reads it (`main` at `24866a4`) |
+|---|---|---|---|---|
+| `doc_type` | both | `INDEXED` (terms and fieldnorms), column | terms (`set_indexed()`), no fieldnorms, column | term queries (`of_type`, the commit record, the score look-ups) |
+| `is_root`, `has_error` | spans | `INDEXED`, column | terms, no fieldnorms, column | term queries (`Store::build`: `root_only`, `has_error`) |
+| `tr_has_error` | traces | `INDEXED` | terms, no fieldnorms | a term query (trace filter `has_error`) |
+| `started_at` | spans | `INDEXED`, column, stored | column, stored | ranges: `time_range` for a span filter, the rebuild's delete of an hour, the drop (`drop_inner`, `retain`), `rollup::from_spans`; the column for lists, merges, export, sums by time |
+| `tr_started_at` | traces | `INDEXED`, column | column | ranges: a trace filter, the drop; the column for the trace list and the merge rule |
+| `ss_started_at` | traces | `INDEXED`, column | column | ranges: a session filter, the drop of old session rows; the column for the session list |
+| `ru_hour` | traces | `INDEXED`, column | column | ranges: the saved rows of a sum (`rollup_query`), the drop of old rows; the column for sums by hour |
+| `sc_value` | traces | `INDEXED`, column, stored | column, stored | a range: `min` and `max` of a score filter (`score_query`); the column for sums of scores |
+
+1. **Fieldnorms are read only to score, and no search scores.** Every search of the store runs with scoring off: `Count`, `DocSetCollector` and the collectors of the crate (`requires_scoring` is false in all 12: `query.rs`, `rollup.rs`, `score_agg.rs`), `EnableScoring::disabled_*` where the code makes a weight by hand (`export.rs`, `query.rs`, `store.rs`, `scan.rs`), and a delete query (Tantivy 0.27 `IndexWriter::delete_query` makes its weight with scoring off). With scoring off Tantivy 0.27 reads no fieldnorm: `TermWeight::fieldnorm_reader` and `PhraseWeight::fieldnorm_reader` give a constant. No code of the workspace reads a fieldnorm: only the test tool `disk.rs` and the bench's own index (`bench/magpie/src/pieces/index.rs`) count their bytes, and the new test looks that there are none. The text fields had no fieldnorms already (`set_fieldnorms(false)`); the `INDEXED` flag on the 9 number and bool fields was the only source.
+2. **A range on a fast field is answered from the column.** Tantivy 0.27 `RangeQuery::weight` (`query/range_query/range_query.rs`) gives a `FastFieldRangeWeight` for a fast field of a number type, whatever its index: the five fields were answered from their columns in schema 11 too, by the same code. `sc_at`, the time of a score, was a column with no terms in schema 11 already, and its range filter (`score_query`) always worked.
+3. **Nothing else reads the terms of the five.** A search of the workspace for each field (`crates`, `bindings`, `stress`, `bench`) finds ranges, columns, stored values and the writer, and no `TermQuery`, `TermSetQuery` or walk of their word lists. `testing::documents` walks only indexed fields.
+
+### 2. Bytes
+
+Fresh loads with `magpie-bench ingest` (doc store zstd 9 in 1 MiB blocks), `disk::parts` right after the load. Main is F71's base loads (`results/disk-nonrepeat/parts-base-*`, schema 11): `main` at `24866a4` has the same format code (since `b22bf10` only the test tool `disk.rs` changed). "F71 same trims" is F71's scratch load with `MAGPIE_EXP_NO_NORMS=1 MAGPIE_EXP_RANGE_COLUMNS=1` (`parts-lossless-*`), the same two trims as schema 12.
+
+| set | pieces | main | schema 12 | saved | % | F71 same trims | schema 12 minus F71 | % | fieldnorms left | segments (spans, traces) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| small | off | 535,530,656 | 517,876,697 | 17,653,959 | 3.297% | 517,889,396 | -12,699 | -0.002% | 0 | 3, 3 |
+| small | on | 532,060,654 | 514,406,550 | 17,654,104 | 3.318% | 514,418,786 | -12,236 | -0.002% | 0 | 3, 3 |
+| real-wildchat | off | 598,508,569 | 588,207,703 | 10,300,866 | 1.721% | 588,208,841 | -1,138 | -0.0% | 0 | 7, 6 |
+| real-wildchat | on | 589,250,831 | 578,940,988 | 10,309,843 | 1.75% | 578,934,216 | 6,772 | 0.001% | 0 | 7, 6 |
+
+Store against raw: `small` 0.4573 with pieces off (main 0.4729), 0.4542 with pieces on (main 0.4698); `real-wildchat` 0.6541 (0.6655) and 0.6438 (0.6552). No fieldnorm is left in either index of any of the four stores. The parts that moved, `small` (pieces on and off alike): span fieldnorms -7,289,838, span word lists -5,947,801, span lists -2,205,949, traces fieldnorms -919,881, traces word lists -1,034,219; `real-wildchat`: -4,090,005, -2,620,181, -1,045,578, -1,107,918, -1,141,821 (pieces on: -1,141,659). The segments are the same as main's (3 and 3 on `small`, 7 and 6 on `real-wildchat`).
+
+### 3. Answers
+
+- **The four loads**: Q1 to Q8 on both data sets with pieces off and on, and on `small` also the extra load and Q12 to Q23 (scores, sessions, sums by hour, time ranges): 60 checks, all right (`query-checks.json`; each query once, `MAGPIE_BENCH_RUNS=1`).
+- **The loads of section 5**: the four loads of `zstd19-b1048576-one`, each checked on the store AFTER its merge into one segment: Q1 to Q8 on both data sets with pieces off and on, and on `small` Q12 to Q23 after the extra load and its merge: 60 checks, all right. (F71 checked its combined store only before the merge.) With the 60 above: 120 checks in 8 runs, all right.
+- `bench/magpie/run.sh dev zstd9-b1048576`: 22 checks right; `... dev zstd9-b1048576 live`: 12 checks right (result files in `/tmp`, not results).
+- The suites: `cargo test --release -p magpiedb -- --test-threads=4`: 322 passed, 0 failed, 18 ignored; the same with `--features pieces-default`: 322 passed, 0 failed, 18 ignored; `cargo test --release -p magpie-server`: 66 passed, 0 failed, 9 ignored; Node (`npm ci && npm run build && npm test`): 281 passed, 0 failed; Python: 27 tests OK; `cargo check --workspace --all-targets`: clean. (`testdata/query-examples.json` ran in the server, Node and Python.)
+
+### 4. The tests
+
+- `schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields` (`tests/pieces.rs`): a store with spans in six hours, two sessions, an error and scores answers a range on each of the five fields (a span filter, a trace filter, a score filter with `min` and `max`, a session filter, sums by hour before and after a drop), then the test reads the segment files of both indexes: no field has fieldnorms, the five fields are columns with no terms, and each is in use. It FAILED on `main`'s schema (the answers were right; `started_at: a column with no terms`), and it fails with each of two planted half-fixes: `doc_type` with `INDEXED` again (the fieldnorm check), `ru_hour` with terms again.
+- `schema11_rejected_per_index_and_open_api` (was `schema10_...`) and `old_scores_stay_valid`: schema 11 is now the version before this build's, refused by a writer, a read-only open and `open_on`, for each index alone and for both. Both FAILED on `main`'s schema (run with `main`'s `span.rs`).
+
+### 5. The two options to time (D212): nothing is a default
+
+(a) **zstd 19 for the span blocks**: the bench variant `zstd19-b1048576`, which the bench parsed already (`doc_store`, `zstd<level>-b<bytes>`): nothing was built. (b) **One segment per index**: F71's one-segment stores were made by `disk::merge_one` after the load (Tantivy's `merge` of every segment, no rule, no size limit), not by a rule that a written store keeps. The bench now has it as the variant suffix `-one` (`merge_to_one`): after each load (`ingest`, `live`, `extra`), under the store's writer lock; its time is `one_segment.merge_seconds` in the result file, not in `ingest_seconds`. The store's merge rule does not change (what leaves several segments after a bulk load is in D212, not measured).
+
+Schema 12 + zstd 19 + one segment (variant `zstd19-b1048576-one`), against F71's combined store (the same three trims plus norms, built by the scratch switches; `parts-combo-one-segment-*`):
+
+| set | pieces | main | schema 12 + zstd 19 + one segment | saved | % | F71 combined | minus F71 | % | segments |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| small | off | 535,530,656 | 500,825,226 | 34,705,430 | 6.481% | 500,830,134 | -4,908 | -0.001% | 1, 1 |
+| small | on | 532,060,654 | 495,651,264 | 36,409,390 | 6.843% | 495,651,192 | 72 | 0.0% | 1, 1 |
+| real-wildchat | off | 598,508,569 | 556,289,238 | 42,219,331 | 7.054% | 556,293,956 | -4,718 | -0.001% | 1, 1 |
+| real-wildchat | on | 589,250,831 | 544,168,557 | 45,082,274 | 7.651% | 544,138,216 | 30,341 | 0.006% | 1, 1 |
+
+On `small` the variant merges twice: after the base load (3 and 3 segments to 1 and 1) and after the extra load (the one segment of the base and the new segments of the extra load, 3 and 3, to 1 and 1): each merge writes the WHOLE store again, also for a small load on top of a big store (`one_segment` in the `extra` step). The merge times of these runs (busy machine) are not results: the quiet run times the load with level 19, the merge, and the queries on one segment (one thread for each query on a store of one segment, F21), and decides the defaults.
+
+### Limits
+
+One machine, busy: no time here is a result. Two data sets with few repeats (`small`, made up; `real-wildchat`, real chat); `heavy`, the `real-swe-smith` and `real-lmcache` sets were not loaded with schema 12 (the trims are per document and per field, so their share there is not known: OPEN). Main's bytes are F71's loads of the same format code, not a new load of `main` (F71's base was within 0.003% of F68's loads of the same code). The answer checks ran each query once. A store of schema 11 is refused, with no migration (D211): the way up is `export` with the old build and `magpie-server import`.
