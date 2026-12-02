@@ -1,17 +1,26 @@
-// ClickHouse harness. usage: node bench/clickhouse/bench.mjs <ingest|query> <profile> <mastra|textindex>
+// ClickHouse harness. usage: node bench/clickhouse/bench.mjs <ingest|query> <profile> <mastra|textindex|textindex-pos>
+//   mastra:        Mastra's own schema and mapping, no text index (Mastra's text predicate SQL).
+//   textindex:     the same + a text index on input and on output, no positions (as in the first round; kept to compare).
+//   textindex-pos: the same tables with typed model/token columns, raw text as String, and text indexes WITH positions
+//                  (support_phrase_search = 1, EXPERIMENTAL in 26.10) for hasPhrase (ANU-70).
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
-if (!['ingest', 'query'].includes(phase) || !profile || !['mastra', 'textindex'].includes(variant))
-  throw new Error('usage: bench.mjs <ingest|query> <profile> <mastra|textindex>');
+const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
+if (!['ingest', 'query'].includes(phase) || !profile || !VARIANTS.includes(variant))
+  throw new Error(`usage: bench.mjs <ingest|query> <profile> <${VARIANTS.join('|')}>`);
+const POS = variant === 'textindex-pos';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(ROOT, 'data', profile);
 const ndjson = path.join(dataDir, 'spans.ndjson');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
-const stateFile = path.join(import.meta.dirname, '.data', `ingest-${variant}-${profile}.json`);
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
+const dataRoot = path.join(import.meta.dirname, '.data'); // bind mount of /var/lib/clickhouse (run.sh)
+const stateFile = path.join(dataRoot, `ingest-${variant}-${profile}.json`);
 const DB = 'tracestore';
 const url = process.env.CH_URL ?? 'http://localhost:18123';
 
@@ -20,7 +29,13 @@ const url = process.env.CH_URL ?? 'http://localhost:18123';
 const INGEST_SETTINGS = { max_insert_block_size_bytes: '268402944' };
 
 const ch = createClient({ url, database: 'default', request_timeout: 3_600_000, compression: { request: false, response: false },
-  clickhouse_settings: { send_progress_in_http_headers: 1, http_headers_progress_interval_ms: '10000' } }); // keeps long ingest HTTP alive
+  clickhouse_settings: { send_progress_in_http_headers: 1, http_headers_progress_interval_ms: '10000', // keeps long ingest HTTP alive
+    // Answer caches off on every query (ANU-70). use_query_cache: default false (the query cache,
+    // https://clickhouse.com/docs/operations/query-cache); set anyway. use_query_condition_cache: default TRUE since 25.4: it keeps the
+    // granule ranges that failed a WHERE and reuses them for the next query (https://clickhouse.com/docs/operations/query-condition-cache).
+    // Both exist in 26.10: src/Core/Settings.cpp at v26.10.3.7-stable. Mark, primary-index and text-index token/header/posting caches
+    // stay on (data caches).
+    use_query_cache: 0, use_query_condition_cache: 0 } });
 
 // ---- DDL: copied from mastra/stores/clickhouse/src/storage/domains/observability/v-next/ddl.ts ----
 const COLS = `
@@ -35,15 +50,30 @@ const COLS = `
   tags Array(LowCardinality(String)) DEFAULT [], metadataSearch Map(LowCardinality(String), String) DEFAULT map(),
   attributes Nullable(String), scope Nullable(String), links Nullable(String), input Nullable(String), output Nullable(String),
   error Nullable(String), metadataRaw Nullable(String), requestContext Nullable(String)`;
+// textindex-pos: typed sums in place of JSON extraction (https://clickhouse.com/docs/concepts/best-practices/select-data-type),
+// raw text as String (not JSON-quoted, not Nullable: the text of a span is never null in the contract).
+const POS_COLS = COLS.replace('input Nullable(String), output Nullable(String)', 'input String, output String')
+  + ',\n  model LowCardinality(Nullable(String)), inputTokens Int64, outputTokens Int64';
+if (!POS_COLS.includes('input String, output String')) throw new Error('POS_COLS: the input/output columns were not found');
+// Text index (GA since 26.2; https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes, source
+// docs/.../textindexes.mdx at tag v26.10.3.7-stable). textindex-pos: preprocessor = lower(col) (the docs' way to case-insensitive
+// matching; it is applied to the needle of hasToken/hasAnyTokens/hasPhrase too) and support_phrase_search = 1: the index keeps token
+// positions (.pos file) and hasPhrase reads exact phrases from it; without it hasPhrase only uses the index as a hint and rechecks
+// rows. The docs call it "Experimental ... should only be used for testing"; it needs the MergeTree setting
+// allow_experimental_text_index_phrase_search = 1 (src/Storages/MergeTree/MergeTreeSettings.cpp at v26.10.3.7-stable, EXPERIMENTAL).
 const TEXT_IDX = variant === 'textindex'
   ? `,\n  INDEX idx_input input TYPE text(tokenizer = splitByNonAlpha),\n  INDEX idx_output output TYPE text(tokenizer = splitByNonAlpha)`
-  : '';
+  : POS
+    ? `,\n  INDEX idx_input input TYPE text(tokenizer = 'splitByNonAlpha', preprocessor = lower(input), support_phrase_search = 1),
+  INDEX idx_output output TYPE text(tokenizer = 'splitByNonAlpha', preprocessor = lower(output), support_phrase_search = 1)`
+    : '';
+const TCOLS = POS ? POS_COLS : COLS;
 const DDL = [
   `DROP DATABASE IF EXISTS ${DB} SYNC`,
   `CREATE DATABASE ${DB}`,
-  `CREATE TABLE ${DB}.mastra_span_events (${COLS}${TEXT_IDX})
-   ENGINE = ReplacingMergeTree PARTITION BY toDate(endedAt) ORDER BY (traceId, endedAt, spanId, dedupeKey)`,
-  `CREATE TABLE ${DB}.mastra_trace_roots (${COLS},
+  `CREATE TABLE ${DB}.mastra_span_events (${TCOLS}${TEXT_IDX})
+   ENGINE = ReplacingMergeTree PARTITION BY toDate(endedAt) ORDER BY (traceId, endedAt, spanId, dedupeKey)${POS ? '\n   SETTINGS allow_experimental_text_index_phrase_search = 1' : ''}`,
+  `CREATE TABLE ${DB}.mastra_trace_roots (${TCOLS},
    INDEX idx_traceId traceId TYPE bloom_filter(0.01) GRANULARITY 1)
    ENGINE = ReplacingMergeTree PARTITION BY toDate(endedAt) ORDER BY (startedAt, traceId, dedupeKey)`,
   `CREATE MATERIALIZED VIEW ${DB}.mastra_mv_trace_roots TO ${DB}.mastra_trace_roots AS
@@ -63,11 +93,20 @@ FROM input('traceId String, userId String, spanId String, parentSpanId Nullable(
   model Nullable(String), startedAt Int64, endedAt Int64, inputTokens UInt64, outputTokens UInt64, error Nullable(String),
   input String, output String')
 FORMAT JSONEachRow`;
+// textindex-pos: the 14 fields as they are; model and tokens in typed columns, input/output/error raw.
+const INSERT_POS = `INSERT INTO ${DB}.mastra_span_events
+  (dedupeKey, traceId, spanId, parentSpanId, userId, name, spanType, startedAt, endedAt, model, inputTokens, outputTokens, input, output, error)
+SELECT concat(traceId, ':', spanId), traceId, spanId, parentSpanId, userId, name, spanType,
+  fromUnixTimestamp64Milli(startedAt, 'UTC'), fromUnixTimestamp64Milli(endedAt, 'UTC'), model, inputTokens, outputTokens, input, output, error
+FROM input('traceId String, userId String, spanId String, parentSpanId Nullable(String), name String, spanType String,
+  model Nullable(String), startedAt Int64, endedAt Int64, inputTokens Int64, outputTokens Int64, error Nullable(String),
+  input String, output String')
+FORMAT JSONEachRow`;
 
 async function ingest() {
   for (const q of DDL) await ch.command({ query: q });
   const t0 = performance.now();
-  await ch.exec({ query: INSERT, values: fs.createReadStream(ndjson, { highWaterMark: 8 << 20 }), clickhouse_settings: INGEST_SETTINGS });
+  await ch.exec({ query: POS ? INSERT_POS : INSERT, values: fs.createReadStream(ndjson, { highWaterMark: 8 << 20 }), clickhouse_settings: INGEST_SETTINGS });
   // Merge to one steady state (ReplacingMergeTree dedupe done, every skip index built on final parts).
   for (const t of ['mastra_span_events', 'mastra_trace_roots'])
     await ch.command({ query: `OPTIMIZE TABLE ${DB}.${t} FINAL`, clickhouse_settings: { alter_sync: '2' } });
@@ -79,7 +118,14 @@ async function ingest() {
   const disk_bytes = parts.reduce((s, p) => s + Number(p.b), 0);
   const spanRows = Number(parts.find(p => p.table === 'mastra_span_events')?.r ?? 0);
   if (spanRows !== truth.spans) throw new Error(`ingested ${spanRows} spans, truth says ${truth.spans}`);
-  const state = { ingest_seconds, ingest_spans_per_sec: Math.round(truth.spans / ingest_seconds), disk_bytes,
+  // store: every file of the server's data path (run.sh empties it before the run) minus the parts of the server's own
+  // log tables (database system: query_log, trace_log, ...), which are not part of this store. It keeps the inactive
+  // parts that OPTIMIZE left (removed after old_parts_lifetime), metadata and the store/ directories.
+  const [sys] = await rows(`SELECT sum(bytes_on_disk) b FROM system.parts WHERE database = 'system'`);
+  // data/ is skipped: in an Atomic database (the default) data/<db>/<table> is only a symlink to store/<uuid>, and pathBytes
+  // follows symlinks, so counting it would count every table twice.
+  const store_bytes = fs.readdirSync(dataRoot).filter(e => e !== 'data').reduce((n, e) => n + pathBytes(path.join(dataRoot, e)), 0) - Number(sys?.b ?? 0);
+  const state = { ingest_seconds, ingest_spans_per_sec: Math.round(truth.spans / ingest_seconds), disk_bytes, store_bytes,
     raw_bytes: fs.statSync(ndjson).size, parts, skip_indexes: idx };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
   console.log(JSON.stringify(state));
@@ -95,12 +141,30 @@ async function rows(query, query_params) {
 // compiler in v-next/trace-query.ts (compileScalarPredicate, type 'text'); we apply that exact SQL to input OR output.
 const mastraWords = col => `concat(' ', replaceAll(lowerUTF8(replaceRegexpAll(replaceAll(normalizeUTF8NFC(${col}), 'İ', 'i'), '[^\\\\p{L}\\\\p{M}\\\\p{N}]+', ' ')), 'ς', 'σ'), ' ')`;
 const mastraMatch = (p) => `(ifNull(position(${mastraWords('input')}, {${p}:String}) > 0, 0) OR ifNull(position(${mastraWords('output')}, {${p}:String}) > 0, 0))`;
+// textindex-pos: hasAnyTokens with a String needle (tokenized and lowercased by the index's tokenizer and preprocessor; the
+// docs' token search function: the text index is its primary evaluation path), hasPhrase per field, OR'ed (no phrase across fields).
 const word = variant === 'mastra'
   ? p => mastraMatch(p)
-  : p => `(hasToken(input, {${p}:String}) OR hasToken(output, {${p}:String}))`;
+  : POS
+    ? p => `(hasAnyTokens(input, {${p}:String}) OR hasAnyTokens(output, {${p}:String}))`
+    : p => `(hasToken(input, {${p}:String}) OR hasToken(output, {${p}:String}))`;
 const phrase = variant === 'mastra'
   ? p => mastraMatch(p)
   : p => `(hasPhrase(input, {${p}:String}) OR hasPhrase(output, {${p}:String}))`;
+// Q6/Q7: the model and the tokens. Mastra keeps them in the attributes JSON; textindex-pos in typed columns.
+const MODEL = POS ? 'model' : `JSONExtractString(attributes, 'model')`;
+const TOKENS = POS ? 'inputTokens + outputTokens' : `JSONExtractUInt(attributes, 'usage', 'inputTokens') + JSONExtractUInt(attributes, 'usage', 'outputTokens')`;
+// Q4: DateTime64 comes back as 'YYYY-MM-DD hh:mm:ss.mmm' (UTC column): to ms. Mastra rows: model/usage from attributes (no
+// attributes = no usage = 0 tokens, as the source has for non-generation spans), error JSON-decoded. This builds the answer:
+// it runs inside the timer (Q4 run), the check only compares.
+const utcMs = s => Date.parse(s.replace(' ', 'T') + 'Z');
+const toSpan = x => {
+  const a = POS ? null : (x.attributes == null ? null : JSON.parse(x.attributes));
+  return { traceId: x.traceId, userId: x.userId, spanId: x.spanId, parentSpanId: x.parentSpanId, name: x.name, spanType: x.spanType,
+    model: POS ? x.model : (a?.model ?? null), startedAt: utcMs(x.startedAt), endedAt: utcMs(x.endedAt),
+    inputTokens: POS ? x.inputTokens : (a?.usage?.inputTokens ?? 0), outputTokens: POS ? x.outputTokens : (a?.usage?.outputTokens ?? 0),
+    error: POS || x.error == null ? x.error : JSON.parse(x.error), input: x.input, output: x.output };
+};
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 // mastra matcher wants ' word ' (space padded); text index functions want the bare token / phrase.
@@ -126,13 +190,13 @@ const QUERIES = {
   Q4: {
     perTrace: true,
     run: async traceId => {
-      const r = await rows(`SELECT traceId, userId, spanId, parentSpanId, name, spanType, attributes, startedAt, endedAt, error, input, output
-        FROM ${S} WHERE traceId = {t:String}`, { t: traceId });
-      for (const x of r) { x.input = JSON.parse(x.input); x.output = JSON.parse(x.output); } // Mastra parseJson on read
-      return r;
+      const r = await rows(`SELECT traceId, userId, spanId, parentSpanId, name, spanType, ${POS ? 'model, inputTokens, outputTokens' : 'attributes'},
+        startedAt, endedAt, error, input, output FROM ${S} WHERE traceId = {t:String}`, { t: traceId });
+      if (!POS) for (const x of r) { x.input = JSON.parse(x.input); x.output = JSON.parse(x.output); } // Mastra parseJson on read
+      return r.map(toSpan); // the 14 fields decoded, inside the timer
     },
-    check: (v, t) => (v.length === t.spans && v.every(x => typeof x.input === 'string' && typeof x.output === 'string')
-      ? '' : `trace ${t.traceId}: got ${v.length} spans, want ${t.spans}`),
+    // outside the timer: only the compare of all 14 fields with the source (bench/fair.mjs)
+    check: (v, t) => { const [ok, why] = checkQ4Trace(v, t); return ok ? '' : why; },
   },
   Q5: {
     run: async () => (await rows(`SELECT traceId FROM ${R} WHERE userId = {u:String} ORDER BY startedAt DESC, traceId ASC LIMIT 50`,
@@ -140,8 +204,7 @@ const QUERIES = {
     check: v => (eq(v, truth.q5_newest50) ? '' : `newest50 mismatch (got ${v.length})`),
   },
   Q6: {
-    run: async () => Object.fromEntries((await rows(`SELECT JSONExtractString(attributes, 'model') m,
-        sum(JSONExtractUInt(attributes, 'usage', 'inputTokens') + JSONExtractUInt(attributes, 'usage', 'outputTokens')) t
+    run: async () => Object.fromEntries((await rows(`SELECT ${MODEL} m, sum(${TOKENS}) t
       FROM ${S} WHERE spanType = 'model_generation' AND startedAt >= ${aggFrom} GROUP BY m`, { aggFrom: AGG_FROM }))
       .map(r => [r.m, Number(r.t)])),
     check: v => {
@@ -155,7 +218,7 @@ const QUERIES = {
       const r = await rows(`SELECT traceId, count() OVER () total FROM ${R}
         WHERE traceId IN (SELECT traceId FROM ${S} GROUP BY traceId
           HAVING countIf(spanType = 'tool_call' AND error IS NOT NULL) > 0
-             AND countIf(spanType = 'model_generation' AND JSONExtractString(attributes, 'model') = {m:String}) > 0)
+             AND countIf(spanType = 'model_generation' AND ${MODEL} = {m:String}) > 0)
         ORDER BY startedAt DESC, traceId ASC LIMIT 50`, { m: Q7_MODEL });
       return { count: Number(r[0]?.total ?? 0), newest50: r.map(x => x.traceId) };
     },
@@ -175,6 +238,9 @@ const r2 = x => Math.round(x * 100) / 100;
 async function query() {
   const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   const version = (await rows('SELECT version() v'))[0].v;
+  // Proof of the settings in effect (read with the same client settings as the queries).
+  const eff = Object.fromEntries((await rows(`SELECT name, value FROM system.settings WHERE name IN ('use_query_cache', 'use_query_condition_cache')`)).map(r => [r.name, r.value]));
+  const mt = Object.fromEntries((await rows(`SELECT name, value FROM system.merge_tree_settings WHERE name IN ('fsync_after_insert', 'fsync_part_directory')`)).map(r => [r.name, r.value]));
   const queries = {};
   for (const [id, q] of Object.entries(QUERIES)) {
     const times = [], errs = [];
@@ -192,12 +258,13 @@ async function query() {
           const e = q.check(v); if (e) errs.push(e);
         }
       }
-    } catch (e) { errs.push(`error: ${e.message.slice(0, 300)}`); }
+    } catch (e) { errs.push(errorNote(e)); } // code + hash, never the raw text (bench/fair.mjs)
     const notes = ['cold = first run after server restart + new client process; OS file cache not cleared'];
-    if (id === 'Q4') notes.push(`value per run = median over ${truth.q4_traces.length} traces; input/output JSON.parse'd in client`);
+    if (id === 'Q4') notes.push(`value per run = median over ${truth.q4_traces.length} traces; ${POS ? 'raw text read' : "input/output JSON.parse'd"} in client; every span checked field by field outside the timer`);
     if (['Q1', 'Q2', 'Q3', 'Q8'].includes(id)) notes.push(variant === 'mastra'
       ? 'Mastra trace-query text-predicate SQL (normalize + position of padded word) on input OR output'
-      : (id === 'Q3' ? 'hasPhrase(input|output) via text index' : 'hasToken(input|output) via text index'));
+      : id === 'Q3' ? `hasPhrase(input) OR hasPhrase(output) via text index${POS ? ' with positions (experimental)' : ' (no positions: index as a hint, rows rechecked)'}`
+        : `${POS ? 'hasAnyTokens' : 'hasToken'}(input) OR (output) via text index`);
     if (errs.length) notes.unshift([...new Set(errs)].join('; '));
     queries[id] = { ok: errs.length === 0 && times.length === 8, cold_ms: r2(times[0] ?? 0), warm_ms: times.slice(1).map(r2), note: notes.join('. ') };
     console.log(id, queries[id].ok ? 'ok' : 'FAIL', 'cold', queries[id].cold_ms, 'warm median', r2(median(times.slice(1)) || 0), errs[0] ?? '');
@@ -207,15 +274,35 @@ async function query() {
     'Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time).',
     `Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks).`,
     'Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra\'s MV. disk_bytes counts both tables.',
-    'Mapping as Mastra spanRecordToRow: dedupeKey=traceId:spanId, input/output/error JSON-encoded, model+usage in attributes JSON.',
-    variant === 'textindex' ? 'textindex: INDEX text(tokenizer = splitByNonAlpha) on input and on output, default granularity; all text-index query settings default.' : 'mastra: no text index.',
-    'Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). Query cache off (default). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.',
+    POS ? 'Mapping: dedupeKey=traceId:spanId, the 14 fields as they are (not Mastra spanRecordToRow).' : 'Mapping as Mastra spanRecordToRow: dedupeKey=traceId:spanId, input/output/error JSON-encoded, model+usage in attributes JSON.',
+    variant === 'textindex' ? 'textindex: INDEX text(tokenizer = splitByNonAlpha) on input and on output, default granularity; all text-index query settings default.'
+      : POS ? 'textindex-pos: the same two tables, but model LowCardinality(Nullable(String)), inputTokens Int64, outputTokens Int64 as typed columns (Q6/Q7 read them, no JSON extraction; attributes stays NULL), ' +
+        "input/output String and error raw (not JSON-encoded). INDEX text(tokenizer = 'splitByNonAlpha', preprocessor = lower(col), support_phrase_search = 1) on input and on output, table setting " +
+        'allow_experimental_text_index_phrase_search = 1. EXPERIMENTAL: the docs say positions are "experimental and should only be used for testing", the on-disk format may change ' +
+        '(https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes; checked in the docs and MergeTreeSettings.cpp at tag v26.10.3.7-stable). ' +
+        'Word = hasAnyTokens(input, w) OR hasAnyTokens(output, w); phrase = hasPhrase(input, p) OR hasPhrase(output, p), exact reads of the positions.'
+      : 'mastra: no text index.',
+    'Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). use_query_cache=0 and use_query_condition_cache=0 on every query (ANU-70; the condition cache is on by default: results before ANU-70 ran with it). ' +
+      `Effective: ${JSON.stringify(eff)}. HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.`,
   ].join(' ');
-  const out = { engine: 'clickhouse', variant, profile, version, settings, ...state, queries };
-  const file = path.join(ROOT, 'results', `clickhouse-${variant}-${profile}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const fair = fairFields({
+    durability: 'OS-buffered',
+    durability_note: `MergeTree fsync_after_insert=${mt.fsync_after_insert}, fsync_part_directory=${mt.fsync_part_directory} (defaults false: src/Storages/MergeTree/MergeTreeSettings.cpp at v26.10.3.7-stable; ` +
+      'https://clickhouse.com/docs/reference/settings/merge-tree-settings): an INSERT returns after its part files are written to the OS, not fsynced; MergeTree has no write-ahead log (the in-memory-part WAL settings are obsolete). ' +
+      'In Docker the files are on a virtiofs bind mount of the Linux VM of Docker Desktop.',
+    caches_off: 'use_query_cache=0 (query cache, https://clickhouse.com/docs/operations/query-cache) and use_query_condition_cache=0 (query condition cache, https://clickhouse.com/docs/operations/query-condition-cache), ' +
+      `sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Effective: ${JSON.stringify(eff)}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.`,
+    disk_live_bytes: state.disk_bytes,
+    disk_store_bytes: state.store_bytes ?? null,
+    disk_note: "live = sum of bytes_on_disk of the active parts of both tables in system.parts (every column file, mark file and skip/text index file of a part, the .pos positions too: they are in the part's checksums) after OPTIMIZE FINAL (https://clickhouse.com/docs/reference/system-tables/parts). " +
+      "store = file lengths of the whole data path /var/lib/clickhouse (bind mount, emptied before the run) after the load, minus the parts of the server's log tables (database system); it keeps the inactive parts OPTIMIZE left, metadata and access files. disk_bytes = live, as before.",
+  });
+  finishQueries(queries); // every Q1..Q8 has a record and a status (bench/fair.mjs)
+  const out = { engine: 'clickhouse', variant, profile, version, settings, ...state, ...fair, queries };
+  const file = resultFile(`clickhouse-${variant}-${profile}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 1));
   console.log('wrote', file);
+  exitOnWrong(queries);
 }
 
 try { await (phase === 'ingest' ? ingest() : query()); } finally { await ch.close(); }

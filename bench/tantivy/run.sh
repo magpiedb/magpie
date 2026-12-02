@@ -1,5 +1,6 @@
 #!/bin/sh
-# usage: bench/tantivy/run.sh <dev|small|heavy> [default|shuffled|merged1|ordered]
+# usage: [RESULTS=<absolute dir>] bench/tantivy/run.sh <profile> [default|shuffled|merged1|ordered|fair-lz4|fair-zstd]
+# Result: $RESULTS/tantivy-<variant>-<profile>.json (default dir: results/). Exit 1 when an answer is wrong.
 set -eu
 cd "$(dirname "$0")"
 P=${1:?profile}
@@ -7,9 +8,11 @@ V=${2:-default}
 # This Mac's default SDK (27.0) is newer than its linker (ld-1267) and the link fails; use the 26 SDK if present.
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
+[ -f "../../data/$P/q4-ref.ndjson" ] || node ../q4-ref.mjs "$P"   # the reference of the Q4 value check
 cargo build --release
 BIN=./target/release/tantivy-bench
-mkdir -p index ../../results
+OUTDIR=${RESULTS:-../../results}
+mkdir -p index "$OUTDIR"
 "$BIN" ingest "../../data/$P" "index/$P-$V" "$V"
 # new process for the queries
-"$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "../../results/tantivy-$V-$P.json"
+"$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"

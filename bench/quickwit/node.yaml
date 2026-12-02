@@ -1,0 +1,10 @@
+# Node config of the benchmark (Quickwit 0.9.3). Everything else stays default; data_dir and listen_address come
+# from the image's env (QW_DATA_DIR=/quickwit/qwdata, QW_LISTEN_ADDRESS=0.0.0.0). `version: 0.8` as in the image's
+# own config/quickwit.yaml at v0.9.3.
+version: 0.8
+searcher:
+  # The partial request cache keeps the leaf results of a request per split ("Cache intermediate state for a request,
+  # possibly making subsequent requests faster. It can be disabled by setting the size to `0`." default 64M,
+  # https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md). Off: a warm run must
+  # compute its answer again (ANU-70). Fast-field, split-footer and predicate caches stay on (data caches).
+  partial_request_cache_capacity: "0"

@@ -52,6 +52,8 @@ bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
 CUT=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with the test switch on: store and result file get "-cut" in the name, the result says `"cut_texts": true`; the answers must still pass
 node bench/report.mjs > results/TABLES.md
+bench/run-fair.sh <dev|small|heavy> [all|nodocker|docker]   # the fair re-run of every engine (ANU-70), one at a time, AC power checked; results in results/fair/; exit 1 on a wrong answer; see bench/FAIR-RUN.md
+RESULTS=$PWD/results/fair node bench/report.mjs <profile>   # the table of the fair re-run
 ```
 
 ## Masking

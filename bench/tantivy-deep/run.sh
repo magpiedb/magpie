@@ -1,6 +1,7 @@
 #!/bin/sh
 # usage: bench/tantivy-deep/run.sh <fresh|io|io-sstable|bigspan|groupby> <dev|small|heavy> [key=value ...]
-# Result: results/deep-<experiment>-<profile>.json. Keys per experiment: see the top of src/main.rs.
+# Result: results/deep-<experiment>-<profile>.json, or $RESULTS/deep-<experiment>-<profile>.json when RESULTS=<absolute dir>
+# is set. Keys per experiment: see the top of src/main.rs.
 set -eu
 cd "$(dirname "$0")"
 E=${1:?experiment: fresh|io|io-sstable|bigspan|groupby}
@@ -9,8 +10,9 @@ shift 2
 # This Mac's default SDK (27.0) is newer than its linker (ld-1267) and the link fails; use the 26 SDK if present.
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
-mkdir -p index ../../results
-OUT="../../results/deep-$E-$P.json"
+OUTDIR=${RESULTS:-../../results}
+mkdir -p index "$OUTDIR"
+OUT="$OUTDIR/deep-$E-$P.json"
 if [ "$E" = io-sstable ]; then
   # same experiment as `io`, but tantivy is built with the SSTable term dictionary (own target dir: other index format)
   cargo build --release --features sstable --target-dir target-sstable

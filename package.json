@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@clickhouse/client": "^1.25.0",
-    "@duckdb/node-api": "1.5.2-r.2",
+    "@duckdb/node-api": "2.0.1-r.1",
     "@lancedb/lancedb": "0.41.0",
     "apache-arrow": "21.2.0",
     "pg": "^8.23.1",

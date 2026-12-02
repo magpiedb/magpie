@@ -1,0 +1,301 @@
+{
+ "about": "The result files written before every query record had a status (ANU-70). bench/report.mjs reads a file with one of these sha256 by the old rule (no status; n/a only for the cells listed here, the queries its harness declared unsupported). Any other file needs a status on every record. Made once on 2026-12-02 from results/ at commit 6568e9d; never add a new file here.",
+ "files": {
+  "5b0d4b6c6c4976ea569cb0fcac36330de1c64684de20db04d58800730c9372c6": {
+   "file": "clickhouse-mastra-dev.json",
+   "unsupported": []
+  },
+  "e80dc7854f9ae0a499eb8316bdad10bcfd9c89cc204de1995de1132a9526ba15": {
+   "file": "clickhouse-mastra-heavy.json",
+   "unsupported": []
+  },
+  "e8b60535b4a9c6e3e4d7810175aebf13f3e67f5d6ac4549df4d4651fb7bb12d9": {
+   "file": "clickhouse-mastra-small.json",
+   "unsupported": []
+  },
+  "9292b38d7e460b2b25db272ce572f1013e129a439fe757532b6c472e743facf5": {
+   "file": "clickhouse-textindex-dev.json",
+   "unsupported": []
+  },
+  "c1a6b8dcba49725518a7ebde387d7c3031bfc782080ee017c70b74ca4c18da1a": {
+   "file": "clickhouse-textindex-heavy.json",
+   "unsupported": []
+  },
+  "f373f204d79aef854d36090dc69fe7ff62db8a3d262a3707118fb3b397bf902f": {
+   "file": "clickhouse-textindex-small.json",
+   "unsupported": []
+  },
+  "978bf74704861840a920a13277b09e0e26e258e0639c1174e17363ad6cc31a2d": {
+   "file": "doris-inverted-dev.json",
+   "unsupported": []
+  },
+  "6e6ce76d8d05e1bd335693e2c3495c24969ec646a123c2cb02d472e9c6506db0": {
+   "file": "doris-inverted-heavy.json",
+   "unsupported": []
+  },
+  "902ecfedf32f2a662f7c7c03ad8d11c5b6b6b286bb8da21b27d879444d8cf473": {
+   "file": "doris-inverted-small.json",
+   "unsupported": []
+  },
+  "40dd14ccd8d36ca2a988d3eaeea498369a385af67698a71e3d2d7aa419e1bc09": {
+   "file": "duckdb-fts-dev.json",
+   "unsupported": []
+  },
+  "1a113ac37c3d78d9d6d5258e2f7d1e8bc3898d8aed144b2b4354d55465290d05": {
+   "file": "duckdb-fts-heavy.json",
+   "unsupported": []
+  },
+  "e5f18a55b1c909efd6ee506f0345e9b1ce9fbc8c1aafbe5b872e9b3c1241345f": {
+   "file": "duckdb-fts-small.json",
+   "unsupported": []
+  },
+  "fda75c980cfbb866476582d95b23f72a29d9028f5a96d576211d7489bd4443a8": {
+   "file": "duckdb-mastratext-dev.json",
+   "unsupported": []
+  },
+  "4de5ba2b7fc98e5af758e3e985346d807c1d284a432215633b222696ad8cc680": {
+   "file": "duckdb-mastratext-small.json",
+   "unsupported": []
+  },
+  "1702decfb0ffe4cce8b9332455371434f97ecf7b3a88938c311acc71b8854474": {
+   "file": "duckdb-scan-dev.json",
+   "unsupported": []
+  },
+  "57279ed2c523b77d3298826b5c42db8bfa7afab940351dcfea69abdcadb30049": {
+   "file": "duckdb-scan-heavy.json",
+   "unsupported": []
+  },
+  "37556d197aae8777cf5f4cdf699416b656d88e84a7ab55c69345d3b75e409563": {
+   "file": "duckdb-scan-small.json",
+   "unsupported": []
+  },
+  "95735fae5564fc4fda149e703fce77ecdcb8e3ee9e6974b0d48c8272e3992ad0": {
+   "file": "elasticsearch-default-dev.json",
+   "unsupported": []
+  },
+  "13a84ec094df9deb18895bc7f297da124888cf9cf2ece402a419b0475568c862": {
+   "file": "elasticsearch-default-heavy.json",
+   "unsupported": []
+  },
+  "c9ef5ffcbb669f9ad4da008c08df80489f5459df551f4717fc9e19f2daf700a3": {
+   "file": "elasticsearch-default-small.json",
+   "unsupported": []
+  },
+  "88a79be395cdd8d06ac5e78a902a1e9981226b4c12688dcef021b17893721ea8": {
+   "file": "greptimedb-fulltext-dev.json",
+   "unsupported": []
+  },
+  "3327f38396460bd873064ff1ccf3e199dcb8d7099de5d562c4fb852cebf91df1": {
+   "file": "greptimedb-fulltext-heavy.json",
+   "unsupported": []
+  },
+  "c8f1547d2520d71845b4d5c8f9348f43e7062256ee566b1312830defafd9ed99": {
+   "file": "greptimedb-fulltext-small.json",
+   "unsupported": []
+  },
+  "d1aefc4a9d5047245a584281eb62cdef72ad432a4f9a3bf43aba6616e127b584": {
+   "file": "lancedb-default-dev.json",
+   "unsupported": []
+  },
+  "d4a67752555b012d694afd475ff4efc5721d4057e53e162c4229a7ec4586d2f1": {
+   "file": "lancedb-default-heavy.json",
+   "unsupported": []
+  },
+  "452c317b7bafe886538378356031cb294c73f91676fa423b7aec7542a290c762": {
+   "file": "lancedb-default-small.json",
+   "unsupported": []
+  },
+  "a5af56550e0c79943a3836caf89759dfcc257eabf0d6d268f83b6f8436472b5f": {
+   "file": "magpie-live-zstd-cluster-dev.json",
+   "unsupported": []
+  },
+  "a289e0c0c41e4a7da50a355ea0746cf4b419b7714dacb1070b990df7eaec7b28": {
+   "file": "magpie-live-zstd-cluster-small.json",
+   "unsupported": []
+  },
+  "46e4173f756a21ba962a1df476fb26caf7f0d79ee12c751b211e3b6e9f223eb7": {
+   "file": "magpie-live-zstd-dev.json",
+   "unsupported": []
+  },
+  "707c9d1b2f5742c4f8c846d0944a2ec4fe58ee9291918c40ec0f2e33073682a1": {
+   "file": "magpie-live-zstd-heavy.json",
+   "unsupported": []
+  },
+  "f37075d64cd092b397793a53a2f0c3009d5d5696d4e751292b647e4906ebfbf5": {
+   "file": "magpie-live-zstd-small.json",
+   "unsupported": []
+  },
+  "848ddfa9ebc66b836975cfe573a488220848577de4c382b92d181c105cd736eb": {
+   "file": "magpie-lz4-dev.json",
+   "unsupported": []
+  },
+  "02aadd0412bf557a60c8e53760ccfaa9b1e02b8c034949502f059a204cbec5f0": {
+   "file": "magpie-lz4-heavy.json",
+   "unsupported": []
+  },
+  "989b737448da71b9fcea9678bb7c9c1ff035221cfb1827af432cbb71f2fb7dd7": {
+   "file": "magpie-lz4-small.json",
+   "unsupported": []
+  },
+  "eb33b36d671a71b4d213a1beeeb2a9c0984e3a1333b06046120522d0d54236cc": {
+   "file": "magpie-lz4fst-heavy.json",
+   "unsupported": []
+  },
+  "e2f1929eb03dd06cf445c381f7202c5d47e0b950418a9c9c9be3235fe0ef1d87": {
+   "file": "magpie-zstd-cluster-dev.json",
+   "unsupported": []
+  },
+  "45111b39617860399d6b74932e117c0ee692637528d05fe605be2d5599d463c9": {
+   "file": "magpie-zstd-dev.json",
+   "unsupported": []
+  },
+  "cc917fe45b7b5c00f7b87b8cba006cdd0ac83713fbae83a9ae43568197d91934": {
+   "file": "magpie-zstd-heavy.json",
+   "unsupported": [
+    "Q12",
+    "Q16b"
+   ]
+  },
+  "e397c0457ca28c2771f18d73d81774b9826896a42e0f5e89a5b6aed5ee28792a": {
+   "file": "magpie-zstd-real-swe-smith.json",
+   "unsupported": []
+  },
+  "4e190275d59c6a286cadd93fb17146910e6d5fe87ed89e6ae644a84ada11cc59": {
+   "file": "magpie-zstd-real-wildchat.json",
+   "unsupported": []
+  },
+  "5550a55ad5af91aadf95220450739b5fd602a76c42b946b1b4c240cd7fc7d02d": {
+   "file": "magpie-zstd-small.json",
+   "unsupported": [
+    "Q12",
+    "Q16b"
+   ]
+  },
+  "5e004d87a2a75f5033634f5249805f109c5737bd805efa8c09b2740e03d7af7b": {
+   "file": "magpie-zstd-t4-dev.json",
+   "unsupported": []
+  },
+  "f21a217a674d374e84c22990b75994fda0538bab7bbff437a424e5bb4cec2666": {
+   "file": "mastra-duckdb-api-dev.json",
+   "unsupported": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q8"
+   ]
+  },
+  "55c5ecdfc03bf3e940d36ea356493e5ecfb38e68d719ca3db2f94cef52e4a822": {
+   "file": "mastra-duckdb-api-small.json",
+   "unsupported": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q8"
+   ]
+  },
+  "83fb10be166b86f406b604adbc1ed43661b6dd7ecf86cfcd6d6200e3b6c1dfb1": {
+   "file": "openobserve-fts-dev.json",
+   "unsupported": []
+  },
+  "c2813e010e4636598e3a2a4113362f3fb4f58ed5fa4b692ac40c88671918ad9c": {
+   "file": "openobserve-fts-heavy.json",
+   "unsupported": []
+  },
+  "9787df36f20fceb5cf439ab3562fd2335405b52ee3bbdb57fd5fd6378c3a93ed": {
+   "file": "openobserve-fts-small.json",
+   "unsupported": []
+  },
+  "c3347f0bb389ed84d8edfe3164d6bbbcbb6078545fc68a6a267dcbae3e33fca2": {
+   "file": "paradedb-bm25-dev.json",
+   "unsupported": []
+  },
+  "d4a5b032067855b4951e622560846d1cc16b89f6d283d7e58c12f46433f153b7": {
+   "file": "paradedb-bm25-heavy.json",
+   "unsupported": []
+  },
+  "5a13e7cd5993e6e09624e0776aa44af54cd7b624124bbdffbb5cab22866921d7": {
+   "file": "paradedb-bm25-small.json",
+   "unsupported": []
+  },
+  "33ed53858b32613011cf3f94b067dcfb1e49f614f9fd3891dedb9b87658c66b7": {
+   "file": "postgres-gin-dev.json",
+   "unsupported": []
+  },
+  "70d148389d1e8f2e526625525b2b07f2231bd1d624dfec09f71618d77893b8de": {
+   "file": "postgres-gin-heavy.json",
+   "unsupported": []
+  },
+  "35c96ec291c69efcc40c7bd453c6fec2ec48725d7cb10f2b09429bea6efa5915": {
+   "file": "postgres-gin-small.json",
+   "unsupported": []
+  },
+  "513972a627e41f329de217a96601bb5eac98e7dbba0a01c96c850c6a56acdc10": {
+   "file": "quickwit-default-dev.json",
+   "unsupported": []
+  },
+  "cf7635f03ff6b482d6401854fc24a2cce4a642199c3b50e56556af0081036dcd": {
+   "file": "quickwit-default-heavy.json",
+   "unsupported": []
+  },
+  "6834d64bc6ec386ec380fd07a1cb9ff480e32c482f30b7e99be17c34ffabae15": {
+   "file": "quickwit-default-small.json",
+   "unsupported": []
+  },
+  "d001fa4a7624bca97c2bc1f18004d6fa22a6b667a6ae4857f1dd1056e7d82e1e": {
+   "file": "sqlite-fts5-dev.json",
+   "unsupported": []
+  },
+  "2dccc4154c879b47d7c3e3379967055d34166f9abac6192c7d381fc81244dedf": {
+   "file": "sqlite-fts5-heavy.json",
+   "unsupported": []
+  },
+  "1f6f271cfe9586ec85f1c3e9e3b471d9312a243233e796eb317bd23331b0a95f": {
+   "file": "sqlite-fts5-small.json",
+   "unsupported": []
+  },
+  "a46572e430c344c27cceff3bf7f3927cf317c681106c12747264851c33720485": {
+   "file": "tantivy-default-dev.json",
+   "unsupported": []
+  },
+  "1aae40aa86e1fce411ce0ed367d4566dd549d698263261c5ccb64f131391ede0": {
+   "file": "tantivy-default-heavy.json",
+   "unsupported": []
+  },
+  "8685353e3fbe7f6eca49bb1e6bdfc663399f9434df87da4eed80e8a787465e97": {
+   "file": "tantivy-default-small.json",
+   "unsupported": []
+  },
+  "4567f0d7f38e0c5a516911900dc4f5fbcf01a62650daf91cc95e25116207d3a0": {
+   "file": "tantivy-merged1-dev.json",
+   "unsupported": []
+  },
+  "e4f8c40e3f59ea27986eb312bef321c4bc51e51d33bde332cb277917e8e655ff": {
+   "file": "tantivy-merged1-small.json",
+   "unsupported": []
+  },
+  "da4b6d4dc80f061c14d8b3d6aca5ae4f90bc7363442138599999a157fe044be3": {
+   "file": "tantivy-ordered-dev.json",
+   "unsupported": []
+  },
+  "c55452d8177a7b76304293142cd49b7d352b5e67efada2f29fa3eaefeb69c8df": {
+   "file": "tantivy-ordered-heavy.json",
+   "unsupported": []
+  },
+  "a730a3f46665bb4aad450a979068840ad404195d9c462e65db37a5fe59984448": {
+   "file": "tantivy-ordered-small.json",
+   "unsupported": []
+  },
+  "077b3dc5f5728b2578273e7c3bad5e07a87a19eaa07bb6b416572901656d41a0": {
+   "file": "tantivy-shuffled-dev.json",
+   "unsupported": []
+  },
+  "0aa5d17f1611a89bea999df2d457757536f8e601046abefbf3b7d0f61d186126": {
+   "file": "tantivy-shuffled-heavy.json",
+   "unsupported": []
+  },
+  "b258dea1d096a1dddb50b4df760a43eb47bacf6eebac74f17d3b4f83857338fc": {
+   "file": "tantivy-shuffled-small.json",
+   "unsupported": []
+  }
+ }
+}

@@ -1,5 +1,18 @@
-# Only non-default setting. Default scan_memory_limit is 25% of the container (1 GiB of 4 GB):
-# every text query on heavy data (spans up to 256 KB) failed with "Exceeded memory limit".
+# Non-default settings of the standalone server (v1.3.1). Keys and comments checked in
+# https://raw.githubusercontent.com/GreptimeTeam/greptimedb/v1.3.1/config/standalone.example.toml
+# The [wal] sync_write of the variant fulltext-sync is set by run.sh (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE).
 [[region_engine]]
 [region_engine.mito]
+# Default scan_memory_limit is 25% of the container (1 GiB of 4 GB):
+# every text query on heavy data (spans up to 256 KB) failed with "Exceeded memory limit".
 scan_memory_limit = "75%"
+# Result caches off (ANU-70: a repeated query must compute its answer again). The example file says for each:
+# "Setting it to 0 to disable the cache." Page, SST-meta, vector and index content caches stay on (data caches).
+selector_result_cache_size = "0"
+range_result_cache_size = "0"
+prefilter_result_cache_size = "0"
+
+[region_engine.mito.index]
+# The cache of index results (row selections per predicate). Its comment does not say 0 disables it; the source does:
+# src/mito2/src/cache.rs at v1.3.1, `(self.index_result_cache_size != 0).then(|| IndexResultCache::new(..))`.
+result_cache_size = "0"

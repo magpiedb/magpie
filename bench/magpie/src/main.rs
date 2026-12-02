@@ -420,6 +420,70 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
 }
 
+/// Q4, strong check, value by value: the same rule as `checkQ4Trace` in bench/fair.mjs (keep the two the same).
+/// bench/q4-ref.mjs writes `<data>/q4-ref.ndjson`: the data lines of the traces in truth.q4_traces (run.sh makes it).
+/// Form: each line and each span read back become a serde_json `Value` object of the 14 fields of the data line
+/// (strings, integer numbers, null). `Value` equality is exact for these (a string is equal only byte for byte, a
+/// number only by its integer value), so it compares every value, not only the byte count: stronger than the old count
+/// check and than a compare of lengths, and the same as fair.mjs, which compares the same 14 values with ===.
+struct Q4Ref(BTreeMap<String, (u64, BTreeMap<String, Value>)>); // traceId -> (line bytes, spanId -> the data's span)
+impl Q4Ref {
+    fn load(data: &Path) -> Q4Ref {
+        // An empty sample would let Q4 pass with nothing checked (a loop over no traces): refuse it (bench/fair.mjs useQ4Ref).
+        let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json")).unwrap()).unwrap();
+        assert!(truth["q4_traces"].as_array().is_some_and(|a| !a.is_empty()), "{}: truth.q4_traces is empty, Q4 cannot be checked", data.display());
+        let f = data.join("q4-ref.ndjson");
+        let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (bench/magpie/run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
+        let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let v: Value = serde_json::from_str(line).unwrap();
+            let e = m.entry(v["traceId"].as_str().unwrap().to_string()).or_default();
+            e.0 += line.len() as u64 + 1;
+            e.1.insert(v["spanId"].as_str().unwrap().to_string(), v);
+        }
+        Q4Ref(m)
+    }
+    fn span_value(s: &Span) -> Value {
+        json!({
+            "traceId": s.trace_id, "userId": s.user_id, "spanId": s.span_id, "parentSpanId": s.parent_span_id,
+            "name": s.name, "spanType": s.kind, "model": s.model, "startedAt": s.started_at, "endedAt": s.ended_at,
+            "inputTokens": s.input_tokens, "outputTokens": s.output_tokens, "error": s.error, "input": s.input, "output": s.output,
+        })
+    }
+    /// Ok, or why the spans of trace `tr` (an entry of truth.q4_traces) are not the data's spans.
+    fn check(&self, spans: &[Span], tr: &Value) -> Result<(), String> {
+        let tid = tr["traceId"].as_str().unwrap();
+        let (want_n, want_bytes) = (tr["spans"].as_u64().unwrap(), tr["bytes"].as_u64().unwrap());
+        let Some((_, refs)) = self.0.get(tid).filter(|(b, r)| r.len() as u64 == want_n && *b == want_bytes) else {
+            return Err(format!("q4-ref.ndjson does not fit the truth for trace {tid}: delete it and run again"));
+        };
+        if spans.len() as u64 != want_n {
+            return Err(format!("MISMATCH trace {tid} got {} spans want {want_n}", spans.len()));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for s in spans {
+            let (Some(want), true) = (refs.get(&s.span_id), seen.insert(s.span_id.as_str())) else {
+                return Err(format!("MISMATCH trace {tid}: span {} is not in the trace or comes twice", s.span_id));
+            };
+            let got = Self::span_value(s);
+            for (k, w) in want.as_object().unwrap() {
+                if &got[k] != w {
+                    return Err(format!("MISMATCH trace {tid} span {}: {k} differs from the data", s.span_id));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every record says its status, as bench/fair.mjs: "ok" or "fail" (bench/report.mjs reads it, never the text of a
+/// note; a record of a new result file without a status shows FAIL). No query of this harness is declared unsupported.
+fn set_status(q: &mut serde_json::Map<String, Value>) {
+    for v in q.values_mut() {
+        v["status"] = json!(if v["ok"] == true { "ok" } else { "fail" });
+    }
+}
+
 fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> magpiedb::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
@@ -429,6 +493,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let q5_user = truth["params"]["Q5_USER"].as_str().unwrap().to_string();
     let q7_model = truth["params"]["Q7_MODEL"].as_str().unwrap().to_string();
 
+    let q4_ref = Q4Ref::load(data); // read before any timer starts
     let t_open = Instant::now();
     let store = Store::open(dir, opts(variant, true))?;
     let open_ms = ms(t_open);
@@ -465,9 +530,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             let t0 = Instant::now();
             let spans = store.get_trace(tr["traceId"].as_str().unwrap()).unwrap();
             bytes += spans.iter().map(|s| std::hint::black_box(&s.input).len() + std::hint::black_box(&s.output).len()).sum::<usize>();
-            t.push(ms(t0));
-            if spans.len() as u64 != tr["spans"].as_u64().unwrap() {
-                err = Some(format!("MISMATCH trace {} got {} spans want {}", tr["traceId"], spans.len(), tr["spans"]));
+            t.push(ms(t0)); // the timer of this trace stops here; the check below is not timed
+            if let Err(e) = q4_ref.check(&spans, tr) {
+                err = Some(e);
             }
         }
         (median(&t), t[0], t.iter().cloned().fold(0.0, f64::max), bytes, err)
@@ -537,11 +602,18 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         exp.sort();
         checks.push(("any_score".into(), l.count == want && got == exp, format!("find_traces(any_score {SCORE_NAME} >= {SCORE_MIN}) count={} want {want}", l.count)));
     }
+    // Every Q1..Q8 has a record; a missing one is a FAIL (bench/fair.mjs finishQueries).
+    for id in ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"] {
+        if !q.contains_key(id) {
+            q.insert(id.into(), json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "missing: the harness has no such query" }));
+        }
+    }
     let label = if is_live { format!("live-{variant}") } else { variant.to_string() };
     // A load with a mask policy (MAGPIE_MASK) is a row of its own in the tables.
     let label = if ing["mask"].is_null() { label } else { format!("{label}+mask") };
     // So is a load with the test switch that cuts long texts into pieces (ANU-72 build step 2).
     let label = if ing["cut_texts"] == true { format!("{label}+cut") } else { label };
+    set_status(&mut q);
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
@@ -575,7 +647,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-        println!("{k} ok={} cold={:.3} warm_med={:.3} {}", v["ok"], v["cold_ms"].as_f64().unwrap(), median(&warm), v["note"]);
+        let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
+        println!("{k} ok={} cold={} warm_med={shown} {}", v["ok"], v["cold_ms"], v["note"]);
     }
     for (n, ok, note) in &checks {
         println!("LIVE {n} ok={ok} {note}");
@@ -865,13 +938,14 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         "cut_texts": ext["cut_texts"],
         "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
+    set_status(result["queries"].as_object_mut().unwrap()); // the extra records too
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;
     for (k, v) in &q {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
         println!("{k} ok={} warm_med={shown} {}", v["ok"], v["note"]);
-        bad |= v["ok"] != true && !v["note"].as_str().unwrap_or("").starts_with("not supported");
+        bad |= v["ok"] != true; // no query is declared unsupported here: every failure exits 1, whatever its note says
     }
     if bad {
         eprintln!("at least one check returned a wrong answer");
