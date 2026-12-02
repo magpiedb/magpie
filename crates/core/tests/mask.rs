@@ -384,16 +384,23 @@ fn long_mailed(seed: u64, mails: &[String]) -> String {
 fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
     let ctx = |what: &str| format!("pointers, {durability:?}, {what}");
     let with = |mask| Options { durability, pieces: true, ..opts(mask) };
+    // The policy, and a rule whose replacement it matches again: a text masked a second time (a span of the log
+    // read back and masked again) shows in the text and in the counts. Every text of this test starts with it.
+    let policy = || {
+        let mut p = policy();
+        p.rules.push(MaskRule { replace: Some("zqmark+".into()), ..MaskRule::pattern("again", "zqmark") });
+        p
+    };
     let words: Vec<String> = [15, 16, 17].map(unique).to_vec();
     let mails: Vec<String> = words.iter().map(|w| format!("{w}@example.com")).collect();
-    let masked = |t: &str| mails.iter().fold(t.to_string(), |t, m| t.replace(m.as_str(), "[EMAIL]"));
+    let masked = |t: &str| mails.iter().fold(t.replace("zqmark", "zqmark+"), |t, m| t.replace(m.as_str(), "[EMAIL]"));
     // A text where a cut of the text as sent falls inside an address.
     let mut cutter = internals::Cutter::new(internals::TARGET);
     let over_a_cut = |t: &str, cutter: &mut internals::Cutter| {
         let ends: Vec<usize> = cutter.cut(t).pieces.iter().map(|p| p.0).collect();
         mails.iter().any(|m| t.match_indices(m.as_str()).any(|(at, _)| ends.iter().any(|e| *e > at && *e < at + m.len())))
     };
-    let owned = (1..500).map(|seed| long_mailed(seed, &mails)).find(|t| over_a_cut(t, &mut cutter)).expect("a text with a cut inside an address");
+    let owned = (1..500).map(|seed| format!("zqmark {}", long_mailed(seed, &mails))).find(|t| over_a_cut(t, &mut cutter)).expect("a text with a cut inside an address");
     let again = format!("{owned}{}", long_mailed(9_999, &["no address".to_string()]));
     let n_mails = |t: &str| mails.iter().map(|m| t.matches(m.as_str()).count() as u64).sum::<u64>();
     let write = |st: &Store| -> Result<()> {
@@ -420,7 +427,8 @@ fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
     let d = dir(&format!("pointers-masked-{durability:?}"));
     let st = Store::open(&d, with(Some(policy())))?;
     write(&st)?;
-    assert_eq!(st.mask_counts().unwrap().rules[0].masked, n_mails(&owned) + n_mails(&again), "{}", ctx("the addresses masked by the writes"));
+    let counts = |st: &Store| st.mask_counts().unwrap().rules.iter().map(|r| r.masked).collect::<Vec<u64>>();
+    assert_eq!(counts(&st), [n_mails(&owned) + n_mails(&again), 0, 0, 2], "{}", ctx("the addresses and marks masked by the writes"));
     let none_anywhere = |root: &Path, what: &str| {
         for w in &words {
             assert_eq!(holding(root, w), BTreeSet::new(), "{}", ctx(&format!("a secret is in a file {what}")));
@@ -455,7 +463,7 @@ fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
     st.upsert(vec![Span { input: owned.clone(), output: "a new output".into(), ..span("t1", "r", None, 1_000, "s1") }])?;
     st.commit()?;
     assert!(testing::rebuild_counts(&st)[1] >= 1, "{}", ctx("the upsert of an owner that is pointed to rebuilt no hour"));
-    assert_eq!(st.mask_counts().unwrap().rules[0].masked, n_mails(&owned), "{}", ctx("the addresses masked since the open: the upsert once"));
+    assert_eq!(counts(&st), [n_mails(&owned), 0, 0, 1], "{}", ctx("masked since the open: the upsert once"));
     masked_reads(&st, &d, "after the rebuild")?;
     st.close()?;
     none_anywhere(&d, "after the rebuild");
@@ -473,7 +481,7 @@ fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
             pointers_of_p(&st)?;
         }
         if mask.is_some() {
-            assert_eq!(st.mask_counts().unwrap().rules[0].masked, 0, "{}", ctx("the replay masked a span of the log again"));
+            assert_eq!(counts(&st), [0, 0, 0, 0], "{}", ctx("the replay masked a span of the log again"));
         }
         st.close()?;
         none_anywhere(&copy, "after a stop before the commit");
