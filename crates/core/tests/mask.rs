@@ -336,6 +336,151 @@ fn nothing_private_reaches_the_store() -> Result<()> {
     for durability in [Durability::Os, Durability::None] {
         nothing_private_with_rebuilds(&x, durability)?;
     }
+    // With pointers (ANU-72 change 3b-2).
+    for durability in [Durability::Os, Durability::None] {
+        nothing_private_with_pointers(durability)?;
+    }
+    Ok(())
+}
+
+/// How many segments of the store have this term in the dictionary of this field (`segments_with_term` in
+/// `delete.rs`): the dictionary is an FST, so the raw search of `holding` does not see a word in it.
+fn segments_with_term(root: &Path, field: &str, value: &str) -> usize {
+    let index = tantivy::Index::open_in_dir(root).unwrap();
+    let fld = index.schema().get_field(field).unwrap();
+    let mut n = 0;
+    for seg in index.searchable_segments().unwrap() {
+        let reader = tantivy::SegmentReader::open(&seg).unwrap();
+        n += usize::from(reader.inverted_index(fld).unwrap().terms().get(value.as_bytes()).unwrap().is_some());
+    }
+    n
+}
+
+/// A long text of made-up words that the cutter cuts, with an address of `mails` after every 37 words of the first
+/// 400 (the last piece, which a text sent again with more after it does not share, has none).
+fn long_mailed(seed: u64, mails: &[String]) -> String {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut out = String::new();
+    for i in 0..600 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.push_str(&format!("w{} ", x % 5000));
+        if i % 37 == 20 && i < 400 {
+            out.push_str(&format!("mail {} ", mails[i / 37 % mails.len()]));
+        }
+    }
+    out + "...\n"
+}
+
+/// `nothing_private_reaches_the_store` with pointers: span r of a trace has a long text with addresses in it, one
+/// of them over a cut of the text as it was SENT (so a mask that ran on the pieces, after the cut, would leave its
+/// two halves); span p of the same trace and hour sends that text again with more after it, so p points to the
+/// pieces of r and has W, stitches and a stored preview. No file holds a secret before the first commit, after it,
+/// after the close, after a stop before the commit (a replay by a store with no policy, and one with the policy,
+/// which masks nothing again), and no word list (the text, W, the stitches) has one. Then, opened again with the
+/// policy, an `upsert` of r: r is pointed to, so its hour is rebuilt, and the rebuild reads r back from the log:
+/// the policy counts the addresses of the `upsert` once (a read-back masked again would count them two times).
+fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
+    let ctx = |what: &str| format!("pointers, {durability:?}, {what}");
+    let with = |mask| Options { durability, pieces: true, ..opts(mask) };
+    let words: Vec<String> = [15, 16, 17].map(unique).to_vec();
+    let mails: Vec<String> = words.iter().map(|w| format!("{w}@example.com")).collect();
+    let masked = |t: &str| mails.iter().fold(t.to_string(), |t, m| t.replace(m.as_str(), "[EMAIL]"));
+    // A text where a cut of the text as sent falls inside an address.
+    let mut cutter = internals::Cutter::new(internals::TARGET);
+    let over_a_cut = |t: &str, cutter: &mut internals::Cutter| {
+        let ends: Vec<usize> = cutter.cut(t).pieces.iter().map(|p| p.0).collect();
+        mails.iter().any(|m| t.match_indices(m.as_str()).any(|(at, _)| ends.iter().any(|e| *e > at && *e < at + m.len())))
+    };
+    let owned = (1..500).map(|seed| long_mailed(seed, &mails)).find(|t| over_a_cut(t, &mut cutter)).expect("a text with a cut inside an address");
+    let again = format!("{owned}{}", long_mailed(9_999, &["no address".to_string()]));
+    let n_mails = |t: &str| mails.iter().map(|m| t.matches(m.as_str()).count() as u64).sum::<u64>();
+    let write = |st: &Store| -> Result<()> {
+        st.write(vec![Span { input: owned.clone(), ..span("t1", "r", None, 1_000, "s1") }, Span { input: again.clone(), ..span("t1", "p", Some("r"), 1_001, "s1") }])?;
+        Ok(())
+    };
+    let pointers_of_p = |st: &Store| -> Result<testing::SpanPieces> {
+        let p = testing::pieces_of(st)?.into_iter().find(|p| p.span_id == "p").expect("p is live");
+        assert!(p.texts[0].has_recipe && !p.pointers.is_empty() && !p.texts[0].stitches.is_empty() && p.texts[0].preview.is_some(), "{}", ctx("p has no pointer, stitch or stored preview"));
+        Ok(p)
+    };
+    // The control: no policy. The secrets are in the log or the spool, the files and the word lists.
+    let c = dir(&format!("pointers-control-{durability:?}"));
+    let st = Store::open(&c, with(None))?;
+    write(&st)?;
+    assert!(words.iter().all(|w| holding(&c, w).contains("log")), "{}", ctx("control: a secret is not in the log or the spool"));
+    st.commit()?;
+    let p = pointers_of_p(&st)?;
+    assert!(words.iter().any(|w| p.texts[0].words.contains(&w.to_lowercase())), "{}", ctx("control: no secret in the W of p"));
+    assert!(words.iter().all(|w| holding(&c, w).contains("store") && segments_with_term(&c, "input", w) >= 1), "{}", ctx("control: a secret is not stored"));
+    st.close()?;
+    std::fs::remove_dir_all(&c)?;
+
+    let d = dir(&format!("pointers-masked-{durability:?}"));
+    let st = Store::open(&d, with(Some(policy())))?;
+    write(&st)?;
+    assert_eq!(st.mask_counts().unwrap().rules[0].masked, n_mails(&owned) + n_mails(&again), "{}", ctx("the addresses masked by the writes"));
+    let none_anywhere = |root: &Path, what: &str| {
+        for w in &words {
+            assert_eq!(holding(root, w), BTreeSet::new(), "{}", ctx(&format!("a secret is in a file {what}")));
+        }
+    };
+    none_anywhere(&d, "before the first commit");
+    let stopped = dir(&format!("pointers-stopped-{durability:?}"));
+    copy_dir(&d, &stopped);
+    st.commit()?;
+    // (The masked text is cut in other places: what p shares of it, and so its W, is not that of the control.)
+    pointers_of_p(&st)?;
+    let masked_reads = |st: &Store, root: &Path, what: &str| -> Result<()> {
+        let all = reads(st)?;
+        assert!(words.iter().all(|w| !all.contains(middle(w))), "{}", ctx(&format!("a read returns a secret {what}")));
+        assert_eq!(st.get_span("t1", "p")?.map(|s| s.input), Some(masked(&again)), "{}", ctx(&format!("the text of p {what}")));
+        assert_eq!(st.get_span("t1", "r")?.map(|s| s.input), Some(masked(&owned)), "{}", ctx(&format!("the text of r {what}")));
+        for w in &words {
+            assert_eq!(st.count(&text(Text::contains(middle(w))))?, 0, "{}", ctx(&format!("a search finds a secret {what}")));
+            for field in ["input", "w_in", "x_in"] {
+                assert_eq!(segments_with_term(root, field, w), 0, "{}", ctx(&format!("{field} has a secret {what}")));
+            }
+        }
+        Ok(())
+    };
+    masked_reads(&st, &d, "after the first commit")?;
+    none_anywhere(&d, "after the first commit");
+    st.close()?;
+    none_anywhere(&d, "after the close");
+
+    // Again with the policy: an upsert of r, which p points to. Its hour is rebuilt, r is read back from the log.
+    let st = Store::open(&d, with(Some(policy())))?;
+    st.upsert(vec![Span { input: owned.clone(), output: "a new output".into(), ..span("t1", "r", None, 1_000, "s1") }])?;
+    st.commit()?;
+    assert!(testing::rebuild_counts(&st)[1] >= 1, "{}", ctx("the upsert of an owner that is pointed to rebuilt no hour"));
+    assert_eq!(st.mask_counts().unwrap().rules[0].masked, n_mails(&owned), "{}", ctx("the addresses masked since the open: the upsert once"));
+    masked_reads(&st, &d, "after the rebuild")?;
+    st.close()?;
+    none_anywhere(&d, "after the rebuild");
+
+    // After a stop before the first commit: a replay by a store with no policy, and by one with the policy.
+    for mask in [None, Some(policy())] {
+        let copy = dir(&format!("pointers-replay-{durability:?}-{}", mask.is_some()));
+        copy_dir(&stopped, &copy);
+        let st = Store::open(&copy, with(mask.clone()))?;
+        if durability == Durability::None {
+            assert_eq!(st.span_count(), 0, "{}", ctx("a spool is thrown away at the open"));
+        } else {
+            assert_eq!(st.span_count(), 2, "{}", ctx("the replay"));
+            masked_reads(&st, &copy, "after a stop before the commit")?;
+            pointers_of_p(&st)?;
+        }
+        if mask.is_some() {
+            assert_eq!(st.mask_counts().unwrap().rules[0].masked, 0, "{}", ctx("the replay masked a span of the log again"));
+        }
+        st.close()?;
+        none_anywhere(&copy, "after a stop before the commit");
+        std::fs::remove_dir_all(&copy)?;
+    }
+    std::fs::remove_dir_all(&d)?;
+    std::fs::remove_dir_all(&stopped)?;
     Ok(())
 }
 

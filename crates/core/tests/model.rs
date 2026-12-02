@@ -84,6 +84,8 @@ use serde_json::{json, Value};
 
 #[path = "shared/documents.rs"]
 mod documents;
+#[path = "shared/invariants.rs"]
+mod invariants;
 
 /// `MODEL_LOG=1`: print every operation (for minimizing a failure).
 macro_rules! log {
@@ -1414,12 +1416,20 @@ struct Gen {
     r2: Rng,
     /// The random numbers of the copies with other content (`other_copy`).
     r3: Rng,
+    /// The shapes of pointers (ANU-72 change 3b-2), in `cfg.cut` cases: a text that starts with an earlier long text
+    /// of its own trace, the same block twice in one text, the input of one span as the output of another, an
+    /// update with the same input and a new output (the parent pattern). An `Rng` of their own: `r` gives every
+    /// case the numbers it had (the texts of a cut case change, the calls do not).
+    r4: Rng,
+    /// The trace of the span whose texts are being made, and the long texts made before for each trace.
+    trace_now: Option<usize>,
+    own_longs: Vec<Vec<String>>,
 }
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 18] = [const { AtomicUsize::new(0) }; 18];
-const CUT_NAMES: [&str; 18] = [
+static CUTS: [AtomicUsize; 22] = [const { AtomicUsize::new(0) }; 22];
+const CUT_NAMES: [&str; 22] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1438,6 +1448,10 @@ const CUT_NAMES: [&str; 18] = [
     "prefix of one word of a cut text: found a span",
     "contains of one word of a cut text (without its first and last character): asked",
     "contains of one word of a cut text: found a span",
+    "long texts that start with an earlier long text of their own trace",
+    "long texts that hold the same block twice",
+    "spans whose input is the output of another span of the trace",
+    "updates with the same input and a new output (the parent pattern)",
 ];
 
 impl Gen {
@@ -1453,7 +1467,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5) }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -1465,6 +1479,13 @@ impl Gen {
         let longs = long_words();
         let history = !self.longs.is_empty() && self.r.chance(25);
         let mut s = if history { self.r.pick(&self.longs).clone() } else { String::new() };
+        // A history of its own trace (an agent sends it again): pointers. The loop below adds the same number of
+        // bytes after any start, so `r` is asked the same.
+        let own = self.trace_now.map(|ti| &self.own_longs[ti]).filter(|o| !o.is_empty() && self.r4.chance(45));
+        if let Some(own) = own {
+            s = self.r4.pick(own).clone();
+            CUTS[18].fetch_add(1, Ordering::Relaxed);
+        }
         let target = s.len() + *self.r.pick(&[300usize, 700, 1500, 3000, 6000]);
         let mut word_end = s.len();
         while s.len() < target {
@@ -1498,6 +1519,13 @@ impl Gen {
             }
             _ => false,
         };
+        // The same block twice in one text: pointers to the span itself.
+        if self.trace_now.is_some() && self.r4.chance(10) {
+            let block = s.clone();
+            s.push_str(self.r4.pick(SEPS));
+            s.push_str(&block);
+            CUTS[19].fetch_add(1, Ordering::Relaxed);
+        }
         let cut = self.cutter.cut(&s);
         for (i, n) in [1, (cut.pieces.len() >= 2) as usize, cut.pieces.len(), (cut.end < s.len()) as usize, history as usize, long_end as usize].into_iter().enumerate() {
             CUTS[i].fetch_add(n, Ordering::Relaxed);
@@ -1507,6 +1535,14 @@ impl Gen {
         } else {
             let i = self.r.below(8) as usize;
             self.longs[i] = s.clone();
+        }
+        if let Some(ti) = self.trace_now {
+            let own = &mut self.own_longs[ti];
+            if own.len() < 4 {
+                own.push(s.clone());
+            } else {
+                own[self.r4.below(4) as usize] = s.clone();
+            }
         }
         s
     }
@@ -1750,8 +1786,18 @@ impl Gen {
         self.end(&mut s);
         self.counts(&mut s);
         self.status(&mut s);
+        self.trace_now = Some(ti);
         s.input = self.text();
         s.output = self.text();
+        self.trace_now = None;
+        // The input of one span as the output of another of its trace (a reply that a later call sends again).
+        if self.cfg.cut && !live.is_empty() && self.r4.chance(15) {
+            let other = self.r4.pick(live);
+            if other.output.len() >= magpiedb::internals::CUT_FROM {
+                s.input = other.output.clone();
+                CUTS[20].fetch_add(1, Ordering::Relaxed);
+            }
+        }
         s.attributes = match self.r.below(6) {
             0 | 1 => None,
             2 => Some(Value::Null),
@@ -1928,8 +1974,16 @@ impl Gen {
                 }
                 9 => s.tags = (0..self.r.below(3)).map(|_| self.r.pick(TAGS).to_string()).collect(),
                 10 => {
-                    s.input = self.text();
-                    s.output = self.text();
+                    self.trace_now = self.tids.iter().position(|t| *t == s.trace_id);
+                    let (input, output) = (self.text(), self.text());
+                    self.trace_now = None;
+                    // The parent pattern: the same input and a new output.
+                    if self.cfg.cut && self.r4.chance(30) {
+                        CUTS[21].fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        s.input = input;
+                    }
+                    s.output = output;
                 }
                 11 => s.attributes = if self.r.chance(80) { Some(self.object(0)) } else { None },
                 12 => {
@@ -3476,6 +3530,14 @@ fn check_state(st: &Store, m: &State, tids: &[String], qs: &[Q]) -> Result<(), S
         check(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
         check_scan(st, m, q).map_err(|e| format!("{q:?}\n{e}"))?;
     }
+    // Check 2 of docs/DESIGN-PIECES.md 12.1 (ANU-72 change 3b-2): I1, I2, I3 and the form of the fields, on what the
+    // index says, in every store of a case that can hold pointers.
+    if PIECES_CHECK.get() {
+        let seen = invariants::check(st).map_err(|e| format!("THE INVARIANTS OF PIECES DO NOT HOLD: {e}"))?;
+        for (a, n) in PIECES_SEEN.iter().zip(seen) {
+            a.fetch_add(n, Ordering::Relaxed);
+        }
+    }
     Ok(())
 }
 
@@ -3916,6 +3978,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         true => Options { pieces: cfg.cut, ..opts_for(seed) },
         false => opts_for(seed),
     };
+    PIECES_CHECK.set(cfg.cut || opts.pieces);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
@@ -4235,6 +4298,40 @@ static JSON_MADE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 /// are (no pieces: every rebuilt one), and in their whole form (still with pieces).
 static REBUILT_DOCS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
+thread_local! {
+    /// The case of this thread can hold pointers (`Cfg::cut`, or the option on by the feature `pieces-default`):
+    /// `check_state` checks the invariants of pieces (`invariants::check`) in every store it is given.
+    static PIECES_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// What `invariants::check` saw in all the checks of this run (`invariants::Seen`).
+static PIECES_SEEN: [AtomicUsize; 10] = [const { AtomicUsize::new(0) }; 10];
+const SEEN_NAMES: [&str; 10] = [
+    "spans checked",
+    "texts with a pointer",
+    "pointer pieces",
+    "seams",
+    "stitches",
+    "glued pairs",
+    "stored previews",
+    "texts with a pointer and an empty W",
+    "texts of pointers only",
+    "two pointer pieces next to each other with two owners",
+];
+
+/// The counts of the pointer writer (`testing::PIECES_DONE`, all stores of this run) and of the invariant checks.
+/// Each is printed.
+fn print_pieces(test: &str) -> ([u64; 20], [usize; 10]) {
+    let done = testing::PIECES_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in testing::PIECE_NAMES.iter().zip(done) {
+        eprintln!("{test}, the pointer writer: {name}: {n}");
+    }
+    let seen = PIECES_SEEN.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in SEEN_NAMES.iter().zip(seen) {
+        eprintln!("{test}, the invariant checks saw: {name}: {n}");
+    }
+    (done, seen)
+}
+
 /// The least number of spans read back and compared, for each of the first five names of `READ_BACK_NAMES`, in
 /// `model_small` and in `model_cut`.
 const READ_BACK_FLOOR: u64 = 30;
@@ -4403,6 +4500,7 @@ impl Gen {
         let longer = |g: &mut Gen, t: String| if g.r3.chance(85) { t + &" more words".repeat(KEPT_PREVIEW_CHARS / 10) } else { t };
         match form {
             0 => {
+                let (was_root, name) = (s.parent_span_id.is_none(), s.name.clone());
                 s.name = tag(self);
                 // Sometimes other texts too: the read of a tied copy at a commit must hold it to the fact part.
                 if self.r3.chance(40) {
@@ -4418,6 +4516,12 @@ impl Gen {
                         Some(_) => None,
                         None => Some("ghost".into()),
                     };
+                }
+                // Two roots with one start keep one name: a root filter that needs the spans takes any copy of the
+                // root, not the least (D140): ANU-81, `tests/copies.rs` `a_root_filter_takes_the_least_copy_of_the_root`.
+                // (Found when the texts of the cut cases changed, ANU-72 change 3b-2: seed 5013.)
+                if was_root && s.parent_span_id.is_none() {
+                    s.name = name;
                 }
                 if self.r3.chance(30) {
                     s.ended_at = self.r3.chance(50).then(|| s.started_at.saturating_add(self.r3.below(5000) as i64));
@@ -4734,6 +4838,9 @@ fn model_cut() {
     print_deletes("model_cut");
     let scans = print_scans("model_cut");
     let back = print_read_back("model_cut");
+    let (done, seen) = print_pieces("model_cut");
+    let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_cut, {}: {}", testing::REBUILD_NAMES[1], rebuilt[1]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans of stores with cut texts were read back by their references and compared, of a kind: {back:?}");
     if std::env::var_os("MODEL_SEED").is_none() {
         // Each mode of a text condition was answered by the scan search of a store with cut texts, and the answer
@@ -4743,6 +4850,18 @@ fn model_cut() {
         // This test alone (2026-12-01): see the lines it prints.
         assert!(n[0] >= 500 && n[1] * 2 >= n[0] && n[2] >= 2 * n[0] && n[3] >= 100 && n[0] - n[3] >= 100 && n[4] >= 100 && n[5] >= 80, "the generator makes too few long texts of a kind: {n:?}");
         assert!((6..18).step_by(2).all(|i| n[i] >= 100 && n[i + 1] * 2 >= n[i]), "too few queries over a cut of a kind, or too few of them find a span: {n:?}");
+        // Check 4 of docs/DESIGN-PIECES.md 12.1 (ANU-72 change 3b-2): a store that makes no pointer passes checks 1 to
+        // 3, so the seeds must make pointers, stitches, hard cases of each row of 3.7 and rebuilds, and texts written
+        // whole because the trace does not share. This test alone (2026-12-02): see the lines it prints; a floor is
+        // about half of it.
+        assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..]);
+        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35)] {
+            assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
+        }
+        for (i, floor) in [(1, 350), (2, 850), (4, 250), (6, 300), (7, 45), (8, 200), (9, 14)] {
+            assert!(seen[i] >= floor, "the invariant checks saw too few of {:?}: {} (floor {floor})", SEEN_NAMES[i], seen[i]);
+        }
+        assert!(rebuilt[1] >= 15, "too few trace hours rebuilt in the stores of model_cut: {}", rebuilt[1]);
     }
 }
 
@@ -4769,6 +4888,7 @@ fn model_rebuild() {
     let docs = [0, 1].map(|i| REBUILT_DOCS[i].load(Ordering::Relaxed));
     eprintln!("model_rebuild, documents compared with the control store's as they are (no pieces): {}; in their whole form (with pieces): {}", docs[0], docs[1]);
     print_read_back("model_rebuild");
+    let (done, seen) = print_pieces("model_rebuild");
     print_drops("model_rebuild");
     print_deletes("model_rebuild");
     if std::env::var_os("MODEL_SEED").is_none() {
@@ -4778,7 +4898,10 @@ fn model_rebuild() {
         for (i, floor) in [(0, 300), (1, 300), (2, 300), (3, 300), (4, 30), (5, 300), (10, 20)] {
             assert!(n[i] >= floor, "too few of {:?} in the stores of model_rebuild: {} (floor {floor})", testing::REBUILD_NAMES[i], n[i]);
         }
-        assert!(docs[0] >= 1_500 && docs[1] >= 80, "too few documents were compared with the control store's: {docs:?}");
+        // (Change 3b-2, 2026-12-02: 59 documents with pieces in the whole run. Fewer than with the cut switch of
+        // gate 3a: a rebuilt hour is PLAIN from then on, and a trace that the writer did not know from its first
+        // span writes whole texts, docs/DESIGN-PIECES.md 3.4 and 3.7.)
+        assert!(docs[0] >= 1_500 && docs[1] >= 30, "too few documents were compared with the control store's: {docs:?}");
     }
 }
 

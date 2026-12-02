@@ -698,3 +698,96 @@ fn deletes_and_purges_race_with_writes() -> Result<()> {
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
+
+/// The secrets of POINTERS are gone after a purge (docs/DESIGN-PIECES.md 12.3; ANU-72 change 3b-2), for `Os`,
+/// `Disk` and `None` (the spool), with LZ4 so that a raw search of the files sees the stored text. The writer makes
+/// the pointers (pieces on, no dirty mark). Span r owns a text; span p of the same trace and hour sends it again
+/// with more after it, so p points to the pieces of r. The secret is:
+/// - `preview`: the first word of the text: in r's first piece and in p's stored preview (`pv_in`: a pointer starts
+///   at character 0);
+/// - `pointed`: inside a piece of r that p points to;
+/// - `wonly`: in a piece of r that p points to and not in p's own text: a word of p's W (`w_in`);
+/// - `stitched`: after every 12 words, so that it is in the stitch of a seam of p (`x_in`);
+/// - `pend`: in a span with pointers that was accepted and not committed when the delete came (the log, the spool);
+/// - the user id and the trace id.
+/// Then an `upsert` of p with another end: the old p, with its pointer fields, is a dead document. After
+/// `delete_user` and `purge_deleted`: no segment has a deleted document, no file holds a secret, and no word list
+/// has one: the text fields, W, the stitches.
+#[test]
+fn the_bytes_of_pointed_pieces_are_gone_after_a_purge() -> Result<()> {
+    for durability in [Durability::Os, Durability::Disk, Durability::None] {
+        bytes_of_pointed_pieces_gone(durability)?;
+    }
+    Ok(())
+}
+
+fn bytes_of_pointed_pieces_gone(durability: Durability) -> Result<()> {
+    let ctx = format!("pointed pieces, {durability:?}");
+    let d = dir(&format!("bytes-pointers-{durability:?}"));
+    let dirty_was = testing::DIRTY.replace(0);
+    let st = Store::open(&d, Options { compression: Compression::Lz4, pieces: true, ..manual(durability) });
+    testing::DIRTY.set(dirty_was);
+    let st = st?;
+    // A store of its own: the tags of the first store of `the_bytes_are_gone_after_a_purge` (`unique` has no word
+    // after tag 17).
+    let [preview, pointed, wonly, stitched, pend, uid, tid, keep] = [1, 2, 3, 4, 5, 6, 7, 8].map(unique);
+    let others = |from: i64| -> Vec<Span> { (from..from + 100).map(|i| span(&format!("k{i}"), "r", None, i, "keeper", Some("ks"), &format!("{keep} n{i}"))).collect() };
+    st.write(others(0))?;
+    st.commit()?;
+    let owned = format!("{preview} {}", long_with(7, &[&pointed, &wonly], Some(&stitched)));
+    let again = |seed: u64| format!("{owned}{}", long_with(seed, &[], None));
+    st.write(vec![span(&tid, "r", None, 500, &uid, None, &owned), span(&tid, "p", Some("r"), 501, &uid, None, &again(30))])?;
+    st.write(others(100))?;
+    st.commit()?;
+
+    // What is stored: p points to r, with W, a stitch and a stored preview that hold the secrets.
+    let pieces = testing::pieces_of(&st)?;
+    let p = pieces.iter().find(|p| p.trace_id == tid && p.span_id == "p").expect("p is live");
+    let t = &p.texts[0];
+    assert!(t.has_recipe && !p.pointers.is_empty(), "{ctx}: p has no pointer");
+    assert!(t.words.contains(&wonly) && t.words.contains(&pointed), "{ctx}: the W of p has not the words of the pieces it points to ({} words)", t.words.len());
+    assert!(!t.stitches.is_empty(), "{ctx}: p has no stitch");
+    assert!(t.preview.as_ref().is_some_and(|pv| pv.starts_with(&preview)), "{ctx}: p has no stored preview with the first word");
+    for (field, value) in [("input", &pointed), ("input", &wonly), ("input", &preview), ("w_in", &wonly), ("w_in", &pointed), ("x_in", &stitched)] {
+        assert!(segments_with_term(&d, field, value) >= 1, "{ctx}: {field} has not the term before the delete");
+    }
+    assert!(holding(&d, &preview).contains("store") && holding(&d, &pointed).contains("store"), "{ctx}: the raw search does not see the stored text");
+    assert_eq!(st.get_span(&tid, "p")?.map(|s| s.input), Some(again(30)), "{ctx}: the text of p");
+
+    // A new version of p: the old one, with its pointer fields, dies.
+    st.upsert(vec![span(&tid, "p", Some("r"), 501, &uid, None, &again(31))])?;
+    st.write(others(200))?;
+    st.commit()?;
+    assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs >= 1), "{ctx}: the old p is not a dead document: {:?}", st.segments()?);
+    assert_eq!(st.get_span(&tid, "p")?.map(|s| s.input), Some(again(31)), "{ctx}: the text of the new p");
+    // Accepted and not committed when the delete comes: a span that would point to r.
+    st.write(vec![span(&tid, "q", Some("r"), 502, &uid, None, &format!("{owned}{pend} {}", long_with(32, &[], None)))])?;
+    assert!(holding(&d, &pend).contains("log"), "{ctx}: the pending span is in no file of the log or the spool");
+
+    let r = st.delete_user(&uid)?;
+    assert!(report(1, 3, 0, &r), "{ctx}: {r:?}");
+    assert_eq!((st.count(&user(&uid))?, st.get_trace(&tid)?.len()), (0, 0));
+    let p = st.purge_deleted()?;
+    assert!(p.segments_with_deleted == 0 && p.docs_removed >= 3, "{ctx}: {p:?}");
+    assert!(st.segments()?.iter().all(|s| s.deleted_docs == 0), "{ctx}: {:?}", st.segments()?);
+    for s in [&preview, &pointed, &wonly, &stitched, &pend, &uid, &tid] {
+        assert_eq!(holding(&d, s), BTreeSet::new(), "{ctx}: {s} is still in a file after the purge");
+    }
+    for field in ["input", "output", "w_in", "w_out", "x_in", "x_out"] {
+        for value in [&preview, &pointed, &wonly, &stitched, &pend] {
+            assert_eq!(segments_with_term(&d, field, value), 0, "{ctx}: {field} still has a term after the purge");
+        }
+    }
+    for (field, value) in [("user_id", &uid), ("trace_id", &tid), ("tr_id", &tid), ("tr_user", &uid)] {
+        assert_eq!(segments_with_term(&d, field, value), 0, "{ctx}: {field} still has the term after the purge");
+    }
+    assert_eq!((st.count(&words(&keep))?, st.span_count(), st.trace_count()), (300, 300, 300), "{ctx}");
+    whole(&st, &ctx)?;
+    st.close()?;
+    for sub in ["wal", "spool"] {
+        let left: u64 = std::fs::read_dir(d.join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        assert_eq!(left, 0, "{ctx}: bytes in {sub}/ after the close");
+    }
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}

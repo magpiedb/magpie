@@ -19,8 +19,10 @@ use std::collections::{BTreeSet, HashMap};
 use magpiedb::testing::SpanPieces;
 use magpiedb::{internals, testing, Store, KEPT_PREVIEW_CHARS};
 
-/// What one check saw: [spans, texts with a pointer, pointer pieces, seams, stitches, glued pairs, stored previews].
-pub type Seen = [usize; 7];
+/// What one check saw: [spans, texts with a pointer, pointer pieces, seams, stitches, glued pairs, stored previews,
+/// texts with a pointer and an empty W, texts of pointers only, two pointer pieces next to each other with two
+/// owners].
+pub type Seen = [usize; 10];
 
 fn words(text: &str) -> Vec<(u32, String)> {
     let mut a = internals::analyzer();
@@ -44,8 +46,8 @@ fn raw(text: &str) -> Vec<(u32, u32)> {
 pub fn check(st: &Store) -> Result<Seen, String> {
     let spans: Vec<SpanPieces> = testing::pieces_of(st).map_err(|e| e.to_string())?;
     let hour = |at: i64| at.div_euclid(3_600_000);
-    // (trace, hour, number) -> (the text of the piece, how many live documents own it).
-    let mut owner: HashMap<(String, i64, u64), (String, usize)> = HashMap::new();
+    // (trace, hour, number) -> (the text of the piece, how many live documents own it, the span id of the last).
+    let mut owner: HashMap<(String, i64, u64), (String, usize, String)> = HashMap::new();
     // (trace, hour, number) -> the next number is glued to it: the next own piece of the same text, no gap between.
     let mut glued: BTreeSet<(String, i64, u64)> = BTreeSet::new();
     for sp in &spans {
@@ -61,8 +63,8 @@ pub fn check(st: &Store) -> Result<Seen, String> {
                 return Err(format!("span {:?} of trace {:?}: {} own numbers, {} own values, {} ends", sp.span_id, sp.trace_id, t.own.len(), t.own_texts.len(), t.ends.len()));
             }
             for (k, n) in t.own.iter().enumerate() {
-                let e = owner.entry((sp.trace_id.clone(), hour(sp.started_at), *n)).or_insert((t.own_texts[k].clone(), 0));
-                e.1 += 1;
+                let e = owner.entry((sp.trace_id.clone(), hour(sp.started_at), *n)).or_insert((t.own_texts[k].clone(), 0, String::new()));
+                (e.1, e.2) = (e.1 + 1, sp.span_id.clone());
                 if k + 1 < t.own.len() && !t.ends[k].1 {
                     glued.insert((sp.trace_id.clone(), hour(sp.started_at), *n));
                 }
@@ -72,7 +74,7 @@ pub fn check(st: &Store) -> Result<Seen, String> {
             }
         }
     }
-    let mut seen: Seen = [0; 7];
+    let mut seen: Seen = [0; 10];
     for sp in &spans {
         seen[0] += 1;
         let at = |w: &str| format!("span {:?} of trace {:?} (start {}), {w}", sp.span_id, sp.trace_id, sp.started_at);
@@ -97,10 +99,14 @@ pub fn check(st: &Store) -> Result<Seen, String> {
             seen[1] += has_pointer as usize;
             // I1, and the text of each piece of the recipe.
             let mut texts: Vec<&str> = Vec::with_capacity(t.recipe.len());
+            let mut owners: Vec<&str> = Vec::with_capacity(t.recipe.len());
             for (i, n) in t.recipe.iter().enumerate() {
                 match owner.get(&(sp.trace_id.clone(), hour(sp.started_at), *n)) {
-                    Some((text, 1)) => texts.push(text),
-                    Some((_, k)) => return Err(at(&format!("{field}: I1: piece {n} has {k} live owners in its trace and hour"))),
+                    Some((text, 1, id)) => {
+                        texts.push(text);
+                        owners.push(id);
+                    }
+                    Some((_, k, _)) => return Err(at(&format!("{field}: I1: piece {n} has {k} live owners in its trace and hour"))),
                     None => return Err(at(&format!("{field}: I1: piece {n} (place {i}) has no live owner in its trace and hour"))),
                 }
                 if not_own[i] {
@@ -133,6 +139,9 @@ pub fn check(st: &Store) -> Result<Seen, String> {
             let want: Vec<String> = pointer_words.difference(&own_words).cloned().collect();
             let mut got = t.words.clone();
             got.dedup();
+            seen[7] += (has_pointer && want.is_empty()) as usize;
+            seen[8] += (has_pointer && t.own.is_empty()) as usize;
+            seen[9] += (1..t.recipe.len()).filter(|i| not_own[i - 1] && not_own[*i] && owners[i - 1] != owners[*i]).count();
             if got != want {
                 return Err(at(&format!("{field}: I2: W has {} words, the pointer pieces give {} ({:?} .. / {:?} ..)", got.len(), want.len(), &got[..got.len().min(3)], &want[..want.len().min(3)])));
             }
