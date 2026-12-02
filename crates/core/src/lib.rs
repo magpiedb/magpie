@@ -38,6 +38,7 @@ mod tokenizer;
 mod trace;
 mod wal;
 
+pub use json::MAX_JSON_DEPTH;
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
@@ -74,6 +75,33 @@ pub mod internals {
     /// reads JSON of a client into a `Value` uses this.
     pub fn plain_json(text: &str) -> serde_json::Result<serde_json::Value> {
         crate::json::from_str(text)
+    }
+
+    /// The same reader for a field of a struct of this repo that must hold JSON of a client as a `Value`:
+    /// `#[serde(deserialize_with = "magpiedb::internals::plain_value")]`, or called from a function of that kind.
+    pub fn plain_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<serde_json::Value, D::Error> {
+        serde::de::DeserializeSeed::deserialize(crate::json::Plain, d)
+    }
+
+    /// A JSON array of spans or scores that a caller of a package gives (`write`, `upsert`, `writeScores` of the
+    /// Node and Python packages) -> core values. The error names the item: `span 3: unknown field ...`.
+    ///
+    /// The text is read STRAIGHT into the values, never into `serde_json::Value` first: the reader of `Value`
+    /// takes a reserved key in its own way in some builds (json.rs), so the attributes of a span changed before
+    /// the store saw them (the Node package did that). Only a text that could not be read is read a second time,
+    /// with the plain reader, item by item, to name the item in the error.
+    pub fn items<T: serde::de::DeserializeOwned>(arg: &str, what: &str) -> Result<Vec<T>, String> {
+        let err = match serde_json::from_str::<Vec<T>>(arg) {
+            Ok(items) => return Ok(items),
+            Err(e) => e.to_string(),
+        };
+        let Ok(serde_json::Value::Array(items)) = crate::json::from_str(arg) else {
+            return Err(format!("expected an array of {what} objects: {err}"));
+        };
+        for (i, v) in items.into_iter().enumerate() {
+            serde_json::from_value::<T>(v).map_err(|e| format!("{what} {i}: {e}"))?;
+        }
+        Err(err)
     }
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.

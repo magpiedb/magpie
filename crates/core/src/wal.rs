@@ -513,7 +513,7 @@ impl Wal {
 
     /// The reader of the references that this log gives.
     pub fn read_back(&self) -> ReadBack {
-        ReadBack { wal: self.dir.clone(), spool: self.files_dir.clone(), spool_from: self.spool_from, open: None, fail_reads: testing::FAIL_READS.get() }
+        ReadBack { wal: self.dir.clone(), spool: self.files_dir.clone(), spool_from: self.spool_from, open: None, fail_reads: testing::FAIL_READS.get(), wrong_reads: testing::WRONG_READS.get() }
     }
 
     /// The running writer read back bytes of a record that it appended itself, and they are not what it wrote
@@ -557,6 +557,9 @@ pub(crate) struct ReadBack {
     open: Option<(u64, File)>,
     /// `testing::FAIL_READS`: a bit for each of the next read calls; a call whose bit is set fails.
     fail_reads: u32,
+    /// `testing::WRONG_READS`: a bit for each of the next read calls; a call whose bit is set gets its bytes with
+    /// one bit changed (the file is not touched).
+    wrong_reads: u32,
 }
 
 #[cfg(unix)]
@@ -581,8 +584,8 @@ impl ReadBack {
 
     /// One try.
     fn once(&mut self, r: &Ref) -> std::result::Result<Vec<u8>, Bad> {
-        let fail = self.fail_reads & 1 == 1;
-        self.fail_reads >>= 1;
+        let (fail, wrong) = (self.fail_reads & 1 == 1, self.wrong_reads & 1 == 1);
+        (self.fail_reads, self.wrong_reads) = (self.fail_reads >> 1, self.wrong_reads >> 1);
         if fail {
             return Err(Bad::Call(std::io::Error::other("testing::FAIL_READS")));
         }
@@ -603,6 +606,9 @@ impl ReadBack {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(Bad::Call(e)),
             }
+        }
+        if wrong && !bytes.is_empty() {
+            bytes[0] ^= 1;
         }
         if crc32fast::hash(&bytes) != r.crc {
             return Err(Bad::Bytes("the checksum of the bytes is not the checksum of the span that was written".into()));
@@ -864,6 +870,13 @@ mod tests {
         assert!(matches!(back.read(&refs[3].0), (Ok(_), true)));
         back.fail_reads = 3;
         assert!(matches!(back.read(&refs[3].0), (Err(Bad::Call(_)), true)));
+        // Wrong bytes in the first try, the span in the second: the span, with the second try said.
+        back.wrong_reads = 1;
+        let (got, again) = back.read(&refs[3].0);
+        assert_eq!((got.ok().map(|b| serde_json::from_slice::<Span>(&b).unwrap()), again), (Some(refs[3].1.clone()), true));
+        // Wrong bytes in both tries: damage, though the file is good.
+        back.wrong_reads = 3;
+        assert!(matches!(back.read(&refs[3].0), (Err(Bad::Bytes(why)), true) if why.contains("checksum")));
         // A byte of the span changed on disk.
         let (r, path) = (refs[4].0, back.path(&refs[4].0));
         let mut bytes = fs::read(&path).unwrap();

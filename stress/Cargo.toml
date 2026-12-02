@@ -8,5 +8,8 @@ publish = false
 [dependencies]
 magpiedb = { path = "../crates/core" }
 serde.workspace = true
-serde_json.workspace = true
+# raw_value on purpose: this tool then runs the engine in a build where the reader of `serde_json::Value` takes a
+# reserved key in its own way, as `magpie-server` does through axum. The crash test writes such keys
+# (`with_json`): the engine must give them back as written. This tool's own code reads no span with that reader.
+serde_json = { workspace = true, features = ["raw_value"] }
 libc = "0.2"

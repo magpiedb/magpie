@@ -16,7 +16,6 @@ use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 
 type Res<T> = std::result::Result<T, String>;
 
@@ -174,18 +173,11 @@ fn parse<T: DeserializeOwned>(arg: &str) -> Res<T> {
     serde_json::from_str(arg).map_err(|e| e.to_string())
 }
 
-/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The array is parsed straight
-/// to `T` (twice as fast as through `Value`); only a failed parse is done again, item by item, to find the item.
+/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The one reader of the
+/// engine for this: the array is parsed straight to `T` (twice as fast as through `Value`, and no value changes
+/// on the way); only a failed parse is done again, item by item, to find the item.
 fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
-    let err = match serde_json::from_str(arg) {
-        Ok(v) => return Ok(v),
-        Err(e) => e.to_string(),
-    };
-    let items: Vec<Value> = parse(arg).map_err(|e| format!("expected an array of {what} objects: {e}"))?;
-    for (i, v) in items.into_iter().enumerate() {
-        serde_json::from_value::<T>(v).map_err(|e| format!("{what} {i}: {e}"))?;
-    }
-    Err(err)
+    magpiedb::internals::items(arg, what)
 }
 
 // Spans, scores, queries and results are the magpiedb types and their JSON shape (camelCase, unknown fields

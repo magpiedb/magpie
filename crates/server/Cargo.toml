@@ -33,6 +33,10 @@ ring = "0.17"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+# The tests are built with `raw_value` of `serde_json` on, whatever axum asks for: with it the reader of
+# `serde_json::Value` takes a reserved key in its own way, and JSON of a client must still be read as it is
+# (magpiedb `internals::plain_json`; `crates/core/AGENTS.md`, "JSON").
+serde_json = { workspace = true, features = ["raw_value"] }
 
 # The S3 tests start a MinIO and servers as processes, one test after another, and say SKIPPED when there is no
 # MinIO binary: they have their own `main`.

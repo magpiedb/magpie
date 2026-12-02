@@ -3292,7 +3292,7 @@ Once, with the switches off: Node 273 of 273 (`npm ci && npm run build && npm te
 - The privacy tests of the design's 12.3 for the spool (`the_bytes_are_gone_after_a_purge`, `nothing_private_reaches_the_store` with the spool as a named place) are in the list of change 3a-2. Those two tests use `Durability::Os`, so they have no spool: that they pass with the cut switch on says nothing about the spool (the first text of this section said it did). The spool has its own test since the review: `the_spool_holds_masked_text_and_is_purged`.
 - One machine, macOS. Linux by the same system calls, not run. Windows not built (`read_at` has a Windows form that was not compiled).
 
-**Decisions: D98 to D106.**
+**Decisions: D98 to D107** (D107 after the second review).
 
 ### F62, after the review of change 3a-1 (2026-12-02): four findings, all closed; the first one was also a bug of `magpie-server` on `main`
 
@@ -3356,4 +3356,83 @@ Once, with the switches off: Node 273 of 273, Python 24 of 24 (both read the sha
 - "Wrong bytes in ANY try leave the mark": a second try that READS the span gives the span, also when the first try got wrong bytes. The retry of the design is for that case, and the span is there. Wrong bytes win over a failed call, in both orders.
 - "Take the feature out" was not enough for `magpie-server` (axum), so the store also reads its values with its own reader.
 
-**Not done, limits.** Nothing timed. `open_on` does not look for the mark (a local folder too: it opens a commit, not a store folder). A real power cut and a real full disk were not made. `magpie-stress crash` has no attributes. The server still reads the body of `/v1/scores` into `Value`s first (`write_scores` in `api.rs`): every field of a score is a text or a number, so no value of a score can change; a body with the reserved key in it is refused, with another error text. With `arbitrary_precision` on in a build no store opens (by `check_build`; not run: the workspace does not build with it). One machine, macOS.
+**Not done, limits.** Nothing timed. `open_on` does not look for the mark (a local folder too: it opens a commit, not a store folder). A real power cut and a real full disk were not made. `magpie-stress crash` has no attributes. (The first text of this part said that a body of `/v1/scores` with the reserved key is refused. That was false: the server read the body into `Value`s first, and a score whose value was the object `{"$serde_json::private::RawValue":"0.5"}` was stored as 0.5. Closed after the second review, below.) With `arbitrary_precision` on in a build no store opens (by `check_build`; not run: the workspace does not build with it). One machine, macOS.
+
+### F62, after the second review of change 3a-1 (2026-12-02): the reserved key at three more ways in, a depth rule, and a crash test that writes JSON values
+
+The second review of `f5c95c6..a665178` found findings 2, 3 and 4 of the first review closed, the new reader of JSON equal to `serde_json` without the feature on 18,051 inputs, and a store of `main` read back to the same export bytes. It still said: do not merge. Each point is closed here with a test that was SEEN TO FAIL before the fix. Code at `37bdc5e`. No number is a time.
+
+| # | Point | The test, and what it showed before the fix | The fix |
+|---|---|---|---|
+| 1 | The LangSmith import read the JSON TEXT columns of a run (`inputs`, `outputs`, `extra`, `events`, `feedback_stats`) with the reader of `serde_json::Value` | `the_json_text_of_a_run_is_read_as_it_is` (`crates/server/src/import/langsmith.rs`): the events of the run were lost (the text could not be read); the reviewer's case gave `[1]` for `[{"$serde_json::private::RawValue":"1"}]` | The plain reader of the engine (`internals::plain_json`) |
+| 2 | The Node package read the spans of a `write` into `serde_json::Value` first; in a build with `raw_value` on (a build of the whole workspace) the attributes changed before the engine saw them | `the_items_of_a_package_call_are_read_straight_into_spans` (`crates/core/src/json.rs`; the tests of the engine are built with `raw_value` on), on the code of the Node package moved into the engine unchanged: the whole call was refused ("expected raw value"), or `{"nested":1}` for the reviewer's case | One reader for both packages, in the engine: `internals::items`, straight into the values. A span object with one key two times is now refused by the Node package too (the Python package did that already) |
+| 3 | `/v1/scores` read its body into `Value`s first: `{"value": {"$serde_json::private::RawValue":"0.5"}}` was stored as the score 0.5 | `a_score_whose_value_is_an_object_is_refused` (`crates/server/tests/server.rs`): 200, `{"written":1}` | The scores of the body are read with the plain reader (`internals::plain_value`); the object then fails the typed read: 400 |
+| 5 | A span can be accepted that the write log cannot read back (also on `main`) | `a_span_nested_deeper_than_64_levels_is_refused_before_the_log` (`tests/references.rs`): a span with attributes 125 levels deep was accepted, and the store after a crash: "record 2 is whole but cannot be read (recursion limit exceeded)" | The depth rule, D107 |
+| 5b | Found on the way, the same on `main`: a delete by a filter 126 levels deep (`not` in `not`) | `a_delete_filter_nested_too_deep_is_refused_before_the_log` (a child process stops between the two commits of the delete): the store did not open, "record 2 is whole but cannot be read (recursion limit exceeded)" | The same rule for the JSON of a delete, before its record |
+| 6 | `magpie-stress crash` wrote no attributes and no events | With the old reader of attributes put back and the new values: "reopen with writer failed after kill -9 ... record 85 is whole but cannot be read" at the first kill. Before this change the same reader passed the crash test | `with_json` in `stress/src/main.rs`; the tool is built with `raw_value` on |
+| 7 | Tests that were missing | `wrong_bytes_then_a_good_read_give_the_span` (the span, no mark, the retry counted); `tests/build_check.rs` (a build with an incompatible feature opens no store) | Tests only: the code was right. The comment of `read_span` that said "two times" is corrected |
+
+**The depth rule (D107).** `attributes` and `events` of a span that comes in: at most 64 levels (`MAX_JSON_DEPTH`; a list or an object is one level). A deeper span is refused in `Store::add`, before the log record, with `InvalidSpan` that names the field and the limit; so the library, both packages, the server (400) and an import (a refused line) have it. Tests: 64 levels are stored and come back after a crash copy and after a reopen, for `Disk`, `Os` and `None`, with pieces off and on; 65 are refused and the log does not grow; a record with a span 100 levels deep, written into a log file by hand as an older build wrote it, is applied again with pieces off and on (`a_record_of_an_older_build_with_a_deeper_value_still_replays`: the replay does not ask the rule). The shared examples have two cases (Node, Python, the server's runner). Through OTLP the rule cannot be reached: the readers of an OTLP body stop a deeper value first, with 400 (protobuf at 100 levels of its own, where a list in a list is two; test `a_value_nested_too_deep_gets_400`). A score has nothing that nests.
+
+**The build check, in a real build.** `cargo test --release -p magpiedb --features serde_json/arbitrary_precision --test build_check`: in that build the check says no (the number `1.0E+2` is written again as `1.0e+2`, not `100.0`), and a writer open, a read-only open and an open on two folders are refused with the error that names the cause; the writer open made no folder. In the build of every other test the same file opens a store.
+
+**Every parse of JSON from outside in the workspace** (the search: `from_str::<Value>`, `from_slice::<Value>`, `from_reader`, `from_value`, a field that is a `Value` or holds one, `serde(flatten)`, `serde(untagged)`, `serde(tag`; in `crates/`, `bindings/`, `bench/`, `stress/`). Does a buffer of serde (`flatten`, an untagged enum) make the reserved key special? Not by itself: the buffer keeps keys as they are. It is the reader of `serde_json::Value` that does, whoever calls it, also from such a buffer and from `from_value`.
+
+| Where | What | State |
+|---|---|---|
+| `crates/core` `Span::attributes`, `Span::events`; the values of `Filter::attributes` (object and list form); the stored events at each read | the write log, the export, every typed read of a span | safe: the engine's own reader (first review) |
+| `crates/core` every other typed read (`Score`, `DeleteTraces`, the query types, the mask policy, the price table, the commit payload, the commit record, a cursor) | | safe: no free JSON value in them (texts, numbers, lists of texts) |
+| `crates/core` `Num`, `GroupKey` (`serde(untagged)`) | answers | safe: they are written, never read |
+| `crates/core` `disk.rs` `raw` | a tool behind an ignored test that counts the bytes of a data file | safe: it reads the lengths of two fixed fields of bench data; not a way into a store |
+| `crates/server` `/v1/scores` | the body of a request | FIXED (point 3) |
+| `crates/server` every other route (`parse::<T>`), `/v1/traces/delete` | typed query types | safe: typed, and a filter's values go through the engine's reader |
+| `crates/server` OTLP over HTTP (JSON and protobuf) and gRPC; an OTLP import line | `ExportTraceServiceRequest` | safe: typed OTLP values, no `serde_json::Value` |
+| `crates/server` `genai.rs` `parse_json` (a JSON string in an OTLP attribute) | | fixed by the first review; now also a planted bug (41) |
+| `crates/server` `import.rs`: the LangSmith line, the look for `resourceSpans`, the reason of a bad line | | fixed by the first review; a test and a planted bug now (`a_langsmith_run_with_a_reserved_key`, 40) |
+| `crates/server` `import/langsmith.rs` `value` | the JSON text columns of a run | FIXED (point 1) |
+| `crates/server` Magpie import lines, the key file, the price table, the mask policy | typed | safe |
+| `crates/s3` `writer.rs`, `reader.rs` | `meta.json` of Tantivy, the commit payload, the cache note | safe: files that the store itself wrote, with fixed keys |
+| `bindings/node` `items` | the spans and scores of `write`, `upsert`, `writeScores` | FIXED (point 2) |
+| `bindings/python` `items` | the same; its reader of `Value` only looked for the item of a read that had already failed | now the same function of the engine as Node |
+| `bindings/node`, `bindings/python` every other call (`parse::<T>`) | typed query types, the options | safe |
+| `bench/magpie` `main.rs` `InExtra` (`flatten`, `attributes: Option<Value>`, read through `Value`) | the lines of `extra.ndjson` | NOT changed: safe only because the file comes from the repo's own generator with fixed keys. A bench tool, no way into a product store; in a build with `raw_value` a reserved key there would change a benchmark input |
+| `bench/*` and `stress` other reads of `Value` | their own result files, truth files, lines of their child processes, values written in the code | safe: fixed keys of their own files |
+
+**Not done, limits.** Nothing timed. `bench/magpie` keeps its reader (the row above). The depth rule is for spans and deletes that come in; a query with a very deep filter is not limited (it is not stored). The crash test ran in a build with `raw_value` on only. `a_span_nested…` does not make a span of 4 GiB. One machine, macOS.
+
+**Planted bugs after the second review: 50, all caught.** The 38 of before on the new code, and 12 of the second review (39 to 50). `results/planted-bugs-anu72-step3.jsonl`, the rows with `"step": "3a-1, after the second review"`.
+
+Bugs 1 to 38: as in the tables above, all caught again. The twelve of the second review:
+
+| # | Bug | Caught by |
+|---|---|---|
+| 39 | Second review 1, the code before: the JSON text columns of a LangSmith run are read with the reader of `serde_json::Value` | `the_json_text_of_a_run_is_read_as_it_is` |
+| 40 | The code of `main`: a line of a LangSmith import is read with the reader of `serde_json::Value` | `a_langsmith_run_with_a_reserved_key` |
+| 41 | The code of `main`: a JSON string of an OTLP attribute is read with the reader of `serde_json::Value` | `a_json_string_is_read_as_it_is` |
+| 42 | Second review 3, the code before: the body of /v1/scores is read into `serde_json::Value` | `a_score_whose_value_is_an_object_is_refused` |
+| 43 | Second review 2, the code of the Node package before: the spans of a `write` are read into `serde_json::Value` first | `the_items_of_a_package_call_are_read_straight_into_spans` |
+| 44 | Second review 5: the depth rule lets 65 levels in | `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log` |
+| 45 | Second review 5: the depth rule is asked when a record of the write log is applied again (a record of an older build stops the open) | `a_record_of_an_older_build_with_a_deeper_value_still_replays` |
+| 46 | Second review 5, the code of `main`: `Store::add` does not ask the depth rule | `a_record_of_an_older_build_with_a_deeper_value_still_replays`, `a_span_nested_deeper_than_64_levels_is_refused_before_the_log` |
+| 47 | Second review 5: the depth rule does not look at `events` | `a_span_nested_deeper_than_64_levels_is_refused_before_the_log` |
+| 48 | Second review 5, the code of `main`: a delete by a filter of any depth goes into the log | `a_delete_filter_nested_too_deep_is_refused_before_the_log` |
+| 49 | Second review 5: the depth of a value does not count what is inside an object | `the_depth_of_a_value` |
+| 50 | Second review 7: wrong bytes in the first try leave the mark though the second try read the span | `a_span_is_read_back_by_its_reference`; `wrong_bytes_then_a_good_read_give_the_span` |
+
+**All suites after the second review** (each log read; one script, while the planted bugs ran in two copies of the checkout).
+
+| Suite | Switches off | `MAGPIE_TESTING_CUT_TEXTS=1` | cut and `MAGPIE_TESTING_SCAN_SEARCH=1` |
+|---|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 227 passed, 0 failed, 11 ignored (18 files) | 227, 0, 11 | 227, 0, 11 |
+| `cargo test --release -p magpie-server` | 61 passed, 0 failed | 61, 0 | not run |
+| S3 on MinIO (`--test s3`, `S3_TESTS=require`) | 9 of 9 | 9 of 9 | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576` | 22 of 22 checks | 22 of 22 (`CUT=1`) | not run |
+| `bench/magpie/run.sh dev zstd9-b1048576 live` | 12 of 12 | 12 of 12 (`CUT=1`) | not run |
+| `bench/import/run.sh dev 256` | 8 of 8 checks, the two exports equal | 8 of 8, equal | not run |
+| `magpie-stress crash --durability disk --n 20` | 20 kills, 0 of 499 answered writes lost; 3,043 spans written with attributes and a reserved key, 2,023 with events | `--cut`: 0 of 248; 1,600 and 1,068 | not run |
+| `magpie-stress crash --durability os --n 20` | 0 of 261; 1,644 and 1,097 | `--cut`: 0 of 323; 2,008 and 1,341 | not run |
+| `magpie-stress crash --durability none --n 20` | pass (99 of 676 answered writes were not committed and are gone, as a store with no log says); 3,425 and 2,275 | `--cut`: pass (41 of 471); 2,592 and 1,729 | not run |
+
+Once, with the switches off: Node 275 of 275 (273 before: the two new shared examples), Python 24 of 24, `node bench/node/run.mjs dev` and `bench/python/run.py dev` (all checks `ok=true`), `cargo test --release -p magpie-bench` 11 of 11, `cargo check --workspace --all-targets` 0 warnings, and the build check in a build with `serde_json/arbitrary_precision` (1 of 1: every open refused). The core suite is 227 where it was 219 (five tests more in `tests/references.rs`, `tests/build_check.rs`, two unit tests of `json.rs`); the server 61 where it was 57. The crash results: `results/anu72-step3/stress-crash-3a1s-*.json` (each says `build_reads_the_key_its_own_way: true`). The read-back counts of the model test, one run each: `model_small` 1,239 (Os), 135 (Disk), 1,231 (spool), 138 (replay), 1,842 (oversized batch); `model_cut` 1,007, 72, 1,198, 70, 1,453; `model_json` 376 spans with a reserved key in their attributes, 378 in their events, 20 crash checks. After these runs two assertions were added to two tests (a key two times in a span of a package call is refused; 65 lists in an OTLP/JSON body are a 400), and the unit tests of the engine (68) and `crates/server/tests/server.rs` (8) were run again.
+
+**Decisions: D105 (the rule for JSON from outside, with its helpers), D107 (the depth rule).**

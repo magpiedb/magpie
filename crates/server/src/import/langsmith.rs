@@ -37,10 +37,11 @@ use crate::genai::to_text;
 /// Goes into every span's attributes as `magpie.mapping`. Change it when the same run would give another span.
 const MAPPING: &str = "langsmith-1";
 
-/// A field that holds a JSON value, or the same as JSON text.
+/// A field that holds a JSON value, or the same as JSON text. The text is read with the plain reader, as the run
+/// itself is (`import.rs`): the reader of `Value` takes a reserved key in its own way in this build.
 fn value(v: &Value, key: &str) -> Value {
     match v.get(key) {
-        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone())),
+        Some(Value::String(s)) => magpiedb::internals::plain_json(s).unwrap_or_else(|_| Value::String(s.clone())),
         Some(x) => x.clone(),
         None => Value::Null,
     }
@@ -174,4 +175,28 @@ pub(super) fn map(run: &Value) -> Result<(Span, Vec<Score>), String> {
     (span.input, span.output) = (to_text(value(run, "inputs")), to_text(value(run, "outputs")));
     (span.attributes, span.events) = (Some(json!(attributes)), events);
     Ok((span, scores))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The columns of a run that can be JSON TEXT (a Parquet export): the value of the text is the value that is
+    /// stored. This build reads a reserved key of `serde_json` in its own way with the reader of `Value` (axum
+    /// turns `raw_value` on; the tests ask for it too): an event `{"$serde_json::private::RawValue":"1"}` was
+    /// stored as `1`.
+    #[test]
+    fn the_json_text_of_a_run_is_read_as_it_is() {
+        let events = r#"[{"$serde_json::private::RawValue":"1"},{"kwargs":{"$serde_json::private::RawValue":"{","z":2},"name":"x"}]"#; // the keys in order
+        let object = r#"{"$serde_json::private::RawValue":"[1,2]","k":{"$serde_json::private::RawValue":"1"}}"#;
+        let stats = r#"{"quality":{"avg":0.5,"n":2,"$serde_json::private::RawValue":"1"}}"#;
+        let run = json!({"id": "r", "start_time": "2026-01-01T00:00:00Z", "events": events, "inputs": object, "outputs": object, "extra": object, "feedback_stats": stats});
+        let (span, scores) = map(&run).unwrap();
+        assert_eq!(serde_json::to_string(&span.events.unwrap()).unwrap(), events, "the events of the run changed before they were stored");
+        // The texts are made from the values: a value that was read as another value gives another text.
+        assert!(span.input.contains("RawValue") && span.output.contains("RawValue"), "input {:?}, output {:?}", span.input, span.output);
+        let attributes = serde_json::to_string(&span.attributes.unwrap()).unwrap();
+        assert!(attributes.contains(r#""$serde_json::private::RawValue":"[1,2]""#), "extra: {attributes}");
+        assert_eq!(scores.len(), 1);
+    }
 }

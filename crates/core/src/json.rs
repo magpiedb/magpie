@@ -15,6 +15,32 @@
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+/// How deep a JSON value of a span may be nested (`attributes`, `events`), and the JSON of a delete by filter: a
+/// list or an object is one level, and what is in it is one level deeper. A span with a deeper value is refused
+/// when it comes in (`Error::InvalidSpan`), before the write log.
+///
+/// Why a rule, and why this number: the reader of JSON (`serde_json`) stops at 128 levels, and every place that
+/// holds a span puts levels of its own around it (a record of the write log: four around `attributes`; a line of an
+/// export; an answer of the server). A span that was just under 128 was accepted, its write was answered, and the
+/// store could not read its own log after a crash. 64 is far under every reader, and far over what a trace holds.
+pub const MAX_JSON_DEPTH: usize = 64;
+
+/// Is the value nested deeper than `max` levels? With a list of its own, not by calls of itself: a value that a
+/// caller of the library made in memory can be deeper than the stack is.
+pub(crate) fn deeper_than(v: &Value, max: usize) -> bool {
+    let mut todo = vec![(v, 1usize)];
+    while let Some((v, level)) = todo.pop() {
+        let inside = |c: &&Value| c.is_array() || c.is_object();
+        match v {
+            Value::Array(list) if level <= max => todo.extend(list.iter().filter(inside).map(|c| (c, level + 1))),
+            Value::Object(object) if level <= max => todo.extend(object.values().filter(inside).map(|c| (c, level + 1))),
+            Value::Array(_) | Value::Object(_) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Reads any JSON value into a `Value`. Every key of an object is a plain key.
 pub(crate) struct Plain;
 
@@ -127,6 +153,26 @@ pub(crate) fn check_build() -> crate::Result<()> {
 mod tests {
     use super::*;
 
+    /// A list or an object is one level; a number, a text, `true`, `null` is none.
+    #[test]
+    fn the_depth_of_a_value() {
+        let deep = |n: usize| (0..n).fold(Value::from(0), |v, _| Value::Array(vec![v]));
+        for (text, levels) in [("0", 0), (r#""x""#, 0), ("null", 0), ("[]", 1), ("{}", 1), ("[1,2]", 1), (r#"{"a":1}"#, 1), (r#"{"a":[1,{"b":[]}],"c":{}}"#, 4), (r#"[[1],[[2]],3]"#, 3)] {
+            let v = from_str(text).unwrap();
+            for max in 0..6 {
+                assert_eq!(deeper_than(&v, max), levels > max, "{text}, max {max}");
+            }
+        }
+        assert!(!deeper_than(&deep(64), MAX_JSON_DEPTH) && deeper_than(&deep(65), MAX_JSON_DEPTH));
+        // A value far deeper than the stack would take: an answer, no crash. (Built and taken apart level by
+        // level: the value's own drop calls itself for each level.)
+        let mut very = deep(200_000);
+        assert!(deeper_than(&very, MAX_JSON_DEPTH));
+        while let Value::Array(mut list) = very {
+            very = list.pop().unwrap();
+        }
+    }
+
     #[test]
     fn this_build_reads_back_what_it_writes() {
         check_build().unwrap();
@@ -187,6 +233,34 @@ mod tests {
             let e = serde_json::from_str::<crate::Filter>(bad).unwrap_err().to_string();
             assert!(e.contains("attributes must be an object or an array of [path, value] pairs"), "{bad}: {e}");
         }
+    }
+
+    /// The spans of a `write` call of a package (Node, Python): the JSON text of a list, straight into spans. The
+    /// values are the values of the text, also in a build where `serde_json::Value` reads a reserved key in its own
+    /// way (this test is such a build). The Node package read the list into `Value`s first: an attribute
+    /// `{"nested": {"$serde_json::private::RawValue": "1"}}` was `{"nested": 1}` before the store saw the span.
+    #[test]
+    fn the_items_of_a_package_call_are_read_straight_into_spans() {
+        use crate::internals::items;
+        let text = r#"[{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"attributes":{"nested":{"$serde_json::private::RawValue":"1"}},"events":[{"$serde_json::private::RawValue":5,"z":1}]},{"traceId":"t","spanId":"s2","kind":"k","startedAt":2}]"#;
+        let got = items::<crate::Span>(text, "span").unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(serde_json::to_string(&got[0].attributes).unwrap(), r#"{"nested":{"$serde_json::private::RawValue":"1"}}"#, "the attributes changed before the store saw the span");
+        assert_eq!(serde_json::to_string(&got[0].events).unwrap(), r#"[{"$serde_json::private::RawValue":5,"z":1}]"#);
+        assert_eq!(items::<crate::Score>(r#"[{"traceId":"t","name":"q","value":0.5,"at":1}]"#, "score").unwrap().len(), 1);
+        assert_eq!(items::<crate::Span>("[]", "span").unwrap().len(), 0);
+        // The errors name the item, or say that the argument is no list. A score whose value is an object is refused.
+        let e = |text: &str| items::<crate::Span>(text, "span").unwrap_err();
+        assert!(e(r#"[{"traceId":"t","spanId":"s","kind":"k","startedAt":1},{"traceId":"t","spanId":"x","kind":"k","startedAt":1,"bogus":1}]"#).starts_with("span 1: unknown field `bogus`"));
+        assert!(e(r#"[{"traceId":"t","spanId":"x","kind":"k"}]"#).starts_with("span 0: missing field `startedAt`"));
+        assert!(e(r#"[{"traceId":"t","spanId":"x","kind":"k","startedAt":1.5}]"#).starts_with("span 0: invalid type"));
+        assert!(e(r#""spans""#).starts_with("expected an array of span objects"));
+        assert!(e("null").starts_with("expected an array of span objects"));
+        assert!(e("[1").starts_with("expected an array of span objects"), "{}", e("[1"));
+        // A key two times in one span: refused (a typed read takes a field once).
+        assert!(e(r#"[{"traceId":"t","spanId":"x","kind":"k","startedAt":1,"kind":"k2"}]"#).contains("duplicate field `kind`"));
+        let score = items::<crate::Score>(r#"[{"traceId":"t","name":"q","value":{"$serde_json::private::RawValue":"0.5"},"at":1}]"#, "score").unwrap_err();
+        assert!(score.starts_with("score 0: invalid type: map"), "{score}");
     }
 
     /// The tests of this crate run in a build where `serde_json` reads the key in its own way (the feature

@@ -13,7 +13,6 @@ use napi::bindgen_prelude::spawn_blocking;
 use napi_derive::napi;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 
 type Res<T> = std::result::Result<T, String>;
 
@@ -222,10 +221,10 @@ fn session_exact(r: &mc::SessionRef) -> Res<()> {
     [r.input_tokens, r.output_tokens, r.cost_nanos].into_iter().try_for_each(exact)
 }
 
-/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`.
+/// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The one reader of the
+/// engine for this (straight into the values, never through `serde_json::Value`: see there).
 fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
-    let items: Vec<Value> = parse(arg).map_err(|e| format!("expected an array of {what} objects: {e}"))?;
-    items.into_iter().enumerate().map(|(i, v)| serde_json::from_value(v).map_err(|e| format!("{what} {i}: {e}"))).collect()
+    mc::internals::items(arg, what)
 }
 
 // Spans, scores, queries and results are the magpiedb types and their JSON shape (camelCase, unknown fields

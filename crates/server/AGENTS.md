@@ -25,7 +25,8 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 - See `crates/core/docs/agent-storage.md`: masking runs in the core.
 
-- JSON of a client: the server is built with the feature `raw_value` of `serde_json` on (axum asks for it), and with it `serde_json::from_str::<Value>` reads an object whose first key is `$serde_json::private::RawValue` as another value, or fails. Read a JSON text of a client into a `Value` with `magpiedb::internals::plain_json` (`genai.rs` `parse_json`, `import.rs`); a typed read into `Span` is safe (the engine reads its own values, D105). A test here is built with the feature too: compare an answer as TEXT when it can hold such a key (`a_reserved_json_key_is_a_plain_key`).
+- JSON of a client: the rule is in `crates/core/AGENTS.md` ("JSON from outside"). The server is built with the feature `raw_value` of `serde_json` on (axum asks for it; the tests ask for it by themselves, `[dev-dependencies]`), so the reader of `serde_json::Value` takes a reserved key in its own way HERE. Read a JSON text of a client into a `Value` with `magpiedb::internals::plain_json` (`genai.rs` `parse_json`; `import.rs`; `import/langsmith.rs` `value`, for the columns of a run that are JSON text), and a field of a request that must be free JSON with `internals::plain_value` (`api.rs` `score_objects`). A typed read into `Span`, `Score` or a query type is safe. A test here is built with the feature too: compare an answer as TEXT when it can hold such a key (`a_reserved_json_key_is_a_plain_key`).
+- The depth rule of the store (64 levels, `InvalidSpan`) is a 400 on a write and a refused line in an import. An OTLP body cannot carry so deep a value: its own readers stop first (`a_value_nested_too_deep_gets_400`).
 
 ## Tests
 
