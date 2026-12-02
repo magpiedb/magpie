@@ -405,6 +405,114 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
+    // With pieces on and forced rebuilds, for each durability (docs/DESIGN-PIECES.md 12.3; ANU-72 change 3a-2).
+    for durability in [Durability::Os, Durability::Disk, Durability::None] {
+        bytes_gone_with_rebuilds(durability)?;
+    }
+    Ok(())
+}
+
+/// A long text of made-up words (the cutter cuts it, `crates/core/docs/agent-pieces.md`) with each of `secrets` as
+/// a word in it, at a place of its own. `often`: this word comes after every 12 words too, so that it is at a cut.
+fn long_with(seed: u64, secrets: &[&str], often: Option<&str>) -> String {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut out = String::new();
+    for i in 0..600 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.push_str(&format!("w{} ", x % 5000));
+        if let Some(secret) = secrets.get(i / 100).filter(|_| i % 100 == 50) {
+            out.push_str(&format!("{secret} "));
+        }
+        if let Some(word) = often.filter(|_| i % 12 == 11) {
+            out.push_str(&format!("{word} "));
+        }
+    }
+    format!("{out}...\n\n")
+}
+
+/// `the_bytes_are_gone_after_a_purge` for a store that cuts its long texts and rebuilds every hour that a commit
+/// writes to (the test hook `testing::DIRTY`), with a write log (`Os`, `Disk`) or with a spool (`None`). The places
+/// of the design's 12.3 that exist before the pointers (gate 3b). The secret is:
+/// - `own`: in a piece of a document that a rebuild wrote again, and so in its old copy, a dead document;
+/// - `cut`: the last word before a cut and the first after one;
+/// - `old`: in a piece of an old version that an `upsert` replaced (a dead document);
+/// - `pend`: in a span that was accepted and not committed when the delete came: in the write log or the spool;
+/// - the user id and the trace id.
+/// After `delete_user` and `purge_deleted`: no segment has a deleted document, no file of the store folder holds a
+/// secret (the folders of the log and of the spool are read too: `holding` reads every folder), and no word list
+/// has one.
+fn bytes_gone_with_rebuilds(durability: Durability) -> Result<()> {
+    let ctx = format!("pieces and forced rebuilds, {durability:?}");
+    let d = dir(&format!("bytes-rebuild-{durability:?}"));
+    let (cut_was, dirty_was) = (testing::CUT_TEXTS.replace(true), testing::DIRTY.replace(1));
+    let st = Store::open(&d, Options { compression: Compression::Lz4, ..manual(durability) });
+    testing::CUT_TEXTS.set(cut_was);
+    testing::DIRTY.set(dirty_was);
+    let st = st?;
+    let [own, cut, old, pend, uid, tid, keep] = [11, 12, 13, 14, 15, 16, 17].map(unique);
+    let text_secrets = [&own, &cut, &old, &pend];
+    let others = |from: i64| -> Vec<Span> { (from..from + 100).map(|i| span(&format!("k{i}"), "r", None, i, "keeper", Some("ks"), &format!("{keep} n{i}"))).collect() };
+    st.write(others(0))?;
+    st.commit()?;
+    // The cut: a piece of the text ends with the word, or starts with it.
+    let mut cutter = internals::Cutter::new(internals::TARGET);
+    let at_a_cut = |text: &str, pieces: &[(usize, u32)]| pieces.len() >= 4 && pieces[..pieces.len() - 1].iter().any(|(end, _)| text[..*end].trim_end().ends_with(cut.as_str()) || text[*end..].trim_start().starts_with(cut.as_str()));
+    let text = (1..200).map(|seed| long_with(seed, &[&own], Some(&cut))).find(|t| at_a_cut(t, &cutter.cut(t).pieces)).expect("a text with a cut next to the word");
+    st.write(vec![span(&tid, "r", None, 500, &uid, None, &text), span(&tid, "v", Some("r"), 501, &uid, None, &long_with(2, &[&old], None))])?;
+    st.write(others(100))?;
+    // Accepted and not committed: in the write log, or in the spool.
+    for s in [&own, &cut, &old] {
+        assert!(holding(&d, s).contains("log"), "{ctx}: {s} is in no file of the log or the spool before the commit");
+    }
+    assert_eq!(d.join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
+    st.commit()?;
+    // The second commit: a new span of the trace, and a new version of v without the secret. The hour of the
+    // trace is rebuilt: r is copied into a new document (its old copy is a dead document), the old v is dead too.
+    let before = testing::rebuild_counts(&st);
+    st.write(vec![span(&tid, "c", Some("r"), 502, "keeper", None, "a span of another user in the same trace")])?;
+    st.upsert(vec![span(&tid, "v", Some("r"), 501, &uid, None, &long_with(3, &[], None))])?;
+    st.write(others(200))?;
+    st.commit()?;
+    let rebuilt = testing::rebuild_counts(&st);
+    assert!(rebuilt[2] - before[2] == 1 && rebuilt[3] - before[3] >= 2, "{ctx}: the rebuild copied r and wrote the pending spans: {rebuilt:?}");
+    for s in [&own, &cut, &old] {
+        assert!(!holding(&d, s).contains("log"), "{ctx}: {s} is in a file of the log or the spool after the commit");
+    }
+    assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs >= 2), "{ctx}: the old copies are not dead documents of a segment: {:?}", st.segments()?);
+    // `old` is in no live document: only the dead one holds it, and its bytes are still on disk.
+    assert_eq!(st.count(&words(&old))?, 0);
+    assert!(holding(&d, &old).contains("store") && holding(&d, &own).contains("store"), "{ctx}: the raw search does not see the document store");
+    assert!(segments_with_term(&d, "input", &own) >= 1 && segments_with_term(&d, "input", &old) >= 1 && segments_with_term(&d, "input", &cut) >= 1);
+    // A span that is not committed when the delete comes.
+    st.write(vec![span(&tid, "p", Some("r"), 503, &uid, None, &long_with(4, &[&pend], None))])?;
+    assert!(holding(&d, &pend).contains("log"), "{ctx}: the pending span is in no file of the log or the spool");
+
+    let r = st.delete_user(&uid)?;
+    assert!(report(1, 4, 0, &r), "{ctx}: {r:?}");
+    assert_eq!((st.count(&user(&uid))?, st.get_trace(&tid)?.len()), (0, 0));
+    assert!(!holding(&d, &pend).contains("log") && !holding(&d, &uid).contains("log"), "{ctx}: a file of the log or the spool holds the span, or the record of the delete, after the delete");
+    // (The segment of the commit before the delete held only spans of this trace: it went as a whole file. The
+    // old copies of the two rebuilds are dead documents of segments with live spans of other users.)
+    assert!(holding(&d, &own).contains("store") && holding(&d, &old).contains("store"), "{ctx}: the old copies left the document store without a purge");
+    let p = st.purge_deleted()?;
+    assert!(p.segments_with_deleted == 0 && p.docs_removed >= 4, "{ctx}: {p:?}");
+    assert!(st.segments()?.iter().all(|s| s.deleted_docs == 0), "{ctx}: {:?}", st.segments()?);
+    for s in text_secrets.into_iter().chain([&uid, &tid]) {
+        assert_eq!(holding(&d, s), BTreeSet::new(), "{ctx}: {s} is still in a file after the purge");
+    }
+    for (field, value) in [("input", &own), ("input", &cut), ("input", &old), ("input", &pend), ("user_id", &uid), ("trace_id", &tid), ("tr_id", &tid), ("tr_user", &uid)] {
+        assert_eq!(segments_with_term(&d, field, value), 0, "{ctx}: {field} still has the term after the purge");
+    }
+    assert_eq!((st.count(&words(&keep))?, st.span_count(), st.trace_count()), (300, 300, 300), "{ctx}");
+    whole(&st, &ctx)?;
+    st.close()?;
+    for sub in ["wal", "spool"] {
+        let left: u64 = std::fs::read_dir(d.join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        assert_eq!(left, 0, "{ctx}: bytes in {sub}/ after the close");
+    }
+    std::fs::remove_dir_all(&d)?;
     Ok(())
 }
 
