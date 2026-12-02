@@ -810,6 +810,59 @@ fn a_long_preview_takes_the_same_copy_after_a_rebuild() -> Result<()> {
     Ok(())
 }
 
+/// The reproducer of the review of change 3a-2, part 1, with every check of gate T (docs/DESIGN-UPGRADE.md, gate T;
+/// ANU-82): the steps of `two_texts_of_one_span_id`, and the previews of 200 and of 201 characters are the start of
+/// A (the root at 10, which gives the summary its preview) before the rebuild, after it, after a reopen and after
+/// `purge_deleted`, in the store with the rebuild and in the control store, with the cut off and on.
+#[test]
+fn the_reproducer_of_the_pieces_review() -> Result<()> {
+    fn check(when: &str, stores: &[Store; 2], a: &str) -> Result<()> {
+        for (st, name) in stores.iter().zip(["the store with the rebuild", "the control store"]) {
+            for n in [KEPT_PREVIEW_CHARS, KEPT_PREVIEW_CHARS + 1] {
+                let want: String = a.chars().take(n).collect();
+                assert_eq!(input_preview(st, n)?, Some(want), "{when}, {name}: the preview of {n} characters");
+            }
+        }
+        Ok(())
+    }
+    for cut in [false, true] {
+        let o = Options { indexing_threads: 1, cluster_by_trace: false, final_segment_bytes: 1, ..opts(Durability::Os) };
+        let (stores, dirs) = pair(&format!("reproducer-{cut}"), &o, cut)?;
+        let span = |id: &str, parent: Option<&str>, at: i64, mark: &str| {
+            let mut s = sp("t", id, at, mark);
+            s.parent_span_id = parent.map(str::to_string);
+            s
+        };
+        let a = long("aaa");
+        testing::dirty(&stores[0], 0);
+        each(&stores, |st| {
+            st.upsert(vec![span("o", Some("s"), 20, "childtext")])?;
+            st.upsert(vec![span("s", None, 10, "aaa")])?;
+            let mut later = vec![span("s", None, HOUR + 10, "bbb")];
+            later.extend((0..10).map(|i| span(&format!("k{i}"), Some("s"), HOUR + 20 + i, "other")));
+            st.write(later)?;
+            st.commit().map(drop)
+        })?;
+        check(&format!("cut {cut}, before the rebuild"), &stores, &a)?;
+        testing::dirty(&stores[0], 1);
+        each(&stores, |st| {
+            st.upsert(vec![span("o", Some("s"), 20, "changed")])?;
+            st.commit().map(drop)
+        })?;
+        assert_eq!(testing::rebuild_counts(&stores[0])[1..4], [1, 1, 1], "cut {cut}: hour 0 is rebuilt: the root s is copied, the child o is read back");
+        check(&format!("cut {cut}, after the rebuild"), &stores, &a)?;
+        close(stores)?;
+        let stores = [open_forced(&dirs[0], &o, cut, 0)?, open_control(&dirs[1], &o)?];
+        check(&format!("cut {cut}, opened again"), &stores, &a)?;
+        each(&stores, |st| st.purge_deleted().map(drop))?;
+        check(&format!("cut {cut}, after purge_deleted"), &stores, &a)?;
+        same_documents(&stores[0], &stores[1], true).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        close(stores)?;
+        remove(&dirs);
+    }
+    Ok(())
+}
+
 /// The export of a store with forced rebuilds has the same bytes as the export of the store without: every span,
 /// and a filter by text, by trace and by time. 400 spans of 20 traces over 6 hours, written in 8 commits, with
 /// `upsert`s of old spans; the hook marks by a seed, so hours are rebuilt with documents that were given to the
