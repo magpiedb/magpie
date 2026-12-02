@@ -1,0 +1,109 @@
+diff --git a/crates/core/src/span.rs b/crates/core/src/span.rs
+index 218d976..e06d01f 100644
+--- a/crates/core/src/span.rs
++++ b/crates/core/src/span.rs
+@@ -649,20 +649,24 @@ fn before_pieces() -> SchemaBuilder {
+         .set_stored();
+     let stored = TextOptions::default().set_stored();
+ 
++    // F71 EXPERIMENT, scratch build only (results/disk-nonrepeat/experiment.patch): MAGPIE_EXP_NO_NORMS=1 indexes
++    // the number and bool fields without fieldnorms (no query of the store scores).
++    let no_norms = std::env::var_os("MAGPIE_EXP_NO_NORMS").is_some_and(|v| v == "1");
++    let ix = || if no_norms { NumericOptions::default().set_indexed() } else { NumericOptions::from(INDEXED) };
+     let mut b = Schema::builder();
+-    b.add_u64_field(f::DOC_TYPE, INDEXED | FAST);
++    b.add_u64_field(f::DOC_TYPE, ix() | FAST);
+     b.add_text_field(f::TRACE_ID, exact.clone());
+     b.add_u64_field(f::TRACE_NUM, FAST);
+ 
+     b.add_text_field(f::SPAN_ID, exact.clone());
+     b.add_text_field(f::PARENT_SPAN_ID, term_only.clone().set_stored());
+-    b.add_bool_field(f::IS_ROOT, INDEXED | FAST);
++    b.add_bool_field(f::IS_ROOT, ix() | FAST);
+     b.add_bool_field(f::HAS_INPUT, FAST);
+     b.add_bool_field(f::HAS_OUTPUT, FAST);
+     for name in [f::NAME, f::KIND, f::MODEL, f::USER_ID, f::SESSION_ID, f::SERVICE, f::ENVIRONMENT, f::TAGS] {
+         b.add_text_field(name, exact.clone());
+     }
+-    b.add_i64_field(f::STARTED_AT, INDEXED | FAST | STORED);
++    b.add_i64_field(f::STARTED_AT, ix() | FAST | STORED);
+     b.add_i64_field(f::ENDED_AT, FAST | STORED);
+     b.add_u64_field(f::DURATION_MS, FAST);
+     b.add_u64_field(f::INPUT_TOKENS, FAST | STORED);
+@@ -670,7 +674,7 @@ fn before_pieces() -> SchemaBuilder {
+     b.add_u64_field(f::TOTAL_TOKENS, FAST); // derived at write time (D3): sums and sorts need one column
+     b.add_u64_field(f::COST_NANOS, FAST | STORED);
+     b.add_text_field(f::STATUS, stored.clone());
+-    b.add_bool_field(f::HAS_ERROR, INDEXED | FAST);
++    b.add_bool_field(f::HAS_ERROR, ix() | FAST);
+     b.add_text_field(f::ERROR, text.clone());
+     b.add_text_field(f::INPUT, text.clone());
+     b.add_text_field(f::OUTPUT, text);
+@@ -691,7 +695,7 @@ fn before_pieces() -> SchemaBuilder {
+     }
+ 
+     b.add_text_field(f::TR_ID, term_only.clone());
+-    b.add_i64_field(f::TR_STARTED_AT, INDEXED | FAST);
++    b.add_i64_field(f::TR_STARTED_AT, ix() | FAST);
+     b.add_i64_field(f::TR_ENDED_AT, FAST);
+     b.add_u64_field(f::TR_DURATION_MS, FAST);
+     for name in [f::TR_ROOT_SPAN_ID, f::TR_NAME, f::TR_USER, f::TR_SESSION] {
+@@ -702,7 +706,7 @@ fn before_pieces() -> SchemaBuilder {
+     {
+         b.add_u64_field(name, FAST);
+     }
+-    b.add_bool_field(f::TR_HAS_ERROR, INDEXED);
++    b.add_bool_field(f::TR_HAS_ERROR, ix());
+     b.add_text_field(f::TR_FACTS, term_only.clone());
+     for name in [f::TR_INPUT, f::TR_OUTPUT, f::TR_INPUT_FROM, f::TR_OUTPUT_FROM] {
+         b.add_text_field(name, stored.clone());
+@@ -711,21 +715,21 @@ fn before_pieces() -> SchemaBuilder {
+     b.add_text_field(f::SC_KEY, term_only.clone());
+     b.add_text_field(f::SC_SPAN_ID, exact.clone());
+     b.add_text_field(f::SC_NAME, exact.clone());
+-    b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
++    b.add_f64_field(f::SC_VALUE, ix() | FAST | STORED);
+     b.add_text_field(f::SC_LABEL, exact.clone());
+     b.add_text_field(f::SC_SOURCE, exact.clone());
+     b.add_text_field(f::SC_COMMENT, stored.clone());
+     b.add_i64_field(f::SC_AT, FAST | STORED);
+     b.add_text_field(f::CM_UNDO, stored);
+     b.add_text_field(f::RU_KEY, term_only.clone());
+-    b.add_i64_field(f::RU_HOUR, INDEXED | FAST);
++    b.add_i64_field(f::RU_HOUR, ix() | FAST);
+     for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
+         b.add_u64_field(name, FAST);
+     }
+     for name in [f::SS_ID, f::SS_USER, f::SS_FIRST_TRACE, f::SS_LAST_TRACE] {
+         b.add_text_field(name, column.clone());
+     }
+-    b.add_i64_field(f::SS_STARTED_AT, INDEXED | FAST);
++    b.add_i64_field(f::SS_STARTED_AT, ix() | FAST);
+     b.add_i64_field(f::SS_ENDED_AT, FAST);
+     for name in [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS] {
+         b.add_u64_field(name, FAST);
+@@ -1044,7 +1048,8 @@ impl Fields {
+         // `r_piece` is one set of terms for the span: each pointer piece once.
+         pointers.into_iter().for_each(|n| out.add_u64(self.r_piece, n));
+         for (which, t) in texts.iter().enumerate() {
+-            if let Some((_, Some(Planned { preview: Some(pv), .. }))) = t {
++            // F71 EXPERIMENT, scratch build only: MAGPIE_EXP_NO_PREVIEWS=1 stores no pointer preview.
++            if let Some((_, Some(Planned { preview: Some(pv), .. }))) = t.as_ref().filter(|_| std::env::var_os("MAGPIE_EXP_NO_PREVIEWS").is_none_or(|v| v != "1")) {
+                 out.add_text(self.pv[which], pv);
+             }
+         }
+diff --git a/crates/core/src/trace.rs b/crates/core/src/trace.rs
+index 4da7154..b872a3a 100644
+--- a/crates/core/src/trace.rs
++++ b/crates/core/src/trace.rs
+@@ -679,7 +679,9 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> T
+         d.add_text(fs.tr_facts, fct);
+     }
+     // The previews. An empty one is absent; the span it comes from is named only when it is not the root.
+-    for (i, src) in [&s.input, &s.output].into_iter().enumerate() {
++    // F71 EXPERIMENT, scratch build only: MAGPIE_EXP_NO_PREVIEWS=1 stores no preview in the summary.
++    let previews = std::env::var_os("MAGPIE_EXP_NO_PREVIEWS").is_none_or(|v| v != "1");
++    for (i, src) in [&s.input, &s.output].into_iter().enumerate().filter(|_| previews) {
+         let Some(src) = src else { continue };
+         debug_assert!(src.text.is_some(), "the writer gives a summary its texts before it writes it");
+         d.add_text(fs.tr_texts[i], src.text.as_deref().unwrap_or_default());
