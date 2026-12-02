@@ -577,6 +577,8 @@ fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     for (id, written) in [("r", &text), ("v", &old_text)] {
         let p = pieces.iter().find(|p| p.trace_id == tid && p.span_id == id).unwrap_or_else(|| panic!("{ctx}: span {id} is not live"));
         let t = &p.texts[0];
+        // For F63: `cargo test --release -p magpiedb --test delete the_bytes_of_stored_pieces -- --nocapture`.
+        eprintln!("{ctx}: span {id}: {} own pieces in {} values, {} end bytes", t.own.len(), t.values.len(), t.end.len());
         assert!(t.own.len() >= 2 && t.values.len() >= 2 && !t.end.is_empty(), "{ctx}: span {id} stored no pieces: {} own, {} values, {} end bytes", t.own.len(), t.values.len(), t.end.len());
         assert_eq!(t.values.iter().sum::<usize>() + t.end.len(), written.len(), "{ctx}: span {id}: the stored values and end bytes are not the text");
     }
