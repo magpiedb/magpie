@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import * as fair from './fair.mjs';
 
 let failed = 0;
@@ -50,6 +51,48 @@ const all8 = f => Object.fromEntries(fair.QUERY_IDS.map(id => [id, f]));
   expect(q4.Q4.ok && q4.Q4.cold_ms === 7 && q4.Q4.warm_ms[0] === 7, 'runQueries: Q4 reports its own per-trace time');
   const slow = await fair.runQueries(all8(async () => { wait(60); return () => [true, '']; }), { runs: 2 });
   expect(slow.Q1.cold_ms >= 60, 'runQueries: building the answer is in the time');
+}
+
+// exitOnWrong decides by the status, never by the text of a note.
+const exitWith = queries => { process.exitCode = 0; fair.exitOnWrong(queries); const c = process.exitCode; process.exitCode = 0; return c; };
+const good = () => Object.fromEntries(fair.QUERY_IDS.map(id => [id, { ok: true, status: 'ok', note: '' }]));
+expect(exitWith(good()) === 0, 'exitOnWrong: all right exits 0');
+expect(exitWith({ ...good(), Q4: { ok: false, status: 'fail', note: 'error: decoding result type is not supported' } }) === 1,
+  'exitOnWrong: an error whose text says "not supported" still exits 1');
+expect(exitWith({ ...good(), Q6: { ok: false, status: 'unsupported', note: 'not supported: declared' } }) === 0, 'exitOnWrong: a declared unsupported query exits 0');
+const { Q5: _q5, ...noQ5 } = good();
+expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
+
+// report.mjs: n/a only for a declared unsupported query; a failed query is FAIL whatever its note says; a missing one is FAIL.
+{
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-report-'));
+  const q = (ok, status, note = '') => ({ ok, status, cold_ms: 1, warm_ms: [1, 1, 1, 1, 1, 1, 1], note });
+  const file = (variant, queries) => fs.writeFileSync(path.join(rdir, `x-${variant}-p.json`), JSON.stringify({
+    engine: 'x', variant, profile: 'p', ingest_seconds: 1, ingest_spans_per_sec: 1, disk_bytes: 1, raw_bytes: 1, queries }));
+  const base = Object.fromEntries(fair.QUERY_IDS.map(id => [id, q(true, 'ok')]));
+  file('err', { ...base, Q4: q(false, 'fail', 'error: a type that is not supported') });
+  file('uns', { ...base, Q6: q(false, 'unsupported', 'not supported: declared') });
+  const { Q5: _x, ...miss } = base;
+  file('miss', miss);
+  const out = spawnSync(process.execPath, [path.join(import.meta.dirname, 'report.mjs'), 'p'], { env: { ...process.env, RESULTS: rdir }, encoding: 'utf8' }).stdout;
+  const row = v => out.split('\n').find(l => l.startsWith(`| x/${v} |`))?.split('|').map(c => c.trim()) ?? [];
+  const cellOf = (v, id) => row(v)[row(v).length - 9 + fair.QUERY_IDS.indexOf(id)];
+  expect(cellOf('err', 'Q4') === 'FAIL', `report: an error that says "not supported" is FAIL (got ${cellOf('err', 'Q4')})`);
+  expect(cellOf('uns', 'Q6') === 'n/a', `report: a declared unsupported query is n/a (got ${cellOf('uns', 'Q6')})`);
+  expect(cellOf('miss', 'Q5') === 'FAIL', `report: a missing query of a new result file is FAIL (got ${cellOf('miss', 'Q5')})`);
+  fs.rmSync(rdir, { recursive: true, force: true });
+}
+
+// An empty Q4 sample cannot pass: useQ4Ref refuses it.
+{
+  const e = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-empty-'));
+  fs.writeFileSync(path.join(e, 'truth.json'), JSON.stringify({ q4_traces: [] }));
+  fs.writeFileSync(path.join(e, 'q4-ref.ndjson'), '');
+  let threw = false;
+  try { fair.useQ4Ref(e); } catch { threw = true; }
+  expect(threw, 'useQ4Ref: an empty truth.q4_traces is refused');
+  fs.rmSync(e, { recursive: true, force: true });
+  fair.useQ4Ref(dir); // back to the test reference
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries } from '../fair.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
 const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
@@ -296,6 +296,7 @@ async function query() {
     disk_note: "live = sum of bytes_on_disk of the active parts of both tables in system.parts (every column file, mark file and skip/text index file of a part, the .pos positions too: they are in the part's checksums) after OPTIMIZE FINAL (https://clickhouse.com/docs/reference/system-tables/parts). " +
       "store = file lengths of the whole data path /var/lib/clickhouse (bind mount, emptied before the run) after the load, minus the parts of the server's log tables (database system); it keeps the inactive parts OPTIMIZE left, metadata and access files. disk_bytes = live, as before.",
   });
+  finishQueries(queries); // every Q1..Q8 has a record and a status (bench/fair.mjs)
   const out = { engine: 'clickhouse', variant, profile, version, settings, ...state, ...fair, queries };
   const file = resultFile(`clickhouse-${variant}-${profile}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 1));

@@ -1,7 +1,7 @@
 // Runs Q1-Q8 against a running Quickwit (REST, built-in fetch), checks truth, writes the result file.
 // usage: node query.mjs <profile> <variant> <ingestJsonFile>
 import fs from 'node:fs';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries } from '../fair.mjs';
 
 const [profile, variant, ingestFile] = process.argv.slice(2);
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -142,6 +142,8 @@ for (const [id, q] of Object.entries(Q)) {
   queries[id] = { ok, cold_ms: times[0] != null ? r1(times[0]) : null, warm_ms: times.slice(1).map(r1), median_warm_ms: times.length > 1 ? r1(median(times.slice(1))) : null, note };
   console.log(id, ok ? 'ok' : 'FAIL', queries[id].cold_ms, queries[id].median_warm_ms, note);
 }
+
+finishQueries(queries); // every Q1..Q8 has a record and a status (bench/fair.mjs)
 
 // Run-time facts: the version, the effective node config, the partial-request cache counters, the published split bytes.
 const get = async p => (await fetch(`http://127.0.0.1:7280${p}`)).text();

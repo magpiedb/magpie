@@ -23,6 +23,9 @@ export const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 's
 const NUM = new Set(['startedAt', 'endedAt', 'inputTokens', 'outputTokens']);
 let q4Ref = null; // traceId -> { bytes, spans: Map(spanId -> the data's span) }
 export const useQ4Ref = dataDir => {
+  // An empty sample would let Q4 pass with nothing checked (a loop over no traces).
+  const { q4_traces } = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+  if (!Array.isArray(q4_traces) || q4_traces.length === 0) throw new Error(`${dataDir}/truth.json: q4_traces is empty, Q4 cannot be checked`);
   const f = path.join(dataDir, 'q4-ref.ndjson');
   if (!fs.existsSync(f)) {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bench/q4-ref.mjs'), path.basename(dataDir)], { stdio: 'inherit' });
@@ -134,11 +137,22 @@ export const runQueries = async (Q, { unsupported = {}, extra = {}, runs = 8, di
 };
 const errorNote = e => `error: ${String(e?.message ?? e).slice(0, 200)}`;
 
-// Exit status of a harness: 1 when an answer is wrong. A query marked "not supported" in its note is a finding, not a
-// wrong answer (SPEC Rules; bench/report.mjs prints n/a for it), so it does not set 1. Call after the result file is written.
+// The status of a query record: 'ok', 'fail', or 'unsupported' (only when the harness declares on purpose that the engine
+// cannot answer it: runQueries `unsupported`). Never read from the text of a note: an error message can say anything.
+// finishQueries: for a harness with its own loop (bench/clickhouse, bench/quickwit): every id of QUERY_IDS gets a
+// record (a missing one is a FAIL) and every record a status from its `ok`.
+export const finishQueries = queries => {
+  for (const id of QUERY_IDS) queries[id] ??= { ok: false, status: 'fail', cold_ms: null, warm_ms: [], note: 'missing: the harness has no such query' };
+  for (const q of Object.values(queries)) q.status ??= q.ok === true ? 'ok' : 'fail';
+  return queries;
+};
+
+// Exit status of a harness: 1 when an answer is wrong, a query failed or is missing. A query with status
+// 'unsupported' is a finding, not a failure (SPEC Rules; bench/report.mjs prints n/a). Call after the result file is written.
 export const exitOnWrong = queries => {
-  const wrong = Object.entries(queries).filter(([, q]) => !q.ok && !/not supported/i.test(q.note ?? ''));
-  for (const [id, q] of wrong) console.error(`WRONG ${id}: ${q.note ?? ''}`);
+  const wrong = [...new Set([...QUERY_IDS, ...Object.keys(queries)])]
+    .filter(id => !queries[id] || !(queries[id].ok === true || queries[id].status === 'unsupported'));
+  for (const id of wrong) console.error(`WRONG ${id}: ${queries[id] ? queries[id].note ?? '' : 'missing'}`);
   if (wrong.length) process.exitCode = 1;
 };
 

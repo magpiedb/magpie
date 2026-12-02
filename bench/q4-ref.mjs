@@ -12,6 +12,7 @@ const profile = process.argv[2];
 if (!profile) { console.error('usage: node bench/q4-ref.mjs <profile>'); process.exit(2); }
 const dir = path.resolve(import.meta.dirname, '../data', profile);
 const truth = JSON.parse(fs.readFileSync(path.join(dir, 'truth.json'), 'utf8'));
+if (!truth.q4_traces?.length) { console.error('truth.q4_traces is empty: Q4 cannot be checked'); process.exit(1); }
 const want = new Map(truth.q4_traces.map(t => [t.traceId, { t, lines: [], bytes: 0 }]));
 // Split on '\n' only: real text has U+2028/U+2029 (written as escapes, but do not depend on it).
 const rl = readline.createInterface({ input: fs.createReadStream(path.join(dir, 'spans.ndjson')), crlfDelay: Infinity });

@@ -45,5 +45,18 @@ with tempfile.TemporaryDirectory() as d:
     expect(q4(input='hello wored') is False, 'Q4: a changed letter of the same length fails')
     expect(q4(model='') is False, 'Q4: an empty string is not None')
 
+with tempfile.TemporaryDirectory() as d:
+    open(os.path.join(d, 'truth.json'), 'w').write(json.dumps({'q4_traces': []}))
+    open(os.path.join(d, 'q4-ref.ndjson'), 'w').write('')
+    try:
+        fair.load_q4_ref(d)
+        threw = False
+    except Exception:
+        threw = True
+    expect(threw, 'load_q4_ref: an empty truth.q4_traces is refused')
+
+qs = fair.run_queries({k: (lambda: lambda: (True, '')) for k in fair.QUERY_IDS if k != 'Q5'}, unsupported={'Q6': 'declared'}, runs=2)
+expect(qs['Q5']['status'] == 'fail' and qs['Q6']['status'] == 'unsupported' and qs['Q1']['status'] == 'ok', 'run_queries: missing = fail, declared = unsupported')
+
 print(f'{failed} FAILED' if failed else 'all passed')
 sys.exit(1 if failed else 0)

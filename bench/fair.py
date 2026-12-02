@@ -18,6 +18,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_q4_ref(data_dir):
     """traceId -> (line bytes, {spanId: the data's span}). Makes the file with node if it is missing."""
+    q4 = json.load(open(os.path.join(data_dir, 'truth.json'))).get('q4_traces')
+    if not isinstance(q4, list) or not q4:  # an empty sample would let Q4 pass with nothing checked
+        raise ValueError(f'{data_dir}/truth.json: q4_traces is empty, Q4 cannot be checked')
     f = os.path.join(data_dir, 'q4-ref.ndjson')
     if not os.path.exists(f):
         subprocess.run(['node', os.path.join(ROOT, 'bench', 'q4-ref.mjs'), os.path.basename(os.path.normpath(data_dir))], check=True)

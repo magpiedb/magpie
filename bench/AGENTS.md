@@ -31,7 +31,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 - A rival setting goes in only with the link to the engine's own docs or source for the version the harness pins, next to the change and in `settings`. Two documented settings that trade speed for disk are two named variants.
 - Use `bench/fair.mjs` in every JS harness (`bench/fair.py` for Python; the Rust harnesses copy the rule). Its Q4 check compares every value of every span with `data/<profile>/q4-ref.ndjson` (`bench/q4-ref.mjs`). A byte count is not enough: a changed letter keeps the length. Byte counts of real text are UTF-8 with U+2028/U+2029 as escapes (`bench/real/convert.mjs`), not JS `.length`.
 - ClickHouse and chDB link `data/<db>` to `store/<uuid>`: a size that follows symlinks counts each table twice. `pathBytes` counts a symlink as 0.
-- A query a harness cannot answer in the engine is `not supported`, not a time: summing rows in the client is not the engine (LanceDB Q6). Exit 1 is for a wrong answer only.
+- A query a harness cannot answer in the engine is declared `unsupported` on purpose (`runQueries(Q, { unsupported })`, status `unsupported`; report n/a), not timed: summing rows in the client is not the engine (LanceDB Q6). Never decide by the text of a note: an error message can say "not supported" too. Every other failure, a missing query and an empty Q4 sample exit 1 and show FAIL. `bench/fair-test.mjs` and `bench/fair_test.py` test these rules.
 - GreptimeDB 1.3 (docs and source at v1.3.1, not run yet): `matches_term` does not use the Tantivy index, and an OR of two `matches()` scans; the harness uses one indexed select per field in a UNION.
 
 ## Generated data

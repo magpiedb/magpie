@@ -429,6 +429,9 @@ fn strs(v: &Value) -> Vec<String> {
 struct Q4Ref(BTreeMap<String, (u64, BTreeMap<String, Value>)>); // traceId -> (line bytes, spanId -> the data's span)
 impl Q4Ref {
     fn load(data: &Path) -> Q4Ref {
+        // An empty sample would let Q4 pass with nothing checked (a loop over no traces): refuse it (bench/fair.mjs useQ4Ref).
+        let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json")).unwrap()).unwrap();
+        assert!(truth["q4_traces"].as_array().is_some_and(|a| !a.is_empty()), "{}: truth.q4_traces is empty, Q4 cannot be checked", data.display());
         let f = data.join("q4-ref.ndjson");
         let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (bench/magpie/run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
         let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
@@ -591,6 +594,12 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         exp.sort();
         checks.push(("any_score".into(), l.count == want && got == exp, format!("find_traces(any_score {SCORE_NAME} >= {SCORE_MIN}) count={} want {want}", l.count)));
     }
+    // Every Q1..Q8 has a record; a missing one is a FAIL (bench/fair.mjs finishQueries).
+    for id in ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"] {
+        if !q.contains_key(id) {
+            q.insert(id.into(), json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "missing: the harness has no such query" }));
+        }
+    }
     let label = if is_live { format!("live-{variant}") } else { variant.to_string() };
     // A load with a mask policy (MAGPIE_MASK) is a row of its own in the tables.
     let label = if ing["mask"].is_null() { label } else { format!("{label}+mask") };
@@ -629,7 +638,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-        println!("{k} ok={} cold={:.3} warm_med={:.3} {}", v["ok"], v["cold_ms"].as_f64().unwrap(), median(&warm), v["note"]);
+        let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
+        println!("{k} ok={} cold={} warm_med={shown} {}", v["ok"], v["cold_ms"], v["note"]);
     }
     for (n, ok, note) in &checks {
         println!("LIVE {n} ok={ok} {note}");
@@ -925,7 +935,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
         let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
         println!("{k} ok={} warm_med={shown} {}", v["ok"], v["note"]);
-        bad |= v["ok"] != true && !v["note"].as_str().unwrap_or("").starts_with("not supported");
+        bad |= v["ok"] != true; // no query is declared unsupported here: every failure exits 1, whatever its note says
     }
     if bad {
         eprintln!("at least one check returned a wrong answer");

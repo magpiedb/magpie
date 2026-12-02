@@ -332,6 +332,9 @@ impl SpanFields {
             "traceId", "userId", "spanId", "parentSpanId", "name", "spanType", "model", "startedAt", "endedAt",
             "inputTokens", "outputTokens", "error", "input", "output",
         ];
+        // An empty sample would let Q4 pass with nothing checked (a loop over no traces): refuse it (bench/fair.mjs useQ4Ref).
+        let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json")).unwrap()).unwrap();
+        assert!(truth["q4_traces"].as_array().is_some_and(|a| !a.is_empty()), "{}: truth.q4_traces is empty, Q4 cannot be checked", data.display());
         let f = data.join("q4-ref.ndjson");
         let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
         let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
@@ -618,6 +621,12 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         None => "Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer (SimpleTokenizer + RemoveLongFilter 40 bytes + LowerCaser) with freqs, positions and field norms; startedAt indexed with field norms (INDEXED).".to_string(),
         Some(fv) => format!("Fair settings (ANU-70, sources in bench/tantivy/src/main.rs): doc store {} via IndexSettings (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/index/index_meta.rs); all 14 span fields stored. input/output: explicit tokenizer SimpleTokenizer + RemoveLongFilter 256 bytes (the word length rule of Magpie; tantivy's default drops words of 40+ bytes) + LowerCaser, no stemmer or stop words; WithFreqsAndPositions; field norms off on input, output and startedAt (no query scores; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/schema/text_options.rs).", fv.label),
     };
+    // Every Q1..Q8 has a record; a missing one is a FAIL (bench/fair.mjs finishQueries).
+    for id in ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"] {
+        if !q.contains_key(id) {
+            q.insert(id.into(), json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "missing: the harness has no such query" }));
+        }
+    }
     let result = json!({
         "engine": "tantivy", "variant": variant, "profile": profile, "version": tantivy::version_string(),
         "settings": format!(
@@ -645,7 +654,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-        println!("{k} ok={} cold={:.3} warm_med={:.3} {}", v["ok"], v["cold_ms"].as_f64().unwrap(), median(&warm), v["note"]);
+        let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
+        println!("{k} ok={} cold={} warm_med={shown} {}", v["ok"], v["cold_ms"], v["note"]);
     }
     assert_eq!(reader.searcher().num_docs(), truth["spans"].as_u64().unwrap(), "span count in index != truth");
     if result["queries"].as_object().unwrap().values().any(|v| v["ok"] != true) {
