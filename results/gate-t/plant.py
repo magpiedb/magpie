@@ -43,17 +43,23 @@ BUGS = [
     ("get_span takes the highest address of the copies with the latest start (the code of today)", [
         (EXPORT, "                let i = least_copy(&self.fields, &docs)?;", "                let i = (0..latest.len()).max_by_key(|i| latest[*i].1).expect(\"several\");")]),
     ("get_trace keeps the order of the documents (the code of today)", [
-        (QUERY, "        if copies.get() {", "        if copies.get() && false {")]),
+        (QUERY, "        if copies.get() {\n            for run in spans.chunk_by_mut", "        if copies.get() && false {\n            for run in spans.chunk_by_mut")]),
     ("a cost is compared through a float (the fact of a stored copy from `from_doc`, not the stored whole nano-dollars)", [
         (EXPORT, "    Ok(SpanFact::of(&exact_span(fs, d)?))", "    Ok(SpanFact::of(&fs.from_doc(d)?))")]),
     ("the text of the last commit is taken again for a copy with the same span id and start alone (no root flag, no end)", [
         (TRACE, "self.tie.is_none() && (self.span_id.as_str(), self.started_at, self.is_root, self.ended_at) == (old.span_id.as_str(), old.started_at, old.is_root, old.ended_at)", "self.tie.is_none() && (self.span_id.as_str(), self.started_at) == (old.span_id.as_str(), old.started_at)")]),
     ("the read at a commit finds the copy by span id and start alone (no root flag, no end)", [
         (QUERY, "start.first(x) == Some(started_at) && root.first(x) == Some(is_root) && end.first(x) == ended_at", "start.first(x) == Some(started_at) && (root.first(x) == Some(is_root) || true) && (end.first(x) == ended_at || true)")]),
-    ("copies with one key come in another order on each page of a list (no tie by the place of the document)", [
-        (QUERY, "                .then_with(|| a.addr.segment_ord.cmp(&b.addr.segment_ord).then(b.addr.doc_id.cmp(&a.addr.doc_id)))\n", "")]),
+    # Rounds 1 and 2 had another 15 (no tie by the place of the document); that code is gone with the fix of the
+    # review (D143): the place of a document is no order of copies any more.
+    ("copies with one key come in the order of their places in the index, not by the copy order (the pages of a list)", [
+        (QUERY, "                if self.time_field == f::STARTED_AT {\n                    let docs = run.iter()", "                if false && self.time_field == f::STARTED_AT {\n                    let docs = run.iter()")]),
     ("the copy order puts a value that is not set after a value (`ended_at` compared as a number with None last)", [
         (TRACE, "((is_root, kind, name, model, user_id, session_id, service, environment, has_error, ended_at), (input_tokens,", "((is_root, kind, name, model, user_id, session_id, service, environment, has_error, ended_at.map_or(i64::MAX, |e| e)), (input_tokens,")]),
+    ("a segment chooses among the copies of its worst row by document (it keeps one, not all)", [
+        (QUERY, "            std::cmp::Ordering::Equal => self.ties.push(key), // a copy of the worst row", "            std::cmp::Ordering::Equal => {}")]),
+    ("a copy that a better row pushes out of a full heap is lost, also when it is still a copy of the worst row", [
+        (QUERY, "                    self.ties.push(out); // still a copy of the worst row", "                    let _ = out;")]),
 ]
 
 
