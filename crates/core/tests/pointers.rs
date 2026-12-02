@@ -179,3 +179,359 @@ fn a_pointer_text_next_to_a_plain_text() -> Result<()> {
     same_reads("a pointer text next to a plain text", &reads(&stores[0], &finds)?, &reads(&stores[1], &finds)?);
     close(stores, dirs)
 }
+
+const MAX_PIECE: u64 = 1 << 56;
+const HOUR: i64 = 3_600_000;
+
+/// `next_piece` of the last commit of both indexes of a store: [spans, traces].
+fn next_piece(d: &std::path::Path) -> [u64; 2] {
+    [d.join("meta.json"), d.join("traces").join("meta.json")].map(|meta| {
+        let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(meta).unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().expect("a commit of ours")).unwrap();
+        payload["next_piece"].as_u64().expect("next_piece is in the payload")
+    })
+}
+
+/// The pieces fields of one live span (the first with this id).
+fn piece_row(st: &Store, trace: &str, id: &str) -> Result<testing::SpanPieces> {
+    Ok(testing::pieces_of(st)?.into_iter().find(|p| p.trace_id == trace && p.span_id == id).unwrap_or_else(|| panic!("no span {id} of {trace}")))
+}
+
+/// A text with no piece: written whole (one value or none).
+fn whole(p: &testing::SpanPieces) -> bool {
+    p.texts.iter().all(|t| t.own.is_empty() && !t.has_recipe)
+}
+
+/// Writes the same spans to both stores and commits; `upsert` or `write`.
+fn both(stores: &[Store; 2], spans: &[Span], upsert: bool) -> Result<()> {
+    for st in stores {
+        match upsert {
+            true => st.upsert(spans.to_vec())?,
+            false => st.write(spans.to_vec())?,
+        };
+        st.commit()?;
+    }
+    Ok(())
+}
+
+/// The store with pieces holds the invariants, and every read and the searches are the control's.
+fn check(stores: &[Store; 2], when: &str, finds: &[Text]) -> Result<invariants::Seen> {
+    let seen = invariants::check(&stores[0]).map_err(|e| Error::InvalidQuery(format!("{when}: {e}")))?;
+    same_reads(when, &reads(&stores[0], finds)?, &reads(&stores[1], finds)?);
+    Ok(seen)
+}
+
+/// R4: the numbers run out. One under 2^56 (a test hook): a span whose text needs two numbers is written whole, and the
+/// counter in the commit is 2^56. After a reopen, a span that needs one number is written whole too, and the counter
+/// stays.
+#[test]
+fn exhaustion_survives_a_reopen() -> Result<()> {
+    let d = dir("exhausted");
+    testing::NEXT_PIECE.set(MAX_PIECE - 1);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    testing::NEXT_PIECE.set(0);
+    let two = words("a", 400);
+    assert!(internals::Cutter::new(internals::TARGET).cut(&two).pieces.len() >= 2);
+    st.write(vec![sp("t", "a", 1, &two, "")])?;
+    st.commit()?;
+    assert_eq!(next_piece(&d), [MAX_PIECE; 2], "the counter moves to 2^56");
+    assert!(whole(&piece_row(&st, "t", "a")?) && testing::piece_counts(&st)[14] == 1, "written whole");
+    assert_eq!(st.get_span("t", "a")?.map(|s| s.input), Some(two.clone()));
+    st.close()?;
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    let one = words("b", 60);
+    assert_eq!(internals::Cutter::new(internals::TARGET).cut(&one).pieces.len(), 1);
+    st.write(vec![sp("u", "b", 2, &one, "")])?;
+    st.commit()?;
+    assert_eq!(next_piece(&d), [MAX_PIECE; 2], "after a reopen: no piece, the counter stays");
+    assert!(whole(&piece_row(&st, "u", "b")?) && testing::piece_counts(&st)[14] == 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// V3: the numbers run out just when an owner with a pointed input is written again with the same input and a new
+/// output: the option acts as off (no text is kept before gate 3c), row 1 finds its input POINTED: the hour is rebuilt,
+/// and the span that points is written whole. `get_span`, the export, every search kind, a purge: the control's.
+#[test]
+fn kept_owner_at_piece_number_exhaustion() -> Result<()> {
+    let dirs = [dir("v3-pieces"), dir("v3-control")];
+    let input = words("own", 1500);
+    let p_text = format!("{input}{}", words("p", 40));
+    let pieces = |t: &str| internals::Cutter::new(internals::TARGET).cut(t).pieces.len() as u64;
+    // O and P fit under 2^56; the new version of O (its input and a long output) does not.
+    let room = pieces(&input) + pieces(&p_text) + 2;
+    assert!(pieces(&input) + pieces(&words("new", 3000)) > room);
+    testing::NEXT_PIECE.set(MAX_PIECE - room);
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    testing::NEXT_PIECE.set(0);
+    both(&stores, &[sp("t", "O", 1_000, &input, "short"), sp("t", "P", 1_100, &p_text, "")], false)?;
+    assert!(piece_row(&stores[0], "t", "P")?.pointers.len() >= 2, "P points to the input of O");
+    both(&stores, &[sp("t", "O", 1_000, &input, &words("new", 3000))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    // the counter moved to 2^56; the old input was POINTED (row 1): its hour is dirty, so the new texts of O went to
+    // the dirty hour (the rebuild writes them whole)
+    assert!(next_piece(&dirs[0])[0] == MAX_PIECE && c[16] == 1 && c[19] == 2, "the numbers ran out, a hard case of row 1: {c:?}");
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "the hour was rebuilt");
+    let finds = vec![Text::phrase("ownw3 ownw4 ownw5"), Text::contains("wnw29"), Text::prefix("neww29"), Text::words("pw3 ownw2")];
+    check(&stores, "after the numbers ran out", &finds)?;
+    for st in &stores {
+        st.purge_deleted()?;
+    }
+    check(&stores, "after a purge", &finds)?;
+    close(stores, dirs)
+}
+
+/// V6: a trace with an owner and a pointer in hour 0 grows over the trace cache with spans in hour 1: it leaves the
+/// cache, and its next writes are whole (no piece column). Hour 0 reads and searches right. An `upsert` of the owner
+/// is a hard case of row 2 (a pointer term in its own run): hour 0 is rebuilt, once.
+#[test]
+fn crossing_trace_cache_limit() -> Result<()> {
+    let opts = Options { trace_cache_spans: 4, ..manual() };
+    let (stores, dirs) = two("cache", &opts)?;
+    let input = words("own", 1500);
+    both(&stores, &[sp("t", "O", 1_000, &input, ""), sp("t", "P", 1_100, &format!("{input}{}", words("p", 40)), "")], false)?;
+    assert!(!piece_row(&stores[0], "t", "P")?.pointers.is_empty());
+    both(&stores, &(0..3).map(|i| sp("t", &format!("h{i}"), HOUR + i, &words(&format!("h{i}"), 200), "")).collect::<Vec<_>>(), false)?;
+    // the trace has 5 spans: over the cache of 4, it left the cache at the end of that commit
+    both(&stores, &[sp("t", "X", HOUR + 10, &input, "")], false)?;
+    assert!(whole(&piece_row(&stores[0], "t", "X")?), "a trace that left the cache writes whole texts");
+    assert_eq!(testing::piece_counts(&stores[0])[10], 1);
+    let finds = vec![Text::phrase("ownw3 ownw4"), Text::words("pw7"), Text::prefix("h2w1")];
+    check(&stores, "after the trace left the cache", &finds)?;
+    both(&stores, &[sp("t", "O", 1_000, "a new input", "")], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[17], testing::rebuild_counts(&stores[0])[1]), (1, 1), "row 2, one rebuild");
+    check(&stores, "after the upsert of the owner", &finds)?;
+    close(stores, dirs)
+}
+
+/// V6: a trace that left the cache never shares again: two new spans with one long text are two whole texts, no
+/// pointer. The same after a reopen, and after a drop that makes the trace small again.
+#[test]
+fn uncached_plain_trace_never_restarts_sharing() -> Result<()> {
+    let opts = Options { trace_cache_spans: 4, ..manual() };
+    let (stores, dirs) = two("plain-trace", &opts)?;
+    both(&stores, &(0..6).map(|i| sp("t", &format!("s{i}"), i, &words(&format!("s{i}"), 100), "")).collect::<Vec<_>>(), false)?;
+    let same = words("same", 300);
+    let pair = |round: i64| [sp("t", &format!("a{round}"), HOUR + round, &same, ""), sp("t", &format!("b{round}"), HOUR + 10 + round, &same, "")];
+    let no_pointer = |st: &Store, when: &str| assert!(testing::pieces_of(st).unwrap().iter().all(|p| p.pointers.is_empty()), "{when}: no pointer");
+    both(&stores, &pair(0), false)?;
+    no_pointer(&stores[0], "the trace left the cache");
+    assert_eq!(testing::piece_counts(&stores[0])[10], 2, "two whole texts");
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..opts.clone() })?, Store::open(&dirs[1], opts.clone())?];
+    both(&stores, &pair(1), false)?;
+    no_pointer(&stores[0], "after a reopen");
+    assert_eq!(testing::piece_counts(&stores[0])[10], 2, "after a reopen: two whole texts");
+    // a drop of hour 0: the trace has 4 spans left, under the cache; it is not new: it does not share
+    for st in &stores {
+        st.drop_before(HOUR)?;
+    }
+    both(&stores, &pair(2), false)?;
+    no_pointer(&stores[0], "after a drop");
+    assert_eq!(testing::piece_counts(&stores[0])[10], 4, "after a drop: whole texts");
+    check(&stores, "a trace that does not share", &[Text::phrase("samew3 samew4"), Text::words("samew9")])?;
+    close(stores, dirs)
+}
+
+/// A hard update makes an hour PLAIN; then many times: a copy of an id (`write`), a commit, an `upsert` of it, and new
+/// spans with repeated text. "Trace hours rebuilt" stays at 1, and no document of the hour has a piece.
+#[test]
+fn plain_is_the_end() -> Result<()> {
+    let (stores, dirs) = two("plain-end", &manual())?;
+    let a = words("a", 1500);
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &format!("{a}{}", words("p", 30)), "")], false)?;
+    both(&stores, &[sp("t", "O", 1_000, &words("changed", 300), "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "the hard update rebuilt the hour");
+    for round in 0..5 {
+        let b = words(&format!("b{round}"), 300);
+        both(&stores, &[sp("t", "c", 2_000, &b, ""), sp("t", &format!("n{round}"), 2_100 + round, &format!("{a}{b}"), "")], false)?;
+        both(&stores, &[sp("t", "c", 2_000, &words(&format!("c{round}"), 300), "")], true)?;
+    }
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "a PLAIN hour is not rebuilt again");
+    assert!(testing::pieces_of(&stores[0])?.iter().filter(|p| p.started_at < HOUR).all(whole), "no document of the hour has a piece");
+    assert!(testing::piece_counts(&stores[0])[12] >= 10, "texts written whole because the hour is PLAIN");
+    check(&stores, "a PLAIN hour", &[Text::phrase("aw3 aw4"), Text::words("c4w9"), Text::prefix("b2w2")])?;
+    close(stores, dirs)
+}
+
+/// A small table limit (a test hook: 6 entries): an owner and a pointer, then more pieces until the table stops
+/// learning. The owner again, unchanged and then changed: its pieces are POINTED (a hard case: one rebuild). A span
+/// from after the stop place, replaced: its numbers are at or above the stop place, known to have no pointer: no
+/// rebuild. I1 and the exact text of the pointer span.
+#[test]
+fn an_upsert_after_the_table_is_full() -> Result<()> {
+    testing::TABLE_LIMIT.set(6);
+    let (stores, dirs) = two("table-full", &manual())?;
+    testing::TABLE_LIMIT.set(0);
+    let a = words("a", 1500);
+    let p = format!("{a}{}", words("p", 30));
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, "")], false)?;
+    both(&stores, &(0..4).map(|i| sp("t", &format!("f{i}"), 1_200 + i, &words(&format!("f{i}"), 300), "")).collect::<Vec<_>>(), false)?;
+    assert!(testing::piece_counts(&stores[0])[9] > 0, "the table stopped learning");
+    both(&stores, &[sp("t", "O", 1_000, &a, "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "the owner again, unchanged: its pieces are POINTED");
+    // after the rebuild the hour is PLAIN: a span after the stop place goes to another hour
+    both(&stores, &[sp("t", "S", HOUR + 1, &words("s", 300), "")], false)?;
+    assert!(!piece_row(&stores[0], "t", "S")?.texts[0].own.is_empty(), "S has own pieces, after the stop place");
+    both(&stores, &[sp("t", "S", HOUR + 1, &words("s2", 300), "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "a span after the stop place: no rebuild");
+    assert_eq!(stores[0].get_span("t", "P")?.map(|s| s.input), Some(p));
+    check(&stores, "a full table", &[Text::phrase("aw2 aw3"), Text::words("f3w5"), Text::prefix("s2w1")])?;
+    close(stores, dirs)
+}
+
+/// One batch with more new pieces than the table limit (6): the table stops inside the batch. Then pointers to a
+/// piece from before the stop place, and upserts: of a span from before the stop place that nothing points to (no
+/// rebuild), of one from after it (no rebuild), of the owner of a pointed piece (a rebuild).
+#[test]
+fn one_batch_over_the_table_limit() -> Result<()> {
+    testing::TABLE_LIMIT.set(6);
+    let (stores, dirs) = two("batch-over", &manual())?;
+    testing::TABLE_LIMIT.set(0);
+    let texts: Vec<String> = (0..6).map(|i| words(&format!("x{i}"), 300)).collect();
+    both(&stores, &texts.iter().enumerate().map(|(i, t)| sp("t", &format!("s{i}"), 1_000 + i as i64, t, "")).collect::<Vec<_>>(), false)?;
+    assert!(testing::piece_counts(&stores[0])[9] > 0, "the table stopped inside the batch");
+    both(&stores, &[sp("t", "P", 2_000, &texts[0], "")], false)?;
+    assert!(!piece_row(&stores[0], "t", "P")?.pointers.is_empty(), "a pointer to a piece from before the stop place");
+    both(&stores, &[sp("t", "s1", 1_001, "s1 again", ""), sp("t", "s5", 1_005, "s5 again", "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 0, "before and after the stop place, nothing points: no rebuild");
+    both(&stores, &[sp("t", "s0", 1_000, "s0 again", "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "the owner of a pointed piece: a rebuild");
+    check(&stores, "one batch over the limit", &[Text::phrase("x0w3 x0w4"), Text::words("x5w9")])?;
+    close(stores, dirs)
+}
+
+/// An own-only text in a new order: A has the blocks X Y Z; it is written again as Z X Y (before gate 3c every replaced
+/// text gets new numbers; nothing points to it: no rebuild); then a span names the pieces of A (pointers); phrases
+/// over the borders of the blocks are found. I3 at once.
+#[test]
+fn an_own_only_text_in_a_new_order() -> Result<()> {
+    let (stores, dirs) = two("new-order", &manual())?;
+    let (x, y, z) = (words("x", 500), words("y", 500), words("z", 500));
+    both(&stores, &[sp("t", "A", 1_000, &format!("{x}{y}{z}"), "")], false)?;
+    both(&stores, &[sp("t", "A", 1_000, &format!("{z}{x}{y}"), "")], true)?;
+    both(&stores, &[sp("t", "B", 1_100, &format!("{x}{y}"), ""), sp("t", "C", 1_200, &format!("{y}{z}{x}"), "")], false)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 0);
+    let seen = check(&stores, "a text in a new order", &[Text::phrase("zw499 xw0"), Text::phrase("xw498 xw499 yw0 yw1"), Text::phrase("yw499 zw0"), Text::phrase("zw499 xw0 xw1")])?;
+    assert!(seen[2] > 0 && seen[4] > 0, "pointers and stitches: {seen:?}");
+    close(stores, dirs)
+}
+
+/// A long run of own pieces (more than 256: two runs in the column) and a dead run with a larger start; a pointer to
+/// the end of the long run, in another segment.
+#[test]
+fn a_long_live_run_and_a_dead_run_with_a_larger_start() -> Result<()> {
+    let (stores, dirs) = two("long-run", &manual())?;
+    let long = words("l", 60_000);
+    let n = internals::Cutter::new(internals::TARGET).cut(&long).pieces.len();
+    assert!(n > 256, "{n} pieces");
+    both(&stores, &[sp("t", "L", 1_000, &long, ""), sp("t", "D", 1_100, &words("d", 400), "")], false)?;
+    both(&stores, &[sp("t", "D", 1_100, "now short", "")], true)?;
+    let tail = &long[long.len() - 3_000..];
+    let tail = &tail[tail.find(' ').unwrap() + 1..];
+    both(&stores, &[sp("t", "P", 1_200, tail, "")], false)?;
+    assert!(!piece_row(&stores[0], "t", "P")?.pointers.is_empty(), "P points to the end of the long run");
+    check(&stores, "a long run", &[Text::phrase("lw59998 lw59999"), Text::words("lw59990")])?;
+    close(stores, dirs)
+}
+
+/// 3.3: an equal hash is not an equal piece. A test hook gives two unequal pieces of one length one hash. In one batch
+/// the bytes are compared: two pieces (the second is own, counted). Over two batches the hash is trusted: the second
+/// span points to the first piece, and reads ITS bytes (identity by chance, written down here). Unequal lengths: two
+/// pieces.
+#[test]
+fn an_equal_hash_is_not_an_equal_piece() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        b.starts_with(b"COLLIDE").then_some(7)
+    }
+    let one = |c: &str, n: usize| format!("COLLIDE{}", c.repeat(n)); // one word too long to index: one piece
+    let (t1, t2, t3) = (one("a", 293), one("b", 293), one("c", 400));
+    testing::PIECE_HASH.set(Some(hook));
+    let d = dir("equal-hash");
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    testing::PIECE_HASH.set(None);
+    st.write(vec![sp("t", "x", 1, &t1, ""), sp("t", "y", 2, &t2, ""), sp("t", "z", 3, &t3, "")])?;
+    st.commit()?;
+    assert_eq!(testing::piece_counts(&st)[5], 1, "one batch: the bytes differ, the second piece is own");
+    assert!(testing::pieces_of(&st)?.iter().all(|p| p.pointers.is_empty()), "no pointer in one batch; unequal lengths are two pieces");
+    assert_eq!((st.get_span("t", "x")?.unwrap().input, st.get_span("t", "y")?.unwrap().input), (t1.clone(), t2.clone()));
+    let t4 = one("d", 293);
+    st.write(vec![sp("t", "w", 4, &t4, "")])?; // another batch: the hash is trusted
+    st.commit()?;
+    assert_eq!(piece_row(&st, "t", "w")?.pointers.len(), 1, "over two batches: a pointer");
+    assert_eq!(st.get_span("t", "w")?.unwrap().input, t1, "identity by chance: the span reads the bytes of the first piece");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A store whose counter starts above u32::MAX: writes, reads, every search kind.
+#[test]
+fn piece_numbers_above_u32() -> Result<()> {
+    let dirs = [dir("u32-pieces"), dir("u32-control")];
+    testing::NEXT_PIECE.set(u32::MAX as u64 - 3);
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    testing::NEXT_PIECE.set(0);
+    for t in 0..2 {
+        both(&stores, &chat(&format!("t{t}"), t * 1000, 6, 60), false)?;
+    }
+    assert!(testing::pieces_of(&stores[0])?.iter().flat_map(|p| p.texts.iter().flat_map(|t| t.own.iter())).all(|n| *n >= u32::MAX as u64 - 3));
+    let seen = check(&stores, "numbers above u32", &[Text::phrase("t0a2w59 t0q3w0"), Text::contains("1a2w4"), Text::prefix("t1q4"), Text::words("t0q0w3")])?;
+    assert!(seen[2] > 10, "{seen:?}");
+    close(stores, dirs)
+}
+
+/// Two copies of one span id (`write` twice, one text): the second points to the pieces of the first (POINTED). An
+/// `upsert` of the id checks both copies: a rebuild. The documents, the sums and the reads are the control's.
+#[test]
+fn two_copies_of_one_span_id_and_an_upsert() -> Result<()> {
+    let (stores, dirs) = two("copies", &manual())?;
+    let a = words("a", 300);
+    both(&stores, &[sp("t", "s", 1_000, &a, "")], false)?;
+    both(&stores, &[sp("t", "s", 1_000, &a, "")], false)?;
+    assert!(testing::pieces_of(&stores[0])?.iter().any(|p| !p.pointers.is_empty()), "the second copy points to the first");
+    check(&stores, "two copies", &[Text::phrase("aw2 aw3")])?;
+    both(&stores, &[sp("t", "s", 1_000, &words("b", 300), "")], true)?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1);
+    check(&stores, "after the upsert", &[Text::phrase("aw2 aw3"), Text::phrase("bw2 bw3")])?;
+    close(stores, dirs)
+}
+
+/// The parent pattern (4.3): a parent written at its start, children that point to its input, the parent written
+/// again at its end with the same input and an output. Before gate 3c no text is kept: a hard case of row 1, one
+/// rebuild, and the hour is PLAIN.
+#[test]
+fn the_parent_pattern() -> Result<()> {
+    let (stores, dirs) = two("parent", &manual())?;
+    let task = words("task", 400);
+    both(&stores, &[sp("t", "root", 1_000, &task, "")], true)?;
+    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), 1_100 + i, &format!("{task}{}", words(&format!("c{i}"), 50)), &words(&format!("r{i}"), 60))).collect::<Vec<_>>(), true)?;
+    both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[16], testing::rebuild_counts(&stores[0])[1]), (1, 1), "row 1, one rebuild: {c:?}");
+    assert!(testing::pieces_of(&stores[0])?.iter().all(whole), "the hour is PLAIN");
+    check(&stores, "the parent pattern", &[Text::phrase("taskw3 taskw4"), Text::words("c2w4"), Text::prefix("donew7")])?;
+    close(stores, dirs)
+}
+
+/// Row 2 after a reopen (the trace is not in the cache): an `upsert` of a span that owns pieces nothing points to (no
+/// rebuild: row 2 proves it), and of one whose piece a span points to (a rebuild).
+#[test]
+fn row_2_after_a_reopen() -> Result<()> {
+    let (stores, dirs) = two("row2", &manual())?;
+    let a = words("a", 300);
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &a, ""), sp("t", "L", 1_200, &words("l", 300), "")], false)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "L", 1_200, "l again", "")], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[18], testing::rebuild_counts(&stores[0])[1]), (1, 0), "row 2 proved: no rebuild");
+    both(&stores, &[sp("t", "O", 1_000, "o again", "")], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[17], testing::rebuild_counts(&stores[0])[1]), (1, 1), "row 2 found the pointer: a rebuild");
+    check(&stores, "row 2", &[Text::phrase("aw2 aw3"), Text::words("again")])?;
+    close(stores, dirs)
+}
