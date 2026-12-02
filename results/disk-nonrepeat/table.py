@@ -215,9 +215,9 @@ IDEAS = [
     ("zstd 19, span blocks 1 MiB (as today)", lambda s: sweep_saved(s, 19, 1048576), "sweep"),
     ("zstd 22, span blocks 1 MiB", lambda s: sweep_saved(s, 22, 1048576), "sweep"),
     ("zstd 19, span blocks 4 MiB", lambda s: sweep_saved(s, 19, 4194304), "sweep"),
-    ("zstd dictionary on span blocks (level 9, 1 MiB; best size; net of the dictionary)", lambda s: dict_saved(s, "spans"), "dict"),
+    ("ESTIMATE: zstd dictionary on span blocks (level 9, 1 MiB; best size; offline ratio x the real doc store, net of the dictionary)", lambda s: dict_saved(s, "spans"), "dict, estimate"),
     ("summary blocks zstd 19 (16 KiB as today)", lambda s: traces_level_saved(s, 19), "sweep"),
-    ("zstd dictionary on summary blocks (level 3, 16 KiB; best size; net)", lambda s: dict_saved(s, "traces"), "dict"),
+    ("ESTIMATE: zstd dictionary on summary blocks (level 3, 16 KiB; best size; offline ratio x the real doc store, net)", lambda s: dict_saved(s, "traces"), "dict, estimate"),
     ("no fieldnorms on the 9 number fields", lambda s: load_saved(s, "nonorms"), "load"),
     ("range-only fields as columns, not indexed (5 fields)", lambda s: load_saved(s, "rangecol"), "load"),
     ("the two above together", lambda s: load_saved(s, "lossless"), "load"),
@@ -292,7 +292,7 @@ for s in SETS:
     if d19:
         for a in d19["spans"]["arms"]:
             for x in a["dicts"]:
-                f71.append(f"\nlevel {a['zstd_level']}, {s}: plain {a['plain_bytes']:,}, with a dictionary of {x['dict_bytes']:,}: {x['with_dict_bytes']:,}, net {pct(x['net_saving_bytes'], a['plain_bytes'])}")
+                f71.append(f"\nlevel {a['zstd_level']}, {s}: plain {a['plain_bytes']:,}, with a dictionary of {x['dict_bytes']:,}: {x['with_dict_bytes']:,}, gross {pct(a['plain_bytes'] - x['with_dict_bytes'], a['plain_bytes'])}, net of the dictionary {pct(x['net_saving_bytes'], a['plain_bytes'])}")
 f71.append("\nMARGINAL\n")
 for tag, what, ctrl in (("nonorms", "`MAGPIE_EXP_NO_NORMS=1`", "scratch"), ("rangecol", "`MAGPIE_EXP_RANGE_COLUMNS=1`", "scratch"), ("lossless", "both", "scratch"), ("sstable", "sstable word lists", "base"), ("noprev", "`MAGPIE_EXP_NO_PREVIEWS=1`", "scratch")):
     for m in MODES:

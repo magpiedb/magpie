@@ -43,13 +43,13 @@ DICT
 | traces | 3 | 16,384 | 112,640 | 17,861,245 | 15,547,083 | 12.33% | 2,496,729 | 30,170,576 | 24,918,560 | 17.03% | 5,830,965 |
 | traces | 3 | 16,384 | 262,144 | 17,861,245 | 14,872,834 | 15.26% | 3,107,485 | 30,170,576 | 23,797,608 | 20.25% | 6,950,020 |
 
-level 9, small: plain 148,909,035, with a dictionary of 1,048,576: 130,959,975, net 11.35%
+level 9, small: plain 148,909,035, with a dictionary of 1,048,576: 130,959,975, gross 12.05%, net of the dictionary 11.35%
 
-level 19, small: plain 140,869,357, with a dictionary of 1,048,576: 117,949,570, net 15.53%
+level 19, small: plain 140,869,357, with a dictionary of 1,048,576: 117,949,570, gross 16.27%, net of the dictionary 15.53%
 
-level 9, real-wildchat: plain 177,700,076, with a dictionary of 1,048,576: 163,215,243, net 7.56%
+level 9, real-wildchat: plain 177,700,076, with a dictionary of 1,048,576: 163,215,243, gross 8.15%, net of the dictionary 7.56%
 
-level 19, real-wildchat: plain 163,169,208, with a dictionary of 1,048,576: 148,097,974, net 8.59%
+level 19, real-wildchat: plain 163,169,208, with a dictionary of 1,048,576: 148,097,974, gross 9.24%, net of the dictionary 8.59%
 
 MARGINAL
 

@@ -199,9 +199,9 @@ Store with pieces on: small 532,060,654, real-wildchat 589,250,831. Rivals on sm
 | zstd 19, span blocks 1 MiB (as today) | 8,962,340 | 1.68% | 15,301,997 | 2.60% | 45,992,138 | 18,462,922 | 83,185,865 | sweep |
 | zstd 22, span blocks 1 MiB | 9,041,302 | 1.70% | 15,351,450 | 2.61% | 45,913,176 | 18,383,960 | 83,136,412 | sweep |
 | zstd 19, span blocks 4 MiB | 23,137,108 | 4.35% | 29,590,286 | 5.02% | 31,817,370 | 4,288,154 | 68,897,576 | sweep |
-| zstd dictionary on span blocks (level 9, 1 MiB; best size; net of the dictionary) | 18,888,284 | 3.55% | 14,999,825 | 2.55% | 36,066,194 | 8,536,978 | 83,488,037 | dict |
+| ESTIMATE: zstd dictionary on span blocks (level 9, 1 MiB; best size; offline ratio x the real doc store, net of the dictionary) | 18,888,284 | 3.55% | 14,999,825 | 2.55% | 36,066,194 | 8,536,978 | 83,488,037 | dict, estimate |
 | summary blocks zstd 19 (16 KiB as today) | 815,354 | 0.15% | 2,980,359 | 0.51% | 54,139,124 | 26,609,908 | 95,507,503 | sweep |
-| zstd dictionary on summary blocks (level 3, 16 KiB; best size; net) | 3,107,485 | 0.58% | 6,950,020 | 1.18% | 51,846,993 | 24,317,777 | 91,537,842 | dict |
+| ESTIMATE: zstd dictionary on summary blocks (level 3, 16 KiB; best size; offline ratio x the real doc store, net) | 3,107,485 | 0.58% | 6,950,020 | 1.18% | 51,846,993 | 24,317,777 | 91,537,842 | dict, estimate |
 | no fieldnorms on the 9 number fields | 8,211,297 | 1.54% | 5,198,246 | 0.88% | 46,743,181 | 19,213,965 | 93,289,616 | load |
 | range-only fields as columns, not indexed (5 fields) | 14,004,891 | 2.63% | 7,978,384 | 1.35% | 40,949,587 | 13,420,371 | 90,509,478 | load |
 | the two above together | 17,644,806 | 3.32% | 10,296,440 | 1.75% | 37,309,672 | 9,780,456 | 88,191,422 | load |

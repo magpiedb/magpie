@@ -1310,8 +1310,8 @@
    "gap_emulated_quickwit_wildchat": 68897576
   },
   {
-   "idea": "zstd dictionary on span blocks (level 9, 1 MiB; best size; net of the dictionary)",
-   "source": "dict",
+   "idea": "ESTIMATE: zstd dictionary on span blocks (level 9, 1 MiB; best size; offline ratio x the real doc store, net of the dictionary)",
+   "source": "dict, estimate",
    "small": 18888284,
    "real-wildchat": 14999825,
    "gap_quickwit_small": 36066194,
@@ -1328,8 +1328,8 @@
    "gap_emulated_quickwit_wildchat": 95507503
   },
   {
-   "idea": "zstd dictionary on summary blocks (level 3, 16 KiB; best size; net)",
-   "source": "dict",
+   "idea": "ESTIMATE: zstd dictionary on summary blocks (level 3, 16 KiB; best size; offline ratio x the real doc store, net)",
+   "source": "dict, estimate",
    "small": 3107485,
    "real-wildchat": 6950020,
    "gap_quickwit_small": 51846993,
