@@ -4,7 +4,8 @@ names, puts the files back. A bug is one or more edits: each replaces `code` wit
 code must pass every run first, and again at the end.
 
 The bugs are the table of the design for 3b-2 (docs/DESIGN-PIECES.md, "Change 3b-2"), 1 to 21; 15 and 20 have two
-forms (a, b).
+forms (a, b). 22 is the code before this change in what it writes (every text whole): the evidence that each test of
+the writer fails without it.
 
 Usage: plant-3b2.py <repo> <out.json>   (ONLY=1,3 for some of the bugs; ONLY=15 runs 15a and 15b)
 Run it in a scratch copy of the checkout (`git worktree add --detach <dir> <commit>`): it edits the source. Three to
@@ -92,6 +93,9 @@ BUGS = [
         (STORE, "                    let on = self.pieces && self.next_piece < MAX_PIECE;", "                    let on = self.next_piece < MAX_PIECE;")]),
     ("21", "r_in is left out for a text with a pointer to the span itself (a piece of the text a second time)", PM, [
         (PLAN, "    let pointed = is.iter().any(|x| !own(*x));", "    let pointed = is.iter().any(|x| matches!(x, Is::Pointer(_)));")]),
+    ("22", "the code before change 3b-2 in what it writes: no text is planned, every cut text is written whole (no piece, no pointer)", ["pointers", "model", "pieces"], [
+        (STORE, "                                    let planned = plan(tables, hour, &c, &here, &mut self.next_piece);",
+         "                                    let planned = Some(()).filter(|_| false).and_then(|_| plan(tables, hour, &c, &here, &mut self.next_piece));")]),
 ]
 
 

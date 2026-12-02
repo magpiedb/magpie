@@ -514,8 +514,8 @@ fn a_store_with_no_copies_reads_what_it_read() {
 /// the root span with one start and other names. The root is the least copy by D140 ("Plan" would be its name only
 /// if "Plan" were the least): `root: {name}` is answered by the summary's name (the least copy), but a root filter
 /// that needs the spans (here with a text) is answered by a join that takes ANY copy of the root. So the two root
-/// filters disagree on one trace. A rare case (one span id written two times with other names): ANU-81, a limit
-/// line in docs/FINDINGS.md F68. Ignored until it is fixed; run it with `--ignored` to see it fail.
+/// filters disagree on one trace. A rare case (one span id written two times with other names): item 33 of
+/// ANU-81 (gate T), a limit line in docs/FINDINGS.md F68. Ignored until it is fixed; run it with `--ignored` to see it fail.
 #[test]
 #[ignore = "ANU-81: a root filter that needs the spans takes any copy of the root, not the least (D140)"]
 fn a_root_filter_takes_the_least_copy_of_the_root() {
