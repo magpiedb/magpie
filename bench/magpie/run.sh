@@ -34,6 +34,8 @@ case "$P" in real-*) EXTRA=0 ;; esac
 if [ $EXTRA = 1 ] && { [ ! -f "../../data/$P/extra.ndjson" ] || ! grep -q '"q22_newest50"' "../../data/$P/truth-extra.json"; }; then
   node ../extra.mjs "$P" "../../data/$P"
 fi
+# The reference of the Q4 value check (bench/q4-ref.mjs): the data lines of the Q4 traces, checked against the truth.
+[ -f "../../data/$P/q4-ref.ndjson" ] || node ../q4-ref.mjs "$P"
 # This Mac's default SDK is newer than its linker; use the 26 SDK if present (same as bench/tantivy/run.sh).
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"

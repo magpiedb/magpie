@@ -1,0 +1,8 @@
+double  noise=0 iters=127: 450 ms; after a free: max resident 2265 MiB, max footprint 2266 MiB; peak rss 2300 MiB; peak live heap 72 MiB
+exact   noise=0 iters=127: 112 ms; after a free: max resident 222 MiB, max footprint 221 MiB; peak rss 222 MiB; peak live heap 37 MiB
+chunks  noise=0 iters=127: 107 ms; after a free: max resident 81 MiB, max footprint 80 MiB; peak rss 81 MiB; peak live heap 38 MiB
+double  noise=1 iters=127: 426 ms; after a free: max resident 2324 MiB, max footprint 2324 MiB; peak rss 2358 MiB; peak live heap 113 MiB
+exact   noise=1 iters=127: 105 ms; after a free: max resident 274 MiB, max footprint 274 MiB; peak rss 274 MiB; peak live heap 78 MiB
+chunks  noise=1 iters=127: 101 ms; after a free: max resident 143 MiB, max footprint 142 MiB; peak rss 143 MiB; peak live heap 78 MiB
+MallocLargeCache=0:
+double  noise=1 iters=127: 463 ms; after a free: max resident 58 MiB, max footprint 36 MiB; peak rss 94 MiB; peak live heap 113 MiB

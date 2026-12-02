@@ -13,6 +13,9 @@ import time
 
 from magpiedb import Store
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fair  # noqa: E402  the Q4 value check (bench/fair.py)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # bench/magpie variant zstd: core defaults, except no write log and no commit timer (the harness commits).
 OPTS = dict(durability="none", commit_interval=None)
@@ -60,15 +63,21 @@ def bench(run, want):
         t = time.perf_counter()
         got = run()
         times.append((time.perf_counter() - t) * 1000)
-        if err is None and got != want:
-            err = f"MISMATCH got {json.dumps(got)[:400]} want {json.dumps(want)[:400]}"
+        # `want` is the answer, or a function that checks the answer (None = right, else why it is wrong); outside the timer
+        if err is None:
+            if callable(want):
+                err = want(got)
+            elif got != want:
+                err = f"MISMATCH got {json.dumps(got)[:400]} want {json.dumps(want)[:400]}"
     warm = sorted(times[1:])
-    return {"ok": err is None, "cold": times[0], "warm_median": warm[len(warm) // 2], "note": err or json.dumps(got)[:80]}
+    return {"ok": err is None, "cold": times[0], "warm_median": warm[len(warm) // 2],
+            "note": err or ("checked" if callable(want) else json.dumps(got)[:80])}
 
 
 def query(data, store_dir):
     with open(os.path.join(data, "truth.json"), encoding="utf-8") as f:
         truth = json.load(f)
+    q4_ref = fair.load_q4_ref(data)  # the reference of the Q4 value check (bench/q4-ref.mjs), read before any timer
     rare, common, phrase = (truth["needles"][k] for k in ("RARE", "COMMON", "PHRASE"))
     agg_from, q5_user, q7_model = (truth["params"][k] for k in ("AGG_FROM", "Q5_USER", "Q7_MODEL"))
     store = Store.open(store_dir, **OPTS, read_only=True)
@@ -85,14 +94,22 @@ def query(data, store_dir):
 
     def q4():
         nonlocal q4_chars
-        q4_chars, counts = 0, []
+        q4_chars, traces = 0, []
         for t in truth["q4_traces"]:
             sp = store.get_trace(t["traceId"])
             q4_chars += sum(len(s["input"]) + len(s["output"]) for s in sp)
-            counts.append(len(sp))
-        return counts
+            traces.append(sp)
+        return traces
 
-    q["Q4"] = bench(q4, [t["spans"] for t in truth["q4_traces"]])
+    def q4_check(traces):
+        # The same check as bench/fair.mjs checkQ4Trace: every span, all 14 values equal to the data (`kind` is spanType).
+        for sp, t in zip(traces, truth["q4_traces"]):
+            ok, why = fair.check_q4_trace(q4_ref, [{**s, "spanType": s["kind"]} for s in sp], t)
+            if not ok:
+                return f"MISMATCH {why}"
+        return None
+
+    q["Q4"] = bench(q4, q4_check)
     q["Q4"]["note"] += f" ({len(truth['q4_traces'])} traces per run, input+output chars {q4_chars})"
     q["Q5"] = bench(lambda: [t["traceId"] for t in store.find_traces({"filter": {"userId": q5_user}, "limit": 50})["traces"]], truth["q5_newest50"])
 

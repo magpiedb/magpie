@@ -30,7 +30,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --out dist
-      # A release must not have a test feature of magpiedb (pieces-default): the manifests, and the mark in the wheel.
+      # A release must not have a test feature of magpiedb (pieces-default, test-record-blocks): the manifests, and the mark in the wheel.
       - run: .github/release-check.sh --manifests bindings/python/dist/*.whl
       # Only where the runner can load the wheel: install it in a clean Python and run the tests (they read
       # testdata/query-examples.json from the checkout).

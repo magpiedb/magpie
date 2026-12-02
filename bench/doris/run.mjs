@@ -5,18 +5,24 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'inverted'] = process.argv.slice(2);
 if (variant !== 'inverted') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 const stateFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.ingest.json`);
-const resultFile = path.join(root, 'results', `doris-${variant}-${profile}.json`);
+const resultFile = fairResultFile(`doris-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 const q = s => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+const du = p => Number(execSync(`du -sk ${JSON.stringify(p)}`).toString().split('\t')[0]) * 1024;
+const BE = 'http://127.0.0.1:18040';
+const BE_AUTH = { Authorization: 'Basic ' + Buffer.from('root:').toString('base64') };
+const sleep = t => new Promise(r => setTimeout(r, t));
 
 // ---- minimal MySQL client: mysql_native_password with empty password (Doris root), COM_QUERY, text rows ----
 class My {
@@ -85,7 +91,11 @@ if (mode === 'ingest') {
   await rows('drop table if exists spans force');
   const t0 = process.hrtime.bigint();
   const idx = (col, extra = '') => `INDEX idx_${col} (${col}) USING INVERTED ${extra}`;
-  const text = 'PROPERTIES("parser" = "english", "support_phrase" = "true")';
+  // english parser = split on spaces and punctuation; lower_case=true (default since 2.0.7, set so the DDL says it); stopwords=none: the
+  // default list drops words like "a", "is", "the", and a whole-word search must find every word; no stemming in this parser;
+  // support_phrase=true keeps positions for MATCH_PHRASE (https://doris.apache.org/docs/4.x/table-design/index/inverted-index/overview/;
+  // checked in the 4.1.5-release source: be/src/storage/index/inverted/analyzer/analyzer.cpp, InvertedIndexUtil.java accepts only "none").
+  const text = 'PROPERTIES("parser" = "english", "lower_case" = "true", "stopwords" = "none", "support_phrase" = "true")';
   await rows(`create table spans (
     traceId varchar(64) not null, startedAt bigint not null, spanId varchar(64) not null, userId varchar(64), parentSpanId varchar(64),
     name varchar(256), spanType varchar(32) not null, model varchar(128), endedAt bigint, inputTokens bigint, outputTokens bigint,
@@ -98,7 +108,7 @@ if (mode === 'ingest') {
   let n = 0, chunk = 0, retries = 0;
   const load = async (body, lines, tries = 0) => {
     const r = await fetch('http://127.0.0.1:18040/api/bench/spans/_stream_load', {
-      method: 'PUT', body, headers: { Authorization: 'Basic ' + Buffer.from('root:').toString('base64'),
+      method: 'PUT', body, headers: { ...BE_AUTH,
         format: 'json', read_json_by_line: 'true', label: `${profile}_${Date.now()}_${chunk++}`, 'Content-Type': 'text/plain' },
     });
     const j = await r.json();
@@ -119,109 +129,168 @@ if (mode === 'ingest') {
   }
   if (tail.length) { parts.push(Buffer.concat([tail, Buffer.from('\n')])); lines++; }
   if (parts.length) await load(Buffer.concat(parts), lines);
-  // Wait for compaction: ask the BE to fully compact every tablet, then poll until each tablet is down to a few rowsets.
-  const tablets = await rows('show tablets from bench.spans');
-  for (const t of tablets) await fetch(`http://127.0.0.1:18040/api/compaction/run?tablet_id=${t.TabletId}&compact_type=full`, { method: 'POST' }).catch(() => {});
-  for (let i = 0; i < 600; i++) {
-    const v = (await rows('show tablets from bench.spans')).map(t => Number(t.VersionCount));
-    if (Math.max(...v) <= 2) break;
-    await new Promise(r => setTimeout(r, 1000));
+  // Wait for compaction: ask the BE to fully compact every tablet, then poll until no full compaction runs on any tablet
+  // (GET /api/compaction/run_status) and each tablet is down to a few rowsets (VERSION_COUNT from the BE itself, via
+  // information_schema.backend_tablets). https://doris.apache.org/docs/4.x/admin-manual/open-api/be-http/compaction-run
+  // A timeout fails the run: the size and time of an unfinished compaction are not a result.
+  const tabletIds = (await rows('show tablets from bench.spans')).map(t => t.TabletId);
+  const triggerFailed = [];
+  for (const id of tabletIds) {
+    const j = await (await fetch(`${BE}/api/compaction/run?tablet_id=${id}&compact_type=full`, { method: 'POST', headers: BE_AUTH })).json().catch(e => ({ status: String(e) }));
+    if (j.status !== 'Success') triggerFailed.push(`${id}: ${errorNote(JSON.stringify(j), 'COMPACTION_TRIGGER')}`); // e.g. a compaction already runs; the wait below decides. The BE text goes to stderr only.
+  }
+  const tabletStats = async () => rows(`select TABLET_ID, TABLET_LOCAL_SIZE, VERSION_COUNT from information_schema.backend_tablets where TABLET_ID in (${tabletIds.join(',')})`);
+  for (let i = 0; ; i++) {
+    const running = [];
+    for (const id of tabletIds) {
+      const j = await (await fetch(`${BE}/api/compaction/run_status?tablet_id=${id}`, { headers: BE_AUTH })).json();
+      if (j.status !== 'Success') throw new Error(`compaction run_status ${id}: ${JSON.stringify(j).slice(0, 300)}`);
+      if (j.run_status) running.push(id);
+    }
+    const st = await tabletStats();
+    if (st.length !== tabletIds.length) throw new Error(`backend_tablets has ${st.length} of ${tabletIds.length} tablets`);
+    const maxVersions = Math.max(...st.map(t => Number(t.VERSION_COUNT)));
+    if (!running.length && maxVersions <= 2) break;
+    if (i >= 1800) throw new Error(`compaction not finished after 1800 s: running=${running} max VERSION_COUNT=${maxVersions} trigger failures=${triggerFailed}`);
+    await sleep(1000);
   }
   const [{ k }] = await rows('select count(*) k from bench.spans');
   const seconds = ms(t0) / 1000;
   if (Number(k) !== truth.spans || n !== truth.spans) throw new Error(`loaded ${n}, table has ${k}, truth says ${truth.spans}`);
-  // disk = real size of the BE storage dir (segments + inverted index files), FE metadata excluded.
-  const disk = Number(execSync(`du -sk ${JSON.stringify(path.join(import.meta.dirname, '.data/be'))}`).toString().split('\t')[0]) * 1024;
+  // disk = real size of the BE storage dir (segments + inverted index files), FE metadata excluded (kept as before).
+  const disk = du(path.join(import.meta.dirname, '.data/be'));
+  // live = the rowsets of the table's tablets as the BE counts them now: data + index files (TABLET_LOCAL_SIZE, sum of each rowset's
+  // total_disk_size; be/src/information_schema/schema_tablets_scanner.cpp at 4.1.5-release). store = du of the BE storage dir + the FE meta dir.
+  const live = (await tabletStats()).reduce((a, t) => a + Number(t.TABLET_LOCAL_SIZE), 0);
+  const store = disk + du(path.join(import.meta.dirname, '.data/fe'));
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, retries }));
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, live, store, retries, triggerFailed }));
   console.log(JSON.stringify({ engine: 'doris', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   c.s.destroy();
   process.exit(0);
 }
 
 await rows('use bench');
-await rows('set enable_sql_cache = false'); // Doris 4.1 default is true: the FE returns a saved result for a repeated SQL text, so warm runs would not run the query
+// Answer and intermediate-result caches off for this session (each one checked in SessionVariable.java at 4.1.5-release):
+// - enable_sql_cache (default true in 4.1: the FE returns a saved result for a repeated SQL text): https://doris.apache.org/docs/4.x/query-acceleration/sql-cache-manual/
+// - enable_query_cache (pipeline aggregation result cache; default false, set so the file says it): https://doris.apache.org/docs/4.x/query-acceleration/query-cache/
+// - enable_condition_cache (default true: saves which row ranges matched a filter): https://doris.apache.org/docs/4.x/query-acceleration/condition-cache/
+// - enable_inverted_index_query_cache (default true: "cache the results of inverted index queries", the match bitmaps).
+// The partition cache has no switch in 4.1.5: it was removed (fe CacheAnalyzer.java: "already remove the entrance of partition cache").
+// Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open readers, not answers).
+const CACHE_VARS = ['enable_sql_cache', 'enable_query_cache', 'enable_condition_cache', 'enable_inverted_index_query_cache'];
+for (const v of CACHE_VARS) await rows(`set ${v} = false`);
+const cacheState = {};
+for (const v of CACHE_VARS) cacheState[v] = (await rows(`show variables like '${v}'`))[0]?.Value ?? null; // one connection: one query at a time
+if (Object.values(cacheState).some(x => x !== 'false' && x !== '0')) throw new Error(`a cache is still on: ${JSON.stringify(cacheState)}`);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const word = (w, f = 'MATCH_ANY') => `(input ${f} ${q(w)} or output ${f} ${q(w)})`;
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: async () => {
     const [r] = await rows(`select count(*) n from spans where ${word(RARE)}`);
-    return [Number(r.n) === truth.q1_rare_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q1_rare_spans, `count=${n}`];
   },
   Q2: async () => {
-    const r = await rows(`select spanId from spans where ${word(COMMON)} order by startedAt desc, spanId limit 50`);
-    return [same(r.map(x => x.spanId), truth.q2_newest50), `rows=${r.length}`];
+    const ids = (await rows(`select spanId from spans where ${word(COMMON)} order by startedAt desc, spanId limit 50`)).map(x => x.spanId);
+    return () => [same(ids, truth.q2_newest50), `rows=${ids.length}`];
   },
   Q3: async () => {
     const [r] = await rows(`select count(*) n from spans where ${word(PHRASE, 'MATCH_PHRASE')}`);
-    return [Number(r.n) === truth.q3_phrase_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q3_phrase_spans, `count=${n}`];
   },
   Q4: async () => {
-    const times = [];
-    let ok = true, bytes = 0;
+    const times = [], got = [];
+    let bytes = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
       const r = await rows(`select * from spans where traceId = ${q(t.traceId)}`);
       for (const x of r) bytes += x.input.length + x.output.length;
       times.push(ms(t0));
-      ok &&= r.length === t.spans;
+      got.push([r, t]);
     }
     times.sort((a, b) => a - b);
-    return [ok, `payload_chars=${bytes}`, times[times.length >> 1]];
+    return { ms: times[times.length >> 1], check: () => {
+      let ok = true, why = '';
+      for (const [r, t] of got) { // outside the timed part: all 14 fields (the MySQL text protocol gives numbers as strings, NULL as null)
+        const [good, w] = checkQ4Trace(r, t);
+        if (!good && ok) why = w;
+        ok &&= good;
+      }
+      return [ok, `payload_chars=${bytes}${why && ' ' + why}`];
+    } };
   },
   Q5: async () => {
-    const r = await rows(`select traceId from spans where spanType = 'agent_run' and userId = ${q(Q5_USER)} order by startedAt desc, traceId limit 50`);
-    return [same(r.map(x => x.traceId), truth.q5_newest50), `rows=${r.length}`];
+    const ids = (await rows(`select traceId from spans where spanType = 'agent_run' and userId = ${q(Q5_USER)} order by startedAt desc, traceId limit 50`)).map(x => x.traceId);
+    return () => [same(ids, truth.q5_newest50), `rows=${ids.length}`];
   },
   Q6: async () => {
     const r = await rows(`select model, sum(inputTokens + outputTokens) n from spans where spanType = 'model_generation' and startedAt >= ${AGG_FROM} group by model`);
     const got = Object.fromEntries(r.map(x => [x.model, Number(x.n)]));
-    return [Object.entries(truth.q6_tokens_by_model).every(([k, v]) => got[k] === v) && r.length === Object.keys(truth.q6_tokens_by_model).length, `groups=${r.length}`];
+    return () => [sameSums(got, r.length, truth.q6_tokens_by_model), `groups=${r.length}`];
   },
   Q7: async () => {
     const m = `from spans r where r.spanType = 'agent_run'
       and r.traceId in (select traceId from spans where spanType = 'tool_call' and error is not null)
       and r.traceId in (select traceId from spans where spanType = 'model_generation' and model = ${q(Q7_MODEL)})`;
     const [n] = await rows(`select count(*) n ${m}`);
-    const r = await rows(`select r.traceId ${m} order by r.startedAt desc, r.traceId limit 50`);
-    return [Number(n.n) === truth.q7_traces && same(r.map(x => x.traceId), truth.q7_newest50), `count=${n.n}`];
+    const count = Number(n.n);
+    const ids = (await rows(`select r.traceId ${m} order by r.startedAt desc, r.traceId limit 50`)).map(x => x.traceId);
+    return () => [count === truth.q7_traces && same(ids, truth.q7_newest50), `count=${count}`];
   },
   Q8: async () => {
     const [r] = await rows(`select count(*) n from spans where ${word(COMMON)} and spanType = 'tool_call' and startedAt >= ${AGG_FROM}`);
-    return [Number(r.n) === truth.q8_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q8_spans, `count=${n}`];
   },
 };
 
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = await fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 200)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    ok &&= res[0];
-    note = res[1];
-  }
-  queries[id] = { ok, cold_ms: +runs[0].toFixed(3), warm_ms: runs.slice(1).map(x => +x.toFixed(3)), note };
-  const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[3];
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, note);
-}
+const queries = await runQueries(Q);
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ Version }] = await rows('show backends');
+// Persistence policy, read at run time. BE: sync_file_on_close (fsync of segment/index files when a writer closes) and sync_tablet_meta
+// (fsync of tablet meta), be/src/common/config.cpp at 4.1.5-release (https://raw.githubusercontent.com/apache/doris/4.1.5-release/be/src/common/config.cpp).
+// FE: master_sync_policy (the FE edit log, BDB JE), fe-common Config.java at 4.1.5-release.
+let beConf = {}, feSync = null;
+try {
+  const all = await (await fetch(`${BE}/api/show_config`, { headers: BE_AUTH })).json(); // [[name, type, value, mutable], ...]
+  for (const [k, , v] of all) if (k === 'sync_file_on_close' || k === 'sync_tablet_meta') beConf[k] = v;
+} catch (e) { beConf = { error: errorNote(e, 'CONFIG_ERROR') }; }
+try { feSync = (await rows(`admin show frontend config like 'master_sync_policy'`))[0]?.Value ?? null; } catch (e) { feSync = errorNote(e, 'CONFIG_ERROR'); }
+const synced = beConf.sync_file_on_close === 'true' && beConf.sync_tablet_meta === 'true' && feSync === 'SYNC';
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'doris', variant, profile, version: Version,
-  settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), --memory ${process.env.MEM}, FE_HEAP=${process.env.FE_HEAP} (1/4 of container) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
-    'data bind-mounted from bench/doris/.data (Docker Desktop virtiofs). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
+  settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), new container per run, --memory ${process.env.MEM}, FE_HEAP=${process.env.FE_HEAP} (1/4 of container) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
+    'data bind-mounted from bench/doris/.data (Docker Desktop virtiofs, emptied before each run). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
     'Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. ' +
     'Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; ' +
     'startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). ' +
-    'Inverted indexes: input and output with parser=english (lowercase, no stemming) and support_phrase=true; spanType, model, userId, error unparsed. ' +
-    'Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output (a phrase across the input/output boundary would not match; the data has none). ' +
+    'Inverted indexes (default storage format of 4.1.5, V3): input and output with parser=english (split on spaces and punctuation, no stemming), lower_case=true, stopwords=none (the default list would drop words like "a", "is", "the"), support_phrase=true ' +
+    '(https://doris.apache.org/docs/4.x/table-design/index/inverted-index/overview/); spanType, model, userId, error unparsed. ' +
+    'Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output, no slop = adjacent and in order (a phrase across the input/output boundary would not match; the data has none). ' +
     `Load: Stream Load (format=json, read_json_by_line=true), ~32 MB chunks PUT (128 MB failed on heavy with MEM_LIMIT_EXCEEDED); a chunk that fails with MEM_LIMIT_EXCEEDED is retried after 5 s, up to 20 times (${ing.retries ?? 0} retries in this run, wait time is inside ingest_seconds) to the BE HTTP port directly, one label each; indexes are built at load. ` +
-    'Ingest time includes a full compaction of every tablet (POST /api/compaction/run, wait until VersionCount <= 2). disk_bytes = du of the BE storage dir (FE metadata not counted). ' +
-    'Session: enable_sql_cache=false (default true in 4.1 returns saved results for a repeated query; other engines have no result cache on). Kept on (defaults): page cache, inverted index searcher and query cache, condition cache (like the Elasticsearch filter cache). SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.',
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes, queries,
+    `Ingest time includes a full compaction of every tablet (POST /api/compaction/run compact_type=full, then wait until /api/compaction/run_status says not running for every tablet AND VERSION_COUNT <= 2; a wait over 1800 s fails the run; trigger answers that were not Success: ${ing.triggerFailed?.length ? ing.triggerFailed.join('; ') : 'none'}). disk_bytes = du of the BE storage dir (FE metadata not counted). ` +
+    `Session caches (read back after SET): ${JSON.stringify(cacheState)}. SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.`,
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ...fairFields({
+    durability: synced ? 'disk-synced' : 'OS-buffered',
+    durability_note: `Read at run time: BE sync_file_on_close=${beConf.sync_file_on_close ?? beConf.error}, sync_tablet_meta=${beConf.sync_tablet_meta ?? beConf.error}; FE master_sync_policy=${feSync}. ` +
+      'A Stream Load answers Success after the load transaction is committed and published. With the 4.1.5 defaults a file writer fsyncs on close (sync_file_on_close=true, "sync when closing a file writer"; that the load path asks for it was not traced), but the tablet meta is not fsynced (sync_tablet_meta=false, "sync tablet_meta when modifying meta"). ' +
+      'Our reading (not tested): the acknowledged load then depends on OS buffers until the meta is synced, so the tier here is OS-buffered unless all three settings sync. ' +
+      'Sources: be/src/common/config.cpp and fe-common Config.java at 4.1.5-release (https://raw.githubusercontent.com/apache/doris/4.1.5-release/be/src/common/config.cpp). No doc was found that says when a Stream Load is fsynced. ' +
+      'The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
+    caches_off: 'Session variables set to false and read back: enable_sql_cache (https://doris.apache.org/docs/4.x/query-acceleration/sql-cache-manual/), enable_query_cache (https://doris.apache.org/docs/4.x/query-acceleration/query-cache/), ' +
+      'enable_condition_cache (https://doris.apache.org/docs/4.x/query-acceleration/condition-cache/), enable_inverted_index_query_cache (match bitmaps; SessionVariable.java at 4.1.5-release). ' +
+      'Partition cache: removed in 4.1.5, nothing to turn off. Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open index readers). ' +
+      'Known gap: the BE reads the NULL bitmap of an inverted index through the same query cache without checking the session switch (inverted_index_reader.cpp read_null_bitmap); that can matter for "error is not null" in Q7.',
+    disk_live_bytes: ing.live ?? null,
+    disk_store_bytes: ing.store ?? null,
+    disk_note: 'Measured after the load and the full compaction. live = sum of TABLET_LOCAL_SIZE of the table\'s tablets from information_schema.backend_tablets (the BE sums total_disk_size = data + inverted index of each current rowset). ' +
+      'store = du of the BE storage dir (tablet files, tablet meta, any old rowsets not yet removed, trash) + du of the FE meta dir (catalog, edit log). du counts allocated blocks on the macOS host.',
+  }),
+  queries,
 }, null, 1));
 c.s.destroy();
+exitOnWrong(queries);

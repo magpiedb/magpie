@@ -14,6 +14,9 @@ bench/import/       the proof of `magpie-server import`: shuffle, import, 8 chec
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
+bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches / two disk numbers, exit 1
+bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
+bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 
 ## The harness
@@ -22,6 +25,15 @@ bench/report.mjs    results/*.json -> results/TABLES.md
 
 - In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
 - A ratio of two medians of 7 warm runs moves by 5 to 15% from round to round for a query under 1 ms (F56, timed part). Before you call a query "5% slower", run five back-to-back rounds and read the best run of each round too.
+
+## Rival harnesses (ANU-70)
+
+- A rival setting goes in only with the link to the engine's own docs or source for the version the harness pins, next to the change and in `settings`. Two documented settings that trade speed for disk are two named variants.
+- Use `bench/fair.mjs` in every JS harness (`bench/fair.py` for Python; the Rust harnesses copy the rule). Its Q4 check compares every value of every span with `data/<profile>/q4-ref.ndjson` (`bench/q4-ref.mjs`). A byte count is not enough: a changed letter keeps the length. Byte counts of real text are UTF-8 with U+2028/U+2029 as escapes (`bench/real/convert.mjs`), not JS `.length`.
+- ClickHouse and chDB link `data/<db>` to `store/<uuid>`: a size that follows symlinks counts each table twice. `pathBytes` counts a symlink as 0.
+- A query a harness cannot answer in the engine is declared `unsupported` on purpose (`runQueries(Q, { unsupported })`, status `unsupported`; report n/a), not timed: summing rows in the client is not the engine (LanceDB Q6). Never decide by the text of a note: an error message can say "not supported" too. Every other failure, a missing query and an empty Q4 sample exit 1 and show FAIL. Every record of a new result file must have a status (the Rust harnesses set it too): `bench/report.mjs` shows FAIL without one. Only the old files pinned by sha256 in `bench/report-legacy.json` are read by the old rule; never add a file there. `bench/fair-test.mjs` and `bench/fair_test.py` test these rules.
+- A message of an engine, a driver or a parser can quote the data. In a result file write `errorNote(e, CODE)` (`bench/fair.mjs`, `error_note` in `bench/fair.py`): a fixed code, the sha256 and the length; the text goes to stderr only. `bench/run-fair.sh` keeps the harness output of a `real-*` profile (or `PRIVATE=1`) in `data/<profile>/run-fair-raw.log`, never in `results/`.
+- GreptimeDB 1.3 (docs and source at v1.3.1, not run yet): `matches_term` does not use the Tantivy index, and an OR of two `matches()` scans; the harness uses one indexed select per field in a UNION.
 
 ## Generated data
 

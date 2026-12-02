@@ -3,6 +3,8 @@
 //   tantivy-bench query  <data_dir> <index_dir> <variant> <profile> <result.json>
 // variants: default | shuffled (random ingest order) | merged1 (force-merge to 1 segment)
 //           | ordered (1 indexing thread, so doc order = file order)
+//           | fair-lz4 | fair-zstd: the documented best settings for these queries (ANU-70), see `Fair` below
+// RESULTS=<absolute dir> (run.sh): where the result file goes; the binary takes the full path.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -20,11 +22,14 @@ use tantivy::collector::{Collector, Count, DocSetCollector, SegmentCollector, To
 use tantivy::columnar::StrColumn;
 use tantivy::query::{BooleanQuery, ExistsQuery, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery};
 use tantivy::schema::{
-    Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as _, FAST, INDEXED, STORED, TEXT,
+    Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST,
+    INDEXED, STORED, TEXT,
 };
+use tantivy::store::{Compressor, ZstdCompressor};
+use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer};
 use tantivy::{
-    DocId, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Score, Searcher, SegmentOrdinal, SegmentReader,
-    TantivyDocument, Term,
+    DocId, Index, IndexReader, IndexSettings, IndexWriter, Order, ReloadPolicy, Score, Searcher, SegmentOrdinal,
+    SegmentReader, TantivyDocument, Term,
 };
 
 const WRITER_HEAP: usize = 1 << 30; // 1 GiB total, split over the indexing threads
@@ -51,7 +56,50 @@ struct Span {
     output: String,
 }
 
-fn schema() -> Schema {
+// ---- the fair variants (ANU-70) ----
+// Tantivy 0.27.0 has knobs but names no best values. What the fair variants set, each from the pinned source:
+// - input/output: positions kept (IndexRecordOption::WithFreqsAndPositions, needed by PhraseQuery for Q3), field norms
+//   OFF: they only feed BM25 scores, and no query here scores (Count, DocSetCollector, TopDocs ordered by fast fields,
+//   aggregations, a custom collector with requires_scoring = false). Same for the field norms of startedAt.
+//   https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/schema/text_options.rs (set_fieldnorms)
+// - tokenizer "spans", named explicitly: SimpleTokenizer (runs of char::is_alphanumeric) + RemoveLongFilter::limit(256)
+//   + LowerCaser. The default analyzer ("default") is the same with RemoveLongFilter::limit(40): it drops every word of
+//   40 bytes or more, so a long id or hash in a prompt cannot be found. 256 = the word rule of Magpie
+//   (crates/core/src/tokenizer.rs MAX_WORD_BYTES: words up to 255 bytes kept), so both index the same long words.
+//   No stemmer, no stop words, in both. https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/tokenizer/tokenizer_manager.rs
+// - doc store: IndexSettings.docstore_compression / docstore_blocksize
+//   (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/index/index_meta.rs; zstd needs the cargo feature
+//   `zstd-compression`, Cargo.toml; it does not change the default, which stays LZ4: src/store/compressors.rs).
+//   fair-lz4:  LZ4, 16,384-byte blocks (tantivy's defaults, written out): less to decompress per span read (Q4).
+//   fair-zstd: zstd level 8, 1,000,000-byte blocks: the defaults of Quickwit, the search engine built on tantivy by its
+//              maintainers (https://github.com/quickwit-oss/quickwit/blob/v0.9.0/docs/configuration/index-config.md,
+//              docstore_compression_level / docstore_blocksize): smaller store, more to decompress per span read.
+struct Fair {
+    compressor: Compressor,
+    blocksize: usize,
+    label: &'static str,
+}
+fn fair(variant: &str) -> Option<Fair> {
+    match variant {
+        "fair-lz4" => Some(Fair { compressor: Compressor::Lz4, blocksize: 16_384, label: "LZ4, 16,384-byte blocks" }),
+        "fair-zstd" => Some(Fair {
+            compressor: Compressor::Zstd(ZstdCompressor { compression_level: Some(8) }),
+            blocksize: 1_000_000,
+            label: "zstd level 8, 1,000,000-byte blocks (Quickwit's defaults)",
+        }),
+        "default" | "shuffled" | "merged1" | "ordered" => None,
+        v => panic!("unknown variant {v}"),
+    }
+}
+const SPANS_TOKENIZER: &str = "spans";
+fn register_tokenizer(index: &Index) {
+    index.tokenizers().register(
+        SPANS_TOKENIZER,
+        TextAnalyzer::builder(SimpleTokenizer::default()).filter(RemoveLongFilter::limit(256)).filter(LowerCaser).build(),
+    );
+}
+
+fn schema(fair: bool) -> Schema {
     // raw = one untokenized term, no fieldnorms (ids are never scored).
     let raw = TextOptions::default()
         .set_indexing_options(
@@ -68,12 +116,30 @@ fn schema() -> Schema {
     b.add_text_field("error", raw_fast); // fast => ExistsQuery can answer "error is not null"
     b.add_text_field("parentSpanId", raw);
     b.add_text_field("name", TextOptions::default().set_stored());
-    b.add_i64_field("startedAt", INDEXED | FAST | STORED);
+    if fair {
+        // fieldnorms off: the default of NumericOptions (INDEXED turns them on)
+        b.add_i64_field("startedAt", NumericOptions::default().set_indexed().set_fast().set_stored());
+    } else {
+        b.add_i64_field("startedAt", INDEXED | FAST | STORED);
+    }
     b.add_i64_field("endedAt", STORED);
     b.add_u64_field("inputTokens", FAST | STORED);
     b.add_u64_field("outputTokens", FAST | STORED);
-    b.add_text_field("input", TEXT | STORED); // default tokenizer, freqs + positions
-    b.add_text_field("output", TEXT | STORED);
+    if fair {
+        let text = TextOptions::default()
+            .set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_tokenizer(SPANS_TOKENIZER)
+                    .set_fieldnorms(false)
+                    .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+            )
+            .set_stored();
+        b.add_text_field("input", text.clone());
+        b.add_text_field("output", text);
+    } else {
+        b.add_text_field("input", TEXT | STORED); // default tokenizer, freqs + positions
+        b.add_text_field("output", TEXT | STORED);
+    }
     b.build()
 }
 
@@ -84,7 +150,8 @@ fn dir_bytes(dir: &Path) -> u64 {
 fn ingest(data: &Path, dir: &Path, variant: &str) -> tantivy::Result<()> {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir)?;
-    let sc = schema();
+    let fv = fair(variant);
+    let sc = schema(fv.is_some());
     let f = |n: &str| sc.get_field(n).unwrap();
     let (trace_id, span_id, user_id, span_type, model, error, parent, name) =
         (f("traceId"), f("spanId"), f("userId"), f("spanType"), f("model"), f("error"), f("parentSpanId"), f("name"));
@@ -122,7 +189,15 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> tantivy::Result<()> {
     // end up in different segments. "ordered" uses 1 thread to keep a trace's spans next to each other.
     let threads = if variant == "ordered" { 1 } else { std::thread::available_parallelism()?.get().min(MAX_THREADS) };
     let t0 = Instant::now();
-    let index = Index::create_in_dir(dir, sc.clone())?; // default IndexSettings: LZ4 doc store, 16 KB blocks
+    let index = match &fv {
+        None => Index::create_in_dir(dir, sc.clone())?, // default IndexSettings: LZ4 doc store, 16 KB blocks
+        Some(fv) => {
+            let settings = IndexSettings { docstore_compression: fv.compressor, docstore_blocksize: fv.blocksize, ..Default::default() };
+            let index = Index::builder().schema(sc.clone()).settings(settings).create_in_dir(dir)?;
+            register_tokenizer(&index);
+            index
+        }
+    };
     let mut w: IndexWriter = index.writer_with_num_threads(threads, WRITER_HEAP)?; // default LogMergePolicy
     let (mut spans, mut commits, mut uncommitted) = (0u64, 0u64, 0u64);
     let mut add = |line: &str| -> tantivy::Result<()> {
@@ -245,6 +320,77 @@ fn newest50(s: &Searcher, q: &dyn Query, id_field: &str) -> Vec<String> {
     s.search(q, &c).unwrap().into_iter().map(|((_, id), _)| id.unwrap()).collect()
 }
 
+// Q4, strong check, value by value (the same rule as checkQ4Trace in bench/fair.mjs and Q4Ref in bench/magpie; keep
+// them the same). bench/q4-ref.mjs writes <data>/q4-ref.ndjson: the data lines of the traces in truth.q4_traces,
+// checked against the truth's counts and bytes (run.sh makes it). Each stored doc read back becomes a serde_json Value
+// object of the 14 fields (an absent field is null); Value equality is exact for strings, integers and null, so every
+// value is compared, not only a length. Runs OUTSIDE the timed part.
+struct SpanFields([(&'static str, Field); 14], BTreeMap<String, (u64, BTreeMap<String, Value>)>);
+impl SpanFields {
+    fn new(sc: &Schema, data: &Path) -> Self {
+        let n = [
+            "traceId", "userId", "spanId", "parentSpanId", "name", "spanType", "model", "startedAt", "endedAt",
+            "inputTokens", "outputTokens", "error", "input", "output",
+        ];
+        // An empty sample would let Q4 pass with nothing checked (a loop over no traces): refuse it (bench/fair.mjs useQ4Ref).
+        let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json")).unwrap()).unwrap();
+        assert!(truth["q4_traces"].as_array().is_some_and(|a| !a.is_empty()), "{}: truth.q4_traces is empty, Q4 cannot be checked", data.display());
+        let f = data.join("q4-ref.ndjson");
+        let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
+        let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let v: Value = serde_json::from_str(line).unwrap();
+            let e = m.entry(v["traceId"].as_str().unwrap().to_string()).or_default();
+            e.0 += line.len() as u64 + 1;
+            e.1.insert(v["spanId"].as_str().unwrap().to_string(), v);
+        }
+        SpanFields(n.map(|k| (k, sc.get_field(k).unwrap())), m)
+    }
+    fn value(&self, d: &TantivyDocument) -> Value {
+        let obj: serde_json::Map<String, Value> = self
+            .0
+            .iter()
+            .map(|&(k, f)| {
+                let v = match d.get_first(f) {
+                    None => Value::Null, // an absent field is a null of the span
+                    Some(v) => match (v.as_str(), v.as_i64(), v.as_u64()) {
+                        (Some(s), _, _) => json!(s),
+                        (_, Some(i), _) => json!(i),
+                        (_, _, Some(u)) => json!(u),
+                        _ => panic!("field {k}: unexpected stored value {v:?}"),
+                    },
+                };
+                (k.to_string(), v)
+            })
+            .collect();
+        Value::Object(obj)
+    }
+    fn check_trace(&self, docs: &[TantivyDocument], tr: &Value) -> Result<(), String> {
+        let tid = tr["traceId"].as_str().unwrap();
+        let (want_n, want_bytes) = (tr["spans"].as_u64().unwrap(), tr["bytes"].as_u64().unwrap());
+        let Some((_, refs)) = self.1.get(tid).filter(|(b, r)| r.len() as u64 == want_n && *b == want_bytes) else {
+            return Err(format!("q4-ref.ndjson does not fit the truth for trace {tid}: delete it and run again"));
+        };
+        if docs.len() as u64 != want_n {
+            return Err(format!("MISMATCH trace {tid}: {} spans, truth {want_n}", docs.len()));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for d in docs {
+            let got = self.value(d);
+            let sid = got["spanId"].as_str().unwrap_or_default().to_string();
+            let (Some(want), true) = (refs.get(&sid), seen.insert(sid.clone())) else {
+                return Err(format!("MISMATCH trace {tid}: span {sid} is not in the trace or comes twice"));
+            };
+            for (k, w) in want.as_object().unwrap() {
+                if &got[k] != w {
+                    return Err(format!("MISMATCH trace {tid} span {sid}: {k} differs from the data"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
@@ -281,6 +427,14 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
 }
 
+/// Every record says its status, as bench/fair.mjs: "ok" or "fail" (bench/report.mjs reads it, never the text of a
+/// note; a record of a new result file without a status shows FAIL). No query of this harness is declared unsupported.
+fn set_status(q: &mut serde_json::Map<String, Value>) {
+    for v in q.values_mut() {
+        v["status"] = json!(if v["ok"] == true { "ok" } else { "fail" });
+    }
+}
+
 fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> tantivy::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
@@ -290,11 +444,29 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     let q5_user = truth["params"]["Q5_USER"].as_str().unwrap();
     let q7_model = truth["params"]["Q7_MODEL"].as_str().unwrap();
 
+    let fv = fair(variant);
     let t_open = Instant::now();
     let index = Index::open_in_dir(dir)?;
+    if fv.is_some() {
+        register_tokenizer(&index); // tokenizers are not saved in the index; no query below tokenizes, but keep it whole
+    }
     let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
     let open_ms = ms(t_open);
     let sc = index.schema();
+    let span_fields = SpanFields::new(&sc, data);
+    // Disk, measured now (after the ingest process ended; opening a reader writes nothing). The directory is flat.
+    // live = the files of the segments that meta.json lists; store = every file of the index directory (meta.json,
+    // .managed.json, lock files, and any file the garbage collector has not removed yet).
+    let live_ids: Vec<String> = index.searchable_segment_metas()?.iter().map(|m| m.id().uuid_string()).collect();
+    let (mut disk_live, mut disk_store) = (0u64, 0u64);
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let len = e.metadata()?.len();
+        disk_store += len;
+        if live_ids.iter().any(|id| e.file_name().to_string_lossy().starts_with(id.as_str())) {
+            disk_live += len;
+        }
+    }
     let f = |n: &str| sc.get_field(n).unwrap();
     let (input, output, trace_id, span_type, user_id, model, started) =
         (f("input"), f("output"), f("traceId"), f("spanType"), f("userId"), f("model"), f("startedAt"));
@@ -335,20 +507,22 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     );
 
     // Q4: term query on traceId, then every stored doc is decoded and input+output are copied to owned Strings.
-    let fetch = |s: &Searcher, tid: &str| -> (usize, usize) {
+    // The decoded docs are returned and dropped after the timer stops, as bench/magpie drops the spans of get_trace.
+    let fetch = |s: &Searcher, tid: &str| -> (Vec<TantivyDocument>, usize) {
         let mut addrs: Vec<_> = s.search(&*term(trace_id, tid), &DocSetCollector).unwrap().into_iter().collect();
         addrs.sort();
         if std::env::var("Q4_DEBUG").is_ok() {
             eprintln!("Q4 doc addresses {tid}: {:?}", addrs.iter().map(|a| (a.segment_ord, a.doc_id)).collect::<Vec<_>>());
         }
-        let mut bytes = 0;
+        let (mut bytes, mut docs) = (0, Vec::with_capacity(addrs.len()));
         for a in &addrs {
             let d: TantivyDocument = s.doc(*a).unwrap();
             let i: String = d.get_first(input).unwrap().as_str().unwrap().to_owned();
             let o: String = d.get_first(output).unwrap().as_str().unwrap().to_owned();
             bytes += std::hint::black_box(&i).len() + std::hint::black_box(&o).len();
+            docs.push(d);
         }
-        (addrs.len(), bytes)
+        (docs, bytes)
     };
     let q4_traces = truth["q4_traces"].as_array().unwrap();
     // one run = fetch every q4 trace once; returns (median ms per trace, first trace ms, max ms, total bytes, error)
@@ -357,11 +531,11 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         for tr in q4_traces {
             let t0 = Instant::now();
             let s = r.searcher();
-            let (n, b) = fetch(&s, tr["traceId"].as_str().unwrap());
+            let (docs, b) = fetch(&s, tr["traceId"].as_str().unwrap());
             t.push(ms(t0));
             total += b;
-            if n as u64 != tr["spans"].as_u64().unwrap() {
-                err = Some(format!("MISMATCH trace {} got {n} spans want {}", tr["traceId"], tr["spans"]));
+            if let Err(e) = span_fields.check_trace(&docs, tr) {
+                err = Some(e);
             }
         }
         (median(&t), t[0], t.iter().cloned().fold(0.0, f64::max), total, err)
@@ -378,7 +552,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         json!({
             "ok": err.is_none(), "cold_ms": runs[0].0, "warm_ms": runs[1..].iter().map(|r| r.0).collect::<Vec<_>>(),
             "note": err.unwrap_or(format!(
-                "each value = median ms per trace over {} traces; input+output bytes read over all traces = {}; run 1: first trace {:.3} ms, slowest trace {:.3} ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); with that cache set to 1 block per segment: median per trace {:.3} ms (median of runs 2-8)",
+                "each value = median ms per trace over {} traces; every trace checked outside the timer: span count, traceId of each span, all 14 fields as JSON = truth bytes; input+output bytes read over all traces = {}; run 1: first trace {:.3} ms, slowest trace {:.3} ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); with that cache set to 1 block per segment: median per trace {:.3} ms (median of runs 2-8)",
                 q4_traces.len(), runs[0].3, runs[0].1, runs[0].2, median(&nc[1..]))),
         }),
     );
@@ -451,10 +625,21 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         }),
     );
 
+    let doc_store = match &fv {
+        None => "Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer (SimpleTokenizer + RemoveLongFilter 40 bytes + LowerCaser) with freqs, positions and field norms; startedAt indexed with field norms (INDEXED).".to_string(),
+        Some(fv) => format!("Fair settings (ANU-70, sources in bench/tantivy/src/main.rs): doc store {} via IndexSettings (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/index/index_meta.rs); all 14 span fields stored. input/output: explicit tokenizer SimpleTokenizer + RemoveLongFilter 256 bytes (the word length rule of Magpie; tantivy's default drops words of 40+ bytes) + LowerCaser, no stemmer or stop words; WithFreqsAndPositions; field norms off on input, output and startedAt (no query scores; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/schema/text_options.rs).", fv.label),
+    };
+    // Every Q1..Q8 has a record; a missing one is a FAIL (bench/fair.mjs finishQueries).
+    for id in ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"] {
+        if !q.contains_key(id) {
+            q.insert(id.into(), json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "missing: the harness has no such query" }));
+        }
+    }
+    set_status(&mut q);
     let result = json!({
         "engine": "tantivy", "variant": variant, "profile": profile, "version": tantivy::version_string(),
         "settings": format!(
-            "embedded Rust library, cargo --release (default profile). Ingest: {} indexing threads (JSON parse on 1 thread), writer heap {} bytes total, {} commits (one per 64 MiB of raw input + a final one), default LogMergePolicy, wait_merging_threads inside the timer{}. Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer with positions. Queries: 1 IndexReader (ReloadPolicy::Manual, doc store cache 100 blocks = default), fresh Searcher per run, single-threaded search (default executor), mmap directory. cold_ms = first run in a new process, OS file cache not cleared. Index open (not in any query time): {:.2} ms.",
+            "embedded Rust library, cargo --release (default profile). Ingest: {} indexing threads (JSON parse on 1 thread), writer heap {} bytes total (split over the threads), {} commits (one per 64 MiB of raw input + a final one), default LogMergePolicy, wait_merging_threads inside the timer{}. {doc_store} Queries: 1 IndexReader (ReloadPolicy::Manual, doc store cache 100 blocks = default), fresh Searcher per run, single-threaded search (default executor), mmap directory. cold_ms = first run in a new process, OS file cache not cleared. Index open (not in any query time): {:.2} ms.",
             ing["threads"], ing["writer_heap_bytes"], ing["commits"],
             match variant {
                 "merged1" => "; then force-merged to 1 segment inside the timer",
@@ -465,14 +650,27 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
             open_ms),
         "ingest_seconds": ing["ingest_seconds"], "ingest_spans_per_sec": ing["ingest_spans_per_sec"],
         "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
-        "spans": ing["spans"], "open_ms": open_ms, "queries": q,
+        "spans": ing["spans"], "open_ms": open_ms,
+        // bench/fair.mjs fairFields: same keys and meanings
+        "durability": "disk-synced",
+        "durability_note": "Load acknowledged by IndexWriter::commit (one per 64 MiB of input + a final one). tantivy 0.27.0 MmapDirectory: every segment file is closed with File::sync_data (SafeFileWriter::terminate_ref), save_metas syncs the directory, then meta.json is written by atomic_write: temp file + sync_data + rename (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/directory/mmap_directory/mod.rs, src/indexer/segment_updater.rs save_metas). On macOS Rust's sync_data is fcntl(F_FULLFSYNC) (https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/fs/unix.rs os_datasync; rustc 1.99.1 built this). Limit: the directory is not synced again after the rename of meta.json, so a machine crash right after the ack can come back at the commit before (no torn index; the files of the last commit are synced).",
+        "caches_off": [],
+        "caches_note": "tantivy 0.27.0 has no answer cache or query result cache (searcher and collectors compute each search; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/collector/mod.rs). Data caches stay on: the doc store block cache (100 blocks per segment, default; Q4 note also gives the time with 1 block) and the OS page cache of the mmap files.",
+        "disk_live_bytes": disk_live, "disk_store_bytes": disk_store,
+        "disk_note": "measured by the query process before the queries. disk_live_bytes: the files of the segments listed in meta.json (postings, positions, terms, doc store, fast fields, field norms). disk_store_bytes: every file of the index directory (adds meta.json, .managed.json, lock files and files of merged-away segments not yet deleted). disk_bytes: the old key, all files of the directory at the end of the ingest process. File lengths, not allocated blocks.",
+        "queries": q,
     });
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-        println!("{k} ok={} cold={:.3} warm_med={:.3} {}", v["ok"], v["cold_ms"].as_f64().unwrap(), median(&warm), v["note"]);
+        let shown = if warm.is_empty() { "-".to_string() } else { format!("{:.3}", median(&warm)) };
+        println!("{k} ok={} cold={} warm_med={shown} {}", v["ok"], v["cold_ms"], v["note"]);
     }
     assert_eq!(reader.searcher().num_docs(), truth["spans"].as_u64().unwrap(), "span count in index != truth");
+    if result["queries"].as_object().unwrap().values().any(|v| v["ok"] != true) {
+        eprintln!("FAIL: a query answer is not correct (result file written: {})", out.display());
+        std::process::exit(1);
+    }
     Ok(())
 }
 

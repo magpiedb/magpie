@@ -233,7 +233,7 @@ const r2 = x => +x.toFixed(2);
 const queries = {};
 for (const [id, q] of Object.entries(Q)) {
   if (q.unsupported) {
-    queries[id] = { ok: false, cold_ms: null, warm_ms: [], note: q.unsupported };
+    queries[id] = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [], note: q.unsupported }; // declared in Q (bench/report.mjs: n/a)
     continue;
   }
   const ms = [];
@@ -252,7 +252,7 @@ for (const [id, q] of Object.entries(Q)) {
     ok = false;
     note = `error: ${e.message}`;
   }
-  queries[id] = { ok, cold_ms: ms.length ? r2(ms[0]) : null, warm_ms: ms.slice(1).map(r2), note: `${note} (cold = new process, OS cache may be warm)` };
+  queries[id] = { ok, status: ok ? 'ok' : 'fail', cold_ms: ms.length ? r2(ms[0]) : null, warm_ms: ms.slice(1).map(r2), note: `${note} (cold = new process, OS cache may be warm)` };
   console.log(id, ok, queries[id].cold_ms, med(queries[id].warm_ms.length ? queries[id].warm_ms : [0]));
 }
 
