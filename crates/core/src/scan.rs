@@ -277,6 +277,110 @@ fn pieces_in(searcher: &tantivy::Searcher, fs: &Fields) -> Result<Vec<SpanPieces
     Ok(out)
 }
 
+/// One live span document of the last commit, as the index has it (`testing::documents`): what is stored, what
+/// the columns say, and its entries in the word lists. For the test "a rebuilt document is the document that the
+/// write path makes" (docs/DESIGN-PIECES.md 3.7, and check 5 of 12.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IndexedSpan {
+    pub trace_id: String,
+    pub span_id: String,
+    pub started_at: i64,
+    /// The stored values in the stored order: the name of the field, and the value as Rust shows it for a debug
+    /// print (it has the type: `U64(3)` is not `I64(3)`).
+    pub stored: Vec<(String, String)>,
+    /// Each column that has a value for the document: the name of the field, and its values in their order.
+    pub columns: Vec<(String, Vec<String>)>,
+    /// Each entry of the document in a word list, in the order of the schema and then of the words: the name of
+    /// the field, the bytes of the word, how often the document has it, and its positions (none for a field that
+    /// keeps no positions).
+    pub terms: Vec<(String, Vec<u8>, u32, Vec<u32>)>,
+}
+
+/// Every live span document of the last commit, in the order of the segments and their documents. Made by reading
+/// the index (the document store, every column, every word list of every indexed field), never from the memory
+/// of the writer. It reads everything: for tests only.
+pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
+    use tantivy::schema::FieldType;
+    let (searcher, fs) = (store.searcher(), &store.fields);
+    let schema = searcher.schema().clone();
+    let text = |column: &tantivy::columnar::StrColumn, doc: DocId| -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for ord in column.term_ords(doc) {
+            let mut value = String::new();
+            column.ord_to_str(ord, &mut value)?;
+            out.push(value);
+        }
+        Ok(out)
+    };
+    let mut out = Vec::new();
+    for seg in searcher.segment_readers() {
+        let (at, ff) = (out.len(), seg.fast_fields());
+        let mut place = vec![usize::MAX; seg.max_doc() as usize];
+        let stored = seg.get_store_reader(1)?;
+        for doc in (0..seg.max_doc()).filter(|doc| !seg.is_deleted(*doc)) {
+            let d: TantivyDocument = stored.get(doc)?;
+            let one = |field| d.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let mut span = IndexedSpan { trace_id: one(fs.trace_id), span_id: one(fs.span_id), started_at: d.get_first(fs.started_at).and_then(|v| v.as_i64()).unwrap_or_default(), ..Default::default() };
+            span.stored = d.field_values().map(|(field, value)| (schema.get_field_name(field).to_string(), format!("{:?}", tantivy::schema::OwnedValue::from(value)))).collect();
+            place[doc as usize] = out.len();
+            out.push(span);
+        }
+        for (field, entry) in schema.fields() {
+            let name = entry.name();
+            if entry.is_fast() {
+                let live = (0..seg.max_doc()).filter(|doc| place[*doc as usize] != usize::MAX);
+                let mut put = |doc: DocId, values: Vec<String>| {
+                    if !values.is_empty() {
+                        out[place[doc as usize]].columns.push((name.to_string(), values));
+                    }
+                };
+                match entry.field_type() {
+                    FieldType::U64(_) => {
+                        let column = ff.u64(name)?;
+                        live.for_each(|doc| put(doc, column.values_for_doc(doc).map(|v| v.to_string()).collect()));
+                    }
+                    FieldType::I64(_) => {
+                        let column = ff.i64(name)?;
+                        live.for_each(|doc| put(doc, column.values_for_doc(doc).map(|v| v.to_string()).collect()));
+                    }
+                    FieldType::F64(_) => {
+                        let column = ff.f64(name)?;
+                        live.for_each(|doc| put(doc, column.values_for_doc(doc).map(|v| format!("{:016x}", v.to_bits())).collect()));
+                    }
+                    FieldType::Bool(_) => {
+                        let column = ff.bool(name)?;
+                        live.for_each(|doc| put(doc, column.values_for_doc(doc).map(|v| v.to_string()).collect()));
+                    }
+                    FieldType::Str(_) => {
+                        if let Some(column) = ff.str(name)? {
+                            for doc in live {
+                                put(doc, text(&column, doc)?);
+                            }
+                        }
+                    }
+                    other => return Err(crate::Error::Io(std::io::Error::other(format!("testing::documents does not read the column of {name:?} ({other:?})")))),
+                }
+            }
+            if entry.is_indexed() {
+                let inv = seg.inverted_index(field)?;
+                let (mut terms, mut positions) = (inv.terms().stream()?, Vec::new());
+                while terms.advance() {
+                    let mut list = inv.read_postings_from_terminfo(terms.value(), IndexRecordOption::WithFreqsAndPositions)?;
+                    while list.doc() != TERMINATED {
+                        list.positions(&mut positions);
+                        if let Some(span) = out.get_mut(place[list.doc() as usize]) {
+                            span.terms.push((name.to_string(), terms.key().to_vec(), list.term_freq(), positions.clone()));
+                        }
+                        list.advance();
+                    }
+                }
+            }
+        }
+        debug_assert!(out[at..].iter().all(|span| !span.stored.is_empty()));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use tantivy::tokenizer::{PreTokenizedString, Token};
