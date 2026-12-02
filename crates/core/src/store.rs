@@ -904,6 +904,50 @@ pub mod testing {
         let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
         Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
     }
+    /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
+    /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
+    pub use crate::fast::{FAST_DONE, FAST_NAMES};
+    pub fn fast_counts(store: &super::Store) -> [u64; 14] {
+        std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The reader budget of one store (fast.rs `BUDGET`, 64 MiB, when 0). The parts that no search holds are
+    /// dropped, so that the budget acts at once. Returns what it was.
+    pub fn state_budget(store: &super::Store, bytes: usize) -> usize {
+        let was = store.scan.reader.budget.swap(bytes, std::sync::atomic::Ordering::Relaxed);
+        store.scan.reader.forget();
+        was
+    }
+    /// What one search of one store may keep for itself (fast.rs `SEARCH_BUDGET`, 16 MiB, when 0). Returns what it
+    /// was.
+    pub fn search_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.search_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The bytes reserved now in the reader budget of one store: every part, cell and work of the fast search that
+    /// is alive (in the cache, or held by a running search).
+    pub fn state_used(store: &super::Store) -> usize {
+        store.scan.reader.used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The parts, cells and works of the fast search of one store that are alive now and were made since the first
+    /// call of this: (what, bytes reserved, bytes allocated: the capacities of its containers). The first call
+    /// starts the list (and gives nothing): a store keeps none until a test asks.
+    pub fn state_parts(store: &super::Store) -> Vec<(&'static str, usize, usize)> {
+        let mut live = store.scan.reader.live.lock().unwrap_or_else(|e| e.into_inner());
+        match live.as_mut() {
+            None => {
+                *live = Some(Vec::new());
+                Vec::new()
+            }
+            Some(l) => {
+                l.retain(|w| w.strong_count() > 0);
+                l.iter().filter_map(|w| w.upgrade()).map(|p| p.measure()).collect()
+            }
+        }
+    }
+    /// The next segment that the fast search of one store answers waits on this hold once it holds its parts and
+    /// cells (before it gives its answer).
+    pub fn fast_hold(store: &super::Store, hold: std::sync::Arc<Hold>) {
+        *store.scan.reader.hold.lock().unwrap_or_else(|e| e.into_inner()) = Some(hold);
+    }
     /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
     /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
     /// too many, which no answer shows (the end bytes of a text hold no word).
@@ -3202,6 +3246,8 @@ pub(crate) struct ScanState {
     pub log: Mutex<Option<Vec<String>>>,
     /// `testing::scan_hold`: the next turn waits here once it has the lock.
     pub hold: Mutex<Option<Arc<testing::Hold>>>,
+    /// The reader state of the fast search and its budget (fast.rs; docs/DESIGN-PIECES.md 6.7).
+    pub reader: crate::fast::ReaderState,
 }
 
 impl ScanState {

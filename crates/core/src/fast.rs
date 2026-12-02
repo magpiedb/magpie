@@ -1,0 +1,1245 @@
+//! The fast search of pieces (ANU-72 build step 3, gate 4; docs/DESIGN-PIECES.md 6.1 to 6.4, and 6.7 points 1 to 4
+//! and 8). It answers a part of a text condition on `input` or `output` in a segment where a span has a recipe
+//! (a text with a pointer). A segment with no recipe in the field is answered by today's query, and the fast search
+//! is not entered (scan.rs `ScanWeight::answer`): a store with no pieces searches as before.
+//!
+//! The words of a text are the words of its own pieces and the words of its pointer pieces that the own pieces do
+//! not have (W, invariant I2). So:
+//! - `Word` (one word): today's list of the word in the text field, with its list in the words field. The two
+//!   lists of a word never share a span: with no deleted document the count is the sum of their lengths.
+//! - `Within` (`contains` or `prefix` with one word): the pattern of `contains.rs` walks the word list of the text
+//!   field; each word that matches gives its list there and, by one look-up, its list in the words field. The words
+//!   that only the words field of the segment has are a part of the reader state (`Words`), tested with the pattern.
+//! - `Phrase` (two words or more), the answer of segment X is A, B, C and, for 10 positions or more, D:
+//!   - A: today's phrase query on the own text of X. Every text with no pointer is whole there.
+//!   - B: a match in the own text of a span O of any segment Y, inside its own pieces `lo ..= hi` (no gap can lie
+//!     inside a match: the guard of `Store::build`), is a match of every span of X whose recipe names `lo ..= hi`
+//!     one after the other. The matches of Y are a CELL of the search (one for each segment Y, kept for the search,
+//!     reserved in the budget); the spans of X come from the list `r_piece = lo`.
+//!   - C: today's phrase query on the stitches of X (`x_in`, `x_out`), only for a phrase of 9 positions or fewer:
+//!     the slots of two stitches are 17 positions apart or more, and a phrase of 9 positions has at most 8 left out.
+//!     A, B and C are every answer of such a phrase: a middle piece has 8 positions or more (C2), so the phrase lies
+//!     in one piece (A or B) or over one border: a glued pair (A or B) or a seam of the span, whose stitch is in its
+//!     own document (I3).
+//!   - D: a phrase of 10 positions or more. Every span of X with a pointer in the field, that is no answer yet and
+//!     has every word in its own text or in W, is tested against its recipe: the places of the words are read in
+//!     the own text of the owner of each piece (the word lists with positions), the owners found in the map of the
+//!     trace and hour (owners.rs `Texts::map`, columns only). No stored document is read.
+//!
+//! THE READER STATE AND ITS BUDGET (6.7). The parts of a segment (`SegInfo`, the bits of the numbers it points to,
+//! the words that only its words field has) are made when a search first needs them, kept in a cache of the store
+//! by the id of the segment, and counted in one budget of the store (`BUDGET`, 64 MiB): bytes are RESERVED before
+//! they are allocated, for the capacity of the containers (a list that grows reserves each step before it grows).
+//! A part is counted until its last holder lets it go: the cache and each running search that holds it (an `Arc`;
+//! the bytes go back when the last one drops), also when a commit replaced the searcher meanwhile. What a search
+//! keeps for itself (the cells of B, the work of D) is reserved in the same budget, and at most `SEARCH_BUDGET` for
+//! one search: over it, the cells used longest ago that no worker holds go, and are made again when asked for.
+//! When a reservation does not fit, first the parts that no search holds go (the one used longest ago first);
+//! still no room: the search makes nothing more and does NOT wait: its target segment X is answered by the scan
+//! search (scan.rs), whether the part that did not fit is of X or of a segment Y. Before it scans, the worker lets
+//! go of the parts that only it holds; the cells of the search stay with the search. Two searches that want one
+//! part: one makes it, the other waits for that one part (making a part never waits for room), and nothing is
+//! reserved twice.
+
+use std::any::Any;
+use std::mem::size_of;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+
+use tantivy::columnar::Column;
+use tantivy::index::SegmentId;
+use tantivy::postings::{BlockSegmentPostings, Postings as _, SegmentPostings, TermInfo};
+use tantivy::query::{BooleanQuery, EnableScoring, PhraseQuery, Query, Scorer, TermQuery, Weight};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::{BitSet, DocId, DocSet, InvertedIndexReader, Searcher, SegmentReader, Term, TERMINATED};
+use tantivy_fst::{Automaton, Regex};
+
+use crate::rollup::HOUR_MS;
+use crate::span::{f, Fields};
+use crate::{cut, tokenizer};
+
+/// The reader budget of a store (6.7): the bytes of the parts of the reader state, of what running searches hold,
+/// and of what is being made. `testing::state_budget` sets another number for one store.
+pub(crate) const BUDGET: usize = 64 << 20;
+/// What one search keeps for itself, inside `BUDGET` (6.7 point 3). `testing::search_budget` sets another number.
+pub(crate) const SEARCH_BUDGET: usize = 16 << 20;
+/// A phrase of more positions than this is not looked for in the stitches (C), but tested by D.
+const STITCH_PHRASE: u32 = 9;
+
+/// The counts of the fast search (`testing::fast_counts`, `FAST_DONE`). A segment is one part of a text condition on
+/// one field of one segment that has a recipe in that field.
+pub const FAST_NAMES: [&str; 14] = [
+    "segments answered by the fast search: one word",
+    "segments answered by the fast search: a phrase",
+    "segments answered by the fast search: contains or prefix of one word",
+    "segments that fell back to the scan: one word",
+    "segments that fell back to the scan: a phrase",
+    "segments that fell back to the scan: contains or prefix of one word",
+    "segments answered by the scan: contains or prefix of several words (gate 5)",
+    "parts of the reader state made",
+    "parts dropped for room",
+    "cells made (the matches of a segment Y, for B)",
+    "cells dropped for room in their search",
+    "spans tested against their recipes (D)",
+    "of them, an answer",
+    "answers found only in a stitch (C)",
+];
+const FAST_WORD: usize = 0;
+const FALLBACK: usize = 3;
+pub(crate) const SCAN_SEVERAL: usize = 6;
+const MADE: usize = 7;
+const DROPPED: usize = 8;
+const CELLS: usize = 9;
+const CELLS_DROPPED: usize = 10;
+const TESTED: usize = 11;
+const TESTED_YES: usize = 12;
+const BY_STITCH: usize = 13;
+
+/// In this process, one number for each name of `FAST_NAMES` (`testing::FAST_DONE`).
+pub static FAST_DONE: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn internal(what: &str) -> tantivy::TantivyError {
+    tantivy::TantivyError::InternalError(format!("the fast search: {what}"))
+}
+
+/// Bytes reserved in the budget of a store. They go back when the lease is dropped.
+pub(crate) struct Lease {
+    bytes: usize,
+    used: Arc<AtomicUsize>,
+    /// The bytes of the search that holds it (a cell, the work of D): they count against `SEARCH_BUDGET` too.
+    search: Option<Arc<AtomicUsize>>,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.used.fetch_sub(self.bytes, Relaxed);
+        if let Some(s) = &self.search {
+            s.fetch_sub(self.bytes, Relaxed);
+        }
+    }
+}
+
+/// A part, a cell or a work of D: (what, bytes reserved, bytes allocated: the capacities of its containers).
+pub(crate) trait Measure: Send + Sync {
+    fn measure(&self) -> (&'static str, usize, usize);
+}
+
+enum Slot {
+    /// A search makes it; the others wait for it (`ReaderState::made`).
+    Making,
+    /// The part, and the tick of its last use.
+    Ready(Arc<dyn Any + Send + Sync>, u64),
+}
+
+#[derive(Default)]
+struct Cache {
+    map: HashMap<(SegmentId, u8), Slot>,
+    tick: u64,
+}
+
+/// The reader state of a store (6.7): its parts, in a cache by segment, and the budget.
+#[derive(Default)]
+pub(crate) struct ReaderState {
+    /// `testing::state_budget` (0: `BUDGET`).
+    pub budget: AtomicUsize,
+    /// `testing::search_budget` (0: `SEARCH_BUDGET`).
+    pub search_budget: AtomicUsize,
+    /// The bytes reserved now: every part, cell and work that is alive.
+    pub used: Arc<AtomicUsize>,
+    cache: Mutex<Cache>,
+    made: Condvar,
+    /// `testing::fast_counts`.
+    pub counts: [AtomicU64; 14],
+    /// `testing::state_parts`: when Some (a test asked), every part, cell and work made since, while it is alive.
+    pub live: Mutex<Option<Vec<Weak<dyn Measure>>>>,
+    /// `testing::fast_hold`: the next segment of a fast search waits here once it holds its parts and cells.
+    pub hold: Mutex<Option<Arc<crate::store::testing::Hold>>>,
+}
+
+/// Takes the slot of a part out of its cache when the search that makes it fails or panics.
+struct Making<'a> {
+    state: &'a ReaderState,
+    key: (SegmentId, u8),
+    done: bool,
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            lock(&self.state.cache).map.remove(&self.key);
+            self.state.made.notify_all();
+        }
+    }
+}
+
+impl ReaderState {
+    fn budget(&self) -> usize {
+        match self.budget.load(Relaxed) {
+            0 => BUDGET,
+            n => n,
+        }
+    }
+
+    pub(crate) fn count(&self, i: usize, n: u64) {
+        self.counts[i].fetch_add(n, Relaxed);
+        FAST_DONE[i].fetch_add(n, Relaxed);
+    }
+
+    fn register(&self, p: Weak<dyn Measure>) {
+        if let Some(live) = lock(&self.live).as_mut() {
+            live.retain(|w| w.strong_count() > 0);
+            live.push(p);
+        }
+    }
+
+    /// Takes `n` bytes of the budget, under the lock of the cache: room is made by dropping the parts that no
+    /// search holds, the one used longest ago first. False: no room, and nothing was taken.
+    fn take(&self, c: &mut Cache, n: usize) -> bool {
+        let budget = self.budget();
+        loop {
+            if self.used.load(Relaxed).checked_add(n).is_some_and(|t| t <= budget) {
+                self.used.fetch_add(n, Relaxed);
+                return true;
+            }
+            let victim = c.map.iter().filter_map(|(k, s)| match s {
+                Slot::Ready(p, t) if Arc::strong_count(p) == 1 => Some((*t, *k)),
+                _ => None,
+            });
+            let Some((_, key)) = victim.min_by_key(|v| v.0) else { return false };
+            c.map.remove(&key); // its lease goes back when the part drops: here, as nobody else holds it
+            self.count(DROPPED, 1);
+        }
+    }
+
+    /// A lease of `n` bytes, or None: no room.
+    pub(crate) fn reserve(&self, n: usize) -> Option<Lease> {
+        let mut c = lock(&self.cache);
+        self.take(&mut c, n).then(|| Lease { bytes: n, used: self.used.clone(), search: None })
+    }
+
+    /// `n` bytes more for a lease. False: no room (the lease is as it was).
+    pub(crate) fn grow(&self, lease: &mut Lease, n: usize) -> bool {
+        let mut c = lock(&self.cache);
+        if !self.take(&mut c, n) {
+            return false;
+        }
+        lease.bytes += n;
+        true
+    }
+
+    /// The part `kind` of segment `seg`: from the cache, or made by `make` (which reserves what it allocates). A
+    /// part that another search makes is waited for. None: it did not fit.
+    fn part<T: Measure + Any>(&self, seg: SegmentId, kind: u8, make: impl FnOnce(&ReaderState) -> tantivy::Result<Option<T>>) -> tantivy::Result<Option<Arc<T>>> {
+        let key = (seg, kind);
+        let mut c = lock(&self.cache);
+        loop {
+            c.tick += 1;
+            let tick = c.tick;
+            let wait = match c.map.get_mut(&key) {
+                Some(Slot::Ready(p, t)) => {
+                    *t = tick;
+                    let p = p.clone();
+                    drop(c);
+                    return p.downcast::<T>().map(Some).map_err(|_| internal("a part of another kind under its key"));
+                }
+                Some(Slot::Making) => true,
+                None => false,
+            };
+            if !wait {
+                break;
+            }
+            c = self.made.wait(c).unwrap_or_else(|e| e.into_inner());
+        }
+        c.map.insert(key, Slot::Making);
+        drop(c);
+        let mut making = Making { state: self, key, done: false };
+        let made = make(self)?;
+        let mut c = lock(&self.cache);
+        let out = made.map(Arc::new);
+        match &out {
+            Some(p) => {
+                c.tick += 1;
+                let tick = c.tick;
+                c.map.insert(key, Slot::Ready(p.clone(), tick));
+                self.count(MADE, 1);
+            }
+            None => drop(c.map.remove(&key)),
+        }
+        making.done = true;
+        drop(c);
+        self.made.notify_all();
+        if let Some(p) = &out {
+            self.register(Arc::downgrade(p) as Weak<dyn Measure>);
+        }
+        Ok(out)
+    }
+
+    /// The cache forgets every part that no search holds (`testing::state_budget`: a new budget acts at once).
+    pub(crate) fn forget(&self) {
+        lock(&self.cache).map.retain(|_, slot| !matches!(slot, Slot::Ready(p, _) if Arc::strong_count(p) == 1));
+    }
+
+    /// The cache forgets the parts of segments that are not in `searcher` and that no search holds (a commit or a
+    /// merge replaced them).
+    fn prune(&self, searcher: &Searcher) {
+        let ids: Vec<SegmentId> = searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
+        let mut c = lock(&self.cache);
+        c.map.retain(|(seg, _), slot| ids.contains(seg) || !matches!(slot, Slot::Ready(p, _) if Arc::strong_count(p) == 1));
+    }
+}
+
+/// The kinds of parts of the reader state.
+const SEG_INFO: u8 = 0;
+const BITS: u8 = 1;
+/// + 0 for `input`, + 1 for `output`.
+const WORDS: u8 = 2;
+
+/// The first part of a segment: one pass over its columns of own pieces, two looks at word lists.
+struct SegInfo {
+    lease: Lease,
+    /// [first, end) of the numbers its spans own (`p_in`, `p_out`): the smallest start and the largest END of a
+    /// run, from every value (the header of a column has the largest VALUE, which is a start).
+    own: Option<(u64, u64)>,
+    /// [first, last] of the numbers its spans point to: the first and the last term of `r_piece`.
+    pointed: Option<(u64, u64)>,
+    /// The words field and the stitches of `input`, `output` have a word.
+    has_w: [bool; 2],
+    has_x: [bool; 2],
+}
+
+impl Measure for SegInfo {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("segment", self.lease.bytes, std::mem::size_of::<SegInfo>())
+    }
+}
+
+fn u64_of(key: &[u8]) -> Option<u64> {
+    <[u8; 8]>::try_from(key).ok().map(u64::from_be_bytes)
+}
+
+fn seg_info(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> tantivy::Result<Option<SegInfo>> {
+    let Some(lease) = state.reserve(std::mem::size_of::<SegInfo>()) else { return Ok(None) };
+    let ff = seg.fast_fields();
+    let mut own: Option<(u64, u64)> = None;
+    for name in &f::PIECE_COLUMNS[..2] {
+        let p = ff.u64(name)?;
+        for i in 0..p.values.num_vals() {
+            let r = cut::run_of(p.values.get_val(i));
+            own = Some(own.map_or((r.start, r.end), |(a, b)| (a.min(r.start), b.max(r.end))));
+        }
+    }
+    let inv = seg.inverted_index(fs.r_piece)?;
+    let terms = inv.terms();
+    let pointed = match terms.num_terms() {
+        0 => None,
+        n => {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            terms.ord_to_term(0, &mut a)?;
+            terms.ord_to_term(n as u64 - 1, &mut b)?;
+            Some((u64_of(&a).ok_or_else(|| internal("a term of r_piece"))?, u64_of(&b).ok_or_else(|| internal("a term of r_piece"))?))
+        }
+    };
+    let any = |field: Field| -> tantivy::Result<bool> { Ok(seg.inverted_index(field)?.terms().num_terms() > 0) };
+    Ok(Some(SegInfo { lease, own, pointed, has_w: [any(fs.w[0])?, any(fs.w[1])?], has_x: [any(fs.x[0])?, any(fs.x[1])?] }))
+}
+
+/// The numbers that the spans of a segment point to: one bit for each number of [first, last] of `r_piece`.
+struct Bits {
+    lease: Lease,
+    first: u64,
+    words: Vec<u64>,
+}
+
+impl Measure for Bits {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("bits", self.lease.bytes, self.words.capacity() * 8)
+    }
+}
+
+impl Bits {
+    fn has(&self, n: u64) -> bool {
+        let Some(i) = n.checked_sub(self.first) else { return false };
+        self.words.get((i / 64) as usize).is_some_and(|w| w >> (i % 64) & 1 == 1)
+    }
+}
+
+fn bits(state: &ReaderState, seg: &SegmentReader, fs: &Fields, (first, last): (u64, u64)) -> tantivy::Result<Option<Bits>> {
+    let words = (last - first) / 64 + 1;
+    let Some(bytes) = words.checked_mul(8).and_then(|b| usize::try_from(b).ok()) else { return Ok(None) };
+    let Some(lease) = state.reserve(bytes) else { return Ok(None) };
+    let mut b = Bits { lease, first, words: vec![0; words as usize] };
+    let inv = seg.inverted_index(fs.r_piece)?;
+    let mut terms = inv.terms().stream()?;
+    while terms.advance() {
+        let i = u64_of(terms.key()).ok_or_else(|| internal("a term of r_piece"))? - first;
+        b.words[(i / 64) as usize] |= 1 << (i % 64);
+    }
+    Ok(Some(b))
+}
+
+/// The words that only the words field of a text field of a segment has (not its text field), one after the other.
+struct Words {
+    lease: Lease,
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+}
+
+impl Measure for Words {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("words", self.lease.bytes, self.bytes.capacity() + self.ends.capacity() * 4)
+    }
+}
+
+impl Words {
+    fn each(&self) -> impl Iterator<Item = &[u8]> {
+        self.ends.iter().scan(0usize, |at, end| {
+            let w = &self.bytes[*at..*end as usize];
+            *at = *end as usize;
+            Some(w)
+        })
+    }
+}
+
+/// Grows `v` to hold `more` items more, reserving the bytes of the new capacity first (6.7 point 1). False: no room.
+fn room<T>(state: &ReaderState, lease: &mut Lease, v: &mut Vec<T>, more: usize) -> bool {
+    let need = v.len() + more;
+    if need <= v.capacity() {
+        return true;
+    }
+    let cap = need.max(v.capacity() * 2).max(16);
+    if !state.grow(lease, (cap - v.capacity()) * std::mem::size_of::<T>()) {
+        return false;
+    }
+    v.reserve_exact(cap - v.len());
+    // An allocator may give more than asked: that is counted too.
+    let extra = v.capacity().saturating_sub(cap) * std::mem::size_of::<T>();
+    extra == 0 || state.grow(lease, extra)
+}
+
+fn words_only(state: &ReaderState, seg: &SegmentReader, fs: &Fields, which: usize) -> tantivy::Result<Option<Words>> {
+    let Some(lease) = state.reserve(std::mem::size_of::<Words>()) else { return Ok(None) };
+    let mut w = Words { lease, bytes: Vec::new(), ends: Vec::new() };
+    let own = seg.inverted_index([fs.input, fs.output][which])?;
+    let winv = seg.inverted_index(fs.w[which])?;
+    let mut terms = winv.terms().stream()?;
+    while terms.advance() {
+        let key = terms.key();
+        if own.terms().get(key)?.is_some() {
+            continue;
+        }
+        if !room(state, &mut w.lease, &mut w.bytes, key.len()) || !room(state, &mut w.lease, &mut w.ends, 1) {
+            return Ok(None);
+        }
+        w.bytes.extend_from_slice(key);
+        w.ends.push(w.bytes.len() as u32);
+    }
+    Ok(Some(w))
+}
+
+/// What the fast search does with one part of a text condition (`Store::build`).
+#[derive(Clone, Debug)]
+pub(crate) enum Kind {
+    Word,
+    Phrase,
+    /// `contains` (true) or `prefix` of one word.
+    Within(bool),
+}
+
+/// One part of a text condition, for the fast search.
+#[derive(Clone, Debug)]
+pub(crate) struct Part {
+    kind: Kind,
+    /// (offset from the first position, word): each word at each place is a requirement of its own (two words at
+    /// one position, the forms of a word after a JSON escape, are two).
+    words: Vec<(u32, String)>,
+    /// The different words, and for each of `words` its place here.
+    uniq: Vec<String>,
+    of: Vec<usize>,
+    /// Positions from the first word to the last.
+    len: u32,
+}
+
+impl Part {
+    /// `words`: (position, word) of the plain analyzer, not empty. None: the fast search has no way for it (a
+    /// `contains` or `prefix` of several words: gate 5), and the scan answers.
+    pub(crate) fn new(words: &[(usize, String)], inside: Option<bool>) -> Option<Part> {
+        let first = words[0].0;
+        let kind = match (inside, words.len()) {
+            (Some(contains), 1) => Kind::Within(contains),
+            (Some(_), _) => return None,
+            (None, 1) => Kind::Word,
+            (None, _) => Kind::Phrase,
+        };
+        let words: Vec<(u32, String)> = words.iter().map(|(p, w)| ((p - first) as u32, w.clone())).collect();
+        let mut uniq: Vec<String> = Vec::new();
+        let of = words
+            .iter()
+            .map(|(_, w)| match uniq.iter().position(|u| u == w) {
+                Some(i) => i,
+                None => {
+                    uniq.push(w.clone());
+                    uniq.len() - 1
+                }
+            })
+            .collect();
+        let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
+        Some(Part { kind, words, uniq, of, len })
+    }
+
+    fn kind_index(&self) -> usize {
+        match self.kind {
+            Kind::Word => 0,
+            Kind::Phrase => 1,
+            Kind::Within(_) => 2,
+        }
+    }
+}
+
+/// The fast search of one part on one text field, for one search (one `Weight`).
+pub(crate) struct FastWeight {
+    part: Arc<Part>,
+    which: usize,
+    fs: Fields,
+    searcher: Searcher,
+    state: Arc<crate::store::ScanState>,
+    /// `Word`: today's list in the text field OR the list in the words field.
+    word: Option<Box<dyn Weight>>,
+    /// `Phrase` of 9 positions or fewer: the phrase in the stitches (C).
+    stitches: Option<Box<dyn Weight>>,
+    /// `Within`: the pattern of `contains.rs`.
+    pattern: Option<Regex>,
+    /// The cells of B: the matches of each segment Y, by its place in the searcher.
+    cells: Cells,
+}
+
+/// The cells of one search, with the bytes it holds (6.7 point 3).
+struct Cells {
+    map: Mutex<CellMap>,
+    made: Condvar,
+    bytes: Arc<AtomicUsize>,
+}
+
+#[derive(Default)]
+struct CellMap {
+    map: HashMap<u32, CellSlot>,
+    tick: u64,
+}
+
+enum CellSlot {
+    Making,
+    Ready(Arc<Cell>, u64),
+}
+
+/// The matches of a phrase in the own texts of the live spans of a segment Y that own pieces: for each, the own
+/// pieces `lo ..= hi` that it lies in. Sorted, each once.
+struct Cell {
+    lease: Lease,
+    ranges: Vec<(u64, u64)>,
+}
+
+impl Measure for Cell {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        ("cell", self.lease.bytes, self.ranges.capacity() * 16)
+    }
+}
+
+impl FastWeight {
+    pub(crate) fn new(part: Arc<Part>, which: usize, fs: Fields, searcher: Searcher, state: Arc<crate::store::ScanState>) -> tantivy::Result<FastWeight> {
+        state.reader.prune(&searcher);
+        let field = [fs.input, fs.output][which];
+        let scoring = EnableScoring::disabled_from_searcher(&searcher);
+        let term = |f: Field, w: &str| -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(f, w), IndexRecordOption::Basic)) };
+        let (mut word, mut stitches, mut pattern) = (None, None, None);
+        match part.kind {
+            Kind::Word => word = Some(BooleanQuery::union(vec![term(field, &part.words[0].1), term(fs.w[which], &part.words[0].1)]).weight(scoring)?),
+            Kind::Phrase if part.len <= STITCH_PHRASE => {
+                let terms = part.words.iter().map(|(o, w)| (*o as usize, Term::from_field_text(fs.x[which], w))).collect();
+                stitches = Some(PhraseQuery::new_with_offset(terms).weight(scoring)?);
+            }
+            Kind::Phrase => {}
+            Kind::Within(contains) => {
+                let p = crate::contains::pattern(&part.words[0].1, contains, true);
+                pattern = Some(Regex::new(&p).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))?);
+            }
+        }
+        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
+        Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern, cells })
+    }
+
+    fn reader(&self) -> &ReaderState {
+        &self.state.reader
+    }
+
+    /// The answer of segment X, which has a recipe in the field. None: a part or a cell did not fit, and the scan
+    /// answers X (the worker has let go of every part that only it held: they were held here).
+    pub(crate) fn answer(&self, seg: &SegmentReader, today: &dyn Weight, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
+        let kind = self.part.kind_index();
+        let out = match self.part.kind {
+            Kind::Word => self.word_scorer(seg, boost)?,
+            Kind::Within(_) => self.within(seg)?.map(|d| docs(d, boost)),
+            Kind::Phrase => self.phrase(seg, today)?.map(|d| docs(d, boost)),
+        };
+        self.reader().count(if out.is_some() { FAST_WORD + kind } else { FALLBACK + kind }, 1);
+        Ok(out)
+    }
+
+    /// `Word`: the list in the text field, with the list in the words field when the segment has one. Like every
+    /// kind it needs the first part of the segment: with no room for it, the scan answers.
+    fn word_scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
+        let Some(info) = self.info(seg)? else { return Ok(None) };
+        let out = self.word.as_ref().expect("a word has its weight").scorer(seg, boost)?;
+        self.hold();
+        drop(info);
+        Ok(Some(out))
+    }
+
+    /// `Word` with no deleted document in the segment: the two lists never share a span (I2), so the count is the
+    /// sum of their lengths. None: another kind, a segment with a deleted document, or no room (the caller then
+    /// asks `answer`).
+    pub(crate) fn count(&self, seg: &SegmentReader) -> tantivy::Result<Option<u32>> {
+        if !matches!(self.part.kind, Kind::Word) || seg.num_deleted_docs() > 0 {
+            return Ok(None);
+        }
+        if self.info(seg)?.is_none() {
+            return Ok(None);
+        }
+        let w = &self.part.words[0].1;
+        let mut n = 0;
+        for field in [[self.fs.input, self.fs.output][self.which], self.fs.w[self.which]] {
+            n += seg.inverted_index(field)?.doc_freq(&Term::from_field_text(field, w))?;
+        }
+        self.reader().count(FAST_WORD, 1);
+        Ok(Some(n))
+    }
+
+    fn info(&self, seg: &SegmentReader) -> tantivy::Result<Option<Arc<SegInfo>>> {
+        self.reader().part(seg.segment_id(), SEG_INFO, |st| seg_info(st, seg, &self.fs))
+    }
+
+    fn hold(&self) {
+        let hold = lock(&self.reader().hold).take();
+        if let Some(h) = hold {
+            h.wait();
+        }
+    }
+
+    fn within(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
+        let Some(info) = self.info(seg)? else { return Ok(None) };
+        let regex = self.pattern.as_ref().expect("a pattern");
+        let (field, wfield) = ([self.fs.input, self.fs.output][self.which], self.fs.w[self.which]);
+        let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(wfield)?);
+        let has_w = info.has_w[self.which];
+        let mut out = BitSet::with_max_value(seg.max_doc());
+        let mut block = None;
+        let mut stream = inv.terms().search(regex).into_stream()?;
+        while stream.advance() {
+            put(&inv, stream.value(), &mut block, &mut out)?;
+            if has_w {
+                if let Some(info) = winv.terms().get(stream.key())? {
+                    put(&winv, &info, &mut block, &mut out)?;
+                }
+            }
+        }
+        let mut words = None;
+        if has_w {
+            let Some(w) = self.reader().part(seg.segment_id(), WORDS + self.which as u8, |st| words_only(st, seg, &self.fs, self.which))? else { return Ok(None) };
+            for word in w.each() {
+                if accepts(regex, word) {
+                    if let Some(info) = winv.terms().get(word)? {
+                        put(&winv, &info, &mut block, &mut out)?;
+                    }
+                }
+            }
+            words = Some(w);
+        }
+        self.hold();
+        drop((info, words));
+        Ok(Some(out))
+    }
+
+    fn phrase(&self, seg: &SegmentReader, today: &dyn Weight) -> tantivy::Result<Option<BitSet>> {
+        let Some(info) = self.info(seg)? else { return Ok(None) };
+        let mut found = BitSet::with_max_value(seg.max_doc());
+        let alive = |d: DocId| !seg.is_deleted(d);
+        // A: the own text.
+        let mut a = today.scorer(seg, 1.0)?;
+        while a.doc() != TERMINATED {
+            if alive(a.doc()) {
+                found.insert(a.doc());
+            }
+            a.advance();
+        }
+        // C: the stitches (9 positions or fewer).
+        if let Some(w) = self.stitches.as_ref().filter(|_| info.has_x[self.which]) {
+            let mut c = w.scorer(seg, 1.0)?;
+            while c.doc() != TERMINATED {
+                if alive(c.doc()) && !found.contains(c.doc()) {
+                    found.insert(c.doc());
+                    self.reader().count(BY_STITCH, 1);
+                }
+                c.advance();
+            }
+        }
+        let ff = seg.fast_fields();
+        let r = ff.u64(f::PIECE_COLUMNS[4 + self.which])?;
+        let p = ff.u64(f::PIECE_COLUMNS[self.which])?;
+        // B: the matches of the segments that own the numbers this one points to. A cell is let go after its use:
+        // the search keeps it, and can drop it for room (6.7 point 3).
+        if let Some(pointed) = info.pointed {
+            let Some(bits) = self.reader().part(seg.segment_id(), BITS, |st| bits(st, seg, &self.fs, pointed))? else { return Ok(None) };
+            let pieces = seg.inverted_index(self.fs.r_piece)?;
+            let mut recipe = Vec::new();
+            for (y, yseg) in self.searcher.segment_readers().iter().enumerate() {
+                let Some(yinfo) = self.info(yseg)? else { return Ok(None) };
+                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
+                    continue;
+                }
+                let Some(cell) = self.cell(y as u32, yseg)? else { return Ok(None) };
+                for &(lo, hi) in &cell.ranges {
+                    if lo < pointed.0 || lo > pointed.1 || !bits.has(lo) {
+                        continue;
+                    }
+                    let Some(mut list) = pieces.read_postings(&Term::from_field_u64(self.fs.r_piece, lo), IndexRecordOption::Basic)? else { continue };
+                    while list.doc() != TERMINATED {
+                        let d = list.doc();
+                        if alive(d) && !found.contains(d) {
+                            recipe.clear();
+                            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
+                            if names(&recipe, lo, hi) {
+                                found.insert(d);
+                            }
+                        }
+                        list.advance();
+                    }
+                }
+            }
+        }
+        // D: 10 positions or more.
+        let mut work = None;
+        if self.part.len > STITCH_PHRASE {
+            let Some(w) = self.long(seg, &info, &r, &p, &mut found)? else { return Ok(None) };
+            work = Some(w);
+        }
+        self.hold();
+        drop((info, work));
+        Ok(Some(found))
+    }
+
+    /// The cell of segment `y` of the searcher, made when first asked for. None: it did not fit.
+    fn cell(&self, y: u32, yseg: &SegmentReader) -> tantivy::Result<Option<Arc<Cell>>> {
+        let mut m = lock(&self.cells.map);
+        loop {
+            m.tick += 1;
+            let tick = m.tick;
+            let wait = match m.map.get_mut(&y) {
+                Some(CellSlot::Ready(c, t)) => {
+                    *t = tick;
+                    return Ok(Some(c.clone()));
+                }
+                Some(CellSlot::Making) => true,
+                None => false,
+            };
+            if !wait {
+                break;
+            }
+            m = self.cells.made.wait(m).unwrap_or_else(|e| e.into_inner());
+        }
+        m.map.insert(y, CellSlot::Making);
+        drop(m);
+        let made = self.make_cell(yseg);
+        let mut m = lock(&self.cells.map);
+        let out = match made {
+            Ok(Some(c)) => {
+                let c = Arc::new(c);
+                m.tick += 1;
+                let tick = m.tick;
+                m.map.insert(y, CellSlot::Ready(c.clone(), tick));
+                self.reader().count(CELLS, 1);
+                Ok(Some(c))
+            }
+            other => {
+                m.map.remove(&y);
+                other.map(|_| None)
+            }
+        };
+        drop(m);
+        self.cells.made.notify_all();
+        if let Ok(Some(c)) = &out {
+            self.reader().register(Arc::downgrade(c) as Weak<dyn Measure>);
+        }
+        out
+    }
+
+    /// A lease in the budget of the store and of this search: the cells used longest ago that no worker holds go
+    /// first when the search is over its limit. None: no room.
+    fn search_lease(&self) -> Lease {
+        Lease { bytes: 0, used: self.reader().used.clone(), search: Some(self.cells.bytes.clone()) }
+    }
+
+    fn search_grow(&self, lease: &mut Lease, n: usize) -> bool {
+        let limit = match self.reader().search_budget.load(Relaxed) {
+            0 => SEARCH_BUDGET,
+            n => n,
+        };
+        let mut m = lock(&self.cells.map);
+        while self.cells.bytes.load(Relaxed) + n > limit {
+            let victim = m.map.iter().filter_map(|(k, s)| match s {
+                CellSlot::Ready(c, t) if Arc::strong_count(c) == 1 => Some((*t, *k)),
+                _ => None,
+            });
+            let Some((_, y)) = victim.min_by_key(|v| v.0) else { return false };
+            m.map.remove(&y);
+            self.reader().count(CELLS_DROPPED, 1);
+        }
+        if !self.reader().grow(lease, n) {
+            return false;
+        }
+        self.cells.bytes.fetch_add(n, Relaxed);
+        true
+    }
+
+    fn make_cell(&self, yseg: &SegmentReader) -> tantivy::Result<Option<Cell>> {
+        let mut cell = Cell { lease: self.search_lease(), ranges: Vec::new() };
+        let ff = yseg.fast_fields();
+        let last = self.part.len - 1;
+        for which in 0..2 {
+            let p = ff.u64(f::PIECE_COLUMNS[which])?;
+            if p.values.num_vals() == 0 {
+                continue;
+            }
+            let o = ff.u64(f::PIECE_COLUMNS[2 + which])?;
+            let (mut own, mut ends) = (Vec::new(), Vec::new());
+            let keep = |d: DocId| !yseg.is_deleted(d) && p.index.has_value(d);
+            let mut fits = true;
+            matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, keep, |d, starts| {
+                own.clear();
+                own.extend(p.values_for_doc(d).flat_map(cut::run_of));
+                ends.clear();
+                ends.extend(o.values_for_doc(d));
+                for &s in starts {
+                    let piece = |x: u32| ends.partition_point(|e| (*e >> 1) <= x as u64);
+                    let (j0, j1) = (piece(s), piece(s + last));
+                    if j1 >= own.len() || ends[j0..j1].iter().any(|e| e & 1 == 1) {
+                        continue; // not reached: the guard of `Store::build` keeps a phrase off a gap
+                    }
+                    if !room_search(self, &mut cell.lease, &mut cell.ranges, 1) {
+                        fits = false;
+                        return false;
+                    }
+                    cell.ranges.push((own[j0], own[j1]));
+                }
+                true
+            })?;
+            if !fits {
+                return Ok(None);
+            }
+        }
+        cell.ranges.sort_unstable();
+        cell.ranges.dedup();
+        Ok(Some(cell))
+    }
+
+    /// D: the spans of X with a pointer in the field that are no answer yet and have every word of the phrase in
+    /// their own text or in W, each tested against its recipe. None: the work did not fit.
+    fn long(&self, seg: &SegmentReader, info: &SegInfo, r: &Column<u64>, p: &Column<u64>, found: &mut BitSet) -> tantivy::Result<Option<Arc<Mutex<DWork>>>> {
+        let which = self.which;
+        let mut cands: Vec<DocId> = (0..seg.max_doc())
+            .filter(|d| !found.contains(*d) && !seg.is_deleted(*d))
+            .filter(|d| r.values_for_doc(*d).next().is_some() && !r.values_for_doc(*d).eq(p.values_for_doc(*d)))
+            .collect();
+        let field = [self.fs.input, self.fs.output][which];
+        let (inv, winv) = (seg.inverted_index(field)?, seg.inverted_index(self.fs.w[which])?);
+        let mut freq = vec![0u32; self.part.uniq.len()];
+        let wfield = self.fs.w[which];
+        for (u, word) in self.part.uniq.iter().enumerate() {
+            if cands.is_empty() {
+                break;
+            }
+            // A word is in the own text or in W (a pointer text whose W is empty is still a candidate: its own words).
+            let mut lists = Vec::new();
+            for (inv, field, look) in [(&inv, field, true), (&winv, wfield, info.has_w[which])] {
+                if let Some(l) = look.then(|| inv.read_postings(&Term::from_field_text(field, word), IndexRecordOption::Basic)).transpose()?.flatten() {
+                    freq[u] += l.doc_freq();
+                    lists.push(l);
+                }
+            }
+            cands.retain(|d| lists.iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
+        }
+        let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
+        if cands.is_empty() {
+            return Ok(Some(work));
+        }
+        self.reader().register(Arc::downgrade(&work) as Weak<dyn Measure>);
+        // The anchor: a word of the phrase with few spans in this segment.
+        let anchor = (0..self.part.words.len()).min_by_key(|i| (freq[self.part.of[*i]], *i)).expect("a phrase has words");
+        let ff = seg.fast_fields();
+        let trace = ff.str(f::TRACE_ID)?.ok_or_else(|| internal("a segment with spans has trace ids"))?;
+        let time = ff.i64(f::STARTED_AT)?;
+        let mut w = lock(&work);
+        let (mut id, mut recipe) = (String::new(), Vec::new());
+        for d in cands {
+            let Some(ord) = trace.term_ords(d).next() else { continue };
+            id.clear();
+            trace.ord_to_str(ord, &mut id)?;
+            let hour = time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
+            recipe.clear();
+            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
+            self.reader().count(TESTED, 1);
+            match self.holds(&mut w, &id, hour, &recipe, anchor)? {
+                None => return Ok(None),
+                Some(true) => {
+                    found.insert(d);
+                    self.reader().count(TESTED_YES, 1);
+                }
+                Some(false) => {}
+            }
+        }
+        drop(w);
+        Ok(Some(work))
+    }
+
+    /// Does the text of `recipe` (of a span of trace `id`, hour `hour`) hold the phrase? Its words are read in the
+    /// own text of the owner of each piece, by their positions there. None: no room.
+    fn holds(&self, w: &mut DWork, id: &str, hour: i64, recipe: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
+        let key = (id.to_string(), hour);
+        if !w.maps.contains_key(&key) {
+            let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
+            if !self.map_room(w, |w| (w.maps.len(), w.maps.capacity()), size_of::<((String, i64), Vec<OwnRun>)>()) || !self.work_room(w, key.0.capacity()) {
+                return Ok(None);
+            }
+            w.maps.insert(key.clone(), map);
+        }
+        // Each piece of the recipe: its owner, its text field there, its positions there; and where it starts in
+        // the text of the recipe.
+        let mut at: Vec<(u32, DocId, u8, u32, u32)> = Vec::with_capacity(recipe.len());
+        let mut bases: Vec<u32> = Vec::with_capacity(recipe.len() + 1);
+        let mut base = 0u32;
+        for &n in recipe {
+            let map = &w.maps[&key];
+            let i = map.partition_point(|run| run.first <= n);
+            let Some(run) = i.checked_sub(1).map(|i| map[i]).filter(|run| n < run.first + run.count) else {
+                return Err(internal(&format!("piece {n} of a recipe has no live owner in its trace and hour (the store is damaged)")));
+            };
+            let idx = (run.base as u64 + (n - run.first)) as usize;
+            let Some((s, e)) = self.piece_at(w, run, idx)? else { return Ok(None) };
+            at.push((run.seg, run.doc, run.which, s, e));
+            bases.push(base);
+            base += e - s;
+        }
+        bases.push(base);
+        let (o_star, u_star) = (self.part.words[anchor].0, self.part.of[anchor]);
+        for k in 0..at.len() {
+            let (seg, doc, which, s, e) = at[k];
+            let Some(places) = self.places(w, seg, doc, which, u_star)? else { return Ok(None) };
+            let from = places.partition_point(|q| *q < s);
+            let starts: Vec<u32> = places[from..].iter().take_while(|q| **q < e).filter_map(|q| (bases[k] + (q - s)).checked_sub(o_star)).collect();
+            for start in starts {
+                if start + self.part.len > base {
+                    continue;
+                }
+                let mut all = true;
+                for (i, (off, _)) in self.part.words.iter().enumerate() {
+                    if i == anchor {
+                        continue;
+                    }
+                    let x = start + off;
+                    let k2 = bases.partition_point(|b| *b <= x) - 1;
+                    let (seg2, doc2, which2, s2, _) = at[k2];
+                    let Some(places2) = self.places(w, seg2, doc2, which2, self.part.of[i])? else { return Ok(None) };
+                    if places2.binary_search(&(s2 + (x - bases[k2]))).is_err() {
+                        all = false;
+                        break;
+                    }
+                }
+                if all {
+                    return Ok(Some(true));
+                }
+            }
+        }
+        Ok(Some(false))
+    }
+
+    fn work_room(&self, w: &mut DWork, n: usize) -> bool {
+        self.search_grow(&mut w.lease, n)
+    }
+
+    /// Room for one more entry in a map of the work: when the map is full its table grows, and the new table is
+    /// reserved before (the old one is not given back: what is reserved stays above what is allocated).
+    fn map_room(&self, w: &mut DWork, len_cap: impl Fn(&DWork) -> (usize, usize), entry: usize) -> bool {
+        let (len, cap) = len_cap(w);
+        len < cap || self.work_room(w, table(2 * cap + 4, entry))
+    }
+
+    /// The own runs of the live spans of a trace that start in an hour (as owners.rs `Texts::map`), from the columns
+    /// of the segments whose spans can start in it, each step reserved. Sorted by the first number.
+    fn owner_map(&self, w: &mut DWork, trace: &str, hour: i64) -> tantivy::Result<Option<Vec<OwnRun>>> {
+        let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
+        let mut runs: Vec<OwnRun> = Vec::new();
+        for (i, seg) in self.searcher.segment_readers().iter().enumerate() {
+            let ff = seg.fast_fields();
+            let time = ff.i64(f::STARTED_AT)?;
+            if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
+                continue;
+            }
+            let inv = seg.inverted_index(self.fs.trace_id)?;
+            let Some(info) = inv.terms().get(trace.as_bytes())? else { continue };
+            let p = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
+            let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+            while list.doc() != TERMINATED {
+                let doc = list.doc();
+                // A dead document is no owner: I1 gives a live one.
+                if !seg.is_deleted(doc) && time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
+                    for (which, column) in p.iter().enumerate() {
+                        let mut base = 0u32;
+                        for v in column.values_for_doc(doc) {
+                            if !room_search(self, &mut w.lease, &mut runs, 1) {
+                                return Ok(None);
+                            }
+                            let r = cut::run_of(v);
+                            runs.push(OwnRun { first: r.start, count: r.end - r.start, seg: i as u32, doc, which: which as u8, base });
+                            base += (r.end - r.start) as u32;
+                        }
+                    }
+                }
+                list.advance();
+            }
+        }
+        runs.sort_unstable_by_key(|r| r.first);
+        Ok(Some(runs))
+    }
+
+    /// The positions [start, end) in its text field of own piece `idx` of an owner.
+    fn piece_at(&self, w: &mut DWork, run: OwnRun, idx: usize) -> tantivy::Result<Option<(u32, u32)>> {
+        let key = (run.seg, run.doc, run.which);
+        if !w.pieces.contains_key(&key) {
+            let seg = &self.searcher.segment_readers()[run.seg as usize];
+            let o = seg.fast_fields().u64(f::PIECE_COLUMNS[2 + run.which as usize])?;
+            let n = o.index.value_row_ids(run.doc).len();
+            if !self.map_room(w, |w| (w.pieces.len(), w.pieces.capacity()), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>()) || !self.work_room(w, n * 8) {
+                return Ok(None);
+            }
+            let (mut v, mut start) = (Vec::with_capacity(n), 0u64);
+            for e in o.values_for_doc(run.doc) {
+                v.push((start as u32, (e >> 1) as u32));
+                start = (e >> 1) + if e & 1 == 1 { tokenizer::GAP as u64 } else { 0 };
+            }
+            w.pieces.insert(key, v);
+        }
+        Ok(Some(*w.pieces[&key].get(idx).ok_or_else(|| internal("an owner has fewer own pieces than its run says (the store is damaged)"))?))
+    }
+
+    /// The positions of word `u` in text field `which` of document `doc` of segment `seg`, read once.
+    fn places<'w>(&self, w: &'w mut DWork, seg: u32, doc: DocId, which: u8, u: usize) -> tantivy::Result<Option<&'w Vec<u32>>> {
+        let key = (seg, doc, which, u as u16);
+        if !w.places.contains_key(&key) {
+            let reader = &self.searcher.segment_readers()[seg as usize];
+            let field = [self.fs.input, self.fs.output][which as usize];
+            let ckey = (seg, which, u as u16);
+            let reopen = match w.cursors.get(&ckey) {
+                None => true,
+                Some(None) => false,
+                Some(Some(l)) => l.doc() > doc,
+            };
+            if reopen {
+                let is_new = !w.cursors.contains_key(&ckey);
+                if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<SegmentPostings>)>()) || !self.work_room(w, CURSOR_BYTES)) {
+                    return Ok(None);
+                }
+                let l = reader.inverted_index(field)?.read_postings(&Term::from_field_text(field, &self.part.uniq[u]), IndexRecordOption::WithFreqsAndPositions)?;
+                w.cursors.insert(ckey, l);
+            }
+            let mut tf = 0;
+            if let Some(Some(l)) = w.cursors.get_mut(&ckey) {
+                if l.doc() < doc {
+                    l.seek(doc);
+                }
+                if l.doc() == doc {
+                    tf = l.term_freq() as usize;
+                }
+            }
+            if !self.map_room(w, |w| (w.places.len(), w.places.capacity()), size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, tf * 4) {
+                return Ok(None);
+            }
+            let mut out = Vec::with_capacity(tf);
+            if let Some(Some(l)) = w.cursors.get_mut(&ckey).filter(|_| tf > 0) {
+                l.positions(&mut out);
+            }
+            w.places.insert(key, out);
+        }
+        Ok(Some(&w.places[&key]))
+    }
+}
+
+/// One own run of a live span of a trace hour: the numbers `first .. first + count` are the own pieces `base ..` of
+/// its text `which`.
+#[derive(Clone, Copy)]
+struct OwnRun {
+    first: u64,
+    count: u64,
+    seg: u32,
+    doc: DocId,
+    which: u8,
+    base: u32,
+}
+
+/// The bytes of the table of a hash map with room for `cap` entries of `entry` bytes (hashbrown: a power of two of
+/// buckets for 8/7 of the room, one control byte each, and one group).
+fn table(cap: usize, entry: usize) -> usize {
+    let buckets = match cap {
+        0 => return 0,
+        1..=3 => 4,
+        4..=7 => 8,
+        _ => (cap * 8 / 7).next_power_of_two(),
+    };
+    buckets * (entry + 1) + 16
+}
+
+/// What a cursor of a word list holds (Tantivy's blocks of documents, frequencies and positions): an estimate,
+/// counted the same way in the reservation and in what is allocated.
+const CURSOR_BYTES: usize = 4096;
+
+/// The work of D in one segment: the maps of the trace hours of its candidates, the places of the own pieces of an
+/// owner, the positions of the words of the phrase in owners, the cursors of their word lists. Reserved in the
+/// budget of the search before it is allocated.
+struct DWork {
+    lease: Lease,
+    maps: HashMap<(String, i64), Vec<OwnRun>>,
+    pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
+    places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
+    cursors: HashMap<(u32, u8, u16), Option<SegmentPostings>>,
+}
+
+impl DWork {
+    /// What its containers allocated: the tables of the maps and the lists in them.
+    fn allocated(&self) -> usize {
+        table(self.maps.capacity(), size_of::<((String, i64), Vec<OwnRun>)>())
+            + self.maps.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<OwnRun>()).sum::<usize>()
+            + table(self.pieces.capacity(), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>())
+            + self.pieces.values().map(|v| v.capacity() * 8).sum::<usize>()
+            + table(self.places.capacity(), size_of::<((u32, DocId, u8, u16), Vec<u32>)>())
+            + self.places.values().map(|v| v.capacity() * 4).sum::<usize>()
+            + table(self.cursors.capacity(), size_of::<((u32, u8, u16), Option<SegmentPostings>)>())
+            + self.cursors.len() * CURSOR_BYTES
+    }
+}
+
+impl Measure for Mutex<DWork> {
+    fn measure(&self) -> (&'static str, usize, usize) {
+        let w = lock(self);
+        ("work of D", w.lease.bytes, w.allocated())
+    }
+}
+
+fn room_search<T>(fw: &FastWeight, lease: &mut Lease, v: &mut Vec<T>, more: usize) -> bool {
+    let need = v.len() + more;
+    if need <= v.capacity() {
+        return true;
+    }
+    let cap = need.max(v.capacity() * 2).max(16);
+    if !fw.search_grow(lease, (cap - v.capacity()) * std::mem::size_of::<T>()) {
+        return false;
+    }
+    v.reserve_exact(cap - v.len());
+    let extra = v.capacity().saturating_sub(cap) * std::mem::size_of::<T>();
+    extra == 0 || fw.search_grow(lease, extra)
+}
+
+fn docs(d: BitSet, boost: tantivy::Score) -> Box<dyn Scorer> {
+    Box::new(tantivy::query::ConstScorer::new(tantivy::query::BitSetDocSet::from(d), boost))
+}
+
+/// The documents of a word list into `out`.
+fn put(inv: &InvertedIndexReader, info: &TermInfo, block: &mut Option<BlockSegmentPostings>, out: &mut BitSet) -> tantivy::Result<()> {
+    let b = match block {
+        Some(b) => {
+            inv.reset_block_postings_from_terminfo(info, b)?;
+            b
+        }
+        None => block.insert(inv.read_block_postings_from_terminfo(info, IndexRecordOption::Basic)?),
+    };
+    loop {
+        let docs = b.docs();
+        if docs.is_empty() {
+            return Ok(());
+        }
+        docs.iter().for_each(|d| {
+            out.insert(*d);
+        });
+        b.advance();
+    }
+}
+
+/// The pattern takes the whole word.
+fn accepts(a: &Regex, word: &[u8]) -> bool {
+    let mut s = a.start();
+    for b in word {
+        if !a.can_match(&s) {
+            return false;
+        }
+        s = a.accept(&s, *b);
+    }
+    a.is_match(&s)
+}
+
+/// The recipe names `lo ..= hi` one after the other.
+fn names(recipe: &[u64], lo: u64, hi: u64) -> bool {
+    let n = (hi - lo + 1) as usize;
+    recipe.iter().enumerate().any(|(i, x)| *x == lo && recipe.len() - i >= n && recipe[i..i + n].iter().zip(lo..).all(|(a, b)| *a == b))
+}
+
+/// Each document of `seg` that `keep` takes and that has every word of the phrase in `field`, with the positions
+/// where the phrase starts in it (each word at its offset: today's rule of a phrase). `found` returns false to stop.
+fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocId) -> bool, mut found: impl FnMut(DocId, &[u32]) -> bool) -> tantivy::Result<()> {
+    let inv = seg.inverted_index(field)?;
+    let mut lists = Vec::with_capacity(part.uniq.len());
+    for u in &part.uniq {
+        match inv.read_postings(&Term::from_field_text(field, u), IndexRecordOption::WithFreqsAndPositions)? {
+            Some(l) => lists.push(l),
+            None => return Ok(()),
+        }
+    }
+    let lead = (0..lists.len()).min_by_key(|i| lists[*i].doc_freq()).expect("a phrase has words");
+    let mut places: Vec<Vec<u32>> = vec![Vec::new(); lists.len()];
+    let mut starts = Vec::new();
+    // The requirement with the fewest places leads the compare of positions.
+    let mut target = lists[lead].doc();
+    while target != TERMINATED {
+        let mut all = true;
+        for l in lists.iter_mut() {
+            let d = if l.doc() < target { l.seek(target) } else { l.doc() };
+            if d != target {
+                target = d;
+                all = false;
+                break;
+            }
+        }
+        if !all {
+            continue;
+        }
+        if keep(target) {
+            for (l, out) in lists.iter_mut().zip(places.iter_mut()) {
+                out.clear();
+                l.positions(out);
+            }
+            let first = (0..part.words.len()).min_by_key(|i| places[part.of[*i]].len()).expect("a phrase has words");
+            let o0 = part.words[first].0;
+            starts.clear();
+            for q in &places[part.of[first]] {
+                let Some(s) = q.checked_sub(o0) else { continue };
+                if part.words.iter().zip(&part.of).all(|((o, _), u)| places[*u].binary_search(&(s + o)).is_ok()) {
+                    starts.push(s);
+                }
+            }
+            if !starts.is_empty() && !found(target, &starts) {
+                return Ok(());
+            }
+        }
+        target = lists[lead].advance();
+    }
+    Ok(())
+}

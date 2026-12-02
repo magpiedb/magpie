@@ -1395,6 +1395,10 @@ impl Store {
         let fs = &self.fields;
         let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
         let mut must: Vec<Box<dyn Query>> = Vec::new();
+        // The text conditions go LAST in the AND (docs/DESIGN-PIECES.md 6.1): Tantivy does not ask a later query
+        // for a segment where an earlier one has no document (F51), so a segment that the other conditions rule
+        // out costs no text search, and no part of the reader state of the fast search.
+        let mut texts: Vec<Box<dyn Query>> = Vec::new();
         for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
             let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
@@ -1405,7 +1409,7 @@ impl Store {
                 Text::Contains(t) => (t, vec![t], Some(true)),
                 Text::Prefix(t) => (t, vec![t], Some(false)),
             };
-            let before = must.len();
+            let before = texts.len();
             for part in parts {
                 let words = tokenize(part); // (position, word): dropped long words leave a gap in positions
                 // The size limit: it bounds the work of one query.
@@ -1441,16 +1445,18 @@ impl Store {
                 // The input and the output: the same query, and a span with a pointer in the field (with the test
                 // switch of the scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment
                 // with no such span: today's query alone. `error` is never cut.
+                // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+                let fast = crate::fast::Part::new(&words, inside).map(std::sync::Arc::new);
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
                     let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),
+                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone() }),
                         None => today(*fld)?,
                     })
                 };
-                must.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
+                texts.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
             }
-            if must.len() == before {
+            if texts.len() == before {
                 return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
             }
         }
@@ -1505,6 +1511,7 @@ impl Store {
         if let Some(any) = &fl.or {
             must.push(any_of(any.iter().map(|c| self.build(c)).collect::<Result<_>>()?));
         }
+        must.extend(texts);
         let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
         // The span index holds spans only: "not" takes from all of its documents.
         Ok(all_of(must, not.into_iter().collect(), Box::new(AllQuery)))

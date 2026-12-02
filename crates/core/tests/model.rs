@@ -1421,6 +1421,9 @@ struct Gen {
     /// update with the same input and a new output (the parent pattern). An `Rng` of their own: `r` gives every
     /// case the numbers it had (the texts of a cut case change, the calls do not).
     r4: Rng,
+    /// Random numbers for the long phrases of `cut_needles` (ANU-72 gate 4: 10 positions or more over one cut, and
+    /// a phrase over two cuts): an `Rng` of their own, so the queries of the other kinds stay as they were.
+    r5: Rng,
     /// The trace of the span whose texts are being made, and the long texts made before for each trace.
     trace_now: Option<usize>,
     own_longs: Vec<Vec<String>>,
@@ -1428,8 +1431,8 @@ struct Gen {
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 23] = [const { AtomicUsize::new(0) }; 23];
-const CUT_NAMES: [&str; 23] = [
+static CUTS: [AtomicUsize; 27] = [const { AtomicUsize::new(0) }; 27];
+const CUT_NAMES: [&str; 27] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1453,6 +1456,10 @@ const CUT_NAMES: [&str; 23] = [
     "spans whose input is the output of another span of the trace",
     "updates with the same input and a new output (the parent pattern)",
     "updates that move a span to the hour before or after",
+    "a phrase of 10 positions or more over a cut: asked",
+    "a phrase of 10 positions or more over a cut: found a span",
+    "a phrase over two cuts (a whole piece and words on both sides): asked",
+    "a phrase over two cuts: found a span",
 ];
 
 impl Gen {
@@ -1468,7 +1475,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), r5: Rng::new(seed ^ 0x6A7E4), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -1595,6 +1602,27 @@ impl Gen {
             }
             let (first, last) = (raw.chars().next().unwrap().len_utf8(), raw.chars().next_back().unwrap().len_utf8());
             self.needles.push(if self.r2.chance(50) { (4, Text::prefix(&raw[..raw.len() - last])) } else { (5, Text::contains(&raw[first..raw.len() - last])) });
+        }
+        // Gate 4: phrases that the stitches cannot answer (D of docs/DESIGN-PIECES.md 6.3): 10 positions or more over
+        // one cut, and over two cuts (a whole piece with words on both sides).
+        for _ in 0..if texts.is_empty() { 0 } else { 6 } {
+            let text = *self.r5.pick(&texts);
+            let cut = self.cutter.cut(text);
+            if cut.pieces.len() < 2 {
+                continue;
+            }
+            self.cutter.words(text, &mut toks);
+            let two = cut.pieces.len() >= 3 && self.r5.chance(50);
+            let i = self.r5.below(cut.pieces.len() as u64 - 1 - two as u64) as usize;
+            let (at, end) = (cut.pieces[i].0, cut.pieces[i + two as usize].0);
+            let (next, then) = (toks.partition_point(|t| (t.from as usize) < at), toks.partition_point(|t| (t.from as usize) < end));
+            let (before, after) = (1 + self.r5.below(12) as usize, 1 + self.r5.below(12) as usize);
+            let after = if two { after } else { after.max(10 - before.min(9)) };
+            if next < before || then + after > toks.len() || toks[then + after - 1].pos - toks[next - before].pos < 9 {
+                continue;
+            }
+            let raw = &text[toks[next - before].from as usize..toks[then + after - 1].to as usize];
+            self.needles.push((6 + two as usize, Text::phrase(raw)));
         }
     }
 
@@ -3293,8 +3321,8 @@ thread_local! {
 /// step 3, gate 2), by mode: [asked, of them with a scan that read a stored span (the store had a cut text where
 /// the query looked)]. A condition on the error text is one mode: the error text is never cut, so its scan reads
 /// nothing by itself. `model_cut` fails when a mode is under its floor.
-static SCANS: [[AtomicUsize; 2]; 13] = [const { [const { AtomicUsize::new(0) }; 2] }; 13];
-const SCAN_NAMES: [&str; 13] = [
+static SCANS: [[AtomicUsize; 2]; 15] = [const { [const { AtomicUsize::new(0) }; 2] }; 15];
+const SCAN_NAMES: [&str; 15] = [
     "words",
     "phrase",
     "contains, one piece",
@@ -3308,6 +3336,8 @@ const SCAN_NAMES: [&str; 13] = [
     "over a cut: prefix",
     "one word of a cut text: prefix",
     "one word of a cut text: contains",
+    "over a cut: a phrase of 10 positions or more",
+    "over two cuts: a phrase",
 ];
 
 /// The mode (`SCAN_NAMES`) of every text condition of a query, wherever it is: read from the JSON of the query,
@@ -3372,6 +3402,18 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
         SCANS[mode][1].fetch_add((read > 0) as usize, Ordering::Relaxed);
     }
     Ok(())
+}
+
+/// The floors of `model_cut` on the counts of the fast search (`testing::FAST_NAMES`) and on the long phrases.
+const FAST_FLOORS: [(usize, u64); 6] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50)];
+const FLOOR_LONG: usize = 80;
+
+fn print_fast(test: &str) -> [u64; 14] {
+    let n = testing::FAST_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in testing::FAST_NAMES.iter().zip(n) {
+        eprintln!("{test}, the fast search: {name}: {n}");
+    }
+    n
 }
 
 fn print_scans(test: &str) -> Vec<[usize; 2]> {
@@ -3935,14 +3977,16 @@ fn record_block(seed: u64) -> usize {
 /// `Cfg::cut`: each query of `Gen::cut_needles` alone, as a count, against the reference.
 fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]) {
     for (kind, t) in needles {
+        // The two counts of the kind in `CUTS` (the long phrases of gate 4 come after the shapes of pointers).
+        let at = if *kind < 6 { 6 + 2 * kind } else { 23 + 2 * (kind - 6) };
         let f = Filter { text: Some(t.clone()), ..Default::default() };
         let (got, want) = (st.count(&f).ok(), m.search(&f, Sort::Newest).map(|v| v.len() as u64));
         if got != want {
             let shown: String = text_of(t).0.chars().take(300).collect();
-            panic!("{ctx}: {} ({shown:?}): the store counts {got:?}, the reference {want:?}", CUT_NAMES[6 + 2 * kind]);
+            panic!("{ctx}: {} ({shown:?}): the store counts {got:?}, the reference {want:?}", CUT_NAMES[at]);
         }
-        CUTS[6 + 2 * kind].fetch_add(1, Ordering::Relaxed);
-        CUTS[7 + 2 * kind].fetch_add((want.unwrap_or(0) > 0) as usize, Ordering::Relaxed);
+        CUTS[at].fetch_add(1, Ordering::Relaxed);
+        CUTS[at + 1].fetch_add((want.unwrap_or(0) > 0) as usize, Ordering::Relaxed);
         // The same query with the scan search: the words on the two sides of a cut are in two values of the stored
         // span, and the scan must put them together.
         let (was, before) = (testing::scan_search(st, true), testing::scan_read(st)[0]);
@@ -3950,7 +3994,7 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]
         testing::scan_search(st, was);
         if scan != want {
             let shown: String = text_of(t).0.chars().take(300).collect();
-            panic!("{ctx}: {} ({shown:?}): THE SCAN SEARCH counts {scan:?}, today's search and the reference {want:?}", CUT_NAMES[6 + 2 * kind]);
+            panic!("{ctx}: {} ({shown:?}): THE SCAN SEARCH counts {scan:?}, today's search and the reference {want:?}", CUT_NAMES[at]);
         }
         // counted by its kind, and by the mode of its text as every other query
         let read = (testing::scan_read(st)[0] > before) as usize;
@@ -4843,6 +4887,7 @@ fn model_cut() {
     print_drops("model_cut");
     print_deletes("model_cut");
     let scans = print_scans("model_cut");
+    let fast = print_fast("model_cut");
     let back = print_read_back("model_cut");
     let (done, seen) = print_pieces("model_cut");
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -4860,7 +4905,15 @@ fn model_cut() {
         // 3, so the seeds must make pointers, stitches, hard cases of each row of 3.7 and rebuilds, and texts written
         // whole because the trace does not share. This test alone (2026-12-02): see the lines it prints; a floor is
         // about half of it.
-        assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10 && n[22] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..]);
+        assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10 && n[22] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..23]);
+        // Gate 4: the long phrases (D of docs/DESIGN-PIECES.md 6.3), each against the reference and the scan.
+        assert!(n[23] >= FLOOR_LONG && n[24] * 2 >= n[23] && n[25] >= FLOOR_LONG && n[26] * 2 >= n[25], "too few long phrases over a cut, or too few of them find a span: {:?}", &n[23..]);
+        // Check 3 of 12.1 (gate 4): the fast search answered each kind in segments with a pointer, D tested spans
+        // against their recipes and found some, and C found answers that no own text has. This test alone
+        // (2026-12-03): see the lines it prints; a floor is about half of it.
+        for (i, floor) in FAST_FLOORS {
+            assert!(fast[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::FAST_NAMES[i], fast[i]);
+        }
         for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }

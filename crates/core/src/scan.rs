@@ -65,11 +65,14 @@ pub(crate) struct Scan {
     pub every: bool,
     /// Of the store: the counts of the resolver of owners.
     pub counts: Counts,
+    /// The part for the fast search (fast.rs, gate 4). None: a `contains` or `prefix` of several words, which the
+    /// scan answers until gate 5.
+    pub fast: Option<Arc<crate::fast::Part>>,
 }
 
 impl Clone for Scan {
     fn clone(&self) -> Scan {
-        Scan { today: self.today.box_clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, counts: self.counts.clone() }
+        Scan { today: self.today.box_clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, counts: self.counts.clone(), fast: self.fast.clone() }
     }
 }
 
@@ -81,7 +84,13 @@ impl std::fmt::Debug for Scan {
 
 impl Query for Scan {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        // The fast search, but with the test switch of the scan (its reference) and with no searcher.
+        let fast = match (&self.fast, scoring.searcher()) {
+            (Some(part), Some(s)) if !self.every => Some(crate::fast::FastWeight::new(part.clone(), self.which, self.fields, s.clone(), self.state.clone())?),
+            _ => None,
+        };
         Ok(Box::new(ScanWeight {
+            fast,
             today: self.today.weight(scoring)?,
             query: self.today.box_clone(),
             small: OnceLock::new(),
@@ -98,6 +107,7 @@ impl Query for Scan {
 }
 
 struct ScanWeight {
+    fast: Option<crate::fast::FastWeight>,
     today: Box<dyn Weight>,
     query: Box<dyn Query>,
     /// The same query for the small index (it has the schema of the store, so the same field): made once, when
@@ -120,7 +130,7 @@ struct Small {
     bytes: usize,
 }
 
-fn error(e: crate::Error) -> tantivy::TantivyError {
+pub(crate) fn error(e: crate::Error) -> tantivy::TantivyError {
     match e {
         crate::Error::Index(e) => e,
         e => tantivy::TantivyError::InternalError(e.to_string()),
@@ -246,11 +256,42 @@ impl ScanWeight {
     }
 }
 
+impl ScanWeight {
+    /// A span of the segment has a recipe in the field: a text with a pointer (or, with the test switch, the scan
+    /// looks for every cut text). With none, today's query answers the segment and nothing else is made.
+    fn recipes(&self, seg: &SegmentReader) -> tantivy::Result<bool> {
+        Ok(self.every || seg.fast_fields().u64(f::PIECE_COLUMNS[4 + self.which])?.values.num_vals() > 0)
+    }
+
+    /// The answer of a segment. None: today's query answers it (no candidate). A segment with a recipe in the field
+    /// is answered by the fast search; when that has no room, or for a `contains` or `prefix` of several words, by
+    /// the scan of its candidates.
+    fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
+        if !self.recipes(seg)? {
+            return Ok(None);
+        }
+        if !self.every {
+            match &self.fast {
+                Some(fast) => {
+                    if let Some(s) = fast.answer(seg, &*self.today, boost)? {
+                        return Ok(Some(s));
+                    }
+                }
+                None => self.state.reader.count(crate::fast::SCAN_SEVERAL, 1),
+            }
+        }
+        match self.candidates(seg)? {
+            c if c.is_empty() => Ok(None),
+            c => Ok(Some(self.scan(seg, c, boost)?)),
+        }
+    }
+}
+
 impl Weight for ScanWeight {
     fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        match self.candidates(seg)? {
-            c if c.is_empty() => self.today.scorer(seg, boost),
-            c => self.scan(seg, c, boost),
+        match self.answer(seg, boost)? {
+            None => self.today.scorer(seg, boost),
+            Some(s) => Ok(s),
         }
     }
 
@@ -258,11 +299,7 @@ impl Weight for ScanWeight {
     // of its list, a collect can read blocks): a store with no pieces searches as before.
 
     fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
-        let c = self.candidates(seg)?;
-        if c.is_empty() {
-            return self.today.scorer_danger(seg, target, boost);
-        }
-        let mut scorer = self.scan(seg, c, boost)?;
+        let Some(mut scorer) = self.answer(seg, boost)? else { return self.today.scorer_danger(seg, target, boost) };
         let doc = scorer.doc();
         let found = match doc.cmp(&target) {
             std::cmp::Ordering::Less => scorer.seek_danger(target),
@@ -273,11 +310,15 @@ impl Weight for ScanWeight {
     }
 
     fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
-        let c = self.candidates(seg)?;
-        if c.is_empty() {
-            return self.today.count(seg);
+        // One word in a segment with no deleted document: the lengths of its two lists (fast.rs).
+        if let Some(fast) = self.fast.as_ref().filter(|_| !self.every) {
+            if self.recipes(seg)? {
+                if let Some(n) = fast.count(seg)? {
+                    return Ok(n);
+                }
+            }
         }
-        let mut scorer = self.scan(seg, c, 1.0)?;
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.count(seg) };
         Ok(match seg.alive_bitset() {
             Some(alive) => scorer.count(alive),
             None => scorer.count_including_deleted(),
@@ -285,11 +326,7 @@ impl Weight for ScanWeight {
     }
 
     fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
-        let c = self.candidates(seg)?;
-        if c.is_empty() {
-            return self.today.for_each(seg, callback);
-        }
-        let mut scorer = self.scan(seg, c, 1.0)?;
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each(seg, callback) };
         let mut doc = scorer.doc();
         while doc != TERMINATED {
             callback(doc, scorer.score());
@@ -299,11 +336,7 @@ impl Weight for ScanWeight {
     }
 
     fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
-        let c = self.candidates(seg)?;
-        if c.is_empty() {
-            return self.today.for_each_no_score(seg, callback);
-        }
-        let mut scorer = self.scan(seg, c, 1.0)?;
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each_no_score(seg, callback) };
         let mut docs = Vec::new();
         let mut doc = scorer.doc();
         while doc != TERMINATED {
@@ -315,11 +348,8 @@ impl Weight for ScanWeight {
     }
 
     fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
-        let c = self.candidates(seg)?;
-        if c.is_empty() {
-            return self.today.for_each_pruning(threshold, seg, callback);
-        }
-        let (mut scorer, mut threshold) = (self.scan(seg, c, 1.0)?, threshold);
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each_pruning(threshold, seg, callback) };
+        let mut threshold = threshold;
         let mut doc = scorer.doc();
         while doc != TERMINATED {
             let score = scorer.score();
@@ -333,7 +363,7 @@ impl Weight for ScanWeight {
 
     fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
         match self.scorer(seg, 1.0)?.seek(doc) == doc {
-            true => Ok(Explanation::new("the scan search of a text", 1.0)),
+            true => Ok(Explanation::new("the search of a text with pieces", 1.0)),
             false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
         }
     }
