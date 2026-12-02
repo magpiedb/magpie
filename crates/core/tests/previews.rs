@@ -72,8 +72,17 @@ fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// The copy order (D140, magpiedb trace.rs `fact_cmp`): of copies of one span id on one key (`write` twice), the
+/// least by the fact part (here only what these tests change: root or not, the end, has input, has output), then
+/// by the kept texts.
+fn copy_cmp(a: &Span, b: &Span) -> std::cmp::Ordering {
+    let fact = |s: &Span| (s.parent_span_id.is_none(), s.ended_at, !s.input.is_empty(), !s.output.is_empty());
+    let kept = |s: &Span| (cut(&s.input, N), cut(&s.output, N));
+    fact(a).cmp(&fact(b)).then_with(|| kept(a).cmp(&kept(b)))
+}
+
 fn earliest<'a>(spans: &[&'a Span], pred: &dyn Fn(&Span) -> bool) -> Option<&'a Span> {
-    spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
+    spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)))
 }
 
 fn root_of<'a>(spans: &[&'a Span]) -> &'a Span {
@@ -88,7 +97,7 @@ fn sources<'a>(spans: &[&'a Span]) -> (Option<&'a Span>, Option<&'a Span>) {
         .iter()
         .copied()
         .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
-        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)).then_with(|| copy_cmp(a, b)));
     (input, if root.output.is_empty() { last } else { Some(root) })
 }
 
@@ -401,8 +410,10 @@ fn the_output_of_the_span_that_ended_last() {
 }
 
 /// A span written twice with `write` (not `upsert`): its start version, then its end version with the output. Both
-/// stay in the store. The root has two versions; the one with the output gives the output preview, also when more
-/// characters are asked for than a summary keeps (the stored span that is read must be the version with the text).
+/// stay in the store. The root has two versions with one start: the summary takes the start version (no end comes
+/// before an end, D140), which has no output; the output preview is then of the span that ended last that has one,
+/// also when more characters are asked for than a summary keeps (the stored span that is read must be the version
+/// with the text).
 #[test]
 fn a_span_written_twice_with_write() {
     let start = sp("t", "r", None, 5, None, "the question", "");
@@ -415,7 +426,7 @@ fn a_span_written_twice_with_write() {
             Commit,
             Write(vec![end.clone()]),
             Commit,
-            // The child too, and it ends later than the root: the root's own output still wins.
+            // The child too, and it ends later than the end version of the root: its output is the trace's.
             Write(vec![child(Some(90), &text("out of the child ", N + 7))]),
             Commit,
             // One version of each by `upsert`: the twins go.

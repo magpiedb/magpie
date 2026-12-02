@@ -94,6 +94,14 @@ Read on `00c2c58`.
 
 Schema 11 stays. No new column, no new stored value, no payload field. (Version 2 had a write number on every span document: see "Not chosen".)
 
+**Built (gate T, 2026-12-02; F66, D140 to D144).** Where the code is not as this section says, the code is right; the differences:
+
+- **Rule 2 is worked out when the summary is made, not in `Least::add`.** A `Least` keeps "the first that came" and the count `n` as before, and nothing more (no fact part per pick: it would be copied at every take of a pick, and a pick takes often, for example the output pick of spans that come in time order). `Running::summary` gets every span of a span id from the writer's facts (`Facts::copies`; a big trace: its table of places) and asks for them only for a pick with `n > 1`. So a store with no copies does no new compare at all.
+- **The copy taken is named by more than (span id, start).** The root pick has the root flag in its key, the output pick the end, the input pick neither; two copies with one start and another root flag or end were each alone on their keys, and the read of the text at a commit (first live document with that span id and start) could take the other one. A `Source` now has the root flag and the end of its copy; the commit's read (`query::Of::One`) asks for them; the text of the last commit is taken again only for the same copy (`Source::is`). For a pick with `n > 1` and copies of an earlier commit equal in the fact part, `Of::Tied` reads every live copy with that start.
+- **Rule 1 is "starts with" first (the brief's decision 1).** The long preview reads the first live copy with the text, as before; if it starts with the kept preview, done (the normal case: one compare of at most 200 characters on a text already read, no walk to the last segment). Only if not: every live copy, those that start with the kept preview, the least by the copy order; none is an error. Steps 3 to 4 of rule 1 below (the key of the pick) are not built.
+- **Rule 3, lists of rows.** Checked in the gate: `trace_spans` and `search_query` give every copy, in no promised order among one key, and a page that ended between copies could give one copy twice and skip the other (two copies with other content). `TopByTime::finish` now orders the copies of a key by the copy order of their stored values (D143; the review of gate T showed that an order by the place of the document changes with a background merge, with no new commit): one order on every page of one commit, whatever a merge does.
+- **`export` and `import` are not changed** (open question 8, the brief's decision 2).
+
 ### The honest answer first
 
 Copies come from `write`. Its docs say what it is for: "`write` does not look for an older version of a span: writing the same span twice stores it twice. This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise" (`store.rs`). So copies with different content are a caller's mistake that the docs warn about. **The rule has to be stable. It does not have to mean anything.**
@@ -147,6 +155,8 @@ In the common mistake, a span written with `write` at its start and again at its
 
 ### Rule 1. The long preview takes the copy that the summary took
 
+**Built as "starts with" first (D142):** the first live copy when its text starts with the kept preview; else every copy, the least by the copy order of those that start with it; none is an error. Copies equal in their first 200 characters that differ after can give either (backlog). The steps below are the design that was not built.
+
 **What the summary keeps, exactly** (checked in the code): `tr_input` and `tr_output` hold the first 200 characters of the text of the source span. Characters are Unicode scalar values (`trace::preview`: `char_indices().nth(n)`), so the cut is at a character boundary. The text is the masked text: the fact is made after `Mask::span` in `Store::add`, and a record of the log holds masked text. The text is the whole text, with its end bytes: a text that is cut into pieces is read as its values in order and then its end bytes (`Fields::text_start`, `stored_text` in `span.rs`). A kept text of fewer than 200 characters is the whole text, and `Store::trace_texts` then reads no span (`kept.chars().nth(KEPT_PREVIEW_CHARS - 1).is_none()`). **So a long read happens only with a kept preview of exactly 200 characters, and "starts with" is a compare of bytes.**
 
 The read (`stored_texts`, for `Store::trace_texts`):
@@ -164,6 +174,8 @@ The read (`stored_texts`, for `Store::trace_texts`):
 **The cost in the normal case, said plainly.** To know that there is one live copy, the read must look in every segment. Today it stops at the first match. That is one look in the word list of trace ids for each later segment, for each long preview: no read of a stored span, no compare of text. A list with `preview_chars` of 200 or less, and every session row, does not come here at all. **Not measured.** The gate measures it, and its stop rule is about exactly this.
 
 ### Rule 3. Every other place
+
+**Built:** `get_span` and `get_trace` as below. `trace_spans` and `search_query`: checked; every copy is a row, the copies of a key by the copy order (D143). `export`: no change.
 
 | Place | What changes |
 |---|---|
@@ -249,6 +261,8 @@ Only after "go on" a writer does what changes files: `refuse_damaged`, `empty_sp
 After each gate every test is green. Timed runs: a quiet machine, AC power, back to back (Rule 2). Planted bugs go to `results/planted-bugs-anu73.jsonl`.
 
 ### Gate T. The copy order. First, on its own. Schema 11 stays
+
+**Built (2026-12-02, branch `t3/gate-t-copy-order`, F66).** With the brief's three decisions: the long preview does not walk every segment in the normal case ("starts with" first); `export` is not changed; a short list of tests (`tests/copies.rs`: `the_two_previews_take_the_same_copy`, `copies_with_one_start_and_two_texts` with a case (c) of wide characters, `a_summary_read_again_from_the_index_is_the_same`, `copies_with_another_root_flag_or_end` (for the copy named by root flag and end), `a_merge_between_two_reads_changes_no_answer`, `get_span_and_get_trace_order_copies`, `a_store_with_no_copies_reads_what_it_read`; `export.rs` `no_copy_starts_with_the_kept_preview_is_an_error`; the model's kind "copies with other content", `Gen::other_copy`, floor 12 for each of its three forms and for the two places where the store meets copies). `the_reproducer_of_the_pieces_review` is not here: it needs `testing::DIRTY` (another branch). Planted bugs: `results/planted-bugs-gate-t.jsonl` (`results/gate-t/plant.py`). Not timed here (the main session times it).
 
 - **Built:** one function for the copy order (`trace.rs`), used by the writer and by every reader; the branch for an equal key in `Least::add`, with the fact part of the winner kept in the `Least`; the read of the tied copies in `Writer::commit_inner`; `stored_texts` for the long preview (every segment, "starts with", the key and the copy order, the error); `get_span`; `get_trace`; the references of the summary rule (`summarize` in `tests/model.rs`, `stress/src/main.rs`), which have whole spans and take the least by key and copy order; the words of `Running`, `get_span`, `export` and `import` in the docs and the package READMEs.
 - **Tests:**
@@ -451,6 +465,12 @@ On the 10 M span store of the scale harness: a rebuild (the time of each state, 
 ## Not covered, backlog (ANU-81)
 
 One line each. No mechanism.
+
+- Gate T, the work for a run of k copies of one key: `get_trace` (and `least_copy`) makes the keys of the copies again for each place, k(k+1)/2 keys with the export line of each (the review of gate T, by reading the code). The pages of a list make each key once (`order_copies`). Not measured; Linear ANU-81.
+
+- Gate T, the limit of "starts with" first (D142): copies of one span id whose texts are equal in their first 200 characters and differ after can give a long preview of either copy, by the order of the index.
+- Gate T, `export` (open question 8): copies with one start come in no promised order; an export and an import keeps one copy of such a pair, which one is not promised (`import.rs`).
+- Gate T, the root filter (`root_join`) and the root attributes of a sum of scores (`RootValues`) take every copy of the root span id (of the earliest that meet a filter; every copy's attributes), not the copy that the summary took. A function of the documents, so no order dependence; another rule than the summary's.
 
 - A store of a build before release 1 (schema 11 and lower, without a record): `export` with that build, `magpie-server import` with the new one.
 - A log record of 124 to 126 levels, and a span of more than 64: only a build before the depth rule made them; release 1 takes 64 (`json::MAX_JSON_DEPTH`).

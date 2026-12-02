@@ -775,16 +775,12 @@ fn input_preview(st: &Store, chars: usize) -> Result<Option<String>> {
     Ok(st.find_traces(&TraceQuery { limit: 1, preview_chars: Some(chars), ..Default::default() })?.traces.remove(0).input_preview)
 }
 
-/// What is true today for `two_texts_of_one_span_id`, and what is not (ANU-82, the tie rule: one rule for every
-/// place that picks one of several documents of a span id; a precondition for the merge of gate 3b).
-///
-/// True: the documents of the two stores are the same; the preview of `KEPT_PREVIEW_CHARS` characters (it comes
-/// from the summary) is A in both; the control gives A for one character more too.
-///
-/// NOT true, and not asserted here: that the store with the rebuild gives A for one character more. A preview
-/// that is longer than the summary keeps reads the first live document of the span id in the order of the index
-/// (query.rs `trace_texts`: no start is asked for), and the rebuild changed that order. A merge can change it on
-/// `main` too. `a_long_preview_takes_the_same_copy_after_a_rebuild` asserts it and is ignored until ANU-82.
+/// What is true for `two_texts_of_one_span_id`: the documents of the two stores are the same; the preview of
+/// `KEPT_PREVIEW_CHARS` characters (it comes from the summary) is A in both; the control gives A for one character
+/// more too. That the store with the rebuild gives A for one character more is
+/// `a_long_preview_takes_the_same_copy_after_a_rebuild` (ANU-82, gate T: a long preview reads the copy whose text
+/// starts with the preview that the summary keeps, D142; before gate T it read the first live document of the span
+/// id in the order of the index, which the rebuild changed).
 #[test]
 fn two_texts_of_one_span_id_and_a_rebuild() -> Result<()> {
     for cut in [false, true] {
@@ -801,10 +797,9 @@ fn two_texts_of_one_span_id_and_a_rebuild() -> Result<()> {
     Ok(())
 }
 
-/// The gap that `two_texts_of_one_span_id_and_a_rebuild` names: after a rebuild the preview of 201 characters must
-/// be the text of the same document as the preview of 200 characters, as in the control store. It is not, today.
+/// After a rebuild the preview of 201 characters must be the text of the same document as the preview of 200
+/// characters, as in the control store (ANU-82; it failed on `main` before gate T, F63, F66).
 #[test]
-#[ignore = "ANU-82: the tie rule; must pass before gate 3b"]
 fn a_long_preview_takes_the_same_copy_after_a_rebuild() -> Result<()> {
     let (stores, dirs, a, b) = two_texts_of_one_span_id("long-preview", false)?;
     let got = [input_preview(&stores[0], KEPT_PREVIEW_CHARS + 1)?, input_preview(&stores[1], KEPT_PREVIEW_CHARS + 1)?];
@@ -812,6 +807,59 @@ fn a_long_preview_takes_the_same_copy_after_a_rebuild() -> Result<()> {
     close(stores)?;
     remove(&dirs);
     assert!(got[0] == got[1] && got[0].as_deref() == Some(a.as_str()), "the preview of {} characters: the store with the rebuild gives {}, the control store gives {}", KEPT_PREVIEW_CHARS + 1, name(&got[0]), name(&got[1]));
+    Ok(())
+}
+
+/// The reproducer of the review of change 3a-2, part 1, with every check of gate T (docs/DESIGN-UPGRADE.md, gate T;
+/// ANU-82): the steps of `two_texts_of_one_span_id`, and the previews of 200 and of 201 characters are the start of
+/// A (the root at 10, which gives the summary its preview) before the rebuild, after it, after a reopen and after
+/// `purge_deleted`, in the store with the rebuild and in the control store, with the cut off and on.
+#[test]
+fn the_reproducer_of_the_pieces_review() -> Result<()> {
+    fn check(when: &str, stores: &[Store; 2], a: &str) -> Result<()> {
+        for (st, name) in stores.iter().zip(["the store with the rebuild", "the control store"]) {
+            for n in [KEPT_PREVIEW_CHARS, KEPT_PREVIEW_CHARS + 1] {
+                let want: String = a.chars().take(n).collect();
+                assert_eq!(input_preview(st, n)?, Some(want), "{when}, {name}: the preview of {n} characters");
+            }
+        }
+        Ok(())
+    }
+    for cut in [false, true] {
+        let o = Options { indexing_threads: 1, cluster_by_trace: false, final_segment_bytes: 1, ..opts(Durability::Os) };
+        let (stores, dirs) = pair(&format!("reproducer-{cut}"), &o, cut)?;
+        let span = |id: &str, parent: Option<&str>, at: i64, mark: &str| {
+            let mut s = sp("t", id, at, mark);
+            s.parent_span_id = parent.map(str::to_string);
+            s
+        };
+        let a = long("aaa");
+        testing::dirty(&stores[0], 0);
+        each(&stores, |st| {
+            st.upsert(vec![span("o", Some("s"), 20, "childtext")])?;
+            st.upsert(vec![span("s", None, 10, "aaa")])?;
+            let mut later = vec![span("s", None, HOUR + 10, "bbb")];
+            later.extend((0..10).map(|i| span(&format!("k{i}"), Some("s"), HOUR + 20 + i, "other")));
+            st.write(later)?;
+            st.commit().map(drop)
+        })?;
+        check(&format!("cut {cut}, before the rebuild"), &stores, &a)?;
+        testing::dirty(&stores[0], 1);
+        each(&stores, |st| {
+            st.upsert(vec![span("o", Some("s"), 20, "changed")])?;
+            st.commit().map(drop)
+        })?;
+        assert_eq!(testing::rebuild_counts(&stores[0])[1..4], [1, 1, 1], "cut {cut}: hour 0 is rebuilt: the root s is copied, the child o is read back");
+        check(&format!("cut {cut}, after the rebuild"), &stores, &a)?;
+        close(stores)?;
+        let stores = [open_forced(&dirs[0], &o, cut, 0)?, open_control(&dirs[1], &o)?];
+        check(&format!("cut {cut}, opened again"), &stores, &a)?;
+        each(&stores, |st| st.purge_deleted().map(drop))?;
+        check(&format!("cut {cut}, after purge_deleted"), &stores, &a)?;
+        same_documents(&stores[0], &stores[1], true).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        close(stores)?;
+        remove(&dirs);
+    }
     Ok(())
 }
 

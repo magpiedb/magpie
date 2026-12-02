@@ -65,8 +65,11 @@
 //!   third of the commits the lines go into an empty store with `write` and `write_scores`, and that store is
 //!   compared with the reference like the first one.
 //!
-//! The generator keeps one invariant so the documented tie rules decide everything: all live versions of one
-//! (trace_id, span_id) are identical (a duplicate `write` is an exact copy, as a retry is).
+//! Copies (gate T, D140): `write` of a span id that is there stores a second copy. Most are exact copies (a retry);
+//! the generator also makes copies with other content (`Gen::other_copy`): one start and another fact part, one
+//! start and other texts, another start. Where an answer takes one copy, the reference takes the least by the copy
+//! order (`copy_cmp`). The generator keeps one invariant so that the reference needs no line of `export`: copies
+//! that are equal in the fact part and the kept texts are exact copies.
 //!
 //! Run: `cargo test --release -p magpiedb --test model`. One seed: `MODEL_SEED=17 cargo test ...`.
 //! Bugs this test found are kept as small regression tests at the end of the file.
@@ -576,7 +579,7 @@ fn stored(s: &Span) -> Span {
 /// The documented summary of a trace, from scratch. `spans` is not empty.
 fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
     let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&Span> {
-        spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
+        spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)))
     };
     let root = earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap();
     let sum = |f: &dyn Fn(&Span) -> u64| spans.iter().fold(0u64, |a, s| a.saturating_add(f(s)));
@@ -607,6 +610,25 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
     }
 }
 
+/// The copy order (D140, trace.rs `fact_cmp`): of copies of one span id on one key, an answer takes the least by the
+/// fact part (root flag, kind, name, model, user, session, service, environment, failed, end, the token counts, the
+/// costs in nano-dollars, the cache, reasoning and cost parts, time to first token, has input, has output; false
+/// before true, not set before a value), then by the kept texts (the first `KEPT_PREVIEW_CHARS` characters of the
+/// input, then of the output). The store then takes the line of `export`; the generator makes no copies that only
+/// that line orders (checked here).
+fn copy_cmp(a: &Span, b: &Span) -> std::cmp::Ordering {
+    let fact = |s: &Span| {
+        let parts = [s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens, s.input_cost.map_or(0, nanos), s.output_cost.map_or(0, nanos)];
+        let name = (!s.name.is_empty()).then(|| s.name.clone());
+        let text = (s.parent_span_id.is_none(), s.kind.clone(), name, s.model.clone(), s.user_id.clone(), s.session_id.clone(), s.service.clone(), s.environment.clone(), failed(s), s.ended_at);
+        (text, (s.input_tokens, s.output_tokens, s.cost.map_or(0, nanos), parts, s.time_to_first_token_ms, !s.input.is_empty(), !s.output.is_empty()))
+    };
+    let kept = |s: &Span| (preview(&s.input, KEPT_PREVIEW_CHARS), preview(&s.output, KEPT_PREVIEW_CHARS));
+    let o = fact(a).cmp(&fact(b)).then_with(|| kept(a).cmp(&kept(b)));
+    assert!(o.is_ne() || a == b, "the generator made copies that only the line of `export` orders:\n{a:?}\n{b:?}");
+    o
+}
+
 /// The first `n` characters.
 fn preview(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
@@ -623,7 +645,7 @@ fn trace_texts(spans: &[&Span], n: usize) -> (String, String) {
 /// The root of a trace: the earliest span with no parent, or else the earliest span (ties: the smaller span id).
 fn root_of<'a>(spans: &[&'a Span]) -> &'a Span {
     let earliest = |pred: &dyn Fn(&Span) -> bool| -> Option<&'a Span> {
-        spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)))
+        spans.iter().copied().filter(|s| pred(s)).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)))
     };
     earliest(&|s| s.parent_span_id.is_none()).or_else(|| earliest(&|_| true)).unwrap()
 }
@@ -632,12 +654,12 @@ fn root_of<'a>(spans: &[&'a Span]) -> &'a Span {
 /// `trace_texts`). None: no span has such a text.
 fn text_sources<'a>(spans: &[&'a Span]) -> (Option<&'a Span>, Option<&'a Span>) {
     let root = root_of(spans);
-    let first = spans.iter().copied().filter(|s| !s.input.is_empty()).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
+    let first = spans.iter().copied().filter(|s| !s.input.is_empty()).min_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)));
     let last = spans
         .iter()
         .copied()
         .filter(|s| s.ended_at.is_some() && !s.output.is_empty())
-        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)));
+        .min_by(|a, b| b.ended_at.cmp(&a.ended_at).then(a.started_at.cmp(&b.started_at)).then(a.span_id.cmp(&b.span_id)).then_with(|| copy_cmp(a, b)));
     (if root.input.is_empty() { first } else { Some(root) }, if root.output.is_empty() { last } else { Some(root) })
 }
 
@@ -771,10 +793,11 @@ fn trace_keys(g: &ScoreGroupBy, t: &TraceRef, spans: &[&Span]) -> Vec<GroupKey> 
         ScoreGroupBy::TraceField(TraceField::UserId) => one(&t.user_id),
         ScoreGroupBy::TraceField(TraceField::SessionId) => one(&t.session_id),
         ScoreGroupBy::TraceField(TraceField::Name) => one(&t.name),
-        // The root span that the summary names. (All live versions of one span are equal: the generator's rule.)
+        // The root span that the summary names: the values of every live copy of its span id (score_agg.rs
+        // `RootValues`), each once.
         ScoreGroupBy::RootAttribute(path) => {
-            let root = spans.iter().find(|s| s.span_id == t.root_span_id).expect("the root is a live span");
-            group_keys(&GroupBy::Attribute(path.clone()), root).into_iter().filter(|k| *k != GroupKey::Missing).collect()
+            let all: BTreeSet<GroupKey> = spans.iter().filter(|s| s.span_id == t.root_span_id).flat_map(|root| group_keys(&GroupBy::Attribute(path.clone()), root)).filter(|k| *k != GroupKey::Missing).collect();
+            all.into_iter().collect()
         }
         ScoreGroupBy::All | ScoreGroupBy::Time { .. } => vec![],
     }
@@ -939,16 +962,18 @@ impl State {
             return None;
         }
         let mut hits: Vec<&Span> = self.spans.iter().filter(|s| matches(f, s)).collect();
-        // ties: span id, then trace id
-        hits.sort_by(|a, b| a.trace_id.cmp(&b.trace_id));
-        sort_by_time(&mut hits, sort, |s| (s.started_at, s.span_id.as_str()));
+        // ties: span id, then trace id; copies of one span (one key) by the copy order (D143)
+        hits.sort_by(|a, b| {
+            let time = if sort == Sort::Newest { b.started_at.cmp(&a.started_at) } else { a.started_at.cmp(&b.started_at) };
+            time.then(a.span_id.cmp(&b.span_id)).then(a.trace_id.cmp(&b.trace_id)).then_with(|| copy_cmp(a, b))
+        });
         Some(hits)
     }
 
     fn get_trace(&self, t: &str) -> Vec<Span> {
-        let mut v: Vec<Span> = self.spans.iter().filter(|s| s.trace_id == t).map(stored).collect();
-        v.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
-        v
+        let mut v: Vec<&Span> = self.spans.iter().filter(|s| s.trace_id == t).collect();
+        v.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)).then_with(|| copy_cmp(a, b)));
+        v.into_iter().map(stored).collect()
     }
 
     fn get_scores(&self, t: &str) -> Vec<Score> {
@@ -1081,9 +1106,17 @@ impl State {
             && tf.not.as_ref().is_none_or(|n| !self.trace_matches(n, t, spans))
     }
 
-    /// The root span of the summary meets the filter. (All live versions of one span are equal: the generator's rule.)
+    /// The root span of the summary meets the filter. The rule of the store (query.rs `root_join`): of the spans that
+    /// meet it and can be the root (no parent; in a trace with no such span, every span), those with the earliest
+    /// start; the trace matches when the summary's root span id is one of them. With copies of the root span id
+    /// that differ (D140), a copy that meets it is enough.
     fn root_matches(&self, root: &Option<Filter>, t: &TraceRef, spans: &[&Span]) -> bool {
-        root.as_ref().is_none_or(|f| spans.iter().find(|s| s.span_id == t.root_span_id).is_some_and(|s| matches(f, s)))
+        root.as_ref().is_none_or(|f| {
+            let roots = spans.iter().any(|s| s.parent_span_id.is_none());
+            let can: Vec<&Span> = spans.iter().copied().filter(|s| (!roots || s.parent_span_id.is_none()) && matches(f, s)).collect();
+            let first = can.iter().map(|s| s.started_at).min();
+            can.iter().any(|s| Some(s.started_at) == first && s.span_id == t.root_span_id)
+        })
     }
 
     /// For each condition, a score of the trace meets it.
@@ -1129,7 +1162,7 @@ impl State {
                 groups.entry(s).or_default().push(t);
             }
         }
-        // All live versions of one span are equal (the generator's rule).
+        // Of copies, the least by the copy order (`text_sources`).
         let texts = |t: &TraceRef| trace_texts(&by[t.trace_id.as_str()], SESSION_PREVIEW_CHARS);
         groups
             .into_iter()
@@ -1346,17 +1379,6 @@ fn sort_rows(mut rows: Vec<GroupRow>, sort: Option<GroupSort>, limit: Option<usi
     rows
 }
 
-fn sort_by_time<'a, T>(v: &mut [&'a T], sort: Sort, key: impl Fn(&'a T) -> (i64, &'a str)) {
-    v.sort_by(|a, b| {
-        let (ta, ia) = key(a);
-        let (tb, ib) = key(b);
-        match sort {
-            Sort::Newest => tb.cmp(&ta).then(ia.cmp(ib)),
-            Sort::Oldest => ta.cmp(&tb).then(ia.cmp(ib)),
-        }
-    });
-}
-
 /// The reference store: `cur` has every operation, `vis` what the last commit made visible.
 #[derive(Default)]
 struct Model {
@@ -1390,6 +1412,8 @@ struct Gen {
     /// Random numbers for the queries that build step 3 added to `cut_needles` (one word of a cut text). An `Rng`
     /// of their own: `r` gives every case of build step 2 the numbers it had.
     r2: Rng,
+    /// The random numbers of the copies with other content (`other_copy`).
+    r3: Rng,
 }
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
@@ -1429,7 +1453,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9) }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5) }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -3494,14 +3518,17 @@ fn check_light(st: &Store, t: &str, want: &[Span]) -> Result<(), String> {
             None => break,
         }
     }
+    // Copies with one start by the copy order (D143), as `get_trace`.
     if got != rows {
         return diff(&format!("trace_spans({t:?})"), &got, &rows);
     }
-    // All live versions of one span are the same (the generator's rule), so any copy is the answer.
+    // The copy with the latest start; of copies that start together, the least by the copy order: the first of them
+    // in `want` (the model's `get_trace`).
     for s in want {
+        let one = want.iter().filter(|x| x.span_id == s.span_id).fold(None::<&Span>, |b, x| if b.is_none_or(|b| x.started_at > b.started_at) { Some(x) } else { b });
         let got = st.get_span(t, &s.span_id).map_err(|e| format!("get_span({t:?}, {:?}) failed: {e}", s.span_id))?;
-        if got.as_ref() != Some(s) {
-            return diff(&format!("get_span({t:?}, {:?})", s.span_id), &got, s);
+        if got.as_ref() != one {
+            return diff(&format!("get_span({t:?}, {:?})", s.span_id), &got, &one);
         }
     }
     match st.get_span(t, "no such span") {
@@ -4340,6 +4367,101 @@ struct Applied {
     committed: bool,
 }
 
+/// Copies with other content that `write` was given (gate T, D140), of each form of `Gen::other_copy`.
+static OTHER_COPIES: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+const OTHER_COPY_NAMES: [&str; 3] = ["one start, another fact part", "one start, the same fact part, other texts", "another start"];
+/// A copy with other content is made this many times or more in a run of `model_small`.
+const OTHER_COPIES_FLOOR: usize = 12;
+
+fn print_other_copies(test: &str) -> [usize; 3] {
+    let n = OTHER_COPIES.each_ref().map(|c| c.load(Ordering::Relaxed));
+    eprintln!("{test}: copies with other content written so far: {}", OTHER_COPY_NAMES.iter().zip(n).map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "));
+    let met = testing::COPY_TIES.each_ref().map(|c| c.load(Ordering::Relaxed));
+    eprintln!("{test}: the store met copies: {} picks of a summary took the least of copies on their key, {} long previews looked at every copy", met[0], met[1]);
+    n
+}
+
+impl Gen {
+    /// Sometimes a copy of a live span with other content, for `write`, which then stores both: the copy
+    /// order decides which one an answer takes (D140). Three forms: (0) one start and another fact part: a name of
+    /// its own, and sometimes other texts, the other root flag or another end; (1) one start, the same fact part, other texts
+    /// (and sometimes other tags);
+    /// (2) another start, and sometimes another input. A new text starts with a tag of its own, so two copies never
+    /// have texts that are equal in their first `KEPT_PREVIEW_CHARS` characters and differ after (the limit of
+    /// D142), and copies equal in the fact part and the kept texts are exact copies (`copy_cmp`). Random numbers of
+    /// its own (`r3`): `r` gives the other operations the numbers they had.
+    fn other_copy(&mut self, cur: &State) -> Option<Span> {
+        if !self.r3.chance(40) {
+            return None;
+        }
+        let ti = self.r3.below(self.tids.len() as u64) as usize;
+        let live = cur.live(&self.tids[ti]);
+        if live.is_empty() {
+            return None;
+        }
+        let mut s = live[self.r3.below(live.len() as u64) as usize].clone();
+        let mut form = self.r3.below(3) as usize;
+        if form == 1 && s.input.is_empty() && s.output.is_empty() {
+            form = 0; // other texts would change the fact part (has input, has output)
+        }
+        let tag = |g: &mut Gen| format!("copy {} ", g.r3.next() % 1_000_000);
+        // Most new texts are longer than a summary keeps: a list with long previews reads them, and meets the other
+        // copy when it lies first in the index (about half of the times: `COPY_TIES[1]`).
+        let longer = |g: &mut Gen, t: String| if g.r3.chance(85) { t + &" more words".repeat(KEPT_PREVIEW_CHARS / 10) } else { t };
+        match form {
+            0 => {
+                s.name = tag(self);
+                // Sometimes other texts too: the read of a tied copy at a commit must hold it to the fact part.
+                if self.r3.chance(40) {
+                    for t in [&mut s.input, &mut s.output] {
+                        if !t.is_empty() {
+                            let new = tag(self) + t;
+                            *t = longer(self, new);
+                        }
+                    }
+                }
+                if self.r3.chance(30) {
+                    s.parent_span_id = match s.parent_span_id {
+                        Some(_) => None,
+                        None => Some("ghost".into()),
+                    };
+                }
+                if self.r3.chance(30) {
+                    s.ended_at = self.r3.chance(50).then(|| s.started_at.saturating_add(self.r3.below(5000) as i64));
+                }
+            }
+            1 => {
+                for t in [&mut s.input, &mut s.output] {
+                    if !t.is_empty() {
+                        let new = tag(self) + t;
+                        *t = longer(self, new);
+                    }
+                }
+                // Tags are not in the fact part (the writer and the columns give them in other orders): other tags
+                // must not change which copy is taken.
+                if self.r3.chance(50) {
+                    s.tags = (0..1 + self.r3.below(3)).map(|_| TAGS[self.r3.below(TAGS.len() as u64) as usize].to_string()).collect();
+                }
+            }
+            _ => {
+                let was = s.started_at;
+                while s.started_at == was {
+                    s.started_at = self.base[ti] + self.r3.range(-3, 10);
+                }
+                if s.ended_at.is_some_and(|e| e < s.started_at) {
+                    s.ended_at = Some(s.started_at);
+                }
+                if !s.input.is_empty() && self.r3.chance(80) {
+                    let new = tag(self) + &s.input;
+                    s.input = longer(self, new);
+                }
+            }
+        }
+        OTHER_COPIES[form].fetch_add(1, Ordering::Relaxed);
+        Some(s)
+    }
+}
+
 /// One random write call (two for delete + write again), or a `drop_before`. `ctl`: the control store of
 /// `Cfg::rebuild`, which gets every call that the store accepts.
 fn apply_random_op(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -> Applied {
@@ -4383,6 +4505,7 @@ fn apply_random_op(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State
                     batch.push(g.span(ti, &live));
                 }
             }
+            batch.extend(g.other_copy(cur));
             log!("W {}", serde_json::to_string(&batch).unwrap());
             assert_eq!(st.write(batch.clone()).unwrap(), batch.len());
             ctl.map(|c| c.write(batch.clone()).unwrap());
@@ -4550,6 +4673,11 @@ fn model_small() {
     assert!(std::env::var_os("MODEL_SEED").is_some() || back[..5].iter().all(|n| *n >= READ_BACK_FLOOR), "too few pending spans were read back by their references and compared, of a kind: {back:?}");
     let twins = [0, 1, 2].map(|i| TWINS[i].load(Ordering::Relaxed));
     assert!(std::env::var_os("MODEL_SEED").is_some() || twins.iter().all(|n| *n >= 20), "the generator makes too few twins of a score (other author, other eval id, a replace): {twins:?}");
+    let copies = print_other_copies("model_small");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || copies.iter().all(|n| *n >= OTHER_COPIES_FLOOR), "the generator makes too few copies with other content: {copies:?}");
+    // The store must meet them where the copy order decides: a pick of a summary, a long preview of another copy.
+    let met = testing::COPY_TIES.each_ref().map(|c| c.load(Ordering::Relaxed) as usize);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || met.iter().all(|n| *n >= OTHER_COPIES_FLOOR), "the store met too few copies: {met:?}");
     let [priced, priced_big, errs, errs_hit] = [&PRICED[0], &PRICED[1], &ERROR_TEXT[0], &ERROR_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
     eprintln!("costs computed from the price table by the reference: {priced} ({priced_big} above 2^51 nano-dollars)");
     eprintln!("count and search with an error_text: {errs} ({errs_hit} matched a span)");
