@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'inverted'] = process.argv.slice(2);
 if (variant !== 'inverted') throw new Error(`unknown variant ${variant}`);
@@ -137,7 +137,7 @@ if (mode === 'ingest') {
   const triggerFailed = [];
   for (const id of tabletIds) {
     const j = await (await fetch(`${BE}/api/compaction/run?tablet_id=${id}&compact_type=full`, { method: 'POST', headers: BE_AUTH })).json().catch(e => ({ status: String(e) }));
-    if (j.status !== 'Success') triggerFailed.push(`${id}: ${JSON.stringify(j).slice(0, 200)}`); // e.g. a compaction already runs; the wait below decides
+    if (j.status !== 'Success') triggerFailed.push(`${id}: ${errorNote(JSON.stringify(j), 'COMPACTION_TRIGGER')}`); // e.g. a compaction already runs; the wait below decides. The BE text goes to stderr only.
   }
   const tabletStats = async () => rows(`select TABLET_ID, TABLET_LOCAL_SIZE, VERSION_COUNT from information_schema.backend_tablets where TABLET_ID in (${tabletIds.join(',')})`);
   for (let i = 0; ; i++) {
@@ -257,8 +257,8 @@ let beConf = {}, feSync = null;
 try {
   const all = await (await fetch(`${BE}/api/show_config`, { headers: BE_AUTH })).json(); // [[name, type, value, mutable], ...]
   for (const [k, , v] of all) if (k === 'sync_file_on_close' || k === 'sync_tablet_meta') beConf[k] = v;
-} catch (e) { beConf = { error: String(e).slice(0, 100) }; }
-try { feSync = (await rows(`admin show frontend config like 'master_sync_policy'`))[0]?.Value ?? null; } catch (e) { feSync = `error: ${String(e.message).slice(0, 100)}`; }
+} catch (e) { beConf = { error: errorNote(e, 'CONFIG_ERROR') }; }
+try { feSync = (await rows(`admin show frontend config like 'master_sync_policy'`))[0]?.Value ?? null; } catch (e) { feSync = errorNote(e, 'CONFIG_ERROR'); }
 const synced = beConf.sync_file_on_close === 'true' && beConf.sync_tablet_meta === 'true' && feSync === 'SYNC';
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'doris', variant, profile, version: Version,

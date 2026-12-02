@@ -1,7 +1,7 @@
 // Runs Q1-Q8 against a running Quickwit (REST, built-in fetch), checks truth, writes the result file.
 // usage: node query.mjs <profile> <variant> <ingestJsonFile>
 import fs from 'node:fs';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
 
 const [profile, variant, ingestFile] = process.argv.slice(2);
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -134,7 +134,7 @@ for (const [id, q] of Object.entries(Q)) {
         if (!good && ok) { ok = false; note = why; } // keep the first failure
       }
     }
-  } catch (e) { ok = false; note = `error: ${e.message}`; }
+  } catch (e) { ok = false; note = errorNote(e); } // code + hash, never the raw text (bench/fair.mjs)
   if (q.perTrace && ok) note = `per run: median ms over ${truth.q4_traces.length} traces, each fetched with all fields incl. full input+output; every span checked field by field outside the timer`;
   if (id === 'Q7' && ok) note = '3 round trips: terms agg (failed tool_call traceIds) -> terms agg (model filter + traceId IN set) -> newest 50 roots';
   if ((id === 'Q2' || id === 'Q5') && ok) note = 'sort startedAt desc in engine; id tie-break in client (Quickwit cannot sort on text fields)';
@@ -153,7 +153,7 @@ let cacheCfg = 'GET /api/v1/config failed';
 try {
   const cfg = JSON.parse(await get('/api/v1/config'));
   cacheCfg = JSON.stringify(Object.fromEntries(Object.entries(cfg.searcher ?? {}).filter(([k]) => k.includes('partial'))));
-} catch (e) { cacheCfg += `: ${e.message}`; }
+} catch (e) { cacheCfg += `: ${errorNote(e, 'CONFIG_ERROR')}`; }
 const cacheMetrics = (await get('/metrics').catch(() => '')).split('\n').filter(l => l.startsWith('quickwit_cache_') && l.includes('partial_request')).join('; ');
 const describe = (await tryJson('/api/v1/indexes/spans/describe')) ?? {};
 const DATA = new URL('.data', import.meta.url).pathname;

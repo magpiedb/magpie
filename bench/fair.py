@@ -3,11 +3,13 @@
 # truth's counts and bytes. Every span read back must be one of its trace's lines with all 14 fields EQUAL
 # (str ==, integers exactly, None), and no span twice or missing. Run it OUTSIDE the timed part.
 import decimal
+import hashlib
 import json
 import math
 import os
 import re
 import subprocess
+import sys
 import time
 
 FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
@@ -136,5 +138,10 @@ def run_queries(Q, unsupported=None, extra=None, runs=8, digits=2):
     return queries
 
 
-def error_note(e):
-    return f'error: {str(e)[:200]}'
+def error_note(e, code='QUERY_ERROR'):
+    """As errorNote in bench/fair.mjs: a fixed code, the sha256 and the length of the message, never its text (it can
+    quote the data). The text goes to stderr only."""
+    msg = str(e)
+    h = hashlib.sha256(msg.encode('utf-8', 'surrogatepass')).hexdigest()[:16]
+    print(f'{code} sha256={h}: {msg}', file=sys.stderr, flush=True)
+    return f"error {code}: message sha256={h}, {len(msg.encode('utf-8', 'surrogatepass'))} bytes (the text is on stderr only)"

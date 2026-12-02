@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'bm25'] = process.argv.slice(2);
 if (variant !== 'bm25') throw new Error(`unknown variant ${variant}`);
@@ -169,7 +169,7 @@ for (const id of Object.keys(SQL)) {
   try {
     const p = (await rows(`explain (costs off) ${SQL[id][0]}`, SQL[id][1])).map(x => x['QUERY PLAN']);
     plans[id] = p.filter(l => /Scan|TopK|Exec Method|Aggregate|Join|Sort|Limit/.test(l)).map(l => l.trim()).join(' | ').slice(0, 600);
-  } catch (e) { plans[id] = `explain failed: ${String(e.message).slice(0, 200)}`; }
+  } catch (e) { plans[id] = `explain failed: ${errorNote(e, 'EXPLAIN_ERROR')}`; }
   console.log('plan', id, plans[id]);
 }
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));

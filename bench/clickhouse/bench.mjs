@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
 const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
@@ -257,7 +257,7 @@ async function query() {
           const e = q.check(v); if (e) errs.push(e);
         }
       }
-    } catch (e) { errs.push(`error: ${e.message.slice(0, 300)}`); }
+    } catch (e) { errs.push(errorNote(e)); } // code + hash, never the raw text (bench/fair.mjs)
     const notes = ['cold = first run after server restart + new client process; OS file cache not cleared'];
     if (id === 'Q4') notes.push(`value per run = median over ${truth.q4_traces.length} traces; ${POS ? 'raw text read' : "input/output JSON.parse'd"} in client; every span checked field by field outside the timer`);
     if (['Q1', 'Q2', 'Q3', 'Q8'].includes(id)) notes.push(variant === 'mastra'

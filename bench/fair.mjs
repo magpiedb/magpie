@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -135,7 +136,15 @@ export const runQueries = async (Q, { unsupported = {}, extra = {}, runs = 8, di
   }
   return queries;
 };
-const errorNote = e => `error: ${String(e?.message ?? e).slice(0, 200)}`;
+// A message of an engine, a driver or a parser can quote the data (a JSON.parse error quotes its input): with a real
+// data set that is private text. A result file holds only a fixed code, the sha256 and the length of the message; the
+// text goes to stderr, the harness log, which bench/run-fair.sh keeps out of results/ for a real data set.
+export const errorNote = (e, code = 'QUERY_ERROR') => {
+  const msg = String(e?.message ?? e);
+  const h = createHash('sha256').update(msg).digest('hex').slice(0, 16);
+  console.error(`${code} sha256=${h}: ${msg}`);
+  return `error ${code}: message sha256=${h}, ${Buffer.byteLength(msg)} bytes (the text is on stderr only)`;
+};
 
 // The status of a query record: 'ok', 'fail', or 'unsupported' (only when the harness declares on purpose that the engine
 // cannot answer it: runQueries `unsupported`). Never read from the text of a note: an error message can say anything.

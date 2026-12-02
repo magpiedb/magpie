@@ -95,6 +95,15 @@ expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
   fair.useQ4Ref(dir); // back to the test reference
 }
 
+// Private text: an error message can quote the data. The record holds a code, a hash and a length, never the text.
+{
+  const qs = await fair.runQueries({ ...all8(async () => () => [true, '']), Q2: async () => { throw new Error('could not parse "PRIVTEXT my prompt"'); } }, { runs: 1 });
+  expect(qs.Q2.status === 'fail' && !JSON.stringify(qs).includes('PRIVTEXT') && /sha256=[0-9a-f]{16}/.test(qs.Q2.note),
+    `runQueries: an error note has no raw text (got ${qs.Q2.note})`);
+  const n = fair.errorNote(new Error('PRIVTEXT again'), 'CONFIG_ERROR');
+  expect(!n.includes('PRIVTEXT') && n.includes('CONFIG_ERROR'), 'errorNote: a fixed code, no raw text');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exitCode = failed ? 1 : 0;

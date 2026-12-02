@@ -4,7 +4,7 @@
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
 if (!['fulltext', 'fulltext-sync'].includes(variant)) throw new Error(`unknown variant ${variant}`);
@@ -59,7 +59,7 @@ if (mode === 'ingest') {
       from information_schema.region_statistics
       where table_id = (select table_id from information_schema.tables where table_name = 'spans' and table_schema = 'public')`);
     live = st && st.sst != null ? Number(st.sst) + Number(st.idx) : null;
-  } catch (e) { st = { error: String(e.message).slice(0, 200) }; }
+  } catch (e) { st = { error: errorNote(e, 'STATS_ERROR') }; }
   fs.mkdirSync(dataRoot, { recursive: true });
   fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, store, live, region: st ?? null }));
   console.log(JSON.stringify({ engine: 'greptimedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), live, region: st }));
@@ -150,7 +150,7 @@ let effective = 'GET /config failed';
 try {
   const cfg = await (await fetch('http://localhost:14000/config')).text();
   effective = cfg.split('\n').filter(l => /^\s*(sync_write|sync_period|selector_result_cache_size|range_result_cache_size|prefilter_result_cache_size|result_cache_size|scan_memory_limit)\s*=/.test(l)).map(l => l.trim()).join('; ');
-} catch (e) { effective += `: ${e.message}`; }
+} catch (e) { effective += `: ${errorNote(e, 'CONFIG_ERROR')}`; }
 const syncWrite = variant === 'fulltext-sync';
 const file = resultFile(`greptimedb-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
