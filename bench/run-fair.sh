@@ -21,6 +21,8 @@ STEP_SECONDS=${STEP_SECONDS:-14400} # one engine variant, load + queries; a step
 # Rule 2 of AGENTS.md: AC power, nothing else running.
 pmset -g batt | grep -q "AC Power" || { echo "not on AC power (pmset -g batt): stop" >&2; exit 2; }
 [ -f "data/$P/spans.ndjson" ] || { echo "no data/$P/spans.ndjson (node bench/gen.mjs $P)" >&2; exit 2; }
+# The reference of the Q4 value check (bench/q4-ref.mjs), made once before any timed step.
+[ -f "data/$P/q4-ref.ndjson" ] || node bench/q4-ref.mjs "$P" || { echo "bench/q4-ref.mjs $P failed: the data does not fit the truth" >&2; exit 2; }
 echo "Check by hand that no build, test, benchmark or other agent runs now. Load now: $(sysctl -n vm.loadavg)"
 
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk

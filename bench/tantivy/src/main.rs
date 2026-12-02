@@ -320,22 +320,30 @@ fn newest50(s: &Searcher, q: &dyn Query, id_field: &str) -> Vec<String> {
     s.search(q, &c).unwrap().into_iter().map(|((_, id), _)| id.unwrap()).collect()
 }
 
-// Q4, strong check (copy of bench/fair.mjs checkQ4Trace; keep the two the same). truth q4_traces[i].bytes is the sum
-// of the data file's line lengths of the trace's spans: the 14 fields as compact JSON + '\n'. The length of a compact
-// JSON object does not depend on its key order, so a span read back with all 14 fields equal gives the same length;
-// a missing span, a cut text, a changed number or a lost null changes it. Lengths are UTF-8 bytes: bench/real/convert.mjs
-// counts Buffer.byteLength and writes U+2028/U+2029 as 6-byte \u escapes (serde_json writes them raw, 3 bytes);
-// bench/gen.mjs data is ASCII, so its JS string length is its byte length. Runs OUTSIDE the timed part.
-struct SpanFields([(&'static str, Field); 14]);
+// Q4, strong check, value by value (the same rule as checkQ4Trace in bench/fair.mjs and Q4Ref in bench/magpie; keep
+// them the same). bench/q4-ref.mjs writes <data>/q4-ref.ndjson: the data lines of the traces in truth.q4_traces,
+// checked against the truth's counts and bytes (run.sh makes it). Each stored doc read back becomes a serde_json Value
+// object of the 14 fields (an absent field is null); Value equality is exact for strings, integers and null, so every
+// value is compared, not only a length. Runs OUTSIDE the timed part.
+struct SpanFields([(&'static str, Field); 14], BTreeMap<String, (u64, BTreeMap<String, Value>)>);
 impl SpanFields {
-    fn new(sc: &Schema) -> Self {
+    fn new(sc: &Schema, data: &Path) -> Self {
         let n = [
             "traceId", "userId", "spanId", "parentSpanId", "name", "spanType", "model", "startedAt", "endedAt",
             "inputTokens", "outputTokens", "error", "input", "output",
         ];
-        SpanFields(n.map(|k| (k, sc.get_field(k).unwrap())))
+        let f = data.join("q4-ref.ndjson");
+        let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
+        let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let v: Value = serde_json::from_str(line).unwrap();
+            let e = m.entry(v["traceId"].as_str().unwrap().to_string()).or_default();
+            e.0 += line.len() as u64 + 1;
+            e.1.insert(v["spanId"].as_str().unwrap().to_string(), v);
+        }
+        SpanFields(n.map(|k| (k, sc.get_field(k).unwrap())), m)
     }
-    fn line_bytes(&self, d: &TantivyDocument) -> usize {
+    fn value(&self, d: &TantivyDocument) -> Value {
         let obj: serde_json::Map<String, Value> = self
             .0
             .iter()
@@ -352,20 +360,29 @@ impl SpanFields {
                 (k.to_string(), v)
             })
             .collect();
-        let line = serde_json::to_string(&obj).unwrap();
-        line.len() + 1 + 3 * line.chars().filter(|&c| c == '\u{2028}' || c == '\u{2029}').count()
+        Value::Object(obj)
     }
     fn check_trace(&self, docs: &[TantivyDocument], tr: &Value) -> Result<(), String> {
         let tid = tr["traceId"].as_str().unwrap();
-        if docs.len() as u64 != tr["spans"].as_u64().unwrap() {
-            return Err(format!("MISMATCH trace {tid}: {} spans, truth {}", docs.len(), tr["spans"]));
+        let (want_n, want_bytes) = (tr["spans"].as_u64().unwrap(), tr["bytes"].as_u64().unwrap());
+        let Some((_, refs)) = self.1.get(tid).filter(|(b, r)| r.len() as u64 == want_n && *b == want_bytes) else {
+            return Err(format!("q4-ref.ndjson does not fit the truth for trace {tid}: delete it and run again"));
+        };
+        if docs.len() as u64 != want_n {
+            return Err(format!("MISMATCH trace {tid}: {} spans, truth {want_n}", docs.len()));
         }
-        if docs.iter().any(|d| d.get_first(self.0[0].1).and_then(|v| v.as_str()) != Some(tid)) {
-            return Err(format!("MISMATCH trace {tid}: a span of another trace"));
-        }
-        let bytes: usize = docs.iter().map(|d| self.line_bytes(d)).sum();
-        if bytes as u64 != tr["bytes"].as_u64().unwrap() {
-            return Err(format!("MISMATCH trace {tid}: spans as JSON are {bytes} bytes, truth {} (a field came back changed)", tr["bytes"]));
+        let mut seen = std::collections::BTreeSet::new();
+        for d in docs {
+            let got = self.value(d);
+            let sid = got["spanId"].as_str().unwrap_or_default().to_string();
+            let (Some(want), true) = (refs.get(&sid), seen.insert(sid.clone())) else {
+                return Err(format!("MISMATCH trace {tid}: span {sid} is not in the trace or comes twice"));
+            };
+            for (k, w) in want.as_object().unwrap() {
+                if &got[k] != w {
+                    return Err(format!("MISMATCH trace {tid} span {sid}: {k} differs from the data"));
+                }
+            }
         }
         Ok(())
     }
@@ -425,7 +442,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
     let open_ms = ms(t_open);
     let sc = index.schema();
-    let span_fields = SpanFields::new(&sc);
+    let span_fields = SpanFields::new(&sc, data);
     // Disk, measured now (after the ingest process ended; opening a reader writes nothing). The directory is flat.
     // live = the files of the segments that meta.json lists; store = every file of the index directory (meta.json,
     // .managed.json, lock files, and any file the garbage collector has not removed yet).

@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { Store } from '../../bindings/node/index.js'
+import { checkQ4Trace, useQ4Ref } from '../fair.mjs'
 
 const self = fileURLToPath(import.meta.url)
 const [profile, phase] = process.argv.slice(2)
@@ -71,16 +72,18 @@ async function bench(run, want) {
     const t = performance.now()
     got = await run()
     times.push(performance.now() - t)
-    if (!err && !isDeepStrictEqual(got, want)) {
-      err = `MISMATCH got ${JSON.stringify(got).slice(0, 400)} want ${JSON.stringify(want).slice(0, 400)}`
+    // `want` is the answer, or a function that checks the answer (null = right, else why it is wrong); outside the timer
+    if (!err && (typeof want === 'function' ? (err = want(got)) : !isDeepStrictEqual(got, want))) {
+      err ??= `MISMATCH got ${JSON.stringify(got).slice(0, 400)} want ${JSON.stringify(want).slice(0, 400)}`
     }
   }
   const warm = times.slice(1).sort((a, b) => a - b)
-  return { ok: !err, cold: times[0], warmMedian: warm[warm.length >> 1], note: err ?? JSON.stringify(got).slice(0, 80) }
+  return { ok: !err, cold: times[0], warmMedian: warm[warm.length >> 1], note: err ?? (typeof want === 'function' ? 'checked' : JSON.stringify(got).slice(0, 80)) }
 }
 
 async function query() {
   const truth = JSON.parse(fs.readFileSync(path.join(data, 'truth.json'), 'utf8'))
+  useQ4Ref(data) // the reference of the Q4 value check (bench/q4-ref.mjs), read before any timer
   const { RARE: rare, COMMON: common, PHRASE: phrase } = truth.needles
   const { AGG_FROM: aggFrom, Q5_USER: q5User, Q7_MODEL: q7Model } = truth.params
   const store = await Store.open(dir, { ...opts, readOnly: true })
@@ -98,14 +101,21 @@ async function query() {
   let q4Bytes = 0
   q.Q4 = await bench(async () => {
     q4Bytes = 0
-    const counts = []
+    const traces = []
     for (const t of truth.q4_traces) {
       const sp = await store.getTrace(t.traceId)
       q4Bytes += sp.reduce((a, s) => a + s.input.length + s.output.length, 0)
-      counts.push(sp.length)
+      traces.push(sp)
     }
-    return counts
-  }, truth.q4_traces.map((t) => t.spans))
+    return traces
+  }, (traces) => {
+    // The same check as bench/fair.mjs checkQ4Trace: every span, all 14 values equal to the data (the package calls spanType `kind`).
+    for (const [i, t] of truth.q4_traces.entries()) {
+      const [ok, why] = checkQ4Trace(traces[i].map((s) => ({ ...s, spanType: s.kind })), t)
+      if (!ok) return `MISMATCH ${why}`
+    }
+    return null
+  })
   q.Q4.note += ` (${truth.q4_traces.length} traces per run, input+output chars ${q4Bytes})`
   q.Q5 = await bench(
     async () => (await store.findTraces({ filter: { userId: q5User }, limit: 50 })).traces.map((t) => t.traceId),

@@ -2,6 +2,7 @@
 // The Rust harnesses (bench/tantivy, bench/tantivy-deep) and bench/chdb copy these rules; keep them the same.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -12,29 +13,48 @@ export const resultFile = name => {
   return path.join(dir, name);
 };
 
-// Q4, strong check: truth.q4_traces[i].bytes is the sum of the ndjson line lengths of the trace's spans
-// (bench/gen.mjs: JSON.stringify of the 14 fields + '\n', ASCII text; bench/real/convert.mjs: the same line with
-// U+2028/U+2029 written as \u escapes, counted in UTF-8 bytes). UTF-8 bytes of that line fit both. The length of a compact JSON object does not depend on
-// its key order, so a span read back with all 14 fields equal gives the same length. A missing span, a missing or
-// cut text, a changed number or a lost null changes it. Run it OUTSIDE the timed part.
-const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
+// Q4, strong check, value by value. bench/q4-ref.mjs writes data/<profile>/q4-ref.ndjson: the data lines of the
+// traces in truth.q4_traces, checked against the truth's span counts and bytes. Every span a harness reads back must
+// be one of its trace's lines, with all 14 fields EQUAL (strings ===, numbers as numbers, null as null), and no span
+// twice or missing. A byte count alone is weaker: a changed letter keeps the length. Run it OUTSIDE the timed part.
+// Call useQ4Ref(dataDir) once before the queries (it makes the file if it is missing).
+export const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
   'inputTokens', 'outputTokens', 'error', 'input', 'output'];
 const NUM = new Set(['startedAt', 'endedAt', 'inputTokens', 'outputTokens']);
-export const spanLineBytes = s => {
-  const o = Object.fromEntries(FIELDS.map(f => {
-    const v = s[f] ?? null;
-    return [f, v !== null && NUM.has(f) ? Number(v) : v];
-  }));
-  const line = JSON.stringify(o).replace(/[\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16)}`);
-  return Buffer.byteLength(line) + 1;
+let q4Ref = null; // traceId -> { bytes, spans: Map(spanId -> the data's span) }
+export const useQ4Ref = dataDir => {
+  const f = path.join(dataDir, 'q4-ref.ndjson');
+  if (!fs.existsSync(f)) {
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'bench/q4-ref.mjs'), path.basename(dataDir)], { stdio: 'inherit' });
+    if (r.status !== 0) throw new Error(`bench/q4-ref.mjs ${path.basename(dataDir)} failed`);
+  }
+  q4Ref = new Map();
+  for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+    if (!line) continue;
+    const o = JSON.parse(line);
+    const t = q4Ref.get(o.traceId) ?? q4Ref.set(o.traceId, { bytes: 0, spans: new Map() }).get(o.traceId);
+    t.bytes += Buffer.byteLength(line) + 1;
+    t.spans.set(o.spanId, o);
+  }
 };
+const norm = (f, v) => (v === undefined || v === null ? null : NUM.has(f) ? Number(v) : v);
 
 // rows: the spans one engine call returned for trace t (an entry of truth.q4_traces). Returns [ok, why].
 export const checkQ4Trace = (rows, t) => {
-  const bytes = rows.reduce((n, s) => n + spanLineBytes(s), 0);
+  if (!q4Ref) throw new Error('call useQ4Ref(dataDir) before checkQ4Trace');
+  const ref = q4Ref.get(t.traceId);
+  if (!ref || ref.spans.size !== t.spans || ref.bytes !== t.bytes) return [false, `q4-ref.ndjson does not fit the truth for trace ${t.traceId}: delete it and run again`];
   if (rows.length !== t.spans) return [false, `trace ${t.traceId}: ${rows.length} spans, truth ${t.spans}`];
-  if (rows.some(s => s.traceId !== t.traceId)) return [false, `trace ${t.traceId}: a span of another trace`];
-  if (bytes !== t.bytes) return [false, `trace ${t.traceId}: spans as JSON are ${bytes} bytes, truth ${t.bytes} (a field came back changed)`];
+  const seen = new Set();
+  for (const s of rows) {
+    const want = ref.spans.get(s.spanId);
+    if (!want || seen.has(s.spanId)) return [false, `trace ${t.traceId}: span ${s.spanId} is not in the trace or comes twice`];
+    seen.add(s.spanId);
+    for (const f of FIELDS) {
+      const v = norm(f, s[f]);
+      if (v !== want[f]) return [false, `trace ${t.traceId} span ${s.spanId}: ${f} differs (${typeof v} of length ${String(v).length}, data: ${typeof want[f]} of length ${String(want[f]).length})`];
+    }
+  }
   return [true, ''];
 };
 

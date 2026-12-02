@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
-import { resultFile as fairResultFile, checkQ4Trace, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'fts'] = process.argv.slice(2);
 if (variant !== 'fts') throw new Error(`unknown variant ${variant}`);
@@ -14,6 +14,7 @@ const ooData = path.join(import.meta.dirname, '.data');
 const stateFile = path.join(ooData, `.${profile}-${variant}.ingest.json`);
 const resultFile = fairResultFile(`openobserve-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;

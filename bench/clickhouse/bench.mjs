@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
-import { resultFile, checkQ4Trace, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
 const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
@@ -18,6 +18,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(ROOT, 'data', profile);
 const ndjson = path.join(dataDir, 'spans.ndjson');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const dataRoot = path.join(import.meta.dirname, '.data'); // bind mount of /var/lib/clickhouse (run.sh)
 const stateFile = path.join(dataRoot, `ingest-${variant}-${profile}.json`);
 const DB = 'tracestore';

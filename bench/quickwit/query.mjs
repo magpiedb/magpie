@@ -1,11 +1,12 @@
 // Runs Q1-Q8 against a running Quickwit (REST, built-in fetch), checks truth, writes the result file.
 // usage: node query.mjs <profile> <variant> <ingestJsonFile>
 import fs from 'node:fs';
-import { resultFile, checkQ4Trace, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
 
 const [profile, variant, ingestFile] = process.argv.slice(2);
 const ROOT = new URL('../../', import.meta.url).pathname;
 const truth = JSON.parse(fs.readFileSync(`${ROOT}data/${profile}/truth.json`, 'utf8'));
+useQ4Ref(`${ROOT}data/${profile}`); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const ingest = JSON.parse(fs.readFileSync(ingestFile, 'utf8'));
 const BASE = 'http://127.0.0.1:7280/api/v1';
 const { RARE, COMMON, PHRASE } = truth.needles;

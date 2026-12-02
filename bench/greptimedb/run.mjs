@@ -4,7 +4,7 @@
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, checkQ4Trace, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
 if (!['fulltext', 'fulltext-sync'].includes(variant)) throw new Error(`unknown variant ${variant}`);
@@ -14,6 +14,7 @@ const dataDir = path.join(root, 'data', profile);
 const dataRoot = path.join(import.meta.dirname, '.data'); // bind mount of /greptimedb_data (run.sh)
 const stateFile = path.join(dataRoot, `${profile}-${variant}.ingest.json`); // written after the disk size is taken
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;

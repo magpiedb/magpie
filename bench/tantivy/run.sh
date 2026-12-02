@@ -8,6 +8,7 @@ V=${2:-default}
 # This Mac's default SDK (27.0) is newer than its linker (ld-1267) and the link fails; use the 26 SDK if present.
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
+[ -f "../../data/$P/q4-ref.ndjson" ] || node ../q4-ref.mjs "$P"   # the reference of the Q4 value check
 cargo build --release
 BIN=./target/release/tantivy-bench
 OUTDIR=${RESULTS:-../../results}

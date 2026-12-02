@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
-import { checkQ4Trace, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
+import { checkQ4Trace, useQ4Ref, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (variant !== 'default') throw new Error(`unknown variant ${variant}`);
@@ -18,6 +18,7 @@ const tableDir = path.join(dbDir, 'spans.lance');
 const ingestFile = `${dbDir}.ingest.json`;
 const resultFile = fairResultFile(`lancedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 // No version call in the Node API: read the package.json of the module this process loaded. Its native binary embeds lance 14.0.2
@@ -140,7 +141,7 @@ const Q = {
     // Strong check (bench/fair.mjs), outside every timed interval.
     const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
     times.sort((a, b) => a - b);
-    return [!bad, bad ? bad[1] : `median ms over ${truth.q4_traces.length} traces, all columns; every span checked (14 fields as JSON = truth bytes, outside the timed part); payload_chars=${chars}`, times[times.length >> 1]];
+    return [!bad, bad ? bad[1] : `median ms over ${truth.q4_traces.length} traces, all columns; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars=${chars}`, times[times.length >> 1]];
   },
   Q5: async () => {
     // startedAt must be in select: orderBy+limit without it fails in 0.41 ("TakeExec requires ... _rowid").

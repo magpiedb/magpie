@@ -12,7 +12,7 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, checkQ4Trace, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'scan'] = process.argv.slice(2);
 const vm = /^(scan|mastratext|fts)(-art)?(-full)?$/.exec(variant);
@@ -23,6 +23,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 const dbFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.duckdb`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 fs.mkdirSync(path.dirname(dbFile), { recursive: true });

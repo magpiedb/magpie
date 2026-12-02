@@ -45,28 +45,14 @@ def path_bytes(p):  # file lengths, as pathBytes in bench/fair.mjs, but a symlin
     return sum(path_bytes(os.path.join(p, f)) for f in os.listdir(p))
 
 
-# Q4 strong check, as checkQ4Trace in bench/fair.mjs: the length of the compact JSON of the 14 fields + 1 per span.
-# UTF-8 bytes of JSON.stringify's text (non-ASCII kept as is, U+2028/U+2029 as \u escapes), as bench/real/convert.mjs counts its truth.
-FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
-          'inputTokens', 'outputTokens', 'error', 'input', 'output']
-NUM = {'startedAt', 'endedAt', 'inputTokens', 'outputTokens'}
-
-
-def span_line_bytes(s):
-    o = {f: (int(s[f]) if f in NUM and s.get(f) is not None else s.get(f)) for f in FIELDS}
-    line = json.dumps(o, separators=(',', ':'), ensure_ascii=False).replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
-    return len(line.encode('utf-8', 'surrogatepass')) + 1
+# Q4 strong check, value by value: bench/fair.py (the rule of checkQ4Trace in bench/fair.mjs).
+sys.path.insert(0, os.path.dirname(HERE))
+import fair  # noqa: E402
+Q4_REF = fair.load_q4_ref(data_dir) if mode == 'query' else None
 
 
 def check_q4_trace(rows, t):
-    if len(rows) != t['spans']:
-        return False, f"trace {t['traceId']}: {len(rows)} spans, truth {t['spans']}"
-    if any(s['traceId'] != t['traceId'] for s in rows):
-        return False, f"trace {t['traceId']}: a span of another trace"
-    b = sum(span_line_bytes(s) for s in rows)
-    if b != t['bytes']:
-        return False, f"trace {t['traceId']}: spans as JSON are {b} bytes, truth {t['bytes']} (a field came back changed)"
-    return True, ''
+    return fair.check_q4_trace(Q4_REF, rows, t)
 
 
 def lit(s):
@@ -181,13 +167,13 @@ def q4():
     times, got, chars = [], [], 0
     for t in truth['q4_traces']:
         t0 = time.perf_counter()
-        r = rows(f"SELECT {', '.join(FIELDS)} FROM b.spans WHERE traceId = {lit(t['traceId'])}")
+        r = rows(f"SELECT {', '.join(fair.FIELDS)} FROM b.spans WHERE traceId = {lit(t['traceId'])}")
         chars += sum(len(x['input']) + len(x['output']) for x in r)
         times.append(ms_since(t0))
         got.append(r)
     bad = next((c for c in (check_q4_trace(g, t) for g, t in zip(got, truth['q4_traces'])) if not c[0]), None)
     times.sort()
-    note = bad[1] if bad else f"median ms over {len(times)} traces, all 14 fields; every span checked (14 fields as JSON = truth bytes, outside the timed part); payload_chars={chars}"
+    note = bad[1] if bad else f"median ms over {len(times)} traces, all 14 fields; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars={chars}"
     return not bad, note, times[len(times) >> 1]
 
 

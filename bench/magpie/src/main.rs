@@ -420,6 +420,59 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
 }
 
+/// Q4, strong check, value by value: the same rule as `checkQ4Trace` in bench/fair.mjs (keep the two the same).
+/// bench/q4-ref.mjs writes `<data>/q4-ref.ndjson`: the data lines of the traces in truth.q4_traces (run.sh makes it).
+/// Form: each line and each span read back become a serde_json `Value` object of the 14 fields of the data line
+/// (strings, integer numbers, null). `Value` equality is exact for these (a string is equal only byte for byte, a
+/// number only by its integer value), so it compares every value, not only the byte count: stronger than the old count
+/// check and than a compare of lengths, and the same as fair.mjs, which compares the same 14 values with ===.
+struct Q4Ref(BTreeMap<String, (u64, BTreeMap<String, Value>)>); // traceId -> (line bytes, spanId -> the data's span)
+impl Q4Ref {
+    fn load(data: &Path) -> Q4Ref {
+        let f = data.join("q4-ref.ndjson");
+        let text = fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e} (bench/magpie/run.sh makes it: node bench/q4-ref.mjs <profile>)", f.display()));
+        let mut m: BTreeMap<String, (u64, BTreeMap<String, Value>)> = BTreeMap::new();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let v: Value = serde_json::from_str(line).unwrap();
+            let e = m.entry(v["traceId"].as_str().unwrap().to_string()).or_default();
+            e.0 += line.len() as u64 + 1;
+            e.1.insert(v["spanId"].as_str().unwrap().to_string(), v);
+        }
+        Q4Ref(m)
+    }
+    fn span_value(s: &Span) -> Value {
+        json!({
+            "traceId": s.trace_id, "userId": s.user_id, "spanId": s.span_id, "parentSpanId": s.parent_span_id,
+            "name": s.name, "spanType": s.kind, "model": s.model, "startedAt": s.started_at, "endedAt": s.ended_at,
+            "inputTokens": s.input_tokens, "outputTokens": s.output_tokens, "error": s.error, "input": s.input, "output": s.output,
+        })
+    }
+    /// Ok, or why the spans of trace `tr` (an entry of truth.q4_traces) are not the data's spans.
+    fn check(&self, spans: &[Span], tr: &Value) -> Result<(), String> {
+        let tid = tr["traceId"].as_str().unwrap();
+        let (want_n, want_bytes) = (tr["spans"].as_u64().unwrap(), tr["bytes"].as_u64().unwrap());
+        let Some((_, refs)) = self.0.get(tid).filter(|(b, r)| r.len() as u64 == want_n && *b == want_bytes) else {
+            return Err(format!("q4-ref.ndjson does not fit the truth for trace {tid}: delete it and run again"));
+        };
+        if spans.len() as u64 != want_n {
+            return Err(format!("MISMATCH trace {tid} got {} spans want {want_n}", spans.len()));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for s in spans {
+            let (Some(want), true) = (refs.get(&s.span_id), seen.insert(s.span_id.as_str())) else {
+                return Err(format!("MISMATCH trace {tid}: span {} is not in the trace or comes twice", s.span_id));
+            };
+            let got = Self::span_value(s);
+            for (k, w) in want.as_object().unwrap() {
+                if &got[k] != w {
+                    return Err(format!("MISMATCH trace {tid} span {}: {k} differs from the data", s.span_id));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> magpiedb::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
@@ -429,6 +482,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let q5_user = truth["params"]["Q5_USER"].as_str().unwrap().to_string();
     let q7_model = truth["params"]["Q7_MODEL"].as_str().unwrap().to_string();
 
+    let q4_ref = Q4Ref::load(data); // read before any timer starts
     let t_open = Instant::now();
     let store = Store::open(dir, opts(variant, true))?;
     let open_ms = ms(t_open);
@@ -465,9 +519,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             let t0 = Instant::now();
             let spans = store.get_trace(tr["traceId"].as_str().unwrap()).unwrap();
             bytes += spans.iter().map(|s| std::hint::black_box(&s.input).len() + std::hint::black_box(&s.output).len()).sum::<usize>();
-            t.push(ms(t0));
-            if spans.len() as u64 != tr["spans"].as_u64().unwrap() {
-                err = Some(format!("MISMATCH trace {} got {} spans want {}", tr["traceId"], spans.len(), tr["spans"]));
+            t.push(ms(t0)); // the timer of this trace stops here; the check below is not timed
+            if let Err(e) = q4_ref.check(&spans, tr) {
+                err = Some(e);
             }
         }
         (median(&t), t[0], t.iter().cloned().fold(0.0, f64::max), bytes, err)

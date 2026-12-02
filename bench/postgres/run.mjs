@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile, checkQ4Trace, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
 
 const VARIANTS = ['gin', 'gin-stored'];
 const [mode, profile = 'dev', variant = 'gin'] = process.argv.slice(2);
@@ -22,6 +22,7 @@ const dataDir = path.join(root, 'data', profile);
 const pgDataDir = path.join(import.meta.dirname, '.data'); // bind mount of /var/lib/postgresql (run.sh)
 const stateFile = path.join(pgDataDir, `${profile}-${variant}.ingest.json`); // .data root: not in .data/<major>, so not counted as store
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
+useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
