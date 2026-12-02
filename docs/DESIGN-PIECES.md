@@ -909,6 +909,8 @@ No pointer yet: step 2's test switch still makes the cut texts, and every piece 
 
 **Gate 3b does not merge before the test `a_long_preview_takes_the_same_copy_after_a_rebuild` (`crates/core/tests/rebuild.rs`, ignored today) passes (ANU-82, D118).** A preview of more than 200 characters takes the first live document of a span id in the order of the index, and a rebuild changes that order: with two live documents of one span id that have different texts, the long preview of a trace changes after a rebuild (F63, "A weakness of `main`"). With pointers on, a hard case is a normal write, so a rebuild is one too. The rule that picks one of several documents of a span id is the subject of ANU-82.
 
+**Gate 3b also does not merge before the purge test covers a stored piece (F63, the limit of Privacy).** `the_bytes_are_gone_after_a_purge` must commit its documents with the cut on and the dirty mark off, check that a secret is in a stored piece and next to a cut, then mark, rebuild, delete and purge, and find the secret in no file. Today it marks before the first write, so it stores no piece.
+
 `Options::pieces` becomes real. Two changes.
 
 **Change 3b-1. Reads through owners, against hand-made documents. The pointer writer is still off.**
