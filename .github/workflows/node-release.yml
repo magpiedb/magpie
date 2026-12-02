@@ -28,7 +28,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npx napi build --platform --release --strip --target ${{ matrix.target }} --js binding.js --dts binding.d.ts ${{ matrix.cross }}
-      # A release must not have a test feature of magpiedb (pieces-default): the manifests, and the mark in the binary.
+      # A release must not have a test feature of magpiedb (pieces-default, test-record-blocks): the manifests, and the mark in the binary.
       - run: ../../.github/release-check.sh --manifests *.node
       # Only where the runner can load the binary.
       - if: matrix.test

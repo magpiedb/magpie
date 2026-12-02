@@ -1,0 +1,10 @@
+# The crash test with a planted bug (ANU-80): `Wal::append` writes only the first block of a record.
+# `cargo run --release -p magpie-stress -- crash --durability os --n 20`, with MAGPIE_TESTING_RECORD_BLOCK=64 and without.
+# The first 700 characters of the line of the result. With blocks of 64 bytes the run fails; with the blocks of the
+# product it passes: no record of the crash test has two blocks of 1 MiB.
+
+PLANTED (the append writes the first block only), blocks of 64: exit 1
+{"acknowledged_writes_lost":0,"acknowledged_writes_total":66,"cluster_by_trace":false,"cut_texts":{"on":false},"deletes":{"by_filter":{"calls":0,"spans_deleted":0,"traces_deleted":0},"by_id_list":{"calls":0,"spans_deleted":0,"traces_deleted":0},"by_session":{"calls":1,"spans_deleted":4,"traces_deleted":1},"by_user":{"calls":0,"spans_deleted":0,"traces_deleted":0}},"drops":{"calls":1,"spans_dropped":14,"traces_cut":1,"traces_dropped":4},"durability":"os","failures":["iter 1: the store is not the state of any allowed position (acknowledged 9 writes, position (10, 7))","iter 1: store holds 71 tra
+
+PLANTED (the append writes the first block only), blocks of the product: exit 0
+{"acknowledged_writes_lost":0,"acknowledged_writes_total":551,"cluster_by_trace":false,"cut_texts":{"on":false},"deletes":{"by_filter":{"calls":7,"spans_deleted":288,"traces_deleted":61},"by_id_list":{"calls":6,"spans_deleted":84,"traces_deleted":18},"by_session":{"calls":20,"spans_deleted":126,"traces_deleted":29},"by_user":{"calls":15,"spans_deleted":173,"traces_deleted":35}},"drops":{"calls":12,"spans_dropped":155,"traces_cut":11,"traces_dropped":51},"durability":"os","failures":[],"final_spans":2164,"final_traces":413,"iterations":[{"acked_ops_lost":0,"acked_writes":84,"before_replay_spans

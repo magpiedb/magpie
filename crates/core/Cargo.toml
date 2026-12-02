@@ -10,6 +10,10 @@ exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for
 # For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
 # it): `Options::default().pieces` is true and every store cuts its long texts (`testing::PIECES_DEFAULT`).
 pieces-default = []
+# For test runs only, never in a release (`.github/release-check.sh` refuses a library built with it): the size of
+# the blocks of a log record can be set (`testing::RECORD_BLOCK`, MAGPIE_TESTING_RECORD_BLOCK=<bytes>). Without it
+# every record is in blocks of 1 MiB (`wal::BLOCK`), whatever the variable says.
+test-record-blocks = []
 
 [dependencies]
 tantivy.workspace = true
