@@ -476,6 +476,14 @@ impl Q4Ref {
     }
 }
 
+/// Every record says its status, as bench/fair.mjs: "ok" or "fail" (bench/report.mjs reads it, never the text of a
+/// note; a record of a new result file without a status shows FAIL). No query of this harness is declared unsupported.
+fn set_status(q: &mut serde_json::Map<String, Value>) {
+    for v in q.values_mut() {
+        v["status"] = json!(if v["ok"] == true { "ok" } else { "fail" });
+    }
+}
+
 fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> magpiedb::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
@@ -605,6 +613,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let label = if ing["mask"].is_null() { label } else { format!("{label}+mask") };
     // So is a load with the test switch that cuts long texts into pieces (ANU-72 build step 2).
     let label = if ing["cut_texts"] == true { format!("{label}+cut") } else { label };
+    set_status(&mut q);
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
@@ -929,6 +938,7 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         "cut_texts": ext["cut_texts"],
         "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
+    set_status(result["queries"].as_object_mut().unwrap()); // the extra records too
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;
     for (k, v) in &q {

@@ -427,6 +427,14 @@ fn strs(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
 }
 
+/// Every record says its status, as bench/fair.mjs: "ok" or "fail" (bench/report.mjs reads it, never the text of a
+/// note; a record of a new result file without a status shows FAIL). No query of this harness is declared unsupported.
+fn set_status(q: &mut serde_json::Map<String, Value>) {
+    for v in q.values_mut() {
+        v["status"] = json!(if v["ok"] == true { "ok" } else { "fail" });
+    }
+}
+
 fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> tantivy::Result<()> {
     let truth: Value = serde_json::from_slice(&fs::read(data.join("truth.json"))?).unwrap();
     let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json"))?).unwrap();
@@ -627,6 +635,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
             q.insert(id.into(), json!({ "ok": false, "cold_ms": null, "warm_ms": [], "note": "missing: the harness has no such query" }));
         }
     }
+    set_status(&mut q);
     let result = json!({
         "engine": "tantivy", "variant": variant, "profile": profile, "version": tantivy::version_string(),
         "settings": format!(
