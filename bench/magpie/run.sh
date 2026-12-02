@@ -5,14 +5,16 @@
 # MASK=<mask policy file> (ANU-46): the loads mask with it. The store and the result file then have "-mask" in their
 # names (magpie-<variant>-mask-<profile>.json), and the result file holds the counts per rule. The answers are
 # checked as always: with a policy that matches nothing in the data they must all hold.
-# CUT=1 (ANU-72 build step 2, a test switch, not a setting of the product): the loads cut each long text into pieces,
-# every piece the span's own (MAGPIE_TESTING_CUT_TEXTS=1). The store and the result file then have "-cut" in their
-# names, and the result file says `"cut_texts": true`. The answers are checked as always.
+# PIECES=1 (ANU-72): the stores open with the option `pieces` (Options::pieces): a repeated piece of a long text is
+# kept once, as a pointer. The store and the result file then have "-pieces" in their names, and the result file says
+# `"pieces": true`. The answers are checked as always. (CUT=1, the test switch before it, is gone and is refused.)
 set -eu
+[ -z "${CUT:-}" ] || { echo "CUT=1 is gone: use PIECES=1 (Options::pieces)" >&2; exit 2; }
 TAG=
-if [ "${CUT:-}" = 1 ]; then
-  export MAGPIE_TESTING_CUT_TEXTS=1
-  TAG=-cut
+# Only the bench binary reads MAGPIE_BENCH_PIECES; set here every time, so the name of a store says what it holds.
+export MAGPIE_BENCH_PIECES="${PIECES:-0}"
+if [ "$MAGPIE_BENCH_PIECES" = 1 ]; then
+  TAG=-pieces
 fi
 if [ -n "${MASK:-}" ]; then
   [ -f "$MASK" ] || { echo "MASK=$MASK: no such file" >&2; exit 2; }

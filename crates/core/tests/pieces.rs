@@ -1,5 +1,5 @@
 //! The file format of pieces (ANU-72, docs/DESIGN-PIECES.md; schema 10, then 11), the cut with every piece own
-//! (build step 2, the test switch `testing::CUT_TEXTS`), and gates 1 and 2 of build step 3: the gap of 64 positions
+//! (build step 2, asked by `Options::pieces`), and gates 1 and 2 of build step 3: the gap of 64 positions
 //! with its guard, the list of pieces of a store, and the scan search (`testing::SCAN_SEARCH`).
 //!
 //! Build step 1: a text that is empty has no value, a query is tokenized with the plain analyzer, a phrase has a
@@ -9,6 +9,9 @@
 //! document has. The cut rules themselves are tested in `src/cut.rs`.
 
 use magpiedb::*;
+
+#[path = "shared/invariants.rs"]
+mod invariants;
 use tantivy::collector::Count;
 use tantivy::schema::{IndexRecordOption, Value as _};
 use tantivy::{postings::Postings as _, DocSet as _, TantivyDocument, Term};
@@ -218,7 +221,7 @@ fn next_piece(d: &std::path::Path) -> [u64; 2] {
     })
 }
 
-/// Spans with an input and an output that a store with the switch on cuts: 2 pieces or more each. The texts
+/// Spans with an input and an output that a store with `Options::pieces` on cuts: 2 pieces or more each. The texts
 /// differ from span to span.
 fn few(trace: &str, from: i64, n: i64) -> Vec<Span> {
     (from..from + n).map(|i| sp(trace, &format!("s{i}"), i, &made_up(i as u64, 600), &made_up(1000 + i as u64, 350))).collect()
@@ -239,50 +242,50 @@ fn made_up(seed: u64, words: usize) -> String {
         .to_string()
 }
 
-/// How many pieces a store with the switch on cuts a text into (0: the text is not cut).
+/// How many pieces a store with `Options::pieces` on cuts a text into (0: the text is not cut).
 fn pieces_of(text: &str) -> u64 {
     if text.len() < internals::CUT_FROM { 0 } else { internals::Cutter::new(internals::TARGET).cut(text).pieces.len() as u64 }
 }
 
-/// The piece numbers that a store with the switch on uses up for these spans.
+/// The piece numbers that a store with `Options::pieces` on uses up for these spans.
 fn numbers(spans: &[Span]) -> u64 {
     spans.iter().map(|s| pieces_of(&s.input) + pieces_of(&s.output)).sum()
 }
 
 /// The counter of piece numbers is in every commit of both indexes, and a store that opens goes on from it. A
-/// store cuts texts only with the test switch on: each piece of a text that is written takes one number.
+/// store cuts texts only with `Options::pieces` on: each piece of a text that is written takes one number.
 #[test]
 fn next_piece_survives_a_reopen() -> Result<()> {
     let d = dir("counter");
-    // without the switch (every store today): 0, in both indexes, also for long texts
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(&d, manual())?;
+    // with `Options::pieces` off: 0, in both indexes, also for long texts
+    let st = Store::open(&d, Options { pieces: false, ..manual() })?;
     st.write(few("t", 0, 4))?;
     st.close()?;
     assert_eq!(next_piece(&d), [0, 0]);
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    let (a, b) = (numbers(&few("t", 10, 5)), numbers(&few("t", 10, 2)));
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    // (A trace that has spans in the index does not share after a reopen: its texts are whole and take no number,
+    // docs/DESIGN-PIECES.md 3.4. The pieces go to new traces.)
+    let (a, b) = (numbers(&few("n", 10, 5)), numbers(&few("n", 10, 2)));
     assert!(a >= 20 && b >= 8, "each text has 2 pieces or more: {a}, {b}");
-    st.write(few("t", 10, 5))?;
+    st.write(few("n", 10, 5))?;
     st.commit()?;
     assert_eq!(next_piece(&d), [a, a]);
-    st.upsert(few("t", 10, 2))?; // a replaced span takes new numbers
+    st.upsert(few("n", 10, 2))?; // a replaced span takes new numbers
     st.write(vec![sp("t", "short", 50, "a short text", "")])?; // a text that is not cut takes none
     st.close()?;
     assert_eq!(next_piece(&d), [a + b, a + b]);
     // a reopen goes on from the commit, also when this writer takes no number
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: false, ..manual() })?;
     st.write(few("u", 20, 1))?;
     st.commit()?;
     assert_eq!(next_piece(&d), [a + b, a + b]);
     st.close()?;
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    st.write(few("u", 30, 1))?;
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    st.write(few("u2", 30, 1))?;
     st.commit()?;
-    let all = a + b + numbers(&few("u", 30, 1));
+    let all = a + b + numbers(&few("u2", 30, 1));
+    st.write(few("u", 31, 1))?; // an old trace after a reopen: whole, no number
+    st.commit()?;
     assert_eq!(next_piece(&d), [all, all]);
     // the commits that are not a commit of writes keep it: a delete of a trace, a drop by time, scores alone
     st.delete_traces(&DeleteTraces::TraceIds(vec!["u".into()]))?;
@@ -293,8 +296,7 @@ fn next_piece_survives_a_reopen() -> Result<()> {
     st.drop_before(3_600_000)?;
     assert_eq!((next_piece(&d), st.span_count()), ([all, all], 0));
     st.close()?;
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: false, ..manual() })?;
     st.write(few("v", 40, 1))?;
     st.close()?;
     assert_eq!(next_piece(&d), [all, all]);
@@ -312,9 +314,8 @@ fn durability_of(place: &str) -> Durability {
 #[test]
 fn next_piece_survives_a_crash_child() -> Result<()> {
     let Ok(dir) = std::env::var("MAGPIE_PIECES_CHILD_DIR") else { return Ok(()) };
-    testing::CUT_TEXTS.set(true);
     let place = std::env::var("MAGPIE_PIECES_CHILD_WHERE").unwrap_or_default();
-    let st = Store::open(&dir, Options { commit_interval: None, durability: durability_of(&place), ..Default::default() })?;
+    let st = Store::open(&dir, Options { commit_interval: None, durability: durability_of(&place), pieces: true, ..Default::default() })?;
     st.write(few("t", 0, 5))?;
     st.commit()?; // the numbers of 5 spans
     st.write(few("t", 10, 2))?; // in the log, in no commit
@@ -340,8 +341,9 @@ fn next_piece_survives_a_crash_child() -> Result<()> {
 }
 
 /// A crash before a commit, and a crash between the two commits of a store commit (the traces index then holds a
-/// number that the span index does not): the store opens with the number of the last commit of the span index, and
-/// the replay of the write log takes the lost numbers again. A crash between the two commits of a drop: `open`
+/// number that the span index does not): the store opens with the number of the last commit of the span index. The
+/// replay of the write log writes the spans of a trace that the index holds whole (it does not share,
+/// docs/DESIGN-PIECES.md 7): the lost numbers are not taken again, and no document has them. A crash between the two commits of a drop: `open`
 /// ends the drop with a commit of the span index alone, which keeps the number. A crash between the two commits
 /// of a delete: the same, and the trace that was not deleted reads back. After each crash every span that
 /// was written reads back, text for text (the replay of the write log cuts again; `repair` makes the summary and
@@ -366,10 +368,8 @@ fn next_piece_survives_a_crash() -> Result<()> {
             _ => [all, all],
         };
         assert_eq!(next_piece(&d), left, "{place}: what the crash left");
-        testing::CUT_TEXTS.set(true);
         // `open` applies the log again and commits; with no log (the drop) it only ends the drop
-        let st = Store::open(&d, Options { commit_interval: None, durability: durability_of(place), ..Default::default() })?;
-        testing::CUT_TEXTS.set(false);
+        let st = Store::open(&d, Options { commit_interval: None, durability: durability_of(place), pieces: true, ..Default::default() })?;
         if place == "delete" {
             // `open` ends the delete: the spans of "t" go, the other trace reads back, and the number of the commit
             // stays in both indexes. The next pieces take the numbers after it.
@@ -385,7 +385,8 @@ fn next_piece_survives_a_crash() -> Result<()> {
             std::fs::remove_dir_all(&d)?;
             continue;
         }
-        assert_eq!((st.span_count(), next_piece(&d)), (if place == "drop" { 0 } else { 7 }, [all, all]), "{place}");
+        let kept = if place == "drop" { all } else { first };
+        assert_eq!((st.span_count(), next_piece(&d)), (if place == "drop" { 0 } else { 7 }, [kept, kept]), "{place}");
         if place != "drop" {
             let want: Vec<Span> = few("t", 0, 5).into_iter().chain(few("t", 10, 2)).collect();
             assert_eq!(st.get_trace("t")?, want, "{place}: the spans after the crash");
@@ -393,7 +394,7 @@ fn next_piece_survives_a_crash() -> Result<()> {
             assert_eq!(lines.lines().map(|l| serde_json::from_str::<Span>(l).unwrap()).collect::<Vec<_>>(), want, "{place}: the export after the crash");
             // the summary and its previews: those of a store that had no crash and cuts nothing
             let control_dir = dir(&format!("crash-{place}-control"));
-            let control = Store::open(&control_dir, manual())?;
+            let control = Store::open(&control_dir, Options { pieces: false, ..manual() })?;
             control.write(want.clone())?;
             control.commit()?;
             for n in [KEPT_PREVIEW_CHARS, 5000] {
@@ -410,13 +411,25 @@ fn next_piece_survives_a_crash() -> Result<()> {
     Ok(())
 }
 
-/// `Options::pieces` is in the options and changes nothing yet: the same spans give the same answers and the same
-/// documents with it on. (The test switch that cuts texts is another thing: it is off here.)
+/// The terms of `r_piece` in the span index of a store folder (no store open).
+fn testing_pointers(d: &std::path::Path) -> Result<u64> {
+    let index = tantivy::Index::open_in_dir(d).map_err(Error::Index)?;
+    let s = index.reader().map_err(Error::Index)?.searcher();
+    let field = index.schema().get_field("r_piece").unwrap();
+    let mut n = 0;
+    for seg in s.segment_readers() {
+        n += seg.inverted_index(field).map_err(Error::Index)?.terms().num_terms() as u64;
+    }
+    Ok(n)
+}
+
+/// `Options::pieces` (ANU-72 change 3b-2): off, no field of pieces has a value and the counter stays 0; on, the
+/// same spans give the same answers, with pointers (the texts repeat their pieces). Not a part of the format: each
+/// store opens with the other value.
 #[test]
-fn the_option_changes_nothing_yet() -> Result<()> {
+fn the_option_makes_pointers_and_changes_no_answer() -> Result<()> {
     // (true only in a build with the test feature `pieces-default`: `a_release_refuses_the_test_feature`)
     assert_eq!(Options::default().pieces, testing::PIECES_DEFAULT);
-    testing::CUT_TEXTS.set(false);
     let text_of = |i: i64| (0..400).map(|w| format!("word{} ", (w * 7 + i) % 90)).collect::<String>(); // 2.6 KB, the same pieces in every span
     let mut seen = Vec::new();
     for pieces in [false, true] {
@@ -424,16 +437,19 @@ fn the_option_changes_nothing_yet() -> Result<()> {
         let st = Store::open(&d, Options { pieces, ..manual() })?;
         st.write((0..20).map(|i| sp("t", &format!("s{i}"), i, &text_of(0), &text_of(i % 2))))?;
         st.close()?;
-        assert_eq!(next_piece(&d), [0, 0], "pieces: {pieces}");
+        match pieces {
+            false => assert_eq!(next_piece(&d), [0, 0], "pieces: {pieces}"),
+            true => assert!(next_piece(&d)[0] > 0, "pieces: {pieces}"),
+        }
         let st = Store::open(&d, Options { pieces: !pieces, read_only: true, ..manual() })?; // not a part of the format
         let spans: Vec<String> = st.get_trace("t")?.iter().map(|s| serde_json::to_string(s).unwrap()).collect();
         let counts = (st.count(&text(Text::phrase("word7 word14")))?, st.count(&text(Text::words("word1")))?, st.span_count());
         drop(st);
         let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
         let s = index.reader().map_err(Error::Index)?.searcher();
-        // every field of pieces (schema 10 and 11) is empty: no term, no column value, no stored value
+        // off: every field of pieces (schema 10 and 11) is empty: no term, no column value, no stored value
         let mut new_fields = 0;
-        for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"] {
+        for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"].into_iter().filter(|_| !pieces) {
             let field = index.schema().get_field(name).expect("a field of schema 11");
             for seg in s.segment_readers() {
                 let schema = index.schema();
@@ -460,10 +476,14 @@ fn the_option_changes_nothing_yet() -> Result<()> {
                 p.advance();
             }
         }
+        if pieces {
+            // on: the texts repeat their pieces: pointers (and the own text of a span with a pointer has fewer words)
+            assert!(testing_pointers(&d)? > 0, "pieces: true makes pointers");
+        }
         seen.push((spans, counts, new_fields, input_terms));
         std::fs::remove_dir_all(&d)?;
     }
-    assert_eq!(seen[0], seen[1]);
+    assert_eq!((&seen[0].0, seen[0].1), (&seen[1].0, seen[1].1), "the same spans and answers with the option on");
     assert_eq!((seen[0].1, seen[0].2, seen[0].3), ((20, 20, 20), 15, 20));
     Ok(())
 }
@@ -543,11 +563,10 @@ fn schema10_rejected_per_index_and_open_api() -> Result<()> {
 #[test]
 fn next_piece_missing_or_wrong_in_a_payload() -> Result<()> {
     let d = dir("payload");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     st.write(few("t", 0, 2))?;
     st.close()?;
-    let (two, one) = (numbers(&few("t", 0, 2)), numbers(&few("t", 10, 1)));
+    let (two, one) = (numbers(&few("t", 0, 2)), numbers(&few("n", 10, 1)));
     assert!(two >= 8 && one >= 4);
     assert_eq!(next_piece(&d), [two, two]);
     let metas = [d.join("meta.json"), d.join("traces").join("meta.json")];
@@ -555,7 +574,7 @@ fn next_piece_missing_or_wrong_in_a_payload() -> Result<()> {
     for wrong in [serde_json::Value::Null, (-1).into(), "6".into(), 1.5.into()] {
         let old = change_payload(&metas[0], |p| p["next_piece"] = wrong.clone());
         for read_only in [false, true] {
-            assert!(Store::open(&d, Options { read_only, ..manual() }).is_err(), "next_piece {wrong} opened (read_only {read_only})");
+            assert!(Store::open(&d, Options { read_only, pieces: true, ..manual() }).is_err(), "next_piece {wrong} opened (read_only {read_only})");
         }
         std::fs::write(&metas[0], old)?;
     }
@@ -565,12 +584,11 @@ fn next_piece_missing_or_wrong_in_a_payload() -> Result<()> {
             p.as_object_mut().unwrap().remove("next_piece").expect("next_piece was in the payload");
         });
     }
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     assert_eq!(st.span_count(), 2);
-    st.write(few("t", 10, 1))?;
+    st.write(few("n", 10, 1))?; // a new trace: it shares (the old trace "t" would write whole texts)
     st.close()?;
     assert_eq!(next_piece(&d), [one, one]);
-    testing::CUT_TEXTS.set(false);
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
@@ -630,13 +648,11 @@ fn han_with_an_early_cut() -> String {
         .expect("a text whose first piece is under 150 characters")
 }
 
-/// Two stores for the same writes: `[0]` cuts long texts (the switch is on), `[1]` does not (every store today).
+/// Two stores for the same writes: `[0]` cuts long texts (`Options::pieces` on), `[1]` does not (off).
 fn pair(tag: &str, opts: &Options) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
     let dirs = [dir(&format!("{tag}-cut")), dir(&format!("{tag}-whole"))];
-    testing::CUT_TEXTS.set(true);
-    let cut = Store::open(&dirs[0], opts.clone())?;
-    testing::CUT_TEXTS.set(false);
-    Ok(([cut, Store::open(&dirs[1], opts.clone())?], dirs))
+    let cut = Store::open(&dirs[0], Options { pieces: true, ..opts.clone() })?;
+    Ok(([cut, Store::open(&dirs[1], Options { pieces: false, ..opts.clone() })?], dirs))
 }
 
 /// Every read of a store that gives text or says something about it, each with a name.
@@ -709,7 +725,7 @@ fn values_in_the_files(d: &std::path::Path) -> Result<([usize; 2], [usize; 2])> 
 /// facts of the trace summaries and of the session rows. Each read must be what a store gives that got the same
 /// writes and cut nothing. After the first commit, after a reopen with more writes (an `upsert` of a span whose
 /// trace the writer does not remember, an `upsert` of a cut span, copies of a span, `delete_trace`), after a drop
-/// by time and a delete with a purge, and after a close: by a writer with the switch off and by a read-only store.
+/// by time and a delete with a purge, and after a close: by a writer with `Options::pieces` off and by a read-only store.
 ///
 /// The texts: many pieces with end bytes; Han text whose first 200 characters are in two values; one piece with end
 /// bytes; no word at all; a last word too long to index; short and empty texts.
@@ -762,10 +778,8 @@ fn a_cut_text_reads_back_everywhere() -> Result<()> {
     let [cut, whole] = stores;
     cut.close()?;
     whole.close()?;
-    testing::CUT_TEXTS.set(true);
-    let cut = Store::open(&dirs[0], manual())?;
-    testing::CUT_TEXTS.set(false);
-    let stores = [cut, Store::open(&dirs[1], manual())?];
+    let cut = Store::open(&dirs[0], Options { pieces: true, ..manual() })?;
+    let stores = [cut, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
     same_reads("after a reopen", &reads(&stores[0])?, &whole_before);
     let preview_reads = testing::work_now()[7];
     for st in &stores {
@@ -801,14 +815,15 @@ fn a_cut_text_reads_back_everywhere() -> Result<()> {
 
     // The files of the store that cuts: texts of many values and end bytes are there. The control has none.
     let (many, ends) = values_in_the_files(&dirs[0])?;
-    assert!(many[0] >= 6 && many[1] >= 5 && ends[0] >= 2 && ends[1] >= 2, "{many:?} texts of several values, {ends:?} with end bytes");
+    // (A trace hour that an upsert made PLAIN has its texts whole again: fewer texts of several values than in step 2.)
+    assert!(many[0] >= 3 && many[1] >= 3 && ends[0] >= 2 && ends[1] >= 2, "{many:?} texts of several values, {ends:?} with end bytes");
     whole.close()?;
     assert_eq!(values_in_the_files(&dirs[1])?, ([0, 0], [0, 0]));
 
-    // A store reads cut texts with the switch off too: a writer, and a read-only store.
+    // A store reads cut texts with `Options::pieces` off too: a writer, and a read-only store.
     for read_only in [false, true] {
-        let st = Store::open(&dirs[0], Options { read_only, ..manual() })?;
-        same_reads(if read_only { "a read-only store" } else { "a writer with the switch off" }, &reads(&st)?, &want);
+        let st = Store::open(&dirs[0], Options { read_only, pieces: false, ..manual() })?;
+        same_reads(if read_only { "a read-only store" } else { "a writer with `Options::pieces` off" }, &reads(&st)?, &want);
         drop(st);
     }
     for d in dirs {
@@ -940,9 +955,7 @@ fn the_index_of_a_cut_text_is_the_index_of_the_whole_text() -> Result<()> {
 #[test]
 fn the_columns_say_what_the_document_has() -> Result<()> {
     let d = dir("columns");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let mut spans: Vec<Span> = (0..60u64).map(|i| sp(&format!("t{}", i % 5), &format!("s{i}"), i as i64, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
     spans.push(sp("big", "more-than-256-pieces", 500, &made_up(77, 70_000), &made_up(78, 2_000)));
     let commits = spans.chunks(7).len();
@@ -950,9 +963,10 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
         st.write(part.to_vec())?;
         st.commit()?;
     }
-    // new versions of ten spans, with other texts: new numbers
-    for s in spans.iter_mut().take(10) {
-        (s.input, s.output) = (std::mem::take(&mut s.output), mixed(900, 60));
+    // new versions of ten spans, with other texts: new numbers (each its own text: this test is of texts whose pieces
+    // are all their own; one text in ten spans would be pointers since change 3b-2)
+    for (i, s) in spans.iter_mut().take(10).enumerate() {
+        (s.input, s.output) = (std::mem::take(&mut s.output), mixed(900 + i as u64, 60));
     }
     st.upsert(spans[..10].to_vec())?;
     st.close()?;
@@ -986,7 +1000,8 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
                     continue;
                 }
                 let numbers: Vec<u64> = own.iter().flat_map(|v| internals::run_of(*v)).collect();
-                assert_eq!((numbers.len(), &recipe), (values.len(), &own), "the {} of {id}: one number for each value, and the recipe is the own numbers", names[0]);
+                // (Every text of this test has its own pieces only: no recipe, 2.2.)
+                assert_eq!((numbers.len(), recipe.len()), (values.len(), 0), "the {} of {id}: one number for each value, and no recipe", names[0]);
                 assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1) && own.len() == values.len().div_ceil(256), "the {} of {id}: {} values in {} runs", names[0], values.len(), own.len());
                 // the output goes on where the input ended
                 assert!(next_number.is_none_or(|n| n == numbers[0]), "the numbers of the output of {id} do not follow those of its input");
@@ -1022,18 +1037,16 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
     Ok(())
 }
 
-/// The switch comes from the thread that opens the store, and the write log is applied with it too. With the
-/// switch off nothing is cut: this is every store outside a test.
+/// `Options::pieces` is taken at the open, and the write log is applied with it too. With the
+/// option off nothing is cut.
 #[test]
 fn the_switch_is_taken_at_open() -> Result<()> {
     let d = dir("switch");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false); // too late for this store: it cuts
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     st.write(few("t", 0, 3))?;
     st.close()?;
     assert_eq!((next_piece(&d)[0], values_in_the_files(&d)?.0), (numbers(&few("t", 0, 3)), [3, 3]));
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: false, ..manual() })?;
     st.write(few("u", 10, 3))?;
     st.close()?;
     assert_eq!((next_piece(&d)[0], values_in_the_files(&d)?.0), (numbers(&few("t", 0, 3)), [3, 3]));
@@ -1220,16 +1233,14 @@ fn long_words_on_both_sides_of_a_seam() -> Result<()> {
     Ok(())
 }
 
-/// `testing::pieces_of` reads from the index what each live span has of pieces. With every piece own (the test
-/// switch): the own numbers follow each other, the recipe is the own numbers, each own piece has its end position
-/// and no gap, the values are the pieces, the end bytes are apart; no pointer, no word of W, no stitch, no stored
+/// `testing::pieces_of` reads from the index what each live span has of pieces. With every piece own (with
+/// `Options::pieces`): the own numbers follow each other, the recipe is the own numbers, each own piece has its end
+/// position and no gap, the values are the pieces, the end bytes are apart; no pointer, no word of W, no stitch, no stored
 /// preview. A text that is not cut has nothing. A span that was replaced is there once, with its new numbers.
 #[test]
 fn the_list_of_pieces_of_a_store() -> Result<()> {
     let d = dir("list");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let mut spans: Vec<Span> = (0..40u64).map(|i| sp(&format!("t{}", i % 4), &format!("s{i}"), i as i64 * 1000, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
     spans.push(sp("t0", "ends", 50_000, &format!("{} ...\n\n", made_up(7, 300)), &"-- ".repeat(200)));
     for part in spans.chunks(9) {
@@ -1244,20 +1255,27 @@ fn the_list_of_pieces_of_a_store() -> Result<()> {
     let list = testing::pieces_of(&st)?;
     assert_eq!(list.len(), spans.len(), "one row for each live span");
     let mut cutter = internals::Cutter::new(internals::TARGET);
-    let (mut cut_texts, mut with_end, mut numbers) = (0, 0, std::collections::BTreeSet::new());
+    let (mut cut_texts, mut with_end, mut numbers, mut pointed) = (0, 0, std::collections::BTreeSet::new(), 0);
+    invariants::check(&st).map_err(Error::InvalidQuery)?;
     for want in &spans {
         let rows: Vec<&testing::SpanPieces> = list.iter().filter(|r| r.trace_id == want.trace_id && r.span_id == want.span_id).collect();
         assert_eq!(rows.len(), 1, "{} {}", want.trace_id, want.span_id);
         let row = rows[0];
-        assert!(row.started_at == want.started_at && row.pointers.is_empty(), "{row:?}");
+        assert!(row.started_at == want.started_at, "{row:?}");
         for (t, text) in row.texts.iter().zip([&want.input, &want.output]) {
-            assert!(t.stitches.is_empty() && t.words.is_empty() && t.preview.is_none(), "nothing writes these yet: {t:?}");
-            if text.len() < internals::CUT_FROM {
-                assert_eq!(*t, testing::TextPieces { values: if text.is_empty() { vec![] } else { vec![text.len()] }, ..Default::default() }, "a text that is not cut");
+            // Three forms of a text since change 3b-2: whole (not cut, or in a trace or hour that is PLAIN); with a
+            // pointer (`tests/shared/invariants.rs` checks it); every piece its own (checked here, piece by piece).
+            if text.len() < internals::CUT_FROM || (t.own.is_empty() && !t.has_recipe) {
+                assert_eq!(*t, testing::TextPieces { values: if text.is_empty() { vec![] } else { vec![text.len()] }, own_texts: if text.is_empty() { vec![] } else { vec![text.to_string()] }, ..Default::default() }, "a text that is whole");
                 continue;
             }
+            if t.has_recipe {
+                pointed += 1;
+                continue;
+            }
+            assert!(t.stitches.is_empty() && t.words.is_empty() && t.preview.is_none(), "a text with no pointer has none of these: {t:?}");
             let cut = cutter.cut(text);
-            assert!(t.has_recipe && t.recipe == t.own && t.own.len() == cut.pieces.len() && t.own.windows(2).all(|w| w[1] == w[0] + 1), "{} of {}: {t:?}", cut.pieces.len(), want.span_id);
+            assert!(t.recipe == t.own && t.own.len() == cut.pieces.len() && t.own.windows(2).all(|w| w[1] == w[0] + 1), "{} of {}: {t:?}", cut.pieces.len(), want.span_id);
             assert_eq!(t.ends, cut.pieces.iter().map(|p| (p.1 as u64, false)).collect::<Vec<_>>());
             assert_eq!(t.values.iter().scan(0, |at, n| { *at += n; Some(*at) }).collect::<Vec<_>>(), cut.pieces.iter().map(|p| p.0).collect::<Vec<_>>());
             assert_eq!(t.end, text[cut.end..]);
@@ -1265,11 +1283,11 @@ fn the_list_of_pieces_of_a_store() -> Result<()> {
             (cut_texts, with_end) = (cut_texts + 1, with_end + !t.end.is_empty() as usize);
         }
     }
-    assert!(cut_texts > 50 && with_end >= 2, "{cut_texts} cut texts, {with_end} with end bytes");
+    assert!(cut_texts > 30 && with_end >= 2, "{cut_texts} cut texts with every piece own, {with_end} with end bytes, {pointed} with a pointer");
     // a store that cuts nothing: every row is plain
     st.close()?;
     std::fs::remove_dir_all(&d)?;
-    let st = Store::open(&d, manual())?;
+    let st = Store::open(&d, Options { pieces: false, ..manual() })?;
     st.write(spans.clone())?;
     st.commit()?;
     let plain = testing::pieces_of(&st)?;
@@ -1316,9 +1334,7 @@ fn refund_policy_over_a_cut() -> String {
 #[test]
 fn pointer_only_refund_policy() -> Result<()> {
     let d = dir("refund");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let over = refund_policy_over_a_cut();
     let apart = format!("{} policy {} refund {}", made_up(1, 200), made_up(2, 200), made_up(3, 200));
     let other = format!("{} refunded policies {}", made_up(4, 300), made_up(5, 300));
@@ -1349,8 +1365,10 @@ fn pointer_only_refund_policy() -> Result<()> {
     // analyzer of the text fields would add its end mark, and the query would find only a text that ends so).
     assert_eq!(count(Text::phrase(format!("refund policy {}", long_word()))), 3);
     assert_eq!(count(Text::prefix(format!("refund pol {}", long_word()))), 3);
-    // 7 cut texts: each query with one part read each once, the one with two parts twice
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14);
+    // 7 cut texts: each query with one part read each once, the one with two parts twice, with the switch on; the
+    // output of "out" is the input of "in" (a text of pointers since change 3b-2): the scan reads it with the switch
+    // off too
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 14);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
@@ -1407,9 +1425,7 @@ fn escape_variants_at_one_position() -> Result<()> {
 #[test]
 fn the_scan_reads_each_cut_text_whole() -> Result<()> {
     let d = dir("scan-reads");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let mut spans: Vec<Span> = (0..50u64).map(|i| sp(&format!("t{}", i % 4), &format!("s{i}"), i as i64, &mixed(i, 5 + (i as usize * 11) % 120), &made_up(i, (i as usize * 41) % 700))).collect();
     spans.push(sp("t0", "ends", 500, &format!("{} ...\n\n", made_up(7, 300)), &format!("{}{}", made_up(8, 300), "-".repeat(256))));
     spans.push(sp("t0", "no-word", 501, &"-- ".repeat(200), &format!("{} {}", made_up(9, 500), long_word())));
@@ -1425,17 +1441,31 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
     st.upsert(spans[..8].to_vec())?; // the old versions are dead documents: the scan must not read them
     st.commit()?;
     assert!(st.segments()?.iter().any(|s| s.index == "spans" && s.deleted_docs > 0), "no dead document is left: the test says nothing about them");
-    let cut: Vec<&String> = spans.iter().flat_map(|s| [&s.input, &s.output]).filter(|t| t.len() >= internals::CUT_FROM).collect();
-    let once = [cut.len() as u64, cut.iter().map(|t| t.len() as u64).sum(), cut.iter().fold(0u64, |sum, t| sum.wrapping_add(testing::text_sum(t)))];
-    assert!(cut.len() > 80 && cut.iter().filter(|t| pieces_of(t) >= 2).count() > 60);
+    // What the index holds of each text (change 3b-2): with the switch on the scan reads every text that has a piece
+    // (its own, or a pointer); with it off, only the texts with a pointer. A text written whole has neither.
+    let (mut cut, mut pointed): (Vec<&String>, Vec<&String>) = (Vec::new(), Vec::new());
+    for row in testing::pieces_of(&st)? {
+        let want = spans.iter().find(|s| s.trace_id == row.trace_id && s.span_id == row.span_id).expect("a span of the test");
+        for (t, text) in row.texts.iter().zip([&want.input, &want.output]) {
+            if !t.own.is_empty() || t.has_recipe {
+                cut.push(text);
+            }
+            if t.has_recipe {
+                pointed.push(text);
+            }
+        }
+    }
+    let sums = |texts: &[&String]| [texts.len() as u64, texts.iter().map(|t| t.len() as u64).sum(), texts.iter().fold(0u64, |sum, t| sum.wrapping_add(testing::text_sum(t)))];
+    let once = sums(&cut);
+    assert!(cut.len() > 60 && cut.iter().filter(|t| pieces_of(t) >= 2).count() > 40, "{} texts with a piece", cut.len());
     let read = |f: &Filter| -> Result<[u64; 3]> {
         let before = testing::scan_read(&st);
         st.count(f)?;
         let after = testing::scan_read(&st);
         Ok(std::array::from_fn(|i| after[i].wrapping_sub(before[i])))
     };
-    testing::scan_search(&st, false); // (on from the start when the whole suite runs with MAGPIE_TESTING_SCAN_SEARCH=1)
-    assert_eq!(read(&text(Text::words("w1")))?, [0; 3], "the switch is off");
+    testing::scan_search(&st, false); // (a test may have left the switch of this thread on)
+    assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the switch is off: the texts with a pointer");
     testing::scan_search(&st, true);
     for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {
         assert_eq!(read(&text(t.clone()))?, once, "{t:?}: one part reads each live cut text once, whole");
@@ -1456,9 +1486,7 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
 #[test]
 fn a_scan_of_more_text_than_one_small_index() -> Result<()> {
     let d = dir("scan-big");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     // 60 spans of about 100 KB each, in one commit: one segment with 6 MB of cut text
     let spans: Vec<Span> = (0..60u64).map(|i| sp("t", &format!("s{i}"), i as i64, &format!("early{} {} late{} every", i / 10, made_up(i, 17_000), i / 10), "")).collect();
     st.write(spans.clone())?;
@@ -1491,9 +1519,7 @@ fn sized(i: u64, bytes: usize) -> String {
 fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
     const MIB: usize = 1 << 20;
     let d = dir("scan-batches");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let sizes = [3 * MIB, 2 * MIB, 5 * MIB, 2 * MIB, 2 * MIB];
     let mut spans: Vec<Span> = sizes.iter().enumerate().map(|(i, bytes)| sp("t", &format!("s{i}"), i as i64, &sized(i as u64, *bytes), "")).collect();
     assert_eq!(spans.iter().map(|s| s.input.len()).collect::<Vec<_>>(), sizes);
@@ -1536,9 +1562,7 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
 #[test]
 fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
     let d = dir("scan-limit");
-    testing::CUT_TEXTS.set(true);
-    let st = Store::open(&d, manual())?;
-    testing::CUT_TEXTS.set(false);
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let spans: Vec<Span> = (0..3)
         .map(|part| {
             let mut t: String = (part * 3000..(part + 1) * 3000).map(|i| format!("a{i}a a{i}a ")).collect();
@@ -1572,9 +1596,7 @@ fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
 #[test]
 fn the_scan_search_answers_every_call() -> Result<()> {
     let dirs = [dir("calls-scan"), dir("calls-today")];
-    testing::CUT_TEXTS.set(true);
-    let stores = [Store::open(&dirs[0], manual())?, Store::open(&dirs[1], manual())?];
-    testing::CUT_TEXTS.set(false);
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: true, ..manual() })?];
     testing::scan_search(&stores[0], true);
     testing::scan_search(&stores[1], false);
     let spans: Vec<Span> = (0..90u64)

@@ -2,7 +2,7 @@
 //!
 //! `SCAN_STORE=<store folder> SCAN_TRUTH=<data/<profile>/truth.json> [SCAN_OUT=<file>] cargo test --release -p magpiedb --test scan_reads -- --ignored --nocapture`
 //!
-//! The store: one that cut its texts (`CUT=1 bench/magpie/run.sh <profile> zstd9-b1048576`). It is opened
+//! The store: one that cut its texts (`PIECES=1 bench/magpie/run.sh <profile> zstd9-b1048576`). It is opened
 //! read-only. The queries are made from the needles of the truth file (made-up words of `bench/gen.mjs`: never run
 //! this on a real data set and keep the file, a needle of real text must not go into a result file). Each query is
 //! counted with today's search and with the scan search: the two counts must be equal, or the run fails.

@@ -47,9 +47,8 @@ fn opts() -> Options {
 /// A store with two traces of user `u` (one of them with an error), committed.
 fn store(tag: &str) -> Result<(Store, PathBuf)> {
     let d = dir(tag);
-    testing::CUT_TEXTS.set(false);
     testing::READ_BACK.set(false);
-    let st = Store::open(&d, opts())?;
+    let st = Store::open(&d, Options { pieces: false, ..opts() })?;
     let mut spans = vec![Span::new("t1", "a", "tool_call", 1), Span::new("t1", "b", "tool_call", 2), Span::new("t2", "a", "model_generation", 3)];
     spans.iter_mut().for_each(|s| s.user_id = Some("u".into()));
     spans[1].error = Some("boom".into());
@@ -63,9 +62,9 @@ fn on_stack<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| std::thread::Builder::new().stack_size(bytes).spawn_scoped(s, f).unwrap().join().unwrap())
 }
 
-/// Opens the store on a thread of its own with a stack of 1 MiB. The switch of pieces is set ON that thread: a
-/// switch of `testing` belongs to one thread, and a new thread starts with the value of the environment, not with
-/// the value of the thread that made it. (The fifth review: the opens of these tests once ran with the switch of
+/// Opens the store on a thread of its own with a stack of 1 MiB, with `Options::pieces` = `cut`. `READ_BACK` is set ON
+/// that thread: a switch of `testing` belongs to one thread, and a new thread starts with its start value, not with
+/// the value of the thread that made it. (The fifth review: the opens of these tests once ran with the cut switch of
 /// the environment, whatever the case said.)
 fn open_small(d: &Path, o: Options, cut: bool) -> Result<Store> {
     open_on_stack(1 << 20, d, o, cut)
@@ -73,9 +72,8 @@ fn open_small(d: &Path, o: Options, cut: bool) -> Result<Store> {
 
 fn open_on_stack(bytes: usize, d: &Path, o: Options, cut: bool) -> Result<Store> {
     on_stack(bytes, || {
-        testing::CUT_TEXTS.set(cut);
         testing::READ_BACK.set(false);
-        Store::open(d, o)
+        Store::open(d, Options { pieces: cut, ..o })
     })
 }
 
@@ -515,7 +513,7 @@ fn the_depth_rule_comes_before_every_other_return() -> Result<()> {
     all_calls(&st, "a store that writes");
     st.close()?;
     // 2. A read-only store. A good span gets `ReadOnly`, as before.
-    let ro = Store::open(&d, Options { read_only: true, ..opts() })?;
+    let ro = Store::open(&d, Options { read_only: true, pieces: false, ..opts() })?;
     all_calls(&ro, "a read-only store");
     assert!(matches!(ro.write(vec![Span::new("t9", "s", "k", 1)]), Err(Error::ReadOnly)));
     assert!(matches!(ro.upsert(vec![Span::new("t9", "s", "k", 1)]), Err(Error::ReadOnly)));
@@ -609,8 +607,7 @@ fn deepest_span(id: &str) -> Span {
 fn the_deepest_record_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_DEPTH_CHILD") else { return Ok(()) };
     let (case, cut) = (std::env::var("MAGPIE_DEPTH_CASE").unwrap(), std::env::var("MAGPIE_DEPTH_CUT").unwrap() == "1");
-    testing::CUT_TEXTS.set(cut);
-    let st = Store::open(Path::new(&d), Options { durability: Durability::Disk, ..opts() })?;
+    let st = Store::open(Path::new(&d), Options { durability: Durability::Disk, pieces: cut, ..opts() })?;
     let mut gone = Span::new("gone", "s", "k", 1);
     (gone.user_id, gone.attributes, gone.input) = (Some("u".into()), Some(json!({"k": 1})), "gone".into());
     st.write(vec![gone, Span::new("kept", "s", "k", 3 * 3_600_000)])?;
@@ -663,9 +660,8 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
         {
             let _together = together();
             let d = dir(&format!("worst-{cut}"));
-            testing::CUT_TEXTS.set(cut);
             testing::READ_BACK.set(cut);
-            let st = Store::open(&d, Options { durability: Durability::Disk, ..opts() })?;
+            let st = Store::open(&d, Options { durability: Durability::Disk, pieces: cut, ..opts() })?;
             let mut other = Span::new("other", "s", "k", 2);
             other.user_id = Some("u2".into());
             st.write(vec![other, Span::new("one", "s", "k", 2), Span::new("listed", "s", "k", 2)])?;
@@ -741,9 +737,8 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
     {
         let _together = together();
         let d = dir("worst-spool");
-        testing::CUT_TEXTS.set(true);
         testing::READ_BACK.set(true);
-        let st = Store::open(&d, Options { durability: Durability::None, ..opts() })?;
+        let st = Store::open(&d, Options { durability: Durability::None, pieces: true, ..opts() })?;
         let spans = [deepest_span("written"), deepest_span("replaced")];
         st.write(vec![spans[0].clone()])?;
         st.upsert(vec![spans[1].clone()])?;
@@ -751,13 +746,12 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
         st.commit()?;
         st.close()?;
         testing::READ_BACK.set(false);
-        let again = Store::open(&d, Options { durability: Durability::None, ..opts() })?;
+        let again = Store::open(&d, Options { durability: Durability::None, pieces: true, ..opts() })?;
         let mut read = again.get_trace("deep")?;
         read.sort_by(|a, b| b.span_id.cmp(&a.span_id));
         assert!(read == spans, "the deepest spans of a store with a spool");
         again.close()?;
         std::fs::remove_dir_all(&d)?;
-        testing::CUT_TEXTS.set(false);
     }
     // What was measured (F62): the deepest record of each kind.
     assert_eq!(deepest.into_iter().collect::<Vec<_>>(), [("Delete", 69), ("DeleteTrace", 1), ("DropBefore", 1), ("Scores", 3), ("Spans", 68)]);
@@ -788,8 +782,7 @@ fn a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error() -> Result
     }
     for cut in [false, true] {
         let d = dir(&format!("too-deep-{cut}"));
-        testing::CUT_TEXTS.set(cut);
-        let st = Store::open(&d, opts())?;
+        let st = Store::open(&d, Options { pieces: cut, ..opts() })?;
         st.write(vec![Span::new("before", "s", "k", 1)])?;
         st.commit()?;
         st.close()?;
@@ -807,12 +800,11 @@ fn a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error() -> Result
         }
         // Nothing was applied and nothing was lost: with the bad file gone, the store is as it was.
         std::fs::remove_file(&log)?;
-        let st = Store::open(&d, opts())?;
+        let st = Store::open(&d, Options { pieces: cut, ..opts() })?;
         assert_eq!(st.get_trace("before")?.len(), 1);
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
-    testing::CUT_TEXTS.set(false);
     Ok(())
 }
 
@@ -834,8 +826,7 @@ fn a_delete_of_an_older_build_with_a_deeper_filter_is_applied_again() -> Result<
     for cut in [false, true] {
         for n in [33usize, 64, 123, 124] {
             let d = dir(&format!("old-delete-{cut}-{n}"));
-            testing::CUT_TEXTS.set(cut);
-            let st = Store::open(&d, opts())?;
+            let st = Store::open(&d, Options { pieces: cut, ..opts() })?;
             st.write(vec![Span::new("before", "s", "k", 1), Span::new("other", "s", "k", 2)])?;
             st.commit()?;
             st.close()?;
@@ -849,6 +840,5 @@ fn a_delete_of_an_older_build_with_a_deeper_filter_is_applied_again() -> Result<
             std::fs::remove_dir_all(&d)?;
         }
     }
-    testing::CUT_TEXTS.set(false);
     Ok(())
 }

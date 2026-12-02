@@ -649,8 +649,8 @@ fn the_cache_does_not_keep_the_texts_of_committed_spans() {
 fn fifty_rows_with_an_own_han_start_and_a_pointer() {
     let _one = one();
     let dirs = [dir("han-hand"), dir("han-control")];
-    testing::CUT_TEXTS.set(false);
-    let stores = [Store::open(&dirs[0], manual()).unwrap(), Store::open(&dirs[1], manual()).unwrap()];
+    let off = Options { pieces: false, ..manual() };
+    let stores = [Store::open(&dirs[0], off.clone()).unwrap(), Store::open(&dirs[1], off).unwrap()];
     let han = |n: usize| "人人生而自由在尊嚴和權利上一律平等".chars().cycle().take(n).collect::<String>();
     let tail = "owner tail words ";
     let mut spans = vec![sp("t", "O", None, 1_000, Some(1_001), tail, "")];

@@ -28,6 +28,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  from it when the span is written (README: Cost); default: no cost is computed
   [--mask <json file>]           a mask policy: private data is replaced in every span and score before it is
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
+  [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
+                                 off. A store opens with either value
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
   [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
@@ -60,6 +62,7 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
          [--prices <json file>]  the price table of the server, so a span with tokens and no cost gets the cost
                                  that live ingest gives it
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
+         [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
    or: magpie-server mask-test --mask <json file>
                                  reads a text on the standard input and prints it masked (stdout) and the count of
                                  matches per rule (stderr, JSON). Stores nothing";
@@ -90,6 +93,8 @@ struct Args {
     prices: Option<PathBuf>,
     /// A mask policy file (`Options::mask`), for every store.
     mask: Option<PathBuf>,
+    /// `Options::pieces`, for every store.
+    pieces: bool,
     max_body: usize,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
@@ -105,7 +110,7 @@ struct Args {
 }
 
 /// Flags that take no value.
-const SWITCHES: [&str; 2] = ["--read-only", "--s3-take-over"];
+const SWITCHES: [&str; 3] = ["--read-only", "--s3-take-over", "--pieces"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -171,13 +176,14 @@ struct ImportArgs {
     durability: Durability,
     prices: Option<PathBuf>,
     mask: Option<PathBuf>,
+    pieces: bool,
     files: Vec<String>,
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
     let mut it = args;
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
-    let (mut memory_mb, mut strict, mut dur, mut files) = (1024usize, false, Durability::None, Vec::new());
+    let (mut memory_mb, mut strict, mut pieces, mut dur, mut files) = (1024usize, false, false, Durability::None, Vec::new());
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             println!("{USAGE}");
@@ -185,6 +191,10 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         }
         if arg == "--strict" {
             strict = true;
+            continue;
+        }
+        if arg == "--pieces" {
+            pieces = true;
             continue;
         }
         if !arg.starts_with("--") {
@@ -236,6 +246,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         durability: dur,
         prices,
         mask,
+        pieces,
         files,
     })
 }
@@ -294,7 +305,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
         Err(e) => return fail(e),
     };
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
-    let store = match Store::open(&a.dir, Options { prices, mask, ..import::store_options(a.memory, a.durability) }) {
+    let store = match Store::open(&a.dir, Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) }) {
         Ok(s) => s,
         Err(e) => return fail(format!("cannot open store {}: {e}. (A server on the same store must be stopped for an import.)", a.dir.display())),
     };
@@ -375,6 +386,7 @@ fn parse_args() -> Result<Args, String> {
         retention: None,
         prices: None,
         mask: None,
+        pieces: false,
         max_body: 16 << 20,
         auth: AuthMode::None,
         keys_file: None,
@@ -406,6 +418,7 @@ fn parse_args() -> Result<Args, String> {
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
+            "--pieces" => a.pieces = value == "true",
             "--auth" => {
                 a.auth = match value.as_str() {
                     "keys" => AuthMode::Keys,
@@ -590,7 +603,7 @@ async fn main() -> ExitCode {
     // `max_open` of them may take writes at once (README "Tenants").
     let (mut uploader, mut reader) = (None, None);
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
                 let t = Arc::new(t);
@@ -602,7 +615,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, ..Options::default() };
         let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), a.cache.clone())));
         // The requests to the bucket block: not on the threads that serve.
         let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");

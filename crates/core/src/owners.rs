@@ -219,6 +219,10 @@ impl<'a> Texts<'a> {
         let vals = own_values(&self.fs, d);
         let known = self.known.as_mut().expect("a resolver of get_trace");
         for w in 0..2 {
+            // A text with no own piece is plain (one value, written whole) or of pointers only: no piece to keep.
+            if own[w].is_empty() {
+                continue;
+            }
             if own[w].len() != vals[w].len() {
                 return Err(damaged(format!("span {:?} of trace {:?} owns {} pieces of its {} and has {} values", id_of(d, self.fs.span_id), id_of(d, self.fs.trace_id), own[w].len(), ["input", "output"][w], vals[w].len())));
             }
@@ -285,6 +289,15 @@ impl<'a> Texts<'a> {
         let hour = start_of(&fs, d).div_euclid(HOUR_MS);
         let mut mine: HashMap<u64, &str> = HashMap::new();
         for w in 0..2 {
+            // A text with no own piece: a plain text of the document (one value, written whole: it has no piece
+            // number, the review of 3b-1), or a text of pointers only (no value). A text that is put together here
+            // and has a value but no own piece is damaged: the value would be lost from it.
+            if own[w].is_empty() {
+                if which.contains(&w) && !vals[w].is_empty() {
+                    return Err(damaged(format!("span {span:?} of trace {trace:?}: its {} has a recipe and no own piece, and {} values", ["input", "output"][w], vals[w].len())));
+                }
+                continue;
+            }
             if own[w].len() != vals[w].len() {
                 return Err(damaged(format!("span {span:?} of trace {trace:?} owns {} pieces of its {} and has {} values", own[w].len(), ["input", "output"][w], vals[w].len())));
             }
@@ -557,8 +570,7 @@ mod tests {
             t + " "
         };
         let dirs = ["hand", "control"].map(|k| std::env::temp_dir().join(format!("magpie-owners-measure-{k}-{}", std::process::id())));
-        let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
-        testing::CUT_TEXTS.set(false);
+        let opts = Options { commit_interval: None, durability: Durability::None, pieces: false, ..Default::default() };
         let stores: Vec<Store> = dirs
             .iter()
             .map(|d| {

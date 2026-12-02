@@ -1,0 +1,38 @@
+
+running 1 test
+test a_pointer_text_next_to_a_plain_text ... FAILED
+
+failures:
+
+---- a_pointer_text_next_to_a_plain_text stdout ----
+Error: Io(Custom { kind: InvalidData, error: "the store is damaged: span \"pointer-in\" of trace \"t\" owns 0 pieces of its output and has 1 values" })
+
+
+failures:
+    a_pointer_text_next_to_a_plain_text
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.39s
+
+error: test failed, to rerun pass `-p magpiedb --test pointers`
+--- tests/owners.rs, hand-made, on the code before the fix:
+
+running 2 tests
+test a_pointer_text_next_to_a_plain_text ... FAILED
+test every_read_gives_the_whole_texts ... FAILED
+
+failures:
+
+---- a_pointer_text_next_to_a_plain_text stdout ----
+Error: Io(Custom { kind: InvalidData, error: "the store is damaged: span \"pointer-in\" of trace \"t\" owns 0 pieces of its output and has 1 values" })
+
+---- every_read_gives_the_whole_texts stdout ----
+Error: Io(Custom { kind: InvalidData, error: "the store is damaged: span \"Q\" of trace \"t\" owns 0 pieces of its input and has 1 values" })
+
+
+failures:
+    a_pointer_text_next_to_a_plain_text
+    every_read_gives_the_whole_texts
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 12 filtered out; finished in 3.98s
+
+error: test failed, to rerun pass `-p magpiedb --test owners`

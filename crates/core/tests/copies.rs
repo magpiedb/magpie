@@ -509,3 +509,30 @@ fn a_store_with_no_copies_reads_what_it_read() {
     st.close().unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Found by the model test of ANU-72 change 3b-2 (seed 5013 of `model_cut`, with pieces on and off): two copies of
+/// the root span with one start and other names. The root is the least copy by D140 ("Plan" would be its name only
+/// if "Plan" were the least): `root: {name}` is answered by the summary's name (the least copy), but a root filter
+/// that needs the spans (here with a text) is answered by a join that takes ANY copy of the root. So the two root
+/// filters disagree on one trace. A rare case (one span id written two times with other names): item 33 of
+/// ANU-81 (gate T), a limit line in docs/FINDINGS.md F68. Ignored until it is fixed; run it with `--ignored` to see it fail.
+#[test]
+#[ignore = "ANU-81: a root filter that needs the spans takes any copy of the root, not the least (D140)"]
+fn a_root_filter_takes_the_least_copy_of_the_root() {
+    let _g = one();
+    let d = dir("root-filter");
+    let st = Store::open(&d, manual()).unwrap();
+    let mut a = sp("r", None, 0, "same words", "out");
+    a.name = "copy".into();
+    let mut b = a.clone();
+    b.name = "search web".into();
+    st.write(vec![a, b]).unwrap();
+    st.commit().unwrap();
+    let root = |f: Filter| st.find_traces(&TraceQuery { root: Some(f), limit: 10, ..Default::default() }).unwrap().count;
+    let by_name = root(Filter { name: Some("search web".into()), ..Default::default() });
+    let with_text = root(Filter { name: Some("search web".into()), text: Some(Text::Words("same".into())), ..Default::default() });
+    // The least copy is named "copy": the root is not named "search web".
+    assert_eq!((by_name, with_text), (0, 0), "root: {{name}} and root: {{name, text}} on the same trace");
+    drop(st);
+    let _ = std::fs::remove_dir_all(&d);
+}

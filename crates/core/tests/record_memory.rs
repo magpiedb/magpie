@@ -79,10 +79,9 @@ fn one_write(tag: &str, durability: Durability, cut: bool) -> Result<(usize, usi
 
 /// `one_write`, and also how many blocks of exactly 64 bytes and of exactly 1 MiB the call asked for.
 fn one_write_counted(tag: &str, durability: Durability, cut: bool) -> Result<(usize, usize, [usize; 2], u64)> {
-    testing::CUT_TEXTS.set(cut);
     let dir = std::env::temp_dir().join(format!("magpie-record-memory-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let store = Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?;
+    let store = Store::open(&dir, Options { commit_interval: None, durability, pieces: cut, ..Default::default() })?;
     let spans = batch();
     ASKED.set(0);
     LARGEST.set(0);

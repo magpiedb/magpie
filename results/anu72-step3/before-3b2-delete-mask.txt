@@ -1,0 +1,10 @@
+thread 'the_bytes_of_pointed_pieces_are_gone_after_a_purge' (50274800) panicked at crates/core/tests/delete.rs:747:5:
+pointed pieces, Os: p has no pointer
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.40s
+
+--
+thread 'nothing_private_reaches_the_store' (50276217) panicked at crates/core/tests/mask.rs:405:9:
+pointers, Os, p has no pointer, stitch or stored preview
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.83s

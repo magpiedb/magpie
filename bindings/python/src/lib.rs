@@ -223,7 +223,7 @@ struct OptionsPy {
     prices: Option<mc::Prices>,
     /// A mask policy, in the JSON shape of the core's `MaskPolicy`. Absent or null: nothing is masked.
     mask: Option<mc::MaskPolicy>,
-    /// Not built yet (ANU-72): it changes nothing today.
+    /// `Options::pieces` (ANU-72): keep a repeated piece of a long text once, as a pointer. Absent: the default.
     pieces: Option<bool>,
 }
 

@@ -70,6 +70,7 @@ fn base_opts() -> Options {
     if let Some(m) = std::env::var("STRESS_MAXQ_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
         o.max_queued_bytes = m << 20;
     }
+    o.pieces = pieces();
     o
 }
 fn dur_name() -> String {
@@ -147,12 +148,12 @@ fn text(len: usize, seq: u64, tail: &str) -> String {
     s.push_str(tail);
     s
 }
-/// `--cut` (ANU-72 build step 2): the stores of this process and of its children cut long texts into pieces (the
-/// test switch `magpiedb::testing::CUT_TEXTS`, by MAGPIE_TESTING_CUT_TEXTS=1), and the texts of `span` and
-/// `gen_span` are long enough to be cut into several pieces. Parent and children make the same texts.
-fn cut() -> bool {
-    static CUT: OnceLock<bool> = OnceLock::new();
-    *CUT.get_or_init(|| std::env::var_os("MAGPIE_TESTING_CUT_TEXTS").is_some_and(|v| v == "1"))
+/// `--pieces` (ANU-72): the stores of this process open with `Options::pieces` (a repeated piece of a long text is
+/// kept once, as a pointer), and the texts of `span` and `gen_span` are long enough to be cut into several pieces.
+/// A child gets `--pieces` on its command line from its parent, so parent and children make the same texts.
+fn pieces() -> bool {
+    static PIECES: OnceLock<bool> = OnceLock::new();
+    *PIECES.get_or_init(|| std::env::args().any(|a| a == "--pieces"))
 }
 
 /// `text` without the word `marker` at its start: the model counts that word (one for each span of `span`).
@@ -162,7 +163,7 @@ fn long(len: usize, seq: u64, tail: &str) -> String {
 
 /// Span `seq`: 5 spans per trace (t<seq/5>); the first is the root. Input tokens: 100 on the two model spans.
 fn span(seq: u64, bytes: usize, tail: &str) -> Span {
-    let bytes = if cut() { bytes * 8 } else { bytes };
+    let bytes = if pieces() { bytes * 8 } else { bytes };
     let (t, k) = (seq / 5, seq % 5);
     let kinds = ["agent_run", "model_generation", "tool_call", "model_generation", "tool_call"];
     let mut s = Span::new(format!("t{t}"), format!("s{seq}"), kinds[k as usize], 1_700_000_000_000 + seq as i64);
@@ -391,14 +392,14 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
         s.model = Some("gpt-x".into());
     }
     s.input = format!("start of span {i} in trace {t} alpha beta");
-    if cut() && h % 3 > 0 {
+    if pieces() && h % 3 > 0 {
         // long: the start version and the end version of a span both bring a text that is cut
         s.input = long(300 + (h % 5000) as usize, h, &s.input);
     }
     if ended {
         s.ended_at = Some(start + 1 + ((h >> 8) % 5000) as i64);
         s.output = format!("result {h} gamma");
-        if cut() && h % 5 > 1 {
+        if pieces() && h % 5 > 1 {
             s.output = long(300 + ((h >> 4) % 4000) as usize, h >> 4, &format!("{} ...\n", s.output));
         }
         s.input_tokens = (h >> 16) % 500;
@@ -1191,7 +1192,7 @@ fn crash(a: &[String]) -> R<()> {
     // Kills while a `delete_traces` call was not yet acknowledged, and those of them between its two commits.
     let (mut in_delete, mut between_in_delete) = (0u32, 0u32);
     let mut model = Model::default();
-    // With `--cut`: the texts of the operations applied to the model that a store cuts, and their pieces.
+    // With `--pieces`: the texts of the operations applied to the model that a store cuts, and their pieces.
     let (mut cut_texts, mut cut_pieces, mut cutter) = (0u64, 0u64, internals::Cutter::new(internals::TARGET));
     // Spans applied to the model with attributes, with events, and with a reserved key of `serde_json` in them.
     let mut with_values = [0u64; 3];
@@ -1210,7 +1211,7 @@ fn crash(a: &[String]) -> R<()> {
                 with_values[2] += (reserved(&s.attributes) || reserved(&s.events)) as u64;
             }
         }
-        if let (true, Op::Write(v) | Op::Upsert(v)) = (cut(), &cur.1[pos.1]) {
+        if let (true, Op::Write(v) | Op::Upsert(v)) = (pieces(), &cur.1[pos.1]) {
             for t in v.iter().flat_map(|s| [&s.input, &s.output]).filter(|t| t.len() >= internals::CUT_FROM) {
                 (cut_texts, cut_pieces) = (cut_texts + 1, cut_pieces + cutter.cut(t).pieces.len() as u64);
             }
@@ -1226,6 +1227,9 @@ fn crash(a: &[String]) -> R<()> {
     for i in 0..n {
         let mut cmd = Command::new(exe());
         cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
+        if pieces() {
+            cmd.arg("--pieces");
+        }
         let place = (rebuild.is_some() && i % 3 > 0).then(|| (i % 3 - 1) as usize);
         if let Some(place) = place {
             cmd.env("STRESS_ABORT_REBUILD", format!("{place}:{}", r.range(1, 8)));
@@ -1415,7 +1419,10 @@ fn crash(a: &[String]) -> R<()> {
                 "what": "the counts are of the stores that the parent opened after each kill (the replay of the write log and its commit), not of the children",
                 "counts_of_the_parent": testing::REBUILD_NAMES.iter().zip(rebuilt).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>()}),
         },
-        "cut_texts": if cut() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
+        // `cut_texts`: the name of the result files of `--cut` (the test switch before `Options::pieces`), kept so
+        // that old and new files compare: the texts that a store with pieces cuts, and their pieces.
+        "pieces": pieces(),
+        "cut_texts": if pieces() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
         "spans_written_with": {"attributes": with_values[0], "events": with_values[1], "a_reserved_key_of_serde_json": with_values[2], "build_reads_the_key_its_own_way": serde_json::from_str::<Value>("{\"$serde_json::private::RawValue\":\"1\"}").is_ok_and(|v| v == json!(1))},
         "acknowledged_writes_total": acked_total, "model_operations": ops_done, "final_traces": model.traces.len(),
         "final_spans": model.traces.values().map(|v| v.len()).sum::<usize>(), "kills_where_the_in_flight_write_was_in_the_store": inflight_landed,
@@ -1885,17 +1892,19 @@ fn bigtrace_work(a: &[String]) -> R<()> {
 /// rebuild; then one more span of the trace is written to that hour with the hook `testing::DIRTY` on, and the
 /// commit rebuilds the hour: one delete, and every document of it again. Counted: what the rebuild did
 /// (`testing::REBUILD_NAMES`) and the work of the writer in that commit (`testing::WORK`). The column visits and
-/// the stored documents read must be the documents of the hour, each once. The last case cuts its long texts.
+/// the stored documents read must be the documents of the hour, each once. The last three cases open their store
+/// with `Options::pieces` (the child gets `--pieces`), so the hour has pointers (change 3b-2), with the rebuild's
+/// cache of pieces at 32 MB (the design), at 64 KB and at 1 GB (`testing::REBUILD_CACHE`): the counts of 5.1 and
+/// its rules (column visits are the documents of the hour; cache misses at most the owner documents asked for, and
+/// with a cache that holds the text of the hour at most the documents of the hour; nothing asked with no pointer).
 fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
     let (mut runs, mut pass) = (vec![], true);
-    for (n, cut) in [(10_000u64, false), (100_000, false), (100_000, true)] {
+    for (n, with_pieces, cache) in [(10_000u64, false, 0usize), (100_000, false, 0), (100_000, true, 0), (100_000, true, 64 << 10), (100_000, true, 1 << 30)] {
         let d = dir.join("store");
         let mut cmd = Command::new(exe());
-        cmd.args(["child-bigrebuild", d.to_str().unwrap(), &s(n)]).stderr(Stdio::inherit());
-        if cut {
-            cmd.env("MAGPIE_TESTING_CUT_TEXTS", "1");
-        } else {
-            cmd.env_remove("MAGPIE_TESTING_CUT_TEXTS");
+        cmd.args(["child-bigrebuild", d.to_str().unwrap(), &s(n), &cache.to_string()]).stderr(Stdio::inherit());
+        if with_pieces {
+            cmd.arg("--pieces");
         }
         let o = cmd.output()?;
         let _ = fs::remove_dir_all(&d);
@@ -1903,14 +1912,13 @@ fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
         let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let ok = o.status.code() == Some(0) && v["pass"] == true;
         pass &= ok;
-        eprintln!("bigtrace-work --rebuild {n} spans, cut {cut}: {}{}", v["rebuild"], if ok { "" } else { "  FAILED" });
-        runs.push(if v.is_object() { v } else { json!({"pass": false, "exit_code": o.status.code(), "spans": n, "cut_texts": cut}) });
+        eprintln!("bigtrace-work --rebuild {n} spans, pieces {with_pieces}, rebuild cache {cache}: {} {}{}", v["rebuild"], v["owners_in_the_rebuild"], if ok { "" } else { "  FAILED" });
+        runs.push(if v.is_object() { v } else { json!({"pass": false, "exit_code": o.status.code(), "spans": n, "cut_texts": with_pieces, "pieces": with_pieces}) });
     }
     let _ = fs::remove_dir_all(dir);
     let v = json!({"name": format!("bigtrace-work-{tag}"), "pass": pass, "batch_spans": BIG_BATCH, "power": power(),
-        "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2, gate 3a: no pointer). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
+        "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2; gate 3a: no pointer; gate 3b, change 3b-2: with pieces, pointers). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). pieces_of_the_load: magpiedb::testing::PIECE_NAMES of the store after the load. owners_in_the_rebuild: magpiedb::testing::OWNER_NAMES of the rebuild commit (5.1), with the cache of pieces of the rebuild at rebuild_cache_bytes (0: the design's 32 MB). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
         "rough_clock": "rebuild_commit_rough_ms is one reading of a wall clock around the commit that rebuilds, on a machine that was not kept quiet: for the direction only, never a result to compare.",
-        "not_counted": "No owner document is asked for: change 3a-2 has no pointer and no resolver of owners, so there is no count that could move.",
         "runs": runs});
     fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
@@ -1918,10 +1926,11 @@ fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
 }
 
 fn child_bigrebuild(a: &[String]) -> R<()> {
-    let (dir, n): (&str, u64) = (&a[2], a[3].parse()?);
+    let (dir, n, cache): (&str, u64, usize) = (&a[2], a[3].parse()?, a[4].parse()?);
+    testing::REBUILD_CACHE.store(cache, std::sync::atomic::Ordering::Relaxed);
     // The store keeps references (the hook is on at the open); the hook is turned off for the load.
     testing::DIRTY.set(1);
-    let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, ..Options::default() })?;
+    let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, pieces: pieces(), ..Options::default() })?;
     testing::dirty(&st, 0);
     let mut live: Vec<Span> = (0..n).map(|i| work_span(n, i, true)).collect();
     let hours: HashSet<i64> = live.iter().map(|s| s.started_at.div_euclid(HOUR)).collect();
@@ -1933,6 +1942,7 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
     }
     st.commit()?;
     let before = (testing::rebuild_counts(&st), testing::work_now(), st.segments()?.iter().filter(|x| x.index == "spans").count());
+    let (load, owners_before) = (testing::piece_counts(&st), testing::owner_counts(&st));
     // The rebuild: one new span of the trace in the hour.
     testing::dirty(&st, 1);
     let mut new = work_span(n, n, true);
@@ -1945,7 +1955,21 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
     let rough_ms = t.elapsed().as_secs_f64() * 1000.0;
     let (rebuilt, work) = (testing::rebuild_counts(&st), testing::work_now());
     let count = |i: usize| rebuilt[i] - before.0[i];
+    let owners: Vec<u64> = testing::owner_counts(&st).iter().zip(owners_before).map(|(a, b)| a - b).collect();
     let mut f: Vec<String> = vec![];
+    // The rules of 5.1. (Column visits: the documents of the hour, checked below with the counts of the rebuild.)
+    if owners[3] > owners[2] {
+        f.push(format!("cache misses {} above the owner documents asked for {}", owners[3], owners[2]));
+    }
+    if load[1] == 0 && owners[2] > 0 {
+        f.push(format!("no text has a pointer, and {} owner documents were asked for", owners[2]));
+    }
+    if pieces() && load[1] == 0 {
+        f.push("the store with pieces made no pointer: the case has nothing to count".to_string());
+    }
+    if cache >= 1 << 30 && owners[3] > n + 1 {
+        f.push(format!("with a cache of 1 GB: {} cache misses, above the {} documents of the hour", owners[3], n + 1));
+    }
     if hours.len() != 1 {
         f.push(format!("the spans of the trace start in {} hours, the case is one hour", hours.len()));
     }
@@ -1982,9 +2006,12 @@ fn child_bigrebuild(a: &[String]) -> R<()> {
         f.push(format!("the export has {} spans, written {}; the first that differs: {:?}", exported.len(), live.len(), at.map(|i| &live[i].span_id)));
     }
     let named = |names: &[&str], v: Vec<u64>| -> Value { names.iter().zip(v).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into() };
-    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": n, "cut_texts": cut(), "text_bytes_of_the_hour": text_bytes,
+    println!("{}", json!({"pass": f.is_empty(), "failures": f, "spans": n, "cut_texts": pieces(), "pieces": pieces(), "text_bytes_of_the_hour": text_bytes,
         "span_segments_before_the_rebuild": before.2, "span_segments_after": st.segments()?.iter().filter(|x| x.index == "spans").count(),
         "rebuild": named(&testing::REBUILD_NAMES, (0..rebuilt.len()).map(count).collect()),
+        "rebuild_cache_bytes": cache,
+        "pieces_of_the_load": named(&testing::PIECE_NAMES, load.to_vec()),
+        "owners_in_the_rebuild": named(&testing::OWNER_NAMES, owners),
         "writer_work_in_the_rebuild_commit": named(&testing::WORK_NAMES, (0..8).map(|i| work[i] - before.1[i]).collect()),
         "rebuild_commit_rough_ms": rough_ms}));
     st.close()?;
@@ -3341,11 +3368,12 @@ fn main() {
     if has(&a, "--ugly-scores") {
         std::env::set_var("STRESS_UGLY", "1");
     }
-    if has(&a, "--cut") {
-        // Only the crash test knows the long texts (the other runs count words that the long texts also have).
-        assert!(a.get(1).map(String::as_str) == Some("crash"), "--cut is for `crash` only");
-        // before the first store opens and before a child starts: every thread reads it at its first open
-        std::env::set_var("MAGPIE_TESTING_CUT_TEXTS", "1");
+    // `--cut` was the test switch before `Options::pieces`: refused, so an old command does not run without pieces.
+    assert!(!has(&a, "--cut"), "--cut is gone: use --pieces (Options::pieces)");
+    if pieces() {
+        // Only the crash test knows the long texts (the other runs count words that the long texts also have). Its
+        // children, and the child of `bigtrace-work --rebuild` that opens its store with pieces, get the flag too.
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild")), "--pieces is for `crash` only");
     }
     if has(&a, "--rebuild") && a.get(1).map(String::as_str) == Some("crash") {
         // `crash --rebuild N` (ANU-72 build step 3, change 3a-2): the stores of this process and of its children
@@ -3394,7 +3422,7 @@ fn main() {
         Some("child-big") => child_big(&a),
         Some("child-ingest") => child_ingest(&a),
         _ => {
-            eprintln!("usage: magpie-stress crash [--n 30 --seed 1 --big-from 256 --cut --rebuild N] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME [--rebuild] | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
+            eprintln!("usage: magpie-stress crash [--n 30 --seed 1 --big-from 256 --pieces --rebuild N] | concurrent [--secs 60] | bigspan | bigtrace | bigtrace-work --tag NAME [--rebuild] | export --store DIR --name NAME | soak [--secs 600] | ingest-max [--secs 20]\n       updates [--secs 60 --agents 500 --rate 2000|max --commit-ms 500 --cluster --tag name]");
             std::process::exit(2);
         }
     };

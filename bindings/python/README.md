@@ -120,7 +120,7 @@ Options are keyword arguments of `Store.open`, in snake_case:
 | `retention_ms` | keep spans this many milliseconds: the store calls `drop_before(now - retention_ms)` itself, when it opens and then every 10 minutes. | not set: keep everything |
 | `prices` | a price table, `{"perMillionTokens": {model: {"input": .., "output": .., "cacheRead": .., "cacheWrite": ..}}}`: the store computes the cost of a span that comes with tokens and no cost (see "cost from a price table") | not set: no cost is computed |
 | `mask` | a mask policy, `{"rules": [{"builtin": "email"}, {"name": .., "pattern": .., "replace": ..}], "dropAttributes": [path]}`: private data is replaced before it is stored (see "masking private data") | not set: nothing is masked |
-| `pieces` | NOT BUILT YET: it changes nothing today, and a store is not smaller with it. What it will do: a long text of a span is cut into pieces of about 1 KB, and a piece that an earlier span of the same trace and hour holds is kept once. | `False` |
+| `pieces` | keep a repeated piece of a long text once (a pointer): a long text of a span is cut into pieces of about 1 KB, and a piece that an earlier span of the same trace and hour holds is stored once. A store opens with either value. | `False` |
 | `max_queued_bytes`, `writer_heap_bytes`, `indexing_threads`, `cluster_by_trace`, `final_segment_bytes`, `trace_cache_spans` | the `magpiedb` options of the same name | the `magpiedb` defaults |
 
 ## Rules and limits

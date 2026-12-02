@@ -12,8 +12,8 @@
 //!   candidates (a span whose words field is empty is a candidate too).
 //!
 //! A candidate: a live span with a POINTER in the field (a recipe that is not its own run). With the test switch
-//! `testing::SCAN_SEARCH` on: every live span with a recipe in the field (gate 2: every cut text, as the cut of
-//! build step 2 writes the recipe of each). A segment with no candidate is answered by today's query alone, by
+//! `testing::SCAN_SEARCH` on: every live span with a cut text in the field (own pieces or a recipe; change 3b-2:
+//! only a text with a pointer has a recipe). A segment with no candidate is answered by today's query alone, by
 //! every way Tantivy asks a weight (`count`, `for_each_no_score`, ...): a store with no pieces searches as before.
 //!
 //! So the rule of a match is today's code for every mode: the same `PhraseQuery`, `RegexQuery` and
@@ -60,7 +60,8 @@ pub(crate) struct Scan {
     pub fields: Fields,
     /// Of the store: the scan lock, and the counts of what the scan read.
     pub state: Arc<ScanState>,
-    /// The test switch `testing::SCAN_SEARCH` when the query was built: every text with a recipe is a candidate.
+    /// The test switch `testing::SCAN_SEARCH` when the query was built: every cut text (own pieces or a recipe) is a
+    /// candidate.
     pub every: bool,
     /// Of the store: the counts of the resolver of owners.
     pub counts: Counts,
@@ -136,23 +137,28 @@ impl ScanWeight {
         Ok(Small { writer, docs: Vec::new(), bytes: 0 })
     }
 
-    /// The live spans of the segment that the scan answers: with a pointer in the field (with the test switch:
-    /// with a recipe). A segment with no recipe in the field has none, and costs one look at one column.
+    /// The live spans of the segment that the scan answers: with a pointer in the field. With the test switch: every
+    /// cut text (a piece of its own or a recipe in the field: the gate-2 meaning, now that a text with no pointer has
+    /// no recipe). A segment with no recipe in the field (no piece, with the switch) has none, and costs one look at
+    /// one column (two).
     fn candidates(&self, seg: &SegmentReader) -> tantivy::Result<Vec<DocId>> {
         let ff = seg.fast_fields();
         let r = ff.u64(f::PIECE_COLUMNS[4 + self.which])?;
-        if r.values.num_vals() == 0 {
-            return Ok(Vec::new());
-        }
-        let p = ff.u64(f::PIECE_COLUMNS[self.which])?;
+        let p = if self.every || r.values.num_vals() > 0 { Some(ff.u64(f::PIECE_COLUMNS[self.which])?) } else { None };
+        let Some(p) = p.filter(|p| r.values.num_vals() > 0 || (self.every && p.values.num_vals() > 0)) else { return Ok(Vec::new()) };
         let alive = seg.alive_bitset();
-        let take = |doc: DocId| r.values_for_doc(doc).next().is_some() && (self.every || !r.values_for_doc(doc).eq(p.values_for_doc(doc)));
+        let take = |doc: DocId| match self.every {
+            true => r.values_for_doc(doc).next().is_some() || p.values_for_doc(doc).next().is_some(),
+            false => r.values_for_doc(doc).next().is_some() && !r.values_for_doc(doc).eq(p.values_for_doc(doc)),
+        };
         Ok((0..seg.max_doc()).filter(|doc| alive.is_none_or(|a| a.is_alive(*doc)) && take(*doc)).collect())
     }
 
     /// Runs today's query on a small index: the candidates that match go into `out`.
     fn matches(&self, small: Small, out: &mut BitSet) -> tantivy::Result<()> {
-        self.state.batches.lock().unwrap().push([small.bytes as u64, small.docs.len() as u64]);
+        if let Some(list) = self.state.batches.lock().unwrap().as_mut() {
+            list.push([small.bytes as u64, small.docs.len() as u64]); // only while a test asks (`testing::scan_batches`)
+        }
         let index = small.writer.finalize()?;
         let weight = match self.small.get() {
             Some(w) => w,
@@ -352,6 +358,8 @@ pub struct TextPieces {
     pub preview: Option<String>,
     /// The values of the text field in the stored document: their lengths in bytes (0: a gap).
     pub values: Vec<usize>,
+    /// The values that are not empty (the own pieces, in order): their texts.
+    pub own_texts: Vec<String>,
     /// The end bytes (`r_in_end`).
     pub end: String,
 }
@@ -401,6 +409,7 @@ fn pieces_in(searcher: &tantivy::Searcher, fs: &Fields) -> Result<Vec<SpanPieces
                 }
                 t.preview = d.get_first(fs.pv[which]).and_then(|v| v.as_str()).map(str::to_string);
                 t.values = d.get_all([fs.input, fs.output][which]).filter_map(|v| v.as_str()).map(str::len).collect();
+                t.own_texts = d.get_all([fs.input, fs.output][which]).filter_map(|v| v.as_str()).filter(|v| !v.is_empty()).map(str::to_string).collect();
                 t.end = text(fs.r_end[which]);
             }
             place[doc as usize] = out.len();
@@ -460,6 +469,9 @@ pub struct IndexedSpan {
     /// the field, the bytes of the word, how often the document has it, and its positions (none for a field that
     /// keeps no positions).
     pub terms: Vec<(String, Vec<u8>, u32, Vec<u32>)>,
+    /// A text of the document has a pointer (change 3b-2): `stored` has its two texts WHOLE, put together from their
+    /// owners (owners.rs); its words of `input` and `output` in the index are those of its own pieces only.
+    pub pointed: bool,
 }
 
 /// Every live span document of the last commit, in the order of the segments and their documents. Made by reading
@@ -479,15 +491,19 @@ pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
         Ok(out)
     };
     let mut out = Vec::new();
+    let mut texts = Texts::new(*fs, Cow::Borrowed(searcher.segment_readers()), CALL_CACHE, crate::owners::counts());
     for seg in searcher.segment_readers() {
         let (at, ff) = (out.len(), seg.fast_fields());
         let mut place = vec![usize::MAX; seg.max_doc() as usize];
         let stored = seg.get_store_reader(1)?;
         for doc in (0..seg.max_doc()).filter(|doc| !seg.is_deleted(*doc)) {
             let d: TantivyDocument = stored.get(doc)?;
+            let pointed = texts.pointed(seg, doc)?.contains(&true);
+            let d = if pointed { texts.whole(seg, doc, d)? } else { d };
             let one = |field| d.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
             let mut span = IndexedSpan { trace_id: one(fs.trace_id), span_id: one(fs.span_id), started_at: d.get_first(fs.started_at).and_then(|v| v.as_i64()).unwrap_or_default(), ..Default::default() };
             span.stored = d.field_values().map(|(field, value)| (schema.get_field_name(field).to_string(), format!("{:?}", tantivy::schema::OwnedValue::from(value)))).collect();
+            span.pointed = pointed;
             place[doc as usize] = out.len();
             out.push(span);
         }
@@ -642,12 +658,13 @@ mod tests {
                         words: vec!["eta".into(), "zeta".into()],
                         preview: None,
                         values: vec![8, 6, 0, 4],
+                        own_texts: vec!["one two ".into(), "three ".into(), "four".into()],
                         end: " .".into(),
                     },
                     TextPieces { has_recipe: true, recipe: vec![4], words: vec!["theta".into()], preview: Some("the first characters".into()), ..Default::default() },
                 ],
             },
-            SpanPieces { trace_id: "t".into(), span_id: "plain".into(), started_at: 9, pointers: vec![], texts: [TextPieces::default(), TextPieces { stitches: vec![1, 4], values: vec![22], ..Default::default() }] },
+            SpanPieces { trace_id: "t".into(), span_id: "plain".into(), started_at: 9, pointers: vec![], texts: [TextPieces::default(), TextPieces { stitches: vec![1, 4], values: vec![22], own_texts: vec!["a text that is not cut".into()], ..Default::default() }] },
         ];
         assert_eq!(pieces_in(&s, &fs).unwrap(), want);
     }

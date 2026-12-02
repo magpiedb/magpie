@@ -27,6 +27,7 @@ mod json;
 mod mask;
 mod merge;
 mod owners;
+mod plan;
 mod percentile;
 mod prices;
 mod query;

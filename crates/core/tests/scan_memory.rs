@@ -116,8 +116,7 @@ fn the_bytes_of_one_scan_batch_by_kind_of_text() {
     for k in kinds.into_iter().chain([large]) {
         let d = std::env::temp_dir().join(format!("magpie-scan-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        testing::CUT_TEXTS.set(false);
-        let st = Store::open(&d, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+        let st = Store::open(&d, Options { commit_interval: None, durability: Durability::None, pieces: false, ..Default::default() }).unwrap();
         testing::BY_HAND.with_borrow_mut(|m| {
             for (s, l) in &k.spans {
                 m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(l.clone()), None]);

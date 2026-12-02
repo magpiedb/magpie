@@ -60,10 +60,9 @@ fn sp(trace: &str, id: &str, at: i64, mark: &str) -> Span {
 /// A store that makes pieces: the one kind of store that keeps references. (`check`: also `testing::READ_BACK`,
 /// which reads every pending span back before each commit and compares it with the span that was applied.)
 fn open(d: &Path, o: Options, check: bool) -> Result<Store> {
-    testing::CUT_TEXTS.set(true);
     testing::READ_BACK.set(check);
     testing::DIRTY.set(0);
-    Store::open(d, o)
+    Store::open(d, Options { pieces: true, ..o })
 }
 
 /// The same store with the test hook of change 3a-2 on (`testing::DIRTY`: every span marks its hour dirty) and no
@@ -71,10 +70,9 @@ fn open(d: &Path, o: Options, check: bool) -> Result<Store> {
 /// pending spans back by their references. The tests that the design gives "a forced rebuild" run a second time
 /// with it (`for rebuild in [false, true]`); before change 3a-2 only `testing::read_back` and the check stood in.
 fn open_rebuilding(d: &Path, o: Options) -> Result<Store> {
-    testing::CUT_TEXTS.set(true);
     testing::READ_BACK.set(false);
     testing::DIRTY.set(1);
-    let st = Store::open(d, o);
+    let st = Store::open(d, Options { pieces: true, ..o });
     testing::DIRTY.set(0);
     st
 }
@@ -142,9 +140,8 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
     let _together = together();
     let log_of = |tag: &str, cut: bool| -> Result<Vec<Vec<u8>>> {
         let d = dir(tag);
-        testing::CUT_TEXTS.set(cut);
         testing::READ_BACK.set(false);
-        let st = Store::open(&d, opts(Durability::Os))?;
+        let st = Store::open(&d, Options { pieces: cut, ..opts(Durability::Os) })?;
         st.write(vec![sp("t", "a", 1, "one"), sp("t", "b", 2, "two")])?;
         st.upsert(vec![sp("u", "a", 3, "three")])?;
         let back = testing::read_back(&st).map(|v| v.len());
@@ -162,8 +159,7 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
     // No log: a spool only for the store that makes pieces.
     for cut in [false, true] {
         let d = dir(&format!("gate-none-{cut}"));
-        testing::CUT_TEXTS.set(cut);
-        let st = Store::open(&d, opts(Durability::None))?;
+        let st = Store::open(&d, Options { pieces: cut, ..opts(Durability::None) })?;
         st.write(vec![sp("t", "a", 1, "one")])?;
         assert_eq!((record_bytes(&d, "spool") > 0, record_bytes(&d, "wal")), (cut, 0), "cut {cut}");
         assert_eq!(testing::read_back(&st).is_ok(), cut);
@@ -171,13 +167,12 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
         std::fs::remove_dir_all(&d)?;
     }
 
-    // A store that HAS pieces keeps references also when it makes none any more (the switch is off at this open).
+    // A store that HAS pieces keeps references also when it makes none any more (`Options::pieces` is off at this open).
     let d = dir("gate-has");
     let st = open(&d, opts(Durability::Os), false)?;
     st.write(vec![sp("t", "a", 1, "one")])?;
     st.close()?;
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(&d, opts(Durability::Os))?;
+    let st = Store::open(&d, Options { pieces: false, ..opts(Durability::Os) })?;
     st.write(vec![sp("t", "b", 2, "two")])?;
     assert_eq!(ids(&testing::read_back(&st)?), [("t", "b")]);
     st.close()?;
@@ -304,7 +299,7 @@ fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
         let second = two_records(&bytes)[1].clone();
         assert!(on_disk.len() >= second.end && on_disk[second.clone()] == bytes[second], "a byte of the second write is gone from the log file");
         for read_only in [false, true, false] {
-            let e = err(Store::open(&d, Options { read_only, ..opts(Durability::Disk) }));
+            let e = err(Store::open(&d, Options { read_only, pieces: true, ..opts(Durability::Disk) }));
             assert!(e.contains("marked as damaged") && e.contains("DAMAGED") && e.contains(&name) && e.contains("remove the file"), "read-only {read_only}: {e}");
             assert!(files(&d, "wal") == log, "read-only {read_only}: an open of a marked store changed a file of the log folder");
         }
@@ -543,7 +538,7 @@ fn second_writer_cannot_clear_spool() -> Result<()> {
     assert!(record_bytes(&d, "spool") > 0);
     assert!(err(open(&d, opts(Durability::None), false)).contains("another writer"), "a second writer opened a live store");
     assert!(err(open(&d, opts(Durability::Os), false)).contains("another writer"));
-    let reader = Store::open(&d, Options { read_only: true, ..opts(Durability::None) })?;
+    let reader = Store::open(&d, Options { read_only: true, pieces: true, ..opts(Durability::None) })?;
     assert_eq!(reader.span_count(), 1);
     drop(reader);
     assert!(files(&d, "spool") == spool, "a second open changed the spool of a live store");
@@ -831,7 +826,7 @@ fn json_view(st: &Store) -> Result<JsonView> {
 /// Finding 1 of the review. An accepted span must be the same span after a crash: the store that applies its write
 /// log again gives, for every span, `get_trace`, `get_span`, the export and the filters on attribute paths as the
 /// store that committed without a crash, and both give the spans that were written. With `Disk` and `Os`, with
-/// references (the cut switch) and without. With the feature `raw_value` of `serde_json` on in the build, the
+/// references (`Options::pieces`) and without. With the feature `raw_value` of `serde_json` on in the build, the
 /// replay read `{"nested": {"$serde_json::private::RawValue": "1"}}` as `{"nested": 1}`.
 #[test]
 fn json_values_survive_recovery() -> Result<()> {
@@ -841,9 +836,8 @@ fn json_values_survive_recovery() -> Result<()> {
         for cut in [false, true] {
             let ctx = format!("{name}, cut {cut}");
             let d = dir(&format!("json-{name}-{cut}"));
-            testing::CUT_TEXTS.set(cut);
             testing::READ_BACK.set(false);
-            let st = Store::open(&d, opts(durability))?;
+            let st = Store::open(&d, Options { pieces: cut, ..opts(durability) })?;
             st.write(written[..2].to_vec())?;
             st.upsert(written[2..].to_vec())?;
             let stopped = d.with_extension("stopped");
@@ -858,7 +852,7 @@ fn json_values_survive_recovery() -> Result<()> {
             }
             assert!(before.traces == written, "{ctx}: the store that committed does not give the spans that were written");
             assert_eq!(before.counts, [1, 1, 1, 1, 1, 1, 1, 1, 0], "{ctx}");
-            let again = Store::open(&stopped, opts(durability)).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after the crash: {e}")))?;
+            let again = Store::open(&stopped, Options { pieces: cut, ..opts(durability) }).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after the crash: {e}")))?;
             let after = json_view(&again)?;
             again.close()?;
             for (got, want) in after.traces.iter().zip(&before.traces) {
@@ -908,7 +902,7 @@ fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
         let marked = d.join("wal/DAMAGED").exists();
         drop(st);
         let after = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
-        let reopened = Store::open(&d, opts(Durability::Disk)).map(|st| (st.get_trace("a").unwrap().len(), st.get_trace("b").unwrap().len()));
+        let reopened = Store::open(&d, Options { pieces: true, ..opts(Durability::Disk) }).map(|st| (st.get_trace("a").unwrap().len(), st.get_trace("b").unwrap().len()));
         assert!(marked && reopened.is_err(), "{name}: bytes that were seen wrong left no mark ({marked}); the read-back said: {e}; the next open: {:?} spans of the two answered writes", reopened.ok());
         assert!(e.contains("the write log is damaged") && e.contains(&file) && e.contains("is marked"), "{name}: {e}");
         assert!(after[0] > before[0] && after[1] > before[1], "{name}: the mark was not flushed");
@@ -917,7 +911,7 @@ fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
         let on_disk = &log.iter().find(|f| f.0 == file).expect("the log file is gone").1;
         assert!(on_disk[second.clone()] == bytes[second], "{name}: a byte of the second write is gone");
         for read_only in [false, true] {
-            let e = err(Store::open(&d, Options { read_only, ..opts(Durability::Disk) }));
+            let e = err(Store::open(&d, Options { read_only, pieces: true, ..opts(Durability::Disk) }));
             assert!(e.contains("marked as damaged") && e.contains(&file), "{name}, read-only {read_only}: {e}");
         }
         assert!(files(&d, "wal") == log, "{name}: an open changed the log folder");
@@ -1018,19 +1012,17 @@ fn a_spool_that_cannot_be_emptied_stops_the_open() -> Result<()> {
     // An open with a log and one with none; with pieces off and on: none may get past the spool.
     let before: Vec<(PathBuf, usize)> = all_files(&d).into_iter().map(|f| (f.0, f.1.len())).filter(|f| !f.0.ends_with(".magpie-writer.lock")).collect();
     for (durability, cut) in [(Durability::Os, false), (Durability::None, true)] {
-        testing::CUT_TEXTS.set(cut);
         testing::READ_BACK.set(false);
-        let opened = Store::open(&d, opts(durability));
+        let opened = Store::open(&d, Options { pieces: cut, ..opts(durability) });
         let e = err(opened.map(|st| st.span_count()));
         assert!(e.contains("spool") && e.contains(&left[0]) && e.contains("cannot be removed"), "cut {cut}: a writer open went on with a spool that it could not empty: {e}");
         let after: Vec<(PathBuf, usize)> = all_files(&d).into_iter().map(|f| (f.0, f.1.len())).filter(|f| !f.0.ends_with(".magpie-writer.lock")).collect();
         assert!(after == before, "cut {cut}: the open that failed changed a file of the store folder");
     }
     // A read-only open never touches the spool, and it is not stopped by it.
-    drop(Store::open(&d, Options { read_only: true, ..opts(Durability::None) })?);
+    drop(Store::open(&d, Options { read_only: true, pieces: true, ..opts(Durability::None) })?);
     std::fs::set_permissions(&spool, std::fs::Permissions::from_mode(0o755))?;
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(&d, opts(Durability::Os))?;
+    let st = Store::open(&d, Options { pieces: false, ..opts(Durability::Os) })?;
     assert!(!spool.join(&left[0]).exists(), "the open did not empty the spool");
     assert_eq!(st.get_trace("u")?.len(), 1, "what the spool held was not committed, and is not there");
     let report = st.delete_user("deleted-user")?;
@@ -1145,9 +1137,8 @@ fn a_span_nested_deeper_than_64_levels_is_refused_before_the_log() -> Result<()>
         for cut in [false, true] {
             let ctx = format!("{name}, cut {cut}");
             let d = dir(&format!("depth-{name}-{cut}"));
-            testing::CUT_TEXTS.set(cut);
             testing::READ_BACK.set(cut);
-            let st = Store::open(&d, opts(durability))?;
+            let st = Store::open(&d, Options { pieces: cut, ..opts(durability) })?;
             let fits = vec![deep("fits", 64, 64), deep("flat", 1, 1), deep("none", 0, 0)];
             st.write(fits.clone())?;
             let logged = record_bytes(&d, "wal") + record_bytes(&d, "spool");
@@ -1156,7 +1147,7 @@ fn a_span_nested_deeper_than_64_levels_is_refused_before_the_log() -> Result<()>
                 let stopped = d.with_extension("stopped");
                 let _ = std::fs::remove_dir_all(&stopped);
                 copy_dir(&d, &stopped);
-                let opened = Store::open(&stopped, opts(durability)).map(|st| st.span_count());
+                let opened = Store::open(&stopped, Options { pieces: cut, ..opts(durability) }).map(|st| st.span_count());
                 panic!("{ctx}: a span with attributes 125 levels deep was accepted; the store after a crash: {opened:?}");
             }
             for (bad, field) in [(deep("a", 65, 0), "attributes"), (deep("e", 0, 65), "events"), (deep("both", 200, 200), "attributes")] {
@@ -1174,13 +1165,13 @@ fn a_span_nested_deeper_than_64_levels_is_refused_before_the_log() -> Result<()>
                 let stopped = d.with_extension("stopped");
                 let _ = std::fs::remove_dir_all(&stopped);
                 copy_dir(&d, &stopped);
-                let again = Store::open(&stopped, opts(durability)).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after a crash: {e}")))?;
+                let again = Store::open(&stopped, Options { pieces: cut, ..opts(durability) }).map_err(|e| Error::InvalidQuery(format!("{ctx}: the store does not open after a crash: {e}")))?;
                 assert!(again.get_trace("deep")? == fits, "{ctx}: the spans after a crash are not the spans that were written");
                 again.close()?;
                 std::fs::remove_dir_all(&stopped)?;
             }
             st.close()?;
-            let st = Store::open(&d, opts(durability))?;
+            let st = Store::open(&d, Options { pieces: cut, ..opts(durability) })?;
             assert!(st.get_trace("deep")? == fits, "{ctx}: the spans after a reopen are not the spans that were written");
             assert_eq!(st.get_span("deep", "ok")?, None, "{ctx}: a span of a refused batch is in the store");
             st.close()?;
@@ -1219,9 +1210,8 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         let old = deep("old", levels, levels);
         assert!(err(old.validate()).contains("64 levels"));
         let d = dir(&format!("depth-old-{cut}-{levels}"));
-        testing::CUT_TEXTS.set(false);
         testing::READ_BACK.set(false);
-        Store::open(&d, opts(Durability::Os))?.close()?;
+        Store::open(&d, Options { pieces: false, ..opts(Durability::Os) })?.close()?;
         // The record of `write([old, plain])` as every build writes it, and one of an `upsert` after it.
         let plain = sp("deep", "plain", 2, "plain");
         let batch = |replace: bool, spans: &[&Span]| format!(r#"{{"Spans":{{"replace":{replace},"spans":[{}]}}}}"#, spans.iter().map(|s| serde_json::to_string(s).unwrap()).collect::<Vec<_>>().join(","));
@@ -1229,9 +1219,8 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         let empty: Vec<String> = files(&d, "wal").into_iter().filter(|f| f.1.is_empty()).map(|f| f.0).collect();
         assert_eq!(empty, ["00000000000000000001.log"], "the store left another log file than the test thinks");
         std::fs::write(d.join("wal").join(&empty[0]), log)?;
-        testing::CUT_TEXTS.set(cut);
         testing::READ_BACK.set(cut);
-        let st = match Store::open(&d, opts(Durability::Os)) {
+        let st = match Store::open(&d, Options { pieces: cut, ..opts(Durability::Os) }) {
             Ok(st) if read => st,
             Ok(_) => panic!("{ctx}: a record that the reader of JSON does not read was applied"),
             Err(e) if read => panic!("{ctx}: a record of an older build stops the open: {e}"),
@@ -1250,7 +1239,7 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         st.commit()?;
         st.close()?;
         testing::READ_BACK.set(false);
-        let st = Store::open(&d, opts(Durability::Os))?;
+        let st = Store::open(&d, Options { pieces: cut, ..opts(Durability::Os) })?;
         assert!(st.get_trace("deep")? == whole, "{ctx}: the span of the stored document is not the span of the record");
         let one = st.get_span("deep", "old")?.expect("the span is gone");
         assert!(one.events == old.events && one.events.is_some() && one.attributes == old.attributes, "{ctx}: the events or the attributes of the stored span");
@@ -1260,7 +1249,6 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
-    testing::CUT_TEXTS.set(false);
     Ok(())
 }
 
@@ -1268,8 +1256,7 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
 #[test]
 fn a_delete_filter_nested_too_deep_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_REFERENCES_DEEP_FILTER") else { return Ok(()) };
-    testing::CUT_TEXTS.set(false);
-    let st = Store::open(Path::new(&d), opts(Durability::Os))?;
+    let st = Store::open(Path::new(&d), Options { pieces: false, ..opts(Durability::Os) })?;
     let mut s = sp("kept", "s", 1, "kept");
     s.user_id = Some("u".into());
     st.write(vec![s])?;
@@ -1293,9 +1280,8 @@ fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
     let d = dir("depth-filter");
     child("a_delete_filter_nested_too_deep_child", "MAGPIE_REFERENCES_DEEP_FILTER", &d)?;
     let _together = together();
-    testing::CUT_TEXTS.set(false);
     testing::READ_BACK.set(false);
-    let st = Store::open(&d, opts(Durability::Os)).map_err(|e| Error::InvalidQuery(format!("a delete by a deep filter was accepted, and the store does not open after a crash: {e}")))?;
+    let st = Store::open(&d, Options { pieces: false, ..opts(Durability::Os) }).map_err(|e| Error::InvalidQuery(format!("a delete by a deep filter was accepted, and the store does not open after a crash: {e}")))?;
     assert_eq!(st.get_trace("kept")?.len(), 1, "the delete was refused, so the trace is there");
     let level = |n: usize| (0..n).fold(TraceFilter { user_id: Some("u".into()), ..Default::default() }, |f, _| TraceFilter { not: Some(Box::new(f)), ..Default::default() });
     let logged = record_bytes(&d, "wal");

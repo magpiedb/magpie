@@ -764,9 +764,9 @@ class Options(TypedDict, total=False):
     #: attribute keys, numbers. A wrong rule makes `open` raise. A new policy changes new writes only. Default: not
     #: set, nothing is masked.
     mask: Optional[MaskPolicy]
-    #: NOT BUILT YET: today this option changes nothing, and a store is not smaller with it. What it will do: a long
-    #: text of a span is cut into pieces of about 1 KB, and a piece that an earlier span of the same trace and hour
-    #: holds is kept once. Not a part of the file format: a store opens with either value. Default False.
+    #: Keep a repeated piece of a long text once (a pointer): a long text of a span is cut into pieces of about 1 KB,
+    #: and a piece that an earlier span of the same trace and hour holds is stored once. Not a part of the file
+    #: format: a store opens with either value. Default False.
     pieces: bool
 
 class MaskRule(TypedDict, total=False):

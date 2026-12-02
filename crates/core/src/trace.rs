@@ -165,7 +165,7 @@ impl<'a> Took<'a> {
             is_root: f.is_root,
             ended_at: f.ended_at,
             text: self.texts.map(|t| t[which].to_string()),
-            tie: self.texts.is_none().then(|| Box::new(Tie { fact: SpanFact { texts: None, at: None, ..f.clone() }, best: self.best.map(|b| b.map(str::to_string)) })),
+            tie: self.texts.is_none().then(|| Box::new(Tie { fact: SpanFact { texts: None, at: None, pieces: None, ..f.clone() }, best: self.best.map(|b| b.map(str::to_string)) })),
         })
     }
 }
@@ -217,6 +217,10 @@ pub(crate) struct SpanFact {
     /// references (ANU-72, docs/DESIGN-PIECES.md 3.8). Only on a span written since the last commit: `apply` sets
     /// it, the commit takes it away. One pointer, as `texts`: the cache holds facts with none.
     pub at: Option<Box<crate::wal::Ref>>,
+    /// The piece part (ANU-72 change 3b-2, docs/DESIGN-PIECES.md 3.4): for the input and the output, the first own
+    /// piece number and the count of own pieces ((0, 0): none). KNOWN when `apply` planned the span (also "no
+    /// piece"); NOT KNOWN (None) when the fact was read back from the index, or the span went to a dirty hour.
+    pub pieces: Option<Box<[(u64, u32); 2]>>,
 }
 
 impl SpanFact {
@@ -230,6 +234,7 @@ impl SpanFact {
             + self.tags.iter().map(String::capacity).sum::<usize>()
             + self.texts.as_ref().map_or(0, |t| size_of::<[Box<str>; 2]>() + t[0].len() + t[1].len())
             + self.at.as_ref().map_or(0, |_| size_of::<crate::wal::Ref>())
+            + self.pieces.as_ref().map_or(0, |_| size_of::<[(u64, u32); 2]>())
     }
     /// Bytes of the two previews that came with the span (0 for a span of an earlier commit).
     pub fn text_bytes(&self) -> usize {
@@ -267,6 +272,7 @@ impl SpanFact {
             has_output: !s.output.is_empty(),
             texts: (!s.input.is_empty() || !s.output.is_empty()).then(|| Box::new([kept(&s.input), kept(&s.output)])),
             at: None,
+            pieces: None,
         }
     }
 }
@@ -773,6 +779,7 @@ impl FactColumns {
             has_output: self.has_output.first(doc).unwrap_or(false),
             texts: None,
             at: None,
+            pieces: None,
         })
     }
 }
@@ -1067,7 +1074,7 @@ mod tests {
             // A span of an earlier commit (only the index has its texts), or a new one with its texts at hand
             // (each says which span and which random draw).
             texts: (r.below(3) > 0).then(|| Box::new([format!("in of {span_id} {}", r.below(1000)).into(), format!("out of {span_id} {}", r.below(1000)).into()])),
-            at: None,
+            at: None, pieces: None,
         }
     }
 

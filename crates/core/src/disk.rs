@@ -125,9 +125,10 @@ fn stored(s: &Searcher) -> Value {
     json!({"docs": docs, "doc_bytes": doc_bytes, "value_bytes_by_field": by, "values_by_field": values})
 }
 
-/// The texts of the span index that are cut into pieces (ANU-72; only a store written with the test switch
-/// `testing::CUT_TEXTS` has any): for the input and for the output, how many texts have a recipe, how many pieces
-/// they have, and how many of these texts are one piece. From the columns `r_in` and `r_out`, of the live spans.
+/// The texts of the span index with a recipe (ANU-72; a store written with `Options::pieces` has them, and from
+/// change 3b-2 on only a text with a pointer has a recipe, docs/DESIGN-PIECES.md 2.2): for the input and for the
+/// output, how many texts have a recipe, how many pieces they have, and how many of these texts are one piece. From
+/// the columns `r_in` and `r_out`, of the live spans.
 fn cut_texts(s: &Searcher) -> Value {
     let mut by = Map::new();
     for name in [f::PIECE_COLUMNS[4], f::PIECE_COLUMNS[5]] {
@@ -586,4 +587,36 @@ fn reindex() {
         "store": dir, "spans": st.span_count(),
         "index_options": rows.into_iter().collect::<Map<String, Value>>(),
     }));
+}
+
+/// `DISK_STORE=<store> DISK_CONTROL=<store> [DISK_OUT=<file>]`: the export of a store and the export of its control
+/// store (the same spans with `Options::pieces` off) hold the same lines (ANU-72 change 3b-2: every text reads back
+/// whole). Each line is known by a hash and its length; the lists are sorted (copies with one start come in no
+/// promised order, D144). Counts and the verdict only: no text.
+#[test]
+#[ignore]
+fn same_export() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let lines = |dir: &str| -> Vec<(u64, usize)> {
+        let st = Store::open(dir, Options { read_only: true, ..Default::default() }).unwrap();
+        let mut out = Vec::new();
+        for chunk in st.export(&crate::ExportQuery::default()).unwrap() {
+            for line in chunk.unwrap().lines() {
+                let mut h = DefaultHasher::new(); // fixed keys: the same in both lists
+                line.hash(&mut h);
+                out.push((h.finish(), line.len()));
+            }
+        }
+        out.sort_unstable();
+        out
+    };
+    let (a, b) = (lines(&env("DISK_STORE")), lines(&env("DISK_CONTROL")));
+    let same = a == b;
+    let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count() + a.len().abs_diff(b.len());
+    out(&json!({
+        "what": "The export of a store with pieces and of its control store with none: the same lines (crates/core/src/disk.rs, test `same_export`). Lines compared by a hash and their length, sorted. No text.",
+        "lines": [a.len(), b.len()], "bytes": [a.iter().map(|x| x.1 as u64).sum::<u64>(), b.iter().map(|x| x.1 as u64).sum::<u64>()],
+        "same": same, "places_that_differ": differ,
+    }));
+    assert!(same, "the exports differ in {differ} places");
 }
