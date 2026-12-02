@@ -600,3 +600,111 @@ fn an_owner_moves_to_another_hour() -> Result<()> {
     }
     Ok(())
 }
+
+/// The calls of `a_batch_with_a_pointer_another_trace_and_an_owner_update`: the first commit, and the batch. The
+/// batch: Q points to O (trace t, hour 0), y is of another trace, then O itself is written again (a hard case of row
+/// 1: O is POINTED by P and by Q). `two`: the batch also writes O2 again (pointed by P2, hour 1): two dirty hours.
+fn batch_calls(two: bool) -> (Vec<Span>, Vec<Span>) {
+    let (a, b) = (words("a", 1500), words("b", 1500));
+    let session = |mut s: Span, id: &str| {
+        s.session_id = Some(id.into());
+        s.input_tokens = 7;
+        s
+    };
+    let first = vec![
+        session(sp("t", "O", 1_000, &a, ""), "s1"),
+        sp("t", "P", 1_100, &format!("{a}{}", words("p", 30)), ""),
+        sp("t", "O2", HOUR + 1_000, &b, ""),
+        sp("t", "P2", HOUR + 1_100, &format!("{b}{}", words("q", 30)), ""),
+        session(sp("u", "x", 2_000, &words("u", 300), ""), "s2"),
+    ];
+    let mut batch = vec![
+        sp("t", "Q", 1_200, &format!("{a}{}", words("r", 30)), ""),
+        session(sp("v", "y", 3_000, &words("v", 300), ""), "s2"),
+        session(sp("t", "O", 1_000, &a, "the owner again"), "s1"),
+    ];
+    if two {
+        batch.push(sp("t", "O2", HOUR + 1_000, &b, "the second owner again"));
+    }
+    (first, batch)
+}
+
+/// The child half of `a_batch_with_a_pointer_another_trace_and_an_owner_update`. Does nothing unless that test
+/// started it.
+#[test]
+fn a_batch_with_a_pointer_another_trace_and_an_owner_update_child() -> Result<()> {
+    let Ok(dir) = std::env::var("MAGPIE_POINTERS_CHILD_DIR") else { return Ok(()) };
+    let durability = if std::env::var("MAGPIE_POINTERS_CHILD_DURABILITY").as_deref() == Ok("disk") { Durability::Disk } else { Durability::Os };
+    let (first, batch) = batch_calls(std::env::var_os("MAGPIE_POINTERS_CHILD_TWO").is_some());
+    let st = Store::open(&dir, Options { pieces: true, durability, ..manual() })?;
+    st.write(first)?;
+    st.commit()?;
+    st.upsert(batch)?;
+    testing::ABORT_BETWEEN_COMMITS.store(true, std::sync::atomic::Ordering::Relaxed);
+    st.commit()?;
+    unreachable!("the commit did not stop the process");
+}
+
+/// 12.2: a batch with a pointer, a span of another trace and the update of the owner the pointer names, in one
+/// commit that is killed between its two commits (the traces index has it, the span index does not); and again with
+/// two dirty hours in the batch. After the reopen (the repair, then the replay of the write log with its rebuild):
+/// every read, the sessions and the saved sums are those of a control store that got the same calls with pieces off
+/// and no crash; the invariants hold; a read-only open sees the same; `on_commit` gets the next commit point, and
+/// its files are there.
+#[test]
+fn a_batch_with_a_pointer_another_trace_and_an_owner_update() -> Result<()> {
+    for (durability, two) in [("os", false), ("disk", false), ("os", true), ("disk", true)] {
+        let tag = format!("batch-crash-{durability}-{}", if two { "two" } else { "one" });
+        let d = dir(&tag);
+        let out = std::process::Command::new(std::env::current_exe()?)
+            .args(["a_batch_with_a_pointer_another_trace_and_an_owner_update_child", "--exact", "--test-threads=1", "--nocapture"])
+            .env("MAGPIE_POINTERS_CHILD_DIR", &d)
+            .env("MAGPIE_POINTERS_CHILD_DURABILITY", durability)
+            .envs(two.then_some(("MAGPIE_POINTERS_CHILD_TWO", "1")))
+            .output()?;
+        assert!(!out.status.success(), "{tag}: the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+        testing::READ_WAIT_MS.store(200, std::sync::atomic::Ordering::Relaxed);
+        assert!(Store::open(&d, Options { read_only: true, ..Default::default() }).is_err(), "{tag}: read-only opened a half-done commit");
+        let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+        assert!(testing::rebuild_counts(&st)[10] >= 1 + two as u64, "{tag}: the replay rebuilt the dirty hours: {:?}", testing::rebuild_counts(&st));
+        let c = dir(&format!("{tag}-control"));
+        let control = Store::open(&c, manual())?;
+        let (first, batch) = batch_calls(two);
+        control.write(first)?;
+        control.commit()?;
+        control.upsert(batch)?;
+        control.commit()?;
+        let stores = [st, control];
+        check(&stores, &tag, &[Text::phrase("aw2 aw3"), Text::words("again"), Text::prefix("rw1"), Text::contains("w29 b")])?;
+        let other = |st: &Store| -> Result<String> {
+            let sessions = st.find_sessions(&SessionQuery { limit: 100, ..Default::default() })?;
+            let sums = st.aggregate(&Filter::default(), GroupBy::Time { bucket_ms: HOUR }, &[Metric::InputTokens, Metric::ErrorCount])?;
+            Ok(format!("{sessions:?} {:?} {:?} {sums:?}", st.get_session("s1")?, st.get_session("s2")?))
+        };
+        assert_eq!(other(&stores[0])?, other(&stores[1])?, "{tag}: the sessions and the saved sums");
+        for t in ["t", "u", "v"] {
+            assert_eq!(stores[0].get_trace(t)?, stores[1].get_trace(t)?, "{tag}: trace {t}");
+        }
+        // `on_commit` gives the point of now at once, then the point of each commit: its files are there when the
+        // hook runs (a merge may take them away after).
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (keep, root) = (got.clone(), d.clone());
+        stores[0].on_commit(move |cp| {
+            let files = cp.files().unwrap();
+            keep.lock().unwrap().push(!files.is_empty() && files.iter().all(|f| root.join(f).exists()));
+        })?;
+        stores[0].write(vec![sp("w", "z", 4_000, "after the crash", "")])?;
+        stores[0].commit()?;
+        assert_eq!(*got.lock().unwrap(), [true, true], "{tag}: the commit points after the reopen, and their files");
+        let [st, control] = stores;
+        let spans = st.span_count();
+        st.close()?;
+        let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+        assert_eq!((ro.span_count(), ro.get_span("t", "Q")?.map(|s| s.input)), (spans, Some(format!("{}{}", words("a", 1500), words("r", 30)))), "{tag}: read-only");
+        drop(ro);
+        control.close()?;
+        std::fs::remove_dir_all(&d)?;
+        std::fs::remove_dir_all(&c)?;
+    }
+    Ok(())
+}
