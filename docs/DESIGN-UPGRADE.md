@@ -99,7 +99,7 @@ Schema 11 stays. No new column, no new stored value, no payload field. (Version 
 - **Rule 2 is worked out when the summary is made, not in `Least::add`.** A `Least` keeps "the first that came" and the count `n` as before, and nothing more (no fact part per pick: it would be copied at every take of a pick, and a pick takes often, for example the output pick of spans that come in time order). `Running::summary` gets every span of a span id from the writer's facts (`Facts::copies`; a big trace: its table of places) and asks for them only for a pick with `n > 1`. So a store with no copies does no new compare at all.
 - **The copy taken is named by more than (span id, start).** The root pick has the root flag in its key, the output pick the end, the input pick neither; two copies with one start and another root flag or end were each alone on their keys, and the read of the text at a commit (first live document with that span id and start) could take the other one. A `Source` now has the root flag and the end of its copy; the commit's read (`query::Of::One`) asks for them; the text of the last commit is taken again only for the same copy (`Source::is`). For a pick with `n > 1` and copies of an earlier commit equal in the fact part, `Of::Tied` reads every live copy with that start.
 - **Rule 1 is "starts with" first (the brief's decision 1).** The long preview reads the first live copy with the text, as before; if it starts with the kept preview, done (the normal case: one compare of at most 200 characters on a text already read, no walk to the last segment). Only if not: every live copy, those that start with the kept preview, the least by the copy order; none is an error. Steps 3 to 4 of rule 1 below (the key of the pick) are not built.
-- **Rule 3, lists of rows.** Checked in the gate: `trace_spans` and `search_query` give every copy, in no promised order among one key, and a page that ended between copies could give one copy twice and skip the other (two copies with other content). `TopByTime::finish` now breaks the tie by the place of the document (D143): one order on every page of one commit.
+- **Rule 3, lists of rows.** Checked in the gate: `trace_spans` and `search_query` give every copy, in no promised order among one key, and a page that ended between copies could give one copy twice and skip the other (two copies with other content). `TopByTime::finish` now orders the copies of a key by the copy order of their stored values (D143; the review of gate T showed that an order by the place of the document changes with a background merge, with no new commit): one order on every page of one commit, whatever a merge does.
 - **`export` and `import` are not changed** (open question 8, the brief's decision 2).
 
 ### The honest answer first
@@ -175,7 +175,7 @@ The read (`stored_texts`, for `Store::trace_texts`):
 
 ### Rule 3. Every other place
 
-**Built:** `get_span` and `get_trace` as below. `trace_spans`: checked; every copy is a row, in no promised order, one order on every page of one commit (D143). `export`: no change.
+**Built:** `get_span` and `get_trace` as below. `trace_spans` and `search_query`: checked; every copy is a row, the copies of a key by the copy order (D143). `export`: no change.
 
 | Place | What changes |
 |---|---|
@@ -465,6 +465,8 @@ On the 10 M span store of the scale harness: a rebuild (the time of each state, 
 ## Not covered, backlog (ANU-81)
 
 One line each. No mechanism.
+
+- Gate T, the work for a run of k copies of one key: `get_trace` (and `least_copy`) makes the keys of the copies again for each place, k(k+1)/2 keys with the export line of each (the review of gate T, by reading the code). The pages of a list make each key once (`order_copies`). Not measured; Linear ANU-81.
 
 - Gate T, the limit of "starts with" first (D142): copies of one span id whose texts are equal in their first 200 characters and differ after can give a long preview of either copy, by the order of the index.
 - Gate T, `export` (open question 8): copies with one start come in no promised order; an export and an import keeps one copy of such a pair, which one is not promised (`import.rs`).
