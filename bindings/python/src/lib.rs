@@ -169,14 +169,16 @@ fn out(v: impl Serialize) -> Res<String> {
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
-fn parse<T: DeserializeOwned>(arg: &str) -> Res<T> {
-    serde_json::from_str(arg).map_err(|e| e.to_string())
+/// A JSON text of the caller -> a typed value. `internals::read_json`: a deep text needs no stack of this thread
+/// (F65).
+fn parse<T: DeserializeOwned + Send>(arg: &str) -> Res<T> {
+    magpiedb::internals::read_json(arg.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The one reader of the
 /// engine for this: the array is parsed straight to `T` (twice as fast as through `Value`, and no value changes
 /// on the way); only a failed parse is done again, item by item, to find the item.
-fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
+fn items<T: DeserializeOwned + Send>(arg: &str, what: &str) -> Res<Vec<T>> {
     magpiedb::internals::items(arg, what)
 }
 

@@ -195,8 +195,10 @@ fn out(v: impl Serialize) -> Res<String> {
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
-fn parse<T: DeserializeOwned>(arg: &str) -> Res<T> {
-    serde_json::from_str(arg).map_err(|e| e.to_string())
+/// A JSON text of the caller -> a typed value. `internals::read_json`: a deep text needs no stack of this thread
+/// (F65).
+fn parse<T: DeserializeOwned + Send>(arg: &str) -> Res<T> {
+    magpiedb::internals::read_json(arg.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// JavaScript numbers hold integers exactly only up to 2^53. A sum above that would come back rounded: refuse it
@@ -223,7 +225,7 @@ fn session_exact(r: &mc::SessionRef) -> Res<()> {
 
 /// A JSON array -> core values. The error names the item: `span 3: unknown field ...`. The one reader of the
 /// engine for this (straight into the values, never through `serde_json::Value`: see there).
-fn items<T: DeserializeOwned>(arg: &str, what: &str) -> Res<Vec<T>> {
+fn items<T: DeserializeOwned + Send>(arg: &str, what: &str) -> Res<Vec<T>> {
     mc::internals::items(arg, what)
 }
 

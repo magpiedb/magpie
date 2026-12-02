@@ -59,6 +59,65 @@ pub(crate) fn deeper_than(v: &Value, max: usize) -> bool {
     false
 }
 
+/// The reader of `serde_json` stops at this level of a text: it reads 127 levels, and the 128th `[` or `{` is the
+/// error "recursion limit exceeded" (`remaining_depth` and `check_recursion!` in `de.rs` of 1.0.154).
+pub(crate) const READER_DEPTH: usize = 128;
+
+/// A text of a caller up to this many levels is read on the caller's thread: at most 16 levels of the type that
+/// needs the most stack per level (`not` of a trace filter: more than 16 and at most 24 KiB a level in a debug
+/// build, F62) take at most 384 KiB there. A deeper text is read on a thread of its own (`TEXT_STACK`).
+const INLINE_DEPTH: usize = 16;
+
+/// The stack of the thread that reads a deeper text. The reader stops at 128 levels, and 127 levels of `not`
+/// took at most 3 MiB in a debug build (F62); the same number as the thread that reads the write log at `open`.
+const TEXT_STACK: usize = 16 << 20;
+
+/// How deep the lists and objects of a JSON text are in each other, and where the first `[` or `{` is that is at
+/// `READER_DEPTH` (line from 1, column in bytes from 1). A loop over
+/// the bytes: a text in quotes is passed over, with its escapes. For every part of a text that the reader takes,
+/// this is the depth that the reader reaches, so the reader never goes deeper than this count.
+pub(crate) fn text_depth(text: &[u8]) -> (usize, Option<(usize, usize)>) {
+    let (mut depth, mut deepest, mut in_text, mut escaped) = (0usize, 0usize, false, false);
+    let (mut line, mut line_start, mut too_deep) = (1usize, 0usize, None);
+    for (i, &b) in text.iter().enumerate() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if in_text => escaped = true,
+            b'"' => in_text = !in_text,
+            b'\n' => (line, line_start) = (line + 1, i + 1),
+            b'[' | b'{' if !in_text => {
+                depth += 1;
+                deepest = deepest.max(depth);
+                if depth >= READER_DEPTH && too_deep.is_none() {
+                    too_deep = Some((line, i + 1 - line_start));
+                }
+            }
+            b']' | b'}' if !in_text => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    (deepest, too_deep)
+}
+
+/// Reads a JSON text that comes from outside the process (a request of the server, a call of a package, a line
+/// of an import) into a typed value with the reader of `serde_json`, and never needs more stack of the caller's
+/// thread than `INLINE_DEPTH` levels take. The reader calls itself for each level of the text, and 127 levels of
+/// `not` of a trace filter needed more than 2 MiB in a debug build: a tokio thread of `magpie-server` and of the
+/// Node package has 2 MiB, and a stack overflow ends the process (F65). So the levels are counted first, with a
+/// loop: a text that the reader would stop in is the error of the reader at once, and a text deeper than
+/// `INLINE_DEPTH` is read on a thread of its own with `TEXT_STACK`.
+pub(crate) fn read<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<T> {
+    use serde::de::Error;
+    match text_depth(text) {
+        (_, Some((line, column))) => Err(serde_json::Error::custom(format!("recursion limit exceeded at line {line} column {column}"))),
+        (depth, None) if depth <= INLINE_DEPTH => serde_json::from_slice(text),
+        _ => std::thread::scope(|s| match std::thread::Builder::new().name("magpie-json".into()).stack_size(TEXT_STACK).spawn_scoped(s, || serde_json::from_slice(text)) {
+            Ok(reader) => reader.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(e) => Err(serde_json::Error::custom(format!("cannot start a thread to read a JSON text: {e}"))),
+        }),
+    }
+}
+
 /// Lets a JSON value go level by level, with a work list. The value's own drop calls itself for each level, so the
 /// drop of a value 200,000 levels deep ends the process (a stack overflow). For a value that the store took over
 /// and refuses (`Store::add`): the error must reach the caller.

@@ -285,19 +285,20 @@ impl Drop for TempDir {
 fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
     let mut refused = Vec::new();
     match format {
-        Format::Magpie => match serde_json::from_str::<Span>(line) {
+        // `read_json`: a deep line needs no stack of the thread of the import (F65).
+        Format::Magpie => match magpiedb::internals::read_json::<Span>(line.as_bytes()) {
             Ok(s) => {
                 s.validate().map_err(|e| e.to_string())?;
                 add(s.started_at, s.trace_id, false, line.to_string()); // the line as it is: pass 2 reads it again
             }
-            Err(not_span) => match serde_json::from_str::<Score>(line) {
+            Err(not_span) => match magpiedb::internals::read_json::<Score>(line.as_bytes()) {
                 Ok(s) => add(s.at, s.trace_id, true, line.to_string()),
                 Err(not_score) => return Err(not_magpie(line, &not_span, &not_score)),
             },
         },
         Format::Otlp => {
             // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
-            let req: ExportTraceServiceRequest = serde_json::from_str(line).map_err(|e| format!("not an OTLP/JSON trace request: {e}"))?;
+            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {e}"))?;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
