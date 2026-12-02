@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'fts5-os'] = process.argv.slice(2);
 const vm = /^(fts5|fts5c0)-(os|disk)$/.exec(variant);
@@ -101,18 +101,19 @@ const fts = w => `"${w}"`;
 const match = 'id in (select rowid from spans_fts where spans_fts match ?)';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: () => {
     const [r] = rows('select count(*) n from spans_fts where spans_fts match ?', [fts(RARE)]);
-    return [r.n === truth.q1_rare_spans, `count=${r.n}`];
+    return () => [r.n === truth.q1_rare_spans, `count=${r.n}`];
   },
   Q2: () => {
-    const r = rows(`select spanId from spans where ${match} order by startedAt desc, spanId limit 50`, [fts(COMMON)]);
-    return [same(r.map(x => x.spanId), truth.q2_newest50), `rows=${r.length}`];
+    const ids = rows(`select spanId from spans where ${match} order by startedAt desc, spanId limit 50`, [fts(COMMON)]).map(x => x.spanId);
+    return () => [same(ids, truth.q2_newest50), `rows=${ids.length}`];
   },
   Q3: () => {
     const [r] = rows('select count(*) n from spans_fts where spans_fts match ?', [fts(PHRASE)]);
-    return [r.n === truth.q3_phrase_spans, `count=${r.n}`];
+    return () => [r.n === truth.q3_phrase_spans, `count=${r.n}`];
   },
   Q4: () => {
     const times = [], got = [];
@@ -124,50 +125,37 @@ const Q = {
       times.push(ms(t0));
       got.push(r);
     }
-    // Checked after the timed part: all 14 fields of every span (bench/fair.mjs).
-    const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
     times.sort((a, b) => a - b);
-    return [!bad, bad ? bad[1] : `payload_chars=${bytes}`, times[times.length >> 1]];
+    // Checked after the timed part: all 14 fields of every span (bench/fair.mjs).
+    return { ms: times[times.length >> 1], check: () => {
+      const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
+      return [!bad, bad ? bad[1] : `payload_chars=${bytes}`];
+    } };
   },
   Q5: () => {
-    const r = rows(`select traceId from spans where spanType = 'agent_run' and userId = ? order by startedAt desc, traceId limit 50`, [Q5_USER]);
-    return [same(r.map(x => x.traceId), truth.q5_newest50), `rows=${r.length}`];
+    const ids = rows(`select traceId from spans where spanType = 'agent_run' and userId = ? order by startedAt desc, traceId limit 50`, [Q5_USER]).map(x => x.traceId);
+    return () => [same(ids, truth.q5_newest50), `rows=${ids.length}`];
   },
   Q6: () => {
     const r = rows(`select model, sum(inputTokens + outputTokens) n from spans where spanType = 'model_generation' and startedAt >= ? group by 1`, [AGG_FROM]);
     const got = Object.fromEntries(r.map(x => [x.model, Number(x.n)]));
-    return [Object.entries(truth.q6_tokens_by_model).every(([k, v]) => got[k] === v) && r.length === Object.keys(truth.q6_tokens_by_model).length, `groups=${r.length}`];
+    return () => [sameSums(got, r.length, truth.q6_tokens_by_model), `groups=${r.length}`];
   },
   Q7: () => {
     const m = `from spans r where r.spanType = 'agent_run'
       and r.traceId in (select traceId from spans where spanType = 'tool_call' and error is not null)
       and r.traceId in (select traceId from spans where spanType = 'model_generation' and model = ?)`;
     const [n] = rows(`select count(*) n ${m}`, [Q7_MODEL]);
-    const r = rows(`select r.traceId ${m} order by r.startedAt desc, r.traceId limit 50`, [Q7_MODEL]);
-    return [n.n === truth.q7_traces && same(r.map(x => x.traceId), truth.q7_newest50), `count=${n.n}`];
+    const ids = rows(`select r.traceId ${m} order by r.startedAt desc, r.traceId limit 50`, [Q7_MODEL]).map(x => x.traceId);
+    return () => [n.n === truth.q7_traces && same(ids, truth.q7_newest50), `count=${n.n}`];
   },
   Q8: () => {
     const [r] = rows(`select count(*) n from spans where ${match} and spanType = 'tool_call' and startedAt >= ?`, [fts(COMMON), AGG_FROM]);
-    return [r.n === truth.q8_spans, `count=${r.n}`];
+    return () => [r.n === truth.q8_spans, `count=${r.n}`];
   },
 };
 
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 200)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    ok &&= res[0];
-    note = res[1];
-  }
-  queries[id] = { ok, cold_ms: +runs[0].toFixed(3), warm_ms: runs.slice(1).map(x => +x.toFixed(3)), note };
-  const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[3];
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, note);
-}
+const queries = await runQueries(Q);
 const ing = JSON.parse(fs.readFileSync(`${dbFile}.ingest.json`, 'utf8'));
 const [{ v }] = rows('select sqlite_version() v');
 const compileOptions = rows('pragma compile_options').map(x => x.compile_options);

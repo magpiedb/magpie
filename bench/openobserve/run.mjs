@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
-import { resultFile as fairResultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'fts'] = process.argv.slice(2);
 if (variant !== 'fts') throw new Error(`unknown variant ${variant}`);
@@ -102,22 +102,23 @@ const word = w => `match_all('${q(w)}')`;
 const phrase = p => `match_all('${q(p)}') and (str_match(input, '${q(p)}') or str_match(output, '${q(p)}'))`;
 const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
   'inputTokens', 'outputTokens', 'error', 'input', 'output'];
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: async () => {
     const [r] = await search(`select count(*) c from spans where ${word(RARE)}`);
-    return [r.c === truth.q1_rare_spans, `count=${r.c}`];
+    return () => [r.c === truth.q1_rare_spans, `count=${r.c}`];
   },
   Q2: async () => {
-    const r = await search(`select spanid, startedat from spans where ${word(COMMON)} order by startedat desc, spanid asc limit 50`, 50);
-    return [same(r.map(x => x.spanid), truth.q2_newest50), `rows=${r.length}`];
+    const ids = (await search(`select spanid, startedat from spans where ${word(COMMON)} order by startedat desc, spanid asc limit 50`, 50)).map(x => x.spanid);
+    return () => [same(ids, truth.q2_newest50), `rows=${ids.length}`];
   },
   Q3: async () => {
     const [r] = await search(`select count(*) c from spans where ${phrase(PHRASE)}`);
-    return [r.c === truth.q3_phrase_spans, `count=${r.c}`];
+    return () => [r.c === truth.q3_phrase_spans, `count=${r.c}`];
   },
   Q4: async () => {
     const times = [], got = [];
-    let ok = true, bytes = 0, why = '';
+    let bytes = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
       const r = await search(`select * from spans where traceid = '${q(t.traceId)}'`, 10000);
@@ -125,53 +126,41 @@ const Q = {
       times.push(ms(t0));
       got.push([r, t]);
     }
-    for (const [r, t] of got) { // outside the timed part: all 14 fields (the server lowercases field names and drops null fields)
-      const [good, w] = checkQ4Trace(r.map(x => Object.fromEntries(FIELDS.map(k => [k, x[k.toLowerCase()]]))), t);
-      if (!good && ok) why = w;
-      ok &&= good;
-    }
     times.sort((a, b) => a - b);
-    return [ok, `payload_chars=${bytes}${why && ' ' + why}`, times[times.length >> 1]];
+    return { ms: times[times.length >> 1], check: () => {
+      let ok = true, why = '';
+      for (const [r, t] of got) { // outside the timed part: all 14 fields (the server lowercases field names and drops null fields)
+        const [good, w] = checkQ4Trace(r.map(x => Object.fromEntries(FIELDS.map(k => [k, x[k.toLowerCase()]]))), t);
+        if (!good && ok) why = w;
+        ok &&= good;
+      }
+      return [ok, `payload_chars=${bytes}${why && ' ' + why}`];
+    } };
   },
   Q5: async () => {
-    const r = await search(`select traceid, startedat from spans where spantype = 'agent_run' and userid = '${q(Q5_USER)}' order by startedat desc, traceid asc limit 50`, 50);
-    return [same(r.map(x => x.traceid), truth.q5_newest50), `rows=${r.length}`];
+    const ids = (await search(`select traceid, startedat from spans where spantype = 'agent_run' and userid = '${q(Q5_USER)}' order by startedat desc, traceid asc limit 50`, 50)).map(x => x.traceid);
+    return () => [same(ids, truth.q5_newest50), `rows=${ids.length}`];
   },
   Q6: async () => {
     const r = await search(`select model, sum(inputtokens + outputtokens) n from spans where spantype = 'model_generation' and startedat >= ${AGG_FROM} group by model`);
     const got = Object.fromEntries(r.map(x => [x.model, Number(x.n)]));
-    return [Object.entries(truth.q6_tokens_by_model).every(([k, v]) => got[k] === v) && r.length === Object.keys(truth.q6_tokens_by_model).length, `groups=${r.length}`];
+    return () => [sameSums(got, r.length, truth.q6_tokens_by_model), `groups=${r.length}`];
   },
   Q7: async () => {
     const m = `from spans where spantype = 'agent_run'
       and traceid in (select traceid from spans where spantype = 'tool_call' and error is not null)
       and traceid in (select traceid from spans where spantype = 'model_generation' and model = '${q(Q7_MODEL)}')`;
     const [n] = await search(`select count(*) c ${m}`);
-    const r = await search(`select traceid, startedat ${m} order by startedat desc, traceid asc limit 50`, 50);
-    return [n.c === truth.q7_traces && same(r.map(x => x.traceid), truth.q7_newest50), `count=${n.c}`];
+    const ids = (await search(`select traceid, startedat ${m} order by startedat desc, traceid asc limit 50`, 50)).map(x => x.traceid);
+    return () => [n.c === truth.q7_traces && same(ids, truth.q7_newest50), `count=${n.c}`];
   },
   Q8: async () => {
     const [r] = await search(`select count(*) c from spans where ${word(COMMON)} and spantype = 'tool_call' and startedat >= ${AGG_FROM}`);
-    return [r.c === truth.q8_spans, `count=${r.c}`];
+    return () => [r.c === truth.q8_spans, `count=${r.c}`];
   },
 };
 
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = await fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 200)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    ok &&= res[0];
-    note = res[1];
-  }
-  queries[id] = { ok, cold_ms: +runs[0].toFixed(3), warm_ms: runs.slice(1).map(x => +x.toFixed(3)), note };
-  const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[3];
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, note);
-}
+const queries = await runQueries(Q);
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 queries.Q3.note += '; match_all = AND of the 3 whole words (any order), then str_match = literal case-sensitive substring of the raw input/output: exact for this data (truth counts substrings too), not a token phrase query';
 // The version the server reports: GET /api/{org}/config (src/api/management/src/request/status/mod.rs at v1.2.0, ConfigResponse.version).

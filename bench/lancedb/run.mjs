@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
-import { checkQ4Trace, useQ4Ref, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
+import { runQueries, checkQ4Trace, useQ4Ref, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (variant !== 'default') throw new Error(`unknown variant ${variant}`);
@@ -113,20 +113,22 @@ const all = async (query, where, cols) => {
 const word = w => new lancedb.MultiMatchQuery(w, ['input', 'output']); // OR over both columns, one query
 const phrase = p => new lancedb.BooleanQuery([[lancedb.Occur.Should, new lancedb.PhraseQuery(p, 'input')], [lancedb.Occur.Should, new lancedb.PhraseQuery(p, 'output')]]);
 
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: async () => {
     const n = (await (await all(word(RARE), null, [])).toArray()).length;
-    return [n === truth.q1_rare_spans, `FTS MultiMatch input|output, k=rows: the count is the length of the list of every ranked match (no count API over FTS); count=${n} want ${truth.q1_rare_spans}`];
+    return () => [n === truth.q1_rare_spans, `FTS MultiMatch input|output, k=rows: the count is the length of the list of every ranked match (no count API over FTS); count=${n} want ${truth.q1_rare_spans}`];
   },
   Q2: async () => {
     // Sort in engine over ALL matches (k=rows), take the first 50 in the client.
     const r = (await (await all(word(COMMON), null, ['spanId', 'startedAt'])).orderBy(newest('spanId')).toArray()).slice(0, 50);
-    return [same(ids(r, 'spanId'), truth.q2_newest50), `FTS k=rows (every ranked match) + engine orderBy, first 50 in client; rows=${r.length}`];
+    const got = ids(r, 'spanId');
+    return () => [same(got, truth.q2_newest50), `FTS k=rows (every ranked match) + engine orderBy, first 50 in client; rows=${got.length}`];
   },
   Q3: async () => {
     // PhraseQuery takes one column: BooleanQuery SHOULD(phrase on input, phrase on output) = OR in one query.
     const n = (await (await all(phrase(PHRASE), null, [])).toArray()).length;
-    return [n === truth.q3_phrase_spans, `FTS field-specific PhraseQuery (positions) per column, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q3_phrase_spans}`];
+    return () => [n === truth.q3_phrase_spans, `FTS field-specific PhraseQuery (positions) per column, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q3_phrase_spans}`];
   },
   Q4: async () => {
     const times = [], got = [];
@@ -138,21 +140,21 @@ const Q = {
       times.push(ms(t0));
       got.push(r);
     }
-    // Strong check (bench/fair.mjs), outside every timed interval.
-    const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
     times.sort((a, b) => a - b);
-    return [!bad, bad ? bad[1] : `median ms over ${truth.q4_traces.length} traces, all columns; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars=${chars}`, times[times.length >> 1]];
+    // Strong check (bench/fair.mjs), outside every timed interval.
+    return { ms: times[times.length >> 1], check: () => {
+      const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
+      return [!bad, bad ? bad[1] : `median ms over ${truth.q4_traces.length} traces, all columns; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars=${chars}`];
+    } };
   },
   Q5: async () => {
     // startedAt must be in select: orderBy+limit without it fails in 0.41 ("TakeExec requires ... _rowid").
     const r = await tbl.query().where(`spanType = 'agent_run' AND userId = ${q(Q5_USER)}`).select(['traceId', 'startedAt'])
       .orderBy(newest('traceId')).limit(50).toArray();
-    return [same(ids(r, 'traceId'), truth.q5_newest50), `rows=${r.length}`];
+    const got = ids(r, 'traceId');
+    return () => [same(got, truth.q5_newest50), `rows=${got.length}`];
   },
-  // Q6: the OSS Node query API has filter/select/orderBy/limit, no GROUP BY or SUM (docs: https://docs.lancedb.com/oss/v0-41-0/indexing/scalar-index.md,
-  // SQL is Enterprise only: https://docs.lancedb.com/oss/v0-41-0/basics/sql.md). The only way is to read the tokens of every qualifying span into
-  // JS and sum there: SPEC "Rules" calls that not supported (the harness must not read the spans themselves to compute an answer).
-  Q6: null,
+  // Q6: declared unsupported below (runQueries `unsupported`).
   Q7: async () => {
     // No joins: 3 queries. A = traces with a failed tool_call; B = A ∩ traces with a Q7_MODEL generation (A pushed as IN list);
     // count = |B|; newest 50 roots among B sorted in engine.
@@ -160,38 +162,24 @@ const Q = {
     const b = a.length ? [...new Set(ids(await tbl.query().where(`spanType = 'model_generation' AND model = ${q(Q7_MODEL)} AND traceId IN ${inList(a)}`).select(['traceId']).toArray(), 'traceId'))] : [];
     const r = b.length ? await tbl.query().where(`spanType = 'agent_run' AND traceId IN ${inList(b)}`).select(['traceId', 'startedAt'])
       .orderBy(newest('traceId')).limit(50).toArray() : [];
-    return [b.length === truth.q7_traces && same(ids(r, 'traceId'), truth.q7_newest50),
-      `client_side: 3 engine calls (traceIds of failed tool_call spans; traceIds of Q7_MODEL generations IN that list; the newest 50 roots IN the result, sorted in the engine), distinct sets and the count in JS; count=${b.length} want ${truth.q7_traces}`];
+    const got = ids(r, 'traceId');
+    return () => [b.length === truth.q7_traces && same(got, truth.q7_newest50), `count=${b.length} want ${truth.q7_traces}`];
   },
   Q8: async () => {
     // Filters are an index prefilter on the FTS search (plan: ScalarIndexQuery on spanType bitmap + startedAt btree).
     const n = (await (await all(word(COMMON), `spanType = 'tool_call' AND startedAt >= ${AGG_FROM}`, [])).toArray()).length;
-    return [n === truth.q8_spans, `FTS + index prefilter, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q8_spans}`];
+    return () => [n === truth.q8_spans, `FTS + index prefilter, k=rows: count = length of every ranked match (no count API over FTS); count=${n} want ${truth.q8_spans}`];
   },
 };
 
-const median = xs => [...xs].sort((a, b) => a - b)[xs.length >> 1];
-const r2 = x => +x.toFixed(2);
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  if (!fn) {
-    queries[id] = { ok: false, cold_ms: null, warm_ms: [], note: 'not supported: LanceDB OSS 0.41 Node has no grouped sum (query API: filter, select, orderBy, limit; SQL is Enterprise only). Summing in the harness would read every model_generation span (model, inputTokens, outputTokens) into JS: SPEC Rules call that not supported.' };
-    console.log(id, 'n/a', queries[id].note);
-    continue;
-  }
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = await fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 300)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    if (!res[0]) { ok = false; note = res[1]; } else if (ok) note = res[1];
-  }
-  note += '. cold = 1st run in a new process, OS cache may be warm';
-  queries[id] = { ok, cold_ms: r2(runs[0]), warm_ms: runs.slice(1).map(r2), median_warm_ms: r2(median(runs.slice(1))), note, ...(id === 'Q7' ? { client_side: true } : {}) };
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${queries[id].median_warm_ms}ms`, note);
-}
+const queries = await runQueries(Q, {
+  digits: 2,
+  // The OSS Node query API has filter/select/orderBy/limit, no GROUP BY or SUM (docs: https://docs.lancedb.com/oss/v0-41-0/indexing/scalar-index.md,
+  // SQL is Enterprise only: https://docs.lancedb.com/oss/v0-41-0/basics/sql.md). The only way is to read the tokens of every qualifying span into
+  // JS and sum there: SPEC "Rules" calls that not supported (the harness must not read the spans themselves to compute an answer).
+  unsupported: { Q6: 'LanceDB OSS 0.41 Node has no grouped sum (query API: filter, select, orderBy, limit; SQL is Enterprise only). Summing in the harness would read every model_generation span (model, inputTokens, outputTokens) into JS: SPEC Rules call that not supported.' },
+  extra: { Q7: { client_side: true, note: 'client_side: 3 engine calls (traceIds of failed tool_call spans; traceIds of Q7_MODEL generations IN that list; the newest 50 roots IN the result, sorted in the engine), distinct sets and the count in JS. cold = 1st run in a new process, OS cache may be warm' } },
+});
 const ing = JSON.parse(fs.readFileSync(ingestFile, 'utf8'));
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'lancedb', variant, profile, version: VERSION, settings: SETTINGS,

@@ -40,6 +40,18 @@ expect(q4({ inputTokens: [1] }) === false, 'Q4: an array is not an integer');
 expect(q4({ input: 'hello wored' }) === false, 'Q4: a changed letter of the same length fails');
 expect(q4({ model: '' }) === false, 'Q4: an empty string is not null');
 
+// runQueries: the clock stops before the check. A check that takes 100 ms must not show in the time.
+const wait = n => { const end = performance.now() + n; while (performance.now() < end); };
+const all8 = f => Object.fromEntries(fair.QUERY_IDS.map(id => [id, f]));
+{
+  const qs = await fair.runQueries(all8(async () => () => { wait(100); return [true, 'ok']; }), { runs: 2 });
+  expect(Object.values(qs).every(q => q.ok && q.cold_ms < 50 && q.warm_ms[0] < 50), 'runQueries: a 100 ms check is not in the time');
+  const q4 = await fair.runQueries({ ...all8(async () => () => [true, '']), Q4: async () => ({ ms: 7, check: () => { wait(100); return [true, '']; } }) }, { runs: 2 });
+  expect(q4.Q4.ok && q4.Q4.cold_ms === 7 && q4.Q4.warm_ms[0] === 7, 'runQueries: Q4 reports its own per-trace time');
+  const slow = await fair.runQueries(all8(async () => { wait(60); return () => [true, '']; }), { runs: 2 });
+  expect(slow.Q1.cold_ms >= 60, 'runQueries: building the answer is in the time');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exitCode = failed ? 1 : 0;

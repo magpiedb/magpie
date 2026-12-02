@@ -75,6 +75,65 @@ export const checkQ4Trace = (rows, t) => {
   return [true, ''];
 };
 
+// Q6: the sums per model equal the truth exactly, and the engine gave one row per model (no extra or double group).
+export const sameSums = (got, rows, want) =>
+  rows === Object.keys(want).length && Object.keys(got).length === rows && Object.entries(want).every(([k, v]) => got[k] === v);
+
+export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
+const msSince = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
+
+// The 8 runs of each query (bench/SPEC.md "Protocol"), the same for every JS harness. A query function builds the
+// whole answer: the engine calls and the client joins, filters and sorts it needs. The clock stops when it returns.
+// It returns its check, a function () => [ok, note] that compares the answer with the truth AFTER the clock stopped
+// (as bench/magpie, bench/tantivy, bench/clickhouse, bench/quickwit). Q4 times each trace itself and returns
+// { ms, check }: its median ms per trace, and the check of all its traces.
+//   unsupported: { Q6: 'why' } for a query the harness declares on purpose that the engine cannot answer.
+//   extra:       { Q7: { client_side: true, note: 'what the harness does' } } added to the record.
+// Every id of QUERY_IDS gets a record; a missing query function is a FAIL.
+export const runQueries = async (Q, { unsupported = {}, extra = {}, runs = 8, digits = 3 } = {}) => {
+  const unknown = Object.keys(Q).filter(id => !QUERY_IDS.includes(id));
+  if (unknown.length) throw new Error(`runQueries: unknown queries ${unknown}`);
+  const round = x => +x.toFixed(digits);
+  const queries = {};
+  for (const id of QUERY_IDS) {
+    if (unsupported[id]) {
+      queries[id] = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [], note: `not supported: ${unsupported[id]}` };
+      console.log(id, 'n/a ', queries[id].note);
+      continue;
+    }
+    if (!Q[id]) {
+      queries[id] = { ok: false, status: 'fail', cold_ms: null, warm_ms: [], note: 'missing: the harness has no such query' };
+      console.log(id, 'FAIL', queries[id].note);
+      continue;
+    }
+    const times = [];
+    let ok = true, note = '';
+    for (let i = 0; i < runs; i++) {
+      const t0 = process.hrtime.bigint();
+      let t = null, res;
+      try {
+        const out = await Q[id]();
+        t = msSince(t0); // the clock stops here: what follows is the check
+        if (typeof out === 'function') res = out();
+        else { t = out.ms; res = out.check(); }
+      } catch (e) {
+        t ??= msSince(t0);
+        res = [false, errorNote(e)];
+      }
+      times.push(t);
+      if (!res[0] && ok) note = res[1]; // keep the first failure
+      ok &&= res[0] === true;
+      if (ok) note = res[1];
+    }
+    const { note: how, ...more } = extra[id] ?? {};
+    queries[id] = { ok, status: ok ? 'ok' : 'fail', cold_ms: round(times[0]), warm_ms: times.slice(1).map(round), note: how ? `${note}; ${how}` : note, ...more };
+    const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[queries[id].warm_ms.length >> 1];
+    console.log(id, ok ? 'ok  ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, queries[id].note);
+  }
+  return queries;
+};
+const errorNote = e => `error: ${String(e?.message ?? e).slice(0, 200)}`;
+
 // Exit status of a harness: 1 when an answer is wrong. A query marked "not supported" in its note is a finding, not a
 // wrong answer (SPEC Rules; bench/report.mjs prints n/a for it), so it does not set 1. Call after the result file is written.
 export const exitOnWrong = queries => {

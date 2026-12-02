@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import time
 
 FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt',
           'inputTokens', 'outputTokens', 'error', 'input', 'output']
@@ -79,3 +80,58 @@ def check_q4_trace(ref, rows, t):
             if not _same(f, s.get(f), want[f]):
                 return False, f"trace {tid} span {s['spanId']}: {f} differs from the data"
     return True, ''
+
+
+QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8']
+
+
+def run_queries(Q, unsupported=None, extra=None, runs=8, digits=2):
+    """The 8 runs of each query, as runQueries in bench/fair.mjs. A query function builds the whole answer (engine
+    calls, client work); the clock stops when it returns. It returns its check, a function () -> (ok, note) that
+    compares with the truth AFTER the clock stopped. Q4 returns {'ms': median per trace, 'check': fn}.
+    unsupported: {'Q6': 'why'} declared on purpose. Every id of QUERY_IDS gets a record; a missing one is a FAIL."""
+    unsupported, extra = unsupported or {}, extra or {}
+    unknown = [k for k in Q if k not in QUERY_IDS]
+    if unknown:
+        raise ValueError(f'run_queries: unknown queries {unknown}')
+    queries = {}
+    for qid in QUERY_IDS:
+        if qid in unsupported:
+            queries[qid] = {'ok': False, 'status': 'unsupported', 'cold_ms': None, 'warm_ms': [], 'note': f'not supported: {unsupported[qid]}'}
+            print(qid, 'n/a ', queries[qid]['note'], flush=True)
+            continue
+        if qid not in Q:
+            queries[qid] = {'ok': False, 'status': 'fail', 'cold_ms': None, 'warm_ms': [], 'note': 'missing: the harness has no such query'}
+            print(qid, 'FAIL', queries[qid]['note'], flush=True)
+            continue
+        times, ok, note = [], True, ''
+        for _ in range(runs):
+            t0 = time.perf_counter()
+            t = None
+            try:
+                out = Q[qid]()
+                t = (time.perf_counter() - t0) * 1000  # the clock stops here: what follows is the check
+                if callable(out):
+                    res = out()
+                else:
+                    t, res = out['ms'], out['check']()
+            except Exception as e:  # a failed query stays in the output
+                if t is None:
+                    t = (time.perf_counter() - t0) * 1000
+                res = (False, error_note(e))
+            times.append(t)
+            if not res[0] and ok:
+                note = res[1]  # keep the first failure
+            ok = ok and res[0] is True
+            if ok:
+                note = res[1]
+        how = dict(extra.get(qid, {}))
+        add = how.pop('note', None)
+        queries[qid] = {'ok': ok, 'status': 'ok' if ok else 'fail', 'cold_ms': round(times[0], digits),
+                        'warm_ms': [round(x, digits) for x in times[1:]], 'note': f'{note}; {add}' if add else note, **how}
+        print(qid, 'ok  ' if ok else 'FAIL', queries[qid]['note'], flush=True)
+    return queries
+
+
+def error_note(e):
+    return f'error: {str(e)[:200]}'

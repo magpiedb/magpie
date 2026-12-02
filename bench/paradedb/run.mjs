@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile as fairResultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'bm25'] = process.argv.slice(2);
 if (variant !== 'bm25') throw new Error(`unknown variant ${variant}`);
@@ -107,22 +107,23 @@ const SQL = {
   Q8: [`select count(*)::int n from spans where ${wordOf(COMMON)} and spanType === 'tool_call' and startedAt >= $1`, [AGG_FROM]],
 };
 const run = id => rows(...SQL[id]);
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: async () => {
     const [r] = await run('Q1');
-    return [r.n === truth.q1_rare_spans, `count=${r.n}`];
+    return () => [r.n === truth.q1_rare_spans, `count=${r.n}`];
   },
   Q2: async () => {
-    const r = await run('Q2');
-    return [same(r.map(x => x.spanid), truth.q2_newest50), `rows=${r.length}`];
+    const ids = (await run('Q2')).map(x => x.spanid);
+    return () => [same(ids, truth.q2_newest50), `rows=${ids.length}`];
   },
   Q3: async () => {
     const [r] = await run('Q3');
-    return [r.n === truth.q3_phrase_spans, `count=${r.n}`];
+    return () => [r.n === truth.q3_phrase_spans, `count=${r.n}`];
   },
   Q4: async () => {
     const times = [], got = [];
-    let ok = true, bytes = 0, why = '';
+    let bytes = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
       const r = await rows(SQL.Q4[0], [t.traceId]);
@@ -130,50 +131,38 @@ const Q = {
       times.push(ms(t0));
       got.push([r, t]);
     }
-    for (const [r, t] of got) { // outside the timed part: all 14 fields (Postgres folds the names to lowercase; bigint comes as a string)
-      const [good, w] = checkQ4Trace(r.map(x => Object.fromEntries(cols.map(k => [k, x[k.toLowerCase()]]))), t);
-      if (!good && ok) why = w;
-      ok &&= good;
-    }
     times.sort((a, b) => a - b);
-    return [ok, `payload_chars=${bytes}${why && ' ' + why}`, times[times.length >> 1]];
+    return { ms: times[times.length >> 1], check: () => {
+      let ok = true, why = '';
+      for (const [r, t] of got) { // outside the timed part: all 14 fields (Postgres folds the names to lowercase; bigint comes as a string)
+        const [good, w] = checkQ4Trace(r.map(x => Object.fromEntries(cols.map(k => [k, x[k.toLowerCase()]]))), t);
+        if (!good && ok) why = w;
+        ok &&= good;
+      }
+      return [ok, `payload_chars=${bytes}${why && ' ' + why}`];
+    } };
   },
   Q5: async () => {
-    const r = await run('Q5');
-    return [same(r.map(x => x.traceid), truth.q5_newest50), `rows=${r.length}`];
+    const ids = (await run('Q5')).map(x => x.traceid);
+    return () => [same(ids, truth.q5_newest50), `rows=${ids.length}`];
   },
   Q6: async () => {
     const r = await run('Q6');
     const got = Object.fromEntries(r.map(x => [x.model, Number(x.n)]));
-    return [Object.entries(truth.q6_tokens_by_model).every(([k, v]) => got[k] === v) && r.length === Object.keys(truth.q6_tokens_by_model).length, `groups=${r.length}`];
+    return () => [sameSums(got, r.length, truth.q6_tokens_by_model), `groups=${r.length}`];
   },
   Q7: async () => {
     const [n] = await run('Q7n');
-    const r = await run('Q7');
-    return [n.n === truth.q7_traces && same(r.map(x => x.traceid), truth.q7_newest50), `count=${n.n}`];
+    const ids = (await run('Q7')).map(x => x.traceid);
+    return () => [n.n === truth.q7_traces && same(ids, truth.q7_newest50), `count=${n.n}`];
   },
   Q8: async () => {
     const [r] = await run('Q8');
-    return [r.n === truth.q8_spans, `count=${r.n}`];
+    return () => [r.n === truth.q8_spans, `count=${r.n}`];
   },
 };
 
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = await fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 200)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    ok &&= res[0];
-    note = res[1];
-  }
-  queries[id] = { ok, cold_ms: +runs[0].toFixed(3), warm_ms: runs.slice(1).map(x => +x.toFixed(3)), note };
-  const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[3];
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, note);
-}
+const queries = await runQueries(Q);
 // After the timed runs: which plan each query got (ParadeDB scans and Top K show in EXPLAIN), so a reader can see what ran in the index.
 const plans = {};
 for (const id of Object.keys(SQL)) {

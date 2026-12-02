@@ -5,7 +5,6 @@
 import importlib.metadata
 import json
 import os
-import statistics
 import sys
 import time
 
@@ -148,19 +147,20 @@ def ms_since(t0):
     return (time.perf_counter() - t0) * 1000
 
 
+# Each query builds its answer inside the timed part and returns its check (bench/fair.py run_queries).
 def q1():
     n = rows(f'SELECT count() c FROM b.spans WHERE {word(RARE)}')[0]['c']
-    return n == truth['q1_rare_spans'], f"count={n} want {truth['q1_rare_spans']}"
+    return lambda: (n == truth['q1_rare_spans'], f"count={n} want {truth['q1_rare_spans']}")
 
 
 def q2():
     r = [x['spanId'] for x in rows(f'SELECT spanId FROM b.spans WHERE {word(COMMON)} ORDER BY startedAt DESC, spanId ASC LIMIT 50')]
-    return r == truth['q2_newest50'], f'rows={len(r)}'
+    return lambda: (r == truth['q2_newest50'], f'rows={len(r)}')
 
 
 def q3():
     n = rows(f'SELECT count() c FROM b.spans WHERE (hasPhrase(input, {lit(PHRASE)}) OR hasPhrase(output, {lit(PHRASE)}))')[0]['c']
-    return n == truth['q3_phrase_spans'], f"count={n} want {truth['q3_phrase_spans']}"
+    return lambda: (n == truth['q3_phrase_spans'], f"count={n} want {truth['q3_phrase_spans']}")
 
 
 def q4():
@@ -171,20 +171,23 @@ def q4():
         chars += sum(len(x['input']) + len(x['output']) for x in r)
         times.append(ms_since(t0))
         got.append(r)
-    bad = next((c for c in (check_q4_trace(g, t) for g, t in zip(got, truth['q4_traces'])) if not c[0]), None)
     times.sort()
-    note = bad[1] if bad else f"median ms over {len(times)} traces, all 14 fields; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars={chars}"
-    return not bad, note, times[len(times) >> 1]
+
+    def check():
+        bad = next((c for c in (check_q4_trace(g, t) for g, t in zip(got, truth['q4_traces'])) if not c[0]), None)
+        return not bad, bad[1] if bad else f"median ms over {len(times)} traces, all 14 fields; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars={chars}"
+    return {'ms': times[len(times) >> 1], 'check': check}
 
 
 def q5():
     r = [x['traceId'] for x in rows(f"SELECT traceId FROM b.spans WHERE spanType = 'agent_run' AND userId = {lit(Q5_USER)} ORDER BY startedAt DESC, traceId ASC LIMIT 50")]
-    return r == truth['q5_newest50'], f'rows={len(r)}'
+    return lambda: (r == truth['q5_newest50'], f'rows={len(r)}')
 
 
 def q6():
-    got = {x['model']: x['t'] for x in rows(f"SELECT model, sum(inputTokens + outputTokens) t FROM b.spans WHERE spanType = 'model_generation' AND startedAt >= {int(AGG_FROM)} GROUP BY model")}
-    return got == truth['q6_tokens_by_model'], f'groups={len(got)}; GROUP BY in the engine'
+    r = rows(f"SELECT model, sum(inputTokens + outputTokens) t FROM b.spans WHERE spanType = 'model_generation' AND startedAt >= {int(AGG_FROM)} GROUP BY model")
+    got = {x['model']: x['t'] for x in r}
+    return lambda: (len(r) == len(got) and got == truth['q6_tokens_by_model'], f'groups={len(r)}; GROUP BY in the engine')
 
 
 def q7():
@@ -193,33 +196,18 @@ def q7():
         HAVING countIf(spanType = 'tool_call' AND error IS NOT NULL) > 0 AND countIf(spanType = 'model_generation' AND model = {lit(Q7_MODEL)}) > 0)
       ORDER BY startedAt DESC, traceId ASC LIMIT 50""")
     n = r[0]['total'] if r else 0
-    return n == truth['q7_traces'] and [x['traceId'] for x in r] == truth['q7_newest50'], f"one query (GROUP BY traceId HAVING, count() OVER ()); count={n} want {truth['q7_traces']}"
+    got = [x['traceId'] for x in r]
+    return lambda: (n == truth['q7_traces'] and got == truth['q7_newest50'], f"one query (GROUP BY traceId HAVING, count() OVER ()); count={n} want {truth['q7_traces']}")
 
 
 def q8():
     n = rows(f"SELECT count() c FROM b.spans WHERE spanType = 'tool_call' AND startedAt >= {int(AGG_FROM)} AND {word(COMMON)}")[0]['c']
-    return n == truth['q8_spans'], f"count={n} want {truth['q8_spans']}"
+    return lambda: (n == truth['q8_spans'], f"count={n} want {truth['q8_spans']}")
 
 
-queries, wrong = {}, False
-for qid, fn in [('Q1', q1), ('Q2', q2), ('Q3', q3), ('Q4', q4), ('Q5', q5), ('Q6', q6), ('Q7', q7), ('Q8', q8)]:
-    runs, ok, note = [], True, ''
-    for _ in range(8):
-        t0 = time.perf_counter()
-        try:
-            res = fn()
-        except Exception as e:  # a failed query stays in the output
-            res = (False, f'error: {str(e)[:300]}')
-        runs.append(res[2] if len(res) > 2 else ms_since(t0))  # Q4 reports its own per-trace median
-        if not res[0]:
-            ok, note = False, res[1]
-        elif ok:
-            note = res[1]
-    note += '. cold = 1st run in a new process, OS cache may be warm'
-    wrong |= not ok
-    queries[qid] = {'ok': ok, 'cold_ms': round(runs[0], 2), 'warm_ms': [round(x, 2) for x in runs[1:]],
-                    'median_warm_ms': round(statistics.median(runs[1:]), 2), 'note': note}
-    print(qid, 'ok ' if ok else 'FAIL', note)
+queries = fair.run_queries({'Q1': q1, 'Q2': q2, 'Q3': q3, 'Q4': q4, 'Q5': q5, 'Q6': q6, 'Q7': q7, 'Q8': q8},
+                           extra={q: {'note': 'cold = 1st run in a new process, OS cache may be warm'} for q in fair.QUERY_IDS})
+wrong = any(not v['ok'] and v['status'] != 'unsupported' for v in queries.values())
 s.close()
 
 ing = json.load(open(ingest_file))

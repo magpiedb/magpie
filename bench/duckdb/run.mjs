@@ -12,7 +12,7 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
 
 const [mode, profile = 'dev', variant = 'scan'] = process.argv.slice(2);
 const vm = /^(scan|mastratext|fts)(-art)?(-full)?$/.exec(variant);
@@ -89,18 +89,21 @@ const phrase =
     : has(PHRASE);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
 const Q = {
   Q1: async () => {
     const [r] = await rows(`select count(*) n from spans where ${where(RARE)}`);
-    return [Number(r.n) === truth.q1_rare_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q1_rare_spans, `count=${n}`];
   },
   Q2: async () => {
-    const r = await rows(`select spanId from spans where ${where(COMMON)} order by startedAt desc, spanId limit 50`);
-    return [same(r.map(x => x.spanId), truth.q2_newest50), `rows=${r.length}`];
+    const ids = (await rows(`select spanId from spans where ${where(COMMON)} order by startedAt desc, spanId limit 50`)).map(x => x.spanId);
+    return () => [same(ids, truth.q2_newest50), `rows=${ids.length}`];
   },
   Q3: async () => {
     const [r] = await rows(`select count(*) n from spans where ${phrase}`);
-    return [Number(r.n) === truth.q3_phrase_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q3_phrase_spans, `count=${n}`];
   },
   Q4: async () => {
     const times = [], got = [];
@@ -112,50 +115,39 @@ const Q = {
       times.push(ms(t0));
       got.push(r);
     }
-    // Checked after the timed part: all 14 fields of every span (bench/fair.mjs; BIGINT comes back as a string, it maps it).
-    const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
     times.sort((a, b) => a - b);
-    return [!bad, bad ? bad[1] : `payload_chars=${bytes}`, times[times.length >> 1]];
+    // Checked after the timed part: all 14 fields of every span (bench/fair.mjs; BIGINT comes back as a string, it maps it).
+    return { ms: times[times.length >> 1], check: () => {
+      const bad = truth.q4_traces.map((t, i) => checkQ4Trace(got[i], t)).find(([ok]) => !ok);
+      return [!bad, bad ? bad[1] : `payload_chars=${bytes}`];
+    } };
   },
   Q5: async () => {
-    const r = await rows(`select traceId from spans where spanType = 'agent_run' and userId = ? order by startedAt desc, traceId limit 50`, [Q5_USER]);
-    return [same(r.map(x => x.traceId), truth.q5_newest50), `rows=${r.length}`];
+    const ids = (await rows(`select traceId from spans where spanType = 'agent_run' and userId = ? order by startedAt desc, traceId limit 50`, [Q5_USER])).map(x => x.traceId);
+    return () => [same(ids, truth.q5_newest50), `rows=${ids.length}`];
   },
   Q6: async () => {
     const r = await rows(`select model, sum(inputTokens + outputTokens)::bigint n from spans where spanType = 'model_generation' and startedAt >= ${AGG_FROM} group by 1`);
     const got = Object.fromEntries(r.map(x => [x.model, Number(x.n)]));
-    return [Object.entries(truth.q6_tokens_by_model).every(([k, v]) => got[k] === v) && r.length === Object.keys(truth.q6_tokens_by_model).length, `groups=${r.length}`];
+    return () => [sameSums(got, r.length, truth.q6_tokens_by_model), `groups=${r.length}`];
   },
   Q7: async () => {
     const match = `from spans r where r.spanType = 'agent_run'
       and r.traceId in (select traceId from spans where spanType = 'tool_call' and error is not null)
       and r.traceId in (select traceId from spans where spanType = 'model_generation' and model = '${Q7_MODEL}')`;
     const [n] = await rows(`select count(*) n ${match}`);
-    const r = await rows(`select r.traceId ${match} order by r.startedAt desc, r.traceId limit 50`);
-    return [Number(n.n) === truth.q7_traces && same(r.map(x => x.traceId), truth.q7_newest50), `count=${n.n}`];
+    const count = Number(n.n);
+    const ids = (await rows(`select r.traceId ${match} order by r.startedAt desc, r.traceId limit 50`)).map(x => x.traceId);
+    return () => [count === truth.q7_traces && same(ids, truth.q7_newest50), `count=${count}`];
   },
   Q8: async () => {
     const [r] = await rows(`select count(*) n from spans where ${where(COMMON)} and spanType = 'tool_call' and startedAt >= ${AGG_FROM}`);
-    return [Number(r.n) === truth.q8_spans, `count=${r.n}`];
+    const n = Number(r.n);
+    return () => [n === truth.q8_spans, `count=${n}`];
   },
 };
 
-const queries = {};
-for (const [id, fn] of Object.entries(Q)) {
-  const runs = [];
-  let ok = true, note = '';
-  for (let i = 0; i < 8; i++) {
-    const t0 = process.hrtime.bigint();
-    let res;
-    try { res = await fn(); } catch (e) { res = [false, `error: ${String(e.message).slice(0, 200)}`]; }
-    runs.push(res[2] ?? ms(t0)); // Q4 reports its own per-trace median
-    ok &&= res[0];
-    note = res[1];
-  }
-  queries[id] = { ok, cold_ms: +runs[0].toFixed(2), warm_ms: runs.slice(1).map(x => +x.toFixed(2)), note };
-  const warm = [...queries[id].warm_ms].sort((a, b) => a - b)[3];
-  console.log(id, ok ? 'ok ' : 'FAIL', `cold=${queries[id].cold_ms}ms warm_p50=${warm}ms`, note);
-}
+const queries = await runQueries(Q);
 const ing = JSON.parse(fs.readFileSync(`${dbFile}.ingest.json`, 'utf8'));
 const [{ v, src }] = await rows('select version() v, (select source_id from pragma_version()) src');
 const [ext] = await rows(`select extension_version from duckdb_extensions() where extension_name = 'fts' and loaded`);
