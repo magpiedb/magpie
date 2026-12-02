@@ -700,3 +700,28 @@ fn an_owner_text_of_two_runs() -> Result<()> {
     assert!(n[11] >= 2 && n[12] >= 2, "D tested and found P: {n:?}");
     close(stores, dirs)
 }
+
+/// D tests EVERY word of the phrase, also those more than 8 positions from the seam (no stitch holds them): a
+/// phrase whose last 16 words are in the span over the seam of its pointer piece and its own piece, and whose first 4
+/// words are in the span but elsewhere, is no answer. The first 4 words are in other spans of the segment too, so
+/// the anchor of D (the word with the shortest lists) is a word after them, in the pointer piece.
+#[test]
+fn d_tests_every_word_of_the_phrase() -> Result<()> {
+    let (stores, dirs) = two_by_hand("every-word")?;
+    let a = words("a", 40);
+    let b = format!("{}xw0 xw1 xw2 xw3 {}", words("b", 30), words("c", 10));
+    put_hand(&stores, &[(sp("t", "O", 1_000, &a, ""), Some(lay(1, &[(None, &a)]).1))], false)?;
+    put_hand(
+        &stores,
+        &[(sp("t", "P", 1_100, &format!("{a}{b}"), ""), Some(lay(10, &[(Some(1), &a), (None, &b)]).1)), (sp("u", "Q", 1_200, "xw0 xw1 xw2 xw3", ""), None)],
+        false,
+    )?;
+    let before = testing::fast_counts(&stores[0]);
+    let wrong = format!("xw0 xw1 xw2 xw3 {} {}", run("a", 32, 8), run("b", 0, 8));
+    assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&wrong))), 0, "the first words are not before the seam");
+    let right = format!("{} {}", run("a", 28, 12), run("b", 0, 8));
+    assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&right))), 1);
+    let n = fast_since(&stores[0], before);
+    assert!(n[11] >= 2, "D tested the span: {n:?}");
+    close(stores, dirs)
+}
