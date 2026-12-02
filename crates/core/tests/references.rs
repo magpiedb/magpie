@@ -1125,21 +1125,25 @@ fn log_record(seq: u64, json: &str) -> Vec<u8> {
     rec
 }
 
-/// The depth rule is for a span that comes in. A record that an OLDER build wrote, with a span 100 levels deep
-/// (more than the rule, fewer than the old limit), is in a write log: the store must apply it again as it is,
-/// with pieces off and on. A check at the replay would stop the open of a store that was good.
+/// The depth rule is for a span that comes in. A record that an OLDER build wrote, from before the rule, with a
+/// deeper span, is in a write log: the store must apply it again as it is. A check at the replay would stop the
+/// open of a store that was good. And the span must come back WITH its attributes and its events, from the
+/// replay, from the stored document after a commit and a reopen, and in an export line: a reader that gives a
+/// span with no events would be a wrong answer with no word.
 ///
-/// And a span with attributes 126 levels deep, the deepest that an older build took as JSON (a package call, a
-/// request, an import line: the reader of a span stops there): its record is 130 levels deep,
-/// more than the reader of JSON reads by itself, and the store of such a build did not open again after a crash
-/// ("recursion limit exceeded"). The log now reads such a record (wal.rs `whole`): that store opens.
+/// How deep: the reader of JSON reads 127 levels. A store with no pieces reads a record whole: a span of 123
+/// levels (its record is 127). A store that has or makes pieces reads a record span by span: a span of 126 levels,
+/// the deepest that an older build took as JSON (a package call, a request, an import line). One level more is
+/// the error of `main`, "record N is whole but cannot be read": so a store of an older build with a span of 124 to
+/// 126 levels in its log does not open after a crash when it has no pieces, as before this change.
 #[test]
 fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> {
     let _together = together();
-    let old = deep("old", 126, 100);
-    assert!(err(old.validate()).contains("64 levels"));
-    for cut in [false, true] {
-        let d = dir(&format!("depth-old-{cut}"));
+    for (cut, levels, read) in [(false, 100, true), (false, 123, true), (false, 124, false), (false, 126, false), (true, 100, true), (true, 126, true), (true, 127, false)] {
+        let ctx = format!("pieces {cut}, {levels} levels");
+        let old = deep("old", levels, levels);
+        assert!(err(old.validate()).contains("64 levels"));
+        let d = dir(&format!("depth-old-{cut}-{levels}"));
         testing::CUT_TEXTS.set(false);
         testing::READ_BACK.set(false);
         Store::open(&d, opts(Durability::Os))?.close()?;
@@ -1152,13 +1156,36 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         std::fs::write(d.join("wal").join(&empty[0]), log)?;
         testing::CUT_TEXTS.set(cut);
         testing::READ_BACK.set(cut);
-        let st = Store::open(&d, opts(Durability::Os)).map_err(|e| Error::InvalidQuery(format!("cut {cut}: a record of an older build stops the open: {e}")))?;
-        assert!(st.get_trace("deep")? == [old.clone(), plain], "cut {cut}: the record was not applied as it is");
+        let st = match Store::open(&d, opts(Durability::Os)) {
+            Ok(st) if read => st,
+            Ok(_) => panic!("{ctx}: a record that the reader of JSON does not read was applied"),
+            Err(e) if read => panic!("{ctx}: a record of an older build stops the open: {e}"),
+            Err(e) => {
+                assert!(e.to_string().contains("record 1 is whole but cannot be read (recursion limit exceeded"), "{ctx}: {e}");
+                std::fs::remove_dir_all(&d)?;
+                continue;
+            }
+        };
+        let whole = [old.clone(), plain];
+        assert!(st.get_trace("deep")? == whole, "{ctx}: the record was not applied as it is");
         // New writes have the rule.
         assert!(err(st.write(vec![deep("new", 65, 0)])).contains("64 levels"));
+        // After a commit and a reopen the span comes from its stored document: the same span, with its events, in
+        // `get_trace`, in `get_span` and in an export line.
+        st.commit()?;
+        st.close()?;
+        testing::READ_BACK.set(false);
+        let st = Store::open(&d, opts(Durability::Os))?;
+        assert!(st.get_trace("deep")? == whole, "{ctx}: the span of the stored document is not the span of the record");
+        let one = st.get_span("deep", "old")?.expect("the span is gone");
+        assert!(one.events == old.events && one.events.is_some() && one.attributes == old.attributes, "{ctx}: the events or the attributes of the stored span");
+        let lines: Vec<String> = st.export(&ExportQuery::default())?.collect::<Result<_>>()?;
+        let events = serde_json::to_string(old.events.as_ref().unwrap()).unwrap();
+        assert!(lines.iter().any(|l| l.contains(&events)), "{ctx}: no export line has the events of the span");
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }
+    testing::CUT_TEXTS.set(false);
     Ok(())
 }
 
@@ -1185,7 +1212,7 @@ fn a_delete_filter_nested_too_deep_child() -> Result<()> {
 
 /// A delete by filter is a record of the write log too, and a filter is a tree. A filter 126 levels deep was
 /// taken, its record was appended, and a store that stopped before the commit of the delete could not read its
-/// log again. The same rule as for a span: a delete whose JSON is deeper than 64 levels is refused before the log.
+/// log again. The rule of a filter (32 levels, tests/depth.rs): a deeper delete is refused before the log.
 #[test]
 fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
     let d = dir("depth-filter");
@@ -1198,7 +1225,7 @@ fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
     let level = |n: usize| (0..n).fold(TraceFilter { user_id: Some("u".into()), ..Default::default() }, |f, _| TraceFilter { not: Some(Box::new(f)), ..Default::default() });
     let logged = record_bytes(&d, "wal");
     let e = err(st.delete_traces(&DeleteTraces::Filter(level(126))));
-    assert!(e.contains("64 levels"), "{e}");
+    assert!(e.contains("32 levels"), "{e}");
     assert_eq!(record_bytes(&d, "wal"), logged, "a refused delete is in the log");
     // A filter of some levels is a delete as before.
     assert_eq!(st.delete_traces(&DeleteTraces::Filter(level(20)))?.traces_deleted, 1);

@@ -15,22 +15,33 @@
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
-/// How deep a JSON value of a span may be nested (`attributes`, `events`), and the JSON of a delete by filter: a
-/// list or an object is one level, and what is in it is one level deeper. A span with a deeper value is refused
-/// when it comes in (`Error::InvalidSpan`), before the write log.
+/// How deep a JSON value of a span may be nested (`attributes`, `events`): a list or an object is one level, and
+/// what is in it is one level deeper. A span with a deeper value is refused when it comes in
+/// (`Error::InvalidSpan`), before the write log. The limit of a filter is `MAX_FILTER_DEPTH`.
 ///
 /// Why a rule, and why this number: the reader of JSON (`serde_json`) stops at 128 levels, and every place that
 /// holds a span puts levels of its own around it (a record of the write log: four around `attributes`; a line of an
 /// export; an answer of the server). A span that was just under 128 was accepted, its write was answered, and the
 /// store could not read its own log after a crash. 64 is far under every reader, and far over what a trace holds.
 ///
-/// The same number holds for every filter that enters the engine, in a query and in a delete (`query::Levels`):
-/// each `and`, `or`, `not` and each span condition of a trace filter (`root`, `any_span`) is one level deeper than
-/// the filter it is in, and a list or an object in a value of `attributes` counts on from there. The levels are
-/// counted on the value itself, with a loop, before anything that calls itself for each level touches it: so a
-/// value of any depth that Rust code builds gets an error, not a stack overflow. A caller that keeps such a value
-/// still owns it: its own drop calls itself for each level, and a very deep value must be taken apart by the caller.
+/// The levels are counted on the value itself, with a loop, before anything that calls itself for each level
+/// touches it, and before every other reason to return (a store that is read-only or has failed, a span that is
+/// invalid in another way): so a value of any depth that Rust code builds gets an error, not a stack overflow, and
+/// a span that the store took over and refuses is let go level by level. A caller that keeps such a value still
+/// owns it: its own drop calls itself for each level, and a very deep value must be taken apart by the caller.
 pub const MAX_JSON_DEPTH: usize = 64;
+
+/// How deep a filter may be nested, the SAME for a query and for a delete (`query::check_levels`): each `and`,
+/// `or`, `not` and each span condition of a trace filter (`root`, `any_span`) is one level deeper than the filter
+/// it is in, and a list or an object in a value of `attributes` counts on from there. A deeper filter is refused
+/// (`Error::InvalidQuery`).
+///
+/// Why this number: a delete by filter is a record of the write log, and one level of a filter can be two levels
+/// of JSON (an `and` is a list and an object). With 32, no record that the store writes is deeper than 100 levels
+/// of JSON (wal.rs, test `no_record_of_this_build_is_deeper_than_100_levels`: the deepest is measured there), far
+/// under the 128 where the reader of JSON stops. A filter of a real query has 2 to 5 levels. (With 64, a delete
+/// by 64 levels of `and` was a record of 133 levels: the store took the delete and could not read its own log.)
+pub const MAX_FILTER_DEPTH: usize = 32;
 
 /// Is the value nested deeper than `max` levels? With a list of its own, not by calls of itself: a value that a
 /// caller of the library made in memory can be deeper than the stack is.

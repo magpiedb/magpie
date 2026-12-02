@@ -1,0 +1,94 @@
+# The stack that the reader of serde_json needs for the deepest JSON text that it reads (ANU-72 change 3a-1, after the fourth review, 2026-12-02).
+# One machine (macOS, Apple silicon), the code at c9188ad (with the constant MAX_FILTER_DEPTH added, which no reader of JSON uses) plus the scratch test below, which is not in the repo.
+# For each kind of text, n levels of nesting (126: with the type around it the text reaches the limit of the reader; 300: far over it),
+# the parse runs on a thread with a stack of 64, 128, 256, 512, 1024, 2048, 3072, 4096, 6144, 8192, 16384 KB, in a process of its own;
+# the line is the SMALLEST of these stacks on which the parse returned (read, or the error of the reader). On every smaller one the process stopped (a stack overflow).
+# So 'stack=3072KB' says: more than 2048 KB, at most 3072 KB. No number here is a time.
+
+## The output
+== debug target/debug/deps/zz_stack-f4fb61d7671bfe17
+debug ZZ trace_not n=126 stack=3072KB: error recursion limit exceeded at line 1 colum
+debug ZZ trace_not n=300 stack=3072KB: error recursion limit exceeded at line 1 colum
+debug ZZ trace_and n=126 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ trace_and n=300 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ trace_or n=126 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ trace_or n=300 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ span_not n=126 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ span_not n=300 stack=2048KB: error recursion limit exceeded at line 1 colum
+debug ZZ span_and n=126 stack=1024KB: error recursion limit exceeded at line 1 colum
+debug ZZ span_and n=300 stack=1024KB: error recursion limit exceeded at line 1 colum
+debug ZZ attr_value n=126 stack=256KB: error recursion limit exceeded at line 1 colum
+debug ZZ attr_value n=300 stack=256KB: error recursion limit exceeded at line 1 colum
+debug ZZ events n=126 stack=256KB: read
+debug ZZ events n=300 stack=256KB: error recursion limit exceeded at line 1 colum
+debug ZZ attributes n=126 stack=256KB: read
+debug ZZ attributes n=300 stack=256KB: error recursion limit exceeded at line 1 colum
+== release target/release/deps/zz_stack-9d41746283078dfa
+release ZZ trace_not n=126 stack=1024KB: error recursion limit exceeded at line 1 colum
+release ZZ trace_not n=300 stack=1024KB: error recursion limit exceeded at line 1 colum
+release ZZ trace_and n=126 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ trace_and n=300 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ trace_or n=126 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ trace_or n=300 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ span_not n=126 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ span_not n=300 stack=512KB: error recursion limit exceeded at line 1 colum
+release ZZ span_and n=126 stack=256KB: error recursion limit exceeded at line 1 colum
+release ZZ span_and n=300 stack=256KB: error recursion limit exceeded at line 1 colum
+release ZZ attr_value n=126 stack=64KB: error recursion limit exceeded at line 1 colum
+release ZZ attr_value n=300 stack=64KB: error recursion limit exceeded at line 1 colum
+release ZZ events n=126 stack=64KB: read
+release ZZ events n=300 stack=64KB: error recursion limit exceeded at line 1 colum
+release ZZ attributes n=126 stack=64KB: read
+release ZZ attributes n=300 stack=64KB: error recursion limit exceeded at line 1 colum
+
+## The runner (/tmp/anu72-r4/stack-probe.sh)
+#!/bin/zsh
+# SCRATCH: for each kind of text and each build, the smallest stack (of the list) on which the parse returns.
+cd /Users/anuragojha/.t3/worktrees/magpie/t3-8ef27f3d
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+for prof in debug release; do
+  flag=""; [ $prof = release ] && flag="--release"
+  bin=$(cargo test $flag -p magpiedb --test zz_stack --no-run 2>&1 | sed -n 's/.*Executable.*(\(.*\))/\1/p')
+  echo "== $prof $bin"
+  for kind in trace_not trace_and trace_or span_not span_and attr_value events attributes; do
+    for n in 126 300; do
+      for kb in 64 128 256 512 1024 2048 3072 4096 6144 8192 16384; do
+        out=$(ZZ_KIND=$kind ZZ_N=$n ZZ_STACK_KB=$kb $bin probe --exact --nocapture 2>&1 | grep "^ZZ")
+        if [ -n "$out" ]; then echo "$prof $out"; break; fi
+      done
+    done
+  done
+done
+
+## The scratch test (crates/core/tests/zz_stack.rs, removed after the run)
+// SCRATCH (not for the repo): how much stack the standard reader of JSON needs for the deepest text it reads.
+use magpiedb::*;
+
+#[test]
+fn probe() {
+    let Ok(kind) = std::env::var("ZZ_KIND") else { return };
+    let stack: usize = std::env::var("ZZ_STACK_KB").unwrap().parse().unwrap();
+    let n: usize = std::env::var("ZZ_N").unwrap().parse().unwrap();
+    let wrap = |open: &str, leaf: &str, close: &str| format!("{}{leaf}{}", open.repeat(n), close.repeat(n));
+    let text = match kind.as_str() {
+        "trace_not" => format!(r#"{{"filter":{}}}"#, wrap(r#"{"not":"#, r#"{"userId":"u"}"#, "}")),
+        "trace_and" => format!(r#"{{"filter":{}}}"#, wrap(r#"{"and":["#, r#"{"userId":"u"}"#, "]}")),
+        "trace_or" => format!(r#"{{"filter":{}}}"#, wrap(r#"{"or":["#, r#"{"userId":"u"}"#, "]}")),
+        "span_not" => format!(r#"{{"filter":{{"anySpan":[{}]}}}}"#, wrap(r#"{"not":"#, r#"{"userId":"u"}"#, "}")),
+        "span_and" => format!(r#"{{"filter":{{"anySpan":[{}]}}}}"#, wrap(r#"{"and":["#, r#"{"userId":"u"}"#, "]}")),
+        "attr_value" => format!(r#"{{"filter":{{"anySpan":[{{"attributes":[["k",{}]]}}]}}}}"#, wrap("[", "0", "]")),
+        "events" => format!(r#"{{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"events":{}}}"#, wrap("[", "0", "]")),
+        "attributes" => format!(r#"{{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"attributes":{}}}"#, wrap(r#"{"k":"#, "0", "}")),
+        _ => panic!(),
+    };
+    let r = std::thread::Builder::new()
+        .stack_size(stack << 10)
+        .spawn(move || match kind.as_str() {
+            "events" | "attributes" => serde_json::from_str::<Span>(&text).map(|_| ()).map_err(|e| e.to_string()),
+            _ => serde_json::from_str::<DeleteTraces>(&text).map(|_| ()).map_err(|e| e.to_string()),
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    println!("ZZ {} n={n} stack={stack}KB: {}", std::env::var("ZZ_KIND").unwrap(), r.map_or_else(|e| format!("error {}", &e[..e.len().min(40)]), |_| "read".into()));
+}

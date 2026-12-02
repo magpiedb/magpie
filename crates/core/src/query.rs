@@ -53,9 +53,9 @@ pub(crate) enum Levels<'a> {
     Trace(&'a TraceFilter),
 }
 
-/// The depth rule of a filter (`json::MAX_JSON_DEPTH`, D107), the SAME for a query and for a delete: each `and`,
+/// The depth rule of a filter (`json::MAX_FILTER_DEPTH`, D107), the SAME for a query and for a delete: each `and`,
 /// `or`, `not` and each span condition of a trace filter (`root`, `any_span`) is one level deeper than the filter
-/// it is in, and a list or an object in a value of `attributes` counts on from there. At most 64 levels.
+/// it is in, and a list or an object in a value of `attributes` counts on from there. At most 32 levels.
 ///
 /// `tops`: the filters of the call with the level of each (0: the filter of a query or a delete; 1: a span
 /// condition of a trace query). `what`: the start of the error text.
@@ -65,7 +65,7 @@ pub(crate) enum Levels<'a> {
 /// query), so a filter of any depth gets this error and no stack overflow. Every public call that takes a filter
 /// asks it first.
 pub(crate) fn check_levels<'a>(tops: impl IntoIterator<Item = (Levels<'a>, usize)>, what: &str) -> Result<()> {
-    let max = crate::json::MAX_JSON_DEPTH;
+    let max = crate::json::MAX_FILTER_DEPTH;
     let mut todo: Vec<(Levels, usize)> = tops.into_iter().collect();
     while let Some((node, level)) = todo.pop() {
         let too_deep = match node {
@@ -825,7 +825,7 @@ impl Store {
         addrs.sort(); // doc store order: neighbours share a compressed block
         let mut spans = addrs
             .into_iter()
-            .map(|a| Ok(self.fields.from_doc(&s.doc::<TantivyDocument>(a)?)))
+            .map(|a| self.fields.from_doc(&s.doc::<TantivyDocument>(a)?))
             .collect::<Result<Vec<_>>>()?;
         spans.sort_by(|a, b| (a.started_at, &a.span_id).cmp(&(b.started_at, &b.span_id)));
         Ok(spans)

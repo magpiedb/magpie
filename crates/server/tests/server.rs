@@ -488,9 +488,9 @@ async fn a_value_nested_too_deep_gets_400() {
     e.finish();
 }
 
-/// The depth rule of a filter through the server, for a query and for a delete: 65 levels are a 400 with the
+/// The depth rule of a filter through the server, for a query and for a delete: 33 levels are a 400 with the
 /// reason of the store; a text deeper than the reader of JSON reads (128 levels) is a 400 with the reason of the
-/// reader; 64 levels are answered.
+/// reader; 32 levels are answered.
 #[tokio::test]
 async fn a_filter_nested_too_deep_gets_400() {
     let e = env("deep-filter", 1 << 20);
@@ -499,15 +499,19 @@ async fn a_filter_nested_too_deep_gets_400() {
     let post = |path: &'static str, body: String| Request::post(path).header("content-type", "application/json").body(Body::from(body)).unwrap();
     let answer = |r: (StatusCode, Option<String>, Vec<u8>)| (r.0, String::from_utf8_lossy(&r.2).to_string());
     for (path, body, status, reason) in [
-        ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(64)), StatusCode::OK, "count"),
-        ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(65)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 64 levels"),
+        ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(32)), StatusCode::OK, "count"),
+        ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(33)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 32 levels"),
+        ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(64)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 32 levels"),
         ("/v1/count", format!(r#"{{"filter":{}}}"#, nots(200)), StatusCode::BAD_REQUEST, "recursion limit exceeded"),
-        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, nots(64)), StatusCode::OK, "count"),
-        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, nots(65)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 64 levels"),
-        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, ands(40)), StatusCode::OK, "count"),
-        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, nots(65)), StatusCode::BAD_REQUEST, "delete: the filter is nested deeper than 64 levels"),
+        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, nots(32)), StatusCode::OK, "count"),
+        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, nots(33)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 32 levels"),
+        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, ands(32)), StatusCode::OK, "count"),
+        ("/v1/traces/find", format!(r#"{{"filter":{}}}"#, ands(33)), StatusCode::BAD_REQUEST, "the filter is nested deeper than 32 levels"),
+        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, nots(33)), StatusCode::BAD_REQUEST, "delete: the filter is nested deeper than 32 levels"),
+        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, ands(33)), StatusCode::BAD_REQUEST, "delete: the filter is nested deeper than 32 levels"),
         ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, ands(100)), StatusCode::BAD_REQUEST, "recursion limit exceeded"),
-        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, nots(64)), StatusCode::OK, "tracesDeleted"),
+        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, ands(32)), StatusCode::OK, "tracesDeleted"),
+        ("/v1/traces/delete", format!(r#"{{"filter":{}}}"#, nots(32)), StatusCode::OK, "tracesDeleted"),
     ] {
         let (got, text) = answer(e.call(post(path, body)).await);
         assert_eq!(got, status, "{path}: {text}");

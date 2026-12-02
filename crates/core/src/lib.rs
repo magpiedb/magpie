@@ -38,7 +38,7 @@ mod tokenizer;
 mod trace;
 mod wal;
 
-pub use json::MAX_JSON_DEPTH;
+pub use json::{MAX_FILTER_DEPTH, MAX_JSON_DEPTH};
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,

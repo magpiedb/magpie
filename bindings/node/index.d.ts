@@ -3,7 +3,7 @@
 // Times are Unix milliseconds. Integers are exact up to 2^53; a sum above that is an error, not a rounded number.
 //
 // THE DEPTH RULE, for the spans of `write` and `upsert` and for the filter of every query and delete.
-// At most 64 levels.
+// A span has at most 64 levels, a filter at most 32.
 // In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper.
 // In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there.
 // A deeper span or filter is refused.
