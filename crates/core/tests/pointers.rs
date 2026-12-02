@@ -535,3 +535,30 @@ fn row_2_after_a_reopen() -> Result<()> {
     check(&stores, "row 2", &[Text::phrase("aw2 aw3"), Text::words("again")])?;
     close(stores, dirs)
 }
+
+/// Two upserts of one span in one commit, the hour dirty (planted bug 7 of change 3b-2). The first upsert of the
+/// owner O, which P points to, is a hard case of row 1: its hour is dirty, and O's new version is written to the
+/// dirty hour (not planned: its piece part is not known). The second upsert of O finds that pending version: it
+/// went to a dirty hour, so it is neither row 1 nor row 2: it is NOT looked up in the index as an old committed
+/// version (that look finds the version of the last commit, which the first upsert has replaced already). One hard
+/// case, no row 2, one rebuild; the texts are right.
+#[test]
+fn a_pending_version_of_a_dirty_hour_is_not_looked_up() -> Result<()> {
+    let (stores, dirs) = two("pending-dirty", &manual())?;
+    let a = words("a", 1500);
+    let p = format!("{a}{}", words("p", 30));
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, "")], false)?;
+    let before = testing::piece_counts(&stores[0]);
+    for st in &stores {
+        st.upsert(vec![sp("t", "O", 1_000, &a, "one")])?;
+        st.upsert(vec![sp("t", "O", 1_000, &a, "two")])?;
+        st.commit()?;
+    }
+    let after = testing::piece_counts(&stores[0]);
+    assert_eq!((after[16] - before[16], after[17] - before[17]), (1, 0), "hard cases of row 1 and of row 2");
+    assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "one rebuild");
+    assert_eq!(stores[0].get_span("t", "O")?.map(|s| s.output), Some("two".to_string()));
+    assert_eq!(stores[0].get_span("t", "P")?.map(|s| s.input), Some(p));
+    check(&stores, "two upserts in a dirty hour", &[Text::phrase("aw2 aw3"), Text::words("two")])?;
+    close(stores, dirs)
+}

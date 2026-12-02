@@ -380,3 +380,57 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cut::{Cutter, PieceHasher, TARGET};
+
+    fn cut_text(text: &str, hour: i64, h: &PieceHasher) -> CutText {
+        let c = Cutter::new(TARGET).cut(text);
+        let mut from = 0;
+        let ids = c
+            .pieces
+            .iter()
+            .map(|&(to, _)| {
+                let id = h.piece(hour, &text.as_bytes()[from..to]);
+                from = to;
+                id
+            })
+            .collect();
+        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids }
+    }
+
+    /// Row 1 of 3.7 (planted bug 8 of change 3b-2): an own number below the stop place with no entry is a doubt
+    /// (`lose` proves nothing and takes nothing out), as is a POINTED entry; numbers at or above the stop place have
+    /// no entry and no pointer. No path of change 3b-2 takes an entry out below the stop place but `lose` itself (it
+    /// proves first): the guard is for what takes entries out later (gate 3c). So this test takes one out by hand.
+    #[test]
+    fn a_missing_entry_below_the_stop_place_is_a_doubt() {
+        let h = PieceHasher::default();
+        let text: String = (0..1500).map(|i| format!("w{} ", i * 7919 % 10007)).collect();
+        let cut = cut_text(&text, 0, &h);
+        assert!(cut.pieces.len() >= 4, "a text of several pieces");
+        let texts = vec![[Some(text.clone()), None]];
+        let mut tables = Tables::new(TABLE_LIMIT);
+        let mut next = 0;
+        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next).expect("an hour with a table");
+        let (first, count) = planned.own;
+        assert_eq!((first, count as usize), (0, cut.pieces.len()));
+        // All entries there, none POINTED: proved, and they go.
+        let mut t2 = Tables::new(TABLE_LIMIT);
+        plan(&mut t2, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut 0).unwrap();
+        assert!(t2.lose(0, first, count));
+        assert_eq!(t2.entries(), 0);
+        // One entry missing below the stop place (there is none: the table learned all): a doubt, nothing goes.
+        let Some(Hour::Table(t)) = tables.hours.get_mut(&0) else { panic!("hour 0 has a table") };
+        t.entries.remove(&(first + 1));
+        tables.entries -= 1;
+        let before = tables.entries();
+        assert!(!tables.lose(0, first, count), "a missing entry below the stop place was taken as no pointer");
+        assert_eq!(tables.entries(), before, "a lose that proves nothing takes nothing out");
+        // At or above the stop place: no entry, and known to have no pointer.
+        tables.stop = Some(first + 1);
+        assert!(tables.lose(0, first, count));
+    }
+}
