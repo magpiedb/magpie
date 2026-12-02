@@ -125,9 +125,10 @@ fn stored(s: &Searcher) -> Value {
     json!({"docs": docs, "doc_bytes": doc_bytes, "value_bytes_by_field": by, "values_by_field": values})
 }
 
-/// The texts of the span index that are cut into pieces (ANU-72; only a store written with the test switch
-/// `testing::CUT_TEXTS` has any): for the input and for the output, how many texts have a recipe, how many pieces
-/// they have, and how many of these texts are one piece. From the columns `r_in` and `r_out`, of the live spans.
+/// The texts of the span index with a recipe (ANU-72; a store written with `Options::pieces` has them, and from
+/// change 3b-2 on only a text with a pointer has a recipe, docs/DESIGN-PIECES.md 2.2): for the input and for the
+/// output, how many texts have a recipe, how many pieces they have, and how many of these texts are one piece. From
+/// the columns `r_in` and `r_out`, of the live spans.
 fn cut_texts(s: &Searcher) -> Value {
     let mut by = Map::new();
     for name in [f::PIECE_COLUMNS[4], f::PIECE_COLUMNS[5]] {

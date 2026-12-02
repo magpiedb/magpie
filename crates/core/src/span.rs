@@ -434,9 +434,10 @@ pub(crate) mod f {
     pub const SC_AT: &str = "sc_at";
     // commit record
     pub const CM_UNDO: &str = "cm_undo";
-    // Pieces (ANU-72, docs/DESIGN-PIECES.md 2.1), on span documents. The format has them from schema 10 on. A
-    // writer fills the first eight for a text that it cuts (build step 2: only with the test switch
-    // `testing::CUT_TEXTS`); nothing writes `r_piece` and the words fields yet (no pointers).
+    // Pieces (ANU-72, docs/DESIGN-PIECES.md 2.1), on span documents. The format has them from schema 10 on. The
+    // writer of a store with `Options::pieces` fills them for a text that it cuts (change 3b-2, `plan.rs`): the own
+    // runs and their ends always, the recipe, `r_piece`, W, the stitches and the stored preview only for a text with
+    // a pointer.
     /// The numbers of the span's own pieces of the input / the output, as runs; for each own piece its end
     /// position and if a gap follows it; the recipe: all pieces of the text in order, as runs.
     pub const PIECE_COLUMNS: [&str; 6] = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out"];

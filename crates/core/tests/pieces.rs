@@ -1464,7 +1464,7 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
         let after = testing::scan_read(&st);
         Ok(std::array::from_fn(|i| after[i].wrapping_sub(before[i])))
     };
-    testing::scan_search(&st, false); // (on from the start when the whole suite runs with MAGPIE_TESTING_SCAN_SEARCH=1)
+    testing::scan_search(&st, false); // (a test may have left the switch of this thread on)
     assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the switch is off: the texts with a pointer");
     testing::scan_search(&st, true);
     for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {

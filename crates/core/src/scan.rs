@@ -12,8 +12,8 @@
 //!   candidates (a span whose words field is empty is a candidate too).
 //!
 //! A candidate: a live span with a POINTER in the field (a recipe that is not its own run). With the test switch
-//! `testing::SCAN_SEARCH` on: every live span with a recipe in the field (gate 2: every cut text, as the cut of
-//! build step 2 writes the recipe of each). A segment with no candidate is answered by today's query alone, by
+//! `testing::SCAN_SEARCH` on: every live span with a cut text in the field (own pieces or a recipe; change 3b-2:
+//! only a text with a pointer has a recipe). A segment with no candidate is answered by today's query alone, by
 //! every way Tantivy asks a weight (`count`, `for_each_no_score`, ...): a store with no pieces searches as before.
 //!
 //! So the rule of a match is today's code for every mode: the same `PhraseQuery`, `RegexQuery` and
@@ -60,7 +60,8 @@ pub(crate) struct Scan {
     pub fields: Fields,
     /// Of the store: the scan lock, and the counts of what the scan read.
     pub state: Arc<ScanState>,
-    /// The test switch `testing::SCAN_SEARCH` when the query was built: every text with a recipe is a candidate.
+    /// The test switch `testing::SCAN_SEARCH` when the query was built: every cut text (own pieces or a recipe) is a
+    /// candidate.
     pub every: bool,
     /// Of the store: the counts of the resolver of owners.
     pub counts: Counts,

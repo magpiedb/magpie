@@ -7,10 +7,9 @@ Every command exactly as it was in the root `AGENTS.md`, grouped by area. S3 tes
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
 cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
-cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with long texts that the store cuts (ANU-72 build step 2): prints how many long texts it made and how many queries over a cut it asked; fails under a floor
-MAGPIE_TESTING_CUT_TEXTS=1 cargo test --release -p magpiedb -- --test-threads=4   # the whole core suite with the test switch on: every store cuts its texts of 256 bytes or more (a second run, not in place of the run with the switch off)
-MAGPIE_TESTING_CUT_TEXTS=1 MAGPIE_TESTING_SCAN_SEARCH=1 cargo test --release -p magpiedb -- --test-threads=4   # the same, and every text condition on a cut text is answered by the scan search (ANU-72 build step 3, gate 2): a third run. The same two variables work for the server tests, the package tests and `CUT=1 bench/magpie/run.sh`
-cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true and every store cuts (for a package: `--features magpiedb/pieces-default`). NEVER in a release
+cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the model test with stores that make pointers (Options::pieces, ANU-72 change 3b-2): prints the long texts and shapes it made, the counts of the pointer writer and what the invariant checks saw; fails under a floor
+cargo test --release -p magpiedb --test pointers -- --test-threads=4   # the pointer writer against a control store with pieces off (design 12.2): I1 to I3 after every commit, every read, every search kind
+cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true, so every store of every test makes pointers (for a package: `--features magpiedb/pieces-default`). NEVER in a release. (The test switch `MAGPIE_TESTING_CUT_TEXTS` and the variable `MAGPIE_TESTING_SCAN_SEARCH` are gone since change 3b-2: the option cuts; the scan switch is set by a test only)
 .github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
 ```
 
@@ -50,7 +49,7 @@ node --max-old-space-size=8192 bench/real/check-lmcache.mjs data/raw/lmcache/tra
 ```sh
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
-CUT=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with the test switch on: store and result file get "-cut" in the name, the result says `"cut_texts": true`; the answers must still pass
+PIECES=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with Options::pieces: store and result file get "-pieces" in the name, the result says `"pieces": true` and has the counts of the writer (`writer_counts`); the answers must still pass. CUT=1 is gone and refused
 node bench/report.mjs > results/TABLES.md
 bench/run-fair.sh <dev|small|heavy> [all|nodocker|docker]   # the fair re-run of every engine (ANU-70), one at a time, AC power checked; results in results/fair/; exit 1 on a wrong answer; see bench/FAIR-RUN.md
 RESULTS=$PWD/results/fair node bench/report.mjs <profile>   # the table of the fair re-run
@@ -89,8 +88,8 @@ cargo run --release -p magpie-stress -- <crash|concurrent|updates|latency|memory
 #   crash takes --durability none|os|disk and --n <kills>
 cargo run --release -p magpie-stress -- bigtrace-work --tag NAME   # counts of the writer's work per batch of one big trace -> results/bigtrace-work-NAME.json (no times)
 cargo run --release -p magpie-stress -- crash --durability disk --n 20 --big-from 2 --tag x-big-disk   # the crash test with every trace taken as a big one
-cargo run --release -p magpie-stress -- crash --cut --durability disk --n 20 --tag anu72-step2-disk   # the crash test with the switch on and long texts (only `crash` takes --cut); the result says how many texts were cut
-cargo run --release -p magpie-stress -- crash --rebuild 7 --cut --durability disk --n 20 --tag 3a2-cut-disk   # the crash test with forced rebuilds (1: every span marks its hour; another number: a seed) and kill points inside a rebuild (ANU-72 change 3a-2)
+cargo run --release -p magpie-stress -- crash --pieces --durability disk --n 20 --tag NAME   # the crash test with Options::pieces and long texts with repeats (the children get --pieces); the result says how many texts were cut. `--cut` is gone and refused
+cargo run --release -p magpie-stress -- crash --rebuild 7 --pieces --durability disk --n 20 --tag NAME   # the crash test with forced rebuilds (1: every span marks its hour; another number: a seed) and kill points inside a rebuild (ANU-72 change 3a-2)
 cargo run --release -p magpie-stress -- bigtrace-work --tag NAME --rebuild   # one rebuild of one hour of 10,000 and 100,000 spans, counted -> results/bigtrace-work-NAME.json
 cargo test --release -p magpiedb --test rebuild   # the rebuild of a trace hour against a control store (ANU-72 change 3a-2); `-- --ignored` runs the one test that waits for ANU-82 (it fails today)
 python3 results/anu72-step3/plant-3a2.py <a copy of the repo> <out.json>   # the planted bugs of change 3a-2 (ONLY=3,14; RUNS=model_rebuild); about 3 minutes for each bug; never in the checkout you work in

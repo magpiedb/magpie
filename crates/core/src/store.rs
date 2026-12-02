@@ -766,7 +766,8 @@ pub mod testing {
         /// The test switch of the scan search (ANU-72 build step 3; docs/DESIGN-PIECES.md 6.6): the exact and slow
         /// search that answers the spans with a pointer, and the reference of the fast search. With the switch on,
         /// a store that this thread opens answers a text condition on `input` and `output` by a scan for every span
-        /// with a RECIPE (gate 2: every cut text), not only for those with a pointer. The answers must be the same.
+        /// with a cut text (own pieces or a recipe), not only for those with a pointer. The answers must be the
+        /// same. No environment variable (change 3b-2): a test sets it.
         /// `scan_search` changes it for one open store.
         pub static SCAN_SEARCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A hasher of pieces that this thread makes (`cut::PieceHasher`) asks this first: `Some(hash)` is the
@@ -1041,8 +1042,9 @@ pub mod testing {
         }
     }
     /// Changes `DIRTY` for one open store, from the next span that its writer thread takes from the queue. Returns
-    /// what it was. The store must keep references (it was opened with `DIRTY`, `READ_BACK` or `CUT_TEXTS` on, or
-    /// it has pieces): a rebuild reads the pending spans back, and fails the store when it cannot.
+    /// what it was. The store must keep references (it was opened with `DIRTY` or `READ_BACK` on, or with
+    /// `Options::pieces`, or it has pieces): a rebuild reads the pending spans back, and fails the store when it
+    /// cannot.
     pub fn dirty(store: &super::Store, how: u64) -> u64 {
         store.force.swap(how, std::sync::atomic::Ordering::Relaxed)
     }
@@ -1223,8 +1225,8 @@ struct Writer {
     spans: u64,
     /// The number that the next new piece gets (ANU-72, docs/DESIGN-PIECES.md 2.5). In every commit payload of
     /// both indexes; `open` reads it from the span index. A crash loses only the numbers of pieces that were never
-    /// committed: the replay of the log takes them again. It moves only when a text is cut (build step 2: the
-    /// test switch `testing::CUT_TEXTS`).
+    /// committed: the replay of the log takes them again. It moves only when a text is planned with a table
+    /// (change 3b-2, `plan.rs`); at `plan::MAX_PIECE` the numbers ran out and every text is written whole.
     next_piece: u64,
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
@@ -3155,6 +3157,7 @@ pub struct Store {
     keep: bool,
     /// `testing::read_back_counts`.
     read_back: Arc<[std::sync::atomic::AtomicU64; 6]>,
+    /// The scan search of the store (D151: always on for the spans with a pointer) and the test switch
     /// `testing::SCAN_SEARCH`: a text condition is answered by the scan search for every span with a cut text
     /// (query.rs `build`). The writer's view of the store has the same switch.
     pub(crate) scan: Arc<ScanState>,
