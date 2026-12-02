@@ -16,6 +16,7 @@ use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, Tantiv
 
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, Pos};
 use crate::span::{dollars, f, Fields, DOC_SCORE};
+use crate::trace::{copy_cmp, SpanFact};
 use crate::{Filter, Result, Sort, Span, Store};
 
 /// The `Pos::list` of the light list: its cursors are refused by the other lists.
@@ -248,17 +249,30 @@ impl Store {
     /// trace, and keeps no block of the document store after the call.
     ///
     /// When the span was written more than once with `write` (copies, see `Store::write`), the copy that started
-    /// last is returned; of copies that start together, any one.
+    /// last is returned; of copies that start together, the least by the copy order (D140: the fact part, the kept
+    /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
     pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
         let s = self.searcher();
         let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), term(self.fields.span_id, span_id)]);
-        let mut best: Option<(i64, DocAddress)> = None;
+        let mut latest: Vec<(i64, DocAddress)> = Vec::new(); // the copies with the latest start
         for a in s.search(&q, &DocSetCollector)? {
             let start = s.segment_reader(a.segment_ord).fast_fields().i64(f::STARTED_AT)?.first(a.doc_id).unwrap_or(0);
-            best = best.max(Some((start, a)));
+            match latest.first().map(|l| start.cmp(&l.0)) {
+                None | Some(std::cmp::Ordering::Equal) => latest.push((start, a)),
+                Some(std::cmp::Ordering::Greater) => latest = vec![(start, a)],
+                Some(std::cmp::Ordering::Less) => {}
+            }
         }
-        let Some((_, a)) = best else { return Ok(None) };
-        let d: TantivyDocument = s.segment_reader(a.segment_ord).get_store_reader(0)?.get(a.doc_id)?;
+        let read = |a: DocAddress| -> Result<TantivyDocument> { Ok(s.segment_reader(a.segment_ord).get_store_reader(0)?.get(a.doc_id)?) };
+        let d = match latest.as_slice() {
+            [] => return Ok(None),
+            [(_, a)] => read(*a)?,
+            _ => {
+                let mut docs = latest.iter().map(|(_, a)| read(*a)).collect::<Result<Vec<_>>>()?;
+                let i = least_copy(&self.fields, &docs)?;
+                docs.swap_remove(i)
+            }
+        };
         Ok(Some(self.fields.from_doc(&d)?))
     }
 
@@ -434,18 +448,14 @@ impl Export {
     /// The stored document of a row as one JSON line (no `\n` at its end).
     fn line(&self, (slot, doc): (usize, DocId)) -> Result<String> {
         let d: TantivyDocument = self.open[slot].as_ref().expect("a row keeps its segment open").store.get(doc)?;
-        let line = match self.kind {
+        match self.kind {
             Kind::Spans => {
-                let mut span = self.fields.from_doc(&d)?;
-                // Costs that `write` turns back into the same nano-dollars.
-                let exact = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).map(dollars);
-                (span.cost, span.input_cost, span.output_cost) = (exact(self.fields.cost_nanos), exact(self.fields.input_cost_nanos), exact(self.fields.output_cost_nanos));
+                let span = exact_span(&self.fields, &d)?;
                 drop(d); // one copy of a big span less while its JSON is made
-                serde_json::to_string(&span)
+                span_line(&span)
             }
-            Kind::Scores => serde_json::to_string(&self.fields.score_from_doc(&d)),
-        };
-        Ok(one_line(line.map_err(std::io::Error::other)?))
+            Kind::Scores => Ok(one_line(serde_json::to_string(&self.fields.score_from_doc(&d)).map_err(std::io::Error::other)?)),
+        }
     }
 
     fn chunk(&mut self) -> Result<Option<String>> {
@@ -525,6 +535,38 @@ impl Iterator for Export {
 /// as escapes, so the text has no `\n` and no `\r`. Three more characters end a line for some readers: U+2028 and
 /// U+2029 (Node's `readline`, JavaScript source), and U+0085 with them (Python's `str.splitlines`). JSON allows
 /// them as they are inside a string, and they can be nowhere else in the text; here they become `\u` escapes.
+/// A stored span as `export` gives it: its costs as dollars that `write` turns back into the stored whole
+/// nano-dollars (`dollars`).
+pub(crate) fn exact_span(fs: &Fields, d: &TantivyDocument) -> Result<Span> {
+    let mut span = fs.from_doc(d)?;
+    let exact = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).map(dollars);
+    (span.cost, span.input_cost, span.output_cost) = (exact(fs.cost_nanos), exact(fs.input_cost_nanos), exact(fs.output_cost_nanos));
+    Ok(span)
+}
+
+/// The line of `export` for a span (no `\n` at its end).
+fn span_line(span: &Span) -> Result<String> {
+    Ok(one_line(serde_json::to_string(span).map_err(std::io::Error::other)?))
+}
+
+/// The fact of a stored span as the writer made it when the span came (`SpanFact::of`), with its kept texts: parts 1
+/// and 2 of the copy order (trace.rs `fact_cmp`, D140). The costs are the stored whole nano-dollars.
+pub(crate) fn stored_fact(fs: &Fields, d: &TantivyDocument) -> Result<SpanFact> {
+    Ok(SpanFact::of(&exact_span(fs, d)?))
+}
+
+/// Of stored copies of one span (not empty): the place of the least by the copy order (D140): the fact part, the
+/// kept texts (`copy_cmp`), then the line of `export`. Copies with the same line are the same answer.
+pub(crate) fn least_copy(fs: &Fields, docs: &[TantivyDocument]) -> Result<usize> {
+    let key = |d: &TantivyDocument| -> Result<(SpanFact, String)> {
+        let span = exact_span(fs, d)?;
+        Ok((SpanFact::of(&span), span_line(&span)?))
+    };
+    let keys = docs.iter().map(key).collect::<Result<Vec<_>>>()?;
+    let order = |a: &(SpanFact, String), b: &(SpanFact, String)| copy_cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1));
+    Ok((0..keys.len()).min_by(|a, b| order(&keys[*a], &keys[*b])).expect("not empty"))
+}
+
 fn one_line(line: String) -> String {
     if !line.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
         return line;

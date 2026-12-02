@@ -60,16 +60,126 @@ impl SpanText {
 pub(crate) struct Source {
     pub span_id: String,
     pub started_at: i64,
+    /// Which copy (D140): its root flag and its end. A span id can have several copies with one start (`write`
+    /// twice), and they need not be on the key of the pick: the root pick has the root flag in its key, the output
+    /// pick the end, the input pick neither. With these, one copy of the span id has the key and the text.
+    pub is_root: bool,
+    pub ended_at: Option<i64>,
     /// The first `KEPT_PREVIEW_CHARS` characters of its text. None: not known here, the stored span has it (the writer
     /// then takes it from the summary of the last commit, or reads the stored span: `Writer::commit_inner`).
     pub text: Option<String>,
+    /// Some: the pick counted more than one copy on its key, and `text` is not known here (`Tie`).
+    pub tie: Option<Box<Tie>>,
 }
 
 impl Source {
-    /// The same span as `old`, which was in the index then and is now: its text did not change.
+    /// The same copy as `old`, which was in the index then and is now: its text did not change. Only for a pick that
+    /// counted one span on its key: then one live copy of the span id has the key, and `old`, a live copy with the
+    /// same start, root flag, end and text, has that key too.
     pub fn is(&self, old: &Source) -> bool {
-        (self.span_id.as_str(), self.started_at) == (old.span_id.as_str(), old.started_at)
+        self.tie.is_none() && (self.span_id.as_str(), self.started_at, self.is_root, self.ended_at) == (old.span_id.as_str(), old.started_at, old.is_root, old.ended_at)
     }
+}
+
+/// A pick that counted more than one span on its key, and took a copy whose texts are not known here: copies of one
+/// span id with one start (D140). The copy is the least by its kept texts among the copies equal to `fact` in the
+/// fact part: the writer reads the stored ones (query.rs `stored_texts`, `Of::Tied`) and compares them with `best`.
+#[derive(Clone, Debug)]
+pub(crate) struct Tie {
+    /// The fact part of the copy (`fact_cmp`). Its texts and its place are not set.
+    pub fact: SpanFact,
+    /// The least kept texts (input, output) of such copies written since the last commit: the index does not have
+    /// them yet.
+    pub best: Option<[String; 2]>,
+}
+
+impl PartialEq for Tie {
+    fn eq(&self, o: &Tie) -> bool {
+        fact_cmp(&self.fact, &o.fact).is_eq() && self.best == o.best
+    }
+}
+
+/// The copy order (D140), part 1: the fact part. A span id can have several live copies in a store: `write` does not
+/// look for an older version. Where an answer takes one copy, it takes the least by the copy order: this part, then
+/// the kept texts (`copy_cmp`), then, where the stored spans are at hand, their line of `export` (export.rs
+/// `least_copy`). So which copy an answer takes is a function of the live documents, never of the order in which
+/// they came or lie in the index: a merge, a purge, a rewrite of documents and a reopen do not change it.
+///
+/// Both ways to make a fact give these fields with the same values: `SpanFact::of` (a span that comes, or a stored
+/// span read back with its costs as the stored whole nano-dollars, export.rs `stored_fact`) and `FactColumns::fact`
+/// (the columns of a committed span). `tags` are not in it (`of` keeps the caller's order, a column its own).
+/// False before true; not set before a value; numbers by value; text by its bytes.
+pub(crate) fn fact_cmp(a: &SpanFact, b: &SpanFact) -> Ordering {
+    fact_key(a).cmp(&fact_key(b))
+}
+
+fn fact_key(x: &SpanFact) -> impl Ord + '_ {
+    let SpanFact { is_root, kind, name, model, user_id, session_id, service, environment, has_error, ended_at, input_tokens, output_tokens, cost_nanos, more, first_token_ms, has_input, has_output, .. } = x;
+    ((is_root, kind, name, model, user_id, session_id, service, environment, has_error, ended_at), (input_tokens, output_tokens, cost_nanos, more, first_token_ms, has_input, has_output))
+}
+
+/// The copy order, part 2: the kept texts (`kept`), input then output. None: this fact does not have them (a span of
+/// an earlier commit: the index has them).
+pub(crate) fn kept_texts(x: &SpanFact) -> Option<[&str; 2]> {
+    match &x.texts {
+        Some(t) => Some([&t[0], &t[1]]),
+        None if !x.has_input && !x.has_output => Some(["", ""]),
+        None => None,
+    }
+}
+
+/// The copy order, parts 1 and 2. Both facts must have their kept texts (a stored span read back has them).
+pub(crate) fn copy_cmp(a: &SpanFact, b: &SpanFact) -> Ordering {
+    fact_cmp(a, b).then_with(|| kept_texts(a).cmp(&kept_texts(b)))
+}
+
+/// What a pick takes of the copies on its key (`Running::summary`).
+struct Took<'a> {
+    /// The copy: the least by the fact part, then by the kept texts.
+    fact: &'a SpanFact,
+    /// Its kept texts. None: a copy equal to it in the fact part is of an earlier commit, so which one is the least
+    /// by the kept texts is known only from the stored spans (`Tie`).
+    texts: Option<[&'a str; 2]>,
+    /// With `texts` None: the least kept texts of those copies that have them here.
+    best: Option<[&'a str; 2]>,
+}
+
+impl<'a> Took<'a> {
+    fn of(on_key: Vec<&'a SpanFact>) -> Took<'a> {
+        let least = *on_key.iter().min_by(|a, b| fact_cmp(a, b)).expect("a pick has a span");
+        let same: Vec<&SpanFact> = on_key.into_iter().filter(|x| fact_cmp(x, least).is_eq()).collect();
+        if same.iter().all(|x| kept_texts(x).is_some()) {
+            let x = same.into_iter().min_by(|a, b| kept_texts(a).cmp(&kept_texts(b))).expect("the least is in it");
+            Took { fact: x, texts: kept_texts(x), best: None }
+        } else {
+            Took { fact: least, texts: None, best: same.iter().filter_map(|x| kept_texts(x)).min() }
+        }
+    }
+
+    /// The source of its input (`which` 0) or output (1). None: it has no such text.
+    fn source(&self, which: usize) -> Option<Source> {
+        let f = self.fact;
+        [f.has_input, f.has_output][which].then(|| Source {
+            span_id: f.span_id.clone(),
+            started_at: f.started_at,
+            is_root: f.is_root,
+            ended_at: f.ended_at,
+            text: self.texts.map(|t| t[which].to_string()),
+            tie: self.texts.is_none().then(|| Box::new(Tie { fact: SpanFact { texts: None, at: None, ..f.clone() }, best: self.best.map(|b| b.map(str::to_string)) })),
+        })
+    }
+}
+
+/// Of the spans on the key of a pick that counted `n` of them: what it takes. None: one span, the one that `Least`
+/// carries. `copies(id)` gives every span of the trace with that span id; `on_key` keeps those on the key.
+fn tie<'a>(n: u64, copies: &impl Fn(&str) -> Vec<&'a SpanFact>, id: &str, on_key: impl Fn(&SpanFact) -> bool) -> Option<Took<'a>> {
+    if n < 2 {
+        return None;
+    }
+    crate::testing::copy_tie(0);
+    let c: Vec<&SpanFact> = copies(id).into_iter().filter(|x| on_key(x)).collect();
+    debug_assert_eq!(c.len() as u64, n, "a pick counts the copies on its key");
+    Some(Took::of(c))
 }
 
 /// What the summary needs from one span. Small: no attributes, and of the input and output at most a preview.
@@ -224,7 +334,9 @@ enum Least<K, V> {
     /// No span has a key.
     #[default]
     None,
-    /// The smallest key, what the first span that came with it carries, and how many spans have this key.
+    /// The smallest key, what the first span that came with it carries, and how many spans have this key. Several:
+    /// copies of one span id with one start; which of them counts is not the first that came but the least by the
+    /// copy order (`fact_cmp`, D140), worked out when the summary is made (`Running::summary`, `tie`).
     Is(K, V, u64),
     /// Every span with the smallest key went. Each span that is left has a key above this one. Which key is now
     /// the smallest, only a pass over all the spans can say, unless a span comes with a key at or below this one:
@@ -266,6 +378,14 @@ impl<K, V> Least<K, V> {
         }
     }
 
+    /// How many spans have the smallest key: more than one only for copies of one span id (`tie`).
+    fn n(&self) -> u64 {
+        match self {
+            Least::Is(.., n) => *n,
+            _ => 0,
+        }
+    }
+
     fn get(&self) -> Option<(&K, &V)> {
         match self {
             Least::Is(k, v, _) => Some((k, v)),
@@ -295,6 +415,9 @@ impl<K, V> Least<K, V> {
 ///   one (ties: the earlier start, then the smaller span id). The summary names the two spans (`Source`); it has
 ///   their texts only for spans written since the last commit (`SpanText`).
 /// - Sums saturate at the 64-bit maximum.
+/// - Copies (D140): spans with one span id and one start, which `write` gives when it gets a span twice, are on one
+///   key. Of them a pick takes the least by the copy order (`fact_cmp`, then the kept texts), not the one that came
+///   first: so the summary is a function of the live spans, whatever their order in memory or in the index.
 ///
 /// What a span that goes can break: a smallest or largest value that only it had (`Least::Above`). The summary is
 /// then not known (`exact` is false) until `Running::of` makes it again from all the spans. Sums and counts are
@@ -312,17 +435,18 @@ pub(crate) struct Running {
     end: Least<Reverse<i64>, ()>,
     /// The earliest first token (span start plus its time to first token), of the spans that have one.
     first_token: Least<i128, ()>,
-    /// The root: the smallest (has a parent, start, span id). With it: its name, user, session, input and output.
-    /// (A text that came with the span stays here after the commit, when the span fact lets go of its copy: at most
-    /// four texts per big trace, and it is still the text of that span.)
-    root: Least<(bool, i64, String), (Option<String>, Option<String>, Option<String>, SpanText, SpanText)>,
+    /// The root: the smallest (has a parent, start, span id). With it: its name, user, session, input, output and
+    /// end. (A text that came with the span stays here after the commit, when the span fact lets go of its copy: at
+    /// most four texts per big trace, and it is still the text of that span.)
+    root: Least<(bool, i64, String), (Option<String>, Option<String>, Option<String>, SpanText, SpanText, Option<i64>)>,
     /// The earliest span with a user, and with a session: (start, span id), and the value.
     user: Least<(i64, String), String>,
     session: Least<(i64, String), String>,
-    /// The earliest span with an input: (start, span id), and the input.
-    input: Least<(i64, String), SpanText>,
-    /// The span that ended last among those with an output: (end, latest first; start; span id), and the output.
-    output: Least<(Reverse<i64>, i64, String), SpanText>,
+    /// The earliest span with an input: (start, span id), and the input, root flag and end (`Source`).
+    input: Least<(i64, String), (SpanText, bool, Option<i64>)>,
+    /// The span that ended last among those with an output: (end, latest first; start; span id), and the output and
+    /// root flag.
+    output: Least<(Reverse<i64>, i64, String), (SpanText, bool)>,
 }
 
 /// The fact terms that one span gives its trace, each as often as it gives it.
@@ -360,8 +484,8 @@ impl Running {
         r
     }
 
-    /// A span comes. Of two spans with the same key (the same span id and start, written twice by `write`), the
-    /// one that came first counts.
+    /// A span comes. Two spans with the same key (the same span id and start, written twice by `write`) are both
+    /// counted on it; the summary takes the least of them by the copy order (`summary`).
     pub fn add(&mut self, s: &SpanFact) {
         self.spans += 1;
         self.errors += u64::from(s.has_error);
@@ -379,7 +503,7 @@ impl Running {
         let at = (s.started_at, s.span_id.as_str());
         self.root.add(
             |k| (!s.is_root, at).cmp(&(k.0, (k.1, k.2.as_str()))),
-            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone(), s.text(0), s.text(1))),
+            || ((!s.is_root, s.started_at, s.span_id.clone()), (s.name.clone(), s.user_id.clone(), s.session_id.clone(), s.text(0), s.text(1), s.ended_at)),
         );
         if let Some(u) = &s.user_id {
             self.user.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), u.clone()));
@@ -388,11 +512,11 @@ impl Running {
             self.session.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), x.clone()));
         }
         if s.has_input {
-            self.input.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), s.text(0)));
+            self.input.add(|k| at.cmp(&(k.0, k.1.as_str())), || ((s.started_at, s.span_id.clone()), (s.text(0), s.is_root, s.ended_at)));
         }
         if let (Some(e), true) = (s.ended_at, s.has_output) {
             let key = (Reverse(e), s.started_at, s.span_id.as_str());
-            self.output.add(|k| key.cmp(&(k.0, k.1, k.2.as_str())), || ((Reverse(e), s.started_at, s.span_id.clone()), s.text(1)));
+            self.output.add(|k| key.cmp(&(k.0, k.1, k.2.as_str())), || ((Reverse(e), s.started_at, s.span_id.clone()), (s.text(1), s.is_root)));
         }
     }
 
@@ -445,18 +569,52 @@ impl Running {
     }
 
     /// The summary. None: no spans. Must be `exact`.
-    pub fn summary(&self) -> Option<Summary> {
+    ///
+    /// `copies(id)`: every span of the trace with this span id. It is asked only for a pick that counted more than
+    /// one span on its key (copies of one span id with one start, D140): a trace with no such copies never asks, and
+    /// the summary costs what it cost before.
+    pub fn summary<'a>(&self, copies: impl Fn(&str) -> Vec<&'a SpanFact>) -> Option<Summary> {
         debug_assert!(self.exact());
-        let ((_, root_start, root), (name, user, session, root_input, root_output)) = self.root.get().filter(|_| self.spans > 0)?;
+        let (rk, rv) = self.root.get().filter(|_| self.spans > 0)?;
         let started_at = *self.start.get()?.0;
-        let source = |span_id: &String, at: i64, t: &SpanText| Source { span_id: span_id.clone(), started_at: at, text: t.known() };
-        let of_root = |t: &SpanText| (*t != SpanText::None).then(|| source(root, *root_start, t));
+        let untied = |span_id: &String, at: i64, is_root: bool, ended_at: Option<i64>, t: &SpanText| {
+            (*t != SpanText::None).then(|| Source { span_id: span_id.clone(), started_at: at, is_root, ended_at, text: t.known(), tie: None })
+        };
+        let root = &rk.2;
+        let (name, user, session, root_input, root_output) = match tie(self.root.n(), &copies, root, |x| (!x.is_root, x.started_at) == (rk.0, rk.1)) {
+            Some(t) => (t.fact.name.clone(), t.fact.user_id.clone(), t.fact.session_id.clone(), t.source(0), t.source(1)),
+            None => {
+                let (name, user, session, input, output, end) = rv;
+                (name.clone(), user.clone(), session.clone(), untied(root, rk.1, !rk.0, *end, input), untied(root, rk.1, !rk.0, *end, output))
+            }
+        };
+        let value = |l: &Least<(i64, String), String>, of: fn(&SpanFact) -> &Option<String>| {
+            let (k, v) = l.get()?;
+            Some(match tie(l.n(), &copies, &k.1, |x| x.started_at == k.0 && of(x).is_some()) {
+                Some(t) => of(t.fact).clone().expect("on the key"),
+                None => v.clone(),
+            })
+        };
+        let input = root_input.or_else(|| {
+            let (k, (t, is_root, end)) = self.input.get()?;
+            match tie(self.input.n(), &copies, &k.1, |x| x.started_at == k.0 && x.has_input) {
+                Some(t) => t.source(0),
+                None => untied(&k.1, k.0, *is_root, *end, t),
+            }
+        });
+        let output = root_output.or_else(|| {
+            let (k, (t, is_root)) = self.output.get()?;
+            match tie(self.output.n(), &copies, &k.2, |x| (x.ended_at, x.started_at, x.has_output) == (Some(k.0 .0), k.1, true)) {
+                Some(t) => t.source(1),
+                None => untied(&k.2, k.1, *is_root, Some(k.0 .0), t),
+            }
+        });
         let sum = |i: usize| u64::try_from(self.sums[i]).unwrap_or(u64::MAX);
         Some(Summary {
             root_span_id: root.clone(),
-            name: name.clone(),
-            user: user.clone().or_else(|| self.user.get().map(|(_, u)| u.clone())),
-            session: session.clone().or_else(|| self.session.get().map(|(_, x)| x.clone())),
+            name,
+            user: user.or_else(|| value(&self.user, |x| &x.user_id)),
+            session: session.or_else(|| value(&self.session, |x| &x.session_id)),
             started_at,
             ended_at: self.end.get().map(|(e, _)| e.0),
             span_count: self.spans,
@@ -467,8 +625,8 @@ impl Running {
             more: std::array::from_fn(|i| sum(3 + i)),
             first_token_ms: self.first_token.get().map(|(t, _)| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
             facts: self.facts.keys().cloned().collect(),
-            input: of_root(root_input).or_else(|| self.input.get().map(|(k, t)| source(&k.1, k.0, t))),
-            output: of_root(root_output).or_else(|| self.output.get().map(|(k, t)| source(&k.2, k.1, t))),
+            input,
+            output,
         })
     }
 
@@ -746,33 +904,58 @@ mod tests {
         }
     }
 
-    fn source(s: &SpanFact, which: usize) -> Source {
-        Source { span_id: s.span_id.clone(), started_at: s.started_at, text: s.text(which).known() }
+    /// Of the spans that `pred` keeps: the one with the least `key`; with copies on that key (D140), what the
+    /// summary takes of them (`Took`, the copy order).
+    fn pick<'a, K: Ord>(spans: &'a [SpanFact], pred: &dyn Fn(&SpanFact) -> bool, key: &dyn Fn(&SpanFact) -> K) -> Option<(&'a SpanFact, Option<Took<'a>>)> {
+        let kept: Vec<&SpanFact> = spans.iter().filter(|s| pred(s)).collect();
+        let least = kept.iter().map(|s| key(s)).min()?;
+        let on: Vec<&SpanFact> = kept.into_iter().filter(|s| key(s) == least).collect();
+        Some(match on.len() {
+            1 => (on[0], None),
+            _ => {
+                let t = Took::of(on);
+                (t.fact, Some(t))
+            }
+        })
+    }
+
+    fn source(p: &(&SpanFact, Option<Took>), which: usize) -> Option<Source> {
+        match &p.1 {
+            Some(t) => t.source(which),
+            None => {
+                let s = p.0;
+                [s.has_input, s.has_output][which].then(|| Source { span_id: s.span_id.clone(), started_at: s.started_at, is_root: s.is_root, ended_at: s.ended_at, text: s.text(which).known(), tie: None })
+            }
+        }
     }
 
     /// The span that gives the input preview: the root, or else the earliest span with an input.
     fn input_of(spans: &[SpanFact]) -> Option<Source> {
-        let root = root_of(spans)?;
-        if root.has_input { Some(source(root, 0)) } else { earliest(spans, &|s| s.has_input).map(|s| source(s, 0)) }
+        let root = root_pick(spans)?;
+        if root.0.has_input { source(&root, 0) } else { pick(spans, &|s| s.has_input, &|s| (s.started_at, s.span_id.clone())).and_then(|p| source(&p, 0)) }
     }
 
     /// The span that gives the output preview: the root, or else the span with an output that ended last (ties: the
-    /// earlier start, then the smaller span id; of two spans equal in all that, the one that came first).
+    /// earlier start, then the smaller span id; of copies equal in all that, the least by the copy order).
     fn output_of(spans: &[SpanFact]) -> Option<Source> {
-        let root = root_of(spans)?;
-        if root.has_output {
-            return Some(source(root, 1));
+        let root = root_pick(spans)?;
+        if root.0.has_output {
+            return source(&root, 1);
         }
-        let ended = spans.iter().filter(|s| s.ended_at.is_some() && s.has_output);
-        ended.min_by_key(|s| (Reverse(s.ended_at), s.started_at, s.span_id.as_str())).map(|s| source(s, 1))
+        pick(spans, &|s| s.ended_at.is_some() && s.has_output, &|s| (Reverse(s.ended_at), s.started_at, s.span_id.clone())).and_then(|p| source(&p, 1))
     }
 
     fn earliest<'a>(spans: &'a [SpanFact], pred: &dyn Fn(&SpanFact) -> bool) -> Option<&'a SpanFact> {
-        spans.iter().filter(|s| pred(s)).min_by_key(|s| (s.started_at, s.span_id.as_str()))
+        pick(spans, pred, &|s| (s.started_at, s.span_id.clone())).map(|p| p.0)
+    }
+
+    fn root_pick(spans: &[SpanFact]) -> Option<(&SpanFact, Option<Took<'_>>)> {
+        let key = |s: &SpanFact| (s.started_at, s.span_id.clone());
+        pick(spans, &|s| s.is_root, &key).or_else(|| pick(spans, &|_| true, &key))
     }
 
     fn root_of(spans: &[SpanFact]) -> Option<&SpanFact> {
-        earliest(spans, &|s| s.is_root).or_else(|| earliest(spans, &|_| true))
+        root_pick(spans).map(|p| p.0)
     }
 
     fn session_of(spans: &[SpanFact]) -> Option<String> {
@@ -780,9 +963,14 @@ mod tests {
         root.session_id.clone().or_else(|| earliest(spans, &|s| s.session_id.is_some()).and_then(|s| s.session_id.clone()))
     }
 
+    /// Every span with this span id (`Running::summary`).
+    fn copies<'a>(spans: &'a [SpanFact]) -> impl Fn(&str) -> Vec<&'a SpanFact> + 'a {
+        move |id: &str| spans.iter().filter(|x| x.span_id == id).collect()
+    }
+
     /// The summary of these spans: the running one, which must be the one made from scratch.
     fn summarize(spans: &[SpanFact]) -> Summary {
-        let s = Running::of(spans).summary().expect("a trace summary needs at least one span");
+        let s = Running::of(spans).summary(copies(spans)).expect("a trace summary needs at least one span");
         assert_eq!(s, from_scratch(spans));
         assert_eq!(s.session, session_of(spans));
         s
@@ -894,6 +1082,7 @@ mod tests {
         // user went, the first session went, the span of the input preview went, the span of the output preview
         // went]: an upsert took the span that held it, and the summary stayed exact.
         let mut held = [0usize; 8];
+        let ties = crate::testing::COPY_TIES[0].load(std::sync::atomic::Ordering::Relaxed);
         for seed in 1..=300u64 {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let mut spans: Vec<SpanFact> = Vec::new();
@@ -943,7 +1132,7 @@ mod tests {
                         *n += usize::from(h);
                     }
                 }
-                assert_eq!(run.summary(), Some(from_scratch(&spans)), "{ctx}");
+                assert_eq!(run.summary(copies(&spans)), Some(from_scratch(&spans)), "{ctx}");
             }
             // Every span goes: nothing is left of the trace.
             let mut ids: Vec<String> = spans.iter().map(|x| x.span_id.clone()).collect();
@@ -955,13 +1144,17 @@ mod tests {
                 if !run.exact() {
                     run = Running::of(&spans);
                 }
-                assert_eq!(run.summary(), (!spans.is_empty()).then(|| from_scratch(&spans)), "seed {seed}, taking {id} out");
+                assert_eq!(run.summary(copies(&spans)), (!spans.is_empty()).then(|| from_scratch(&spans)), "seed {seed}, taking {id} out");
             }
-            assert!(run.exact() && run.summary().is_none() && run.facts.is_empty() && run.sums == [0; 8]);
+            assert!(run.exact() && run.summary(copies(&spans)).is_none() && run.facts.is_empty() && run.sums == [0; 8]);
         }
         eprintln!("running summary: {upserts} upserts, {exact_after_upsert} left it exact, {not_exact} did not; exact after the span went that held [root, start, end, first token, user, session, input, output]: {held:?}");
         assert!(exact_after_upsert * 2 > upserts, "too few upserts left the running summary exact: {exact_after_upsert} of {upserts}");
         assert!(not_exact * 20 > upserts, "too few upserts made a pass over all spans necessary: {not_exact} of {upserts}");
         assert!(held.iter().all(|n| *n >= 100), "too few upserts took the span that held a value and left the summary exact: {held:?}");
+        // Copies on one key (a `write` of an id that is there, with one start): the copy order decides (D140).
+        let ties = crate::testing::COPY_TIES[0].load(std::sync::atomic::Ordering::Relaxed) - ties;
+        eprintln!("running summary: {ties} picks took the least of copies on their key");
+        assert!(ties >= 1000, "too few picks with copies on their key: {ties}");
     }
 }

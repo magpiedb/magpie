@@ -36,7 +36,7 @@ use tantivy::{
 use crate::cut::Cutter;
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
-use crate::query::{stored_texts, time_range, NumSet, Want};
+use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::mask::{Mask, MaskCounts, MaskPolicy};
 use crate::session::{self, Part};
@@ -323,6 +323,15 @@ impl Facts {
         self.slots.iter().flatten()
     }
 
+    /// Every span with this span id: copies (`write` twice). Asked by the summary only for copies with one start
+    /// (`Running::summary`), so never in a store with no copies. A small trace: a look at each span.
+    fn copies(&self, span_id: &str) -> Vec<&SpanFact> {
+        match &self.big {
+            Some(b) => b.places.iter_hash(b.hasher.hash_one(span_id)).filter_map(|p| self.slots[*p].as_ref()).filter(|x| x.span_id == span_id).collect(),
+            None => self.iter().filter(|x| x.span_id == span_id).collect(),
+        }
+    }
+
     /// Keeps the spans that `keep` says, with a pass over all of them.
     fn retain(&mut self, keep: impl Fn(&SpanFact) -> bool, big_from: usize) {
         *self = Facts::of(std::mem::take(&mut self.slots).into_iter().flatten().filter(|x| keep(x)), big_from);
@@ -334,17 +343,18 @@ impl Facts {
     /// (`Running::exact`), it is made again from all the spans: the one pass over a whole big trace that is left
     /// (an `upsert` of the span with the earliest start, with a later start, is a case).
     fn summary(&mut self) -> Option<Summary> {
-        let sm = match &mut self.big {
-            Some(b) => {
-                if !b.sum.exact() {
-                    testing::work(2, self.len);
-                    b.sum = Running::of(self.slots.iter().flatten());
-                }
-                b.sum.summary()
+        if let Some(b) = &mut self.big {
+            if !b.sum.exact() {
+                testing::work(2, self.len);
+                b.sum = Running::of(self.slots.iter().flatten());
             }
+        }
+        let copies = |id: &str| self.copies(id);
+        let sm = match &self.big {
+            Some(b) => b.sum.summary(copies),
             None => {
                 testing::work(2, self.len);
-                Running::of(self.iter()).summary()
+                Running::of(self.iter()).summary(copies)
             }
         };
         self.last = sm.as_ref().map(|s| Last { started_at: s.started_at, session: s.session.clone(), texts: [s.input.clone(), s.output.clone()] });
@@ -370,7 +380,7 @@ impl Facts {
     /// Bytes it holds, by capacity (for `testing::CACHE_HELD`).
     fn bytes(&self) -> usize {
         let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + b.places.capacity() * (size_of::<usize>() + 1) + b.sum.heap_bytes());
-        let of = |s: &Source| s.span_id.capacity() + s.text.as_ref().map_or(0, String::capacity);
+        let of = |s: &Source| s.span_id.capacity() + s.text.as_ref().map_or(0, String::capacity) + s.tie.as_ref().map_or(0, |t| size_of::<crate::trace::Tie>() + t.fact.heap_bytes());
         let texts = self.last.iter().flat_map(|l| l.texts.iter().flatten()).map(of).sum::<usize>();
         self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + texts
     }
@@ -691,6 +701,14 @@ pub mod testing {
             now[i] += n;
             c.set(now);
         });
+    }
+    /// Copies of one span id with different content (D140), counted in this process: [picks of a summary that
+    /// counted more than one span on their key, so took the least by the copy order (`trace::tie`); long previews
+    /// whose first live copy did not start with the kept preview, so that every copy was looked at (query.rs
+    /// `stored_texts`)]. A store with no copies leaves both at 0.
+    pub static COPY_TIES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    pub(crate) fn copy_tie(i: usize) {
+        COPY_TIES[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     pub(crate) fn work(i: usize, n: usize) {
         WORK[i].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1625,7 +1643,11 @@ impl Writer {
                 .iter()
                 .map(|&(i, which)| {
                     let src = [&made[i].input, &made[i].output][which].as_ref().expect("a gap has a source");
-                    Want { trace_id: &now[i].0, span_id: &src.span_id, started_at: Some(src.started_at), which }
+                    let of = match &src.tie {
+                        None => Of::One { started_at: src.started_at, is_root: src.is_root, ended_at: src.ended_at },
+                        Some(tie) => Of::Tied { started_at: src.started_at, tie },
+                    };
+                    Want { trace_id: &now[i].0, span_id: &src.span_id, which, of }
                 })
                 .collect();
             let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &wanted, KEPT_PREVIEW_CHARS)?;
@@ -3380,8 +3402,9 @@ mod tests {
                     let id = format!("s{i}");
                     assert_eq!(facts.has(&id), list.iter().any(|x| x.span_id == id), "{ctx}: has({id})");
                 }
-                assert_eq!(facts.summary(), Running::of(&list).summary(), "{ctx}");
-                assert_eq!(facts.last, Running::of(&list).summary().map(|s| Last { started_at: s.started_at, session: s.session, texts: [s.input, s.output] }), "{ctx}");
+                let copies = |id: &str| list.iter().filter(|x| x.span_id == id).collect();
+                assert_eq!(facts.summary(), Running::of(&list).summary(copies), "{ctx}");
+                assert_eq!(facts.last, Running::of(&list).summary(copies).map(|s| Last { started_at: s.started_at, session: s.session, texts: [s.input, s.output] }), "{ctx}");
             }
         }
         assert!(closed >= 100, "the holes of a big trace were closed {closed} times only");
