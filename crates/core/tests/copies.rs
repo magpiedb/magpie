@@ -334,6 +334,42 @@ fn pages_of_one_commit_survive_a_merge() {
     }
 }
 
+/// A page that ends inside the copies of one key, in one segment (D143): R1 (start 5), the copies A, C, B of span
+/// s (start 10, written in that order), then R2 (start 6). A page of three rows keeps four candidates: R1, A, C, B
+/// fill the heap, and R2 pushes the worst out: a copy of s chosen by its place, the first one, A. Every copy of the
+/// worst row stays a candidate, so the page is R1, R2 and the least copy, A; the next page is B, C. For `trace_spans` (the names) and
+/// `search_query` (the inputs, a preview of one character).
+#[test]
+fn a_page_ends_inside_the_copies_of_one_key() {
+    let _one = one();
+    for search in [false, true] {
+        let d = dir(&format!("page-in-copies-{search}"));
+        let st = Store::open(&d, Options { indexing_threads: 1, ..manual() }).unwrap();
+        let row = |id: &str, at: i64, name: &str| {
+            let mut s = sp(id, if id == "s" { None } else { Some("s") }, at, name, "");
+            s.name = name.into();
+            s
+        };
+        st.write(vec![row("r1", 5, "R"), row("s", 10, "A"), row("s", 10, "C"), row("s", 10, "B"), row("r2", 6, "S")]).unwrap();
+        st.commit().unwrap();
+        let page = |cursor: Option<String>, limit: usize| -> (Vec<String>, Option<String>) {
+            if search {
+                let filter = Filter { trace_id: Some("t".into()), ..Default::default() };
+                let p = st.search_query(&SearchQuery { filter, sort: Sort::Oldest, limit, cursor, preview_chars: Some(1) }).unwrap();
+                (p.spans.into_iter().map(|r| r.input_preview.unwrap()).collect(), p.next_cursor)
+            } else {
+                let p = st.trace_spans(&TraceSpansQuery { trace_id: "t".into(), limit, cursor }).unwrap();
+                (p.spans.into_iter().map(|r| r.name).collect(), p.next_cursor)
+            }
+        };
+        let (first, cursor) = page(None, 3);
+        let (second, _) = page(cursor, 3);
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!((first, second), (vec!["R".to_string(), "S".into(), "A".into()], vec!["B".to_string(), "C".into()]), "search {search}");
+    }
+}
+
 /// Copies in two segments; the segments are written again by `purge_deleted`: every answer is the same.
 #[test]
 fn a_merge_between_two_reads_changes_no_answer() {
