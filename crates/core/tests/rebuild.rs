@@ -697,7 +697,11 @@ fn a_rebuild_fails(tag: &str, panic: bool) -> Result<()> {
     // The third waits for room: the queue holds the second.
     let (tx, rx) = std::sync::mpsc::channel();
     let waiter = st.clone();
-    std::thread::spawn(move || tx.send(waiter.write(vec![third])));
+    // The thread holds a clone of the store until it ends, after it has sent its answer: joined before the
+    // reopen, or the reopen can meet the old writer ("another writer has this store open"; seen once).
+    let waiting = std::thread::spawn(move || {
+        let _ = tx.send(waiter.write(vec![third]));
+    });
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(rx.try_recv().is_err(), "the third write did not wait for room in the queue");
     hold.release.store(true, Relaxed);
@@ -710,6 +714,7 @@ fn a_rebuild_fails(tag: &str, panic: bool) -> Result<()> {
     let res = st.commit();
     assert!(matches!(&res, Err(e) if panic || e.to_string().contains(reason)), "a commit after the failure: {res:?}");
     assert!(testing::rebuild_counts(&st)[3] == 0, "the rebuild wrote a pending span");
+    waiting.join().expect("the thread that waited for room");
     drop(st);
     assert!(!dirs[0].join("wal").join("DAMAGED").exists(), "a rebuild that failed left the mark of a damaged write log");
     // The reopen, by a store that rebuilds: the two accepted writes are there, the third is not.
