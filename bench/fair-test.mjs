@@ -114,6 +114,23 @@ expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
   fs.rmSync(rdir, { recursive: true, force: true });
 }
 
+// report.mjs: a pinned old file copied to another folder (by its own name or a new one) is a new file: the old rule
+// is only for the pinned name in the repo's own results/ (re-check 2 of ANU-70).
+{
+  const src = path.join(import.meta.dirname, '../results/magpie-zstd-small.json');
+  for (const name of ['magpie-zstd-small.json', 'new-result.json']) {
+    const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-report3-'));
+    fs.copyFileSync(src, path.join(rdir, name));
+    const out = spawnSync(process.execPath, [path.join(import.meta.dirname, 'report.mjs'), 'small'], { env: { ...process.env, RESULTS: rdir }, encoding: 'utf8' }).stdout;
+    const part = out.split('\n### ').find(x => x.startsWith('small, Q12 to Q23')) ?? '';
+    const lines = part.split('\n').filter(l => l.startsWith('|'));
+    const head = lines[0]?.split('|').map(c => c.trim()) ?? [];
+    const got = lines.find(l => l.startsWith('| magpie/zstd |'))?.split('|').map(c => c.trim())[head.indexOf('Q12')];
+    expect(got === 'FAIL', `report: a copy of an old file as ${name} in another folder is a new file: Q12 is FAIL (got ${got})`);
+    fs.rmSync(rdir, { recursive: true, force: true });
+  }
+}
+
 // An empty Q4 sample cannot pass: useQ4Ref refuses it.
 {
   const e = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-empty-'));

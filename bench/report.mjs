@@ -3,14 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-const dir = process.env.RESULTS ?? path.resolve(import.meta.dirname, '../results'); // RESULTS: another folder, for checks
+const home = path.resolve(import.meta.dirname, '../results');
+const dir = process.env.RESULTS ?? home; // RESULTS: another folder, for checks
 const only = process.argv[2];
-// The result files written before every record had a status, pinned by their sha256 (bench/report-legacy.json).
+// The result files written before every record had a status, pinned by their sha256 (bench/report-legacy.json). The
+// old rule is for the pinned name in the repo's own results/ only: a copy elsewhere or under another name is a new file.
 const LEGACY = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'report-legacy.json'), 'utf8')).files;
+const inHome = fs.realpathSync(dir) === fs.realpathSync(home);
 const read = f => {
   const buf = fs.readFileSync(path.join(dir, f));
   const r = JSON.parse(buf);
-  Object.defineProperty(r, 'legacy', { value: LEGACY[createHash('sha256').update(buf).digest('hex')] ?? null });
+  const pin = LEGACY[createHash('sha256').update(buf).digest('hex')];
+  Object.defineProperty(r, 'legacy', { value: inHome && pin?.file === f ? pin : null });
   return r;
 };
 const all = fs.readdirSync(dir).filter(f => f.endsWith('.json') && !f.startsWith('deep-') && !f.startsWith('stress-') && !f.startsWith('scale-')).map(read).filter(r => r.engine && r.profile); // engine runs only (not s3-*, ...)
