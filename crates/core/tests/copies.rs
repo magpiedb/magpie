@@ -122,10 +122,10 @@ fn copies_with_one_start_and_two_texts() {
         ("c", "é".repeat(100) + &long("1"), String::new(), "é".repeat(100) + &long("2"), String::new(), true),
     ];
     for (case, in_a, out_a, in_b, out_b, exact) in cases {
-        // A cost whose whole nano-dollars (8,885,859,438,433,002) do not come back through `n / 1e9` (they give
-        // ...004): a stored copy must be compared with its stored nano-dollars, or it is not equal to itself.
+        // A cost whose whole nano-dollars (4,427,787,762,551,001) do not come back through `n / 1e9` (they give
+        // ...002): a stored copy must be compared with its stored nano-dollars, or it is not equal to itself.
         let costly = |mut s: Span| {
-            s.cost = Some(8_885_859.438_433);
+            s.cost = Some(4_427_787.762_551);
             s
         };
         let copy_a = costly(sp("s", None, 10, &in_a, &out_a));
@@ -168,7 +168,9 @@ fn copies_with_one_start_and_two_texts() {
 
 /// Finding 2 of the review of the design: copies of the root with one start and two sessions. The writer that
 /// remembers the trace took the copy that came first, and a writer that made the summary again from the index took
-/// the first in the index. Now both take the least by the copy order (session "sA" before "sB").
+/// the first in the index. Now both take the least by the copy order (session "sA" before "sB"), and the texts of
+/// that copy: its texts are the larger ones ("Z" after "A"), so a read of the stored copies that is not held to the
+/// fact part takes the other text.
 #[test]
 fn a_summary_read_again_from_the_index_is_the_same() {
     let _one = one();
@@ -180,13 +182,13 @@ fn a_summary_read_again_from_the_index_is_the_same() {
     for a_first in [true, false] {
         let d = dir(&format!("again-{a_first}"));
         let st = Store::open(&d, manual()).unwrap();
-        let (first, second) = if a_first { (copy("sA", "A"), copy("sB", "B")) } else { (copy("sB", "B"), copy("sA", "A")) };
+        let (first, second) = if a_first { (copy("sA", "Z"), copy("sB", "A")) } else { (copy("sB", "A"), copy("sA", "Z")) };
         st.write(vec![first]).unwrap();
         st.commit().unwrap();
         st.write(vec![sp("z", Some("s"), 0, "", ""), second]).unwrap();
         st.commit().unwrap();
         let t = traces(&st, N + 1).remove(0);
-        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("A"), N + 1).as_str())), "A first: {a_first}");
+        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("Z"), N + 1).as_str())), "A first: {a_first}");
         let before = answers(&st);
         st.close().unwrap();
         let st = Store::open(&d, no_cache()).unwrap();
@@ -195,7 +197,7 @@ fn a_summary_read_again_from_the_index_is_the_same() {
         st.delete_trace("nothing").unwrap(); // a commit that touches nothing
         let after = answers(&st).replace(&format!("{:?}", sp("y", Some("s"), 50, "", "")), "");
         let t = traces(&st, N + 1).remove(0);
-        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("A"), N + 1).as_str())), "A first: {a_first}, made again from the index");
+        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("Z"), N + 1).as_str())), "A first: {a_first}, made again from the index");
         let sessions: Vec<String> = st.find_sessions(&SessionQuery { limit: 10, ..Default::default() }).unwrap().sessions.into_iter().map(|s| s.session_id).collect();
         assert_eq!(sessions, ["sA"], "A first: {a_first}");
         // The summary got one more span; the copies and the previews are the same.
