@@ -35,8 +35,8 @@ OWN_RANGE = "            own = Some(own.map_or((r.start, r.end), |(a, b)| (a.min
 D_ON = "        if self.part.len > STITCH_PHRASE {"
 
 BUGS = [
-    ("G1", "a dead document is given as an answer: the count of one word is the sum of its two lists also in a segment with deleted documents", ALL, [
-        (FAST, "        if !matches!(self.part.kind, Kind::Word) || seg.num_deleted_docs() > 0 {", "        if !matches!(self.part.kind, Kind::Word) {")]),
+    ("G1", "a dead document is given as an answer", ALL, None,
+     "no code: every reader of an answer skips a deleted document itself (Tantivy's collectors and the count of a union by the alive bit set of the segment, `export::open_segment`, `store::each_live`), and A, B, C and D take live spans only; the count by the lengths of two lists (`Word`) was never reached (a text is a union of its input and output search, whose count Tantivy makes) and is gone"),
     ("G2", "the state of a merged segment says in order when it is not", ALL, None,
      "no code: the store has no state 'in order' (D182): D finds the owner of a piece in the map of its trace and hour, never by a binary search in a segment"),
     ("G3", "the largest end of a run is taken from the column header: the largest start of the header is taken as the end of the numbers a segment owns", ALL, [

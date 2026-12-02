@@ -6,7 +6,7 @@
 //! The words of a text are the words of its own pieces and the words of its pointer pieces that the own pieces do
 //! not have (W, invariant I2). So:
 //! - `Word` (one word): today's list of the word in the text field, with its list in the words field. The two
-//!   lists of a word never share a span: with no deleted document the count is the sum of their lengths.
+//!   lists of a word never share a span (I2).
 //! - `Within` (`contains` or `prefix` with one word): the pattern of `contains.rs` walks the word list of the text
 //!   field; each word that matches gives its list there and, by one look-up, its list in the words field. The words
 //!   that only the words field of the segment has are a part of the reader state (`Words`), tested with the pattern.
@@ -635,25 +635,6 @@ impl FastWeight {
         self.hold();
         drop(info);
         Ok(Some(out))
-    }
-
-    /// `Word` with no deleted document in the segment: the two lists never share a span (I2), so the count is the
-    /// sum of their lengths. None: another kind, a segment with a deleted document, or no room (the caller then
-    /// asks `answer`).
-    pub(crate) fn count(&self, seg: &SegmentReader) -> tantivy::Result<Option<u32>> {
-        if !matches!(self.part.kind, Kind::Word) || seg.num_deleted_docs() > 0 {
-            return Ok(None);
-        }
-        if self.info(seg)?.is_none() {
-            return Ok(None);
-        }
-        let w = &self.part.words[0].1;
-        let mut n = 0;
-        for field in [[self.fs.input, self.fs.output][self.which], self.fs.w[self.which]] {
-            n += seg.inverted_index(field)?.doc_freq(&Term::from_field_text(field, w))?;
-        }
-        self.reader().count(FAST_WORD, 1);
-        Ok(Some(n))
     }
 
     fn cols(&self, seg: &SegmentReader) -> tantivy::Result<Arc<Cols>> {

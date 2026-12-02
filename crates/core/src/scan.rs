@@ -320,14 +320,6 @@ impl Weight for ScanWeight {
     }
 
     fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
-        // One word in a segment with no deleted document: the lengths of its two lists (fast.rs).
-        if self.fast.is_some() && self.recipes(seg)? {
-            if let Some(fast) = self.fast()? {
-                if let Some(n) = fast.count(seg)? {
-                    return Ok(n);
-                }
-            }
-        }
         let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.count(seg) };
         Ok(match seg.alive_bitset() {
             Some(alive) => scorer.count(alive),

@@ -676,3 +676,27 @@ fn within_reads_the_lists_of_the_text_and_of_w() -> Result<()> {
     }
     close(stores, dirs)
 }
+
+/// An owner text of more than 256 own pieces has two runs in its column (`p_in`: a run holds at most 256 numbers).
+/// D finds the owner of a piece of the second run in the map of the trace hour: a phrase of 10 positions or more
+/// over the seam of that piece and the own text of a span that points to it. Laid out by hand: 300 small pieces.
+#[test]
+fn an_owner_text_of_two_runs() -> Result<()> {
+    let (stores, dirs) = two_by_hand("two-runs")?;
+    let pieces: Vec<String> = (0..300).map(|i| words(&format!("r{i}x"), 8)).collect();
+    let owner_text: String = pieces.concat();
+    let layout: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
+    let owner = (sp("t", "O", 1_000, &owner_text, ""), Some(lay(1, &layout).1));
+    let mine = words("mine", 20);
+    // P: piece 291 of the owner (number 291: the second run), then its own text.
+    let pointer = (sp("t", "P", 1_100, &format!("{}{mine}", pieces[290]), ""), Some(lay(1_000, &[(Some(291), &pieces[290]), (None, &mine)]).1));
+    put_hand(&stores, &[owner, pointer], false)?;
+    assert!(testing::pieces_of(&stores[0])?.iter().any(|r| r.span_id == "P" && r.pointers == [291]), "P points to piece 291");
+    let before = testing::fast_counts(&stores[0]);
+    for t in [format!("{} {}", run("r290x", 2, 6), run("mine", 0, 6)), format!("{} {}", run("r290x", 0, 8), run("mine", 0, 3)), run("r290x", 1, 6)] {
+        assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&t))), 1 + t.starts_with("r290xw1") as u64, "{t}");
+    }
+    let n = fast_since(&stores[0], before);
+    assert!(n[11] >= 2 && n[12] >= 2, "D tested and found P: {n:?}");
+    close(stores, dirs)
+}
