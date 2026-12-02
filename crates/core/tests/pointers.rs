@@ -708,3 +708,84 @@ fn a_batch_with_a_pointer_another_trace_and_an_owner_update() -> Result<()> {
     }
     Ok(())
 }
+
+/// The pieces of a text by the store's cutter, as their bytes (no end bytes).
+fn cut_pieces(t: &str) -> Vec<String> {
+    let c = internals::Cutter::new(internals::TARGET).cut(t);
+    let mut from = 0;
+    c.pieces
+        .iter()
+        .map(|&(to, _)| {
+            let s = t[from..to].to_string();
+            from = to;
+            s
+        })
+        .collect()
+}
+
+/// Planted bug 17 of change 3b-2: two pieces of two owners whose numbers follow each other are no glued pair. A and
+/// B are written in one batch, so B's first piece has the number after A's last; P sends A then B: its recipe has
+/// the two numbers next to each other, and the seam between them needs its stitch (I3): the check of GLUED, not the
+/// numbers alone. (A ends where the cutter cuts, with no end bytes, so P's pieces are A's and then B's.)
+#[test]
+fn two_owners_with_numbers_that_follow_each_other() -> Result<()> {
+    let long: String = (0..4000).map(|i| format!("gw{} ", i * 7919 % 10007)).collect();
+    let (a, b) = (1..cut_pieces(&long).len() - 2)
+        .filter_map(|j| {
+            let at: usize = cut_pieces(&long)[..j].iter().map(String::len).sum();
+            let (a, b) = (long[..at].trim_end().to_string(), long[long[..at].trim_end().len()..].to_string());
+            let (pa, pb, pp) = (cut_pieces(&a), cut_pieces(&b), cut_pieces(&format!("{a}{b}")));
+            let no_end = internals::Cutter::new(internals::TARGET).cut(&a).end == a.len();
+            (no_end && pa.len() >= 2 && pb.len() >= 2 && pp.len() >= pa.len() + pb.len() && pp[..pa.len()] == pa[..] && pp[pa.len()..pa.len() + pb.len()] == pb[..]).then_some((a, b))
+        })
+        .next()
+        .expect("a place where A ends at a cut with no end bytes and B's pieces follow");
+    let (stores, dirs) = two("numbers-follow", &manual())?;
+    both(&stores, &[sp("t", "A", 1_000, &a, ""), sp("t", "B", 1_100, &b, "")], false)?;
+    let (ra, rb) = (piece_row(&stores[0], "t", "A")?, piece_row(&stores[0], "t", "B")?);
+    let (last_a, first_b) = (*ra.texts[0].own.last().unwrap(), rb.texts[0].own[0]);
+    assert_eq!(first_b, last_a + 1, "B's first piece has the number after A's last");
+    both(&stores, &[sp("t", "P", 1_200, &format!("{a}{b}"), "")], false)?;
+    let p = piece_row(&stores[0], "t", "P")?;
+    assert!(p.texts[0].recipe.windows(2).any(|w| w == [last_a, first_b]), "P's recipe has the two numbers next to each other");
+    let seen = check(&stores, "two owners with numbers that follow each other", &[Text::phrase(&format!("{} {}", a.split_whitespace().last().unwrap(), b.split_whitespace().next().unwrap()))])?;
+    assert!(seen[4] >= 1, "the seam has its stitch: {seen:?}");
+    close(stores, dirs)
+}
+
+/// Planted bug 18 of change 3b-2: a text whose first own piece has fewer than 200 characters (3-byte characters)
+/// and then a pointer piece: the pointer starts inside the first 200 characters, so the stored preview is there,
+/// though the text does not start with a pointer (I-check of the stored preview; a page with previews of 200
+/// characters reads no owner).
+#[test]
+fn a_stored_preview_after_an_own_han_start() -> Result<()> {
+    let han = |n: usize, k: usize| -> String { (0..n).map(|i| char::from_u32(0x4E00 + ((i * 37 + k * 101) % 2000) as u32).unwrap()).collect::<String>() };
+    // X: an owner text of Han words; P: a Han start of its own, then X. Found by the cutter: P's pieces from X's
+    // second piece on are X's, and the first of them starts before character 200 of P.
+    let x: String = (0..400).map(|i| format!("{} ", han(5, i))).collect();
+    let px = cut_pieces(&x);
+    let (start, p) = (1..60)
+        .filter_map(|k| {
+            let start: String = (0..k).map(|i| format!("{} ", han(3, 1000 + i))).collect();
+            let p = format!("{start}{x}");
+            let pp = cut_pieces(&p);
+            let first = pp.iter().position(|q| px[1..].contains(q))?;
+            let chars = pp[..first].concat().chars().count();
+            (first >= 1 && chars > 0 && chars < KEPT_PREVIEW_CHARS && !px.contains(&pp[0])).then_some((start, p))
+        })
+        .next()
+        .expect("a Han start after which a piece of X begins before character 200");
+    let _ = start;
+    let (stores, dirs) = two("han-preview", &manual())?;
+    both(&stores, &[sp("t", "X", 1_000, &x, "")], false)?;
+    both(&stores, &[sp("t", "P", 1_100, &p, "")], false)?;
+    let row = piece_row(&stores[0], "t", "P")?;
+    assert!(row.texts[0].has_recipe && !row.texts[0].own.is_empty(), "P has own pieces and a pointer");
+    assert!(row.texts[0].preview.is_some(), "a pointer inside the first 200 characters: the stored preview is there");
+    let before = testing::owner_counts(&stores[0]);
+    let page = stores[0].search_query(&SearchQuery { limit: 10, preview_chars: Some(KEPT_PREVIEW_CHARS), ..Default::default() })?;
+    assert!(page.spans.iter().any(|s| s.span_id == "P"));
+    assert_eq!(testing::owner_counts(&stores[0])[3] - before[3], 0, "a page with previews of 200 characters reads no owner");
+    check(&stores, "a Han start and a pointer", &[Text::words(&han(5, 3))])?;
+    close(stores, dirs)
+}
