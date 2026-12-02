@@ -1,0 +1,212 @@
+{
+ "real-lmcache-new": {
+  "raw_bytes": 178414275,
+  "off": {
+   "disk": 67501654,
+   "stored_docs_compressed": 15947231,
+   "stored_input_output_before_compression": 157980978,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 47462801,
+   "index_of_W": 0,
+   "index_of_stitches": 0,
+   "index_of_r_piece": 0,
+   "piece_columns": 264,
+   "rest": 4091358
+  },
+  "on": {
+   "disk": 61386571,
+   "stored_docs_compressed": 15488959,
+   "stored_input_output_before_compression": 121931031,
+   "stored_previews_before_compression": 483112,
+   "index_of_input_output": 37168653,
+   "index_of_W": 2833485,
+   "index_of_stitches": 837936,
+   "index_of_r_piece": 332704,
+   "piece_columns": 632860,
+   "rest": 4091974
+  },
+  "on_per_off": 0.9094083976075609,
+  "off_per_raw": 0.37834222625964203,
+  "on_per_raw": 0.3440675977300583
+ },
+ "real-wildchat": {
+  "raw_bytes": 899301207,
+  "off": {
+   "disk": 598524236,
+   "stored_docs_compressed": 195245246,
+   "stored_input_output_before_compression": 739135530,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 306144729,
+   "index_of_W": 150,
+   "index_of_stitches": 150,
+   "index_of_r_piece": 75,
+   "piece_columns": 624,
+   "rest": 97133262
+  },
+  "on": {
+   "disk": 589238176,
+   "stored_docs_compressed": 196214200,
+   "stored_input_output_before_compression": 629038068,
+   "stored_previews_before_compression": 18595525,
+   "index_of_input_output": 270836801,
+   "index_of_W": 18933750,
+   "index_of_stitches": 1027315,
+   "index_of_r_piece": 1549169,
+   "piece_columns": 3553740,
+   "rest": 97123201
+  },
+  "on_per_off": 0.9844850727147497,
+  "off_per_raw": 0.6655436814064012,
+  "on_per_raw": 0.655217819584223
+ },
+ "real-swe-smith": {
+  "raw_bytes": 1195328057,
+  "off": {
+   "disk": 397436054,
+   "stored_docs_compressed": 97983970,
+   "stored_input_output_before_compression": 1021374703,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 270571553,
+   "index_of_W": 150,
+   "index_of_stitches": 150,
+   "index_of_r_piece": 75,
+   "piece_columns": 354,
+   "rest": 28879802
+  },
+  "on": {
+   "disk": 345682271,
+   "stored_docs_compressed": 97010725,
+   "stored_input_output_before_compression": 696661596,
+   "stored_previews_before_compression": 5246410,
+   "index_of_input_output": 189789367,
+   "index_of_W": 18066544,
+   "index_of_stitches": 5458550,
+   "index_of_r_piece": 2885606,
+   "piece_columns": 3590216,
+   "rest": 28881263
+  },
+  "on_per_off": 0.8697808553624579,
+  "off_per_raw": 0.3324911949255785,
+  "on_per_raw": 0.28919447592285535
+ },
+ "small": {
+  "raw_bytes": 1132541551,
+  "off": {
+   "disk": 535534006,
+   "stored_docs_compressed": 166057563,
+   "stored_input_output_before_compression": 873324343,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 265082156,
+   "index_of_W": 150,
+   "index_of_stitches": 150,
+   "index_of_r_piece": 75,
+   "piece_columns": 270,
+   "rest": 104393642
+  },
+  "on": {
+   "disk": 532055124,
+   "stored_docs_compressed": 166012986,
+   "stored_input_output_before_compression": 681725891,
+   "stored_previews_before_compression": 38356000,
+   "index_of_input_output": 208201458,
+   "index_of_W": 35104850,
+   "index_of_stitches": 10217784,
+   "index_of_r_piece": 2652380,
+   "piece_columns": 5479620,
+   "rest": 104386046
+  },
+  "on_per_off": 0.9935039008521898,
+  "off_per_raw": 0.4728603604231029,
+  "on_per_raw": 0.4697886126387252
+ },
+ "real-swe-smith-full-history": {
+  "raw_bytes": 12645921903,
+  "off": {
+   "disk": 2978132086,
+   "stored_docs_compressed": 287631614,
+   "stored_input_output_before_compression": 11861046722,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 2662269101,
+   "index_of_W": 1350,
+   "index_of_stitches": 1350,
+   "index_of_r_piece": 675,
+   "piece_columns": 1902,
+   "rest": 28226094
+  },
+  "on": {
+   "disk": 763659207,
+   "stored_docs_compressed": 104069879,
+   "stored_input_output_before_compression": 1034300557,
+   "stored_previews_before_compression": 35982460,
+   "index_of_input_output": 285969934,
+   "index_of_W": 191083810,
+   "index_of_stitches": 130276733,
+   "index_of_r_piece": 11693746,
+   "piece_columns": 12337111,
+   "rest": 28227994
+  },
+  "on_per_off": 0.25642220860179804,
+  "off_per_raw": 0.23550138209326565,
+  "on_per_raw": 0.06038778452513111
+ },
+ "real-lmcache": {
+  "raw_bytes": 2525562750,
+  "off": {
+   "disk": 680922704,
+   "stored_docs_compressed": 75567224,
+   "stored_input_output_before_compression": 2439558588,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 601194703,
+   "index_of_W": 150,
+   "index_of_stitches": 150,
+   "index_of_r_piece": 75,
+   "piece_columns": 930,
+   "rest": 4159472
+  },
+  "on": {
+   "disk": 130342093,
+   "stored_docs_compressed": 17516931,
+   "stored_input_output_before_compression": 178747101,
+   "stored_previews_before_compression": 5108901,
+   "index_of_input_output": 54106810,
+   "index_of_W": 32516230,
+   "index_of_stitches": 17860626,
+   "index_of_r_piece": 2345250,
+   "piece_columns": 1835353,
+   "rest": 4160893
+  },
+  "on_per_off": 0.1914198076144631,
+  "off_per_raw": 0.26961226918634273,
+  "on_per_raw": 0.051609128698148564
+ },
+ "heavy": {
+  "raw_bytes": 4757883053,
+  "off": {
+   "disk": 2034351393,
+   "stored_docs_compressed": 553859588,
+   "stored_input_output_before_compression": 4716866973,
+   "stored_previews_before_compression": 0,
+   "index_of_input_output": 1465952414,
+   "index_of_W": 600,
+   "index_of_stitches": 600,
+   "index_of_r_piece": 300,
+   "piece_columns": 1278,
+   "rest": 14536613
+  },
+  "on": {
+   "disk": 1206061952,
+   "stored_docs_compressed": 406545987,
+   "stored_input_output_before_compression": 1314941258,
+   "stored_previews_before_compression": 11702200,
+   "index_of_input_output": 421986870,
+   "index_of_W": 303077183,
+   "index_of_stitches": 47139484,
+   "index_of_r_piece": 8719377,
+   "piece_columns": 4109663,
+   "rest": 14483388
+  },
+  "on_per_off": 0.5928483919493647,
+  "off_per_raw": 0.42757490470836085,
+  "on_per_raw": 0.25348709469425457
+ }
+}

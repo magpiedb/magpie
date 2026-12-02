@@ -1,0 +1,13 @@
+{
+  "bytes": [
+    184034253,
+    184034253
+  ],
+  "lines": [
+    48034,
+    48034
+  ],
+  "places_that_differ": 0,
+  "same": true,
+  "what": "The export of a store with pieces and of its control store with none: the same lines (crates/core/src/disk.rs, test `same_export`). Lines compared by a hash and their length, sorted. No text."
+}

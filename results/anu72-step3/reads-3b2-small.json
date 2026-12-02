@@ -1,0 +1,281 @@
+{
+  "get_span": {
+    "with_a_pointer": {
+      "blocks_unpacked": {
+        "max": 2,
+        "mean": 1.003,
+        "n": 1000,
+        "p50": 1,
+        "p99": 1
+      },
+      "bytes_unpacked": {
+        "max": 2091640,
+        "mean": 1048262.241,
+        "n": 1000,
+        "p50": 1045393,
+        "p99": 1048275
+      },
+      "owner_documents_asked": {
+        "max": 4,
+        "mean": 1.328,
+        "n": 1000,
+        "p50": 1,
+        "p99": 3
+      },
+      "owner_documents_read": {
+        "max": 4,
+        "mean": 1.323,
+        "n": 1000,
+        "p50": 1,
+        "p99": 3
+      },
+      "stored_documents_read": {
+        "max": 5,
+        "mean": 2.323,
+        "n": 1000,
+        "p50": 2,
+        "p99": 4
+      },
+      "text_bytes": {
+        "max": 6198,
+        "mean": 2032.43,
+        "n": 1000,
+        "p50": 2052,
+        "p99": 5159
+      }
+    },
+    "with_no_pointer": {
+      "blocks_unpacked": {
+        "max": 1,
+        "mean": 1.0,
+        "n": 1000,
+        "p50": 1,
+        "p99": 1
+      },
+      "bytes_unpacked": {
+        "max": 1049189,
+        "mean": 1044356.049,
+        "n": 1000,
+        "p50": 1045391,
+        "p99": 1048049
+      },
+      "owner_documents_asked": {
+        "max": 0,
+        "mean": 0.0,
+        "n": 1000,
+        "p50": 0,
+        "p99": 0
+      },
+      "owner_documents_read": {
+        "max": 0,
+        "mean": 0.0,
+        "n": 1000,
+        "p50": 0,
+        "p99": 0
+      },
+      "stored_documents_read": {
+        "max": 1,
+        "mean": 1.0,
+        "n": 1000,
+        "p50": 1,
+        "p99": 1
+      },
+      "text_bytes": {
+        "max": 4955,
+        "mean": 791.837,
+        "n": 1000,
+        "p50": 546,
+        "p99": 3321
+      }
+    }
+  },
+  "note": "counts and bytes; no text of the data set (a query by its kind and length only); one count at a time on a read-only store",
+  "pages_of_50": {
+    "previews_of_1000_chars": {
+      "blocks_unpacked_per_page": {
+        "max": 10,
+        "mean": 7.4,
+        "n": 20,
+        "p50": 7,
+        "p99": 10
+      },
+      "bytes_unpacked_per_page": {
+        "max": 10459269,
+        "mean": 7737162.3,
+        "n": 20,
+        "p50": 7320001,
+        "p99": 10459269
+      },
+      "owner_documents_read_per_page": {
+        "max": 17,
+        "mean": 9.65,
+        "n": 20,
+        "p50": 9,
+        "p99": 17
+      },
+      "stored_documents_read_per_page": {
+        "max": 67,
+        "mean": 59.65,
+        "n": 20,
+        "p50": 59,
+        "p99": 67
+      }
+    },
+    "previews_of_200_chars": {
+      "blocks_unpacked_per_page": {
+        "max": 10,
+        "mean": 7.4,
+        "n": 20,
+        "p50": 7,
+        "p99": 10
+      },
+      "bytes_unpacked_per_page": {
+        "max": 10459269,
+        "mean": 7737162.3,
+        "n": 20,
+        "p50": 7320001,
+        "p99": 10459269
+      },
+      "owner_documents_read_per_page": {
+        "max": 0,
+        "mean": 0.0,
+        "n": 20,
+        "p50": 0,
+        "p99": 0
+      },
+      "stored_documents_read_per_page": {
+        "max": 50,
+        "mean": 50.0,
+        "n": 20,
+        "p50": 50,
+        "p99": 50
+      }
+    }
+  },
+  "scan": [
+    {
+      "batches": 80,
+      "chars": 4,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40272147,
+      "peak_mb": 38.40651226043701,
+      "query": "words, W word of most spans",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 450207
+    },
+    {
+      "batches": 80,
+      "chars": 3,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40627702,
+      "peak_mb": 38.745595932006836,
+      "query": "prefix, W word of most spans less its last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 450207
+    },
+    {
+      "batches": 80,
+      "chars": 2,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40897208,
+      "peak_mb": 39.00261688232422,
+      "query": "contains, W word of most spans less its first and last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 719458
+    },
+    {
+      "batches": 80,
+      "chars": 10,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40273313,
+      "peak_mb": 38.40762424468994,
+      "query": "words, W word of median spans",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 825
+    },
+    {
+      "batches": 80,
+      "chars": 9,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40628098,
+      "peak_mb": 38.74597358703613,
+      "query": "prefix, W word of median spans less its last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 4791
+    },
+    {
+      "batches": 80,
+      "chars": 8,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40901828,
+      "peak_mb": 39.007022857666016,
+      "query": "contains, W word of median spans less its first and last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 4791
+    },
+    {
+      "batches": 80,
+      "chars": 11,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40273320,
+      "peak_mb": 38.407630920410156,
+      "query": "words, W word of rare spans",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 2144
+    },
+    {
+      "batches": 80,
+      "chars": 10,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40628164,
+      "peak_mb": 38.746036529541016,
+      "query": "prefix, W word of rare spans less its last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 2144
+    },
+    {
+      "batches": 80,
+      "chars": 9,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40902598,
+      "peak_mb": 39.00775718688965,
+      "query": "contains, W word of rare spans less its first and last char",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 2144
+    },
+    {
+      "batches": 80,
+      "chars": 12,
+      "largest_batch_text_bytes": 4194293,
+      "largest_batch_texts": 12801,
+      "peak_bytes_above_before": 40277903,
+      "peak_mb": 38.412001609802246,
+      "query": "phrase, two words of a span with a pointer",
+      "scan_spans_read": 191788,
+      "scan_text_bytes_read": 322252252,
+      "spans_found": 32
+    }
+  ],
+  "spans_with_a_pointer": 186866,
+  "spans_with_no_pointer": 623116,
+  "store_live_spans": 809982,
+  "w_words": 266718
+}
