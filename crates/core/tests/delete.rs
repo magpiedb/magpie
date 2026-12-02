@@ -571,7 +571,6 @@ fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     }
     assert_eq!(d.join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
     st.commit()?;
-    assert_eq!(testing::rebuild_counts(&st)[1], 0, "{ctx}: a rebuild before the mark");
 
     // 1. What is stored: pieces and end bytes, the secrets in them.
     let pieces = testing::pieces_of(&st)?;
@@ -602,6 +601,7 @@ fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     );
     assert!(holding(&d, &own).contains("store") && holding(&d, &cut).contains("store") && holding(&d, &old).contains("store"), "{ctx}: the raw search does not see the stored pieces");
     assert!([&own, &cut, &old].iter().all(|s| segments_with_term(&d, "input", s) == 1), "{ctx}: the word lists of the pieces");
+    assert_eq!(testing::rebuild_counts(&st)[1], 0, "{ctx}: a rebuild before the mark");
 
     // 2. The mark on: the next commit rebuilds the hour of the trace. r is copied whole, its old copy (with the
     // pieces) dies; the old v (with the pieces) dies by the `upsert`.
