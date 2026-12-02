@@ -17,6 +17,9 @@ BIN=$REPO/target/release/magpie-bench
 cargo build --release -p magpie-bench 2>&1 | tail -1
 cargo test --release -p magpiedb --lib --no-run 2>&1 | tail -1
 LIB=$(ls -t target/release/deps/magpiedb-*(.x) | head -1)
+# Copies: a build in the checkout while this runs must not change the binaries under it.
+cp "$BIN" "$TMPD/magpie-bench"; cp "$LIB" "$TMPD/magpiedb-tests"
+BIN=$TMPD/magpie-bench; LIB=$TMPD/magpiedb-tests
 CODE=$(git rev-parse --short HEAD)
 V=zstd9-b1048576
 log() { echo "$(date +%T) $*" | tee -a "$TMPD/log.txt"; }
