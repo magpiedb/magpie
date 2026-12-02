@@ -1,0 +1,136 @@
+{
+  "limits": "One machine. A store made by hand, not by the pointer writer of 3b-2 (no stitches at glued pairs of pointers, no rule 2 of the cut). blocks_unpacked: Tantivy's block rule on the live documents read, each block once per call; MB = 10^6 bytes before compression.",
+  "options": "zstd 9, doc store blocks of 1 MB (the defaults, D74), Durability::None, a commit after each trace",
+  "reads": {
+    "control, whole texts": {
+      "disk_bytes": 13149031,
+      "get_span of span 1 of a trace (its input points to 2 pieces of 1 spans)": {
+        "MB_unpacked": 1.059548,
+        "blocks_unpacked": 1,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 1,
+        "texts put together through owners": 0
+      },
+      "get_span of span 30 of a trace (its input points to 60 pieces of 30 spans)": {
+        "MB_unpacked": 1.059548,
+        "blocks_unpacked": 1,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 1,
+        "texts put together through owners": 0
+      },
+      "get_span of span 59 of a trace (its input points to 118 pieces of 59 spans)": {
+        "MB_unpacked": 0.354337,
+        "blocks_unpacked": 1,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 1,
+        "texts put together through owners": 0
+      },
+      "get_trace of one trace of 60 spans (no doc store read but its 60 documents)": {
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "spans": 60
+      },
+      "search_query, the page of the 50 newest spans with previews of 200 characters": {
+        "MB_unpacked": 3.666668,
+        "blocks_unpacked": 4,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 50,
+        "texts put together through owners": 0
+      },
+      "search_query, the page of the 50 newest spans with previews of 201 characters": {
+        "MB_unpacked": 3.666668,
+        "blocks_unpacked": 4,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 50,
+        "texts put together through owners": 0
+      }
+    },
+    "laid out by hand, with pointers": {
+      "disk_bytes": 6518607,
+      "get_span of span 1 of a trace (its input points to 2 pieces of 1 spans)": {
+        "MB_unpacked": 0.138817,
+        "blocks_unpacked": 1,
+        "bytes put together": 3000,
+        "cache misses: owner documents read": 1,
+        "column visits": 60,
+        "owner documents asked for": 1,
+        "pointer-piece occurrences": 2,
+        "stored_documents_read": 2,
+        "texts put together through owners": 1
+      },
+      "get_span of span 30 of a trace (its input points to 60 pieces of 30 spans)": {
+        "MB_unpacked": 0.138817,
+        "blocks_unpacked": 1,
+        "bytes put together": 61000,
+        "cache misses: owner documents read": 30,
+        "column visits": 60,
+        "owner documents asked for": 30,
+        "pointer-piece occurrences": 60,
+        "stored_documents_read": 31,
+        "texts put together through owners": 1
+      },
+      "get_span of span 59 of a trace (its input points to 118 pieces of 59 spans)": {
+        "MB_unpacked": 0.138817,
+        "blocks_unpacked": 1,
+        "bytes put together": 119000,
+        "cache misses: owner documents read": 59,
+        "column visits": 60,
+        "owner documents asked for": 59,
+        "pointer-piece occurrences": 118,
+        "stored_documents_read": 60,
+        "texts put together through owners": 1
+      },
+      "get_trace of one trace of 60 spans (no doc store read but its 60 documents)": {
+        "bytes put together": 3599000,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "spans": 60
+      },
+      "search_query, the page of the 50 newest spans with previews of 200 characters": {
+        "MB_unpacked": 0.138817,
+        "blocks_unpacked": 1,
+        "bytes put together": 0,
+        "cache misses: owner documents read": 0,
+        "column visits": 0,
+        "owner documents asked for": 0,
+        "pointer-piece occurrences": 0,
+        "stored_documents_read": 50,
+        "texts put together through owners": 0
+      },
+      "search_query, the page of the 50 newest spans with previews of 201 characters": {
+        "MB_unpacked": 0.138817,
+        "blocks_unpacked": 1,
+        "bytes put together": 10050,
+        "cache misses: owner documents read": 1,
+        "column visits": 60,
+        "owner documents asked for": 50,
+        "pointer-piece occurrences": 3450,
+        "stored_documents_read": 51,
+        "texts put together through owners": 50
+      }
+    }
+  },
+  "shape": "8 traces of 60 spans, one hour each; the input of span i = pointers to the input piece and the output piece of each span before it, then one own piece of 1,000 bytes; its output = one own piece of 1,000 bytes. Made-up words. The shape of real-lmcache (results/pieces-1f-real-lmcache.json: 767 traces, 48,034 spans, 94% of cut text pointers), not its text.",
+  "what": "Counts of the reads of change 3b-1 (ANU-72) on a store laid out by hand in the shape of real-lmcache and on its control store with whole texts. No times. crates/core/src/owners.rs, test counts_of_the_shape_of_real_lmcache."
+}

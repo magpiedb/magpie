@@ -530,3 +530,121 @@ fn with_texts(fs: &Fields, d: &TantivyDocument, texts: &[String; 2]) -> TantivyD
     put(&mut out, 1);
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::store::testing::{self, HandPiece, HandText};
+    use crate::{Durability, Options, SearchQuery, Span, Store};
+
+    /// What the reads of change 3b-1 do on a store laid out by hand in the shape of `real-lmcache`, and on its control
+    /// store with whole texts: stored documents read, column visits, owner documents asked for and read (cache
+    /// misses), and the blocks and bytes that the reads unpack (Tantivy's block rule, `disk::unpacked`, blocks of 1
+    /// MB). Counts, never times. The shape only (never a text of the data set): 767 traces of 63 spans on average,
+    /// 94% of the cut text pointers, pieces of about 1 KB (`results/pieces-1f-real-lmcache.json`). Here: 8 traces of
+    /// 60 spans in one hour each; the input of span i points to the input piece and the output piece of every span
+    /// before it and has one piece of its own (a chat that sends its whole history), its output is one own piece.
+    /// Each piece is 1,000 bytes of made-up words.
+    ///
+    /// `OWNERS_OUT=<file> cargo test --release -p magpiedb --lib owners::tests::counts_of_the_shape_of_real_lmcache -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn counts_of_the_shape_of_real_lmcache() {
+        const TRACES: u64 = 8;
+        const SPANS: u64 = 60;
+        let piece = |tag: &str| -> String {
+            let mut t: String = (0..200).map(|w| format!("{tag}w{w} ")).collect();
+            t.truncate(999);
+            t + " "
+        };
+        let dirs = ["hand", "control"].map(|k| std::env::temp_dir().join(format!("magpie-owners-measure-{k}-{}", std::process::id())));
+        let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+        testing::CUT_TEXTS.set(false);
+        let stores: Vec<Store> = dirs
+            .iter()
+            .map(|d| {
+                let _ = std::fs::remove_dir_all(d);
+                Store::open(d, opts.clone()).unwrap()
+            })
+            .collect();
+        let number = |t: u64, i: u64, which: u64| 1 + t * 1_000 + i * 2 + which; // the own piece of span i of trace t
+        for t in 0..TRACES {
+            let mut spans = Vec::new();
+            for i in 0..SPANS {
+                let mut s = Span::new(format!("t{t}"), format!("s{i:02}"), "model_generation", t as i64 * 3_600_000 + i as i64);
+                s.ended_at = Some(s.started_at + 1);
+                let mut layout = HandText { first: number(t, i, 0), pieces: Vec::new() };
+                for j in 0..i {
+                    for which in 0..2 {
+                        let p = piece(&format!("t{t}s{j}{}", ["i", "o"][which as usize]));
+                        s.input.push_str(&p);
+                        layout.pieces.push(HandPiece::Pointer(number(t, j, which), p.len()));
+                    }
+                }
+                let own = piece(&format!("t{t}s{i}i"));
+                s.input.push_str(&own);
+                layout.pieces.push(HandPiece::Own(own.len()));
+                s.output = piece(&format!("t{t}s{i}o"));
+                let out = HandText { first: number(t, i, 1), pieces: vec![HandPiece::Own(s.output.len())] };
+                testing::BY_HAND.with_borrow_mut(|m| m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(layout), Some(out)]));
+                spans.push(s);
+            }
+            stores[0].write(spans.clone()).unwrap();
+            testing::BY_HAND.with_borrow_mut(|m| m.clear());
+            stores[1].write(spans).unwrap();
+            for st in &stores {
+                st.commit().unwrap();
+            }
+        }
+        let mut out = serde_json::Map::new();
+        for (st, kind) in stores.iter().zip(["laid out by hand, with pointers", "control, whole texts"]) {
+            let s = st.searcher();
+            let mut calls = serde_json::Map::new();
+            let mut measure = |name: &str, call: &dyn Fn()| {
+                let before = testing::owner_counts(st);
+                testing::DOC_READS.set(Some(Vec::new()));
+                call();
+                let reads = testing::DOC_READS.take().unwrap();
+                let after = testing::owner_counts(st);
+                let addrs: Vec<tantivy::DocAddress> = reads.iter().map(|(seg, doc)| tantivy::DocAddress::new(*seg, *doc)).collect();
+                let blocks = crate::disk::unpacked(&s, &addrs, &[1 << 20]);
+                let names = testing::OWNER_NAMES;
+                let mut row = serde_json::Map::new();
+                row.insert("stored_documents_read".into(), reads.len().into());
+                for (i, n) in names.iter().enumerate() {
+                    row.insert(n.to_string(), (after[i] - before[i]).into());
+                }
+                row.insert("blocks_unpacked".into(), blocks[0]["blocks_unpacked"].clone());
+                row.insert("MB_unpacked".into(), (blocks[0]["bytes_unpacked"].as_u64().unwrap() as f64 / 1e6).into());
+                calls.insert(name.to_string(), row.into());
+            };
+            for i in [1, 30, 59] {
+                measure(&format!("get_span of span {i} of a trace (its input points to {} pieces of {i} spans)", 2 * i), &|| drop(st.get_span("t3", &format!("s{i:02}")).unwrap()));
+            }
+            for n in [200, 201] {
+                measure(&format!("search_query, the page of the 50 newest spans with previews of {n} characters"), &|| drop(st.search_query(&SearchQuery { limit: 50, preview_chars: Some(n), ..Default::default() }).unwrap()));
+            }
+            let before = testing::owner_counts(st);
+            let trace = st.get_trace("t3").unwrap();
+            let after = testing::owner_counts(st);
+            calls.insert("get_trace of one trace of 60 spans (no doc store read but its 60 documents)".into(), serde_json::json!({"spans": trace.len(), "column visits": after[0] - before[0], "cache misses: owner documents read": after[3] - before[3], "bytes put together": after[4] - before[4]}));
+            calls.insert("disk_bytes".into(), st.disk_bytes().unwrap().into());
+            out.insert(kind.to_string(), calls.into());
+        }
+        let result = serde_json::json!({
+            "what": "Counts of the reads of change 3b-1 (ANU-72) on a store laid out by hand in the shape of real-lmcache and on its control store with whole texts. No times. crates/core/src/owners.rs, test counts_of_the_shape_of_real_lmcache.",
+            "shape": "8 traces of 60 spans, one hour each; the input of span i = pointers to the input piece and the output piece of each span before it, then one own piece of 1,000 bytes; its output = one own piece of 1,000 bytes. Made-up words. The shape of real-lmcache (results/pieces-1f-real-lmcache.json: 767 traces, 48,034 spans, 94% of cut text pointers), not its text.",
+            "options": "zstd 9, doc store blocks of 1 MB (the defaults, D74), Durability::None, a commit after each trace",
+            "limits": "One machine. A store made by hand, not by the pointer writer of 3b-2 (no stitches at glued pairs of pointers, no rule 2 of the cut). blocks_unpacked: Tantivy's block rule on the live documents read, each block once per call; MB = 10^6 bytes before compression.",
+            "reads": out,
+        });
+        let text = serde_json::to_string_pretty(&result).unwrap();
+        println!("{text}");
+        if let Ok(path) = std::env::var("OWNERS_OUT") {
+            std::fs::write(path, text + "\n").unwrap();
+        }
+        drop(stores);
+        for d in dirs {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
