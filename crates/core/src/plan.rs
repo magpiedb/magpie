@@ -208,7 +208,7 @@ pub(crate) struct BatchWords {
     ids: HashMap<String, u32>,
     words: Vec<String>,
     pieces: HashMap<u64, PieceWords>,
-    /// For each id: the stamp of the last text (own: even, pointer: odd) or piece that met it.
+    /// For each id: the stamp of the last text or piece that met it.
     mark: Vec<u64>,
     stamp: u64,
     /// 0: `BATCH_WORDS_IDS` (a test sets a small one).
@@ -423,20 +423,21 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         piece(bw, i);
     }
     // W: the words of the pointer pieces that no own piece has, each once, in the order they first come (the field
-    // keeps no positions: `IndexRecordOption::Basic`).
-    bw.stamp += 2;
-    let (own_mark, w_mark) = (bw.stamp - 1, bw.stamp);
+    // keeps no positions: `IndexRecordOption::Basic`). One mark for this text: an own word has it, and a word of W
+    // gets it when it is taken.
+    bw.stamp += 1;
+    let mark = bw.stamp;
     for i in (0..n).filter(|i| own(is[*i])) {
         for &id in &bw.pieces[&number[i]].words {
-            bw.mark[id as usize] = own_mark;
+            bw.mark[id as usize] = mark;
         }
     }
     let mut w: Vec<u32> = Vec::new();
     for i in (0..n).filter(|i| !own(is[*i])) {
         for &id in &bw.pieces[&number[i]].words {
             let m = &mut bw.mark[id as usize];
-            if *m != own_mark && *m != w_mark {
-                *m = w_mark;
+            if *m != mark {
+                *m = mark;
                 w.push(id);
             }
         }

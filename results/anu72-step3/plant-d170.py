@@ -32,8 +32,8 @@ BUGS = [
         (PLAN, "        for k in [i - 1, i] {", "        for k in [i] {")]),
     ("6", "the positions of a piece are given as the position after it in the text, not its count", ALL, [
         (PLAN, "        bw.piece(number[i], bytes(i), cut.pieces[i].1 - first_pos(i), &mut a);", "        bw.piece(number[i], bytes(i), cut.pieces[i].1, &mut a);")]),
-    ("7", "one stamp for the own words and for W", ALL, [
-        (PLAN, "    let (own_mark, w_mark) = (bw.stamp - 1, bw.stamp);", "    let (own_mark, w_mark) = (bw.stamp, bw.stamp);")]),
+    ("7", "the mark of a text is not new: the words that an earlier text of the batch marked count as own", ALL, [
+        (PLAN, "    bw.stamp += 1;\n    let mark = bw.stamp;", "    let mark = bw.stamp;")]),
     ("8", "the cache is emptied inside a text (at every new piece once it is full), not before a text", ALL, [
         (PLAN, "        if !self.pieces.contains_key(&number) {", "        if !self.pieces.contains_key(&number) {\n            self.room();")]),
 ]
