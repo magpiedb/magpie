@@ -591,6 +591,48 @@ mod tests {
         assert_eq!(one_line("{\"a\":\"é 日本\"}".into()), "{\"a\":\"é 日本\"}");
     }
 
+    /// A summary whose kept preview no live copy of its span starts with: a fault (two indexes that are not at one
+    /// commit, a document written again with another text, a damaged file). A list with long previews fails, and the
+    /// error names the trace and the span; it does not answer with the kept preview alone or with another copy
+    /// (D142). The summary is made by hand: its document is written again with another preview, at the same commit
+    /// payload, while the store is closed.
+    #[test]
+    fn no_copy_starts_with_the_kept_preview_is_an_error() {
+        use crate::trace::{trace_doc, trace_nums, Running};
+        use crate::{Durability, Options, Store, TraceQuery};
+        let d = std::env::temp_dir().join(format!("magpie-no-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+        let st = Store::open(&d, opts.clone()).unwrap();
+        let mut s = Span::new("t", "s", "agent_run", 10);
+        s.input = "A".repeat(300);
+        st.write(vec![s.clone()]).unwrap();
+        st.commit().unwrap();
+        st.close().unwrap();
+        let index = tantivy::Index::open_in_dir(d.join("traces")).unwrap();
+        index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
+        let fs = Fields::new(&index.schema()).unwrap();
+        let payload = index.load_metas().unwrap().payload.expect("a commit of the store");
+        let num = trace_nums(&index.reader().unwrap().searcher(), fs.tr_id, &["t"]).unwrap()["t"];
+        let fact = SpanFact::of(&s);
+        let mut sm = Running::of([&fact]).summary(|_| vec![]).unwrap();
+        sm.input.as_mut().unwrap().text = Some("B".repeat(200));
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        w.delete_term(tantivy::Term::from_field_text(fs.tr_id, "t"));
+        w.add_document(trace_doc(&fs, "t", num, &sm)).unwrap();
+        let mut c = w.prepare_commit().unwrap();
+        c.set_payload(&payload);
+        c.commit().unwrap();
+        w.wait_merging_threads().unwrap();
+        let st = Store::open(&d, Options { read_only: true, ..opts }).unwrap();
+        let ask = |n| st.find_traces(&TraceQuery { limit: 10, preview_chars: Some(n), ..Default::default() });
+        assert_eq!(ask(200).unwrap().traces[0].input_preview, Some("B".repeat(200)), "the kept preview");
+        let e = ask(201).unwrap_err().to_string();
+        assert!(e.contains("trace \"t\"") && e.contains("span \"s\""), "{e}");
+        drop(st);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_cost_comes_back_as_the_same_nanos() {
         // As `Span::cost_nanos`.

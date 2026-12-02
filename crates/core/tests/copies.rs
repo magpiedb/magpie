@@ -1,0 +1,338 @@
+//! Copies of one span id with different content (gate T of docs/DESIGN-UPGRADE.md, D140 to D144).
+//!
+//! `write` does not look for an older version of a span: a span id written twice is stored twice, and the copies can
+//! differ. Every answer that takes one copy takes it by the copy order (trace.rs `fact_cmp`): the fact part, then
+//! the kept texts, then the line of `export`. So an answer is a function of the live documents: it does not change
+//! with the order in which the copies came, a reopen with nothing in the writer's cache, or a merge. These tests
+//! write the same copies in each order and compare the answers.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use magpiedb::*;
+
+const N: usize = KEPT_PREVIEW_CHARS;
+const H: i64 = 3_600_000;
+
+/// One test at a time: the counters of `testing` count for the whole process.
+static ONE: Mutex<()> = Mutex::new(());
+
+fn one() -> std::sync::MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("magpie-copies-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn manual() -> Options {
+    Options { commit_interval: None, durability: Durability::None, ..Default::default() }
+}
+
+/// Nothing in the writer's cache: every commit reads the spans of a trace from the index.
+fn no_cache() -> Options {
+    Options { trace_cache_spans: 0, ..manual() }
+}
+
+/// A span of trace "t". `parent` None: a root.
+fn sp(id: &str, parent: Option<&str>, at: i64, input: &str, output: &str) -> Span {
+    let mut s = Span::new("t", id, "agent_run", at);
+    (s.parent_span_id, s.ended_at, s.input, s.output) = (parent.map(str::to_string), Some(at + 5), input.to_string(), output.to_string());
+    s
+}
+
+/// A text of 300 characters that starts with `tag`.
+fn long(tag: &str) -> String {
+    let mut s = tag.to_string();
+    while s.chars().count() < 300 {
+        s.push_str(" word é 漢");
+    }
+    s.chars().take(300).collect()
+}
+
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// Trace "t" (its summary), with previews of `n` characters.
+fn traces(st: &Store, n: usize) -> Vec<TraceRef> {
+    let filter = TraceFilter { trace_id: Some("t".into()), ..Default::default() };
+    st.find_traces(&TraceQuery { filter, sort: Sort::Oldest, limit: 1000, preview_chars: Some(n), ..Default::default() }).unwrap().traces
+}
+
+/// What the tests compare: the summaries with previews of 200 and of 201 characters, the session rows, every span
+/// of "t" and `get_span` of each of its span ids.
+fn answers(st: &Store) -> String {
+    let sessions = st.find_sessions(&SessionQuery { limit: 1000, ..Default::default() }).unwrap().sessions;
+    let spans = st.get_trace("t").unwrap();
+    let mut ids: Vec<&str> = spans.iter().map(|s| s.span_id.as_str()).collect();
+    ids.dedup();
+    let one: Vec<Option<Span>> = ids.iter().map(|id| st.get_span("t", id).unwrap()).collect();
+    format!("{:?}\n{:?}\n{sessions:?}\n{spans:?}\n{one:?}", traces(st, N), traces(st, N + 1))
+}
+
+/// The input previews of trace "t" with 200 and with 201 characters.
+fn input_previews(st: &Store) -> (String, String) {
+    let of = |n| traces(st, n).into_iter().find(|t| t.trace_id == "t").and_then(|t| t.input_preview).unwrap_or_default();
+    (of(N), of(N + 1))
+}
+
+/// Root s at H+10 with input B and ten children with no input; root s at 10 with input A. The summary takes the
+/// root at 10 (the earlier start), so its kept preview is the start of A. The long preview must be of the same
+/// copy: before, it took the first live copy of s in the index, which can be the one at H+10.
+#[test]
+fn the_two_previews_take_the_same_copy() {
+    let _one = one();
+    let (a, b) = (long("A"), long("B"));
+    for a_first in [false, true] {
+        let d = dir(&format!("two-previews-{a_first}"));
+        let st = Store::open(&d, manual()).unwrap();
+        let mut late = vec![sp("s", None, H + 10, &b, "")];
+        late.extend((0..10).map(|i| sp(&format!("c{i}"), Some("s"), H + 20 + i, "", "")));
+        let early = vec![sp("s", None, 10, &a, "")];
+        let (first, second) = if a_first { (early, late) } else { (late, early) };
+        st.write(first).unwrap();
+        st.commit().unwrap();
+        st.write(second).unwrap();
+        st.commit().unwrap();
+        assert_eq!(input_previews(&st), (cut(&a, N), cut(&a, N + 1)), "A first: {a_first}");
+        st.close().unwrap();
+        let st = Store::open(&d, no_cache()).unwrap();
+        assert_eq!(input_previews(&st), (cut(&a, N), cut(&a, N + 1)), "A first: {a_first}, opened again");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Two copies of root s with one start, equal in the fact part. (a) Their texts differ in the first 200 characters:
+/// the summary takes the copy with the smaller kept texts (part 2 of the copy order), and the long preview is of
+/// that copy. (b) Their texts are equal in the first 200 characters and differ after: the long preview starts with
+/// the kept one, but which copy it is can depend on the order of the index (the limit of D142).
+#[test]
+fn copies_with_one_start_and_two_texts() {
+    let _one = one();
+    let x = long("X");
+    let cases = [
+        ("a", long("A"), long("a"), long("B"), long("b"), true),
+        ("b", cut(&x, N) + "1 after the kept part", String::new(), cut(&x, N) + "2 after the kept part", String::new(), false),
+    ];
+    for (case, in_a, out_a, in_b, out_b, exact) in cases {
+        let copy_a = sp("s", None, 10, &in_a, &out_a);
+        let copy_b = sp("s", None, 10, &in_b, &out_b);
+        let mut seen: Vec<(String, String, String)> = Vec::new();
+        for (a_first, apart, big) in [(true, false, false), (false, false, false), (true, true, false), (false, true, false), (true, true, true), (false, true, true)] {
+            testing::BIG_TRACE_SPANS.set(if big { 1 } else { 256 });
+            let d = dir(&format!("one-start-{case}-{a_first}-{apart}-{big}"));
+            let st = Store::open(&d, manual()).unwrap();
+            let (first, second) = if a_first { (copy_a.clone(), copy_b.clone()) } else { (copy_b.clone(), copy_a.clone()) };
+            st.write(vec![first]).unwrap();
+            if apart {
+                st.commit().unwrap();
+            }
+            st.write(vec![second, sp("c", Some("s"), 20, "", "")]).unwrap();
+            st.commit().unwrap();
+            let ctx = format!("case {case}, A first {a_first}, two commits {apart}, big {big}");
+            let t = &traces(&st, N)[0];
+            let (kept_in, kept_out) = (t.input_preview.clone().unwrap(), t.output_preview.clone().unwrap());
+            let (_, long_in) = input_previews(&st);
+            assert!(long_in.starts_with(&kept_in), "{ctx}: the long preview {long_in:?} does not start with the kept one {kept_in:?}");
+            if exact {
+                assert_eq!((kept_in.as_str(), kept_out.as_str(), long_in.as_str()), (cut(&in_a, N).as_str(), cut(&out_a, N).as_str(), cut(&in_a, N + 1).as_str()), "{ctx}");
+            }
+            seen.push((kept_in.clone(), kept_out.clone(), if exact { long_in.clone() } else { String::new() }));
+            // A commit with nothing in the cache makes the summary again from the index.
+            st.close().unwrap();
+            let st = Store::open(&d, no_cache()).unwrap();
+            st.upsert(vec![sp("c", Some("s"), 20, "", "")]).unwrap();
+            st.commit().unwrap();
+            let t = &traces(&st, N)[0];
+            assert_eq!((t.input_preview.clone().unwrap(), t.output_preview.clone().unwrap()), (kept_in, kept_out), "{ctx}, made again from the index");
+            st.close().unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        testing::BIG_TRACE_SPANS.set(256);
+        assert!(seen.windows(2).all(|w| w[0] == w[1]), "case {case}: {seen:?}");
+    }
+}
+
+/// Finding 2 of the review of the design: copies of the root with one start and two sessions. The writer that
+/// remembers the trace took the copy that came first, and a writer that made the summary again from the index took
+/// the first in the index. Now both take the least by the copy order (session "sA" before "sB").
+#[test]
+fn a_summary_read_again_from_the_index_is_the_same() {
+    let _one = one();
+    let copy = |session: &str, text: &str| {
+        let mut s = sp("s", None, 100, &long(text), &long(&text.to_lowercase()));
+        s.session_id = Some(session.to_string());
+        s
+    };
+    for a_first in [true, false] {
+        let d = dir(&format!("again-{a_first}"));
+        let st = Store::open(&d, manual()).unwrap();
+        let (first, second) = if a_first { (copy("sA", "A"), copy("sB", "B")) } else { (copy("sB", "B"), copy("sA", "A")) };
+        st.write(vec![first]).unwrap();
+        st.commit().unwrap();
+        st.write(vec![sp("z", Some("s"), 0, "", ""), second]).unwrap();
+        st.commit().unwrap();
+        let t = traces(&st, N + 1).remove(0);
+        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("A"), N + 1).as_str())), "A first: {a_first}");
+        let before = answers(&st);
+        st.close().unwrap();
+        let st = Store::open(&d, no_cache()).unwrap();
+        st.upsert(vec![sp("y", Some("s"), 50, "", "")]).unwrap();
+        st.commit().unwrap();
+        st.delete_trace("nothing").unwrap(); // a commit that touches nothing
+        let after = answers(&st).replace(&format!("{:?}", sp("y", Some("s"), 50, "", "")), "");
+        let t = traces(&st, N + 1).remove(0);
+        assert_eq!((t.session_id.as_deref(), t.input_preview.as_deref()), (Some("sA"), Some(cut(&long("A"), N + 1).as_str())), "A first: {a_first}, made again from the index");
+        let sessions: Vec<String> = st.find_sessions(&SessionQuery { limit: 10, ..Default::default() }).unwrap().sessions.into_iter().map(|s| s.session_id).collect();
+        assert_eq!(sessions, ["sA"], "A first: {a_first}");
+        // The summary got one more span; the copies and the previews are the same.
+        let strip = |a: &str| a.lines().nth(3).unwrap_or_default().to_string();
+        assert_eq!(strip(&after).replace(", ", ""), strip(&before).replace(", ", ""), "A first: {a_first}: the copies");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Copies in two segments; the segments are written again by `purge_deleted`: every answer is the same.
+#[test]
+fn a_merge_between_two_reads_changes_no_answer() {
+    let _one = one();
+    let other = |id: &str, at: i64| {
+        let mut s = Span::new("other", id, "tool_call", at);
+        s.input = long("other");
+        s
+    };
+    for a_first in [true, false] {
+        let d = dir(&format!("merge-{a_first}"));
+        let st = Store::open(&d, manual()).unwrap();
+        let mut a = sp("s", None, 10, &long("A"), &long("a"));
+        a.model = Some("m1".into());
+        let mut b = sp("s", None, 10, &long("B"), &long("b"));
+        b.model = Some("m2".into());
+        let (first, second) = if a_first { (a, b) } else { (b, a) };
+        st.write(vec![first, other("o1", 10), sp("c", Some("s"), 30, "", &long("C"))]).unwrap();
+        st.commit().unwrap();
+        st.write((0..20).map(|i| other(&format!("p{i}"), 20 + i)).chain([second, sp("s", None, 40, &long("D"), "")]).collect::<Vec<_>>()).unwrap();
+        st.commit().unwrap();
+        let before = answers(&st);
+        let segments = |st: &Store| st.segments().unwrap().into_iter().map(|s| s.id).collect::<Vec<_>>();
+        let had = segments(&st);
+        st.delete_trace("other").unwrap();
+        let purged = st.purge_deleted().unwrap();
+        assert!(purged.segments_rewritten > 0 && segments(&st) != had, "A first: {a_first}: no segment was written again: {purged:?}");
+        assert_eq!(answers(&st), before, "A first: {a_first}: after the purge");
+        st.close().unwrap();
+        let st = Store::open(&d, no_cache()).unwrap();
+        assert_eq!(answers(&st), before, "A first: {a_first}: opened again");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Four copies of span s with one start: two that differ in the fact part, and two that are equal in parts 1 and
+/// 2 of the copy order and differ only in their attributes (part 3, the line). Written in every order, each in a
+/// commit of its own: `get_span` and `get_trace` give one answer. `get_span` gives the copy with the latest start,
+/// and of copies that start together the first one of `get_trace`.
+#[test]
+fn get_span_and_get_trace_order_copies() {
+    let _one = one();
+    let copy = |name: &str, attr: Option<i64>| {
+        let mut s = sp("s", None, 10, "in", "out");
+        s.name = name.to_string();
+        s.attributes = attr.map(|v| serde_json::json!({ "k": v }));
+        s
+    };
+    let copies = [copy("y", Some(2)), copy("x", None), copy("y", Some(1)), copy("y", None)];
+    let mut orders: Vec<Vec<usize>> = vec![vec![]];
+    for _ in 0..copies.len() {
+        let mut next = Vec::new();
+        for o in &orders {
+            next.extend((0..copies.len()).filter(|i| !o.contains(i)).map(|i| [o.clone(), vec![i]].concat()));
+        }
+        orders = next;
+    }
+    assert_eq!(orders.len(), 24);
+    let mut seen: Option<(Option<Span>, Vec<Span>)> = None;
+    for (n, order) in orders.iter().enumerate() {
+        let d = dir(&format!("order-{n}"));
+        let st = Store::open(&d, manual()).unwrap();
+        for &i in order {
+            st.write(vec![copies[i].clone()]).unwrap();
+            st.commit().unwrap();
+        }
+        let got = (st.get_span("t", "s").unwrap(), st.get_trace("t").unwrap());
+        assert_eq!(got.0.as_ref(), got.1.first(), "order {order:?}: get_span is the first copy of get_trace");
+        assert_eq!(got.0.as_ref().map(|s| s.name.as_str()), Some("x"), "order {order:?}: the least fact part");
+        match &seen {
+            None => seen = Some(got),
+            Some(s) => assert_eq!(&got, s, "order {order:?}"),
+        }
+        // A copy with a later start is the one of `get_span`.
+        st.write(vec![copy("z", None)].into_iter().map(|mut s| {
+            (s.started_at, s.ended_at) = (11, Some(20));
+            s
+        }).collect::<Vec<_>>()).unwrap();
+        st.commit().unwrap();
+        assert_eq!(st.get_span("t", "s").unwrap().map(|s| s.name), Some("z".to_string()), "order {order:?}");
+        st.close().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// A store with no copies does the work it did before: the same stored spans read at a commit and for a page of
+/// long previews (the counts are the ones of the code before gate T, run on it), and no pick ever meets copies.
+#[test]
+fn a_store_with_no_copies_reads_what_it_read() {
+    let _one = one();
+    let d = dir("no-copies");
+    let st = Store::open(&d, manual()).unwrap();
+    for t in 0..60i64 {
+        let tid = format!("t{t:02}");
+        let mut spans = vec![sp("r", None, t * 1000, &long(&format!("in {tid}")), &long(&format!("out {tid}")))];
+        if t % 3 == 0 {
+            // The root has no text: the input comes from a child, the output from the child that ended last.
+            spans[0].input.clear();
+            spans[0].output.clear();
+            spans.push(sp("c1", Some("r"), t * 1000 + 1, &long(&format!("child in {tid}")), &long("early out")));
+            spans.push(sp("c2", Some("r"), t * 1000 + 2, "", &long(&format!("child out {tid}"))));
+        }
+        for s in &mut spans {
+            s.trace_id = tid.clone();
+        }
+        st.write(spans).unwrap();
+    }
+    st.commit().unwrap();
+    st.close().unwrap();
+    // Nothing in the cache: the commit reads the stored spans that give the previews.
+    let st = Store::open(&d, no_cache()).unwrap();
+    let ties = testing::COPY_TIES.each_ref().map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    let work = testing::work_now()[7];
+    st.upsert((0..60i64).map(|t| {
+        let mut s = sp("late", Some("r"), t * 1000 + 3, "", "");
+        s.trace_id = format!("t{t:02}");
+        s
+    }).collect::<Vec<_>>()).unwrap();
+    st.commit().unwrap();
+    let commit_reads = testing::work_now()[7] - work;
+    let page = |n: usize| {
+        let before = testing::PREVIEW_READS.get();
+        let got = st.find_traces(&TraceQuery { sort: Sort::Oldest, limit: 50, preview_chars: Some(n), ..Default::default() }).unwrap();
+        assert_eq!(got.traces.len(), 50);
+        let after = testing::PREVIEW_READS.get();
+        [after[0] - before[0], after[1] - before[1]]
+    };
+    let (kept, long_page) = (page(N), page(N + 1));
+    let ties = testing::COPY_TIES.each_ref().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).iter().zip(ties).map(|(a, b)| a - b).collect::<Vec<_>>();
+    eprintln!("no copies: stored spans read at the commit {commit_reads}; a page of 50 with previews of 200: {kept:?}, of 201: {long_page:?}; copies met {ties:?}");
+    // 60 traces: 40 whose root gives both texts (one stored span each), 20 whose texts come from two children.
+    assert_eq!(commit_reads, 80);
+    // 50 rows: 33 roots with both texts, 17 traces with the texts of two children; one summary per row.
+    assert_eq!((kept, long_page), ([0, 50], [67, 50]));
+    assert_eq!(ties, [0, 0], "a pick or a long preview met copies in a store with none");
+    st.close().unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
