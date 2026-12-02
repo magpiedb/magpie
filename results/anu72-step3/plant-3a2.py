@@ -7,10 +7,13 @@ Bugs 1 to 12 and 14 to 16 are the bugs of the table in docs/DESIGN-PIECES.md sec
 numbers of the table (13 is of gate 3b: it needs the resolver of owners). Bugs of the table that name two faults are
 two or three rows here: 17 and 18 are the second fault of 6 (the lines of the hour at the ends of `i64`, in two
 forms), 19 and 20 are 8 for two more fields, 21 is the second fault of 15 (a new trace number). 22 to 29 are more
-bugs of the same code and of its hook (27: an error of a rebuild; 28: a panic in one; 29: the seed of the hook). Bug 16 is planted for `r_in_end` and `r_out_end` only: no writer makes a stored preview
+bugs of the same code and of its hook (27: an error of a rebuild; 28: a panic in one; 29: the seed of the hook).
+30 to 32 are of part 2: the schema test of the copy list (after the review of part 1), and the two privacy tests
+with forced rebuilds and the spool (31, 32). A bug can name its runs. Bug 16 is planted for `r_in_end` and `r_out_end` only: no writer makes a stored preview
 (`pv_in`) before gate 3b.
 
-The runs: `tests/rebuild.rs`, and `model_rebuild` of `tests/model.rs` (check 5 of 12.1).
+The runs: `tests/rebuild.rs`, and `model_rebuild` of `tests/model.rs` (check 5 of 12.1); for some bugs the unit
+test of the copy list, or the two privacy tests (`tests/delete.rs`, `tests/mask.rs`).
 Usage: plant-3a2.py <repo> <out.json>   (ONLY=3,14 for some of the bugs; RUNS=model_rebuild for some of the runs)
 Nothing else may build in the checkout while it runs. About 3 minutes for each bug. A run that does not end in 15
 minutes is stopped (its own processes only)."""
@@ -23,9 +26,13 @@ for name in ["MAGPIE_TESTING_CUT_TEXTS", "MAGPIE_TESTING_SCAN_SEARCH", "MODEL_SE
 RUNS = [
     ("rebuild", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "rebuild"]),
     ("model_rebuild", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_rebuild"]),
+    ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "a_rebuild_copies"]),
+    ("privacy", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "delete", "--test", "mask", "--", "the_bytes_are_gone", "nothing_private"]),
 ]
+CORE = ["rebuild", "model_rebuild"]  # the runs of a bug that names none
 if os.environ.get("RUNS"):  # RUNS=model_rebuild: some of the runs only
     RUNS = [r for r in RUNS if r[0] in os.environ["RUNS"].split(",")]
+WAL = "crates/core/src/wal.rs"
 STORE = "crates/core/src/store.rs"
 COMMITTED = """                            if inside && !column_text(&ids, doc)?.is_some_and(|id| p.replaced.contains(&id)) {
                                 committed.push((ord, doc));
@@ -132,13 +139,22 @@ BUGS = [
         (STORE, "                    self.0.space.notify_all();\n", "")]),
     (29, "the hook with a seed marks with every span (the seed is not used)", [
         (STORE, "                *x % 3 == 0\n", "                *x % 3 == 0 || *x % 3 != 0\n")]),
+    (30, "review of part 1: a field that is not stored is forgotten in the copy list of a rebuild (`has_output`)", [
+        (STORE, "const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT];", "const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_INPUT];")], ["unit", "rebuild"]),
+    (31, "the mask runs after the log record is made: the write log and the spool hold the text as it came, and a rebuild writes that text into the index", [
+        (STORE, "        spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));\n", "        spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));\n        let as_it_came = spans.clone();\n"),
+        (STORE, "        let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;", "        let mut record = self.record(&OpRef::Spans { replace, spans: &as_it_came })?;")], ["privacy"]),
+    (32, "a file of the write log or of the spool is not removed at the commit that holds its records (it is forgotten)", [
+        (WAL, "            } else {\n                remove(path)\n            };", "            } else {\n                let _ = remove;\n                Ok(())\n            };")], ["privacy"]),
 ]
 
 
-def run():
+def run(names=None):
     """-> ({run name: [failed tests] or None when the run passed}, compile error)."""
     res = {}
     for name, cmd in RUNS:
+        if name not in (names or CORE):
+            continue
         p = subprocess.Popen(cmd, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
             text, _ = p.communicate(timeout=900)
@@ -157,10 +173,12 @@ def run():
 
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
 code_at = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-base, err = run()
+ALL = [r[0] for r in RUNS if any(r[0] in (b[3] if len(b) > 3 else CORE) for b in BUGS if not only or b[0] in only)]
+base, err = run(ALL)
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
 rows = []
-for n, bug, edits in BUGS:
+for entry in BUGS:
+    n, bug, edits, names = entry[0], entry[1], entry[2], (entry[3] if len(entry) > 3 else CORE)
     if only and n not in only:
         continue
     before = {file: open(os.path.join(repo, file)).read() for file, _, _ in edits}
@@ -171,7 +189,7 @@ for n, bug, edits in BUGS:
     try:
         for file, src in after.items():
             open(os.path.join(repo, file), "w").write(src)
-        res, err = run()
+        res, err = run(names)
     finally:
         for file, src in before.items():
             open(os.path.join(repo, file), "w").write(src)
@@ -181,6 +199,6 @@ for n, bug, edits in BUGS:
                  "runs_that_passed": [name for name, failed in res.items() if not failed], "code_at": code_at})
     print(n, bug, "caught by " + ", ".join(caught_by) if caught_by else "NOT CAUGHT", flush=True)
     json.dump(rows, open(out, "w"), indent=1)
-again, _ = run()
+again, _ = run(ALL)
 assert again is not None and not any(again.values()), "the code put back does not pass"
 print("put back: pass")
