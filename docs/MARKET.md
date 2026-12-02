@@ -19,6 +19,7 @@ The four research reports with every link are in `docs/market/`:
 | `8-pii-masking.md` | how 12 products mask or drop private data in traces, and where (app, collector, server); rule sets for secrets and PII and their limits; design choices for masking at ingest (read 2026-12-01; ANU-46) |
 | `9-rival-settings.md` | for a fair re-run (ANU-70; read 2026-12-01): for each other engine, the settings its own docs recommend for disk size, phrase search, sums and loads, next to what our harness does today, and which caches to turn off. Research only: nothing was run |
 | `10-rivals-public-voice.md` | what users say in public (GitHub, Hacker News, Reddit; read 2026-12-01; ANU-68) about the databases we compete with: pains with a count of sources, strengths not to attack, what is said about the disk cost of LLM traces, switching stories, the words users use, trust signals |
+| `11-upgrade-and-takeover.md` | for two foundation tasks (ANU-73; read 2026-12-02): how other stores move to a new file format with no export and import, and how a second machine takes over a store with one writer on object storage with no two writers (fencing; what S3, MinIO, R2 and GCS give for a conditional write). 83 public sources. Research only: nothing was run, nothing is decided |
 
 **The 10 products:** Langfuse, LangSmith, Braintrust, Datadog LLM Observability, Arize Phoenix, Opik, Helicone, Laminar, Weave, MLflow. "7 of 10" below means 7 of these. The evals report also reads 5 eval tools (Promptfoo, DeepEval, Ragas, OpenAI Evals, Inspect AI).
 
