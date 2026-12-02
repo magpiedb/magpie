@@ -23,6 +23,7 @@ Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main 
 - A measured loss gets a plan to win, never "close".
 - If you need a resource (a machine, an account, a key), ask for it.
 - A bug: first reproduce it (a test that fails), then fix it, then a review by another model, then merge. Never fix a bug you did not see fail.
+- A rare case does not delay the product (Anurag, 2026-12-02). After a review, fix at once what can lose an accepted write, give a wrong answer, damage a store or open a security hole on a path that a normal user takes. A case that needs an input no real client sends (extreme nesting, a file made by hand, a record of a build that was never published) and hardening with no known way to fail go on the list in Linear ANU-81, with a limit line in `docs/FINDINGS.md`. No new review round for those alone.
 
 ## Rule 1: no claim without proof
 
