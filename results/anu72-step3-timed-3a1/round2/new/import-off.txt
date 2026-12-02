@@ -1,0 +1,3 @@
+       14.57 real        23.24 user         1.37 sys
+{"bytes":1228119427,"commits":7,"files":1,"firstProblems":[],"format":"magpie","from":1790899266272,"lines":809982,"refused":0,"runs":3,"scores":0,"seconds":14.482041541,"skippedLines":0,"spans":809982,"spansInStore":809982,"tempBytes":1283198203,"to":1793491199889,"tracesInStore":90000}
+

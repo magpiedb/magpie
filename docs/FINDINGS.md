@@ -3157,7 +3157,7 @@ And `Store::open` (writer, read-only, `open_on`) refuses a folder with the mark 
 
 ## F62. Pieces, build step 3, change 3a-1: a store that has or makes pieces can read each pending span back from its write log, or from a spool; bytes that the running writer finds changed leave a mark; two bugs of `main` that lose an accepted write, found and fixed
 
-**Status: BUILT and TESTED. NOT TIMED.** Date: 2026-12-02. Base: `main` at `4adb084`. One machine (macOS). No number of this section is a time: the timed run of the gate is `results/anu72-step3/timed-3a1.sh` (the main session runs it on a quiet machine). The design: `docs/DESIGN-PIECES.md` version 7, 3.8 and section 13, "Change 3a-1".
+**Status: BUILT, TESTED and TIMED** (the timed run is the last part of this section: one case of the gate is over its rule, D110). Date: 2026-12-02. Base: `main` at `4adb084`. One machine (macOS). No number of the parts before "the timed run" is a time. The design: `docs/DESIGN-PIECES.md` version 7, 3.8 and section 13, "Change 3a-1".
 
 **What a store writes into its indexes did not change.** No rebuild, no dirty mark, no pointer, no table. A store only knows more about its own write log.
 
@@ -3700,3 +3700,40 @@ One build of this branch (`c9188ad`, never on `main`) took a delete of 64 `and`,
 **Tests of this round.** `cargo test --release -p magpiedb --test depth`: 12 of 12. The same in a debug build: 12 of 12. Planted bugs 69 and 70: caught (`results/planted-bugs-anu72-step3.jsonl`, `"step": "3a-1, after the fifth review"`). The suites of the round before ran again on the merged code of the fourth round (`80d91cf`, the tree of `337abeb`): 31 steps, all passed, each log read. Core with the switch off, with the cut, with the cut and the scan search, and with the feature `pieces-default`: 243 passed, 0 failed, 11 ignored, each. Server 62 of 62; S3 on MinIO 9 of 9 (off and cut); Node; Python 24 of 24; the bench checks (`dev`, `live`, with the cut); the import check; `cargo check --workspace --all-targets` 0 warnings; the release check. The crash test, 20 kills each: disk 0 of 739 answered writes lost, os 0 of 1,023, disk with the cut 0 of 733, os with the cut 0 of 858, and `none` passes (a store with no log loses what it had not committed: 107 of 789, and 49 of 707 with the cut). After the test fixes of this round (`9f5f720`; no file of `src` changed): core with the switch off and with the cut, 244 passed, 0 failed, 11 ignored, each (one test more), and `cargo check` with 0 warnings. The other steps did not run again on `9f5f720`.
 
 **Not done, limits.** Nothing timed yet (the timed run comes before the merge to `main`; its numbers get a part of their own). No run of `main` for the table above. One machine, macOS.
+
+### F62, the timed run of change 3a-1 (2026-12-02): nothing is slower with the switch off; with the switch on and no write log, a store now pays what a store WITH a log pays on `main`: 5.3% of the load of `heavy`, over the rule of 5%
+
+`results/anu72-step3/timed-3a1.sh`, new = `5a67c03`, old = `main` at `4adb084`. One machine (macOS, Apple silicon), AC power, nothing else running, the builds before the first round. Old and new back to back in each round; a number below is the median of the ratios new/old over the rounds (best to worst in brackets). 54 runs, every one ended with 0 and every query answer was checked. Raw files: `results/anu72-step3-timed-3a1/`.
+
+**The load** (`ingest_seconds` of `bench/magpie/run.sh <set> zstd9-b1048576`):
+
+| Data set | Case | Rounds | Old, s | New, s | New / old |
+|---|---|---|---|---|---|
+| `small` | switch off | 5 | 15.66 to 16.24 | 15.63 to 16.19 | 0.997 (0.993 to 1.000) |
+| `small` | cut on, no log (the spool) | 5 | 15.98 to 16.32 | 16.30 to 16.52 | 1.013 (1.009 to 1.027) |
+| `small` | cut on, with a log (`MAGPIE_DURABILITY=os`) | 5 | 16.33 to 16.49 | 16.27 to 16.56 | 1.000 (0.995 to 1.010) |
+| `heavy` | switch off | 3 | 46.28 to 48.36 | 45.30 to 46.14 | 0.979 (0.949 to 0.993) |
+| `heavy` | cut on, no log (the spool) | 3 | 52.65 to 52.87 | 55.31 to 55.68 | **1.053 (1.050 to 1.057)** |
+
+**The import** (`bench/import/run.sh small 1024`, the seconds of the import of the shuffled export, 3 rounds): switch off 0.978 (0.939 to 1.017); with the cut and the spool 0.991 (0.976 to 1.034). The rule of 10% holds.
+
+**The rest of the same runs** (not the subject of the gate): the size of the store is the same (1.000 in each case). Of 22 queries, the median of the ratios is 1.00 or 1.01 in each case; two single queries are over 1.05 by their median (Q2 on `heavy` with the switch off 1.06; Q1 on `small` with the cut 1.14: Q1 takes 0.005 ms). This change adds nothing to a read. The second load (`extra.ndjson`, upserts and scores): 0.978 to 1.044.
+
+**The rule of the gate** (design, section 13): a load more than 5% slower: stop, and look for a cheaper copy of the pending spans, on paper first. Four cases hold. **One does not: `heavy` with the cut on and no log, 5.3% slower (5.0, 5.3 and 5.7 in the three rounds).** It is recorded as a loss, not as "close to the rule".
+
+**Where the time goes** (one sample of the new load of `heavy` with the cut and no log: `sample`, 18.7 s of the load, 1 ms steps; the main thread of the bench makes the records). In the calls of `Store::write`: 5,179 ms in all; of them 4,458 ms the cut of the texts (`prepare_spans`: the tokenizer and the cut, in `main` since step 2), and about 720 ms the spool: 525 ms `serde_json` writes the span (most of it the walk over each byte of a text to find what needs an escape, and the copy into the buffer), 78 ms the two checksums, 115 ms the write to the file. One sample, one machine: shares, not exact times.
+
+**It is the cost of a record of the write log, which `main` has too.** The spool is the same record, the same code, written with no flush (D104). So a store with pieces and no log does the work that every store WITH a log does on `main`. One load of `heavy` each with the cut on and a log (`mem-with-log/`, after the timed run, not a timed pair): old 54.8 s, new 53.9 s. Against the 52.7 s of old with no log, the log of `main` costs about 4% on `heavy`; the spool costs the same.
+
+**Peak memory: the same story, and larger than the time.** The peak of the load process (`peak_rss_bytes`):
+
+| `heavy`, cut on | Old (`main`) | New |
+|---|---|---|
+| no log | 801 to 812 MiB | 2,720 to 2,778 MiB (the spool) |
+| with a log (one run each) | 2,723 MiB | 2,325 MiB |
+
+With the switch off and no log: 837 to 850 MiB old, 840 to 846 MiB new. On `small` no case differs (the ratio new/old is 0.985 to 1.003 by case; in round 1 every run is at 1,119 to 1,146 MiB). So on `main` today, a load of `heavy` (batches of 1,000 spans of about 37 KB: a record of about 37 MB) with a log has a peak about 1.9 GiB over the same load with no log, and the spool brings a store with no log to the same peak. **The cause of the memory is not found**: the record is one buffer that grows by doubling and is freed after the append; that alone is not 1.9 GiB. Not measured: the same with batches of another size, and with the switch off and a log.
+
+**What is decided (D110).** Change 3a-1 goes to `main`. With the switch off (every build that a user can have) nothing is slower and nothing takes more memory. With the switch on, the loss is the cost of making a record, and its remedy is in the code that makes a record (`Wal::encode`), not in what this change built: a cheaper record helps every store with a log too. That work is ANU-80: first find the cause of the peak memory, then the time (one checksum pass in place of two; the buffer at its size at once; a faster search for the bytes that need an escape, with the same bytes as today). It comes before gate 3b. The rule stays for gate 6: pieces do not become the default for a store with no log while its load of `heavy` is more than 5% slower than `main`.
+
+**Limits.** One machine, one session. `heavy` has 3 rounds. The sample is one run. `heavy` with a log is one run for old and new, so its two times are no comparison. `real-*` data sets were not loaded here.
