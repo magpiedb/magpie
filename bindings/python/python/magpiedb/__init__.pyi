@@ -3,6 +3,12 @@
 # API: camelCase keys, unknown keys refused, None = not set. Examples with answers: testdata/query-examples.json.
 # Times are Unix milliseconds. Integers are exact at any size the engine stores (u64): Python ints have no limit.
 # Keys that are Python keywords (`from`) need the TypedDict call form.
+#
+# THE DEPTH RULE, for the spans of `write` and `upsert` and for the filter of every query and delete.
+# At most 64 levels.
+# In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper.
+# In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there.
+# A deeper span or filter is refused.
 
 import os
 from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, TypedDict, Union
@@ -43,10 +49,10 @@ class Span(_SpanRequired, total=False):
     error: Optional[str]
     input: Optional[str]
     output: Optional[str]
-    #: A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). At most 64 levels deep
-    #: (a list or an object inside another is one level): `write` and `upsert` refuse a span with a deeper value.
+    #: A JSON object. Each leaf value can be filtered by exact match (`Filter.attributes`). The depth rule holds for
+    #: it (the top of this file).
     attributes: Optional[Dict[str, Any]]
-    #: A JSON array of span events. Stored, not indexed. At most 64 levels deep, as `attributes`.
+    #: A JSON array of span events. Stored, not indexed. The depth rule holds for it, as for `attributes`.
     events: Optional[List[Any]]
     #: Input tokens that the provider read from its cache. A PART of `inputTokens`, never added to it: `inputTokens`
     #: counts every input token, the cached ones too (the rule of the OpenTelemetry GenAI conventions). Anthropic
@@ -844,8 +850,8 @@ class _DeleteIds(TypedDict):
     traceIds: Sequence[str]
 
 class _DeleteFilter(TypedDict):
-    #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error, and so is a
-    #: filter nested deeper than 64 levels.
+    #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error. The depth rule
+    #: holds for the filter (the top of this file).
     filter: TraceFilter
 
 #: Which traces `Store.delete_traces` removes: exactly one of the four.
