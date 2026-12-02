@@ -394,13 +394,15 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     flush(&mut spans, &mut scores, &mut n_spans, &mut n_scores)?;
     store.commit()?;
     let masked = store.mask_counts();
+    // What the writer did in the extra load (the store was opened for it): the upserts of spans of committed traces.
+    let counts = writer_counts(&store);
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let ro = Store::open(dir, opts(variant, true))?;
     let stats = json!({
         "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
         "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
-        "mask": masked, "pieces": pieces(),
+        "mask": masked, "pieces": pieces(), "writer_counts": counts,
     });
     println!("extra {stats}");
     fs::write(dir.with_extension("extra.json"), stats.to_string())?;
