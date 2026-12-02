@@ -775,16 +775,12 @@ fn input_preview(st: &Store, chars: usize) -> Result<Option<String>> {
     Ok(st.find_traces(&TraceQuery { limit: 1, preview_chars: Some(chars), ..Default::default() })?.traces.remove(0).input_preview)
 }
 
-/// What is true today for `two_texts_of_one_span_id`, and what is not (ANU-82, the tie rule: one rule for every
-/// place that picks one of several documents of a span id; a precondition for the merge of gate 3b).
-///
-/// True: the documents of the two stores are the same; the preview of `KEPT_PREVIEW_CHARS` characters (it comes
-/// from the summary) is A in both; the control gives A for one character more too.
-///
-/// NOT true, and not asserted here: that the store with the rebuild gives A for one character more. A preview
-/// that is longer than the summary keeps reads the first live document of the span id in the order of the index
-/// (query.rs `trace_texts`: no start is asked for), and the rebuild changed that order. A merge can change it on
-/// `main` too. `a_long_preview_takes_the_same_copy_after_a_rebuild` asserts it and is ignored until ANU-82.
+/// What is true for `two_texts_of_one_span_id`: the documents of the two stores are the same; the preview of
+/// `KEPT_PREVIEW_CHARS` characters (it comes from the summary) is A in both; the control gives A for one character
+/// more too. That the store with the rebuild gives A for one character more is
+/// `a_long_preview_takes_the_same_copy_after_a_rebuild` (ANU-82, gate T: a long preview reads the copy whose text
+/// starts with the preview that the summary keeps, D142; before gate T it read the first live document of the span
+/// id in the order of the index, which the rebuild changed).
 #[test]
 fn two_texts_of_one_span_id_and_a_rebuild() -> Result<()> {
     for cut in [false, true] {
@@ -801,10 +797,9 @@ fn two_texts_of_one_span_id_and_a_rebuild() -> Result<()> {
     Ok(())
 }
 
-/// The gap that `two_texts_of_one_span_id_and_a_rebuild` names: after a rebuild the preview of 201 characters must
-/// be the text of the same document as the preview of 200 characters, as in the control store. It is not, today.
+/// After a rebuild the preview of 201 characters must be the text of the same document as the preview of 200
+/// characters, as in the control store (ANU-82; it failed on `main` before gate T, F63, F66).
 #[test]
-#[ignore = "ANU-82: the tie rule; must pass before gate 3b"]
 fn a_long_preview_takes_the_same_copy_after_a_rebuild() -> Result<()> {
     let (stores, dirs, a, b) = two_texts_of_one_span_id("long-preview", false)?;
     let got = [input_preview(&stores[0], KEPT_PREVIEW_CHARS + 1)?, input_preview(&stores[1], KEPT_PREVIEW_CHARS + 1)?];
