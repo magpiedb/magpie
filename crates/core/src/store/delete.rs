@@ -112,17 +112,18 @@ impl Store {
     ///   a span only until the commit after it, so no log file holds a deleted span when this call returns, unless
     ///   another thread wrote to the same log file during the call (`purge_deleted` ends that too).
     pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
-        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         // An invalid delete is refused here: once it is in the log, the store could not open again.
-        // The depth rule first, the same count as for the filter of a query (`query::check_levels`), on the filter
-        // itself and before anything that calls itself for each level (a serializer, the plan, the clone for the
-        // writer thread): a filter is a tree, and its JSON is a record of the log. (The first rule here counted the
-        // levels of the JSON of the delete, AFTER it had made that JSON: a filter of 20,000 `not` ended the
-        // process, and the count was not the count of a query. A filter 126 levels deep was once taken, and a store
-        // that stopped before the commit of the delete did not open again.)
+        // The depth rule first, before every other reason to return, the same count as for the filter of a query
+        // (`query::check_levels`), on the filter itself and before anything that calls itself for each level (a
+        // serializer, the plan, the clone for the writer thread): a filter is a tree, and its JSON is a record of
+        // the log. (The first rule here counted the levels of the JSON of the delete, AFTER it had made that
+        // JSON: a filter of 20,000 `not` ended the process, and the count was not the count of a query. A filter
+        // 126 levels deep was once taken, and a store that stopped before the commit of the delete did not open
+        // again.)
         if let DeleteTraces::Filter(tf) = what {
             tf.check_depth("delete: ")?;
         }
+        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         match what {
             DeleteTraces::UserId(id) | DeleteTraces::SessionId(id) if id.is_empty() => {
                 return Err(Error::InvalidQuery("delete: the id is empty".into()));

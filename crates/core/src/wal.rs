@@ -284,49 +284,6 @@ fn spans_with_places(body: &[u8]) -> Option<(bool, Vec<Span>, Vec<Place>)> {
     Some((*replace, spans, places))
 }
 
-/// The deepest record that `whole` reads past the limit of the reader of JSON. What the store lets in is far
-/// under it (a delete by a filter of 64 levels of `and`: 132; a span of an older build that came in as JSON: 130).
-const DEEPEST_RECORD: usize = 200;
-
-/// How deep the lists and objects of a JSON text are in each other, by a pass over its bytes (a text in quotes is
-/// passed over).
-fn json_depth(text: &[u8]) -> usize {
-    let (mut depth, mut deepest, mut in_text, mut escaped) = (0usize, 0usize, false, false);
-    for &b in text {
-        match b {
-            _ if escaped => escaped = false,
-            b'\\' if in_text => escaped = true,
-            b'"' => in_text = !in_text,
-            b'[' | b'{' if !in_text => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            b']' | b'}' if !in_text => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    deepest
-}
-
-/// A whole record. The reader of JSON stops at 128 levels. A record can be deeper and still be a record that the
-/// store accepted: a delete by a filter of 64 levels (the depth rule counts the levels of the filter, and one
-/// `and` is two levels of JSON), or a span of an older build, from before the rule, with a value of up to 126
-/// levels (such a span stopped the open of its store: "recursion limit exceeded"). So a record that the reader
-/// refuses for its depth, and that is not deeper than `DEEPEST_RECORD` (counted on the bytes first, with no call
-/// that goes deeper with the text), is read again with the limit of the reader off.
-fn whole(body: &[u8]) -> serde_json::Result<Op> {
-    match serde_json::from_slice::<Op>(body) {
-        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD => {
-            let mut reader = serde_json::Deserializer::from_slice(body);
-            reader.disable_recursion_limit();
-            let op = Op::deserialize(&mut reader)?;
-            reader.end()?;
-            Ok(op)
-        }
-        other => other,
-    }
-}
-
 /// The op of a record. With `refs`, for a record of spans: also the place of each span in the record (a record
 /// in another layout than `encode` writes gives its spans and no place: no code makes one).
 fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
@@ -335,7 +292,83 @@ fn decode(body: &[u8], refs: bool) -> serde_json::Result<(Op, Vec<Place>)> {
             return Ok((Op::Spans { replace, spans }, places));
         }
     }
-    Ok((whole(body)?, Vec::new()))
+    Ok((serde_json::from_slice::<Op>(body)?, Vec::new()))
+}
+
+/// The stack of the thread that reads the records of the log at an open (`Wal::open`).
+///
+/// The reader of JSON calls itself for each level of a text, up to its limit of 128 levels, and then gives an
+/// error. How much stack that takes depends on the build: 127 levels of `not` of a delete by filter took more than
+/// 2 MiB and at most 3 MiB in a debug build, and more than 512 KiB and at most 1 MiB in a release build (F62). The
+/// thread that calls `Store::open` can have less (a thread of Rust has 2 MiB when nobody sets it), and a log file
+/// can hold any text under a good checksum (a file of an older build, a file that somebody made). So the records
+/// are read here, on a thread whose stack is known: `open` needs no stack of its caller for it, and a record that
+/// is too deep is an error of the open, never a stack overflow. Test `the_stack_of_the_replay_is_enough` reads the
+/// deepest texts on a quarter of this.
+const REPLAY_STACK: usize = 16 << 20;
+
+/// Runs `f` on a thread of its own with a stack of `bytes`, and waits for it. A panic in `f` goes on here.
+fn on_stack<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    std::thread::scope(|s| {
+        let thread = std::thread::Builder::new().name("magpie-replay".into()).stack_size(bytes).spawn_scoped(s, f)?;
+        Ok(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
+}
+
+/// The records of the log files that the last commit (`committed_seq`) does not hold, in order, and the number of
+/// the last one. Runs on the thread of `REPLAY_STACK`.
+fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> Result<(Vec<Replayed>, u64)> {
+    let mut replay = Vec::new();
+    let mut last_seq = committed_seq;
+    'files: for path in files {
+        let mut left = fs::metadata(path)?.len();
+        let mut r = BufReader::with_capacity(1 << 20, File::open(path)?);
+        // The number in the name of the file, for the references: only of a name that this code makes.
+        let num = path.file_stem().and_then(|n| n.to_str()).and_then(|n| n.parse::<u64>().ok()).filter(|n| file_for(dir, *n) == *path);
+        let mut at = 0u64; // the first byte of the next record
+        loop {
+            let mut head = [0u8; HEADER];
+            if r.read_exact(&mut head).is_err() {
+                break; // end of file, or a header cut by a crash
+            }
+            left = left.saturating_sub(HEADER as u64);
+            let len = u32::from_le_bytes(head[0..4].try_into().unwrap()) as u64;
+            let crc = u32::from_le_bytes(head[4..8].try_into().unwrap());
+            let seq = u64::from_le_bytes(head[8..16].try_into().unwrap());
+            // A record cut or damaged by a crash ends THIS file: it was the last thing written to it.
+            // (A length larger than the rest of the file is damage too; never allocate for it.)
+            // Later files are still read: after such a crash the store wrote on in a new file, and
+            // the check below makes sure their records continue exactly where the good ones stopped.
+            if len > left {
+                break;
+            }
+            let mut body = vec![0u8; len as usize];
+            if r.read_exact(&mut body).is_err() || crc32fast::hash(&body) != crc {
+                break;
+            }
+            left -= len;
+            let record_at = at;
+            at += HEADER as u64 + len;
+            if seq > committed_seq {
+                if seq != last_seq + 1 {
+                    break 'files; // a gap: never apply records out of order
+                }
+                // The checksum is good, so this is not crash damage: the record's format is not this code's
+                // (a field of `Span` or `Score` renamed or removed), or it is deeper than the reader of JSON
+                // goes (128 levels: no record of this build is; wal.rs tests). Skipping it would drop it and
+                // every accepted write after it, so refuse to open instead.
+                let (op, spans) = decode(&body, refs && num.is_some()).map_err(|e| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("write log {}: record {seq} is whole but cannot be read ({e}); the store does not open, so that no accepted write is lost", path.display()),
+                    )
+                })?;
+                replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });
+                last_seq = seq;
+            }
+        }
+    }
+    Ok((replay, last_seq))
 }
 
 impl Wal {
@@ -350,55 +383,8 @@ impl Wal {
         let mut files: Vec<PathBuf> =
             fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
         files.sort();
-        let mut replay = Vec::new();
-        let mut last_seq = committed_seq;
-        'files: for path in &files {
-            let mut left = fs::metadata(path)?.len();
-            let mut r = BufReader::with_capacity(1 << 20, File::open(path)?);
-            // The number in the name of the file, for the references: only of a name that this code makes.
-            let num = path.file_stem().and_then(|n| n.to_str()).and_then(|n| n.parse::<u64>().ok()).filter(|n| file_for(&dir, *n) == *path);
-            let mut at = 0u64; // the first byte of the next record
-            loop {
-                let mut head = [0u8; HEADER];
-                if r.read_exact(&mut head).is_err() {
-                    break; // end of file, or a header cut by a crash
-                }
-                left = left.saturating_sub(HEADER as u64);
-                let len = u32::from_le_bytes(head[0..4].try_into().unwrap()) as u64;
-                let crc = u32::from_le_bytes(head[4..8].try_into().unwrap());
-                let seq = u64::from_le_bytes(head[8..16].try_into().unwrap());
-                // A record cut or damaged by a crash ends THIS file: it was the last thing written to it.
-                // (A length larger than the rest of the file is damage too; never allocate for it.)
-                // Later files are still read: after such a crash the store wrote on in a new file, and
-                // the check below makes sure their records continue exactly where the good ones stopped.
-                if len > left {
-                    break;
-                }
-                let mut body = vec![0u8; len as usize];
-                if r.read_exact(&mut body).is_err() || crc32fast::hash(&body) != crc {
-                    break;
-                }
-                left -= len;
-                let record_at = at;
-                at += HEADER as u64 + len;
-                if seq > committed_seq {
-                    if seq != last_seq + 1 {
-                        break 'files; // a gap: never apply records out of order
-                    }
-                    // The checksum is good, so this is not crash damage: the record's format is not this code's
-                    // (a field of `Span` or `Score` renamed or removed). Skipping it would drop it and every
-                    // accepted write after it, so refuse to open instead.
-                    let (op, spans) = decode(&body, refs && num.is_some()).map_err(|e| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            format!("write log {}: record {seq} is whole but cannot be read ({e}); the store does not open, so that no accepted write is lost", path.display()),
-                        )
-                    })?;
-                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });
-                    last_seq = seq;
-                }
-            }
-        }
+        // The records are read on a thread with a stack of a known size (`REPLAY_STACK`).
+        let (replay, last_seq) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs))??;
         // The spool of the last run: never read, never applied again. What it held was not committed, and a store
         // with no log promises nothing of that over a restart. (`Store::open` has emptied it already, before it
         // made or changed anything: this is for a caller that comes here alone.)
@@ -875,46 +861,340 @@ mod tests {
         }
     }
 
-    /// A record deeper than the reader of JSON goes by itself: read, when the store could have accepted it.
-    #[test]
-    fn a_record_deeper_than_the_reader_goes_is_read() {
-        for (text, depth) in [("0", 0), (r#"{"a":[1,{"b":"]]]{{{ \" [ \\"}]}"#, 3), ("[[[]],[[[[]]]]]", 5), (r#""[[[[""#, 0), ("[", 1)] {
-            assert_eq!(json_depth(text.as_bytes()), depth, "{text}");
+    /// How deep the lists and objects of a JSON text are in each other, by a pass over its bytes (a text in quotes
+    /// is passed over). A loop: it does not go deeper with the text.
+    fn json_depth(text: &[u8]) -> usize {
+        let (mut depth, mut deepest, mut in_text, mut escaped) = (0usize, 0usize, false, false);
+        for &b in text {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' if in_text => escaped = true,
+                b'"' => in_text = !in_text,
+                b'[' | b'{' if !in_text => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                }
+                b']' | b'}' if !in_text => depth = depth.saturating_sub(1),
+                _ => {}
+            }
         }
-        // A delete by a filter of 64 levels of `and`, and one of `not`: the record of the first is 132 levels deep.
-        let levels = |and: bool| {
-            (0..64).fold(crate::TraceFilter { user_id: Some("u".into()), ..Default::default() }, |f, _| match and {
-                true => crate::TraceFilter { and: vec![f], ..Default::default() },
-                false => crate::TraceFilter { not: Some(Box::new(f)), ..Default::default() },
-            })
+        deepest
+    }
+
+    /// The JSON depth of the record of `op`, the same with and without references (the same bytes).
+    fn depth_of(op: &OpRef<'_>) -> usize {
+        let rec = Wal::encode(op, true).unwrap();
+        assert_eq!(rec.bytes, Wal::encode(op, false).unwrap().bytes, "a record with references has other bytes");
+        json_depth(&rec.bytes[HEADER..])
+    }
+
+    /// A span filter with every kind of condition that is no level: the deepest JSON that a filter of 0 levels has.
+    /// `value`: the value of its attribute condition.
+    fn span_leaf(value: serde_json::Value) -> crate::Filter {
+        crate::Filter {
+            text: Some(crate::Text::Words("w".into())),
+            error_text: Some(crate::Text::Phrase("a b".into())),
+            trace_id: Some("t".into()),
+            tag: Some("x".into()),
+            has_error: Some(true),
+            from: Some(1),
+            to: Some(2),
+            root_only: true,
+            attributes: vec![("k.l".into(), value)],
+            ..Default::default()
+        }
+    }
+
+    /// The same for a filter on traces.
+    fn trace_leaf() -> crate::TraceFilter {
+        let range = Some(crate::NumRange { min: Some(1), max: Some(2) });
+        crate::TraceFilter {
+            user_id: Some("u".into()),
+            tag: Some("x".into()),
+            span_count: range.clone(),
+            cost_nanos: range,
+            any_score: vec![crate::ScoreFilter { name: "q".into(), min: Some(0.5), label: Some("l".into()), ..Default::default() }],
+            ..Default::default()
+        }
+    }
+
+    /// A filter on traces that is nested by `steps`, from the outside in: `A`, `O`, `N` are `and`, `or`, `not` of a
+    /// filter on traces; `S` and `R` are a span condition (`anySpan`, `root`); `a`, `o`, `n` are `and`, `or`, `not`
+    /// of a filter on spans, inside a span condition. `value`: the value in the attribute condition of the last
+    /// span filter (when there is one).
+    fn nested(steps: &str, value: serde_json::Value) -> crate::TraceFilter {
+        use crate::{Filter, TraceFilter};
+        let (trace_steps, span_steps) = match steps.find(['S', 'R']) {
+            Some(at) => (&steps[..at], Some(&steps[at..])),
+            None => (steps, None),
         };
-        for and in [true, false] {
-            let what = DeleteTraces::Filter(levels(and));
-            let rec = Wal::encode(&OpRef::Delete(&what), true).unwrap();
-            let body = &rec.bytes[HEADER..];
-            assert_eq!(json_depth(body), if and { 132 } else { 68 });
-            assert_eq!(serde_json::from_slice::<Op>(body).is_err(), and, "the plain reader, and {and}");
-            let (Op::Delete(back), places) = decode(body, true).unwrap() else { panic!("not a delete") };
-            assert!(places.is_empty());
-            assert_eq!(serde_json::to_string(&back).unwrap(), serde_json::to_string(&what).unwrap());
+        let mut f = match span_steps {
+            None => trace_leaf(),
+            Some(span_steps) => {
+                let span = span_steps[1..].bytes().rev().fold(span_leaf(value), |f, step| match step {
+                    b'a' => Filter { and: vec![f], ..Default::default() },
+                    b'o' => Filter { or: Some(vec![f]), ..Default::default() },
+                    b'n' => Filter { not: Some(Box::new(f)), ..Default::default() },
+                    _ => panic!("{steps}"),
+                });
+                match span_steps.as_bytes()[0] {
+                    b'S' => TraceFilter { any_span: vec![span], ..Default::default() },
+                    _ => TraceFilter { root: Some(span), ..Default::default() },
+                }
+            }
+        };
+        for step in trace_steps.bytes().rev() {
+            f = match step {
+                b'A' => TraceFilter { and: vec![f], ..Default::default() },
+                b'O' => TraceFilter { or: Some(vec![f]), ..Default::default() },
+                b'N' => TraceFilter { not: Some(Box::new(f)), ..Default::default() },
+                _ => panic!("{steps}"),
+            };
         }
-        // A span of a build from before the depth rule, with attributes `d` levels deep: a record of `d` + 4 levels.
-        // The reader reads it by itself up to 123 (a store with a deeper one did not open after a crash); `whole`
-        // reads it up to 196. (126 is the deepest that came in as JSON: the reader of a span line stops there.)
-        for (d, by_itself, read) in [(123, true, true), (124, false, true), (126, false, true), (196, false, true), (197, false, false)] {
+        f
+    }
+
+    /// `levels` lists in each other around a number.
+    fn lists(levels: usize) -> serde_json::Value {
+        (0..levels).fold(serde_json::Value::from(0), |v, _| serde_json::Value::Array(vec![v]))
+    }
+
+    /// The bound that the depth rule gives (D107): NO RECORD THAT THIS BUILD WRITES IS DEEPER THAN 100 LEVELS OF
+    /// JSON, and so every record is far under the 128 where the reader of JSON stops. Measured, with a loop over
+    /// the bytes of the record, for every kind of record with the deepest value that the rule lets in.
+    ///
+    /// A filter is the hard one: one level of it can be two levels of JSON. First, for EVERY way to nest a filter
+    /// up to 5 levels (3,000 and more), each level adds at most two levels of JSON, and a level of an attribute
+    /// value adds one. Then the deepest filters of the full limit, each kind of nesting and the mixes, are measured
+    /// one by one: the deepest is `FILTER` levels of JSON, and one level more is refused by the rule.
+    #[test]
+    fn no_record_of_this_build_is_deeper_than_100_levels() {
+        use crate::json::{MAX_FILTER_DEPTH as F, MAX_JSON_DEPTH as S};
+        const BOUND: usize = 100;
+        // What was measured (the report of this test, F62): the deepest record of each kind.
+        const SPANS: usize = 68;
+        const FILTER: usize = 69;
+        // A record of spans: the deepest attributes and events (objects in objects, lists in lists, and a mix).
+        let object = |levels: usize| (1..levels).fold(serde_json::json!({"k": 1, "l": "a"}), |v, _| serde_json::Value::Object(serde_json::Map::from_iter([("k".to_string(), v)])));
+        let mixed = |levels: usize| (0..levels).fold(serde_json::Value::from(0), |v, i| if i % 2 == 0 { serde_json::Value::Array(vec![v]) } else { serde_json::json!({ "k": v }) });
+        let mut deepest_spans = 0;
+        for (attributes, events) in [(object(S), lists(S)), (mixed(S), lists(S)), (object(1), serde_json::Value::Array(vec![mixed(S - 1)])), (object(S), serde_json::Value::Array(vec![object(S - 1)]))] {
+            let mut s = rich(1);
+            (s.attributes, s.events) = (Some(attributes), Some(events));
+            assert!(s.attributes.as_ref().unwrap().is_object() && s.validate().is_ok(), "the rule refuses the deepest span that it should take");
+            for replace in [false, true] {
+                deepest_spans = deepest_spans.max(depth_of(&OpRef::Spans { replace, spans: &[rich(0), s.clone(), rich(2)] }));
+            }
+            // One level more is refused.
+            let mut more = s.clone();
+            more.events = Some(serde_json::Value::Array(vec![more.events.take().unwrap()]));
+            assert!(more.validate().is_err());
+        }
+        assert_eq!(deepest_spans, SPANS, "the deepest record of spans");
+        assert_eq!(SPANS, S + 4);
+        // Scores, a delete of one trace, a drop by time, a delete by a user, a session, a list of ids: nothing nests.
+        let mut score = crate::Score::new("t", "q", 0.5, 1);
+        (score.span_id, score.label) = (Some("s".into()), Some("l".into()));
+        let flat = [
+            (depth_of(&OpRef::Scores(&[score.clone(), score])), 3),
+            (depth_of(&OpRef::DeleteTrace("t")), 1),
+            (depth_of(&OpRef::DropBefore(3_600_000)), 1),
+            (depth_of(&OpRef::Delete(&DeleteTraces::UserId("u".into()))), 2),
+            (depth_of(&OpRef::Delete(&DeleteTraces::SessionId("s".into()))), 2),
+            (depth_of(&OpRef::Delete(&DeleteTraces::TraceIds(vec!["a".into(), "b".into()]))), 3),
+        ];
+        for (measured, expected) in flat {
+            assert_eq!(measured, expected);
+        }
+        // A delete by filter. The deepest record of a filter of 0 levels, and of a span condition alone:
+        let delete = |f: crate::TraceFilter| depth_of(&OpRef::Delete(&DeleteTraces::Filter(f)));
+        let base = delete(nested("", lists(0)));
+        assert_eq!(base, 5, "a filter with no level");
+        // (a) Every nesting of up to 5 levels: each level is at most two levels of JSON more, and each level of an
+        // attribute value one more.
+        fn every(steps: &mut String, in_span: bool, left: usize, f: &mut dyn FnMut(&str)) {
+            f(steps);
+            if left == 0 {
+                return;
+            }
+            for step in if in_span { "aon" } else { "AONSR" }.chars() {
+                steps.push(step);
+                every(steps, in_span || step == 'S' || step == 'R', left - 1, f);
+                steps.pop();
+            }
+        }
+        let mut seen = 0;
+        every(&mut String::new(), false, 5, &mut |steps| {
+            for value in [0, 1, 3] {
+                let f = nested(steps, lists(value));
+                let has_span = steps.contains(['S', 'R']);
+                let levels = steps.len() + if has_span { value } else { 0 };
+                assert!(f.check_depth("").is_ok());
+                let depth = delete(f);
+                assert!(depth <= base + 2 * steps.len() + if has_span { value } else { 0 }, "{steps} with a value of {value} levels: {depth} levels of JSON for {levels} levels of the filter");
+                seen += 1;
+            }
+        });
+        assert!(seen > 3_000, "{seen}");
+        // So a filter of `F` levels is at most `base + 2 * F` levels of JSON. That is under the bound:
+        assert!(base + 2 * F <= BOUND && SPANS <= BOUND, "the rule lets in a record of {} levels", (base + 2 * F).max(SPANS));
+        // (b) The deepest filters of the full limit, one by one: each kind of nesting, and the worst mixes.
+        let full: Vec<(String, usize)> = [
+            ("A".repeat(F), 0),                           // `and` in `and`
+            ("O".repeat(F), 0),                           // `or` in `or`
+            ("N".repeat(F), 0),                           // `not` in `not`
+            ("AO".repeat(F / 2), 0),                      // `and` and `or` by turns
+            ("ANO".repeat(F / 3) + &"A".repeat(F % 3), 0),
+            ("A".repeat(F - 1) + "S", 0),                 // `and` down to a span condition
+            ("O".repeat(F - 1) + "R", 0),
+            ("S".to_string() + &"a".repeat(F - 1), 0),    // a span condition, then `and` of span filters
+            ("R".to_string() + &"o".repeat(F - 1), 0),
+            ("S".to_string() + &"n".repeat(F - 1), 0),
+            ("A".repeat(F / 2) + "S" + &"a".repeat(F - F / 2 - 1), 0),
+            ("AO".repeat(F / 4) + "S" + &"ao".repeat(F / 4 - 1) + "a", 0),
+            // an attribute value with lists, as many as the rule leaves at the level of its filter
+            ("A".repeat(F - 2) + "S", 1),
+            ("A".repeat(F - 9) + "S", 8),
+            ("A".repeat(F / 2) + "S" + &"a".repeat(F / 4 - 1), F / 4),
+            ("S".to_string(), F - 1),
+            ("R".to_string(), F - 1),
+        ]
+        .into_iter()
+        .collect();
+        let mut deepest_filter = 0;
+        for (steps, value) in &full {
+            let levels = steps.len() + value;
+            assert_eq!(levels, F, "{steps}: the test does not make a filter of the full limit");
+            let f = nested(steps, lists(*value));
+            assert!(f.check_depth("").is_ok(), "{steps}: the rule refuses a filter of {F} levels");
+            let depth = delete(f);
+            assert!(depth <= base + 2 * F && depth <= BOUND, "{steps}, a value of {value} levels: {depth} levels of JSON");
+            deepest_filter = deepest_filter.max(depth);
+            // One level more, at the outside or in the value: refused by the rule, so it is never a record.
+            assert!(crate::TraceFilter { not: Some(Box::new(nested(steps, lists(*value)))), ..Default::default() }.check_depth("").is_err(), "{steps}");
+            if steps.contains(['S', 'R']) {
+                assert!(nested(steps, lists(*value + 1)).check_depth("").is_err(), "{steps}: a value of {} levels", value + 1);
+            }
+        }
+        assert_eq!(deepest_filter, FILTER, "the deepest record of a delete by filter");
+        assert_eq!(FILTER, base + 2 * F);
+    }
+
+    /// A whole record with a text that the reader of JSON does not read to its end (128 levels and more) is an
+    /// ERROR of the open, the error of `main`, whatever the stack of the caller is: `open` reads the records on a
+    /// thread of its own. Here the open runs on a thread with a stack of 1 MiB, in a debug and a release build.
+    /// (With the 200-level reader that this change once had, a record of 197 `not` stopped the process there; and
+    /// in a debug build the reader of `main` did too, at 128 `not`.) Only an older build or a file that somebody
+    /// made can hold such a record.
+    #[test]
+    fn a_record_deeper_than_the_reader_goes_stops_the_open() {
+        let span = |field: &str, open: &str, close: &str, n: usize| format!(r#"{{"Spans":{{"replace":false,"spans":[{{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"{field}":{}0{}}}]}}}}"#, open.repeat(n), close.repeat(n));
+        let delete = |open: &str, close: &str, n: usize| format!(r#"{{"Delete":{{"filter":{}{{"userId":"nobody"}}{}}}}}"#, open.repeat(n), close.repeat(n));
+        let mut cases = Vec::new();
+        for levels in [128usize, 131, 200, 300, 5_000, 200_000] {
+            // `levels` is the depth of the whole record.
+            cases.push((format!("{levels} levels, events"), true, span("events", "[", "]", levels - 4)));
+            cases.push((format!("{levels} levels, attributes"), true, span("attributes", r#"{"k":"#, "}", levels - 4)));
+            cases.push((format!("{levels} levels, `not`"), false, delete(r#"{"not":"#, "}", levels - 3)));
+            cases.push((format!("{levels} levels, `and`"), false, delete(r#"{"and":["#, "]}", (levels - 2) / 2)));
+            cases.push((format!("{levels} levels, `not` of a span condition"), false, delete(r#"{"anySpan":[{"not":"#, "}]}", 1).replace(r#"{"userId":"nobody"}"#, &format!("{}{{}}{}", r#"{"not":"#.repeat(levels - 6), "}".repeat(levels - 6)))));
+        }
+        for (what, spans, body) in cases {
+            let depth = json_depth(body.as_bytes());
+            assert!(depth >= 128, "{what}: {depth}");
+            for refs in [false, true] {
+                // With references a record of spans is read span by span (`spans_with_places`), and a span alone
+                // is three levels less than its record: the reader then reads a record of up to 130 levels.
+                if spans && refs && depth <= 130 {
+                    continue;
+                }
+                let dir = std::env::temp_dir().join(format!("magpie-wal-deep-{}-{refs}", std::process::id()));
+                let _ = fs::remove_dir_all(&dir);
+                {
+                    let (mut wal, _) = Wal::open(&dir, 0, false, refs, false).unwrap();
+                    wal.append(Some(Wal::encode(&OpRef::DeleteTrace("first"), refs).unwrap())).unwrap();
+                    let mut rec = vec![0u8; HEADER];
+                    rec[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
+                    rec[4..8].copy_from_slice(&crc32fast::hash(body.as_bytes()).to_le_bytes());
+                    rec.extend_from_slice(body.as_bytes());
+                    wal.append(Some(Record { bytes: rec, spans: vec![] })).unwrap();
+                }
+                let opened = on_stack(1 << 20, || Wal::open(&dir, 0, false, refs, false).map(|(_, replay)| replay.len())).unwrap();
+                let e = opened.err().unwrap_or_else(|| panic!("{what}, refs {refs}: the log opens")).to_string();
+                assert!(e.contains("record 2 is whole but cannot be read (recursion limit exceeded"), "{what}, refs {refs}: {e}");
+                let _ = fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    /// The edge of the reader, for a record of an older build (from before the depth rule): a span with attributes
+    /// or events `d` levels deep is a record of `d` + 4 levels. The reader reads 127 levels: 123 of a span, when it
+    /// reads the record whole (a store with no pieces). 124 and more are then the error of `main` (a store with
+    /// such a span in its log did not open after a crash, and does not). A span line by itself is read up to 126
+    /// levels, the deepest that came in as JSON: a store that keeps references reads a record span by span, so it
+    /// reads those three levels more.
+    #[test]
+    fn the_reader_reads_a_record_of_127_levels() {
+        for (d, whole, by_span) in [(64, true, true), (123, true, true), (124, false, true), (126, false, true), (127, false, false), (196, false, false)] {
             let mut s = Span::new("t", "s", "k", 1);
             s.attributes = Some((1..d).fold(serde_json::json!({"k": 1}), |v, _| serde_json::Value::Object(serde_json::Map::from_iter([("k".to_string(), v)]))));
+            s.events = Some(lists(d));
             let rec = Wal::encode(&OpRef::Spans { replace: false, spans: std::slice::from_ref(&s) }, false).unwrap();
             let body = &rec.bytes[HEADER..];
             assert_eq!(json_depth(body), d + 4);
-            assert_eq!(serde_json::from_slice::<Op>(body).is_ok(), by_itself, "the reader by itself, {d} levels");
-            assert_eq!(decode(body, false).is_ok(), read, "`whole`, {d} levels");
+            // With references (a store that has or makes pieces) a record of spans is read span by span, and a span
+            // alone is three levels less than its record: 126 levels of a span are read there.
+            for (refs, read) in [(false, whole), (true, by_span)] {
+                match decode(body, refs) {
+                    Ok((Op::Spans { spans, .. }, _)) => assert!(read && spans == [s.clone()], "{d} levels, refs {refs}: read"),
+                    Ok(_) => panic!("not spans"),
+                    Err(e) => assert!(!read && e.to_string().starts_with("recursion limit exceeded"), "{d} levels, refs {refs}: {e}"),
+                }
+            }
             assert_eq!(serde_json::from_str::<Span>(&serde_json::to_string(&s).unwrap()).is_ok(), d <= 126, "a span line, {d} levels");
         }
-        // Deeper than any record of a store: the error of the reader, as before.
-        let deep = format!(r#"{{"Delete":{{"filter":{}{{}}{}}}}}"#, r#"{"not":"#.repeat(300), "}".repeat(300));
-        assert_eq!(json_depth(deep.as_bytes()), 303);
-        assert!(decode(deep.as_bytes(), false).err().unwrap().to_string().starts_with("recursion limit exceeded"));
+    }
+
+    /// The thread that reads the log has stack enough, with room: the deepest texts that the reader of JSON goes
+    /// into (127 levels are read, at 128 it stops; every kind of nesting of a filter and of a span) are read on a
+    /// QUARTER of `REPLAY_STACK`. A debug build needs the most (`REPLAY_STACK`). A stack that is too small stops
+    /// the test process: there is no "FAILED" line then.
+    #[test]
+    fn the_stack_of_the_replay_is_enough() {
+        let span = |field: &str, open: &str, close: &str, n: usize| format!(r#"{{"Spans":{{"replace":false,"spans":[{{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"{field}":{}0{}}}]}}}}"#, open.repeat(n), close.repeat(n));
+        let filter = |outer: (&str, &str), open: &str, close: &str, n: usize| format!(r#"{{"Delete":{{"filter":{}{}{{"userId":"nobody"}}{}{}}}}}"#, outer.0, open.repeat(n), close.repeat(n), outer.1);
+        let (none, any_span, root) = (("", ""), (r#"{"anySpan":["#, "]}"), (r#"{"root":"#, "}"));
+        for n in [60usize, 123, 124, 125, 126, 127, 128, 129, 300, 5_000] {
+            let texts = [
+                span("events", "[", "]", n),
+                span("attributes", r#"{"k":"#, "}", n),
+                filter(none, r#"{"not":"#, "}", n),
+                filter(none, r#"{"and":["#, "]}", n / 2),
+                filter(none, r#"{"or":["#, "]}", n / 2),
+                filter(any_span, r#"{"not":"#, "}", n),
+                filter(any_span, r#"{"and":["#, "]}", n / 2),
+                filter(root, r#"{"or":["#, "]}", n / 2),
+                filter(any_span, r#"{"attributes":[["k","#, "]]}", 1).replace(r#"{"userId":"nobody"}"#, &format!("{}0{}", "[".repeat(n), "]".repeat(n))),
+            ];
+            for text in texts {
+                let depth = json_depth(text.as_bytes());
+                for refs in [false, true] {
+                    let read = on_stack(REPLAY_STACK / 4, || decode(text.as_bytes(), refs).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                    match read {
+                        // What is read is under the limit of the reader. (Not every text under it is a filter that
+                        // reads: a list is no value of an attribute condition for the reader of a filter.)
+                        Ok(()) => assert!(depth <= if refs { 130 } else { 127 }, "a text of {depth} levels was read"),
+                        Err(e) => assert!(depth < 128 || e.starts_with("recursion limit exceeded"), "{depth} levels: {e}"),
+                    }
+                }
+            }
+        }
+        // The edge itself, by a text that reads: 127 levels are read, 128 are not.
+        for (n, read) in [(124, true), (125, false)] {
+            let text = filter(none, r#"{"not":"#, "}", n);
+            assert_eq!(json_depth(text.as_bytes()), n + 3);
+            assert_eq!(on_stack(REPLAY_STACK / 4, || decode(text.as_bytes(), false).is_ok()).unwrap(), read, "{n} `not`");
+        }
     }
 
     /// A file of the log: records come back with the file, the place and the spans' places that `append` and

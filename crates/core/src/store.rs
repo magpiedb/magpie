@@ -2933,21 +2933,23 @@ impl Store {
     }
 
     fn add(&self, spans: impl IntoIterator<Item = Span>, replace: bool) -> Result<usize> {
-        if self.front.is_none() {
-            return Err(Error::ReadOnly);
-        }
         let mut spans: Vec<Span> = spans.into_iter().collect();
-        spans.iter_mut().for_each(Span::normalize);
         // The depth rule, for every way a span comes in, before the log record: a record of the log puts levels
         // of its own around a span, and a span that the log cannot read back stops the next open (span.rs).
+        // It is the FIRST thing, before every other reason to return (a read-only store, a store that has
+        // failed, a span that is invalid in another way): the store took the spans over, and whatever it answers,
+        // a value that is very deep must go level by level, or its own drop (which calls itself for each level)
+        // ends the process before the caller has the answer. (A read-only store once answered `ReadOnly` first.)
         if let Err(e) = spans.iter().try_for_each(Span::check_depth) {
-            // The store took the spans over. A value that is very deep must go level by level, or its own drop
-            // (which calls itself for each level) ends the process before the caller has the error.
             for s in &mut spans {
                 [s.attributes.take(), s.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);
             }
             return Err(e);
         }
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        spans.iter_mut().for_each(Span::normalize);
         // Before the log record is made: the log and the index hold the cost as it was computed now.
         spans.iter_mut().for_each(|s| s.settle_cost(self.prices.as_ref()));
         // Also before the log record: the log, the index and everything made from the spans hold masked text only.

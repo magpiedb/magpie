@@ -259,7 +259,7 @@ impl Store {
         }
         let Some((_, a)) = best else { return Ok(None) };
         let d: TantivyDocument = s.segment_reader(a.segment_ord).get_store_reader(0)?.get(a.doc_id)?;
-        Ok(Some(self.fields.from_doc(&d)))
+        Ok(Some(self.fields.from_doc(&d)?))
     }
 
     /// Every span that matches the filter, oldest first (by `started_at`), as JSON lines: one span per line, in the
@@ -436,7 +436,7 @@ impl Export {
         let d: TantivyDocument = self.open[slot].as_ref().expect("a row keeps its segment open").store.get(doc)?;
         let line = match self.kind {
             Kind::Spans => {
-                let mut span = self.fields.from_doc(&d);
+                let mut span = self.fields.from_doc(&d)?;
                 // Costs that `write` turns back into the same nano-dollars.
                 let exact = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).map(dollars);
                 (span.cost, span.input_cost, span.output_cost) = (exact(self.fields.cost_nanos), exact(self.fields.input_cost_nanos), exact(self.fields.output_cost_nanos));

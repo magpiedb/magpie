@@ -8,9 +8,12 @@ priced again). 14, 15 and 28 put back the code of `main` for three bugs that thi
 more bugs of the same code. 29 to 38 are the bugs of the review of change 3a-1: its four findings, each as the code
 before its fix, and more bugs of the code that the fixes added. 39 to 50 are of the second review: the readers of
 JSON of the server and of the packages, the depth rule, the retry of a read-back. A bug can name its runs (the
-bugs in the code of the server run the tests of the server). 51 to 60 are of the third review: the depth rule for a
+bugs in the code of the server run the tests of the server). 51 to 61 are of the third review: the depth rule for a
 value that Rust code builds (the count after a step that calls itself, the count on the JSON, a query that is not
-asked). A test of `depth` that overflows its stack stops the test process: that run is then "stopped", not FAILED.
+asked; 60 is gone with its code, the 200-level reader of the write log). 62 to 68 are of the fourth review: the
+limit of a filter (32), the depth rule before every other return, the bound of 100 levels for a log record, the
+thread that reads the log (a debug run), the stored events that cannot be read. A test of `depth` that overflows its
+stack stops the test process: that run is then "stopped", not FAILED.
 Usage: plant-3a1.py <repo> <out.json>   (ONLY=3,14 for some of the bugs)
 Nothing else may build in the checkout while it runs. About 2.5 minutes for each bug."""
 import json, os, re, subprocess, sys
@@ -20,13 +23,14 @@ env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX2
 for name in ["MAGPIE_TESTING_CUT_TEXTS", "MAGPIE_TESTING_SCAN_SEARCH"]:
     env.pop(name, None)
 RUNS = [
-    ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "wal::", "json::"]),
+    ("unit", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "wal::", "json::", "span::tests::the_events"]),
     ("references", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "references"]),
     ("model_small", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_small"]),
     ("model_json", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "model", "model_json"]),
     ("server", ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "server", "--test", "import"]),
     ("depth", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "depth"]),
     ("http", ["cargo", "test", "--release", "-p", "magpie-server", "--test", "server", "--test", "examples"]),
+    ("depth_debug", ["cargo", "test", "-p", "magpiedb", "--test", "depth"]),  # a debug build: it needs the most stack
 ]
 CORE = ["unit", "references", "model_small", "model_json"]  # the runs of a bug that names none
 DEPTH = ["unit", "references", "depth"]
@@ -89,8 +93,8 @@ BUGS = [
     ("with `Durability::None` no spool is written", [
         (STORE, "        if f.durability == Durability::None && !(self.refs && matches!(op, OpRef::Spans { .. })) {", "        if f.durability == Durability::None {")]),
     ("the spool is replayed at `open`", [
-        (WAL, "        files.sort();\n        let mut replay = Vec::new();",
-         "        files.extend(fs::read_dir(store_dir.join(SPOOL_DIR)).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())));\n        files.sort();\n        let mut replay = Vec::new();"),
+        (WAL, "        files.sort();\n        // The records are read on a thread",
+         "        files.extend(fs::read_dir(store_dir.join(SPOOL_DIR)).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())));\n        files.sort();\n        // The records are read on a thread"),
         (STORE, EARLY_EMPTY, "")]),
     ("a second writer that is refused empties the spool (the spool is emptied before the writer lock)", [
         (STORE, "        let mut lock = WriterLock::acquire(&path)?;", "        let _ = crate::wal::empty_spool(&path);\n        let mut lock = WriterLock::acquire(&path)?;")]),
@@ -130,7 +134,7 @@ BUGS = [
         (WAL, "            places.push(Place { at: (HEADER + at) as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });",
          "            places.push(Place { at: at as u64, len: u32::try_from(end - at).ok()?, crc: crc32fast::hash(&body[at..end]) });")]),
     ("a replayed record gets the place of the record after it", [
-        (WAL, "                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });", "                    replay.push(Replayed { seq, op, file: num.unwrap_or(0), at, spans });")]),
+        (WAL, "                replay.push(Replayed { seq, op, file: num.unwrap_or(0), at: record_at, spans });", "                replay.push(Replayed { seq, op, file: num.unwrap_or(0), at, spans });")]),
     ("the reference of a span stays on its fact after the commit (it goes into the cache)", [
         (STORE, "                x.at = None; // the reference goes at the commit: the index holds the span from here on\n", "")]),
     ("a failed store commits on the commit timer (the code of `main`)", [
@@ -145,7 +149,7 @@ BUGS = [
         (SPAN, EVENTS, "    #[serde(default)]\n    pub events: Option<serde_json::Value>,"),
         (JSON, PROBE_ON, PROBE_OFF)]),
     ("finding 1, the code of `main`: the stored events of a span are read with the reader of `serde_json::Value` at every read", [
-        (SPAN, "            events: s(self.events).and_then(|e| crate::json::from_str(&e).ok()),", "            events: s(self.events).and_then(|e| serde_json::from_str(&e).ok()),")]),
+        (SPAN, "            Some(text) => Some(crate::json::from_str(text).map_err(|e| {", "            Some(text) => Some(serde_json::from_str(text).map_err(|e| {")]),
     ("finding 1: the values of a filter on attributes, in its list form, are read with the reader of `serde_json::Value`", [
         (QUERY, "                        let value = p.pop().expect(\"two values\");", "                        let value = serde_json::from_value::<serde_json::Value>(p.pop().expect(\"two values\")).expect(\"a value\");")]),
     ("finding 1: a replay with references reads only the first span of a record", [
@@ -191,7 +195,7 @@ BUGS = [
     ("third review, the code before: the depth of a delete is counted after the delete was made into JSON (a step that calls itself for each level)", [
         (DELETE, '            tf.check_depth("delete: ")?;', '            let _ = serde_json::to_value(what);\n            tf.check_depth("delete: ")?;')], DEPTH),
     ("third review, the code before: the levels of a delete are counted on its JSON, where an `and` is two levels and the envelope three more", [
-        (DELETE, '            tf.check_depth("delete: ")?;', '            let json = serde_json::to_value(what).map_err(|e| Error::InvalidQuery(format!("delete: {e}")))?;\n            if crate::json::deeper_than(&json, crate::json::MAX_JSON_DEPTH) {\n                return Err(Error::InvalidQuery("delete: the filter is nested deeper than 64 levels".into()));\n            }\n            let _ = tf;')], DEPTH),
+        (DELETE, '            tf.check_depth("delete: ")?;', '            let json = serde_json::to_value(what).map_err(|e| Error::InvalidQuery(format!("delete: {e}")))?;\n            if crate::json::deeper_than(&json, crate::json::MAX_FILTER_DEPTH) {\n                return Err(Error::InvalidQuery("delete: the filter is nested deeper than 32 levels".into()));\n            }\n            let _ = tf;')], DEPTH),
     ("third review, the code of `main`: the filter of a query is not asked (`count`)", [
         (QUERY, "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n        filter.check_depth()?;\n", "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n")], DEPTH),
     ("third review: `search` copies the filter (a step that calls itself) before the depth is asked", [
@@ -206,11 +210,24 @@ BUGS = [
         (QUERY, "            _ if level > max => true,", "            _ if level >= max => true,")], DEPTH),
     ("third review, the code before: a span that the store refuses for its depth is dropped as it is (its drop calls itself for each level)", [
         (STORE, "                [s.attributes.take(), s.events.take()].into_iter().flatten().for_each(crate::json::drop_flat);", "                let _ = &s;")], DEPTH),
-    ("third review: the write log does not read a record that is deeper than the reader of JSON goes by itself (the code before)", [
-        (WAL, '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD => {', '        Err(e) if e.to_string().starts_with("recursion limit exceeded") && json_depth(body) <= DEEPEST_RECORD && false => {')], DEPTH),
+    ("(no bug: bug 60 was in the 200-level reader of the write log, which was taken out after the fourth review)", [], []),
     ("third review, the code before: the filter of a query is not counted (`count`, `find_traces`): the server answers a filter of 65 levels", [
         (QUERY, "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n        filter.check_depth()?;\n", "    pub fn count(&self, filter: &Filter) -> Result<u64> {\n"),
         (QUERY, "        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), \"\")?;\n", "")], ["http"]),
+    ("fourth review, the code before: the limit of a filter is 64 levels (a delete by 64 `and` is a log record of 133 levels)", [
+        (JSON, "pub const MAX_FILTER_DEPTH: usize = 32;", "pub const MAX_FILTER_DEPTH: usize = 64;")], DEPTH),
+    ("fourth review, the code before and of `main`: `write` and `upsert` answer `ReadOnly` before they ask the depth (the drop of the span they took over then calls itself)", [
+        (STORE, "        let mut spans: Vec<Span> = spans.into_iter().collect();\n        // The depth rule, for every way a span comes in, before the log record", "        if self.front.is_none() {\n            return Err(Error::ReadOnly);\n        }\n        let mut spans: Vec<Span> = spans.into_iter().collect();\n        // The depth rule, for every way a span comes in, before the log record")], DEPTH),
+    ("fourth review: the deepest record is over the bound: a span may have 97 levels (a record of 101)", [
+        (JSON, "pub const MAX_JSON_DEPTH: usize = 64;", "pub const MAX_JSON_DEPTH: usize = 97;")], DEPTH),
+    ("fourth review: the deepest record is over the bound: a filter may have 48 levels (a delete of 101)", [
+        (JSON, "pub const MAX_FILTER_DEPTH: usize = 32;", "pub const MAX_FILTER_DEPTH: usize = 48;")], DEPTH),
+    ("fourth review, the code of `main`: the records of the log are read on the thread that calls `open` (a debug build: 128 levels of `not` are more than a stack of 1 MiB)", [
+        (WAL, "        let (replay, last_seq) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs))??;", "        let (replay, last_seq) = read_files(&dir, &files, committed_seq, refs)?;")], ["depth_debug"]),
+    ("fourth review, the code before and of `main`: a stored text of events that cannot be read gives a span with no events", [
+        (SPAN, "        let events = match d.get_first(self.events).and_then(|v| v.as_str()) {", "        let events = match d.get_first(self.events).and_then(|v| v.as_str()).filter(|t| crate::json::from_str(t).is_ok()) {")], ["unit"]),
+    ("fourth review: a delete answers `ReadOnly` before it asks the depth of its filter", [
+        (DELETE, '        if let DeleteTraces::Filter(tf) = what {\n            tf.check_depth("delete: ")?;\n        }\n        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;', '        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        if let DeleteTraces::Filter(tf) = what {\n            tf.check_depth("delete: ")?;\n        }')], DEPTH),
 ]
 
 
@@ -247,6 +264,8 @@ for n, entry in enumerate(BUGS, 1):
     if only and n not in only:
         continue
     bug, edits, names = entry[0], entry[1], (entry[2] if len(entry) > 2 else CORE)
+    if not edits:
+        continue
     before = {file: open(os.path.join(repo, file)).read() for file, _, _ in edits}
     after = dict(before)
     for file, code, planted in edits:

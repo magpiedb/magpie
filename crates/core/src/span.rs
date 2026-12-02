@@ -1018,11 +1018,26 @@ impl Fields {
         out
     }
 
-    pub fn from_doc(&self, d: &TantivyDocument) -> Span {
+    /// The span of a stored document.
+    ///
+    /// An error: the stored text of `events` cannot be read as JSON. The store wrote that text itself (`to_doc`),
+    /// so with a store of this build it does not happen: an accepted span has at most 64 levels, and a span that
+    /// an older build took as JSON has at most 126, which the reader reads (test
+    /// `the_events_of_an_older_build_read_back`). It can happen for a span that Rust code gave to an older build
+    /// with 128 levels or more, and for a damaged file. Then the read fails and names the span. (Before, such a
+    /// span came back with NO events, without a word: a wrong answer, and a wrong export.)
+    pub fn from_doc(&self, d: &TantivyDocument) -> Result<Span> {
         let s = |f: Field| d.get_first(f).and_then(|v| v.as_str()).map(str::to_owned);
         let i = |f: Field| d.get_first(f).and_then(|v| v.as_i64());
         let u = |f: Field| d.get_first(f).and_then(|v| v.as_u64());
-        Span {
+        let events = match d.get_first(self.events).and_then(|v| v.as_str()) {
+            None => None,
+            Some(text) => Some(crate::json::from_str(text).map_err(|e| {
+                let what = format!("the stored events of span {:?} of trace {:?} cannot be read ({e})", s(self.span_id).unwrap_or_default(), s(self.trace_id).unwrap_or_default());
+                Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, what))
+            })?),
+        };
+        Ok(Span {
             trace_id: s(self.trace_id).unwrap_or_default(),
             span_id: s(self.span_id).unwrap_or_default(),
             parent_span_id: s(self.parent_span_id),
@@ -1048,7 +1063,7 @@ impl Fields {
             input: self.text(d, 0).into_owned(),
             output: self.text(d, 1).into_owned(),
             attributes: d.get_first(self.attributes).map(|v| serde_json::to_value(OwnedValue::from(v)).unwrap_or_default()),
-            events: s(self.events).and_then(|e| crate::json::from_str(&e).ok()),
+            events,
             cache_read_tokens: u(self.cache_read_tokens).unwrap_or_default(),
             cache_write_tokens: u(self.cache_write_tokens).unwrap_or_default(),
             reasoning_tokens: u(self.reasoning_tokens).unwrap_or_default(),
@@ -1056,7 +1071,7 @@ impl Fields {
             input_cost: u(self.input_cost_nanos).map(|n| n as f64 / 1e9),
             output_cost: u(self.output_cost_nanos).map(|n| n as f64 / 1e9),
             cost_computed: d.get_first(self.cost_computed).and_then(|v| v.as_bool()).unwrap_or(false),
-        }
+        })
     }
 }
 
@@ -1080,6 +1095,38 @@ fn stored_text(d: &TantivyDocument, field: Field, end: Field) -> std::borrow::Co
 mod tests {
     use super::*;
 
+    /// What a store holds of a span of an OLDER build, from before the depth rule: its document. Events and
+    /// attributes of 126 levels (the deepest that came in as JSON) come back as they are, and so do 127, the
+    /// deepest that the reader of the stored text reads. `to_doc` does not ask the depth rule: it is also the way
+    /// of a record of the log that is applied again.
+    ///
+    /// A stored text of events that cannot be read is an ERROR that names the span: 128 levels and more (only a
+    /// span that Rust code gave to an older build), or a text that is damaged. Before, such a span came back with
+    /// no events and no word.
+    #[test]
+    fn the_events_of_an_older_build_read_back() {
+        use serde_json::Value;
+        let fields = Fields::new(&schema()).unwrap();
+        let lists = |levels: usize| (1..levels).fold(serde_json::json!([1, "a"]), |v, _| Value::Array(vec![v]));
+        let objects = |levels: usize| (1..levels).fold(serde_json::json!({"k": 1}), |v, _| Value::Object(serde_json::Map::from_iter([("k".to_string(), v)])));
+        for (levels, read) in [(1, true), (64, true), (65, true), (126, true), (127, true), (128, false), (300, false)] {
+            let mut span = Span::new("t", "s", "k", 1);
+            (span.attributes, span.events) = (Some(objects(levels)), Some(lists(levels)));
+            assert_eq!(span.check_depth().is_ok(), levels <= 64);
+            let (d, _) = fields.to_doc(span.clone(), None).unwrap();
+            match fields.from_doc(&d) {
+                Ok(back) => assert!(read && back == span, "{levels} levels: the span is not the span that was stored"),
+                Err(e) => assert!(!read && e.to_string().contains(r#"the stored events of span "s" of trace "t" cannot be read (recursion limit exceeded"#), "{levels} levels: {e}"),
+            }
+        }
+        let mut d = TantivyDocument::default();
+        d.add_text(fields.trace_id, "t");
+        d.add_text(fields.span_id, "s");
+        d.add_text(fields.events, r#"[{"name":"x"},"#);
+        let e = fields.from_doc(&d).err().expect("a damaged text of events was read").to_string();
+        assert!(e.contains(r#"the stored events of span "s" of trace "t" cannot be read"#), "{e}");
+    }
+
     /// `Fields::text` gives all values of a text, in order, and then its end bytes; `from_doc` reads the two texts
     /// through it. A text that is empty has no value in the document of a span, and reads back empty.
     #[test]
@@ -1092,7 +1139,7 @@ mod tests {
         let flag = |f: Field| d.get_first(f).and_then(|v| v.as_bool());
         assert_eq!((flag(fields.has_input), flag(fields.has_output)), (Some(false), Some(true)));
         assert_eq!((fields.text(&d, 0), fields.text(&d, 1)), ("".into(), "one value".into()));
-        assert_eq!(serde_json::to_string(&fields.from_doc(&d)).unwrap(), serde_json::to_string(&span).unwrap());
+        assert_eq!(serde_json::to_string(&fields.from_doc(&d).unwrap()).unwrap(), serde_json::to_string(&span).unwrap());
         // several values (a text that is cut): one after the other, nothing between them, then the end bytes
         let mut d = TantivyDocument::default();
         for v in ["first piece, ", "second\n", "", "thírd"] {
@@ -1102,7 +1149,7 @@ mod tests {
         d.add_text(fields.output, "a");
         d.add_text(fields.output, "b");
         assert_eq!((fields.text(&d, 0), fields.text(&d, 1)), ("first piece, second\nthírd ...\n".into(), "ab".into()));
-        let read = fields.from_doc(&d);
+        let read = fields.from_doc(&d).unwrap();
         assert_eq!((read.input.as_str(), read.output.as_str()), ("first piece, second\nthírd ...\n", "ab"));
         // the first characters of a text: from as many values as they need, the end bytes too
         let whole = read.input.clone();
@@ -1141,7 +1188,7 @@ mod tests {
         // the short text: one value, nothing of pieces
         assert_eq!(d.get_all(fields.output).count(), 1);
         assert!(u(&d, fields.o[1]).is_empty() && d.get_all(fields.r_end[1]).count() == 0);
-        assert_eq!(fields.from_doc(&d), span);
+        assert_eq!(fields.from_doc(&d).unwrap(), span);
         // the numbers
         assert!(u(&d, fields.p[0]).is_empty() && u(&d, fields.r[0]).is_empty());
         assert_eq!(fields.number_pieces(&mut d, pieces, 1000), 1000 + pieces[0] as u64);
@@ -1150,13 +1197,13 @@ mod tests {
         // both texts long: the output takes the numbers after the input
         span.output = span.input[..3000].to_string();
         let (mut d, pieces) = fields.to_doc(span.clone(), Some(&mut cutter)).unwrap();
-        assert!(pieces[1] > 1 && fields.from_doc(&d) == span);
+        assert!(pieces[1] > 1 && fields.from_doc(&d).unwrap() == span);
         assert_eq!(fields.number_pieces(&mut d, pieces, 7), 7 + (pieces[0] + pieces[1]) as u64);
         assert_eq!(u(&d, fields.p[1]), [(7 + pieces[0] as u64) << 8 | (pieces[1] as u64 - 1)]);
         // without a cutter: one value, as before
         let (d, pieces) = fields.to_doc(span.clone(), None).unwrap();
         assert_eq!((d.get_all(fields.input).count(), d.get_all(fields.output).count(), pieces), (1, 1, [0, 0]));
-        assert!(fields.from_doc(&d) == span && u(&d, fields.o[0]).is_empty());
+        assert!(fields.from_doc(&d).unwrap() == span && u(&d, fields.o[0]).is_empty());
     }
 
     /// The fields of pieces are the last 15 of the schema, with the options of the design (2.1): no fieldnorms,
