@@ -1,530 +1,465 @@
-# Design: a store of an older format opens in a newer build, with no export and import (ANU-73). Version 1
+# Design: a store of an older format opens in a newer build, with no export and import (ANU-73). Version 2
 
-**Status: DESIGN. Nothing of it is built. Nothing was run for it: no build, no test, no benchmark.** Date: 2026-12-02. Base: `00c2c58`. Every statement about the code names its file and function, read on that commit. Every time, size and memory number of an upgrade is **not measured**.
+**Status: DESIGN. Nothing of it is built. Nothing was run for it: no build, no test, no benchmark.** Date: 2026-12-02. Base: `00c2c58`. Every statement about the code names its file and function, read on that commit. Every time, size and memory number is **not measured**.
 
-Input: `docs/market/11-upgrade-and-takeover.md`, Question 1 (research by another model: pattern B, a rebuild into a new generation with one atomic switch, with pattern A for compatible changes). Each thing taken from it was checked against the code. Its traps are the checklist of section 12. Its open points are in sections 15 and 18.
+**The document has two parts, with a hard line between them.**
+
+- **Part A, before the first public release:** only what a published build fixes for ever. Three small changes: the tie rule (first, on its own), the door with the rule of the write log, the fixtures. **This is what gets built now.**
+- **Part B, at the first format change after launch:** generations, the upgrade itself, S3 of a new generation, downgrade, the measurements. A design for later. **No gate of part B is planned.**
+
+Version 1: `git show ca2bec5:docs/DESIGN-UPGRADE.md`. Input: `docs/market/11-upgrade-and-takeover.md`, Question 1.
+
+## The review of version 1, and what version 2 does
+
+A second model read version 1 (verdict: "build after these changes"). I read each finding against the code. **I could show none of the five to be wrong.** Two more points of the review correct statements of version 1.
+
+| Finding | Checked in the code | Version 2 |
+|---|---|---|
+| 1. A delete in the tail of the log must not be run as a new query | True. `Store::delete_traces` (`store/delete.rs`) makes the record from the filter itself (`self.record(&OpRef::Delete(what))`); `Writer::delete_inner` returns with no commit when nothing matched (`if nums.len == 0 && report.scores_deleted == 0`); the replay in `Store::open` runs the filter again (`w.delete_traces(&what, seq)`). And the record holds the text of the filter, not masked | B7: a delete by filter in a tail is never run by a newer build, and its effect is proved to be nothing or not promised. A3 keeps the fact that makes the proof. The privacy limit: section A6 |
+| 2. A summary is not a function of the set of spans | True. `Running::add` (`trace.rs`): "of two spans with the same key ... the one that came first counts". Version 1, section 6, said the opposite | A2: the write number. Built first |
+| 3. The flush order of publish and of the S3 restore is not complete | True for the text of version 1. True for the restore of today: `restore_locked` and `restore_done_locked` (`crates/s3/src/writer.rs`) flush each file and the store folder, not `traces/`, and the mark is not flushed before the download | B4 (the whole order), B9 (the restore). For today: section A6 |
+| 4. A log number in the payload does not say how to read a log file after a stop in the change | True: version 1 left it open | A3: the form of a log file is in its name, for ever. B7: what a change of the form does |
+| 5. With S3, a refused build still writes the local note and a claim | True. `prepare` (`crates/s3/src/writer.rs`) calls `write_note` and `put_manifest` before `Store::open`; it never looks at the version of the local store | A3: the local door is the first thing of `prepare`; the door on the manifest comes before the probe, the download and the claim |
+| Correction: an older build does not always take the store from a healthy writer | True. `prepare` refuses an empty folder while the newest manifest is younger than its lease, unless `take_over`. Fact 12 of version 1 said too much | Fact 11 below |
+| Correction: a segment with no column of a new number field is an ERROR for `u64()`, not an empty column | True. `FastFieldReaders::column` errors when the column is not there, and the writer makes a column for every fast field of the schema (`record_column_type` in `src/fastfield/writer.rs`). Version 1 guessed wrong in its "not checked" list | One line in the backlog; condition C5 of B6 |
+
+The review's answer on the smallest first release is taken as decided: one number, no new layout before launch.
 
 ## Summary
 
-1. **Three numbers and a list say what a store is.** The layout number (the folder). The index number (`schema_version`: fields, tokenizer, stored form, the rules of summaries and sums, and Tantivy's file format). The log number (the record form of `wal/`). The list of features (optional parts that a reader must know).
-2. **Every open looks first and changes nothing before it knows the store** ("the door"). An older build refuses a newer store before it changes one byte: locally and in a bucket. Today it does not: section 1, facts 3 and 12.
-3. **A store folder holds generations.** A generation is one complete set of the files of a store: `gen-<number>/`. A small file, `store.json`, names the live one. An upgrade builds a new generation next to the old one. **Publish is one atomic replace of `store.json`.**
-4. **One state machine, two kinds of build.** A **rebuild** reads every live span and score of the old generation and writes them again with the code of the new build. A **relink** is for a compatible change: hard links to the old files, new `meta.json`. Verify, publish and finalize are the same for both.
-5. **The source is the stored documents.** Every field of a span and of a score is in its stored document (proved in section 6). Summaries, saved sums and session rows are made again. The tail of the write log is read with the old record form and written in the new form; the first open applies it, as after a crash.
-6. **An upgrade never masks, never prices, never asks the depth rule.** It is a replay of data that the store holds, not a new write.
-7. **`Store::open` never rebuilds by itself** (default). It does a relink by itself. A rebuild is a call of the library (`magpiedb::upgrade`) or a command (`magpie-server upgrade`). The store takes no writes while a rebuild runs.
-8. **Downgrade:** promised until publish (the old generation is not touched). After publish only when the user asked to keep the old generation, and then without the writes made after publish. Never a conversion back.
-9. **The door and the layout must be in the first public release.** The behaviour of a published build is fixed for ever: this is the last moment where the right refusal is free. The rebuild itself can come later, but before the first change of the format.
-10. **Seven gates in nine changes**, each change small enough for one review. The gates that change the files (1a, 1b) come first and change no behaviour.
+1. **Part A, change T (first): every span document gets a write number.** A pick among copies of one span id ends with "the lower number". The summary keeps the number of the span that gave each preview. So the short and the long preview take the same copy, whatever the order of the documents.
+2. **Part A, change D: the door.** One compatibility number, in a small record in the store folder and in both commit payloads. Every open reads first and changes nothing before it knows the store: `Store::open` (writer and read-only), `open_on`, the S3 writer (`prepare`, the claim, `restore`), the S3 reader.
+3. **Part A, in change D: the rule of the write log.** The form of a log file is in its name and never changes. A delete that changed something is in a commit before its call returns.
+4. **Part A, change F: three fixture stores of the release format** (clean, with a tail, stopped between the two commits), made by the release build, and the test that every later build must pass on them.
+5. **No new layout before launch.** The door of release 1 describes the layout of today and refuses a higher number.
+6. **Part B, later:** a newer build makes a new generation next to the old files (`gen-N/`), checks it, and publishes it with one atomic replace of the record. Two kinds of build: a rebuild from the stored documents, and a relink for a compatible change.
 
 ## 0. Words used
 
 | Word | Meaning |
 |---|---|
 | store folder | the folder that `Store::open` gets. One store = one folder = one writer process |
-| generation | one complete set of the files of a store: the span index, `traces/`, `wal/`, `spool/`. A folder `gen-<number>` in the store folder |
-| the record | the file `store.json` in the store folder: the layout number and the number of the live generation |
-| the numbers | the layout number, the index number, the log number, and the list of features |
-| the door | the first thing of every open: it reads the numbers and decides. It changes nothing |
-| source | the generation that an upgrade reads |
-| rebuild | an upgrade that writes every live document again. (Not the rebuild of one hour of `docs/DESIGN-PIECES.md`.) |
-| relink | an upgrade that keeps the files and changes only the two `meta.json` |
+| copy | one of several live span documents with the same trace id and span id. `write` makes copies; `upsert` leaves one |
+| pick | a place in the code that takes one span, or one copy, where several could be taken |
+| write number | a number that the writer gives each span document, in the order of the write log. Part A, change T |
+| the number | the compatibility number of a store: what a build must know to read it right. `SCHEMA_VERSION` today |
+| the record | the file `store.json` in the store folder. Part A: it holds the number |
+| the door | the first thing of every open: it reads the number and decides. It changes nothing |
 | tail | the records of the write log that the last commit does not hold |
 | apart | the two indexes are at different commits: the writer stopped between its two commits |
-| R | the index number of the first public release (11 today; the release decides) |
+| generation | part B only: one complete set of the files of a store, in a folder `gen-N` |
+| R | the number of the first public release |
 
 ## 1. What the code does today
 
-Each fact was read in the code on `00c2c58`.
+Read on `00c2c58`.
 
-1. **Where the version is.** `SCHEMA_VERSION` is 11 (`span.rs`). It is in the payload of every commit of both indexes: `CommitInfo` in `store.rs` (`format`, `schema_version`, `wal_seq`, `text_bytes`, `spans`, `next_piece`), written by `payload()`. The payload is a string in Tantivy's `meta.json`.
-2. **What refuses.** `payload_seq` (`store.rs`) refuses when `schema_version != SCHEMA_VERSION`: older and newer alike. `check_schema` refuses when the schema in `meta.json` is not the schema of the build, compared as JSON. A writer runs both in `open_index`; a read-only store runs them in `Follow::newest` (through `commit_seq`) and `Follow::open`.
-3. **A writer open changes files before it knows the version.** The order in `Store::open`: `WriterLock::acquire` (makes the folder and the lock file), `refuse_unfinished_download`, `wal::refuse_damaged`, **`wal::empty_spool` (removes files)**, and only then `open_index`. So a build that refuses a store has emptied its spool first. Harmless today (no open reads the spool), but it is not "refuses before it changes one byte".
-4. **A folder with no `meta.json` becomes a new store.** `Store::open` calls `create_index` when `path/meta.json` is not there. The span index is in the store folder itself; `traces/`, `wal/`, `spool/` and `.magpie-writer.lock` are next to its files.
-5. **`CommitInfo`, `Op` (`wal.rs`) and `Undo` (`store.rs`) take unknown JSON fields without a word** (no `deny_unknown_fields`). `Span` and `Score` refuse them. So an older build would drop a new field of a log record or of the payload and go on.
-6. **The write log has no version.** A file is `wal/<number of its first record>.log`. A record is `len u32 | crc32 u32 | seq u64 | JSON of Op` (`wal.rs`, the module docs, `Wal::encode`). No file header. `read_files` reads them: a cut or damaged record ends its file; a whole record that cannot be decoded stops the open (D25); a gap in the numbers stops the replay.
-7. **A replay** (`Store::open`, the loop over `Replayed`): spans go through `prepare_spans` and `Writer::apply`; scores through `Fields::score_to_doc`; a drop through `Writer::drop_old`; a delete through `Writer::delete_traces`. It does not normalize, price, mask or ask the depth rule (`Fields::to_doc` asks `Span::rules`, not `validate`). Then `open` commits.
-8. **Apart.** Each commit commits `traces/` first, then the spans (`Writer::commit_inner`). The commit record of the traces index holds an `Undo`. After a stop between the two, `Writer::repair` takes the traces commit back (scores by `score_keys` and `old_scores`; summaries, rows and sessions made again), or finishes it when it was a drop (`finish_drop`: spans that start before the cutoff go) or a delete (`finish_delete`: spans go whose trace number has no live summary).
-9. **One writer.** `WriterLock` is a lock of the operating system on `.magpie-writer.lock` in the store folder, the first thing of a writer open (D97). `Fence` keeps threads of a closed store from the folder. `internals::writer_lock` gives the lock to code that changes a folder with no store open (`magpie_s3::restore`).
-10. **A half-done step that `open` must see** has a model: the file `s3-restoring` (`store::UNFINISHED_DOWNLOAD`). `restore_locked` (`crates/s3/src/writer.rs`) makes it before the first byte and writes the span index's `meta.json` last. Every open refuses a folder with it.
-11. **An atomic replace of a file exists:** `IndexDir::atomic_write` (`dir.rs`): a temporary file, a flush to the drive, `rename`, a flush of the folder.
-12. **In a bucket, a build takes a store before it knows the version.** `magpie_s3::prepare` downloads (`restore_locked`) and makes its claim manifest (`put_manifest`) before `Store::open` runs. The claim fences the writer that held the store. So an older build that is started by mistake on a newer store downloads all of it, takes the store away from the healthy writer, and then fails at `open`.
-13. **The manifest** (`Manifest` in `crates/s3/src/lib.rs`, format `magpie-s3-1`) holds both `meta.json` as they are, so it holds the payload with the version. `prepare` refuses a folder whose last commit has a lower `wal_seq` than the newest manifest. `Uploader::upload` uploads a file only when its list `uploaded` does not have the name; `Prepared::attach` fills that list from the newest manifest at a start.
-14. **The path that exists today** is `Store::export` and `Store::export_scores` (`export.rs`: JSON lines of one commit, oldest first, in bounded memory) and `magpie-server import` (`crates/server/src/import.rs`). Section 5 says why this path cannot be the upgrade.
-15. **Tantivy 0.27.0** writes index format 7 and reads 4 to 7 (`src/lib.rs`: `INDEX_FORMAT_VERSION`, `INDEX_FORMAT_OLDEST_SUPPORTED_VERSION`; the check is `Footer::is_compatible` in `src/directory/footer.rs`). `IndexMeta` has public fields and is `Serialize` (`src/index/index_meta.rs`). `Index::builder().open_or_create` refuses an index whose schema is not the given one (`src/index/index.rs`). A field with no posting file in a segment reads as empty (`SegmentReader::inverted_index`, `src/index/segment_reader.rs`). A field with no fieldnorm in a segment is an ERROR when its norm is asked for (`SegmentReader::get_fieldnorms_reader`, same file).
+1. **The version.** `SCHEMA_VERSION` is 11 (`span.rs`). It is in the payload of every commit of both indexes (`CommitInfo` and `payload()` in `store.rs`), a string in Tantivy's `meta.json`. `payload_seq` refuses every other value; `check_schema` refuses a schema that is not the schema of the build.
+2. **A writer open changes files before it knows the version.** The order in `Store::open`: `WriterLock::acquire`, `refuse_unfinished_download`, `wal::refuse_damaged`, **`wal::empty_spool` (removes files)**, then `open_index` with the check.
+3. **A folder with no `meta.json` becomes a new store**, whatever else is in it (`Store::open`, `create_index`).
+4. **`CommitInfo`, `Op` (`wal.rs`) and `Undo` (`store.rs`) take unknown JSON fields without a word.** `Span` and `Score` refuse them.
+5. **The write log has no version.** A file is `wal/<number of its first record>.log`; a record is `len u32 | crc32 u32 | seq u64 | JSON of Op` (`wal.rs`). `Wal::open` takes only names that end in `.log`; **a file with another name is not read and not reported**. `read_files`: a cut or damaged record ends its file; a whole record that cannot be read stops the open (D25).
+6. **A replay** (`Store::open`): spans through `prepare_spans` and `Writer::apply`, with no mask, no price and no depth rule; scores through `Fields::score_to_doc`, which normalizes (`Score::normalized`); a delete by filter runs its filter again.
+7. **A delete** (`store/delete.rs`): the record is appended before the filter is run. `Writer::delete_inner` commits everything before it, runs the filter, and then: a delete that matched something commits (`commit_inner` with `Alone::Delete`) before the call returns; a delete that matched nothing returns with no commit, and its record stays in the log until the next commit.
+8. **Apart.** `traces/` commits first. `Writer::repair` takes the traces commit back from the `Undo` of the commit record, or finishes it for a drop (`finish_drop`) and a delete (`finish_delete`).
+9. **One writer.** `WriterLock` on `.magpie-writer.lock` (D97); `internals::writer_lock` for code that changes a folder with no store open.
+10. **An atomic replace of a file exists:** `IndexDir::atomic_write` (`dir.rs`): a temporary file, a flush to the drive, `rename`, a flush of the folder.
+11. **In a bucket, a build acts before it knows the version** (`crates/s3/src/writer.rs`, `prepare`): it writes a test object (`Bucket::refuses_a_second_create`), the local note (`write_note`), downloads (`restore_locked`), and makes its claim manifest (`put_manifest`), all before `Store::open`. The lease limits the harm: an empty folder is refused while the newest manifest is younger than its lease, unless `take_over`. A folder that made the newest manifest does not wait.
+12. **The manifest** (`crates/s3/src/lib.rs`) holds both `meta.json`, so both payloads. `Bucket::manifest` refuses another manifest format. `Reader::update` (`reader.rs`) shows a new manifest to its folders before the store has accepted it.
+13. **The picks among copies.** A2 has the table.
 
 ## 2. What follows from "nothing was ever published"
 
-- **No reader for today's stores is needed.** The oldest store that must be upgradable is a store of the first public release. Stores of schema 4 to 11 as they are today (the span index in the store folder, no record) get one line in section 15.
-- **The door can still be made right in every build that will ever exist.** After the release, each published build refuses, or fails to refuse, as it was built. Facts 3, 5 and 12 of section 1 are then fixed for ever. So gates 1a and 1b are a part of the first release.
-- **The layout can still change for free.** Section 4 moves the span index out of the store folder. After a release that would need an upgrade of its own.
-- **The first fixture is made by the release build**, at its tag (section 13). It cannot be made later without that build.
-- **The upgrade code has no real old format to work on yet.** It is proved on the format of today against itself (the identity rebuild, section 13) and on a test-only next format.
+- No reader for the stores of today is needed. The oldest store that must be upgradable is a store of release 1.
+- What a published build writes, and how it refuses, is fixed for ever. Part A is the list of those things, and nothing else.
+- The format can still change for free. Change T uses that: it adds fields.
 
-## 3. The invariants
+---
 
-- **U1, the door.** No open, of a writer or read-only, on a path or in a bucket, changes a byte of a store before it has read the numbers and accepted them. The one exception: a writer makes the lock file when it is not there (an empty file).
-- **U2, one live generation.** At every moment, also after a crash at any point, the record names exactly one generation, and that generation is whole: both indexes, and every log record that was accepted and is not in a commit.
-- **U3, the source is not touched.** Until publish, an upgrade writes only inside the new generation folder. Every file of the source and the record have the bytes they had.
-- **U4, nothing is lost.** After a rebuild, the live spans of the new generation are the live spans of the source as a multiset (two copies of one span id stay two), and the scores are the same set. After the first open, every record of the tail is applied, as far as an open of the source would have applied it.
-- **U5, masked text only.** An upgrade writes no text that the source does not hold, and writes text only into the new generation. It never runs a mask, a price table or the depth rule.
-- **U6, numbers only go up.** The commit number (`wal_seq`) of the new generation is the commit number of the source. Record numbers go on from there.
-- **U7, no mixed store.** A reader never sees one index of the old generation with one of the new.
+# PART A. Before the first public release
 
-## 4. What is versioned, and who may read what
+**Scope.** Four things, and only these: (A2) which copy a pick takes; (A3) the door; (A3) the rule of the write log; (A4) the fixtures. Three changes: T, D, F. Each can be reviewed alone. T is first: the pieces work needs it before gate 3b merges.
 
-### 4.1 The numbers
+## A1. The invariants of part A
 
-| Number | Where | What a change of it means |
+- **A-I1, a pick is a function of the store.** Which copy a pick takes depends only on values that the documents hold. Not on the order of the documents, of the segments, or of the writer's memory. A merge, a purge, a rewrite of the documents of an hour, an upgrade and a restore do not change it.
+- **A-I2, one copy for both previews.** The preview that a summary keeps (200 characters) and the long preview of a list are texts of the same span document.
+- **A-I3, the door.** No open changes a byte of a store, of its folder or of its bucket before it has read the number and accepted it. The one exception: the two lock files (`.magpie-writer.lock`, `s3-writer.lock`), which are empty.
+- **A-I4, a log file says its form.** A later build can tell how to read every log file that a build left, from the file alone.
+- **A-I5, no promised effect waits in a tail.** A delete that changed something is in a commit before its call returns.
+
+## A2. The tie rule: the write number (change T)
+
+### The honest answer first
+
+Copies come from `write`. Its docs say what it is for: "`write` does not look for an older version of a span: writing the same span twice stores it twice. This is the fast path for spans that are written once, when they are complete. Use `upsert` otherwise" (`store.rs`). So copies with different content are a caller's mistake that the docs warn about. **The rule has to be stable. It does not have to be clever.**
+
+But one case is not a mistake, and it is the one that the review of the pieces work found: `upsert` of a span and `write` of the same span id with ANOTHER start time. The summary takes the copy with the earlier start (no tie at all), and the long preview takes the first live document of that span id in index order, which can be the other copy. That is a wrong answer on a normal path, today, on `main`.
+
+### What each pick does today
+
+| Pick | File, function | Today |
 |---|---|---|
-| **layout** (1) | the record, `store.json` | the names in the store folder, or the form of the record |
-| **index** (`schema_version`, today 11) | the payload of every commit of both indexes, as today | anything in the two indexes that is ours: a field or its options, the tokenizer, the stored form of a span or a score, a rule of summaries, saved sums, session rows or the commit record. And Tantivy's `INDEX_FORMAT_VERSION`: a test pins it to 7 next to `SCHEMA_VERSION`; who changes one changes the other |
-| **log** (1) | the payload (new field `log`) | the form of a record of `wal/` and `spool/`: the header, the JSON of `Op` |
-| **features** (none yet) | the payload (new field `features`, a list of names) | an optional part of the format that this store uses, and that a build must know to read the store right |
+| The summary: root name, user, session | `trace.rs`, `Running::add`: keys `(not root, started_at, span_id)` for the root, `(started_at, span_id)` for user and session | the least key. Copies with one key: "the one that came first": the order of the writer's cache (`Facts` in `store.rs`), or of `committed_facts` (`trace.rs`: segment by segment, then document order) for a trace that is not in the cache |
+| The summary: which span gives the input and the output preview | the same function: `(started_at, span_id)` for the input, `(latest end, started_at, span_id)` for the output | the same |
+| The kept preview of a span of an older commit | `Writer::commit_inner` calls `stored_texts` (`query.rs`) with `started_at: Some(..)` | the first live document in index order with that trace id, span id and start |
+| **The long preview** (a list with `preview_chars` above 200, session rows) | `Store::trace_texts` (`query.rs`) calls `stored_texts` with **`started_at: None`** | **the first live document in index order with that trace id and span id that has the text: any copy, any start** |
+| `get_span` | `export.rs` | the latest start; of copies with that start, the highest document address. The docs say "any one" |
+| `get_trace` | `query.rs` | sorted by `(started_at, span_id)`; copies with one key stay in document order |
+| `export` | `export.rs`, `Export::next_row` | by start; spans with one start by the order in which their segments were opened. The docs say "no promised order" |
 
-**Why the tokenizer and the saved sums have no number of their own.** A separate number is needed only when some code must choose by it. A change of the tokenizer and a change of a sum rule both end in the same act, a rebuild, and no reader reads "old tokens" or "old sums". A table in code says for each index number what changed (for the words of `inspect`). A rebuild of `traces/` alone, for a change of a sum rule only, would be a third kind of build: not built (section 16).
+So today the answer of five picks can change when documents move: a merge, a purge, the rewrite of an hour (pieces), a rebuild (part B).
 
-**Why the log has a number of its own.** The log is not in a commit. Its form can change with no change of the indexes (a new `Op`), and fact 5 says an older build would read such a record wrong, not refuse it. And the log is read with the OLD form at an upgrade: the code must know which.
+### The rule
 
-**Why features.** A number forces every store to move. A feature costs nothing for a store that does not use it. The first one is real: `pointers` (pieces, gate 3b of `docs/DESIGN-PIECES.md`). A build of gate 3a and a build of gate 3b both write schema 11, and `next_piece > 0` is true in both. The gate 3a build would read a span with a pointer and give back a part of its text, with no error. With the feature, it refuses. (This design asks gate 3b to turn the feature `pointers` on; section 18, question 7.)
+**Every span document has a write number. A pick that can meet copies compares its key, and then the write number: the lower number wins.**
 
-**Why the numbers stay in the payload and not in the record.** The payload changes with the segment list in one atomic step (the docs of `CommitInfo`). It goes to the bucket inside the manifest with no new code (fact 13). One place, no second copy to keep equal. The record holds only what is about the folder.
+- The writer thread gives the number when it applies a span, in the order of the write log: one counter for the store, `next_write_no`, in the payload of every commit (as `next_piece` is: `CommitInfo`). A number is never used again. A replay after a crash gives the same numbers again: it starts from the counter of the last commit and applies the records in the order of the log.
+- An `upsert` writes a new document: a new number.
+- **A document that is written again without a change of its span keeps its number**: the rewrite of an hour of the pieces work, and a rebuild of part B. This is the one thing every such path must do.
+- The number is the last part of every key of `Running::add`. So two copies never have one key, and the order in which facts come no longer matters.
+- **What the summary keeps:** the write number of the span that gives the input preview, and of the one that gives the output preview. `stored_texts` then asks for one document: this trace id, this span id, this number. Both previews are texts of that document (A-I2). The start time of the source need not be kept: the number names the copy.
+- `get_span`: the latest start, then the lower number ("the copy written first"). `get_trace`: `(started_at, span_id, number)`. `export`: `(started_at, number)`.
 
-**Not chosen: one number for everything.** Then a new log record would force a rebuild of the indexes, and an optional feature would stop every older build on every store.
+What it means in words: **of copies, the one written first counts.** That is what `Running::add` already says. Today it is true only while the trace is in the writer's memory.
 
-### 4.2 The record
+### Is it a format change? Yes.
 
-`store.json`, in the store folder. Unknown fields are refused: a build that does not know a field does not guess.
-
-```json
-{"format":"magpie-store","layout":1,"generation":3,"old":2,"last_upgrade":{"from":12,"to":13,"at_ms":1798848000000}}
-```
-
-`old` is there only while an old generation is kept for an undo (section 10). `last_upgrade` is for people. The file is replaced with the steps of `IndexDir::atomic_write` (one copy of that code).
-
-### 4.3 The door
-
-`door::look(folder)` reads, in this order, and writes nothing: the record; the mark `s3-restoring`; the payloads of both `meta.json` of the live generation (with the small reader of `commit_seq`, not with Tantivy). Both payloads are asked: after a stop between two commits the traces index can hold newer numbers than the spans.
-
-| The store has | A writer open | A read-only open |
+| New | Where | Kind |
 |---|---|---|
-| no record, and nothing else in the folder but lock files, the S3 note, and `gen-*` folders | a new store (4.4) | "no store" |
+| `write_no` | span documents | a column of numbers (`FAST`), not indexed, not in the doc store |
+| `tr_input_no`, `tr_output_no` | trace summaries | stored only |
+| `next_write_no` | `CommitInfo` | a field of the payload |
+
+`SCHEMA_VERSION` goes to 12. It changes what release 1 writes, so it is in part A.
+
+### What it costs
+
+- **Disk:** one number per span, two per trace. **Not measured.** The numbers of a segment rise in document order (one indexing thread, D4), which a column packs well; with `cluster_by_trace` they do not rise. Disk is the measured loss of this product, so the gate has a stop rule on it.
+- **Memory:** 8 bytes more in a span fact (about 450 today, `cache_memory`).
+- **Time:** `committed_facts` reads one more column. `stored_texts` checks one column value and still stops at the first match. **Not measured.**
+- **Code:** the writer numbers a document where it gives it its trace number; `SpanFact`, `Source` and `Want` get the number; the model (`summarize` in `tests/model.rs`) numbers its spans in write order.
+
+### Not chosen
+
+- **Keep only the start time of the source in the summary** (the example of the review). It fixes the case of two starts. It does not fix copies with one start, and it is a format change too (two stored fields). Then a second rule is still needed.
+- **A rule on the values of the copies** (the least name, then user, then text ...). No field on spans, no bytes. But the writer would compare facts with 200 characters of text, and a reader would compare stored documents with whole texts: two copies of one order, in two places, which must agree for ever. The writer would also read stored spans in a commit when copies tie. This is the fallback if the column costs too much.
+- **Refuse copies with different content.** `write` would have to look for the older version: it would be `upsert`, and its speed is why it exists.
+
+### What the pieces work must do
+
+The rewrite of an hour copies each document's fields that are not stored by a list of names. `write_no` is one more name on that list. The review of that work says that a field left off the list is not caught by its tests today: change T adds the test (`a_document_written_again_keeps_its_number`), and the pieces branch must pass it.
+
+## A3. The door, and the rule of the write log (change D)
+
+### One number
+
+- **The number is `SCHEMA_VERSION`** (12 after change T). From release 1 on it changes with anything that an older build would read wrong: a field, the tokenizer, a rule of summaries or sums, the form of a log record, the layout of the folder, Tantivy's `INDEX_FORMAT_VERSION` (a test pins it to 7 next to the number).
+- **Release 1 opens a store when the number is R, and refuses every other value.** That is the check of today (`payload_seq`), moved to the front and asked everywhere.
+- **Why one number is enough.** Builds are a line: a build with a higher number knows everything that a lower number means. A list of features is needed only when two optional things can be in a store one without the other AND a build can know one without the other. No such pair exists for release 1. Pointers of pieces are not that case: if pointers are published after release 1, the number goes up first. What a higher number costs a store (nothing, a relink, a rebuild) is decided by the newer build, not by release 1. I found no case where one number is not enough for release 1.
+
+### The record
+
+`store.json` in the store folder: `{"format":"magpie-store","compat":12}`. Unknown fields are refused. Written with the steps of `IndexDir::atomic_write`.
+
+- **Why a file, when the payloads have the number:** a later layout can have no `meta.json` in the store folder (part B). Release 1 must still find a number there, and refuse. Without the record it would make a new, empty store in that folder (fact 3).
+- **Order:** a new store writes the record first, then the indexes. A later build raises the record before it writes the first thing that needs the higher number. So the record is never below a payload.
+- The record of a store of release 1 never changes.
+
+### What the door reads, and when
+
+`door::look` reads and writes nothing: the record; the mark `s3-restoring`; the payload of `meta.json` and of `traces/meta.json`, with the small reader of `commit_seq`, not with Tantivy. All three numbers must be R. A `meta.json` with no payload and no segment is "no commit yet", as today.
+
+| The folder has | A writer open | A read-only open |
+|---|---|---|
+| nothing but lock files and the S3 note | a new store: the record first | "no store" |
 | no record, and other files | refuse: not a store of a published build | the same |
-| a layout this build does not know | refuse | refuse |
-| an index number above the build's | refuse: "made by a newer build" | refuse |
-| the build's index number, a feature the build does not know | refuse, and name the feature | refuse |
-| the build's index number, a higher log number | refuse | fine: it reads no log |
-| the build's index number, a lower log number | go on: the replay reads the tail with the old form, the open commits with the new log number, and only then takes writes (8.3) | fine |
-| a lower index number that the build can take as a source | by `Options::upgrade` (section 9): upgrade, or `Error::NeedsUpgrade` | `Error::NeedsUpgrade` |
-| an index number below the oldest source of the build | refuse, and name the build that reads it | the same |
+| a record or a payload with another number, or a record with an unknown field | refuse, and say the number and the build's number | the same |
+| the record and both payloads with R | go on | go on |
 
-Only after the door says "go on" a writer does what changes files: it removes generation folders that the record does not name (4.4), empties the spool, opens the indexes, opens the log. `wal::refuse_damaged` is asked after the door (the mark is a file of the generation).
+Only after "go on" a writer does what changes files: `refuse_damaged`, `empty_spool`, the indexes, `Wal::open`.
 
-The same function is the first thing of `magpie_s3::prepare` (on the two `meta.json` of the newest manifest, before the download and before the claim) and of `Reader::open` and `Reader::update` (`crates/s3/src/reader.rs`). This closes fact 12.
-
-### 4.4 The layout
-
-```
-<store folder>/
-  .magpie-writer.lock        as today
-  store.json                 the record
-  gen-0000000003/            the live generation: the span index, traces/, wal/, spool/
-  gen-0000000004/            only while an upgrade builds it
-  s3-writer.json, s3-writer.lock, s3-restoring      as today
-```
-
-- **A new store:** the writer makes `gen-0000000001/`, then the record, then goes on as today (a generation with no commit yet is the `fresh` case of `Store::open`).
-- **One rule for every leftover:** a writer open, after the door, removes every `gen-*` folder that the record does not name (as `generation` or as `old`). This one rule serves a build that did not publish, a creation that did not finish, the old generation after a publish, and the new one after an undo. A folder that cannot be removed is an error of the open that names it (the rule of the spool, D106): it holds text.
-- Inside a generation nothing changes. `CommitPoint::files` gives paths in a generation, as it gives paths in the store folder today.
-
-**Not chosen: the new files in the same folders, and a switch of the two `meta.json`.** Two files are two renames: not one atomic step. A mark with "finish it at the next open" could repair that, but an older build would not know the mark, and `remove_unfinished` (`store.rs`) deletes segment files in the store folder that `meta.json` does not name: the new generation.
-**Not chosen: a rename of the whole store folder.** A store folder is often a mount point, which cannot be renamed, and two renames are needed.
-**Not chosen: the old layout for stores that were never upgraded, generations after.** Two layouts for ever.
-
-## 5. Why not the export and the import
-
-The path of today, run by the upgrade itself, would lose data and break rules:
-
-- `import` writes with `upsert` (`import.rs`, the module docs): two copies of one span that were written with `write` become one.
-- It goes through `Store::add`: the mask of today runs on text that was masked with the policy of then; the depth rule refuses a span of more than 64 levels that an older build accepted (the import counts it as a bad line).
-- The lines are a file with every text of the store, outside the store, and the import sorts them in a second temporary folder: two more copies of the text on disk, and two more places for the text of a deleted user.
-- It does not carry the tail of the write log, and it needs the old build to export.
-
-What is taken from it: the walk of `Export` (one commit, oldest first, bounded memory, exact costs).
-
-## 6. Where the source data comes from
-
-**Claim: the live stored documents of the two indexes, with the tail of the write log, hold everything that a rebuild needs.**
-
-| What | Where it is in a store | Proof in the code |
-|---|---|---|
-| every field of a span | the stored document of the span | `span.rs`, `before_pieces` and `schema`: each field of `Span` has a stored field (`exact`, `text`, `stored`, or `STORED`). `Fields::from_doc` reads all 29 fields back. `is_root`, `has_input`, `has_output`, `duration_ms`, `total_tokens`, `has_error` and `trace_num` are not stored: `to_doc` and the writer make them from the span |
-| a cut text (pieces, every piece own) | the values of the text field in order, then `r_in_end` / `r_out_end` | `stored_text` in `span.rs` |
-| the three costs, to the nano-dollar | `cost_nanos`, `input_cost_nanos`, `output_cost_nanos` | `Export::line` (`export.rs`) reads them with `span::dollars`, so that a write gives the same nano-dollars. `from_doc` alone divides by 1e9, which can be one off above 2 million dollars: the rebuild uses the way of the export |
-| every field of a score | the stored document of the score, in `traces/` | `Fields::score_to_doc` and `score_from_doc` (`score.rs`): all 12 fields. The key (`sc_key`) is not stored: `score_key` makes it from the score |
-| two copies of one span | two live documents | `Store::write` does not look for an older version (`store.rs`) |
-| a delete or a drop that is not purged | the documents are dead: not live | the walk reads live documents only. **An upgrade carries no dead document**: the new generation holds no deleted text |
-| summaries, saved sums, session rows, trace numbers, piece numbers, `text_bytes`, `spans` | made from spans by the writer | `Writer::commit_inner`; the model test holds "summary == summary computed from the live spans" and exact sums (`crates/core/docs/agent-storage.md`). The new writer makes them again and gives new numbers |
-| writes that were accepted and not committed | the tail in `wal/` | fact 6. With `Durability::None` there is no tail; nothing of it was promised |
-| the doc store settings | not a part of the format (D69) | from the options of the upgrade |
-| `sort_by_field` (`cluster_by_trace`) | `index_settings` of the span index's `meta.json` | `create_index` (`store.rs`): carried from the source, not from the options |
-
-**A source that is apart** (fact 8). The spans are at commit N, `traces/` at N+1. A rebuild cannot run `Writer::repair` (it has no writer of the old format). It reads the `Undo` of the commit record and applies the same three rules as it reads:
-
-- a drop (`drop_before: Some(cutoff)`): only the spans that start at the cutoff or later;
-- a delete (`delete: true`): only the spans whose trace number has a live summary;
-- else: the scores minus those whose key is in `score_keys`, plus `old_scores`; all spans.
-
-The commit number of the new generation follows `repair` too: after a drop or a delete it is the number of the traces index (as `finish_spans` sets it), so the record of that drop or delete in the tail is not applied a second time; else it is the number of the span index, and the tail holds the records of commit N+1 again (when the store has a log), which the first open applies. This is a second copy of the rules of `repair`: section 13 has the test that holds the two together, and section 18 asks a review to attack it.
-
-**A relink of a source that is apart** needs no such rule: each `meta.json` keeps its own commit number, and the first open of the new generation runs `Writer::repair` as it does today.
-
-**What a store does NOT hold, so no upgrade can give it back:**
-
-- the text before masking (never stored: D77);
-- a version of a span that an `upsert` replaced, a deleted trace, a dropped span;
-- the spool of a store with no log (no open reads it);
-- the mask counts (in memory only);
-- the JSON of a span as it came in: a cost is whole nano-dollars; `attributes` come back from Tantivy's stored object. A rebuild holds what every read of the store holds today, not more.
-
-## 7. The upgrade: every state
-
-One process runs it, with the writer lock of the store folder held from the first step to the last. Folder names: the source is `gen-N`, the new generation `gen-N+1`.
-
-| State | On disk | A crash here: what the next open finds, and does |
-|---|---|---|
-| **1. Inspect** | nothing new | nothing happened |
-| **2. Prepare** | `gen-N+1/` is made, empty | a folder that the record does not name: a writer open removes it (4.4); a read-only open does not look at it. The store is `gen-N` |
-| **3. Build** | `gen-N+1/` fills | the same |
-| **4. Verify** | `gen-N+1/` is whole; nothing is written | the same |
-| **5. Publish** | `store.json` is replaced: `generation: N+1` | before the rename: as above. After it: the store is `gen-N+1`; `gen-N` is a folder that the record does not name (or names as `old`) |
-| **6. Finalize** | `gen-N/` is removed | a part of `gen-N/` is left: a writer open removes the rest |
-
-There is no state "half published": the rename of the record is the only step that changes which generation is live (U2, U7). There is no record of an upgrade in work: a build is never taken up again after a crash. It starts again from the source, which is not changed (U3). Reason: a build that goes on must prove that the source is still the source it started from (an older build may have opened the store and written in between); a new start needs no proof. The price is the time of a second build: section 15.
-
-**1. Inspect.** The door. Then: the mark `wal/DAMAGED` of the source refuses the upgrade with the words of `wal::refuse_damaged` (the operator acts first, D99). The whole tail is read and decoded now, with `wal::read_files` and the record decoder of the source's log number: a whole record that cannot be read stops the upgrade here with the error of D25, before any work. The free disk is asked (9.4). Tantivy's checksum of every source file is checked (`Index::validate_checksum`): a rebuild must not copy damage into a store that then counts as verified.
-
-**2. Prepare.** Remove a leftover `gen-N+1/`, make it new.
-
-**3. Build.** Section 8.
-
-**4. Verify.**
-- Rebuild: (a) while it read the source, the build made a sum of a hash of each span (its JSON by `serde_json`, with exact costs) and of each score, and a count. Now it reads every live stored document of the new generation and makes the same sum: equal sums and counts, or the upgrade fails (U4). (b) Both indexes are at one commit number, the one that section 6 gives. (c) The count of summaries is the count of distinct trace ids. (d) Tantivy's checksum of every new file.
-- Relink: the file lists of both `meta.json` are the lists of the source; every link is there with the size of its source; both indexes open with the schema of the build.
-- No query is compared between the old and the new generation: after a change of the tokenizer the answers of a text query may differ by design. What must be equal is the data.
-- A failed verify removes `gen-N+1/` and reports. The store is `gen-N`.
-
-**5. Publish.** Flush the folders of `gen-N+1` to the drive (each file was flushed by the commit and by the writer of the tail). Then replace the record. With `keep_old`: `old: N`.
-
-**6. Finalize.** Without `keep_old`: remove `gen-N/` at once, in the same call.
-
-**The open of a read-only store in another process, while this runs.** It reads the record once and stays on that generation. Until finalize it answers as before. After finalize its files are open and still readable (Unix), and it answers from the old generation; its `refresh` then fails with "the store moved to generation N+1: open it again". A limit, said plainly: its queries between two refreshes do not fail, they are old (section 18, question 9).
-
-## 8. The two kinds of build
-
-A table in code gives the kind for each step of the index number: `(12, Relink)`, `(13, Rebuild)`, and so on. An upgrade over several steps is a rebuild when one step is; else a relink. The oldest source of the build is one constant.
-
-### 8.1 Rebuild
-
-1. Open the source read-only through `Pinned` (`dir.rs`: every write call on it is an error), with no tokenizer: reading stored documents needs none. The reader of a source version is the code that reads one whole span of that version (`Fields::from_doc` of then; with pointers of pieces, also the resolver of owners of then). While the stored form of a version is the form of today, it is today's function, with the fields found by name.
-2. Open the new generation as a store with `Durability::None`, no mask, no prices, no retention, and the options of the caller for the rest (doc store, heap, threads).
-3. Walk the spans of the source with the walk of `Export` (oldest first, bounded memory), as `Span` values, not as lines. Give them to the new store in batches through ONE new internal call, `Store::replay(Op)`: `prepare_spans` and `submit`, with `replace: false`. That is `Store::add` without the depth rule, `normalize`, `settle_cost` and the mask: the way of a replay (fact 7). Every batch carries the commit number of the source (the one that section 6 gives) as its record number (`replay` gives the number itself; it takes none from the log), so every commit of the build has that number in its payload (U6; `Writer::run` takes `applied_seq` from the record).
-4. The same for the scores (`Op::Scores`).
-5. Close the new store: it commits and waits for its merges.
-6. Write the tail (8.3).
-
-Oldest first matters: the segments of the new store then follow time (D35), which lists and retention need. The import does the same for the same reason.
-
-### 8.2 Relink (the compatible case)
-
-A change of the index number is a relink only when ALL of these hold:
-
-- **C1.** Every document of the store means under the new build what it meant under the old one.
-- **C2.** A query gives over an old document the answer it would give if the new build had written that document. So a new field for NEW input (the cached tokens of schema 7) can be a relink: an old span never had the value. A new field that the writer COMPUTES from a span (`has_input` of schema 9) cannot: old documents would lack what the new build would have written.
-- **C3.** No analyzer of an indexed field changes.
-- **C4.** No summary, saved sum or session row of existing data changes.
-- **C5.** In Tantivy's schema, the change only ADDS fields at the END (the number of an old field does not move: segment files name fields by number), changes no option of an old field, and the new fields have no fieldnorm (fact 15: a segment with no norm for a field is an error when the norm is asked for).
-- **And a test says so** on the fixture of the version before (section 13): every answer of the fixture, a merge of an old segment with a new one, a delete, a purge. No test, no relink: the table says `Rebuild`.
-
-How it is built:
-
-1. Make `gen-N+1/` and `gen-N+1/traces/`. Hard-link every file that the two `meta.json` of the source name (the list of `CommitPoint::files`). A file never changes once a `meta.json` names it (the docs of `CommitPoint::files`), so a link is as good as a copy. Where a link fails (a file system with no links), copy the file.
-2. Write each `meta.json` new: Tantivy's `IndexMeta` of the source with `schema` = the schema of the build, and the payload with the new numbers. Each index keeps its own commit number.
-3. Write `.managed.json` for both (the code of `restore_locked`, moved to one place).
-4. Write the tail (8.3).
-
-Most steps of the history of `SCHEMA_VERSION` added fields, but by C1 to C5 only two would have been a relink: 8 (new input fields of scores, at the end of the schema of then) and 11 (four fields that no writer fills; and no store had the gap that changed). 4, 5 and 9 added values that the writer computes; 6 and 10 changed the analyzer; 7 put its fields in the middle of the schema. (Read from the comment on `SCHEMA_VERSION` and the order in `before_pieces`, not from the git history.) So a relink will not be the common case unless new fields are planned for it. From gate 4 on, a test holds that the schema only grows at its end.
-
-**Not chosen: readers of the old form in the query path** (the full pattern A). Each query type would need a path for each old form, for ever. A relink makes the old files a store of the new form once, and every reader has one form.
-**Not chosen: old and new generations queried together** (pattern C). A trace, a session and a saved sum can span both; every join would need two forms.
-
-### 8.3 The tail
-
-`wal::read_files` (the function of every open) reads the source's log files with the record decoder of the source's log number. Each record is written again with `Wal::encode`, with its own number, into `gen-N+1/wal/`, and flushed. So a cut record, a gap and a whole record that cannot be read mean at an upgrade exactly what they mean at an open. The first normal open of the new generation applies the tail and commits, as after a crash.
-
-One difference to say plainly: a delete by filter in the tail (`Op::Delete`) is applied by the new build. With a text condition and a new tokenizer it can match other traces than the old build would have matched. Every query after the upgrade has the same difference.
-
-**Turning a feature on, and a new log number with no change of the indexes,** need no generation: a writer open, after its replay, commits with the new payload (`features`, `log`) BEFORE it takes the first write that uses them. A stop between the two commits of that commit leaves the traces index with the new numbers; the door reads both payloads, so an older build refuses.
-
-**Not chosen: the build applies the tail itself.** Then two places apply a log record (the open and the build). With the tail carried, the replay stays in one place, and verify can compare the committed data alone.
-
-## 9. The command and the API
-
-### 9.1 The library (`magpiedb`)
-
-- `inspect(path) -> StoreInfo`: the numbers, the features, the generation, a kept old generation with its bytes, and what this build would do (`Same`, `Relink`, `Rebuild`, `Refuse` with the reason). It reads only. No lock.
-- `upgrade(path, &Options, &UpgradeOptions, progress) -> UpgradeReport`: the state machine of section 7. `UpgradeOptions`: `keep_old` (default false). The report: the numbers before and after, the kind, spans, scores, records of the tail, bytes before and after, the time of each state.
-- `finish_upgrade(path)` and `undo_upgrade(path)`: only for a store with a kept old generation (section 10).
-- `Options::upgrade`: `Never` (an open never changes the format), **`Compatible` (default: an open does a relink by itself; a rebuild is `Error::NeedsUpgrade`)**, `Any` (an open also runs a rebuild, and returns when it is done).
-- `Error::NeedsUpgrade { from, to, rebuild }`. Its words name the call and the command.
-
-**Why a rebuild is never the default of an open.** It takes long and needs the disk a second time. A server with many tenant stores (`--tenants-dir`) would start many at once and fill the disk; a failed append fails a store (D101), so a full disk hurts stores that have nothing to do with the upgrade. **Why a relink is.** It is a few file operations and no second copy. Without it every small release would need a step of an operator for each tenant.
-
-### 9.2 The server
-
-- `magpie-server upgrade --dir <store folder> [--keep-old] [--dry-run]`, and with `--tenants-dir <directory>`: `--tenant <id>` or `--all` (one store after the other). It prints the report of `inspect` first, then progress (spans done of all spans, bytes), then the report. `--dry-run` stops after inspect. The server must not run on the folder: the writer lock refuses.
-- `magpie-server upgrade --finish` and `--undo`.
-- A server that finds a store that needs a rebuild does not start, and says: which store, from which number to which, "run `magpie-server upgrade --dir ...`; the store is not changed until that is done". With `--tenants-dir`: the server starts; that tenant answers 503 with those words; the others work.
-- `--auto-upgrade` (off by default) is `Options::upgrade = Any`, one store at a time.
-
-### 9.3 How long the store is not writable
-
-- Relink: the time of one open plus the links. **Not measured.**
-- Rebuild: from the start of the call to the end of publish. **Not measured.** The only number that exists: 10 M spans were loaded at 96,373 to 111,075 spans per second (`docs/FINDINGS.md`, the line "Runs of the same binary differ here"). By arithmetic the write part of a rebuild of that store is 90 to 104 s; the read of the source, the merges, the read-back of verify and the checksums come on top. This is not a result.
-- Reads during a rebuild: a process of the OLD build that has the store open read-only goes on (section 7). `magpie-server` has no read-only mode on a local folder (`main.rs`: `--read-only` needs `--s3`), so a single server answers nothing while its store is rebuilt. With a bucket: section 11.
-
-### 9.4 Free disk
-
-- Rebuild: the new generation is about the live part of the source, plus the room of its merges. The upgrade refuses to start when the free disk is under the bytes of the source's index files plus two times `final_segment_bytes` (1 GiB by default). The factor is a guess until gate 7 measures it. A disk that fills in the build fails the build; the folder is removed; the source is whole.
-- Relink: the two `meta.json` and the tail.
-- With `keep_old`: the old generation stays. After a rebuild that is the whole store a second time. After a relink it is nothing at first, and grows as merges replace linked files in the new generation.
-
-## 10. Downgrade
-
-**Promised:**
-
-1. **Until publish, the old store is not touched** (U3). Stop the upgrade (also with a kill) and start the old build: its writer open removes the folder that the record does not name, and the store is as it was.
-2. **After publish, only with `keep_old`:** `undo_upgrade` puts the record back to the old generation. The old build then opens the store **as it was at the upgrade. Every write after the publish is lost.** The call says how many records that is and needs a flag that says "lose them".
-3. **A patch release never changes a number.** The release check fails when a patch tag has other numbers than the tag before it.
-
-**Said plainly, not promised:**
-
-- An older build never reads a new generation. There is no conversion back.
-- With the default options, starting a newer build on a store is one-way when that release does a relink: the open relinks and finalizes. Who wants a way back sets `Options::upgrade = Never` and runs `upgrade --keep-old`.
-- After finalize, the way back is the user's own copy of the folder from before the upgrade, or a commit point of the old generation in a bucket while its objects are there (section 11). Both without the later writes.
-- In a bucket, an undo does not put the bucket back (section 11).
-
-**A kept old generation and privacy.** It holds the text of every user as it was at the upgrade, also of a user deleted since. So `purge_deleted` removes a kept old generation first, and says so in its report: the promise of the purge ("no file of the store holds a deleted document") stays true, and the undo ends there. `drop_before` does not remove it: `inspect` and the status of the server show the kept generation and its bytes.
-
-## 11. S3
-
-- **The upgrade is local.** The order at the start of a writer with `--s3`: the door on the newest manifest (4.3); `prepare`; the door on the folder; the upgrade by the policy; `Store::open`; the uploader. No second mechanism in the bucket.
-- **After a rebuild** every file has a new name: the first upload is the whole store. **Not measured.** After a relink the file names are the old names: `Uploader::upload` knows them and uploads only the manifest.
-- **Publish in the bucket** is the conditional create of the next manifest, as for every commit. It holds both `meta.json` of one generation (U7).
-- **`wal_seq` goes on** (U6), so the check of `prepare` ("the folder is older than the bucket") holds.
-- **The old objects** go by the cleanup of today: after `--s3-gc-grace` (30 min) from the manifest that replaced them.
-- **Readers.** A reader of the old build refuses the new manifest at its door and keeps the one it has; it answers from the old generation until the cleanup removes the objects, and its status shows the refusal. A reader of the new build cannot read an old manifest (`NeedsUpgrade`). So the order is: set the grace longer than a restart of the readers takes; upgrade the writer; restart the readers with the new build inside the grace. During a long rebuild the readers of the old build answer from the last manifest. The block cache of a reader fills again after a rebuild (new objects).
-- **The restore of an old commit point with a new build.** `prepare` on an empty folder: the door on the manifest says "an older index number, a source of this build"; the download goes into `gen-0000000001/`, and the record is written last, before the mark `s3-restoring` goes. Then the folder is an old store like any other: the local upgrade runs. A manifest below the oldest source, or above the build: refused before the download and before the claim.
-- **Undo.** After an undo the folder is behind the bucket, and `prepare` refuses it, as it refuses every folder that is behind. The existing rule holds: upload the folder to a prefix with no store. An undo does not delete or change a manifest.
-- **The manifest format does not change.**
-
-## 12. Privacy and masking; the traps of the research
-
-**Masking (D77).** `Store::replay` is a third way into the index, next to `Store::add` and `Store::write_scores`. It is allowed for one reason: what it takes comes out of a store, where every text is masked. It is `pub(crate)`, and only the upgrade calls it. The rule in `AGENTS.md` gets one more sentence in the same change. An upgrade takes no mask policy and no price table.
-
-**Places with text.** An upgrade makes one: the new generation folder. No export file, no temporary file outside it. The old generation goes at finalize. Files are unlinked, not overwritten (the limit of `purge_deleted` today).
-
-| Trap of the research | Here |
+| Way in | Where the door goes |
 |---|---|
-| Tokenizer changes: a merge copies old tokens | a change of an analyzer is never a relink (C3): the text is tokenized again from the stored text |
-| Mixed old and new segments in a merge | only after a relink, and only for a change that passed C1 to C5 with a test of that very merge |
-| The first open reads the log with new structs | the door comes first; the tail is read with the decoder of its log number; D25 stays |
-| Not enough source to rebuild | section 6 |
-| Deletes, scores, sessions, pieces | live documents only; scores are read as documents; session rows are made again; a span with pointers is read by the resolver of its version |
-| Two indexes published one by one | one record names one generation with both (U7); a manifest holds both |
-| Hard links and cleanup | only files that never change are linked; each generation has its own `meta.json`, `.managed.json`, `wal/`; removing one generation removes names, not the bytes of the other |
-| An open is already a change | the door (U1); section 10 says which open is one-way |
+| `Store::open`, writer | right after `WriterLock::acquire` |
+| `Store::open`, read-only | first; no lock, no file made |
+| `Store::open_on` (two folders, no path) | both payloads; the record when the span folder has one (a folder that does not know the name says "not there", as for the mark of a download today) |
+| `magpie_s3::prepare` | **the local door first**, under the writer lock of the folder, before the probe, the note, a download and a claim. Then, **in every round of the claim**: the door on the two `meta.json` of the manifest of that round, before the download and before the claim. The probe (`refuses_a_second_create`) comes after the first manifest passed |
+| `magpie_s3::restore` (the direct call) | the door on the manifest it is given, before the first byte. It writes the record after both `meta.json` and before the mark `s3-restoring` goes |
+| `Reader::open`, `Reader::update` | the door on a manifest before `show`: a refused manifest is never shown, the reader keeps the one it has, and its status says why |
 
-## 13. How it is tested
+### The rule of the write log
 
-### 13.1 Fixture stores
+- **L1. The form of a log file is in its name, and a file never changes its form.** `<20 digits>.log` is form 1, the form of today, for ever. A later form gets another ending. So a build that finds files of two forms after a stop reads each one right, with no number from anywhere else (A-I4).
+- **L2. `Wal::open` refuses a `wal/` folder with a name it does not know** (not a `.log` file of form 1, not `DAMAGED`). Today such a file is passed over without a word (fact 5): accepted writes in it would be lost. The door comes before, so this is a second guard, a few lines.
+- **L3. A delete that changed something is in a commit before its call returns.** True today (fact 7). Change D adds the test that keeps it true, and a line in `crates/core/docs/agent-storage.md`. Part B needs it: it is why a delete by filter that waits in a tail has no promised effect (B7).
 
-- **Where:** `testdata/stores/v<index number>-<case>/`: a whole store folder, with `expected.jsonl` (every live span and score after the tail is applied, sorted) and `seed.json`. No lock files.
-- **How made:** `crates/core/examples/make_fixture.rs`, run with the RELEASE build of that version, at its tag. It writes spans from the generator of the model test with a fixed seed: every field of `Span` and `Score`; text of the languages of `tests/languages.rs`; a span of 64 levels; a cost above 2 million dollars; a span written twice with `write`; an `upsert`; scores on a trace, a span and a session.
-- **Cases:** `closed` (closed clean); `tail` (stopped with records in the log); `apart`, `apart-drop`, `apart-delete` (stopped between the two commits, with the switches that exist: `testing::ABORT_BETWEEN_COMMITS`, `ABORT_IN_DROP`, `ABORT_IN_DELETE`); `dead` (a delete and an `upsert` in the last commit, so `Store::segments` shows `deleted_docs > 0`); `nolog` (`Durability::None`, a file in the spool); later `pieces`.
-- **No real data:** the texts come from the generator only. The test `fixtures_are_what_their_seed_makes` makes `expected.jsonl` again from the seed and compares the bytes.
-- **Never edited:** `testdata/stores/SHA256SUMS` lists every file; the test `fixtures_are_not_changed` fails on any other byte. A fixture of a published version is never made again.
-- **Size:** a few hundred spans each. **Not measured**; the maker fails above 300 KB per fixture, and the number is fixed when the first one exists.
-- A test copies a fixture to a temporary folder before it opens it.
+**The smallest thing to fix now is L1 and L2:** a written rule, a refusal, and tests. No byte of a log file changes.
+**What can wait:** a header in the file, a second form, how a change of the form is made (B7).
 
-### 13.2 The tests, by name
+**Not chosen: a log number in the payload** (version 1). After a stop between the two commits, the two payloads say two numbers, and nothing says which files are in which form (finding 4).
+**Not chosen: a header in each file now.** It changes the bytes of every log file and the place of every reference (`wal::Ref`) for a need that the name already serves.
 
-The door and the layout:
-- `an_older_build_refuses_a_newer_store_and_changes_nothing`: a store with a higher index number, a higher log number, an unknown feature, an unknown layout, an unknown field in the record. A writer and a read-only open. Every file of the folder is hashed before and after: the spool and the log too. (Fails on today's order: fact 3.)
-- `prepare_refuses_a_newer_store_before_the_claim` (`crates/server/tests/s3.rs`): no download, no new manifest. (Fails today: fact 12.)
-- `a_folder_that_is_not_a_store_is_refused`, `a_new_store_that_did_not_finish_is_made_again`.
-- `the_record_is_replaced_in_one_step`: a child process stops before the temporary file, after it, after the rename and before the flush of the folder; the store opens each time as one whole generation.
-- `a_leftover_generation_is_removed_or_the_open_fails` (a folder that cannot be removed is an error that names it).
-- `the_numbers_of_tantivy_and_of_the_index_change_together`.
-- Every test of today, the model test and `magpie-stress crash`, on the new layout.
+## A4. The fixtures (change F)
 
-The rebuild:
-- `identity_rebuild_gives_the_same_store`: in the model test. A random store of the model is rebuilt from the format of the build to itself; every query of the model gives the same answer; the spans are equal as a multiset.
-- `rebuild_of_a_store_apart_equals_its_open`: for `apart`, `apart-drop`, `apart-delete`: the rebuild of a copy, opened, holds what an open of another copy holds. This is what keeps the three rules of section 6 equal to `Writer::repair`.
-- `the_tail_is_applied_after_an_upgrade`, `a_cut_tail_gives_what_an_open_gives`, `a_whole_record_that_cannot_be_read_stops_the_upgrade_before_the_build`.
-- `a_rebuild_masks_nothing_and_prices_nothing`: the upgrade runs with another mask policy and another price table in its options; texts and costs are the ones of the source.
-- `a_span_of_126_levels_survives_a_rebuild`, `a_cost_above_two_million_dollars_keeps_its_nano_dollars`, `two_copies_of_a_span_stay_two`.
-- `dead_documents_do_not_come_back`, and `the_bytes_are_gone_after_an_upgrade` (the search of `tests/delete.rs` over every file of the store folder after finalize, for a secret that was deleted before the upgrade).
-- `the_source_is_untouched_until_publish`: every file of the old generation and the record hashed before the build, after it, and after a verify that fails.
-- `a_failed_verify_publishes_nothing`, `a_full_disk_in_a_build_leaves_the_source`, `a_writer_is_refused_while_an_upgrade_runs`.
-- `a_kept_old_generation_goes_at_a_purge`, `undo_gives_the_old_store_back`.
-- `a_read_only_store_says_that_the_store_moved`.
+- **Three stores of the release format**, in `testdata/stores/v<R>-<case>/`: `clean` (closed clean); `tail` (stopped with records in the log); `apart` (stopped between the two commits, with `testing::ABORT_BETWEEN_COMMITS`).
+- **What is in each:** every field of `Span` and `Score`; text of the languages of `tests/languages.rs`; a span of 64 levels; a cost above 2 million dollars; **copies of one span id with different text, with one start and with two starts**; an `upsert`; scores on a trace, a span and a session; a deleted trace that is not purged. In `tail`: spans, scores, a delete by user id, and **a delete by filter that matched nothing**.
+- **Next to each:** `expected.jsonl` (every live span and score after the tail is applied, as the export writes them), `expected-traces.jsonl` (each trace as `find_traces` gives it with `preview_chars` 200 and 201), and `seed.json`.
+- **How made:** `crates/core/examples/make_fixture.rs`, run with the RELEASE build at the release tag, from the generator of the model test with a fixed seed. No real data: the test `fixtures_are_what_their_seed_makes` makes the expected files again from the seed and compares the bytes.
+- **Never changed:** `testdata/stores/SHA256SUMS` and the test `fixtures_are_not_changed`.
+- **Size:** a few hundred spans each. **Not measured**; the maker fails above 300 KB for one fixture.
+- **The test that every later build must pass: `a_later_build_keeps_the_release_fixtures`.** For each fixture, on a copy: the build ends with an open store, by a plain open or by whatever upgrade it has, with no step of a person. Its spans and scores are `expected.jsonl` as a multiset. Its traces are `expected-traces.jsonl`. In release 1 that is a plain open. **An expected answer is changed only by a decision in `docs/PLAN.md`, never to make the test pass.**
+- The full fixture set of version 1 (drops, deletes that are apart, no log, pieces) can wait: B12.
 
-A crash at every state: `magpie-stress upgrade-crash`. A child runs an upgrade and is killed at a hold point: after prepare; after each k-th batch; after the commit of the build; in the read-back of verify; before the temporary record; after it and before the rename; after the rename and before the flush of the folder; in the middle of finalize. The parent then (a) opens the store and compares it with the model, and (b) runs the upgrade again to its end and compares again. For a kill before the rename, the parent also opens the folder with the door of an "older build" (a test switch that lowers the numbers of the build) and expects the old store, whole.
+## A5. The gates of part A
 
-The relink:
-- `relink_keeps_every_answer` (a test-only next index number with one field more at the end), `a_merge_of_an_old_and_a_new_segment_keeps_every_answer`, `a_delete_and_a_purge_after_a_relink`, `relink_of_a_store_apart_is_repaired_by_the_open`, `a_relink_makes_no_second_copy`, `where_a_link_fails_the_file_is_copied`, `the_schema_only_grows_at_its_end`, `a_feature_is_on_disk_before_the_first_write_that_uses_it`, `an_older_build_refuses_after_a_stop_between_the_two_commits_of_a_new_number`.
+After each gate every test is green. Timed runs: a quiet machine, AC power, back to back (Rule 2). Planted bugs go to `results/planted-bugs-anu73.jsonl`.
 
-### 13.3 Planted bugs (file: `results/planted-bugs-anu73.jsonl`)
+### Gate T. The write number. First, on its own
 
-The door: the spool is emptied before the door; only the span payload is asked; an unknown feature is let through; a read-only open creates the lock file; `prepare` claims before the door.
-The record: the rename with no flush of the folder (seen only by the counted flushes, as `testing::MARK_FLUSHES`); the record written in place, not through a temporary file; leftover folders removed before the door.
-The rebuild: `upsert` in place of `write` (two copies become one); `Store::add` in place of `replay` (masked again; a deep span refused); costs through `from_doc` alone; dead documents read too; the scores of `score_keys` not taken back for a source that is apart; a drop that is apart reads every span; the tail not carried; the tail carried with new numbers; the commit number of the build is not the number of the source; verify compares counts only; verify reads the source two times; finalize before publish.
-The relink: a field put in the middle of the schema; the `meta.json` of the source is written, not the new one; the file of a link is opened for writing.
+- **Built:** `write_no`, `tr_input_no`, `tr_output_no`, `next_write_no`; `SCHEMA_VERSION` 12; the keys of `Running::add`; `SpanFact`, `Source`, `Want`; `stored_texts` by number; `get_span`, `get_trace`, the order of `export`; the references (`summarize` in `tests/model.rs`, `stress/src/main.rs`); the words of `get_span` and `export` in the docs and the package READMEs.
+- **Tests:**
+  - `the_two_previews_take_the_same_copy`: the case of the pieces review, in a form that needs no pieces. In trace t: `write` root s at H+10 with input B and ten children with no input, commit; `write` root s at 10 with input A, commit (A and B longer than 200 characters, H one hour). `find_traces` with `preview_chars` 200 and 201 must give the start of A both times. Then the same with the two writes in the other order, then after a reopen, after `purge_deleted`, and with the cut on. **Expected to fail on `main` in one of the two orders** (the long preview gives B). Not run.
+  - `the_reproducer_of_the_pieces_review`: its exact steps (an `upsert` that makes the documents of hour 0 be written again), on the pieces branch.
+  - `a_summary_does_not_change_when_documents_move`: finding 2 of the review. Root A (start 100, session A), commit; a span at time 0 and root B with the same span id and start (session B), commit. The summary, the session row and the previews say A. Then: a reopen with an empty cache and an `upsert` of another span of the trace; `purge_deleted`; a forced merge. Each time the same answer.
+  - `copies_of_one_span_id`: `get_span` gives the copy written first of those with the latest start; `get_trace` and `export` give copies in the order of their numbers.
+  - `a_document_written_again_keeps_its_number`, `an_upsert_gets_a_new_number`, `the_counter_never_goes_back` (a delete, a reopen, a crash with a replay).
+  - The model test: a new kind in the generator, **copies with different content**, with one start and with two. `model_json` and the crash test compare the summaries with the model, which numbers its spans in write order. The kind must be made at least 12 times per run (the rule of `model_big_traces`).
+- **Planted bugs:** a key of `Running::add` without the number; the number given on the caller's thread, not on the writer thread; the counter starts at 0 at an open; `stored_texts` by span id only (the code of today); the summary keeps the number of the root, not of the source of the preview; `committed_facts` does not read the column; an `upsert` keeps the old number; a document that is written again gets a new number; `get_span` takes the highest address.
+- **Measured:** the store bytes of `small` and `heavy` against `main`. Timed: `bench/magpie/run.sh small zstd9-b1048576` and `... live` against `main`, with a look at the page of traces with previews (Q23).
+- **Stop rule:** a store more than 0.1 point larger, or a load or a query more than 5% slower: stop and say so with the numbers. The way on is then the rule on values ("Not chosen" in A2), decided by Anurag, not built around.
 
-## 14. The gates
+### Gate D. The door, and the rule of the write log
 
-Each gate is one change for one review. After each gate every test is green. Timed runs: a quiet machine, AC power, back to back (Rule 2).
+- **Built:** `store.json`; `door::look`; the order of `Store::open`; "a new store only in an empty folder"; the door in `open_on`, `prepare` (local first, then each round), `restore`, `Reader::open`, `Reader::update`; the record in a restore; L2 in `Wal::open`; the pin of Tantivy's format number; the tests that write a version into `meta.json` by hand (`tests/scores.rs`, `tests/pieces.rs`) moved to the door.
+- **Tests:**
+  - `a_refused_open_changes_nothing`: stores with another number in the record, in the span payload, in the traces payload; an unknown field in the record. A writer open, a read-only open, `open_on`. Every file of the folder is hashed before and after: the spool and the log too. (Fails on `main`: the spool is emptied first.)
+  - `a_folder_that_is_not_a_store_is_refused` (files and no record: no index is made); `a_new_store_writes_its_record_first` (a stop after the record: the next open makes the store).
+  - `prepare_changes_nothing_for_a_store_it_refuses` (`crates/server/tests/s3.rs`, MinIO): (a) a local store with a higher number and a bucket with R: no note, no probe object, no manifest (finding 5); (b) an empty folder and a manifest with a higher number: no download, no manifest; (c) the manifest of the second round has a higher number: the same. `restore_refuses_before_the_first_byte`. `a_reader_keeps_its_manifest_and_says_why`.
+  - `a_log_file_with_an_unknown_name_stops_the_open`.
+  - `a_delete_that_changed_something_is_committed_when_it_returns`: after the call, a copy of the folder holds the delete in both indexes, and the tail has no record of it. `a_delete_that_matched_nothing_leaves_nothing_to_do`: its record in a tail changes no document at the next open.
+  - `the_numbers_of_tantivy_and_of_the_store_change_together`.
+  - Every test of today, the model test, `magpie-stress crash`.
+- **Planted bugs:** the spool is emptied before the door; only the span payload is asked; the record is not asked; an unknown field of the record is let through; a store is made in a folder with files; a read-only open makes a file; `prepare` writes the note before the local door; `prepare` asks the door only in its first round; the probe before the door; `Reader::update` shows a manifest before the door; an unknown name in `wal/` is passed over; the record is written after the indexes.
+- **Measured:** the time of one open with the door; of 1,000 small stores opened in a row.
+- **Stop rule:** one file of a refused store, or one object of its bucket, that changed. A test of `tests/second_writer.rs` that needs a weaker claim.
 
-**Gate 1a. The layout and the record. No change of behaviour.** *(In the first public release.)*
-- Built: `gen-<number>/`, `store.json`, the creation of a new store, the rule for leftover folders, `internals` helpers for the S3 writer (`local_seq`, `restore_locked`, `is_empty` use the generation folder), the tests that write into `meta.json` by hand moved to the new paths.
-- Tests: all of today's; `the_record_is_replaced_in_one_step`; `a_new_store_that_did_not_finish_is_made_again`; `a_leftover_generation_is_removed_or_the_open_fails`; the S3 tests with MinIO.
-- Planted bugs: the three of "the record".
-- Measured: `bench/magpie/run.sh dev zstd9-b1048576` and `... live` against `main`; the time of an open.
-- Stop rule: a load or a query more than 5% slower; one test of `tests/second_writer.rs` that needs a weaker claim.
+### Gate F. The fixtures
 
-**Gate 1b. The door, and the numbers.** *(In the first public release.)*
-- Built: `door::look`; `log` and `features` in `CommitInfo`; the order of `Store::open`; the door in `prepare`, `Reader::open`, `Reader::update`; `magpiedb::inspect`; a read-only store that says the store moved; the pin of Tantivy's format number.
-- Tests: the list "the door and the layout" of 13.2.
-- Planted bugs: the five of "the door".
-- Measured: the time of the door for one store; for 1,000 small stores in a row.
-- Stop rule: a file of a refused store that changed.
+- **Built:** `make_fixture.rs`; the three tests; a line in the release steps: "make the fixtures at the tag, commit them, never change them". Before the tag, the tests run on fixtures of the current commit that are made in the test run.
+- **Tests:** `fixtures_are_what_their_seed_makes`, `fixtures_are_not_changed`, `a_later_build_keeps_the_release_fixtures`.
+- **Planted bugs:** the maker leaves out the copies with different content; `expected-traces.jsonl` is made with `preview_chars` 200 only; the test compares counts.
+- **Measured:** the bytes of each fixture.
+- **Stop rule:** a fixture whose expected files differ between two runs of the maker.
 
-**Gate 2. Fixtures.** *(In the first public release.)*
-- Built: `make_fixture.rs`, the fixtures of version R, `SHA256SUMS`, the three fixture tests, a line in the release steps: "make the fixtures at the tag".
-- Tests: `fixtures_are_what_their_seed_makes`, `fixtures_are_not_changed`, `a_fixture_of_this_build_opens_and_answers`.
-- Measured: the bytes of each fixture.
-- Stop rule: a fixture that is not the same bytes on a second run of the maker for the parts that the tests compare (`expected.jsonl`).
+## A6. Two limits of the store of today, found on the way
 
-**Gate 3a. The rebuild as a function, with verify. Nothing is published.**
-- Built: the source reader; `Store::replay`; the build into a folder that the caller names; verify; the sentence in `AGENTS.md` on the third way into the index.
-- Tests: `identity_rebuild_gives_the_same_store`; the three of `rebuild_of_a_store_apart_equals_its_open`; the tail tests; the masking, depth, cost and copies tests; `dead_documents_do_not_come_back`; `the_source_is_untouched_until_publish` (its build part).
-- Planted bugs: the twelve of "the rebuild" but the last.
-- Measured: nothing timed.
-- Stop rule: one answer of the model that differs. One rule of section 6 that cannot be held equal to `repair` by a test: stop and say so (section 18, question 5).
+Not designed here. For tickets.
 
-**Gate 3b. The state machine.**
-- Built: prepare, publish, finalize, `keep_old`, undo, `Options::upgrade`, `Error::NeedsUpgrade`, `magpiedb::upgrade`, the free-disk check, `purge_deleted` and a kept generation.
-- Tests: `magpie-stress upgrade-crash`; `a_failed_verify_publishes_nothing`; `a_full_disk_in_a_build_leaves_the_source`; `a_writer_is_refused_while_an_upgrade_runs`; `the_bytes_are_gone_after_an_upgrade`; `a_kept_old_generation_goes_at_a_purge`; `undo_gives_the_old_store_back`.
-- Planted bugs: finalize before publish; and the planted bugs of 1a again (the record has new writers).
-- Measured: nothing timed.
-- Stop rule: one kill after which the store is not one whole generation.
+**The text of a delete by filter is in the write log, and it is not masked.** `Store::delete_traces` (`store/delete.rs`, the line `let record = self.record(&OpRef::Delete(what))?`) writes the filter as it was given. `Mask::span` and `Mask::score` (`mask.rs`) mask spans and scores; nothing masks a delete, and a masked condition would be another condition. So a delete with a text condition, for example a secret that the caller looks for, puts that text into `wal/` in the clear. It stays until the commit that ends that log file: at once when the delete matched, and until the next commit when it matched nothing (fact 7). A store with `Durability::None` writes no such record (`Store::record`). The same holds for the ids of a delete by user, session or trace: they are not masked anywhere.
 
-**Gate 4. The relink, features, a new log number.**
-- Built: 8.2 and the end of 8.3, behind a test-only next index number (no real change of the format rides on this gate).
-- Tests: the list "the relink" of 13.2.
-- Planted bugs: the three of "the relink".
-- Measured: nothing timed. The count of file operations of a relink.
-- Stop rule: Tantivy does not merge a segment that lacks a field with one that has it, or gives another answer after: then there is no relink, every step is a rebuild, and the design says so in one line. This is the least checked part (section 19).
+**The S3 restore does not flush everything it relies on** (review, finding 3; "likely", not reproduced). `restore_locked` and `restore_done_locked` (`crates/s3/src/writer.rs`) flush each file and, at the end, the store folder. They do not flush `traces/`, and the mark `s3-restoring` is made with no flush before the first download. After a power cut the folder can be a store with a name missing in `traces/`, or files of a download with no mark. The whole order is in B9.
 
-**Gate 5. S3.**
-- Built: the order of section 11; the restore into a generation folder.
-- Tests (MinIO, `S3_TESTS=require`): an upgrade and then an upload, read by a reader of the build; a reader with lowered numbers keeps its manifest and says why; the restore of a manifest of version R, then the upgrade; an undo and then `prepare` (refused with today's words); after a relink no segment file is uploaded again.
-- Planted bugs: `crates/server/tests/s3-planted.sh` gets: the door after the claim; a manifest with one `meta.json` of each generation; the upload after a relink sends every file.
-- Measured: the bytes and the requests of the first upload after a rebuild and after a relink.
-- Stop rule: a reader that shows one index of each generation.
+---
 
-**Gate 6. The command, the server, the packages, the docs.**
-- Built: `magpie-server upgrade` and its flags; the words of a server that does not start; 503 for one tenant; `--auto-upgrade`; the calls in Node and Python; `crates/server/README.md`, the package READMEs, `docs/QUICKSTART.md`; the cell "Magpie today" of `docs/MARKET.md`; the box in `docs/img/architecture.py`.
-- Tests: the server tests for each sentence above; the shared examples still pass in all three (`cargo test -p magpie-server`, Node, Python).
-- Stop rule: none of its own.
+# PART B. At the first format change after launch
 
-**Gate 7. Measure, then promise.** Section 15. Only after it a doc may say how long an upgrade takes.
+**A design for later. Nothing of it is built now. No gate is planned.** It is here for two reasons: to show that part A is enough for it, and so that the first format change does not start from an empty page. It is version 1 with the findings of the review worked in.
 
-**Which gates before the first public release:** 1a, 1b and 2 must be in it. 3a to 6 must be done before the first change of a number after the release. Doing them before the release is better: then the release can promise the upgrade in its notes, with a test behind it.
+## B1. The invariants
 
-## 15. What must be measured before a promise (all OPEN, all "not measured")
+- **U1.** The door: A-I3, for every build.
+- **U2, one live generation.** At every moment, also after a crash or a power cut at any point, the record names one generation, and that generation is whole and on the drive.
+- **U3, the source is not touched** until publish.
+- **U4, nothing is lost.** The live spans of the new generation are those of the source as a multiset, each with its write number; the scores are the same set. Every record of the tail that an open of the source would apply is applied, **but for a delete by filter** (B7).
+- **U5, no new text.** An upgrade writes no text that the source does not hold, and only into the new generation. It never runs a mask, a price table or the depth rule.
+- **U6, numbers only go up:** the commit number (`wal_seq`), the record numbers, the write numbers.
+- **U7, no mixed store.**
 
-On the 10 M span store of the scale harness, on a quiet machine, on AC power:
+## B2. The number, later
 
-1. A rebuild: the wall time of each state (inspect with the checksums; the build; the wait for merges; the read-back of verify; publish; finalize), and spans per second.
-2. The peak memory of a rebuild (`phys_footprint`, not RSS: `docs/agents/lessons.md`).
-3. The peak disk of a rebuild: the source, the new generation, the room of the merges. Then the factor of 9.4 is replaced by the number.
-4. The same with pieces on, when pieces exist: a span is cut again.
-5. A relink: the time against the number of files; the disk.
-6. The door: the time for one open; for 1,000 tenant stores at a server start.
-7. The first upload after a rebuild (MinIO on this machine: not a result for real S3).
-8. How long a second build after a crash takes (no build is taken up again): if the time of the largest store that a user has is too long to pay two times, checkpoints become a gate of their own.
-9. The time the store takes no writes, and what an OpenTelemetry sender does in that time (how long it tries again before it drops): read in its docs, then tested.
+Still one number. The newer build has a table: for each step of the number, what a store needs: nothing (only the number rises, at the next commit), a relink, or a rebuild. Over several steps the heaviest counts. The oldest number that a build takes is one constant; below it the build names the build to use in between. A second kind of number (features) is added on the day two optional things exist that a build can know one without the other.
 
-## 16. Not covered
+## B3. Generations, next to the layout of release 1
 
-- Stores of builds before the first public release (schema 11 and lower, the span index in the store folder): `export` with that build, `magpie-server import` with the new one.
-- A store or a record that somebody changed by hand.
-- Writes while a rebuild runs (an online upgrade). Later, if gate 7 says the pause is too long.
-- A conversion back to an older format.
-- A build that goes on after a crash.
-- A rebuild of `traces/` alone for a change of a sum rule.
-- A reader of a newer build on an older store (possible later for a relink: `Pinned` holds the `meta.json` in memory, so a read-only open could read old files with the new schema and write nothing).
-- Tenants with S3: not built at all today (`docs/S3.md`).
-- Windows, and file systems where a lock, a rename or a flush does not do what it does on a local disk (the limits of D97).
-- A Tantivy version that no longer reads the format of a supported source: then that build links the old Tantivy under a second name for the source reader, or the source is retired with a named build in between. Decided when it happens.
-- The stores of the benchmarks in this repo: made again by the harness.
+- A store of release 1 is "generation 1": its files are in the store folder itself.
+- An upgrade builds `gen-0000000002/` in the store folder: the span index, `traces/`, `wal/`, `spool/`.
+- Publish replaces the record: `{"format":"magpie-store","compat":13,"generation":2}`. Release 1 refuses it by the number (and by the unknown field).
+- From then on the store folder holds the lock files, the record, the S3 note and generation folders. The layout of release 1 lives on only in the source reader of the upgrade.
+- **One rule for leftovers:** a writer of a build that knows generations, after the door, removes every `gen-*` folder that the record does not name. A folder that cannot be removed is an error that names it (D106). Release 1 does not know this rule: after an upgrade that did not publish, it opens the store as it was and leaves the folder. The docs of a downgrade say: remove it.
 
-## 17. Decisions for PLAN.md when this is built
+**Not chosen** (as in version 1): a switch of the two `meta.json` in place (two renames; `remove_unfinished` of an older build deletes the new files); a rename of the store folder (often a mount point).
 
-1. The numbers: layout, index (`schema_version`), log, features; where each is; one index number for schema, tokenizer, stored form, derived rows and Tantivy's format.
-2. The door: before any change; both payloads; the same function for a path, a manifest and a reader.
-3. Generations and the record; publish is the replace of the record; one rule removes every folder that the record does not name.
-4. No build is taken up again after a crash.
-5. The source of a rebuild is the live stored documents; the three rules for a source that is apart.
-6. `Store::replay`: the third way into the index; no mask, no price, no depth rule.
-7. The tail is carried in the new form with its numbers; the first open applies it.
-8. A relink only under C1 to C5 and a test; the schema only grows at its end.
-9. `Options::upgrade`: `Compatible` by default; a rebuild is never the default of an open.
-10. Downgrade: until publish; after it only with `keep_old`, without the later writes; a purge ends it.
-11. S3: the upgrade is local; the door before the claim; the grace is the time for the readers.
-12. Fixtures: made by the release build at its tag, never changed.
+## B4. The upgrade: every state
 
-## 18. Open questions for a review
+One process, with the writer lock of the store folder from the first step to the last.
 
-1. **The layout.** Is moving the span index out of the store folder, before the release, the right price for one atomic publish? The other way (a mark, and "finish at the next open") keeps the layout and gives up U2 and U7 as they are written.
-2. **The numbers in the payload, the pointer in the record.** Is there a case where a build must know a number and cannot read a payload (a generation with no commit yet is taken as "the numbers of this build")?
-3. **Relink by default at an open.** It makes the start of a newer build one-way for some releases. Should the default be `Never`, with more steps for an operator?
-4. **`keep_old`.** Default off. Should a kept generation have a longest life? Is "a purge removes it" the right rule, or should the purge refuse and ask?
-5. **The three rules for a source that is apart** are a second copy of `Writer::repair`. Is the test `rebuild_of_a_store_apart_equals_its_open` enough to hold them together? It can run only while the build can open the format of the fixture, so for an older fixture the rules stand alone.
-6. **Verify reads the new generation whole.** Is one more pass the right price before the source is removed? Is a sum of hashes strong enough against a span that is lost while another is doubled (a sum of 128-bit hashes of the JSON; a count next to it)?
-7. **The feature `pointers`** is asked of gate 3b of pieces. If the first release comes before gate 3b, the feature list is what makes a release-1 build refuse a store with pointers. Is a feature right, or a new index number?
-8. **The tail and a delete by filter:** applied by the new tokenizer (8.3). Is that acceptable, or must an upgrade refuse a source whose tail holds a delete by filter with a text condition?
-9. **A read-only store on a path after a new generation:** old answers until its `refresh` fails. Should every query fail at once?
-10. **The summary of a trace** must be a function of the set of its spans, whatever their order, or a rebuild gives another summary than the source had. The model test says so for the orders it makes. Does a rebuild make an order it never makes (oldest first over the whole store)?
-11. **`deny_unknown_fields` on the record** means every new field of the record is a new layout number. Too strict?
-12. **Fixtures of two real old formats of this repo** (schema 9 to 11 is a rebuild; 10 to 11 is a relink by C1 to C5) could prove the code on a real change before the release. They are of builds that were never published, and their folders would be put into the new layout by hand. Worth it?
+| State | On disk | A crash here |
+|---|---|---|
+| 1. Inspect | nothing new | nothing happened |
+| 2. Prepare | `gen-N+1/`, empty | a folder that the record does not name; the store is the source |
+| 3. Build | `gen-N+1/` fills | the same |
+| 4. Verify | nothing is written | the same |
+| 5. Recover | the tail is in `gen-N+1/wal/`; a normal open of `gen-N+1` applies it and commits | the same |
+| 6. Publish | the record is replaced | before the rename: as above. After it: the store is `gen-N+1` |
+| 7. Finalize | the files of the source go | a part is left: removed at the next writer open |
 
-## 19. What I did not check
+No build is taken up again after a crash: it starts again from the source (U3).
 
-- **Tantivy, merges:** how the merger of 0.27.0 handles a segment that has no data of a field that the schema has (postings, columns, the doc store). Not read. Read: only `SegmentReader::inverted_index` and `get_fieldnorms_reader`.
-- **Tantivy, columns:** that a column that a segment does not have reads as empty. Not read in the source; the code of today relies on it (`SpanColumns::open` in `export.rs` opens columns that are "written only when the span has the value").
-- **Tantivy, tokenizers:** that no read of a stored document and no open of a segment asks for the tokenizer of a field. Read: `Index::open` takes none, and the lookup is in `tokenizer_for_field` (`src/index/index.rs`). Not read: every caller of it.
-- **Tantivy:** that `Index::open` on a folder that refuses writes (`Pinned`) writes nothing for an index of an older Tantivy format. The read-only store of today opens that way for the format of today.
-- **Tantivy:** the form of `meta.json` across Tantivy versions; that a `meta.json` written from `IndexMeta` with another schema opens (the base of the relink).
-- **The summary rules** (`trace::Running`): not read for order dependence (question 10).
-- **`ByNum`** (`store/delete.rs`): its second argument was not read; the rule "spans whose trace number has a live summary" is from `finish_delete`.
-- **`Writer::delete_inner`:** that every change of scores of a delete is in the traces commit. Not read.
-- **`Uploader::upload`:** read for the rule "a known name is not uploaded again"; the cleanup (`gc`) was not read.
-- **`crates/server/src/tenants.rs`:** not read; what section 9.2 says about tenants is a design, not a description.
-- **Hard links** on the file systems that users have; the cost of removing a large folder.
-- **The bindings** (Node, Python): not read.
-- **The git history of `SCHEMA_VERSION`:** what 8.2 says about the old steps is from the comment in `span.rs` and the order of the fields today.
-- **Line 327 and after of `docs/market/11-upgrade-and-takeover.md`** (the list of links): not read.
+**Inspect.** The door. The mark `wal/DAMAGED` refuses (D99). The whole tail is read now with `wal::read_files` and the decoder of each file's form (L1): a whole record that cannot be read stops the upgrade here (D25). Free disk. Tantivy's checksum of the source files (`Index::validate_checksum`; it covers the files that are both managed and named by `meta.json`, not every file).
+
+**Verify** (a rebuild): while it read the source, the build made a sum of a hash of each span with its write number, and of each score, and a count. It reads every live stored document of the new generation and makes the same sum: equal, or the upgrade fails. The count of summaries is the count of distinct trace ids. When the table says that the rules of summaries did not change: every summary is equal to the summary of the source. Tantivy's checksum of the new files.
+
+**Recover.** The carried tail must pass the recovery of the NEW build before the source goes: `Span::rules` and `Score::normalized` of the new build can refuse what the old one took. So the upgrade opens `gen-N+1` as a store, before publish: the normal replay, the normal commit. An error here fails the upgrade, and the store is the source. Replay stays in one place.
+
+**Publish, the whole order** (finding 3). "Flush" is the flush to the drive of `IndexDir::atomic_write` (on macOS `F_FULLFSYNC`), not a plain `fsync`.
+
+1. Flush every file that the upgrade wrote or copied: the copies of a relink where a link failed, both `meta.json`, `.managed.json`, the file of the tail. (The files of an index commit are flushed by the commit.)
+2. Flush the folders from the inside out: `gen-N+1/traces/`, `gen-N+1/wal/`, `gen-N+1/`.
+3. Flush the store folder: the name `gen-N+1` is on the drive.
+4. Write the temporary record and flush it.
+5. Rename it over `store.json`.
+6. Flush the store folder.
+7. Only when 6 succeeded: finalize. An error in 5 or 6: report it, remove nothing. Both generations are whole, and the next open takes the one that the record on the drive names.
+
+A kill does not test this order; a test that counts the flushes does (as `testing::MARK_FLUSHES`). A real power cut on APFS or Linux: **not tested by anyone**.
+
+**A read-only store in another process** stays on the generation it opened. After finalize it answers from open files (Unix), and its `refresh` fails with "the store moved: open it again".
+
+## B5. Where the source data comes from
+
+Checked by the review as sound, with finding 2 now closed by the write number:
+
+- **Every field of a span** is in its stored document (`span.rs`: `schema`, `Fields::to_doc`, `Fields::from_doc`: 29 fields); a cut text is its values in order and its end bytes (`stored_text`). The three costs are read as the export reads them (`span::dollars`), to the nano-dollar.
+- **The write number** is a column: the source reader reads it with the document.
+- **Every field of a score** is in its stored document (`score.rs`: 12 fields); its key is made again.
+- **Dead documents are not carried.** A relink keeps them as they are until a purge or a merge.
+- **Made again:** summaries, saved sums, session rows, trace numbers, piece numbers. `text_bytes` and `spans` of the payload start new: they size merges, they are not data.
+- **A source that is apart:** the three rules of `Writer::repair`, applied while reading: a drop keeps the spans from the cutoff on; a delete keeps the spans whose trace number has a live summary; else the scores of `score_keys` go and `old_scores` come back. The new generation gets the commit number that `repair` would leave.
+- **Not in a store:** the text before masking; replaced versions; the spool; the mask counts.
+
+## B6. Rebuild and relink
+
+**Rebuild.** Open the source read-only through `Pinned` (`dir.rs`), with no tokenizer. Walk it with the walk of `Export`, as values. Give spans and scores to a store on `gen-N+1` (`Durability::None`, no mask, no prices, no retention) through one internal call, `Store::replay`: `Store::add` without the depth rule, `normalize`, `settle_cost` and the mask, with `replace: false`, **with the write number of each span**, and with the commit number of the source as the record number. Close it. With write numbers, the order of the walk no longer decides a summary.
+
+**Relink**, only when all of C1 to C5 hold and a test on the fixture of the version before says so:
+
+- C1. Every document means what it meant. C2. A query gives over an old document the answer it would give if the new build had written it (a new field for new input: yes; a field that the writer computes: no). C3. No analyzer changes. C4. No summary, sum or session row of existing data changes.
+- C5. In Tantivy's schema the change only adds fields at the end; no option of an old field changes; a new field has no fieldnorm (`SegmentReader::get_fieldnorms_reader` errors for a segment with none); **and a new number column is read with the optional call** (`column_opt`): an old segment has no such column, and `u64()` is an error for it.
+- Built as: hard links to every file that the two `meta.json` name (a copy where a link fails, flushed: B4); new `meta.json` from Tantivy's `IndexMeta` with the schema of the build; `.managed.json`; the tail. A source that is apart stays apart, and the open of Recover repairs it.
+
+Losing the relink loses only the cheap way; a rebuild is a whole upgrade by itself.
+
+## B7. The tail, and a change of the log form
+
+`wal::read_files` reads the tail of the source, each file with the decoder of its form (L1).
+
+| Record | What the upgrade does | Why |
+|---|---|---|
+| spans, scores | carried, in the form of the new build, with their numbers | applied by the open of Recover |
+| a drop (`DropBefore`) | carried | its effect is a cutoff on a stored value: the same in every build |
+| a delete of one trace; a delete by user id, session id or trace ids | carried | a match of whole ids on stored values: the same in every build |
+| **a delete by filter** | **not carried, never run.** The report counts it | below |
+
+**A delete by filter in a tail is resolved as an effect, with the rules of the build that took it.** Its effect then was one of two things. (1) The call returned: then it matched nothing, because a delete that matched is in a commit before its call returns (L3, fact 7). Its effect is nothing. (2) The call did not return (the process stopped inside it): then no effect was promised, and the caller has no answer. The upgrade cannot tell the two apart, and it does not have to: in both, running the filter with the rules of the new build can only delete traces that the old build did not promise to delete. In case 2 the delete is not done; the report says "N deletes by filter did not finish: run them again", without their text. The text of the filter is not copied into the new log.
+
+The example of the review: a trace with `café`; the old tokenizer keeps it apart from `cafe`; a delete by the text `cafe` returns 0; a stop before the next commit; an upgrade to a tokenizer that folds accents. Version 1 would have deleted the trace. Version 2 deletes nothing.
+
+**Not chosen: run the filter with the old rules.** That needs the query code of each old version, with its tokenizer, on a state that includes the earlier records of the tail: an old writer. **Not chosen: refuse the upgrade.** A delete that matched nothing, followed by a close, leaves its record for the next open: a normal path would then need the old build.
+
+**A change of the log form with no change of the indexes.** The newer build reads the old files by their names, applies them, and writes its new files in the new form under a new ending. The number in the record and in the payloads rises before the first record in the new form is appended. A stop at any point leaves files that each say their form, and an older build is refused by the record.
+
+## B8. The command and the API
+
+- `magpiedb::inspect(path)`: the number, the generation, what this build would do. It reads only.
+- `magpiedb::upgrade(path, &Options, &UpgradeOptions, progress)`: B4. `keep_old`, default false.
+- `Options::upgrade`: `Never`; `Compatible` (default: an open does a relink by itself, a rebuild is `Error::NeedsUpgrade`); `Any`.
+- `magpie-server upgrade --dir <store folder> [--keep-old] [--dry-run]`, with `--tenants-dir`: `--tenant <id>` or `--all`. A server that finds a store that needs a rebuild says which command to run and does not change the store; with tenants, that tenant answers 503.
+- The store takes no writes during a rebuild. **Not measured.** The only number: 10 M spans were loaded at 96,373 to 111,075 spans per second (`docs/FINDINGS.md`, the line "Runs of the same binary differ here"); by arithmetic the write part alone is 90 to 104 s. Not a result.
+- Free disk for a rebuild: about the live part of the source again, plus the room of the merges. The factor: **not measured**.
+
+## B9. S3
+
+- **The upgrade is local.** The order at the start of a writer: the local door; in each round the door on the manifest; then the probe, the note, the download or the claim (A3); the upgrade by the policy; `Store::open`; the uploader.
+- **A local store that is newer than the bucket** (an upgrade, then a stop before the first upload) is the normal state after an upgrade: the build that made it goes on, and uploads. An older build is refused by the local door before it writes the note or a claim (finding 5).
+- **The upload hook reads the files of the live generation.** Today it opens `self.dir.join(name)` (`Prepared::attach` in `writer.rs`). The names in a manifest stay names inside a generation, so that after a relink `Uploader::upload` finds every file in its list and uploads only the manifest. After a rebuild every file is new: the whole store is uploaded. **Not measured.**
+- **Publish in the bucket** is the conditional create of the next manifest: both `meta.json` of one generation. `wal_seq` goes on (U6).
+- **Readers.** A reader of an older build refuses the new manifest at its door, keeps the one it has, and answers until the cleanup removes the objects (`--s3-gc-grace` after the next manifest). So: set the grace longer than a restart of the readers; upgrade the writer; restart the readers inside the grace.
+- **The restore of an old commit point with a newer build:** the door on the manifest says "an older number that this build takes"; the download makes a store of that number; the local upgrade runs. No second way.
+- **The restore, the whole order** (finding 3): make the mark and flush it and the folder BEFORE the first download; each file flushed (as today); both `meta.json`; flush `traces/`, then the store folder; the record (atomic); flush the folder; remove the mark; flush the folder.
+- **Undo** (B10): after an undo with no later write the folder is not behind the bucket, and `prepare` takes it (it refuses only a lower `wal_seq`). With later writes the folder is behind and is refused, as every folder that is behind: upload it to a prefix with no store.
+
+## B10. Downgrade
+
+- **Until publish the source is not touched.** Stop the upgrade, start the old build: the store is as it was. A folder `gen-N+1` may be left: remove it (release 1 does not).
+- **After publish, only with `keep_old`:** `undo_upgrade` puts the record back. Every write after the publish is lost; the call says how many records and needs a flag.
+- **Not promised:** an older build never reads a newer generation; there is no conversion back; with the default options a relink at an open is one-way.
+- A kept old generation holds text of users deleted since: `purge_deleted` removes it first and says so.
+- A patch release never changes the number.
+
+## B11. Privacy and masking
+
+`Store::replay` is a third way into the index (D77 names two). It is allowed because it takes spans and scores out of a store, where their text is masked. It is `pub(crate)`, and only the upgrade calls it. **The tail is not "masked text" in every record:** a delete holds what the caller gave (A6). So the upgrade copies no delete by filter (B7), and a delete by ids is copied as it is. An upgrade makes one new place with text: the new generation folder.
+
+## B12. Tests, when part B is planned
+
+By name, from version 1, with the changes of the review: `identity_rebuild_gives_the_same_store` (in the model test, **with copies of different content**); `rebuild_of_a_store_apart_equals_its_open` (three cases); `a_delete_by_filter_in_a_tail_is_not_run` (the `café` case, with a test-only tokenizer); `the_tail_passes_the_recovery_of_the_new_build_before_publish`; `a_rebuild_masks_nothing_and_prices_nothing`; `the_source_is_untouched_until_publish`; `publish_flushes_in_order` (counted flushes, an error at each step); `a_restore_flushes_in_order`; `files_of_two_log_forms_after_a_stop`; `relink_keeps_every_answer`, before and after a merge of an old with a new segment; `an_older_build_is_refused_after_a_local_upgrade_with_no_upload`; `magpie-stress upgrade-crash` (a kill at every state). The fixtures: `apart-drop`, `apart-delete`, `nolog`, `pieces`.
+
+## B13. What must be measured before a promise (all OPEN, all "not measured")
+
+On the 10 M span store of the scale harness: a rebuild (the time of each state, spans per second, peak memory by `phys_footprint`, peak disk); the same with pieces; a relink against the number of files; the first upload after a rebuild; the time a store takes no writes, and what an OpenTelemetry sender does in that time; how long a second build after a crash takes.
+
+---
+
+## Not covered, backlog (ANU-81)
+
+One line each. No mechanism.
+
+- A store of a build before release 1 (schema 12 and lower without a record): `export` with that build, `magpie-server import` with the new one.
+- A log record of 124 to 126 levels, and a span of more than 64: only a build before the depth rule made them; release 1 takes 64 (`json::MAX_JSON_DEPTH`).
+- Fixtures of schema 9, 10 and 11 moved by hand: formats that were never published.
+- An undo with no later write is taken by `prepare` (equal `wal_seq`): nothing is lost; the words of B9 are right, version 1 was not.
+- A relink that adds a number column: readers of that column need `column_opt` (C5).
+- `text_bytes` and `spans` of the payload are not the same after a rebuild: sizing only.
+- `Index::validate_checksum` checks managed files that `meta.json` names, not every file.
+- A delete by filter whose call did not return before an upgrade is not done; the report says so (B7).
+- A store or a record changed by hand; a file in `wal/` put there by hand (the open refuses it, L2).
+- Writes during a rebuild; a build taken up again after a crash; a rebuild of `traces/` alone; a conversion back.
+- A reader of a newer build on an older store; tenants with S3 (not built today).
+- Windows, and file systems where a lock, a rename, a link or a flush is not what it is on a local disk (D97).
+- A Tantivy that no longer reads the format of a supported source.
+- A second kind of number (features).
+- A real power cut on APFS and on Linux for the order of B4 and B9.
+
+## Decisions for PLAN.md when part A is built
+
+1. Every span document has a write number; a pick among copies ends with the lower number; the summary keeps the number of the source of each preview; a document written again keeps its number.
+2. One compatibility number (`SCHEMA_VERSION`), in the record `store.json` and in both payloads; release 1 opens R and nothing else.
+3. The door: before any change, on every way in, also in `prepare`, `restore` and the reader; a new store only in an empty folder.
+4. The form of a log file is its name; an unknown name in `wal/` stops the open.
+5. A delete that changed something is committed before its call returns.
+6. The three release fixtures and the test `a_later_build_keeps_the_release_fixtures`; an expected answer changes only by a decision.
+
+## Open questions for a review
+
+1. **The write number against the rule on values.** The number costs a column on every span; its bytes are not measured. Is 0.1 point the right stop rule, and is the fallback acceptable with its two copies of one order?
+2. **`write_no` is a column only.** Every path that writes a span document again must copy it by name. Would `FAST | STORED` be safer (a copy of the stored fields carries it), for more bytes?
+3. **The number in two places** (the record, the payloads), with the rule "the record is never below a payload". Is there a path of release 1 where a payload could be above the record?
+4. **The probe object** of `prepare` is written after the first manifest passed the door. On an empty prefix there is no manifest: the probe is then the first write, with only the local door before it. Right?
+5. **L2** refuses an unknown name in `wal/`. Can a tool or a file system put a name there that a user did not (a `.DS_Store`)? Then a store does not open.
+6. **A delete by filter in a tail is dropped at an upgrade** (B7). The proof stands on L3. Is there a path where a delete that matched returns before both commits?
+7. **Three fixtures.** Is `apart` after a plain commit enough for release 1, or must a drop and a delete that are apart be release fixtures too?
+8. **`export` in the order of the write numbers** holds 8 bytes more for each row of an open segment. It is not on disk, so it can leave gate T. Should it?
+9. **Summaries in `expected-traces.jsonl`:** a later build that changes a summary rule on purpose must change an expected file by a decision. Is that the contract that is wanted?
+
+## What I did not check
+
+- **The reproducer of the pieces review** and my shorter form of it: not run. That Tantivy gives `stored_texts` the larger segment first is the review's reading of `segment_updater.rs`; I did not read it. So the test runs both orders.
+- **How Tantivy packs a column of rising numbers:** not read, not measured. The disk cost of `write_no` is OPEN.
+- **`Least::remove`** (`trace.rs`) with the number in the key, for copies that go together: read only in part.
+- **`Store::trace_spans`** (`count_and_page` in `query.rs`): how it orders copies with one key was not read.
+- **`bench/SPEC.md`:** whether a check of the benchmark names a rule that the write number changes. Read: Q13, Q22, Q23; their ties do not name copies.
+- **Tantivy:** the merger for a segment that lacks a field (the review read it: `inverted_index_plugin.rs`, `columnar/merge/mod.rs`, `store/plugin.rs`; I did not); the form of `meta.json` across Tantivy versions.
+- **`crates/server/src/tenants.rs`**, the bindings (Node, Python): not read.
+- **The cleanup (`gc`) of the S3 writer:** not read.
 - **Nothing was run.** No number in this document is a result.
