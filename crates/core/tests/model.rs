@@ -4894,7 +4894,7 @@ fn model_rebuild() {
     let docs = [0, 1].map(|i| REBUILT_DOCS[i].load(Ordering::Relaxed));
     eprintln!("model_rebuild, documents compared with the control store's as they are (no pieces): {}; in their whole form (with pieces): {}", docs[0], docs[1]);
     print_read_back("model_rebuild");
-    let (done, seen) = print_pieces("model_rebuild");
+    print_pieces("model_rebuild");
     print_drops("model_rebuild");
     print_deletes("model_rebuild");
     if std::env::var_os("MODEL_SEED").is_none() {
