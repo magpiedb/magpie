@@ -3737,3 +3737,99 @@ With the switch off and no log: 837 to 850 MiB old, 840 to 846 MiB new. On `smal
 **What is decided (D110).** Change 3a-1 goes to `main`. With the switch off (every build that a user can have) nothing is slower and nothing takes more memory. With the switch on, the loss is the cost of making a record, and its remedy is in the code that makes a record (`Wal::encode`), not in what this change built: a cheaper record helps every store with a log too. That work is ANU-80: first find the cause of the peak memory, then the time (one checksum pass in place of two; the buffer at its size at once; a faster search for the bytes that need an escape, with the same bytes as today). It comes before gate 3b. The rule stays for gate 6: pieces do not become the default for a store with no log while its load of `heavy` is more than 5% slower than `main`.
 
 **Limits.** One machine, one session. `heavy` has 3 rounds. The sample is one run. `heavy` with a log is one run for old and new, so its two times are no comparison. `real-*` data sets were not loaded here.
+
+## F64. A record of the write log: the 2.7 GiB peak was memory that the program had given back and the allocator of the system kept; a record is now held in blocks of at most 1 MiB (ANU-80)
+
+**Status: BUILT and TESTED. NOT TIMED YET** (the timed run needs a quiet machine: `results/anu80/timed.sh`). Date: 2026-12-02. Base: `main` at `0add860`. One machine (macOS 26.5, Apple silicon, 24 GB of memory), NOT quiet: another helper built and ran tests the whole time. So every time in this section is "for the direction only", and no number here is a result of a timed run. The memory numbers are of single runs. Raw files: `results/anu80/` (its README says what each file is).
+
+**The question** (F62, the timed run; D110). A load of `heavy` (126,502 spans, 4.76 GB of JSON lines, batches of 1,000 spans: a record of about 37 MB for each batch) peaks at 0.8 GiB when no record is made, and at 2.7 GiB when one is: with a write log, and with the spool. The record is one buffer that is freed after the append. That does not explain 1.9 GiB.
+
+**The cause: the memory was not in use. The program had given it back, and the allocator of the system kept it.**
+
+A record was one `Vec` that started at 16 bytes and grew by doubling. For 37 MB that is a chain: the buffer is asked for again at 1, 2, 4, 8, 16, 32 and 64 MiB, and each time the allocator can give a new block, copy the bytes and take the old block back. The allocator of macOS does not give a big block back to the system at once. It keeps it for a later request (`vmmap` names these blocks `MALLOC_LARGE (empty)`), and their pages stay in the memory of the process. The chain of the next batch did not get those blocks: the kept blocks grew to 2 GiB and more.
+
+The proof, each step measured:
+
+1. **Reproduced.** `CUT=1 MAGPIE_DURABILITY=os bench/magpie/run.sh heavy zstd9-b1048576` at `0add860`: peak 2,766 MiB (`before/run-cut-os-*.json`; F62 had 2,723 MiB).
+2. **The bytes in use against the memory of the process.** A scratch build of the bench with an allocator that counts (every `alloc`, `realloc` and `dealloc`; `scratch.diff`), a sample of the process every 50 ms, and `vmmap -summary` every 6 s (`before/probe-*.txt`, `before/vmmap-*.txt`). The load of `heavy` alone:
+
+| Case | Most bytes in use at one moment | Peak resident memory | `MALLOC_LARGE (empty)`, the largest sample: virtual / resident | Blocks grown to 1 MiB or more (`realloc`) |
+|---|---|---|---|---|
+| no record (the cut switch off, no log) | 256 MiB | 843 MiB | 20.5 / 19.5 MiB | 145 |
+| a write log, the switch off (what every store with a log does) | 300 MiB | **2,841 MiB** | 2.9 / 2.0 GiB | 923 |
+| a write log, the cut on | 273 MiB | 2,233 MiB | 2.0 / 1.4 GiB | 930 |
+| the spool (the cut on, no log) | 272 MiB | 2,043 MiB | 1.7 / 1.3 GiB | 930 |
+| a write log, the cut on, `MallocLargeCache=0` (the allocator keeps no big block) | 272 MiB | **770 MiB** | none | 930 |
+| a write log, the cut on, batches of 100 spans (records of 3.7 MB) | 203 MiB | 1,007 MiB | 252 / 161 MiB | 3,748 |
+| a write log, the cut on, batches of 4,000 spans (records of 150 MB) | 573 MiB | 2,235 MiB | 1.1 / 1.0 GiB | 458 |
+
+   The program never has more than 300 MiB in use with batches of 1,000 spans. The rest of the peak is in blocks that it gave back. A record adds about 6 steps of growth of 1 MiB or more to each batch ((930 - 145) / 127 batches). (`vmmap` looks every 6 s, so its largest sample is not the peak; the footprint of the process, `phys_footprint`, counts these blocks too: 1.5 to 2.4 GiB at its largest sample.)
+3. **With the cache of the allocator off, the peak is gone**: 770 MiB, with the same code and the same 930 steps of growth. `MallocLargeCache=0` is a switch of the allocator of macOS for a test like this one. It is not a remedy.
+4. **The buffer alone gives the same picture**, in a program that does nothing else (`alloc-bench` in `scratch.diff`: 127 buffers of 35 to 39 MB, each filled 37 KB at a time and given back; `before/alloc-bench.txt`):
+
+| How the buffer is made | Most bytes in use | Peak resident memory | With a second thread that asks for blocks of 1 MiB and gives them back |
+|---|---|---|---|
+| by doubling from 16 bytes (the old code) | 72 MiB | **2,300 MiB** | 2,358 MiB |
+| one buffer at its exact size at once | 37 MiB | 222 MiB | 274 MiB |
+| blocks of 1 MiB | 38 MiB | 81 MiB (41 in an earlier run) | 143 MiB |
+| by doubling, `MallocLargeCache=0` | | | 94 MiB |
+
+5. **The size of the batch** (the last two rows of the table of step 2): with records of 3.7 MB the kept blocks are 0.25 GiB at their largest sample, with 37 MB 2 GiB, with 150 MB 1.1 GiB. Why less with the largest records: not looked into.
+
+Not looked into: WHY the allocator does not give the kept blocks to the next chain (its source was not read). The table of step 4 shows that it does not. Not measured: Linux. The allocators there give big blocks back to the system in another way; the peak can be absent there. The fix does not depend on the answer: it asks for less.
+
+**What it means.** This was not a matter of pieces. Every store with a write log on macOS had it, since the log is in the engine: the second row of the table is the product with its normal settings and a log. It is not a leak: the kept blocks were never over 2.0 GiB resident in a sample, and they go down again within one load (the samples of one load go up and down). But a process that the system counts at 2.8 GiB while it uses 0.3 GiB is a process that an operator, or a limit on memory, takes for 2.8 GiB.
+
+**The fix (D120).** The bytes of a record are held in blocks of at most 1 MiB (`wal::Bytes`), never in one buffer. Every block but the last one has 1 MiB. The last one grows as a `Vec` does, up to 1 MiB, so a record of one small span asks for no more than before. Nothing is copied when a record grows, blocks of one size are used again, and a record holds at most one block more than its bytes. `Wal::append` writes block after block. **The bytes in the file are the bytes of before**: the same header, and the JSON that `serde_json` writes (`a_record_of_spans_is_coded_span_by_span`, `a_record_has_the_bytes_of_main_and_a_record_of_main_reads_back`, `a_record_of_many_blocks_goes_through_the_log`). No change of the format, of the spool (the same record, D104), of an option or of the public API; no new dependency and no new feature of one. `Store::record`, `Store::submit` and `Front::append` did not need a change.
+
+A span can now lie over the edge of two blocks. Its checksum is made from a mark of where the span starts (`Bytes::mark`, `crc_from`). The blocks of the product are larger than every record of the model test and of the crash test, so a test switch makes them small: `testing::RECORD_BLOCK` (`MAGPIE_TESTING_RECORD_BLOCK=<bytes>` for a whole process). Two seeds in five of the model test have blocks of 64 or 700 bytes, and the crash test was run with blocks of 64 bytes.
+
+**After the fix.** The same loads of `heavy`, the code of this change:
+
+| `bench/magpie/run.sh heavy zstd9-b1048576`, `peak_rss_bytes` of the load | Before | After |
+|---|---|---|
+| a write log, the cut on (`CUT=1 MAGPIE_DURABILITY=os`) | 2,766 MiB | **889 MiB** |
+| a write log, the switch off (`MAGPIE_DURABILITY=os`) | 2,841 MiB (the probed load; no run of `run.sh` before) | **957 MiB** |
+| the spool (`CUT=1`, no log: the case of D110) | 2,720 to 2,778 MiB (F62, three rounds) | **899 MiB** |
+| no record (the switch off, no log) | 837 to 850 MiB (F62) | not run again with `run.sh`; the probed load: 843 MiB before, 931 MiB after |
+
+Every answer of the three runs was checked (22 of 22 each; `after/run-*.json`). And the probed loads again (`after/probe-*.txt`, `after/vmmap-*.txt`), before -> after:
+
+| Case | Most bytes in use | Largest footprint of a sample | Peak resident memory | `MALLOC_LARGE (empty)`, the largest sample, resident | Blocks grown to 1 MiB or more |
+|---|---|---|---|---|---|
+| no record | 256 -> 257 MiB | 346 -> 303 MiB | 843 -> 931 MiB | 19.5 -> 25.8 MiB | 145 -> 145 |
+| a write log, the switch off | 300 -> 274 MiB | 2,431 -> 397 MiB | 2,841 -> 915 MiB | 2.0 GiB -> 28.7 MiB | 923 -> 272 |
+| a write log, the cut on | 273 -> 260 MiB | 1,840 -> 246 MiB | 2,233 -> 1,137 MiB | 1.4 GiB -> 33.2 MiB | 930 -> 277 |
+| the spool | 272 -> 257 MiB | 1,546 -> 358 MiB | 2,043 -> 890 MiB | 1.3 GiB -> 37.3 MiB | 930 -> 277 |
+
+The blocks that the allocator keeps are down from 1.3 to 2.0 GiB to under 40 MiB, the same as with no record. The peaks of `run.sh` with a record (889 to 957 MiB) are now about the peak with no record (837 to 850 MiB in F62; 843 and 931 MiB in the two probed loads with no record, which do the same work before and after). One probed load is higher (1,137 MiB, a log and the cut on), and that is not the heap: at its sample with the most resident memory the footprint is 194 MiB of 1,136 MiB; the rest is pages of the files of the store that the process has mapped (`docs/agents/lessons.md`: the resident memory counts them). The 130 steps of growth that a record still adds (277 against 145) are one for each batch: the first block as it reaches 1 MiB.
+
+**Checked** (the code of the commit; the machine was busy, so no time is taken from these runs): `cargo test --release -p magpiedb -- --test-threads=4`: 247 passed, 0 failed, 11 ignored; the same with `MAGPIE_TESTING_CUT_TEXTS=1`: 247, 0, 11; the same with `MAGPIE_TESTING_RECORD_BLOCK=64` (every log record of the suite in blocks of 64 bytes): 247, 0, 11. The unit tests of `wal.rs` in a debug build: 14 passed. `cargo test --release -p magpie-server`: 62 passed, 0 failed (9 tests of S3 skipped: no MinIO on this machine). `cargo check --workspace --all-targets`: 0 warnings. `bench/magpie/run.sh dev zstd9-b1048576` and `... live`, each with no log and with `MAGPIE_DURABILITY=os`: every answer right. `magpie-stress crash --n 20`, with `--durability os` and with `disk`, each with the blocks of the product and with `MAGPIE_TESTING_RECORD_BLOCK=64`: 4 runs, 80 kills, 0 answered writes lost (of 1,026, 971, 784 and 634). That the crash test has the small blocks was checked with a planted bug (the append writes only the first block of a record): with blocks of 64 bytes the crash test fails at its first kill, and with the blocks of the product it PASSES, because none of its records has two blocks (`crash-planted.txt`). After a change of this code, the run with small blocks is the one that counts.
+
+**The tests**, each seen to fail:
+
+- `tests/record_memory.rs` (a file of its own: it has an allocator that counts what the thread of the caller asks for). One `Store::write` of 100 spans of 130 KB, a record of 13 MB: with a write log, and with the spool, no block over 1 MiB is asked for, and the record asks for at most 3 MiB more than its bytes in all. It is a count, not a memory number of the process. **On the code of `0add860` it fails**: "a write with a log asked for a block of 15094656 bytes: the record of 13079533 bytes is not in blocks of 1 MiB".
+- `wal.rs`: `the_bytes_of_a_record_are_in_blocks` (the sizes of the blocks, what a record holds, the checksum from every mark, with the block size of the product and with 64, 16 and 1 byte); `a_record_of_many_blocks_goes_through_the_log` (a record of 3 MB and records in blocks of 64 and 1,000 bytes: the bytes in the file, the place and the checksum of each span, the read-back by reference, the replay, the place of the next record); `no_record_follows_an_append_that_failed` also with small blocks.
+- The model test (`testing::READ_BACK` is on for every store there: each pending span is read back by its reference and compared).
+
+**Planted bugs** (`results/anu80/plant.py`, `results/planted-bugs-anu80.jsonl`): 14, each one or two edits of `wal.rs`, **all caught**. The fix taken out (a block with no size limit, which is the old buffer) fails `record_memory` and the unit tests. A block that starts empty and doubles fails `record_memory` only: by its count of all the bytes asked for. The bugs of a record in many blocks (a byte lost at an edge, the append of the first block only, the blocks in the wrong order, the place of the next record, the checksum over an edge, the header in the last block, the place of a span) fail the unit tests and both seeds of the model test that have small blocks. One bug, the length of the last block in the header, passed those two seeds and failed the unit test; the whole file `tests/model.rs` was then run on it by hand, and 7 of its tests fail (a crash copy has a write less). Bugs 1 to 3 ran the whole `model_small`; 4 to 14 ran two seeds of it, because the whole test took 4 minutes for each bug on the busy disk.
+
+**The time: NOT TIMED YET.** `results/anu80/timed.sh <new> <old>` is the run for a quiet machine (old = `main` at `4adb084`): `small` and `heavy`, each with a write log and the switch off, and with the cut on and no log (the spool: the case of D110 that was 5.3% over); the load seconds and the peak memory of each round in one table. What was seen so far, **for the direction only** (a busy machine, other disk flushes; best of 9 to 11 runs of a row, and one row still differs by 10% and more from run to run):
+
+- `Wal::encode` itself, the old code against the new, back to back (`encode-real.txt`: best of 11 runs, two rounds, with and without references). 150 MB of spans of `heavy` in records of 37 MB: old 55.7 to 59.7 ms, new 45.0 to 48.6 ms, about 0.8 of the time. 60 MB of spans of `small` in records of 1.5 MB: old 26.3 to 29.4 ms, new 27.6 to 29.8 ms, and one row of 37.0 ms. Records of ONE span: for `small` old 37.8 to 41.0 ms and new 40.3 to 43.7 ms (about 5% more: 60 ns for a record), for `heavy` old 50.0 to 54.2 ms and new 49.2 to 53.8 ms. So: a big record is faster to make, a record of small spans about the same, a record of one small span a little slower. The timed run must show what is left of each in a load.
+- Why a big record is faster to make: the old buffer got its 37 MB in pages that the process had not touched, for each record again: about 2,300 to 2,900 page faults for each record of 37 MB, counted (`encode-bench-heavy-1000.txt`, the column of page faults: 9,267 to 11,473 for 4 records); a buffer at its size, and the blocks, are used again: 0 to 300 in the rows that give each record back before the next one is made. (The rows that keep every record of the round, to check its bytes against the old code, fault in pages for all of them: up to 1,885.)
+- A copy of the new code in the scratch bench was once clearly SLOWER than the old code, in one build, in four data cases (its output was not kept: no number of it here). The next builds of the same copy, and `Wal::encode` itself, did not show it again, and the page faults of the copy were 0. The cause was not found. It is one more reason why only the timed run can say what the change does to a load.
+
+**Measured and NOT built** (the scratch bench, copies of the code, for the direction only; `encode-bench-*.txt`):
+
+| Candidate | `heavy`, records of 37 MB | `small`, records of 1.5 MB | What was done |
+|---|---|---|---|
+| The buffer at its size at once | 0.74 of the time of the old code with no references, 0.98 with | 0.96 and 0.97 | not built as it is: the size is not known before the JSON is made. The blocks give the same (0.75 and 0.82; 1.06 for `small`) with no size to know (D120) |
+| One checksum pass in place of two (`crc32fast::Hasher::combine`) | 0.87 to 1.05 of the time with two passes; a whole pass is 2.0 ms of 48 to 64 ms | 1.04 to 1.21: slower | NOT built (D121) |
+| A search of 8 bytes at a time for the bytes of a text that need an escape, the same bytes out (checked against `serde_json` for every text of the run) | the texts of the records: 44.8 ms with `serde_json`, 14.5 ms: 3.1 times faster; about 60% of the making of a record | 16.6 ms against 7.8 ms: 2.1 times; about 30% | NOT built: it needs a hand-written copy of how a `Span` is written. OPEN, for Anurag (D122) |
+
+For records of ONE span (`encode-bench-*-1.txt`) the copy of the blocks is 1.07 to 1.10 of the time of the old code, and a buffer at its size 0.71 to 0.97 (why the blocks cost more there was not looked into). `Wal::encode` itself was about 1.05 for one span of `small` and the same for one span of `heavy` (above).
+
+The third row in words: `serde_json` looks at one byte of a text at a time. In `heavy` one byte in 7,689 needs an escape, in `small` one in 324, so nearly all of that work finds nothing. But `serde_json` gives no place to put another search in: the faster way is a second writer of the format of the log, whose bytes must be the bytes of `serde_json` for every span that can exist. F62 has what two readers of one format cost. What it could give a load: in the sample of F62 the `serde_json` part of a record was 525 ms of 18.7 s of the load of `heavy`, about 3%; two thirds of that is about 2% of the load.
+
+**Limits.** One machine, macOS only; Linux not measured. The machine was busy: no time here is a result. Each memory number is one run (before the fix, the peak of the spool was 2,043 MiB in the probed load and 2,720 to 2,778 MiB in the three rounds of F62). The cause is proven by what the allocator does (kept blocks, the switch that turns them off, the buffer alone); why it keeps the blocks of a chain away from the next chain was not looked into. `real-*` data sets were not loaded.
