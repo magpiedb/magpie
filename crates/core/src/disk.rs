@@ -635,7 +635,8 @@ fn reindex() {
 /// `_field_presence` is a u64 field with `INDEXED` (so with fieldnorms) and one term for each field that is indexed
 /// and not fast and that the span has (doc_mapper_impl.rs, field_presence.rs); the doc store is zstd level 8 in
 /// blocks of 1,000,000 bytes (quickwit-config index_config/mod.rs). Merged into one segment, as the one split of the
-/// Quickwit run on `small` (`results/quickwit-default-small.json`). Delete DISK_WORK after it.
+/// Quickwit run on `small` (`results/quickwit-default-small.json`). `DISK_TOKENIZER=magpie`: `input`, `output` and `error`
+/// with this store's analyzer (`tokenizer::analyzer`) in place of Quickwit's `default`. Delete DISK_WORK after it.
 #[test]
 #[ignore]
 fn rival() {
@@ -669,10 +670,16 @@ fn rival() {
     let (input_tokens, output_tokens) = (b.add_u64_field("inputTokens", tokens.clone()), b.add_u64_field("outputTokens", tokens));
     std::fs::create_dir_all(&work).unwrap();
     let mut index = tantivy::Index::create_in_dir(&work, b.build()).unwrap();
-    index.tokenizers().register("default", TextAnalyzer::builder(SimpleTokenizer::default()).filter(RemoveLongFilter::limit(255)).filter(LowerCaser).build());
+    // DISK_TOKENIZER=magpie: the text fields with this store's analyzer instead (the cost of the tokenizer alone).
+    let ours = std::env::var("DISK_TOKENIZER").is_ok_and(|t| t == "magpie");
+    let quickwit = TextAnalyzer::builder(SimpleTokenizer::default()).filter(RemoveLongFilter::limit(255)).filter(LowerCaser).build();
+    index.tokenizers().register("default", if ours { crate::tokenizer::analyzer() } else { quickwit });
     index.settings_mut().docstore_compression = Compressor::Zstd(ZstdCompressor { compression_level: Some(8) });
     index.settings_mut().docstore_blocksize = 1_000_000;
-    let mut w: tantivy::IndexWriter = index.writer_with_num_threads(2, 1 << 30).unwrap();
+    // One thread: the spans stay in the order of the file in one run of segments (two threads take every other
+    // batch, and a trace is then cut over two segments: its repeats are no longer in one block). One process of
+    // Quickwit's indexer reads its file in order.
+    let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 1 << 30).unwrap();
     w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
     let mut r = io::BufReader::with_capacity(8 << 20, std::fs::File::open(&data).unwrap());
     let (mut line, mut spans) = (String::new(), 0u64);
@@ -709,7 +716,7 @@ fn rival() {
     let by_file = files(Path::new(&work));
     out(&json!({
         "what": "The spans of a data set in one Tantivy 0.27 index with the doc mapping of bench/quickwit/index.yaml and Quickwit 0.9.3's settings (crates/core/src/disk.rs, test `rival`, F71). Not Quickwit: word lists are FST here, sstable in Quickwit; no split footer or hot cache. No times.",
-        "data": data, "spans": spans, "segments_merged": ids.len(),
+        "data": data, "spans": spans, "segments_merged": ids.len(), "tokenizer": if ours { "magpie" } else { "quickwit default" },
         "disk_bytes": by_file.values().sum::<u64>(), "files": by_file,
         "tantivy": usage(&searcher),
     }));

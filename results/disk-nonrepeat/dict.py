@@ -15,7 +15,8 @@ Method:
   dictionary; Tantivy adds 4 bytes (the length) to each block in both cases.
 - Net saving = plain - (with the dictionary) - the dictionary bytes (stored once).
 
-Usage: /tmp/magpie-dict-venv/bin/python -I dict.py <work dir> <out.json> <label> [span levels, default 9]
+Usage: /tmp/magpie-dict-venv/bin/python -I dict.py <work dir> <out.json> <label> [span levels, default 9] [span dict sizes]
+With the dict sizes given: only the span blocks of 1 MiB at those levels and sizes (no small blocks, no summaries).
 """
 import hashlib
 import json
@@ -146,10 +147,16 @@ def main():
         "what": "F71: zstd with a trained dictionary on the doc store blocks, offline (results/disk-nonrepeat/dict.py). Bytes and counts only. Train and test are disjoint trace-hours (about 1 in 10 trace-hours trains). Blocks of the TEST documents by Tantivy 0.27's rule; plain = zstd at the level alone; net = plain - with the dictionary - the dictionary bytes. python-zstandard bundles zstd 1.5.6; the store's Tantivy uses zstd 1.6.0 (zstd-sys 2.2.0): compare plain and with-dictionary inside this file, not with the .store files.",
         "label": label, "zstandard": zstd.__version__, "zstd_lib": ".".join(map(str, zstd.ZSTD_VERSION)),
     }
+    only = [int(x) for x in sys.argv[5].split(",")] if len(sys.argv) > 5 else None
     spans = read_docs(f"{work}/spans.docs")
-    arms = [(1 << 20, lvl, [16384, 65536, 112640, 262144, 1 << 20]) for lvl in span_levels] + [(65536, 9, [112640]), (16384, 9, [112640])]
-    arm("spans", spans, arms, out)
+    arms = [(1 << 20, lvl, only or [16384, 65536, 112640, 262144, 1 << 20]) for lvl in span_levels]
+    arm("spans", spans, arms if only else arms + [(65536, 9, [112640]), (16384, 9, [112640])], out)
     del spans
+    if only:
+        with open(out_path, "w") as f:
+            json.dump(out, f, indent=1)
+            f.write("\n")
+        return
     traces = read_docs(f"{work}/traces.docs")
     arm("traces", traces, [(16384, 3, [16384, 65536, 112640, 262144])], out)
     with open(out_path, "w") as f:

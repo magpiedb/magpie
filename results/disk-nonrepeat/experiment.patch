@@ -1,8 +1,8 @@
 diff --git a/crates/core/src/span.rs b/crates/core/src/span.rs
-index 218d976..e06d01f 100644
+index 218d976..9b62697 100644
 --- a/crates/core/src/span.rs
 +++ b/crates/core/src/span.rs
-@@ -649,20 +649,24 @@ fn before_pieces() -> SchemaBuilder {
+@@ -649,20 +649,28 @@ fn before_pieces() -> SchemaBuilder {
          .set_stored();
      let stored = TextOptions::default().set_stored();
  
@@ -10,6 +10,10 @@ index 218d976..e06d01f 100644
 +    // the number and bool fields without fieldnorms (no query of the store scores).
 +    let no_norms = std::env::var_os("MAGPIE_EXP_NO_NORMS").is_some_and(|v| v == "1");
 +    let ix = || if no_norms { NumericOptions::default().set_indexed() } else { NumericOptions::from(INDEXED) };
++    // MAGPIE_EXP_RANGE_COLUMNS=1: the fields that only a RangeQuery reads (Tantivy 0.27 answers a range on a fast
++    // field from the column, range_query.rs) are not indexed: columns (and stored) only.
++    let range_columns = std::env::var_os("MAGPIE_EXP_RANGE_COLUMNS").is_some_and(|v| v == "1");
++    let rx = || if range_columns { NumericOptions::default() } else { ix() };
      let mut b = Schema::builder();
 -    b.add_u64_field(f::DOC_TYPE, INDEXED | FAST);
 +    b.add_u64_field(f::DOC_TYPE, ix() | FAST);
@@ -26,11 +30,11 @@ index 218d976..e06d01f 100644
          b.add_text_field(name, exact.clone());
      }
 -    b.add_i64_field(f::STARTED_AT, INDEXED | FAST | STORED);
-+    b.add_i64_field(f::STARTED_AT, ix() | FAST | STORED);
++    b.add_i64_field(f::STARTED_AT, rx() | FAST | STORED);
      b.add_i64_field(f::ENDED_AT, FAST | STORED);
      b.add_u64_field(f::DURATION_MS, FAST);
      b.add_u64_field(f::INPUT_TOKENS, FAST | STORED);
-@@ -670,7 +674,7 @@ fn before_pieces() -> SchemaBuilder {
+@@ -670,7 +678,7 @@ fn before_pieces() -> SchemaBuilder {
      b.add_u64_field(f::TOTAL_TOKENS, FAST); // derived at write time (D3): sums and sorts need one column
      b.add_u64_field(f::COST_NANOS, FAST | STORED);
      b.add_text_field(f::STATUS, stored.clone());
@@ -39,16 +43,16 @@ index 218d976..e06d01f 100644
      b.add_text_field(f::ERROR, text.clone());
      b.add_text_field(f::INPUT, text.clone());
      b.add_text_field(f::OUTPUT, text);
-@@ -691,7 +695,7 @@ fn before_pieces() -> SchemaBuilder {
+@@ -691,7 +699,7 @@ fn before_pieces() -> SchemaBuilder {
      }
  
      b.add_text_field(f::TR_ID, term_only.clone());
 -    b.add_i64_field(f::TR_STARTED_AT, INDEXED | FAST);
-+    b.add_i64_field(f::TR_STARTED_AT, ix() | FAST);
++    b.add_i64_field(f::TR_STARTED_AT, rx() | FAST);
      b.add_i64_field(f::TR_ENDED_AT, FAST);
      b.add_u64_field(f::TR_DURATION_MS, FAST);
      for name in [f::TR_ROOT_SPAN_ID, f::TR_NAME, f::TR_USER, f::TR_SESSION] {
-@@ -702,7 +706,7 @@ fn before_pieces() -> SchemaBuilder {
+@@ -702,7 +710,7 @@ fn before_pieces() -> SchemaBuilder {
      {
          b.add_u64_field(name, FAST);
      }
@@ -57,12 +61,12 @@ index 218d976..e06d01f 100644
      b.add_text_field(f::TR_FACTS, term_only.clone());
      for name in [f::TR_INPUT, f::TR_OUTPUT, f::TR_INPUT_FROM, f::TR_OUTPUT_FROM] {
          b.add_text_field(name, stored.clone());
-@@ -711,21 +715,21 @@ fn before_pieces() -> SchemaBuilder {
+@@ -711,21 +719,21 @@ fn before_pieces() -> SchemaBuilder {
      b.add_text_field(f::SC_KEY, term_only.clone());
      b.add_text_field(f::SC_SPAN_ID, exact.clone());
      b.add_text_field(f::SC_NAME, exact.clone());
 -    b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
-+    b.add_f64_field(f::SC_VALUE, ix() | FAST | STORED);
++    b.add_f64_field(f::SC_VALUE, rx() | FAST | STORED);
      b.add_text_field(f::SC_LABEL, exact.clone());
      b.add_text_field(f::SC_SOURCE, exact.clone());
      b.add_text_field(f::SC_COMMENT, stored.clone());
@@ -70,7 +74,7 @@ index 218d976..e06d01f 100644
      b.add_text_field(f::CM_UNDO, stored);
      b.add_text_field(f::RU_KEY, term_only.clone());
 -    b.add_i64_field(f::RU_HOUR, INDEXED | FAST);
-+    b.add_i64_field(f::RU_HOUR, ix() | FAST);
++    b.add_i64_field(f::RU_HOUR, rx() | FAST);
      for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
          b.add_u64_field(name, FAST);
      }
@@ -78,11 +82,11 @@ index 218d976..e06d01f 100644
          b.add_text_field(name, column.clone());
      }
 -    b.add_i64_field(f::SS_STARTED_AT, INDEXED | FAST);
-+    b.add_i64_field(f::SS_STARTED_AT, ix() | FAST);
++    b.add_i64_field(f::SS_STARTED_AT, rx() | FAST);
      b.add_i64_field(f::SS_ENDED_AT, FAST);
      for name in [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS] {
          b.add_u64_field(name, FAST);
-@@ -1044,7 +1048,8 @@ impl Fields {
+@@ -1044,7 +1052,8 @@ impl Fields {
          // `r_piece` is one set of terms for the span: each pointer piece once.
          pointers.into_iter().for_each(|n| out.add_u64(self.r_piece, n));
          for (which, t) in texts.iter().enumerate() {

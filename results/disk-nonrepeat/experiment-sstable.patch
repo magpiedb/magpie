@@ -1,0 +1,11 @@
+--- a/Cargo.toml	2026-12-03 01:17:59
++++ b/Cargo.toml	2026-12-03 01:41:57
+@@ -9,7 +9,7 @@
+ license = "Apache-2.0"
+ 
+ [workspace.dependencies]
+-tantivy = { version = "=0.27.0", features = ["zstd-compression"] }
++tantivy = { version = "=0.27.0", features = ["zstd-compression", "quickwit"] }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = { version = "1", features = ["float_roundtrip"] } # exact f64 round trip: the write log stores numbers as JSON
+ 
