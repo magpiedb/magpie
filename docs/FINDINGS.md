@@ -4037,6 +4037,17 @@ Planted bugs: two more (15: the gate of the feature taken out; 16: the hook of b
 
 **Checked after the fixes** (`ccdb377`, a clean tree; the machine was busy, no time taken): `cargo test --release -p magpiedb -- --test-threads=4`: 248 passed, 0 failed, 11 ignored; the same with `--features test-record-blocks` and `MAGPIE_TESTING_RECORD_BLOCK=64`: 248, 0, 11; `cargo test --release -p magpie-server`: 62 passed, 0 failed (9 tests of S3 skipped: no MinIO); `cargo check --workspace --all-targets`: 0 warnings; `bench/magpie/run.sh dev zstd9-b1048576`: 22 of 22 answers right, `... live`: 12 of 12. Not run here: the self-test of `release-check.sh` (three release builds of the Node binding; its CI job runs it), the crash test with `--durability disk`, the Node and Python packages.
 
+**The timed run (2026-12-02, after the merge; `results/anu80/timed/`: `plan.txt`, `run.log`, `table.md` and the 32 result files).** `results/anu80/timed.sh` on the branch at `f72eb36` (the code that `main` has since `5cb7676`) against `main` at `4adb084` (before 3a-1), one machine, AC power, no build, no test and no other agent during the run (each START line has `builds=0`); `small` 5 rounds and `heavy` 3 rounds, old and new back to back in each round; all 32 planned loads ended with 0 and every one of the 22 answers was right in each (the script's report prints a table only then). The median of the ratios new/old over the rounds, with the best and the worst:
+
+| Data set | Case | Rounds | New / old, load seconds | New / old, peak memory |
+|---|---|---|---|---|
+| `small` | the switch off, with a write log (`MAGPIE_DURABILITY=os`) | 5 | 0.994 (0.934 to 1.026) | 0.987 (0.977 to 0.997) |
+| `small` | the cut on, no write log (new: the spool) | 5 | 1.015 (1.004 to 1.059) | 0.979 (0.971 to 0.985) |
+| `heavy` | the switch off, with a write log | 3 | 0.963 (0.926 to 0.979) | **0.318** (0.314 to 0.321): 2,743 to 2,822 MiB old, 871 to 905 MiB new |
+| `heavy` | the cut on, no write log | 3 | **1.026** (1.021 to 1.076) | 1.035 (1.034 to 1.086): 800 to 811 MiB old, 828 to 869 MiB new |
+
+**What is decided.** The case of D110 (`heavy` with the cut on and no log, 1.053 in F62, over the rule of 5%) is now 1.026 by the median: under the rule, **D110 is closed**. Its worst round is 1.076. A store with a write log now loads `heavy` with a third of the peak memory of `4adb084` and is not slower. D122 (a faster writer of the texts that need an escape, about 2% of the load of `heavy`) is not needed for the rule: not built. Limits: one machine, one session; `small` 5 and `heavy` 3 rounds; "the cut on" is the test switch of that time (since change 3b-2 the option `pieces`, which this run did not time); peak memory is the bench's `peak_rss_bytes`.
+
 ## F65. Very deep JSON at the doors of the server and the packages (ANU-79): the stack of each thread; a debug build of the server and of the Node package stopped; one door for every text
 
 **Status: BUILT and TESTED.** Date: 2026-12-02. Base: `main` at `0add860`. One machine (macOS 26.5.2, Apple silicon). No number here is a time. Raw output: `results/anu79-deep-json/`.
