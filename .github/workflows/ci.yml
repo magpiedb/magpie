@@ -8,8 +8,8 @@ on:
   pull_request:
   workflow_dispatch:
 jobs:
-  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default` or
-  # `test-record-blocks` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
+  # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
+  # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). There is no workflow
   # that publishes the Rust crate yet: `release-check.sh --manifests` is the step for it (no test feature is a
   # default one).

@@ -21,9 +21,12 @@ mod dir;
 #[cfg(test)]
 mod disk;
 mod export;
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
+mod hand;
 mod json;
 mod mask;
 mod merge;
+mod owners;
 mod percentile;
 mod prices;
 mod query;

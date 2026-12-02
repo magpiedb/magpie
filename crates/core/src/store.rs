@@ -777,6 +777,42 @@ pub mod testing {
             0
         }
     }
+    /// The writer of span documents laid out by hand, with pointers (hand.rs, ANU-72 change 3b-1) is there: only in a
+    /// build with the test feature `test-pieces-by-hand` (the tests of this crate turn it on) and in the unit tests.
+    pub const BY_HAND_SWITCH: bool = cfg!(any(test, feature = "test-pieces-by-hand"));
+    /// The words that only a build with the test feature `test-pieces-by-hand` has in its file (`release-check.sh`).
+    #[cfg(feature = "test-pieces-by-hand")]
+    pub static BY_HAND_MARK: &str = "magpiedb-built-with-test-feature:test-pieces-by-hand";
+    #[cfg(any(test, feature = "test-pieces-by-hand"))]
+    pub use crate::hand::{HandPiece, HandText};
+    #[cfg(any(test, feature = "test-pieces-by-hand"))]
+    thread_local! {
+        /// The layouts that the next writes of this thread give to the documents of these spans (trace id, span id):
+        /// [input, output], None for a text that is written as the store writes it (hand.rs). Several for one span id
+        /// (copies, `write` twice): one for each write of it, in order. A layout is taken out when its span is
+        /// written. ONLY in a build with the test feature `test-pieces-by-hand`.
+        pub static BY_HAND: std::cell::RefCell<std::collections::HashMap<(String, String), std::collections::VecDeque<[Option<HandText>; 2]>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    /// The layout of a span that a test gave (`BY_HAND`), taken out. Read for every span of a write in a build with
+    /// the feature, so that the build keeps its mark.
+    #[cfg(any(test, feature = "test-pieces-by-hand"))]
+    pub(crate) fn by_hand(trace_id: &str, span_id: &str) -> Option<[Option<HandText>; 2]> {
+        #[cfg(feature = "test-pieces-by-hand")]
+        if std::hint::black_box(BY_HAND_MARK).is_empty() {
+            return None;
+        }
+        BY_HAND.with_borrow_mut(|m| {
+            if m.is_empty() {
+                return None;
+            }
+            let key = (trace_id.to_string(), span_id.to_string());
+            let layout = m.get_mut(&key)?.pop_front();
+            if m.get(&key).is_some_and(|q| q.is_empty()) {
+                m.remove(&key);
+            }
+            layout
+        })
+    }
     /// The test feature `pieces-default` of this crate is on: `Options::default().pieces` is true, and every store
     /// starts with `CUT_TEXTS` on. For runs of whole test suites only. A release must never have it:
     /// `.github/release-check.sh` looks for `TEST_FEATURE_MARK` in the built library.
@@ -879,6 +915,41 @@ pub mod testing {
         // Of "trace hours rebuilt": those of the commit of `Store::open`, after it applied the write log again.
         "trace hours rebuilt in a replay",
     ];
+    /// The resolver of owners (ANU-72 build step 3, change 3b-1; owners.rs, docs/DESIGN-PIECES.md 5.1): what it did
+    /// in this process, one number per name of `OWNER_NAMES`. Counts, not times. `owner_counts` gives the same
+    /// numbers for one store (its reads, its writer's and its scan's).
+    pub static OWNERS_DONE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+    pub const OWNER_NAMES: [&str; 6] = [
+        // The live documents of a trace and hour whose own runs were read for a map: once for a resolver.
+        "column visits",
+        // Pieces of recipes that the document does not own, after each run is opened to its numbers.
+        "pointer-piece occurrences",
+        // For each text: the different owner documents of the pointer pieces it needed.
+        "owner documents asked for",
+        // Owner documents read from the doc store (the cache did not have their pieces).
+        "cache misses: owner documents read",
+        "bytes put together",
+        "texts put together through owners",
+    ];
+    pub fn owner_counts(store: &super::Store) -> [u64; 6] {
+        std::array::from_fn(|i| store.owner_counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    thread_local! {
+        /// When Some: every stored span document that a read on this thread reads for its texts goes into it (the
+        /// span of `get_span`, a row of a page with previews, an owner): (segment ordinal, document). For a count of
+        /// the blocks such reads unpack (the measure of change 3b-1).
+        pub static DOC_READS: std::cell::RefCell<Option<Vec<(u32, u32)>>> = const { std::cell::RefCell::new(None) };
+        /// The byte limit of the cache of pieces of every resolver of owners made on this thread (the reads of a test;
+        /// not the writer's rebuild, which runs on the writer thread). None: the limits of the design (owners.rs).
+        pub static OWNER_CACHE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+    pub(crate) fn doc_read(seg: u32, doc: u32) {
+        DOC_READS.with_borrow_mut(|r| {
+            if let Some(r) = r {
+                r.push((seg, doc));
+            }
+        });
+    }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
         std::array::from_fn(|i| store.rebuilt[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -991,7 +1062,9 @@ enum Prepared {
     /// of its item, so it cannot get out of step with the item when the references do.
     /// `places`: where the JSON of each span is in the log record of the batch, in the order of `items` (empty: the
     /// store keeps no references).
-    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2], Option<Box<Span>>)>, places: Vec<Place> },
+    /// The very last of an item: the writer's counter of pieces moves to at least this number before the span is
+    /// applied (0 but for a document laid out by hand, `testing::BY_HAND`: its own numbers are given).
+    Spans { replace: bool, items: Vec<(String, SpanFact, u64, TantivyDocument, [u32; 2], Option<Box<Span>>, u64)>, places: Vec<Place> },
     Scores(Vec<(Term, TantivyDocument)>),
     DeleteTrace(String),
 }
@@ -1187,7 +1260,8 @@ impl Writer {
             Prepared::Spans { replace, items, places } => {
                 self.number(items.iter().map(|(id, ..)| id.as_str()))?;
                 let mut places = places.into_iter();
-                for (trace_id, mut fact, text, mut doc, pieces, kept) in items {
+                for (trace_id, mut fact, text, mut doc, pieces, kept, at_least) in items {
+                    self.next_piece = self.next_piece.max(at_least);
                     // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
                     // with the fact until the commit, or until an `upsert` or a `delete_trace` takes the fact.
                     if let Some(place) = places.next() {
@@ -1499,8 +1573,10 @@ impl Writer {
         }
         todo.sort_unstable();
         let fs = self.fields;
-        // The last commit: one searcher, held for the whole rebuild.
+        // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
+        // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
         let searcher = self.view.searcher();
+        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), crate::owners::REBUILD_CACHE, self.view.owner_counts.clone());
         for (trace_id, hour) in todo {
             // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
@@ -1557,7 +1633,8 @@ impl Writer {
                     open = Some((ord, seg.get_store_reader(1)?, CopyColumns::open(seg)?));
                 }
                 let (_, stored, columns) = open.as_ref().expect("opened above");
-                let (new, bytes) = copy_document(&fs, &stored.get(doc)?, columns, doc);
+                let whole = texts.whole(searcher.segment_reader(ord as u32), doc, stored.get(doc)?)?;
+                let (new, bytes) = copy_document(&fs, &whole, columns, doc);
                 if std::mem::replace(&mut added, 1) > 0 {
                     testing::abort_in_rebuild(1);
                 }
@@ -1909,7 +1986,7 @@ impl Writer {
                     Want { trace_id: &now[i].0, span_id: &src.span_id, which, of }
                 })
                 .collect();
-            let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &wanted, KEPT_PREVIEW_CHARS)?;
+            let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &self.view.owner_counts, &wanted, KEPT_PREVIEW_CHARS)?;
             testing::work(7, read as usize);
             drop(wanted);
             for ((i, which), text) in gaps.into_iter().zip(texts) {
@@ -2790,6 +2867,8 @@ pub struct Store {
     force: Arc<std::sync::atomic::AtomicU64>,
     /// `testing::rebuild_counts`.
     rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]>,
+    /// `testing::owner_counts`: the resolver of owners of the reads of the store, of its writer and of its scan.
+    pub(crate) owner_counts: crate::owners::Counts,
 }
 
 /// The scan search of one store (`testing::SCAN_SEARCH`, scan.rs): if it is on, and what it read
@@ -2977,6 +3056,7 @@ impl Store {
         testing::hold(1);
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
+        let owner_counts = crate::owners::counts();
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
@@ -3059,6 +3139,7 @@ impl Store {
                     scan: scan.clone(),
                     force: force.clone(),
                     rebuilt: rebuilt.clone(),
+                    owner_counts: owner_counts.clone(),
                 },
                 opts: opts.clone(),
                 back,
@@ -3145,6 +3226,7 @@ impl Store {
             scan,
             force,
             rebuilt,
+            owner_counts,
         })
     }
 
@@ -3199,6 +3281,7 @@ impl Store {
             scan: ScanState::new(),
             force: Arc::default(),
             rebuilt: Arc::default(),
+            owner_counts: crate::owners::counts(),
         })
     }
 
@@ -3541,8 +3624,15 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, cut: bool, pl
             bytes += text as usize + s.error.as_ref().map_or(0, String::len) + 4096;
             let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
             let kept = keep.then(|| Box::new(s.clone()));
+            #[cfg(any(test, feature = "test-pieces-by-hand"))]
+            if let Some(layout) = testing::by_hand(&s.trace_id, &s.span_id) {
+                let texts = [s.input.clone(), s.output.clone()];
+                let (doc, _) = fields.to_doc(s, None)?;
+                let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
+                return Ok((trace_id, fact, text, doc, [0, 0], kept, at_least));
+            }
             let (doc, pieces) = fields.to_doc(s, cutter.as_mut())?;
-            Ok((trace_id, fact, text, doc, pieces, kept))
+            Ok((trace_id, fact, text, doc, pieces, kept, 0))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((bytes, Prepared::Spans { replace, items, places }))
