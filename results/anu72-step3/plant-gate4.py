@@ -92,17 +92,18 @@ BUGS = [
     ("E14", "1e-owners-of-the-first-run: the map of owners of D has the first run of each text", ALL, [
         (FAST, "                        for v in column.values_for_doc(doc) {", "                        for v in column.values_for_doc(doc).take(1) {")]),
     ("E15", "1e-no-test-before-the-anchor: D does not test the words before the anchor", ALL, [
-        (FAST, "                    if i == anchor {", "                    if i == anchor || self.part.words[i].0 < o_star {")]),
-    ("E16", "anchor-border-early: D takes no place of the anchor at the last position of a piece", ALL, [
-        (FAST, "take_while(|q| **q < e)", "take_while(|q| **q + 1 < e)")]),
+        (FAST, "                    if j == anchor {\n                        continue;\n                    }\n                    let (mut k, mut rel)",
+         "                    if j == anchor || self.part.words[j].0 < self.part.words[anchor].0 {\n                        continue;\n                    }\n                    let (mut k, mut rel)")]),
+    ("E16", "anchor-border-early: the index of D takes a place of the anchor at the last position of a piece as a place in the next piece", ALL, [
+        (FAST, "let j = pieces.partition_point(|p| p.1 <= q);", "let j = pieces.partition_point(|p| p.1 <= q + 1);")]),
     ("E17", "anchor-no-own-words: D does not test the words in the piece of the anchor", ALL, [
-        (FAST, "                    let (seg2, doc2, which2, s2, _) = at[k2];", "                    if k2 == k {\n                        continue;\n                    }\n                    let (seg2, doc2, which2, s2, _) = at[k2];")]),
+        (FAST, "                    let Some((seg, doc, which, x)) = at else {\n                        all = false;\n                        break;\n                    };",
+         "                    let Some((seg, doc, which, x)) = at else {\n                        all = false;\n                        break;\n                    };\n                    if k == i {\n                        continue;\n                    }")]),
     ("E18", "no-run-border: D reads the first run of a recipe only", ALL, [
         (FAST, "            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));\n            self.reader().count(TESTED, 1);",
          "            recipe.extend(r.values_for_doc(d).take(1).flat_map(cut::run_of));\n            self.reader().count(TESTED, 1);")]),
-    ("E19", "no-middle: D does not go over a whole piece (a word two pieces or more from the anchor fails)", ALL, [
-        (FAST, "                    let k2 = bases.partition_point(|b| *b <= x) - 1;",
-         "                    let k2 = bases.partition_point(|b| *b <= x) - 1;\n                    if k2 > k + 1 || k2 + 1 < k {\n                        all = false;\n                        break;\n                    }")]),
+    ("E19", "no-middle: the walk of D does not go over a whole piece (forward)", ALL, [
+        (FAST, "                            k += 1;\n                            if k == recipe.len() {", "                            k += 1;\n                            if k == recipe.len() || k > i + 1 {")]),
     ("E20", "1e-stitch-of-seven: a stitch holds 7 positions on each side", ALL, [(PLAN, "const STITCH: u32 = 8;", "const STITCH: u32 = 7;")]),
     ("E21", "1e-no-stitch-after-a-pointer: a seam after a pointer piece gets no stitch", ALL, [(PLAN, "        seam[i] = !glued;", "        seam[i] = !glued && own(is[i - 1]);")]),
     ("E22", "1e-stitches-with-no-gap: the slots of the stitches are 16 positions apart (two stitches touch)", ALL, [

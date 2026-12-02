@@ -946,7 +946,7 @@ impl FastWeight {
             }
             cands.retain(|d| lists[u].iter_mut().any(|l| (if l.doc() < *d { l.seek(*d) } else { l.doc() }) == *d));
         }
-        let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
+        let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
         if cands.is_empty() {
             return Ok(Some(work));
         }
@@ -983,55 +983,64 @@ impl FastWeight {
         Ok(Some(work))
     }
 
-    /// Does the text of `recipe` (of a span of trace `id`, hour `hour`) hold the phrase? Its words are read in the
-    /// own text of the owner of each piece, by their positions there. None: no room.
+    /// Does the text of `recipe` (of a span of trace `id`, hour `hour`) hold the phrase? The pieces that hold the
+    /// anchor word are in the index of the trace hour (made once, from the owners); only around such a piece of the
+    /// recipe are the other words looked for, in the owners of the pieces they fall in. None: no room.
     fn holds(&self, w: &mut DWork, id: &str, hour: i64, recipe: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
         let key = (id.to_string(), hour);
         if !w.maps.contains_key(&key) {
             let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
-            if !self.map_room(w, |w| (w.maps.len(), w.maps.capacity()), size_of::<((String, i64), Vec<OwnRun>)>()) || !self.work_room(w, key.0.capacity()) {
+            if !self.map_room(w, |w| (w.maps.len(), w.maps.capacity()), size_of::<((String, i64), Arc<Vec<OwnRun>>)>()) || !self.work_room(w, key.0.capacity()) {
                 return Ok(None);
             }
-            w.maps.insert(key.clone(), map);
+            w.maps.insert(key.clone(), Arc::new(map));
         }
-        // Each piece of the recipe: its owner, its text field there, its positions there; and where it starts in
-        // the text of the recipe.
-        let mut at: Vec<(u32, DocId, u8, u32, u32)> = Vec::with_capacity(recipe.len());
-        let mut bases: Vec<u32> = Vec::with_capacity(recipe.len() + 1);
-        let mut base = 0u32;
-        for &n in recipe {
-            let map = &w.maps[&key];
-            let i = map.partition_point(|run| run.first <= n);
-            let Some(run) = i.checked_sub(1).map(|i| map[i]).filter(|run| n < run.first + run.count) else {
-                return Err(internal(&format!("piece {n} of a recipe has no live owner in its trace and hour (the store is damaged)")));
-            };
-            let idx = (run.base as u64 + (n - run.first)) as usize;
-            let Some((s, e)) = self.piece_at(w, run, idx)? else { return Ok(None) };
-            at.push((run.seg, run.doc, run.which, s, e));
-            bases.push(base);
-            base += e - s;
+        let map = w.maps[&key].clone();
+        if !w.anchors.contains_key(&key) {
+            let Some(index) = self.anchor_index(w, &map, self.part.of[anchor])? else { return Ok(None) };
+            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64), Arc<HashMap<u64, Vec<u32>>>)>()) || !self.work_room(w, key.0.capacity()) {
+                return Ok(None);
+            }
+            w.anchors.insert(key.clone(), Arc::new(index));
         }
-        bases.push(base);
-        let (o_star, u_star) = (self.part.words[anchor].0, self.part.of[anchor]);
-        for k in 0..at.len() {
-            let (seg, doc, which, s, e) = at[k];
-            let Some(places) = self.places(w, seg, doc, which, u_star)? else { return Ok(None) };
-            let from = places.partition_point(|q| *q < s);
-            let starts: Vec<u32> = places[from..].iter().take_while(|q| **q < e).filter_map(|q| (bases[k] + (q - s)).checked_sub(o_star)).collect();
-            for start in starts {
-                if start + self.part.len > base {
-                    continue;
-                }
+        let index = w.anchors[&key].clone();
+        let o_star = self.part.words[anchor].0 as i64;
+        for i in 0..recipe.len() {
+            let Some(places) = index.get(&recipe[i]) else { continue };
+            for &a in places {
+                // Every other word, at its place relative to the start of piece i, in the piece of the recipe where
+                // that place falls (the walk goes over whole pieces in the middle, and over the borders of runs).
                 let mut all = true;
-                for (i, (off, _)) in self.part.words.iter().enumerate() {
-                    if i == anchor {
+                for (j, (off, _)) in self.part.words.iter().enumerate() {
+                    if j == anchor {
                         continue;
                     }
-                    let x = start + off;
-                    let k2 = bases.partition_point(|b| *b <= x) - 1;
-                    let (seg2, doc2, which2, s2, _) = at[k2];
-                    let Some(places2) = self.places(w, seg2, doc2, which2, self.part.of[i])? else { return Ok(None) };
-                    if places2.binary_search(&(s2 + (x - bases[k2]))).is_err() {
+                    let (mut k, mut rel) = (i, a as i64 - o_star + *off as i64);
+                    let at = loop {
+                        let Some((seg, doc, which, s, e)) = self.piece_of(w, &map, recipe[k])? else { return Ok(None) };
+                        if rel < 0 {
+                            if k == 0 {
+                                break None;
+                            }
+                            k -= 1;
+                            let Some((.., s2, e2)) = self.piece_of(w, &map, recipe[k])? else { return Ok(None) };
+                            rel += (e2 - s2) as i64;
+                        } else if rel >= (e - s) as i64 {
+                            rel -= (e - s) as i64;
+                            k += 1;
+                            if k == recipe.len() {
+                                break None;
+                            }
+                        } else {
+                            break Some((seg, doc, which, s + rel as u32));
+                        }
+                    };
+                    let Some((seg, doc, which, x)) = at else {
+                        all = false;
+                        break;
+                    };
+                    let Some(places2) = self.places(w, seg, doc, which, self.part.of[j])? else { return Ok(None) };
+                    if places2.binary_search(&x).is_err() {
                         all = false;
                         break;
                     }
@@ -1042,6 +1051,57 @@ impl FastWeight {
             }
         }
         Ok(Some(false))
+    }
+
+    /// The owner of piece `n` of a trace hour, its text field and its positions there [start, end). None: no room.
+    fn piece_of(&self, w: &mut DWork, map: &[OwnRun], n: u64) -> tantivy::Result<Option<(u32, DocId, u8, u32, u32)>> {
+        let i = map.partition_point(|run| run.first <= n);
+        let Some(run) = i.checked_sub(1).map(|i| map[i]).filter(|run| n < run.first + run.count) else {
+            return Err(internal(&format!("piece {n} of a recipe has no live owner in its trace and hour (the store is damaged)")));
+        };
+        let idx = (run.base as u64 + (n - run.first)) as usize;
+        Ok(self.piece_at(w, run, idx)?.map(|(s, e)| (run.seg, run.doc, run.which, s, e)))
+    }
+
+    /// For each piece of the trace hour of `map` that holds word `u`: its number, and the places of the word in it
+    /// (from the start of the piece). Made from the owners: one look in a word list for each owner text.
+    fn anchor_index(&self, w: &mut DWork, map: &[OwnRun], u: usize) -> tantivy::Result<Option<HashMap<u64, Vec<u32>>>> {
+        let mut out: HashMap<u64, Vec<u32>> = HashMap::new();
+        // The runs by owner text, in the order of their pieces (a copy of the map, reserved).
+        let mut runs: Vec<OwnRun> = Vec::new();
+        if !room_search(self, &mut w.lease, &mut runs, map.len()) {
+            return Ok(None);
+        }
+        runs.extend_from_slice(map);
+        runs.sort_unstable_by_key(|r| (r.seg, r.doc, r.which, r.base));
+        for text in runs.chunk_by(|a, b| (a.seg, a.doc, a.which) == (b.seg, b.doc, b.which)) {
+            let (seg, doc, which) = (text[0].seg, text[0].doc, text[0].which);
+            let Some(places) = self.places(w, seg, doc, which, u)? else { return Ok(None) };
+            if places.is_empty() {
+                continue;
+            }
+            let places = places.clone();
+            if self.piece_at(w, text[0], text[0].base as usize)?.is_none() {
+                return Ok(None);
+            }
+            for q in places {
+                // The own piece that holds the place, and its number by the run of the text that has it.
+                let pieces = &w.pieces[&(seg, doc, which)];
+                let j = pieces.partition_point(|p| p.1 <= q);
+                let Some(&(s, _)) = pieces.get(j) else { continue };
+                let Some(run) = text.iter().find(|r| (r.base as usize..(r.base as u64 + r.count) as usize).contains(&j)) else { continue };
+                let n = run.first + (j - run.base as usize) as u64;
+                if !out.contains_key(&n) && out.len() == out.capacity() && !self.work_room(w, table(2 * out.capacity() + 4, size_of::<(u64, Vec<u32>)>())) {
+                    return Ok(None);
+                }
+                let v = out.entry(n).or_default();
+                if !room_search(self, &mut w.lease, v, 1) {
+                    return Ok(None);
+                }
+                v.push(q - s);
+            }
+        }
+        Ok(Some(out))
     }
 
     fn work_room(&self, w: &mut DWork, n: usize) -> bool {
@@ -1189,7 +1249,9 @@ const CURSOR_BYTES: usize = 4096;
 /// budget of the search before it is allocated.
 struct DWork {
     lease: Lease,
-    maps: HashMap<(String, i64), Vec<OwnRun>>,
+    maps: HashMap<(String, i64), Arc<Vec<OwnRun>>>,
+    /// For each trace hour: the pieces that hold the anchor, and its places in each (`anchor_index`).
+    anchors: HashMap<(String, i64), Arc<HashMap<u64, Vec<u32>>>>,
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
     cursors: HashMap<(u32, u8, u16), Option<SegmentPostings>>,
@@ -1198,8 +1260,10 @@ struct DWork {
 impl DWork {
     /// What its containers allocated: the tables of the maps and the lists in them.
     fn allocated(&self) -> usize {
-        table(self.maps.capacity(), size_of::<((String, i64), Vec<OwnRun>)>())
+        table(self.maps.capacity(), size_of::<((String, i64), Arc<Vec<OwnRun>>)>())
             + self.maps.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<OwnRun>()).sum::<usize>()
+            + table(self.anchors.capacity(), size_of::<((String, i64), Arc<HashMap<u64, Vec<u32>>>)>())
+            + self.anchors.iter().map(|(k, v)| k.0.capacity() + table(v.capacity(), size_of::<(u64, Vec<u32>)>()) + v.values().map(|x| x.capacity() * 4).sum::<usize>()).sum::<usize>()
             + table(self.pieces.capacity(), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>())
             + self.pieces.values().map(|v| v.capacity() * 8).sum::<usize>()
             + table(self.places.capacity(), size_of::<((u32, DocId, u8, u16), Vec<u32>)>())
