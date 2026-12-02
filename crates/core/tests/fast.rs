@@ -151,6 +151,8 @@ fn the_fast_search_answers_as_the_scan_and_the_control() -> Result<()> {
     assert!(n[0] > 0 && n[1] > 0 && n[2] > 0, "each kind answered by the fast search: {n:?}");
     assert_eq!(n[3..6], [0, 0, 0], "no segment fell back to the scan: {n:?}");
     assert!(n[11] > 0 && n[12] > 0, "D tested spans and found some: {n:?}");
+    // The control (pieces off) answered every query too: it never entered the fast search and holds nothing of it.
+    assert_eq!((testing::fast_counts(&stores[1]), testing::state_used(&stores[1])), ([0; 15], 0), "a store with no pieces searches as before");
     close(stores, dirs)
 }
 

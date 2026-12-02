@@ -84,13 +84,11 @@ impl std::fmt::Debug for Scan {
 
 impl Query for Scan {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        // The fast search, but with the test switch of the scan (its reference) and with no searcher.
-        let fast = match (&self.fast, scoring.searcher()) {
-            (Some(part), Some(s)) if !self.every => Some(crate::fast::FastWeight::new(part.clone(), self.which, self.fields, s.clone(), self.state.clone())?),
-            _ => None,
-        };
         Ok(Box::new(ScanWeight {
-            fast,
+            // The fast search, but with the test switch of the scan (its reference). Made at the first segment that
+            // has a recipe in the field: a store with no pieces makes none of it.
+            fast: self.fast.clone().filter(|_| !self.every),
+            fast_weight: OnceLock::new(),
             today: self.today.weight(scoring)?,
             query: self.today.box_clone(),
             small: OnceLock::new(),
@@ -107,7 +105,8 @@ impl Query for Scan {
 }
 
 struct ScanWeight {
-    fast: Option<crate::fast::FastWeight>,
+    fast: Option<Arc<crate::fast::Part>>,
+    fast_weight: OnceLock<crate::fast::FastWeight>,
     today: Box<dyn Weight>,
     query: Box<dyn Query>,
     /// The same query for the small index (it has the schema of the store, so the same field): made once, when
@@ -257,6 +256,17 @@ impl ScanWeight {
 }
 
 impl ScanWeight {
+    /// The fast search of this weight, made when a segment first needs it. None: a part with no fast search, the
+    /// test switch of the scan, or no searcher (a query of a delete).
+    fn fast(&self) -> tantivy::Result<Option<&crate::fast::FastWeight>> {
+        let (Some(part), Some(searcher)) = (&self.fast, &self.searcher) else { return Ok(None) };
+        if let Some(w) = self.fast_weight.get() {
+            return Ok(Some(w));
+        }
+        let w = crate::fast::FastWeight::new(part.clone(), self.which, self.fields, searcher.clone(), self.state.clone())?;
+        Ok(Some(self.fast_weight.get_or_init(|| w)))
+    }
+
     /// A span of the segment has a recipe in the field: a text with a pointer (or, with the test switch, the scan
     /// looks for every cut text). With none, today's query answers the segment and nothing else is made.
     fn recipes(&self, seg: &SegmentReader) -> tantivy::Result<bool> {
@@ -271,7 +281,7 @@ impl ScanWeight {
             return Ok(None);
         }
         if !self.every {
-            match &self.fast {
+            match self.fast()? {
                 Some(fast) => {
                     if let Some(s) = fast.answer(seg, boost)? {
                         return Ok(Some(s));
@@ -311,8 +321,8 @@ impl Weight for ScanWeight {
 
     fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
         // One word in a segment with no deleted document: the lengths of its two lists (fast.rs).
-        if let Some(fast) = self.fast.as_ref().filter(|_| !self.every) {
-            if self.recipes(seg)? {
+        if self.fast.is_some() && self.recipes(seg)? {
+            if let Some(fast) = self.fast()? {
                 if let Some(n) = fast.count(seg)? {
                     return Ok(n);
                 }
