@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use tantivy::schema::{
     Field, IndexRecordOption, JsonObjectOptions, NumericOptions, OwnedValue, Schema, SchemaBuilder, TextFieldIndexing, TextOptions, Value as _, FAST,
-    INDEXED, STORED,
+    STORED,
 };
 use tantivy::TantivyDocument;
 
@@ -648,21 +648,26 @@ fn before_pieces() -> SchemaBuilder {
         )
         .set_stored();
     let stored = TextOptions::default().set_stored();
+    // Schema 12 (D210, F72): a number or bool field that a TERM query reads has its terms and no fieldnorms
+    // (`INDEXED` would add 1 byte per document; no query of the store scores). A field that every query reads as a
+    // range (`started_at`, `tr_started_at`, `ss_started_at`, `ru_hour`, `sc_value`) is a column with no terms:
+    // Tantivy answers a `RangeQuery` on a fast field from the column (`range_query.rs`, `weight`).
+    let terms = || NumericOptions::default().set_indexed();
 
     let mut b = Schema::builder();
-    b.add_u64_field(f::DOC_TYPE, INDEXED | FAST);
+    b.add_u64_field(f::DOC_TYPE, terms() | FAST);
     b.add_text_field(f::TRACE_ID, exact.clone());
     b.add_u64_field(f::TRACE_NUM, FAST);
 
     b.add_text_field(f::SPAN_ID, exact.clone());
     b.add_text_field(f::PARENT_SPAN_ID, term_only.clone().set_stored());
-    b.add_bool_field(f::IS_ROOT, INDEXED | FAST);
+    b.add_bool_field(f::IS_ROOT, terms() | FAST);
     b.add_bool_field(f::HAS_INPUT, FAST);
     b.add_bool_field(f::HAS_OUTPUT, FAST);
     for name in [f::NAME, f::KIND, f::MODEL, f::USER_ID, f::SESSION_ID, f::SERVICE, f::ENVIRONMENT, f::TAGS] {
         b.add_text_field(name, exact.clone());
     }
-    b.add_i64_field(f::STARTED_AT, INDEXED | FAST | STORED);
+    b.add_i64_field(f::STARTED_AT, FAST | STORED);
     b.add_i64_field(f::ENDED_AT, FAST | STORED);
     b.add_u64_field(f::DURATION_MS, FAST);
     b.add_u64_field(f::INPUT_TOKENS, FAST | STORED);
@@ -670,7 +675,7 @@ fn before_pieces() -> SchemaBuilder {
     b.add_u64_field(f::TOTAL_TOKENS, FAST); // derived at write time (D3): sums and sorts need one column
     b.add_u64_field(f::COST_NANOS, FAST | STORED);
     b.add_text_field(f::STATUS, stored.clone());
-    b.add_bool_field(f::HAS_ERROR, INDEXED | FAST);
+    b.add_bool_field(f::HAS_ERROR, terms() | FAST);
     b.add_text_field(f::ERROR, text.clone());
     b.add_text_field(f::INPUT, text.clone());
     b.add_text_field(f::OUTPUT, text);
@@ -691,7 +696,7 @@ fn before_pieces() -> SchemaBuilder {
     }
 
     b.add_text_field(f::TR_ID, term_only.clone());
-    b.add_i64_field(f::TR_STARTED_AT, INDEXED | FAST);
+    b.add_i64_field(f::TR_STARTED_AT, FAST);
     b.add_i64_field(f::TR_ENDED_AT, FAST);
     b.add_u64_field(f::TR_DURATION_MS, FAST);
     for name in [f::TR_ROOT_SPAN_ID, f::TR_NAME, f::TR_USER, f::TR_SESSION] {
@@ -702,7 +707,7 @@ fn before_pieces() -> SchemaBuilder {
     {
         b.add_u64_field(name, FAST);
     }
-    b.add_bool_field(f::TR_HAS_ERROR, INDEXED);
+    b.add_bool_field(f::TR_HAS_ERROR, terms());
     b.add_text_field(f::TR_FACTS, term_only.clone());
     for name in [f::TR_INPUT, f::TR_OUTPUT, f::TR_INPUT_FROM, f::TR_OUTPUT_FROM] {
         b.add_text_field(name, stored.clone());
@@ -711,21 +716,21 @@ fn before_pieces() -> SchemaBuilder {
     b.add_text_field(f::SC_KEY, term_only.clone());
     b.add_text_field(f::SC_SPAN_ID, exact.clone());
     b.add_text_field(f::SC_NAME, exact.clone());
-    b.add_f64_field(f::SC_VALUE, INDEXED | FAST | STORED);
+    b.add_f64_field(f::SC_VALUE, FAST | STORED);
     b.add_text_field(f::SC_LABEL, exact.clone());
     b.add_text_field(f::SC_SOURCE, exact.clone());
     b.add_text_field(f::SC_COMMENT, stored.clone());
     b.add_i64_field(f::SC_AT, FAST | STORED);
     b.add_text_field(f::CM_UNDO, stored);
     b.add_text_field(f::RU_KEY, term_only.clone());
-    b.add_i64_field(f::RU_HOUR, INDEXED | FAST);
+    b.add_i64_field(f::RU_HOUR, FAST);
     for name in [f::RU_COUNT, f::RU_ERRORS, f::RU_IN_LO, f::RU_IN_HI, f::RU_OUT_LO, f::RU_OUT_HI, f::RU_COST_LO, f::RU_COST_HI, f::RU_DUR_LO, f::RU_DUR_HI] {
         b.add_u64_field(name, FAST);
     }
     for name in [f::SS_ID, f::SS_USER, f::SS_FIRST_TRACE, f::SS_LAST_TRACE] {
         b.add_text_field(name, column.clone());
     }
-    b.add_i64_field(f::SS_STARTED_AT, INDEXED | FAST);
+    b.add_i64_field(f::SS_STARTED_AT, FAST);
     b.add_i64_field(f::SS_ENDED_AT, FAST);
     for name in [f::SS_TRACE_COUNT, f::SS_SPAN_COUNT, f::SS_ERROR_COUNT, f::SS_INPUT_TOKENS, f::SS_OUTPUT_TOKENS, f::SS_COST_NANOS] {
         b.add_u64_field(name, FAST);
@@ -747,7 +752,9 @@ fn before_pieces() -> SchemaBuilder {
 /// 11: the stitches and the stored previews of pieces (`f::PIECE_STITCHES`, `f::PIECE_PREVIEWS`: four fields, empty
 /// in every store until a writer makes pointers); an empty value of a text field is a gap of 64 positions (4,096 in
 /// schema 10; no store has one).
-pub(crate) const SCHEMA_VERSION: u32 = 11;
+/// 12: no fieldnorms (the number and bool fields of terms: `doc_type`, `is_root`, `has_error`, `tr_has_error`), and
+/// the five fields that only a range reads are columns with no terms (D210, F72).
+pub(crate) const SCHEMA_VERSION: u32 = 12;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {

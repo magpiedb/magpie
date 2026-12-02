@@ -74,7 +74,7 @@ pub struct F {
     pub seam_first: bool,
 }
 
-/// The schema of the store (`internals::store_schema`: with its fields of pieces, schema 11), and after it the
+/// The schema of the store (`internals::store_schema`: with its fields of pieces, since schema 11), and after it the
 /// fields that only the bench has. A field of pieces that the store has too is the store's field: `r_piece`,
 /// `r_in`, `r_out`, `r_in_end`, `r_out_end`, `o_in`, `o_out`, with `stay` the words fields, and with `stitch` the
 /// stitches (`x_in`, `x_out`, in the store since schema 11: the bench changes their options in their place, to its
