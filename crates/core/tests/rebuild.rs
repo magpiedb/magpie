@@ -736,3 +736,123 @@ fn a_panic_in_a_rebuild() -> Result<()> {
 fn a_read_error_in_a_rebuild() -> Result<()> {
     a_rebuild_fails("read-error", false)
 }
+
+/// The reproducer of the review of change 3a-2, part 1 (ANU-82). Two live documents of one span id with DIFFERENT
+/// texts: the root s at 10 with text A (by `upsert`), and a second root s at one hour and 10 with text B (by
+/// `write`), with ten children in that second hour. The summary takes its previews from the earliest root: A.
+/// Then the child o of hour 0 is written again, and with the hook on, hour 0 is rebuilt: the copy of s/A is in a
+/// new segment, and s/B stays in the old one, which is now the first that a search of the span id comes to.
+///
+/// Returns the two stores (`[0]` rebuilds), their folders, and the first 201 characters of A and of B.
+fn two_texts_of_one_span_id(tag: &str, cut: bool) -> Result<([Store; 2], [PathBuf; 2], String, String)> {
+    let o = Options { indexing_threads: 1, cluster_by_trace: false, final_segment_bytes: 1, ..opts(Durability::Os) };
+    let (stores, dirs) = pair(tag, &o, cut)?;
+    let span = |id: &str, parent: Option<&str>, at: i64, mark: &str| {
+        let mut s = sp("t", id, at, mark);
+        s.parent_span_id = parent.map(str::to_string);
+        s
+    };
+    testing::dirty(&stores[0], 0);
+    each(&stores, |st| {
+        st.upsert(vec![span("o", Some("s"), 20, "childtext")])?;
+        st.upsert(vec![span("s", None, 10, "aaa")])?;
+        let mut later = vec![span("s", None, HOUR + 10, "bbb")];
+        later.extend((0..10).map(|i| span(&format!("k{i}"), Some("s"), HOUR + 20 + i, "other")));
+        st.write(later)?;
+        st.commit().map(drop)
+    })?;
+    testing::dirty(&stores[0], 1);
+    each(&stores, |st| {
+        st.upsert(vec![span("o", Some("s"), 20, "changed")])?;
+        st.commit().map(drop)
+    })?;
+    assert_eq!(testing::rebuild_counts(&stores[0])[1..4], [1, 1, 1], "hour 0 is rebuilt: the root s is copied, the child o is read back");
+    let first = |mark: &str| long(mark).chars().take(KEPT_PREVIEW_CHARS + 1).collect::<String>();
+    Ok((stores, dirs, first("aaa"), first("bbb")))
+}
+
+fn input_preview(st: &Store, chars: usize) -> Result<Option<String>> {
+    Ok(st.find_traces(&TraceQuery { limit: 1, preview_chars: Some(chars), ..Default::default() })?.traces.remove(0).input_preview)
+}
+
+/// What is true today for `two_texts_of_one_span_id`, and what is not (ANU-82, the tie rule: one rule for every
+/// place that picks one of several documents of a span id; a precondition for the merge of gate 3b).
+///
+/// True: the documents of the two stores are the same; the preview of `KEPT_PREVIEW_CHARS` characters (it comes
+/// from the summary) is A in both; the control gives A for one character more too.
+///
+/// NOT true, and not asserted here: that the store with the rebuild gives A for one character more. A preview
+/// that is longer than the summary keeps reads the first live document of the span id in the order of the index
+/// (query.rs `trace_texts`: no start is asked for), and the rebuild changed that order. A merge can change it on
+/// `main` too. `a_long_preview_takes_the_same_copy_after_a_rebuild` asserts it and is ignored until ANU-82.
+#[test]
+fn two_texts_of_one_span_id_and_a_rebuild() -> Result<()> {
+    for cut in [false, true] {
+        let (stores, dirs, a, _) = two_texts_of_one_span_id(&format!("two-texts-{cut}"), cut)?;
+        same_documents(&stores[0], &stores[1], true).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        let kept: String = a.chars().take(KEPT_PREVIEW_CHARS).collect();
+        for st in &stores {
+            assert_eq!(input_preview(st, KEPT_PREVIEW_CHARS)?.as_deref(), Some(kept.as_str()), "cut {cut}: the preview that the summary keeps");
+        }
+        assert_eq!(input_preview(&stores[1], KEPT_PREVIEW_CHARS + 1)?.as_deref(), Some(a.as_str()), "cut {cut}: the control store, one character more than the summary keeps");
+        close(stores)?;
+        remove(&dirs);
+    }
+    Ok(())
+}
+
+/// The gap that `two_texts_of_one_span_id_and_a_rebuild` names: after a rebuild the preview of 201 characters must
+/// be the text of the same document as the preview of 200 characters, as in the control store. It is not, today.
+#[test]
+#[ignore = "ANU-82: the tie rule; must pass before gate 3b"]
+fn a_long_preview_takes_the_same_copy_after_a_rebuild() -> Result<()> {
+    let (stores, dirs, a, b) = two_texts_of_one_span_id("long-preview", false)?;
+    let got = [input_preview(&stores[0], KEPT_PREVIEW_CHARS + 1)?, input_preview(&stores[1], KEPT_PREVIEW_CHARS + 1)?];
+    let name = |t: &Option<String>| if t.as_deref() == Some(a.as_str()) { "A (the root at 10, which gives the summary its preview)" } else if t.as_deref() == Some(b.as_str()) { "B (the second document of the span id, at one hour and 10)" } else { "another text" };
+    close(stores)?;
+    remove(&dirs);
+    assert!(got[0] == got[1] && got[0].as_deref() == Some(a.as_str()), "the preview of {} characters: the store with the rebuild gives {}, the control store gives {}", KEPT_PREVIEW_CHARS + 1, name(&got[0]), name(&got[1]));
+    Ok(())
+}
+
+/// The export of a store with forced rebuilds has the same bytes as the export of the store without: every span,
+/// and a filter by text, by trace and by time. 400 spans of 20 traces over 6 hours, written in 8 commits, with
+/// `upsert`s of old spans; the hook marks by a seed, so hours are rebuilt with documents that were given to the
+/// index before the mark, committed documents and pending spans. (Each span has a start of its own: spans with
+/// one start come in no promised order.)
+#[test]
+fn the_export_of_a_store_with_rebuilds_has_the_same_bytes() -> Result<()> {
+    for cut in [false, true] {
+        let dirs = [dir(&format!("export-{cut}-rebuilt")), dir(&format!("export-{cut}-control"))];
+        let o = opts(Durability::None);
+        let stores = [open_forced(&dirs[0], &o, cut, 4242)?, open_control(&dirs[1], &o)?];
+        let span = |i: i64, version: &str| sp(&format!("t{}", i % 20), &format!("s{i}"), (i % 6) * HOUR + i * 7, &format!("{version}{i}"));
+        for commit in 0..8i64 {
+            each(&stores, |st| {
+                st.write((commit * 50..commit * 50 + 50).map(|i| span(i, "first")).collect::<Vec<_>>())?;
+                if commit > 0 {
+                    st.upsert((0..10).map(|k| span((commit - 1) * 50 + k * 5, "second")).collect::<Vec<_>>())?;
+                }
+                st.commit().map(drop)
+            })?;
+        }
+        let n = testing::rebuild_counts(&stores[0]);
+        assert!(n[1] >= 100 && n[2] >= 100 && n[3] >= 100 && n[4] >= 10, "cut {cut}: too few rebuilds for the test: {n:?} {:?}", testing::REBUILD_NAMES);
+        let queries = [
+            ExportQuery::default(),
+            ExportQuery { filter: Filter { text: Some(Text::words("second35")), ..Default::default() }, ..Default::default() },
+            ExportQuery { filter: Filter { trace_id: Some("t7".into()), ..Default::default() }, ..Default::default() },
+            ExportQuery { filter: Filter { from: Some(HOUR), to: Some(3 * HOUR), ..Default::default() }, ..Default::default() },
+        ];
+        for (i, q) in queries.iter().enumerate() {
+            let lines = |st: &Store| -> Result<String> { st.export(q)?.collect() };
+            let (got, want) = (lines(&stores[0])?, lines(&stores[1])?);
+            assert!(want.lines().count() >= [400, 1, 20, 100][i], "cut {cut}, export {i}: {} lines", want.lines().count());
+            same_reads(&format!("cut {cut}"), &[(format!("export {i}"), got)], &[(format!("export {i}"), want)]);
+        }
+        same_documents(&stores[0], &stores[1], true).unwrap_or_else(|e| panic!("cut {cut}: {e}"));
+        close(stores)?;
+        remove(&dirs);
+    }
+    Ok(())
+}
