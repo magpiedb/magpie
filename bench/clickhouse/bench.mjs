@@ -155,7 +155,8 @@ const phrase = variant === 'mastra'
 const MODEL = POS ? 'model' : `JSONExtractString(attributes, 'model')`;
 const TOKENS = POS ? 'inputTokens + outputTokens' : `JSONExtractUInt(attributes, 'usage', 'inputTokens') + JSONExtractUInt(attributes, 'usage', 'outputTokens')`;
 // Q4: DateTime64 comes back as 'YYYY-MM-DD hh:mm:ss.mmm' (UTC column): to ms. Mastra rows: model/usage from attributes (no
-// attributes = no usage = 0 tokens, as the source has for non-generation spans), error JSON-decoded. Done outside the timer.
+// attributes = no usage = 0 tokens, as the source has for non-generation spans), error JSON-decoded. This builds the answer:
+// it runs inside the timer (Q4 run), the check only compares.
 const utcMs = s => Date.parse(s.replace(' ', 'T') + 'Z');
 const toSpan = x => {
   const a = POS ? null : (x.attributes == null ? null : JSON.parse(x.attributes));
@@ -192,10 +193,10 @@ const QUERIES = {
       const r = await rows(`SELECT traceId, userId, spanId, parentSpanId, name, spanType, ${POS ? 'model, inputTokens, outputTokens' : 'attributes'},
         startedAt, endedAt, error, input, output FROM ${S} WHERE traceId = {t:String}`, { t: traceId });
       if (!POS) for (const x of r) { x.input = JSON.parse(x.input); x.output = JSON.parse(x.output); } // Mastra parseJson on read
-      return r;
+      return r.map(toSpan); // the 14 fields decoded, inside the timer
     },
-    // outside the timer: all 14 fields back, equal to the source (bench/fair.mjs)
-    check: (v, t) => { const [ok, why] = checkQ4Trace(v.map(toSpan), t); return ok ? '' : why; },
+    // outside the timer: only the compare of all 14 fields with the source (bench/fair.mjs)
+    check: (v, t) => { const [ok, why] = checkQ4Trace(v, t); return ok ? '' : why; },
   },
   Q5: {
     run: async () => (await rows(`SELECT traceId FROM ${R} WHERE userId = {u:String} ORDER BY startedAt DESC, traceId ASC LIMIT 50`,
