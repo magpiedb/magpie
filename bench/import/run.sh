@@ -120,7 +120,8 @@ res = {
     "import_second_half": report("import-half2"),
     "import_the_same_file_again": report("import-again"),
 }
-json.dump(res, open(f"{out}/import-{'pieces-' if pieces == '1' else ''}{p}.json", "w"), indent=1)
+name = ("pieces-" if pieces == "1" else "") + p
+json.dump(res, open(f"{out}/import-{name}.json", "w"), indent=1)
 ok = res["export_sha256"]["equal"] and res["export_sha256"]["equal_after_the_second_import"] and all(res["checks"].values()) and len(res["checks"]) == 8
 print(json.dumps({"checks": res["checks"], "export": res["export_sha256"], "peak_memory_footprint_bytes": res["import"]["peak_memory_footprint_bytes"]}), file=sys.stderr)
 for n, s in res["segments"].items():
