@@ -5,6 +5,7 @@
 //       MAGPIE_BENCH_REOPEN_AT=<n>: after n upserts the store commits, closes and opens again: a restart in the middle)
 //   magpie-bench reimport <data_dir> <store_dir> <variant>   (every span upserted in time order, a reopen, then again:
 //       the counts of the writer of a second import, docs/DESIGN-PIECES.md 4.3)
+//   magpie-bench hours <store_dir>   (the trace hours of a store: with a piece, ending whole; one JSON line)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
 //   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q23, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
@@ -215,6 +216,7 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let text_bytes: u64 = spans.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum();
     let mut passes = Vec::new();
     for _ in 0..2 {
+        let t0 = Instant::now();
         let store = Store::open(dir, opts(variant, false))?;
         for chunk in spans.chunks(BATCH) {
             store.upsert(chunk.to_vec())?;
@@ -222,13 +224,37 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         store.commit()?;
         let counts = writer_counts(&store);
         store.close()?;
+        // Direction only (other work shares the machine): the open, every upsert, the commit, the close.
+        let seconds = t0.elapsed().as_secs_f64();
         let ro = Store::open(dir, opts(variant, true))?;
         assert_eq!(ro.span_count(), spans.len() as u64, "stored span count != the spans of the data set");
-        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count()}));
+        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds}));
     }
     let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "passes": passes});
     println!("reimport {stats}");
     fs::write(dir.with_extension("reimport.json"), stats.to_string())?;
+    Ok(())
+}
+
+/// The trace hours of a store and how their texts are held (gate 3d, F79; docs/DESIGN-PIECES.md 4.3): an hour "ends
+/// whole" when a live span of it has a text of 256 bytes or more written whole (one value, no piece) and no span of it
+/// has a piece. From the index (`testing::pieces_of`: every stored span is read). Counts only; prints one JSON line.
+fn hours(dir: &Path) -> magpiedb::Result<()> {
+    let st = Store::open(dir, Options { read_only: true, ..Options::default() })?;
+    let mut by: BTreeMap<(String, i64), (bool, bool)> = BTreeMap::new(); // (has a piece, has a long whole text)
+    for p in magpiedb::testing::pieces_of(&st)? {
+        let e = by.entry((p.trace_id.clone(), p.started_at.div_euclid(3_600_000))).or_default();
+        for t in &p.texts {
+            let piece = !t.own.is_empty() || t.has_recipe;
+            e.0 |= piece;
+            e.1 |= !piece && t.values.len() == 1 && t.values[0] + t.end.len() >= 256;
+        }
+    }
+    let n = by.len();
+    let with_pieces = by.values().filter(|v| v.0).count();
+    let whole = by.values().filter(|v| v.1 && !v.0).count();
+    let mixed = by.values().filter(|v| v.1 && v.0).count();
+    println!("{}", json!({"trace_hours": n, "with_a_piece": with_pieces, "whole": whole, "whole_share": whole as f64 / n.max(1) as f64, "a_piece_and_a_long_whole_text": mixed}));
     Ok(())
 }
 
@@ -1079,6 +1105,7 @@ fn main() -> magpiedb::Result<()> {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("hours") => hours(Path::new(&a[2])),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("pieces") => Ok(pieces::main(&a[2..])),
