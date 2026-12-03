@@ -315,8 +315,35 @@ fn record_len(json_bytes: usize) -> Result<u32> {
     })
 }
 
+/// The name of a log file: the number of its first record as exactly 20 digits, then `.log`. This is form 1 of
+/// the log, for ever (L1, docs/DESIGN-UPGRADE.md A3): a later form of the records keeps the 20 digits and gets
+/// another ending, so that a build that finds files of two forms after a stop reads each one right.
 fn file_for(dir: &Path, first_seq: u64) -> PathBuf {
     dir.join(format!("{first_seq:020}.log"))
+}
+
+/// L2: refuses a store whose `wal/` has a log file of another form: a name of exactly 20 digits and a dot that is
+/// not `<20 digits>.log`. Its records would be passed over without a word, and they are accepted writes. Every other
+/// name is passed over as before (`DAMAGED`, a `.DS_Store`). It only reads: the door asks it (door.rs), and
+/// `Wal::open` again.
+pub(crate) fn refuse_other_forms(store_dir: &Path) -> Result<()> {
+    let dir = store_dir.join("wal");
+    let list = match fs::read_dir(&dir) {
+        Ok(list) => list,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for e in list {
+        let name = e?.file_name();
+        let b = name.as_encoded_bytes();
+        if b.len() > 20 && b[..20].iter().all(u8::is_ascii_digit) && b[20] == b'.' && &b[21..] != b"log" {
+            return Err(refuse(format!(
+                "{}: a file of the write log of another form than this build writes (<20 digits>.log): a later build of Magpie wrote it, and the writes in it would be lost. This build does not open the store: open it with that build. Nothing was changed.",
+                dir.join(&name).display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A new, empty file for records. Write only: a span is read back through a handle of its own (`ReadBack`), never
@@ -500,6 +527,7 @@ impl Wal {
     /// writer lock held: it empties the spool and makes a new file.
     pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool) -> Result<(Wal, Vec<Replayed>)> {
         refuse_damaged(store_dir)?;
+        refuse_other_forms(store_dir)?;
         let dir = store_dir.join("wal");
         fs::create_dir_all(&dir)?;
         let mut files: Vec<PathBuf> =

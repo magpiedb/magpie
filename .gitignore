@@ -4,6 +4,7 @@ data/
 target*/
 index*/
 *.log
+!testdata/stores/**/*.log
 .DS_Store
 .venv/
 __pycache__/

@@ -489,7 +489,7 @@ impl FactCache {
 }
 
 /// The folder of the second index, inside the store folder.
-const TRACES_DIR: &str = "traces";
+pub(crate) const TRACES_DIR: &str = "traces";
 
 /// Memory of the traces index writer. Summaries and scores are small documents.
 const TRACES_HEAP_BYTES: usize = 64 << 20;
@@ -2749,23 +2749,34 @@ fn remove_unfinished(index: &Index, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The write-log number in a commit payload. Refuses another format or schema version.
+/// The write-log number in a commit payload. Refuses another format, and another compatibility number (the door,
+/// `door::version_error`).
 fn payload_seq(payload: &str, what: &str) -> Result<u64> {
     let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
-    if info.format != "magpie" || info.schema_version != SCHEMA_VERSION {
-        return Err(refuse(format!("{what}: format {} schema {}, this build reads magpie schema {SCHEMA_VERSION}", info.format, info.schema_version)));
+    if info.format != "magpie" {
+        return Err(refuse(format!("{what}: format {:?}, not a magpie store", info.format)));
+    }
+    if info.schema_version != SCHEMA_VERSION {
+        return Err(crate::door::version_error(what, info.schema_version.into()));
     }
     Ok(info.wal_seq)
 }
 
-/// The write-log number of the commit in a `meta.json`. None: no commit of ours yet (a new index).
-fn commit_seq(meta: &[u8], what: &str) -> Result<Option<u64>> {
+/// The write-log number of the commit in a `meta.json`. None: no commit of ours yet (a new index). It reads the
+/// file as JSON, not with Tantivy: the door asks it before anything opens an index (door.rs).
+pub(crate) fn commit_seq(meta: &[u8], what: &str) -> Result<Option<u64>> {
     #[derive(Deserialize)]
     struct Meta {
         payload: Option<String>,
+        #[serde(default)]
+        segments: Vec<serde::de::IgnoredAny>,
     }
     let m: Meta = serde_json::from_slice(meta).map_err(|e| refuse(format!("{what}: meta.json cannot be read: {e}")))?;
-    m.payload.map(|p| payload_seq(&p, what)).transpose()
+    match m.payload {
+        Some(p) => payload_seq(&p, what).map(Some),
+        None if m.segments.is_empty() => Ok(None),
+        None => Err(refuse(format!("{what}: a Tantivy index, but not a magpie store"))),
+    }
 }
 
 fn check_schema(index: &Index, what: &str) -> Result<()> {
@@ -3305,16 +3316,6 @@ const WRITER_LOCK: &str = ".magpie-writer.lock";
 /// again, as it may be for a folder with this file, and put the store of the bucket over that commit.
 pub const UNFINISHED_DOWNLOAD: &str = "s3-restoring";
 
-fn refuse_unfinished_download(path: &Path) -> Result<()> {
-    if path.join(UNFINISHED_DOWNLOAD).exists() {
-        return Err(refuse(format!(
-            "{}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there). Start the S3 writer on the folder again to finish it, or delete the folder",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
 /// One writer for a store folder, across processes and inside one: a lock of the operating system on a file in
 /// the folder. A writer `open` takes it BEFORE it reads or changes anything in the folder, and the store holds it
 /// until its writer thread has ended. The system frees it when the process ends, however it ends.
@@ -3367,7 +3368,10 @@ impl Store {
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         if opts.read_only {
-            refuse_unfinished_download(&path)?;
+            // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.
+            if let crate::door::Look::Empty = crate::door::look(&path, false)? {
+                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
+            }
             // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.
             crate::wal::refuse_damaged(&path)?;
             if !path.join("meta.json").exists() {
@@ -3379,15 +3383,25 @@ impl Store {
             let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
             return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
         }
-        // One writer, before this open reads or changes anything in the folder.
+        // One writer, before this open reads or changes anything in the folder. (The lock file is the one thing
+        // that an open may make before the door: it is empty.)
         let mut lock = WriterLock::acquire(&path)?;
-        refuse_unfinished_download(&path)?; // under the lock: a download holds the lock while it runs
+        // The door (door.rs, docs/DESIGN-UPGRADE.md A3), under the lock (a download holds the lock while it runs):
+        // the mark of a download that did not finish, the record, both payloads, the names in `wal/`. A store of
+        // another number, or a folder with files and no record, is refused here, before anything below changes a
+        // byte. (The spool was once emptied before the payloads were read: a refused store lost its spool.)
+        let look = crate::door::look(&path, false)?;
         // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer lock,
         // and before anything reads or changes the log. (`Wal::open` looks again.)
         crate::wal::refuse_damaged(&path)?;
         // The spool of the store that had the folder before: empty, or this open fails, before it makes or
         // changes anything else in the folder (wal.rs `empty_spool`).
         crate::wal::empty_spool(&path)?;
+        // A new store: its record first, then its indexes. A stop between the two leaves a folder with the record
+        // only, which the next writer makes into the store.
+        if let crate::door::Look::Empty = look {
+            crate::door::write_record(&path)?;
+        }
         let cut = opts.pieces;
         // The hasher of the pieces of this open (D92: its keys are in memory only): the writes and the replay of the log.
         let hasher = cut.then(|| Arc::new(crate::cut::PieceHasher::default()));
@@ -3629,6 +3643,12 @@ impl Store {
         // folder. (A folder that does not know the name says "not there".)
         if spans.exists(Path::new(UNFINISHED_DOWNLOAD)).unwrap_or(false) {
             return Err(refuse(format!("{what}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there)")));
+        }
+        // The record, when the span folder has one (a folder of a bucket has none: there both payloads are the
+        // door, in `Follow::open`, before Tantivy opens an index).
+        let record = Path::new(crate::door::RECORD);
+        if spans.exists(record).unwrap_or(false) {
+            crate::door::check_record(&spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, &format!("{what}: {}", crate::door::RECORD))?;
         }
         let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
         let mut watches = vec![];

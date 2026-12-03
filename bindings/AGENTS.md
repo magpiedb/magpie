@@ -7,6 +7,7 @@ bindings/node/      magpiedb (npm): napi-rs binding of the engine. README.md, in
 bindings/python/    magpiedb (PyPI, `import magpiedb`): pyo3 + maturin binding of the engine, one abi3 wheel for CPython 3.9+. README.md, python/magpiedb/__init__.pyi, tests/
 bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps
 testdata/           query-examples.json: queries with answers that the Node package and the server both run (the JSON contract, D24)
+testdata/stores/    the release fixtures (D255): stores of format 12 and their expected answers; never edited by hand (crates/core/AGENTS.md)
 ```
 
 ## Shared query examples

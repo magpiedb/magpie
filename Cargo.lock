@@ -1370,6 +1370,7 @@ dependencies = [
  "libc",
  "magpiedb",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "tantivy",

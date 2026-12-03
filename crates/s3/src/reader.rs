@@ -149,6 +149,8 @@ pub struct Reader {
     hits: AtomicU64,
     misses: AtomicU64,
     tmp: AtomicU64,
+    /// Why the newest manifest is not shown: it is of another compatibility number (the door). None: no refusal.
+    refused: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -160,10 +162,15 @@ impl std::fmt::Debug for Reader {
 impl Reader {
     /// `cache_dir`: empty, or the cache dir of an earlier reader of the same store with the same block size
     /// (its blocks are used again: a file in the bucket never changes).
+    ///
+    /// The door first (docs/DESIGN-UPGRADE.md A3): a newest manifest of another compatibility number is refused
+    /// before the cache dir is made.
     pub fn open(bucket: &Arc<Bucket>, cache_dir: &Path, opts: ReaderOptions) -> Res<Arc<Reader>> {
         if opts.block_bytes == 0 {
             return Err("the block size must be above 0".into());
         }
+        let (m, _) = bucket.newest()?.ok_or_else(|| format!("{}: no manifest. Has a writer uploaded the store yet?", bucket.url))?;
+        m.check(&bucket.url)?;
         std::fs::create_dir_all(cache_dir)?;
         let note = serde_json::json!({"url": bucket.url, "blockBytes": opts.block_bytes});
         match std::fs::read(cache_dir.join(CACHE_NOTE)) {
@@ -189,14 +196,16 @@ impl Reader {
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
             tmp: AtomicU64::new(0),
+            refused: Mutex::new(None),
         });
-        if !r.update()? {
-            return Err(format!("{}: no manifest. Has a writer uploaded the store yet?", bucket.url).into());
-        }
+        r.requests.fetch_add(2, Relaxed); // the LIST and the GET of `newest`
+        r.show(m);
         Ok(r)
     }
 
-    /// Loads the newest manifest if it is newer than the one shown: one LIST, and one GET if so.
+    /// Loads the newest manifest if it is newer than the one shown: one LIST, and one GET if so. A manifest of
+    /// another compatibility number is never shown: the reader keeps the one it has, `json` says why, and the
+    /// error goes to the caller.
     fn update(&self) -> Res<bool> {
         self.requests.fetch_add(1, Relaxed);
         let Some(&(n, _)) = self.bucket.manifests()?.last() else { return Ok(false) };
@@ -204,7 +213,13 @@ impl Reader {
             return Ok(false);
         }
         self.requests.fetch_add(1, Relaxed);
-        self.show(self.bucket.manifest(n)?);
+        let m = self.bucket.manifest(n)?;
+        if let Err(e) = m.check(&self.bucket.url) {
+            *self.refused.lock().unwrap() = Some(e.to_string());
+            return Err(e);
+        }
+        *self.refused.lock().unwrap() = None;
+        self.show(m);
         Ok(true)
     }
 
@@ -294,7 +309,7 @@ impl Reader {
         serde_json::json!({
             "mode": "s3-reader", "url": self.bucket.url, "manifest": self.shown.load(Relaxed), "walSeq": self.shown_seq.load(Relaxed), "writerEpoch": c.writer_epoch,
             "refreshes": self.refreshes.load(Relaxed), "requests": self.requests.load(Relaxed), "fetchedBytes": self.fetched.load(Relaxed),
-            "notFound": self.not_found.load(Relaxed), "retries": self.retries.load(Relaxed),
+            "notFound": self.not_found.load(Relaxed), "retries": self.retries.load(Relaxed), "refused": *self.refused.lock().unwrap(),
             "cache": {"bytes": cache.bytes, "limitBytes": cache.limit, "blocks": cache.blocks.len(), "evicted": cache.evicted, "blockBytes": self.block,
                       "hits": self.hits.load(Relaxed), "misses": self.misses.load(Relaxed)},
         })
