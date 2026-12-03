@@ -87,7 +87,7 @@ sleep 1; curl -s 127.0.0.1:4528/v1/traces/find -d '{"limit": 0}'   # {"count":53
 kill $PID; rm -rf $W
 ```
 
-On 2026-12-03 this gave 52 accepted and 53 stored: no accepted run was lost, and one more run was in the store because the kill came after its write and before its answer (the client counts it as failed; its retry would replace it, not copy it). The rule: the count is at least the accepted runs. Why: with the default `--durability disk`, the server answers 200 only after the write is in its write log on disk, and a restart replays the log. The long proof: `magpie-stress crash` and the model test (`docs/FINDINGS.md`, F17).
+`send-trace.sh` exits with 1 here: the runs after the kill are not accepted (each is named on stderr). On 2026-12-03 this gave 52 accepted and 53 stored: no accepted run was lost, and one more run was in the store because the kill came after its write and before its answer (the client counts it as failed; its retry would replace it, not copy it). The rule: the count is at least the accepted runs. Why: with the default `--durability disk`, the server answers 200 only after the write is in its write log on disk, and a restart replays the log. The long proof: `magpie-stress crash` and the model test (`docs/FINDINGS.md`, F17).
 
 ## After the call
 

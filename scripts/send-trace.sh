@@ -7,7 +7,9 @@
 #   scripts/send-trace.sh --count 200 --fail                # 200 runs, each with a failing tool call
 #   scripts/send-trace.sh --url https://host:4318 --key mgp_...   # a server with --auth keys (and TLS)
 #
-# Prints one line per run that the server accepted (HTTP 200) and the total at the end. Needs bash and curl.
+# Tries every run, prints the accepted ones (up to 10) and the total at the end. A run is accepted when the server
+# answers 200 and refuses none of its spans (OTLP partialSuccess). Exit code: 0 when every run was accepted, 1 when
+# one was not (no connection, an HTTP error, refused spans; each is named on stderr). Needs bash and curl.
 set -euo pipefail
 
 url=http://127.0.0.1:4318 text="My order 1042 arrived damaged. Can I get a refund or a new one?" user=user-demo session=
@@ -39,6 +41,9 @@ iattr() { printf '{"key":"%s","value":{"intValue":"%s"}}' "$1" "$2"; }
 
 auth=()
 [[ -n $key ]] && auth=(-H "authorization: Bearer $key")
+base=${TMPDIR:-/tmp}
+reply=$(mktemp "${base%/}/send-trace.XXXXXX")
+trap 'rm -f "$reply"' EXIT
 accepted=0
 for ((i = 1; i <= count; i++)); do
   trace=$(hex 16) root=$(hex 8) llm=$(hex 8) tool=$(hex 8)
@@ -61,7 +66,7 @@ for ((i = 1; i <= count; i++)); do
    "startTimeUnixNano":"$t0","endTimeUnixNano":"$((t0 + 2400000000))",
    "attributes":[$(attr gen_ai.operation.name invoke_agent),$(attr gen_ai.agent.name support-bot),$user_attrs,
      $(attr gen_ai.input.messages "$in_msgs"),$(attr gen_ai.output.messages "$out_msgs")]},
-  {"traceId":"$trace","spanId":"$llm","parentSpanId":"$root","name":"chat $model","kind":3,
+  {"traceId":"$trace","spanId":"$llm","parentSpanId":"$root","name":"chat $(esc "$model")","kind":3,
    "startTimeUnixNano":"$((t0 + 100000000))","endTimeUnixNano":"$((t0 + 1500000000))",
    "attributes":[$(attr gen_ai.operation.name chat),$(attr gen_ai.request.model "$model"),$user_attrs,
      $(iattr gen_ai.usage.input_tokens $((RANDOM % 900 + 100))),$(iattr gen_ai.usage.output_tokens $((RANDOM % 300 + 20))),
@@ -73,12 +78,18 @@ for ((i = 1; i <= count; i++)); do
  ]}]}]}
 EOF
 )
-  code=$(curl -s -o /dev/null -w '%{http_code}' ${auth[@]+"${auth[@]}"} -H 'content-type: application/json' --data-binary "$body" "$url/v1/traces" || true)
-  if [[ $code == 200 ]]; then
+  : > "$reply"
+  # 000: no answer (no connection). The run goes on to the next one: the crash demo counts what was accepted.
+  code=$(curl -s -o "$reply" -w '%{http_code}' ${auth[@]+"${auth[@]}"} -H 'content-type: application/json' --data-binary "$body" "$url/v1/traces" || true)
+  answer=$(head -c 300 "$reply")
+  # A 200 can still refuse spans: partialSuccess.rejectedSpans above 0 (a 64-bit number: text in OTLP/JSON). With 0
+  # refused, an errorMessage is a warning, and the run is accepted.
+  if [[ $code == 200 ]] && ! grep -Eq '"rejectedSpans"[[:space:]]*:[[:space:]]*"?[1-9]' "$reply"; then
     accepted=$((accepted + 1))
     ((count <= 10)) && echo "accepted: trace $trace"
   else
-    echo "refused or failed: trace $trace (HTTP $code)" >&2
+    echo "not accepted: trace $trace (HTTP $code${answer:+: $answer})" >&2
   fi
 done
 echo "send-trace: $accepted of $count runs accepted"
+[[ $accepted == "$count" ]] || exit 1

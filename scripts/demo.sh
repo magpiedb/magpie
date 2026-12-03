@@ -8,6 +8,7 @@
 #                                      # private demos only; never publish a screenshot of it
 #   scripts/demo.sh --empty            # no import: an empty store, for live traces only
 # More: --port 4318 (gRPC on port-1), --no-open, --no-build, --keep (do not delete the store; say where it is).
+# MAGPIE_BIN=<path>: another magpie-server binary (with --no-build; the tests use it).
 # The data sets are in ./data (MAGPIE_DATA=<folder> for another); `node bench/gen.mjs dev|small` makes the made-up
 # ones, bench/real/ the real ones (docs/agents/commands.md).
 set -euo pipefail
@@ -55,7 +56,7 @@ if ((build)); then
   say "building magpie-server (release)"
   (cd "$root" && cargo build --release -p magpie-server)
 fi
-bin=$root/target/release/magpie-server
+bin=${MAGPIE_BIN:-$root/target/release/magpie-server}
 [[ -x $bin ]] || { say "no binary at $bin: run without --no-build"; exit 1; }
 
 base=${TMPDIR:-/tmp}
@@ -98,11 +99,13 @@ for _ in $(seq 1 300); do
 done
 
 say "sending 3 live agent runs (session demo-session-1), one with a failed tool call"
-"$root/scripts/send-trace.sh" --url "http://127.0.0.1:$port" --session demo-session-1 --user user-demo > /dev/null
-"$root/scripts/send-trace.sh" --url "http://127.0.0.1:$port" --session demo-session-1 --user user-demo \
-  --text "The refund for order 1042 has not arrived after 10 days. Where is it?" > /dev/null
-"$root/scripts/send-trace.sh" --url "http://127.0.0.1:$port" --session demo-session-1 --user user-demo --fail \
-  --text "Please cancel order 1042 and close my account." > /dev/null
+seed() {
+  "$root/scripts/send-trace.sh" --url "http://127.0.0.1:$port" --session demo-session-1 --user user-demo "$@" > /dev/null ||
+    { say "a live run was not accepted (the reason is above): stopping"; exit 1; }
+}
+seed
+seed --text "The refund for order 1042 has not arrived after 10 days. Where is it?"
+seed --fail --text "Please cancel order 1042 and close my account."
 
 url=http://127.0.0.1:$port/
 cat >&2 <<EOF

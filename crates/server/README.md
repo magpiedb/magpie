@@ -690,7 +690,7 @@ Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search an
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # the viewer's Node test, then the e2e run; needs the openssl command and Node 24
 node --test crates/server/ui/test/view.test.mjs              # the viewer alone: escaping, queries, the span tree (no npm package)
 ```
