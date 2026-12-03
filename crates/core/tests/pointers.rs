@@ -1034,3 +1034,32 @@ fn two_kept_texts_of_one_span_set_no_pointed() -> Result<()> {
     check(&stores, "two kept texts of one span", &[Text::phrase("bw3 bw4"), Text::words("neww9")])?;
     close(stores, dirs)
 }
+
+/// The compare of the whole old text in one batch (planted bug 8 of gate 3c; the review of 3c, finding 2, found the
+/// path). In ONE batch: A sends a short text L (one piece, under 512 bytes); O sends L and then more: its L is a copy
+/// (a run of repeats under 512 bytes: own text, an entry with no identity of its own); then O again with only the
+/// case of its first letter changed. A test hook (`testing::PIECE_HASH`) makes the hash of a piece blind to case, so
+/// the two texts of O have one hash. The trial alone would keep the text: the changed copy hits A's entry (outside
+/// O's run), whose bytes differ, so it is a copy again at the same place. The old text of O is in memory and its
+/// bytes differ: not kept (counted: the same hash, the trial failed).
+#[test]
+fn a_copy_that_differs_in_one_batch_is_not_kept() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        Some(b.iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, x| (h ^ x.to_ascii_lowercase() as u128).wrapping_mul(0x0000000001000000000000000000013B)))
+    }
+    let l = (0..200).map(|k| cut_pieces(&words(&format!("l{k}"), 400))[0].clone()).find(|p| p.len() < 512).expect("a first piece under 512 bytes");
+    let o = format!("{l} {}", words("more", 400));
+    let o2 = format!("{}{}", o[..1].to_ascii_uppercase(), &o[1..]);
+    assert!(o2 != o && cut_pieces(&o)[0] == l && cut_pieces(&o2).len() == cut_pieces(&o).len(), "the same cut, other bytes");
+    testing::PIECE_HASH.set(Some(hook));
+    let made = two("copy-one-batch", &manual());
+    testing::PIECE_HASH.set(None);
+    let (stores, dirs) = made?;
+    both(&stores, &[sp("t", "A", 1_000, &l, ""), sp("t", "O", 1_100, &o, ""), sp("t", "O", 1_100, &o2, "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert!(c[4] >= 1, "O's first piece is a copy: {c:?}");
+    assert_eq!((c[20], c[22]), (0, 1), "the same hash, other bytes in one batch: not kept: {c:?}");
+    assert_eq!(stores[0].get_span("t", "O")?.map(|s| s.input), Some(o2));
+    check(&stores, "a copy that differs in one batch", &[Text::phrase("morew3 morew4"), Text::words("l0w1")])?;
+    close(stores, dirs)
+}
