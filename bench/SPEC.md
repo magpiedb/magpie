@@ -113,8 +113,8 @@ Each harness lives in `bench/<engine>/` and has one entry: `bench/<engine>/run.s
   "settings": "anything not default, and why",
   "ingest_seconds": 0, "ingest_spans_per_sec": 0, "raw_bytes": 0,
   "durability": "disk-synced", "durability_note": "...", "caches_off": "...", "caches_checked": {},
-  "disk_contract": "fair-disk-3",
-  "disk_inventory": { "contract": "fair-disk-3", "headline_phase": "at-rest", "snapshots": [] },
+  "disk_contract": "fair-disk-4",
+  "disk_inventory": { "contract": "fair-disk-4", "headline_phase": "at-rest", "snapshots": [] },
   "disk_bytes": 0, "disk_bytes_legacy": "LEGACY, not comparable between engines: ...",
   "runtime": {}, "fair_run": { "run_id": "...", "config_sha256": "..." },
   "queries": { "Q1": { "ok": true, "status": "ok", "cold_ms": 0, "warm_ms": [0,0,0,0,0,0,0], "note": "" } } }
@@ -124,7 +124,7 @@ Older result files have only `disk_bytes` (and the first fair harness `disk_live
 
 ## Disk
 
-Three sizes, each on its own (`bench/fair-disk.mjs`, definitions in `bench/FAIR-RUN.md` "Disk"): `folder_file_bytes` (the lengths of every file under the store's folder, each inode once), `folder_allocated_bytes` (`du` of the same folder), `published_file_bytes` (the engine's live files, or an API figure with `published_exact: false`; `null` with a reason when not known). Each with its phase, roots, file count and a breakdown by kind (data, WAL, metadata, cache, logs, temp, trash, other). The sizes are only in the snapshots (`disk_inventory.snapshots`, the first is the headline). One state for every engine: the headline is `at-rest`: the load process has exited and a server is stopped gracefully, then the folder is measured by `bench/fair-disk.mjs rest`, which checks both; the queries then start fresh. A folder that changes while it is measured is incomplete. Every result file carries `fair_run` (the run id and config hash of its manifest). A size that is not known is `null`, never 0. `disk_bytes` is a legacy field: what it counts differs by engine. Compare engines only at one of the three sizes, and say which.
+Three sizes, each on its own (`bench/fair-disk.mjs`, definitions in `bench/FAIR-RUN.md` "Disk"): `folder_file_bytes` (the lengths of every file under the store's folder, each inode once), `folder_allocated_bytes` (`du` of the same folder), `published_file_bytes` (the engine's live files, or an API figure with `published_exact: false`; `null` with a reason when not known). Each with its phase, roots, file count and a breakdown by kind (data, WAL, metadata, cache, logs, temp, trash, other). The sizes are only in the snapshots (`disk_inventory.snapshots`, the first is the headline). One state for every engine: the headline is `at-rest`: the load process has exited and a server is stopped cleanly (`bench/fair-disk.mjs rest` stops it and records the outcome; the manifest refuses a killed, crashed or OOM-killed server), then the folder is measured by `rest`; the live files (L) are read from the stopped store's own metadata, never from a list made before the stop. The queries then start fresh. A folder that changes while it is measured is incomplete. Every result file carries `fair_run` (the run id and config hash of its manifest). A size that is not known is `null`, never 0. `disk_bytes` is a legacy field: what it counts differs by engine. Compare engines only at one of the three sizes, and say which.
 
 ## Rules
 
@@ -132,7 +132,7 @@ Three sizes, each on its own (`bench/fair-disk.mjs`, definitions in `bench/FAIR-
 - One writer, one query at a time. No query concurrency in this round.
 - The OS file cache is NOT cleared between runs (no sudo). So `cold_ms` means "new process, OS cache may be warm". Say so in notes.
 - Do not run two timed benchmarks at the same time on this machine. Timed runs are done one after the other by the main session.
-- Docker Desktop has 8.3 GB RAM. Name containers `tracestore-<engine>`. Every server container runs in one lane: the same memory and CPU limit for all (`bench/lane.sh`), with the labels of its run; remove only the containers of your run when you finish.
+- Docker Desktop has 8.3 GB RAM. Every server container runs in one lane: the same memory and CPU limit for all (`bench/lane.sh`), with the labels of its run, and is removed only by the id its own `docker run` wrote to a cidfile (never by a name). A fair run uses one Docker daemon, frozen at its start (`bench/run-fair.sh`).
 - A harness that cannot answer a query declares it on purpose: `"ok": false, "status": "unsupported", "note": "not supported: ..."`. That is a finding, not a failure, and only the queries listed in `ALLOWED_UNSUPPORTED` (`bench/fair-manifest.mjs`: LanceDB Q6) may be declared; never from the text of an error.
 - The harness may combine and sort the results of a few engine calls (for example: two aggregates joined by hour, the top 10 of the user sums). Then set `"client_side": true` and say in `note` what the harness does; the report marks the time with `*`. It must not read the spans themselves to compute an answer (for example every duration for Q14): that is `not supported`.
 - Q12..Q23 go in the same `queries` object (keys `Q12` .. `Q23`, with `Q16a` and `Q16b`, and `Q21a` and `Q21b`), and the extra load in `"extra": {"extra_seconds": 0, ...}`.
