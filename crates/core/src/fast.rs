@@ -736,7 +736,9 @@ impl FastWeight {
         if let Some(pointed) = info.pointed {
             let Some(bits) = self.reader().part(seg.segment_id(), BITS, |st| bits(st, seg, &self.fs, pointed))? else { return Ok(None) };
             let pieces = seg.inverted_index(self.fs.r_piece)?;
-            let mut recipe = Vec::new();
+            // The recipe of a span as its packed runs (never one number for each piece: a value holds up to 256),
+            // reserved in the budget of the search before it is read.
+            let (mut recipe, mut lease) = (Vec::new(), self.search_lease());
             for yseg in self.searcher.segment_readers() {
                 let Some(yinfo) = self.info(yseg)? else { return Ok(None) };
                 if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {
@@ -757,7 +759,10 @@ impl FastWeight {
                             let d = list.doc();
                             if alive(d) && !found.contains(d) {
                                 recipe.clear();
-                                recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
+                                if !room_search(self, &mut lease, &mut recipe, r.index.value_row_ids(d).len()) {
+                                    return Ok(None);
+                                }
+                                recipe.extend(r.values_for_doc(d));
                                 if names(&recipe, lo, hi) {
                                     found.insert(d);
                                 }
@@ -867,7 +872,8 @@ impl FastWeight {
         let last = self.part.len - 1;
         let (p, o) = (&cols.p[which], &cols.o[which]);
         let pieces = p.values.num_vals() > 0;
-        let (mut own, mut ends) = (Vec::new(), Vec::new());
+        // The own runs of a span (packed, reserved) and the ends of its own pieces.
+        let (mut own, mut ends): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
         let mut fits = true;
         matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), |d, starts| {
             cell.docs.insert(d);
@@ -875,20 +881,25 @@ impl FastWeight {
                 return true;
             }
             own.clear();
-            own.extend(p.values_for_doc(d).flat_map(cut::run_of));
             ends.clear();
+            if !room_search(self, &mut cell.lease, &mut own, p.index.value_row_ids(d).len()) || !room_search(self, &mut cell.lease, &mut ends, o.index.value_row_ids(d).len()) {
+                fits = false;
+                return false;
+            }
+            own.extend(p.values_for_doc(d));
             ends.extend(o.values_for_doc(d));
+            let pieces = own.iter().map(|v| cut::run_of(*v).end - cut::run_of(*v).start).sum::<u64>() as usize;
             for &s in starts {
                 let piece = |x: u32| ends.partition_point(|e| (*e >> 1) <= x as u64);
                 let (j0, j1) = (piece(s), piece(s + last));
-                if j1 >= own.len() || ends[j0..j1].iter().any(|e| e & 1 == 1) {
+                if j1 >= pieces || ends[j0..j1].iter().any(|e| e & 1 == 1) {
                     continue; // not reached: the guard of `Store::build` keeps a phrase off a gap
                 }
                 if !room_search(self, &mut cell.lease, &mut cell.ranges, 1) {
                     fits = false;
                     return false;
                 }
-                cell.ranges.push((own[j0], own[j1]));
+                cell.ranges.push((nth(&own, j0), nth(&own, j1)));
             }
             true
         })?;
@@ -991,7 +1002,10 @@ impl FastWeight {
             let id = &ids[&ord];
             let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
             recipe.clear();
-            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));
+            if !room_search(self, &mut w.lease, &mut recipe, r.index.value_row_ids(d).len()) {
+                return Ok(None);
+            }
+            recipe.extend(r.values_for_doc(d));
             self.reader().count(TESTED, 1);
             match self.holds(&mut w, id, hour, &recipe, anchor)? {
                 None => return Ok(None),
@@ -1006,10 +1020,11 @@ impl FastWeight {
         Ok(Some(work))
     }
 
-    /// Does the text of `recipe` (of a span of trace `id`, hour `hour`) hold the phrase? The pieces that hold the
-    /// anchor word are in the index of the trace hour (made once, from the owners); only around such a piece of the
-    /// recipe are the other words looked for, in the owners of the pieces they fall in. None: no room.
-    fn holds(&self, w: &mut DWork, id: &str, hour: i64, recipe: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
+    /// Does the text of `runs` (the packed recipe of a span of trace `id`, hour `hour`) hold the phrase? The pieces
+    /// that hold the anchor word are in the index of the trace hour (made once, from the owners); only around such a
+    /// piece of the recipe are the other words looked for, in the owners of the pieces they fall in. A run is never
+    /// expanded: its hits are the entries of the index from its first number to its last. None: no room.
+    fn holds(&self, w: &mut DWork, id: &str, hour: i64, runs: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
         let key = (id.to_string(), hour);
         if !w.maps.contains_key(&key) {
             let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
@@ -1021,39 +1036,40 @@ impl FastWeight {
         let map = w.maps[&key].clone();
         if !w.anchors.contains_key(&key) {
             let Some(index) = self.anchor_index(w, &map, self.part.of[anchor])? else { return Ok(None) };
-            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64), Arc<HashMap<u64, Vec<u32>>>)>()) || !self.work_room(w, key.0.capacity()) {
+            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64), Arc<Vec<(u64, u32)>>)>()) || !self.work_room(w, key.0.capacity()) {
                 return Ok(None);
             }
             w.anchors.insert(key.clone(), Arc::new(index));
         }
         let index = w.anchors[&key].clone();
         let o_star = self.part.words[anchor].0 as i64;
-        for i in 0..recipe.len() {
-            let Some(places) = index.get(&recipe[i]) else { continue };
-            for &a in places {
-                // Every other word, at its place relative to the start of piece i, in the piece of the recipe where
-                // that place falls (the walk goes over whole pieces in the middle, and over the borders of runs).
+        for (ri, v) in runs.iter().enumerate() {
+            let run = cut::run_of(*v);
+            let mut e = index.partition_point(|x| x.0 < run.start);
+            while e < index.len() && index[e].0 < run.end {
+                let (n, a) = index[e];
+                e += 1;
+                let at0 = (ri, n - run.start);
+                // Every other word, at its place relative to the start of the anchor's piece, in the piece of the
+                // recipe where that place falls (the walk goes over whole pieces in the middle, and over the borders
+                // of runs).
                 let mut all = true;
                 for (j, (off, _)) in self.part.words.iter().enumerate() {
                     if j == anchor {
                         continue;
                     }
-                    let (mut k, mut rel) = (i, a as i64 - o_star + *off as i64);
+                    let (mut place, mut rel) = (at0, a as i64 - o_star + *off as i64);
                     let at = loop {
-                        let Some((seg, doc, which, s, e)) = self.piece_of(w, &map, recipe[k])? else { return Ok(None) };
+                        let Some((seg, doc, which, s, e)) = self.piece_of(w, &map, number_at(runs, place))? else { return Ok(None) };
                         if rel < 0 {
-                            if k == 0 {
-                                break None;
-                            }
-                            k -= 1;
-                            let Some((.., s2, e2)) = self.piece_of(w, &map, recipe[k])? else { return Ok(None) };
+                            let Some(before) = prev_place(runs, place) else { break None };
+                            place = before;
+                            let Some((.., s2, e2)) = self.piece_of(w, &map, number_at(runs, place))? else { return Ok(None) };
                             rel += (e2 - s2) as i64;
                         } else if rel >= (e - s) as i64 {
                             rel -= (e - s) as i64;
-                            k += 1;
-                            if k == recipe.len() {
-                                break None;
-                            }
+                            let Some(after) = next_place(runs, place) else { break None };
+                            place = after;
                         } else {
                             break Some((seg, doc, which, s + rel as u32));
                         }
@@ -1086,10 +1102,10 @@ impl FastWeight {
         Ok(self.piece_at(w, run, idx)?.map(|(s, e)| (run.seg, run.doc, run.which, s, e)))
     }
 
-    /// For each piece of the trace hour of `map` that holds word `u`: its number, and the places of the word in it
-    /// (from the start of the piece). Made from the owners: one look in a word list for each owner text.
-    fn anchor_index(&self, w: &mut DWork, map: &[OwnRun], u: usize) -> tantivy::Result<Option<HashMap<u64, Vec<u32>>>> {
-        let mut out: HashMap<u64, Vec<u32>> = HashMap::new();
+    /// For each place of word `u` in an own piece of the trace hour of `map`: (the number of the piece, the place
+    /// from the start of the piece), sorted. Made from the owners: one look in a word list for each owner text.
+    fn anchor_index(&self, w: &mut DWork, map: &[OwnRun], u: usize) -> tantivy::Result<Option<Vec<(u64, u32)>>> {
+        let mut out: Vec<(u64, u32)> = Vec::new();
         // The runs by owner text, in the order of their pieces (a copy of the map, reserved).
         let mut runs: Vec<OwnRun> = Vec::new();
         if !room_search(self, &mut w.lease, &mut runs, map.len()) {
@@ -1099,31 +1115,27 @@ impl FastWeight {
         runs.sort_unstable_by_key(|r| (r.seg, r.doc, r.which, r.base));
         for text in runs.chunk_by(|a, b| (a.seg, a.doc, a.which) == (b.seg, b.doc, b.which)) {
             let (seg, doc, which) = (text[0].seg, text[0].doc, text[0].which);
-            let Some(places) = self.places(w, seg, doc, which, u)? else { return Ok(None) };
+            if self.piece_at(w, text[0], text[0].base as usize)?.is_none() || self.places(w, seg, doc, which, u)?.is_none() {
+                return Ok(None);
+            }
+            // Borrowed from the work, not copied: the places and the pieces of the owner, and the lease, are three
+            // fields of it.
+            let (places, pieces) = (&w.places[&(seg, doc, which, u as u16)], &w.pieces[&(seg, doc, which)]);
             if places.is_empty() {
                 continue;
             }
-            let places = places.clone();
-            if self.piece_at(w, text[0], text[0].base as usize)?.is_none() {
+            if !room_search(self, &mut w.lease, &mut out, places.len()) {
                 return Ok(None);
             }
-            for q in places {
+            for &q in places {
                 // The own piece that holds the place, and its number by the run of the text that has it.
-                let pieces = &w.pieces[&(seg, doc, which)];
                 let j = pieces.partition_point(|p| p.1 <= q);
                 let Some(&(s, _)) = pieces.get(j) else { continue };
                 let Some(run) = text.iter().find(|r| (r.base as usize..(r.base as u64 + r.count) as usize).contains(&j)) else { continue };
-                let n = run.first + (j - run.base as usize) as u64;
-                if !out.contains_key(&n) && out.len() == out.capacity() && !self.work_room(w, table(2 * out.capacity() + 4, size_of::<(u64, Vec<u32>)>())) {
-                    return Ok(None);
-                }
-                let v = out.entry(n).or_default();
-                if !room_search(self, &mut w.lease, v, 1) {
-                    return Ok(None);
-                }
-                v.push(q - s);
+                out.push((run.first + (j - run.base as usize) as u64, q - s));
             }
         }
+        out.sort_unstable();
         Ok(Some(out))
     }
 
@@ -1273,8 +1285,8 @@ const CURSOR_BYTES: usize = 4096;
 struct DWork {
     lease: Lease,
     maps: HashMap<(String, i64), Arc<Vec<OwnRun>>>,
-    /// For each trace hour: the pieces that hold the anchor, and its places in each (`anchor_index`).
-    anchors: HashMap<(String, i64), Arc<HashMap<u64, Vec<u32>>>>,
+    /// For each trace hour: the places of the anchor in its pieces, sorted by piece (`anchor_index`).
+    anchors: HashMap<(String, i64), Arc<Vec<(u64, u32)>>>,
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
     cursors: HashMap<(u32, u8, u16), Option<SegmentPostings>>,
@@ -1285,8 +1297,8 @@ impl DWork {
     fn allocated(&self) -> usize {
         table(self.maps.capacity(), size_of::<((String, i64), Arc<Vec<OwnRun>>)>())
             + self.maps.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<OwnRun>()).sum::<usize>()
-            + table(self.anchors.capacity(), size_of::<((String, i64), Arc<HashMap<u64, Vec<u32>>>)>())
-            + self.anchors.iter().map(|(k, v)| k.0.capacity() + table(v.capacity(), size_of::<(u64, Vec<u32>)>()) + v.values().map(|x| x.capacity() * 4).sum::<usize>()).sum::<usize>()
+            + table(self.anchors.capacity(), size_of::<((String, i64), Arc<Vec<(u64, u32)>>)>())
+            + self.anchors.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<(u64, u32)>()).sum::<usize>()
             + table(self.pieces.capacity(), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>())
             + self.pieces.values().map(|v| v.capacity() * 8).sum::<usize>()
             + table(self.places.capacity(), size_of::<((u32, DocId, u8, u16), Vec<u32>)>())
@@ -1378,10 +1390,66 @@ fn over_a_stitch(part: &Part, places: &[Vec<u32>]) -> bool {
     })
 }
 
-/// The recipe names `lo ..= hi` one after the other.
-fn names(recipe: &[u64], lo: u64, hi: u64) -> bool {
-    let n = (hi - lo + 1) as usize;
-    recipe.iter().enumerate().any(|(i, x)| *x == lo && recipe.len() - i >= n && recipe[i..i + n].iter().zip(lo..).all(|(a, b)| *a == b))
+/// The recipe (packed runs, `cut::run_of`) names `lo ..= hi` one after the other: from a place of `lo`, the places
+/// that follow hold `lo + 1`, `lo + 2`, ... (inside a run the numbers follow each other; at its end the next run must
+/// start with the next number).
+fn names(runs: &[u64], lo: u64, hi: u64) -> bool {
+    runs.iter().enumerate().any(|(i, v)| {
+        if !cut::run_of(*v).contains(&lo) {
+            return false;
+        }
+        let (mut ri, mut n) = (i, lo);
+        while n < hi {
+            if n + 1 >= cut::run_of(runs[ri]).end {
+                ri += 1;
+                if ri == runs.len() || cut::run_of(runs[ri]).start != n + 1 {
+                    return false;
+                }
+            }
+            n += 1;
+        }
+        true
+    })
+}
+
+/// Number `j` of a list of packed runs (`j` below the count of its numbers).
+fn nth(runs: &[u64], mut j: usize) -> u64 {
+    for v in runs {
+        let r = cut::run_of(*v);
+        let c = (r.end - r.start) as usize;
+        if j < c {
+            return r.start + j as u64;
+        }
+        j -= c;
+    }
+    unreachable!("a piece past the own runs of a span")
+}
+
+/// The place after `(run, index)` in a recipe of packed runs, None at its end.
+fn next_place(runs: &[u64], (r, j): (usize, u64)) -> Option<(usize, u64)> {
+    let c = cut::run_of(runs[r]);
+    if j + 1 < c.end - c.start {
+        Some((r, j + 1))
+    } else {
+        (r + 1 < runs.len()).then_some((r + 1, 0))
+    }
+}
+
+/// The place before `(run, index)`, None at the start.
+fn prev_place(runs: &[u64], (r, j): (usize, u64)) -> Option<(usize, u64)> {
+    if j > 0 {
+        Some((r, j - 1))
+    } else {
+        r.checked_sub(1).map(|r| {
+            let c = cut::run_of(runs[r]);
+            (r, c.end - c.start - 1)
+        })
+    }
+}
+
+/// The number at a place of a recipe of packed runs.
+fn number_at(runs: &[u64], (r, j): (usize, u64)) -> u64 {
+    cut::run_of(runs[r]).start + j
 }
 
 /// Each document of `seg` that `keep` takes and that has every word of the phrase in `field`, with the positions

@@ -1,0 +1,6 @@
+long: 471755 bytes allocated by a search, fast counts [0, 4, 0, 0, 0, 0, 0, 2, 0, 4, 0, 0, 0, 0, 0]
+short: 341163 bytes allocated by a search, fast counts [0, 4, 0, 0, 0, 0, 0, 2, 0, 4, 0, 0, 0, 0, 0]
+
+thread 'the_temporaries_are_reserved' (61004844) panicked at crates/core/tests/alloc.rs:124:5:
+a search with the long recipe allocated 130592 bytes more than with the short one: it was expanded ([471755, 341163])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
