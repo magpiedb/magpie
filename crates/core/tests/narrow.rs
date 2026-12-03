@@ -600,3 +600,45 @@ fn two_copies_of_one_span_id_and_a_cursor() -> Result<()> {
     testing::narrow(&stores[0], Narrow::Adaptive);
     close(stores, dirs)
 }
+
+const COL_OPENS: usize = 28;
+const COL_HITS: usize = 29;
+
+/// D195: the columns of the pieces of a segment are kept across queries. A warm query opens no column; a delete-only
+/// commit keeps the segment ids (a hit, and the answers follow the new live set); a merge makes new segments (opened
+/// once, then kept); a read-only store refreshed between queries keeps its own parts.
+#[test]
+fn the_columns_of_a_segment_are_kept() -> Result<()> {
+    let (stores, dirs) = two("kept")?;
+    for t in 0..4 {
+        let spans = chat(&format!("t{t}"), t * 1_000, 8, 40);
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    let g = with(tid("t1"), Text::phrase(&format!("{} {}", run("t1a2", 37, 3), run("t1q3", 0, 3))));
+    let warm = |what: &str| {
+        let before = testing::fast_counts(&stores[0]);
+        same(&stores[0], &stores[1], &g);
+        let n = since(&stores[0], before);
+        assert!(n[DIRECT] > 0, "{what}: the direct path answered: {n:?}");
+        assert_eq!(n[COL_OPENS], 0, "{what}: a warm query opens no column: {n:?}");
+        assert!(n[COL_HITS] > 0, "{what}: it found the kept parts: {n:?}");
+    };
+    same(&stores[0], &stores[1], &g); // cold: the parts are made
+    warm("warm");
+    // A delete-only commit: the same segments, another live set.
+    for st in &stores {
+        st.delete_trace("t2")?;
+        st.commit()?;
+    }
+    warm("after a delete-only commit");
+    // A merge: new segments, opened once, then kept.
+    for st in &stores {
+        st.purge_deleted()?;
+    }
+    same(&stores[0], &stores[1], &g);
+    warm("after a merge");
+    close(stores, dirs)
+}

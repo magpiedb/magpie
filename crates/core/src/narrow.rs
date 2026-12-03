@@ -66,6 +66,11 @@ impl std::fmt::Debug for Narrow {
 
 impl Query for Narrow {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        // The prune of the kept parts, once for each query (D195): the unheld parts of segments that left this
+        // query's searcher go.
+        if let Some(s) = scoring.searcher() {
+            self.state.reader.prune(s);
+        }
         Ok(Box::new(NarrowWeight { whole: self.whole.weight(scoring)?, searcher: scoring.searcher().cloned(), fast: self.parts.iter().map(|_| OnceLock::new()).collect(), n: self.clone() }))
     }
 }
@@ -109,17 +114,18 @@ impl NarrowWeight {
     /// The answer of a segment. None: `whole` answers it.
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         let Some(searcher) = &self.searcher else { return Ok(None) };
-        let ff = seg.fast_fields();
-        // 1. No recipe in either text field: today's answer (every segment of a store with no pieces).
-        if ff.u64(f::PIECE_COLUMNS[4])?.values.num_vals() == 0 && ff.u64(f::PIECE_COLUMNS[5])?.values.num_vals() == 0 {
-            return Ok(None);
-        }
         let policy = self.reader().narrow.load(Relaxed);
         if policy == WHOLE {
             return Ok(None);
         }
+        // The fuel of the call is out: the whole answer, before any other work (D195).
         if self.n.ask.out.load(Relaxed) && policy != DIRECT {
             self.reader().count(crate::fast::N_NO_TRY, 1);
+            return Ok(None);
+        }
+        // 1. No recipe in either text field: today's answer (every segment of a store with no pieces). A peek at the
+        // kept columns, else the recipe column for this check only (nothing is made).
+        if !crate::fast::has_recipe(self.reader(), seg, 0)? && !crate::fast::has_recipe(self.reader(), seg, 1)? {
             return Ok(None);
         }
         let spent = self.n.ask.fuel.spent();
@@ -211,7 +217,7 @@ impl NarrowWeight {
             cands.retain(|_| (keep[i], i += 1).0);
         }
         // The range: the VALUE of `started_at` of each candidate, `from <= v < to` (every span has one).
-        let Some(cols) = fw.cols_metered(seg, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
+        let Some(cols) = fw.cols_metered(seg, &mut m.tank)? else { return Ok(Err(stop_of(m))) };
         if self.n.range != (None, None) {
             let (from, to) = self.n.range;
             let mut keep = Vec::with_capacity(cands.len());
@@ -227,7 +233,7 @@ impl NarrowWeight {
         }
         // The trace id of a candidate: the text of a trace key, or TEXT of its ordinal (KEYS once: the longest id).
         let trace_key = keys.iter().find(|(k, _)| k.field() == self.n.fields.trace_id).and_then(|(k, _)| k.value().as_str().map(str::to_string));
-        let mut ids = Ids { longest: None, known: std::collections::HashMap::new() };
+        let mut ids = Ids { col: None, longest: None, known: std::collections::HashMap::new() };
         // 4. Each part, on the candidates left: a part holds when its input or its output holds.
         for (pi, part) in self.n.parts.iter().enumerate() {
             if cands.is_empty() {
@@ -269,7 +275,7 @@ impl NarrowWeight {
                             runs.extend(r.values_for_doc(d));
                             let id = match &trace_key {
                                 Some(t) => t.clone(),
-                                None => match ids.of(&cols, d, m)? {
+                                None => match ids.of(seg, d, m)? {
                                     Ok(x) => x,
                                     Err(s) => return Ok(Err(s)),
                                 },
@@ -341,13 +347,26 @@ fn stop_of(m: &Meter) -> Stop {
 
 /// The trace ids of a segment's candidates, by their ordinals in the column (TEXT; KEYS once for the longest).
 struct Ids {
+    /// The column `trace_id` of the segment: not kept (D196), opened for this query, its open charged by its bytes.
+    col: Option<tantivy::columnar::StrColumn>,
     longest: Option<usize>,
     known: std::collections::HashMap<u64, String>,
 }
 
 impl Ids {
-    fn of(&mut self, cols: &crate::fast::Cols, d: DocId, m: &mut Meter) -> tantivy::Result<Go<String>> {
-        let trace = cols.trace.as_ref().ok_or_else(|| tantivy::TantivyError::InternalError("a segment with spans has trace ids".into()))?;
+    fn of(&mut self, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<String>> {
+        if self.col.is_none() {
+            let ff = seg.fast_fields();
+            let mut bytes = 64 + 2 * prim::DICT_BLOCK;
+            for h in ff.dynamic_column_handles(f::TRACE_ID)? {
+                bytes += prim::column_open(h.num_bytes().get_bytes());
+            }
+            if !m.pay(Prim::ColumnOpen, bytes) {
+                return Ok(Err(Stop::Fuel));
+            }
+            self.col = Some(ff.str(f::TRACE_ID)?.ok_or_else(|| tantivy::TantivyError::InternalError("a segment with spans has trace ids".into()))?);
+        }
+        let trace = self.col.as_ref().expect("opened");
         if !m.pay(Prim::Value, prim::VALUE) {
             return Ok(Err(Stop::Fuel));
         }
@@ -408,9 +427,9 @@ impl<'p> Lists<'p> {
                 None => None,
                 Some(info) => {
                     let blocks = match positions {
-                        true => match crate::fast::pos_blocks(&nw.n.ask, nw.searcher.as_ref().expect("a searcher").index(), seg, field, &info, m)? {
+                        true => match crate::fast::pos_blocks(&nw.n.ask, nw.reader(), nw.searcher.as_ref().expect("a searcher").index(), seg, &nw.n.fields, field, &info, m)? {
                             Some(b) => Some(b),
-                            None => return Ok(Err(Stop::Fuel)),
+                            None => return Ok(Err(stop_of(m))),
                         },
                         false => None,
                     };

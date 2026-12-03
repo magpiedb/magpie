@@ -387,13 +387,19 @@ fn wait_for(what: &dyn Fn() -> bool) {
 #[test]
 fn two_searches_under_one_budget() -> Result<()> {
     let (stores, dirs) = budget_store("two-searches", 5, 6)?;
-    let budget = 6_000;
-    testing::state_budget(&stores[0], budget);
     testing::state_parts(&stores[0]); // starts the list
+    let fs = [text(Text::phrase(&over("b1a2", "b1q3", 6, 6, 40))), text(Text::phrase(&over("b3q1", "b3a1", 2, 3, 40)))];
+    // The kept columns and positions files of the segments (D195) are made first and measured: the budget is 6,000
+    // bytes more than they reserve, so that the cells and the work of the searches are what it holds back.
+    for f in &fs {
+        stores[0].count(f)?;
+    }
+    let kept: usize = testing::state_parts(&stores[0]).iter().filter(|p| p.0 == "columns" || p.0 == "positions files").map(|p| p.1).sum();
+    let budget = 6_000 + kept;
+    testing::state_budget(&stores[0], budget);
     let st = Arc::new(stores);
     let holds = [Arc::new(testing::Hold::default()), Arc::new(testing::Hold::default())];
     let _guard = LetGo(holds.to_vec());
-    let fs = [text(Text::phrase(&over("b1a2", "b1q3", 6, 6, 40))), text(Text::phrase(&over("b3q1", "b3a1", 2, 3, 40)))];
     let mut threads = Vec::new();
     for (h, f) in holds.iter().zip(&fs) {
         testing::fast_hold(&st[0], h.clone());

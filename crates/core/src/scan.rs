@@ -270,7 +270,7 @@ impl ScanWeight {
     /// A span of the segment has a recipe in the field: a text with a pointer (or, with the test switch, the scan
     /// looks for every cut text). With none, today's query answers the segment and nothing else is made.
     fn recipes(&self, seg: &SegmentReader) -> tantivy::Result<bool> {
-        Ok(self.every || seg.fast_fields().u64(f::PIECE_COLUMNS[4 + self.which])?.values.num_vals() > 0)
+        Ok(self.every || crate::fast::has_recipe(&self.state.reader, seg, self.which)?)
     }
 
     /// The answer of a segment. None: today's query answers it (no candidate). A segment with a recipe in the field

@@ -984,6 +984,43 @@ pub mod testing {
     pub fn log_fuel(store: &super::Store, on: bool) {
         store.scan.reader.fuel_log.store(on, std::sync::atomic::Ordering::Relaxed);
     }
+    /// The preflight of the kept columns of the pieces (D196) of every segment of the store's searcher: (segment
+    /// number, column, bytes its open may allocate, work, codec (255: no values), cardinality). None: declined.
+    pub fn preflight(store: &super::Store) -> crate::Result<Vec<(usize, &'static str, Option<(usize, u64, u8, u8)>)>> {
+        let s = store.searcher();
+        let mut out = Vec::new();
+        for (i, seg) in s.segment_readers().iter().enumerate() {
+            for name in crate::fast::kept_names() {
+                let look = crate::fast::look_column(seg.fast_fields(), name)?;
+                out.push((i, name, look.map(|l| (l.bytes, l.work, l.codec, l.cardinality))));
+            }
+        }
+        Ok(out)
+    }
+    /// What the preflight of one column may allocate (its reservation, fast.rs `LOOK_BYTES`).
+    pub const LOOK_BYTES: usize = crate::fast::LOOK_BYTES;
+    /// One numeric column of segment `seg`, for a test that measures its preflight alone (`look`) and then its open
+    /// alone (`open`, from the handle the preflight kept). The reader is cloned here, outside both measures.
+    pub struct Probe {
+        reader: tantivy::SegmentReader,
+        name: String,
+        look: Option<crate::fast::Look>,
+    }
+    impl Probe {
+        /// The preflight: the bytes its estimate gives the open (an error: declined).
+        pub fn look(&mut self) -> crate::Result<usize> {
+            let look = crate::fast::look_column(self.reader.fast_fields(), &self.name)?.ok_or_else(|| crate::Error::InvalidQuery("declined".into()))?;
+            let bytes = look.bytes;
+            self.look = Some(look);
+            Ok(bytes)
+        }
+        pub fn open(&self) -> crate::Result<()> {
+            Ok(crate::fast::open_looked(&self.reader, &self.name, self.look.as_ref().expect("look first"))?)
+        }
+    }
+    pub fn probe(store: &super::Store, seg: usize, name: &str) -> Probe {
+        Probe { reader: store.searcher().segment_readers()[seg].clone(), name: name.to_string(), look: None }
+    }
     /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
     /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
     pub fn fuel_reads(store: &super::Store) -> [u64; 2] {
