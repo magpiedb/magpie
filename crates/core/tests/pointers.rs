@@ -1354,3 +1354,30 @@ fn a_trace_that_left_the_cache_loads_again() -> Result<()> {
     check(&stores, "a trace that left the cache", &[Text::phrase("aw3 aw4"), Text::words("answer"), Text::prefix("pw2")])?;
     close(stores, dirs)
 }
+
+/// Gate 3d, D247 (planted bug 3 of 3d): GLUED of a loaded table comes from the gap bits. One long text L, cut into
+/// pieces q0, q1, ...: E sends q3 q4 q5; O sends q0 .. q8, so its own pieces are q0 q1 q2 and q6 q7 q8 with numbers that
+/// follow each other and a GAP between q2 and q6 (q3 q4 q5 are pointers to E). After a reopen (the load) N sends q2 q6:
+/// two pointers whose numbers follow each other, NOT a glued pair (a gap was between them in O): N's document must
+/// have the stitch of that seam (I3).
+#[test]
+fn a_loaded_gap_is_no_glued_pair() -> Result<()> {
+    let l: String = (0..6000).map(|i| format!("gw{} ", i * 7919 % 10007)).collect();
+    let q = cut_pieces(&l);
+    assert!(q.len() >= 10, "{} pieces", q.len());
+    let (e, o, n) = (q[3..6].concat(), q[..9].concat(), format!("{}{}", q[2], q[6]));
+    assert!(cut_pieces(&e) == q[3..6] && cut_pieces(&o) == q[..9] && cut_pieces(&n) == [q[2].clone(), q[6].clone()], "the cuts of E, O and N are pieces of L");
+    let (stores, dirs) = two("loaded-gap", &manual())?;
+    both(&stores, &[sp("t", "E", 1_000, &e, "")], false)?;
+    both(&stores, &[sp("t", "O", 1_100, &o, "")], false)?;
+    let row = piece_row(&stores[0], "t", "O")?;
+    assert!(row.texts[0].own.len() == 6 && row.texts[0].ends.iter().filter(|e| e.1).count() == 1, "O: six own pieces, one gap");
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "N", 1_200, &n, "")], false)?;
+    assert_eq!(testing::piece_counts(&stores[0])[24], 1, "loaded");
+    let row = piece_row(&stores[0], "t", "N")?;
+    assert!(row.texts[0].own.is_empty() && row.texts[0].recipe.windows(2).any(|w| w[1] == w[0] + 1), "N: two pointers whose numbers follow each other");
+    let seen = check(&stores, "a loaded gap", &[Text::phrase(&format!("{} {}", q[2].split_whitespace().last().unwrap(), q[6].split_whitespace().next().unwrap()))])?;
+    assert!(seen[4] >= 1, "N has the stitch of its seam: {seen:?}");
+    close(stores, dirs)
+}
