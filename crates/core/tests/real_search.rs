@@ -297,9 +297,20 @@ fn profile() {
     if let Some(steps) = std::env::var("PROFILE_FUEL").ok().and_then(|v| v.parse::<u64>().ok()) {
         testing::narrow_fuel(&st, steps);
     }
+    // The first pass on a store just opened: cold (the kept parts are made here). Its mean, and its counts.
+    let (cold, before) = (Instant::now(), testing::fast_counts(&st));
     for f in &filters {
         drop(st.count(f));
     }
+    let n_cold = testing::fast_counts(&st);
+    eprintln!(
+        "COLD first pass mean_us={:.1} column opens={} positions opens={} direct segments={} no fuel={}",
+        cold.elapsed().as_secs_f64() * 1e6 / filters.len().max(1) as f64,
+        n_cold[28] - before[28],
+        n_cold[30] - before[30],
+        n_cold[15] - before[15],
+        n_cold[17] - before[17]
+    );
     let before = testing::fast_counts(&st);
     eprintln!("LOOP START pid={} filters={}", std::process::id(), filters.len());
     let t = Instant::now();
