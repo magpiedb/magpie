@@ -31,6 +31,8 @@ mod owners;
 mod plan;
 mod percentile;
 mod prices;
+#[allow(dead_code)] // the direct path of gate 4b uses it (the next changes)
+mod prim;
 mod query;
 mod rollup;
 mod scan;
