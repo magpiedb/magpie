@@ -1060,7 +1060,7 @@ pub mod testing {
         "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)",
         "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id",
         "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)",
-        "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the projected bytes, the own text read)",
+        "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary",
         "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read",
         "stored documents read by loads",
         "bytes of own text hashed by loads",
@@ -4455,26 +4455,37 @@ mod tests {
     /// id and one start twice, D140). The summary that publication makes then holds whole copies of the span (`Tie`,
     /// with its tags and strings), and the facts of a big trace clone them again into `last`. A load is refused before
     /// it makes that summary, or its publication holds no more than the load counted, with NO allowance for the
-    /// reader (publication reads nothing; the store is small, its blocks stay in the reader's cache). Roots with 128
-    /// tags of 32 bytes, an input and an output: one root twice, with 253 and 254 spans more (the small and the big
-    /// path), and two roots that are not copies (they load); each under a byte limit at exactly what the load counts.
+    /// reader (publication reads nothing; the store is small, its blocks stay in the reader's cache). Spans with 128
+    /// tags of 32 bytes, an input and an output, written twice: the root (the picks of the root, the user, the session
+    /// and the input), or a child that ended (the picks of the input and the output, not the root); with 253 and 254
+    /// spans more (the small and the big path). And two such spans that are not copies (they load), under no limit
+    /// and under a byte limit at exactly what the load counts.
     #[test]
     fn copies_on_a_pick_stay_inside_the_count() -> Result<()> {
         use crate::load::{counting, Limits, Refused};
-        for (more, copies) in [(253usize, true), (254, true), (253, false), (254, false)] {
-            let root = |id: &str| Span {
-                tags: (0..128).map(|j| format!("root-{j:03}-{}", "y".repeat(23))).collect(),
+        for (more, twice) in [(253usize, "root"), (254, "root"), (253, "child"), (254, "child"), (253, ""), (254, "")] {
+            let copies = !twice.is_empty();
+            let heavy = |id: &str, parent: Option<&str>| Span {
+                tags: (0..128).map(|j| format!("heavy-{j:03}-{}", "y".repeat(22))).collect(),
                 input: "the question of the user".into(),
                 output: "the answer of the model".into(),
                 user_id: Some("user-1".into()),
                 session_id: Some("session-1".into()),
+                parent_span_id: parent.map(str::to_string),
+                ended_at: parent.map(|_| 1_000),
                 ..span("t", id, 0)
             };
-            let dir = std::env::temp_dir().join(format!("magpie-store-test-load-copies-{more}-{copies}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("magpie-store-test-load-copies-{more}-{twice}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::Os, ..Default::default() })?;
-            st.write(vec![root("root")])?;
-            st.write(vec![root(if copies { "root" } else { "root-b" })])?; // a retry of the same span, or another root
+            if twice == "child" {
+                st.write(vec![span("t", "root", 0)])?;
+                st.write(vec![heavy("c", Some("root"))])?;
+                st.write(vec![heavy("c", Some("root"))])?; // a retry of the same span
+            } else {
+                st.write(vec![heavy("root", None)])?;
+                st.write(vec![heavy(if copies { "root" } else { "root-b" }, None)])?; // a retry of the same span, or another root
+            }
             st.write((0..more).map(|i| Span { parent_span_id: Some("root".into()), ..span("t", &format!("s{i:03}"), 1 + i as i64) }).collect::<Vec<_>>())?;
             st.commit()?;
             st.close()?;
@@ -4492,16 +4503,16 @@ mod tests {
                 let got = load(&Limits { bytes: limit, ..open_limits() })?;
                 let (held, _) = counting::since(from);
                 match got {
-                    Err(Refused::Limit) => assert!(copies, "{more} spans more: two roots that are not copies are refused under {limit} bytes"),
-                    Err(r) => panic!("{more} spans more, copies {copies}: {r:?}"),
+                    Err(Refused::Limit) => assert!(copies, "{more} spans more: two spans that are not copies are refused under {limit} bytes"),
+                    Err(r) => panic!("{more} spans more, copies of {twice:?}: {r:?}"),
                     Ok(l) => {
                         let peak = l.peak;
                         let at = counting::mark();
                         let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
                         let (_, published) = counting::since(at);
-                        eprintln!("{more} spans more, copies {copies}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {peak}, charged {charge}");
-                        assert!(held + published <= peak as isize, "{more} spans more, copies {copies}: the load held {held} bytes and its publication {published} more at its peak; it counted {peak}");
-                        assert!(charge <= peak, "{more} spans more, copies {copies}: charged {charge}, counted {peak}");
+                        eprintln!("{more} spans more, copies of {twice:?}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {peak}, charged {charge}");
+                        assert!(held + published <= peak as isize, "{more} spans more, copies of {twice:?}: the load held {held} bytes and its publication {published} more at its peak; it counted {peak}");
+                        assert!(charge <= peak, "{more} spans more, copies of {twice:?}: charged {charge}, counted {peak}");
                         drop((facts, tables));
                         counted = Some(peak as u64);
                     }

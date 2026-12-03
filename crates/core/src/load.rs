@@ -86,8 +86,8 @@ pub(crate) struct Loaded {
     /// Their running summary.
     pub sum: Running,
     pub tables: Tables,
-    /// The most the load held at once, and will hold when the summary of the last commit is made from `sum`
-    /// (`store::publish`), by the counts of D249.
+    /// The most that any check of the load asked for (D249): what it held at once, and will hold when the summary
+    /// of the last commit is made from `sum` (`store::publish`). A limit of this many bytes admits it again.
     pub peak: usize,
 }
 
@@ -182,6 +182,8 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
     // A, the first pass: counts, and nothing kept but the counts of each hour. `need`: the bytes of the facts (the
     // list and each fact), of the lists of phases B and C, of the tables, and of the places of a big trace.
     let (mut spans, mut own, mut recipe, mut docs, mut ends, mut heap, mut need) = (0usize, 0u64, 0u64, 0usize, 0usize, 0usize, BIG_BYTES);
+    // The most that any check below asked for (`Loaded::peak`).
+    let mut most = 0usize;
     let mut hours: HashMap<i64, (usize, usize)> = HashMap::new();
     let mut buf = String::new();
     for sg in &segs {
@@ -218,6 +220,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
             // The counts of the hours, and their growth if this hour is new and they are full.
             let grow = if had.is_none() && hours.len() == hours.capacity() { table_bytes(2 * hours.capacity() + 1, COUNT_ITEM) } else { 0 };
             let counts = table_bytes(hours.capacity(), COUNT_ITEM) + grow;
+            most = most.max(need + counts);
             if spans + (own / 8) as usize > lim.cache || own > lim.table as u64 || recipe > lim.recipe || (need + counts) as u64 > lim.bytes {
                 return Ok(Some(Refused::Limit));
             }
@@ -242,7 +245,9 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
             let mut fact = sg.facts.fact(doc)?;
             fact.pieces = Some(Box::new(o));
             made += fact.heap_bytes();
-            if (fixed + sum.heap_bytes() + sum.add_bound(&fact)) as u64 > lim.bytes {
+            let at_most = fixed + sum.heap_bytes() + sum.add_bound(&fact);
+            most = most.max(at_most);
+            if at_most as u64 > lim.bytes {
                 return Ok(Some(Refused::Limit));
             }
             sum.add(&fact);
@@ -260,6 +265,12 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
     // The facts are what the first pass counted, byte for byte (`FactColumns::fact_bytes`).
     if slots.len() != spans || list.len() != docs || made != heap {
         return Ok(Err(Refused::Doubt));
+    }
+    // Copies of one span on a pick (a `write` retried, D140): the summary of publication would hold whole copies
+    // of the span that no count here bounds (the re-review of F79). Refused before it is made: the trace does not
+    // share in this commit, and the commit makes its summary as for any trace that is not in the cache.
+    if sum.tied() {
+        return Ok(Err(Refused::Limit));
     }
     let mut tables = Tables::with_hours(lim.table, hours.len());
     for (&hour, &(e, t)) in &hours {
@@ -301,6 +312,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
                 tables.learn_text(d.hour, first, hasher.text(&ids, end.as_bytes()));
             } else {
                 end_bytes += end.len();
+                most = most.max(kept + end_bytes);
                 if (kept + end_bytes) as u64 > lim.bytes {
                     return Ok(Err(Refused::Limit));
                 }
@@ -340,10 +352,11 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
         tables.learn_text(d.hour, d.own[e.w as usize].0, hasher.text_of(n as usize, ids, e.end.as_bytes()));
     }
     // D. What the summary of the last commit takes while it is made (`store::publish`), after the end bytes went.
-    let peak = fixed + sum.heap_bytes() + end_bytes.max(sum.summary_bound());
-    if peak as u64 > lim.bytes {
+    let publish = fixed + sum.heap_bytes() + sum.summary_bound();
+    if publish as u64 > lim.bytes {
         return Ok(Err(Refused::Limit));
     }
+    let peak = most.max(publish);
     Ok(Ok(Loaded { slots, sum, tables, peak }))
 }
 

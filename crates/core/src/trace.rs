@@ -707,7 +707,15 @@ impl Running {
         bytes + grow + 2 * (s.heap_bytes() + s.text_bytes())
     }
 
-    /// At most what `summary` holds while it runs, besides `heap_bytes`: a copy of every key, and of the picks.
+    /// A pick is held by copies of one span (one span id and one start, a `write` twice: D140). Its summary then
+    /// resolves the tie with whole copies of the span (`Tie`), which `summary_bound` does not count: a load refuses
+    /// such a trace before it makes the summary (gate 3d, the re-review of F79), and the commit makes it as before.
+    pub fn tied(&self) -> bool {
+        [self.root.n(), self.user.n(), self.session.n(), self.input.n(), self.output.n()].into_iter().any(|n| n > 1)
+    }
+
+    /// At most what `summary` holds while it runs, besides `heap_bytes`, for a summary with no tie (`tied`): a copy
+    /// of every key, and of the picks.
     pub fn summary_bound(&self) -> usize {
         self.keys + self.facts.len() * size_of::<String>() + 2 * self.picks() + size_of::<Summary>()
     }
