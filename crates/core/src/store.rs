@@ -34,7 +34,7 @@ use tantivy::{
 };
 
 use crate::cut::Cutter;
-use crate::plan::{plan, CutText, Here, Planned, Tables, MAX_PIECE, TABLE_LIMIT};
+use crate::plan::{adopt, keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
@@ -1004,8 +1004,8 @@ pub mod testing {
     /// The pointer writer (ANU-72 change 3b-2; docs/DESIGN-PIECES.md 3.4, 3.5, 3.7, 4.3): what it did in this
     /// process, one number per name of `PIECE_NAMES`. Counts, not times. `piece_counts` gives the same numbers for one
     /// store.
-    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 20] = [const { std::sync::atomic::AtomicU64::new(0) }; 20];
-    pub const PIECE_NAMES: [&str; 20] = [
+    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 24] = [const { std::sync::atomic::AtomicU64::new(0) }; 24];
+    pub const PIECE_NAMES: [&str; 24] = [
         "texts cut and planned with the table of their trace and hour",
         "texts with a pointer",
         "new pieces",
@@ -1026,8 +1026,12 @@ pub mod testing {
         "hard cases, row 2 (an old version in the index: a pointer term in its own runs)",
         "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)",
         "texts written to a dirty hour (not planned; the rebuild writes them whole)",
+        "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)",
+        "bytes of the texts kept",
+        "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)",
+        "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id",
     ];
-    pub fn piece_counts(store: &super::Store) -> [u64; 20] {
+    pub fn piece_counts(store: &super::Store) -> [u64; 24] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
@@ -1297,7 +1301,7 @@ struct Writer {
     /// `testing::TABLE_LIMIT`, else `plan::TABLE_LIMIT`.
     table_limit: usize,
     /// `testing::piece_counts`.
-    planned: Arc<[std::sync::atomic::AtomicU64; 20]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1421,7 +1425,10 @@ impl Writer {
                             p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit)) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
                         }
                     }
-                    // 3.7: the old versions of an `upsert`, BEFORE the new text is planned.
+                    // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
+                    // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
+                    // when every hard case of the span is known (below).
+                    let mut old: [Option<(i64, (u64, u32))>; 2] = [None, None];
                     if replace {
                         self.count_piece(15, 1);
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
@@ -1440,18 +1447,21 @@ impl Writer {
                                 testing::work(0, c.facts.looks());
                                 c.facts.has(&fact.span_id)
                             });
-                        // The texts that the upsert loses (before gate 3c: every text of every old version): row 1
-                        // for a piece part that is known; a pending one that is not known went to a dirty hour.
+                        // The texts that the upsert loses (every text of every old version but a candidate of 3.6):
+                        // row 1 for a piece part that is known; a pending one that is not known went to a dirty hour.
                         let mut lost: Vec<(i64, [(u64, u32); 2])> = pending_old.iter().filter_map(|x| x.pieces.as_deref().map(|pp| (x.started_at.div_euclid(HOUR_MS), *pp))).collect();
                         // The versions of the last commit, once for a span id in a commit (a second `upsert` of it
                         // finds them replaced already).
                         let committed = in_index && !p.replaced.contains(&fact.span_id);
                         let mut row2 = false;
+                        // The live copies of the span id (3.6: a text keeps its part only when there is one).
+                        let mut copies = pending_old.len();
                         if committed {
                             match (&p.tables, self.cache.traces.get(&trace_id)) {
                                 // A trace that shares: its cache has every committed version, with its piece part.
                                 (Some(_), Some(c)) => {
                                     for x in c.facts.copies(&fact.span_id) {
+                                        copies += 1;
                                         match x.pieces.as_deref() {
                                             Some(pp) => lost.push((x.started_at.div_euclid(HOUR_MS), *pp)),
                                             None => row2 = true,
@@ -1461,6 +1471,28 @@ impl Writer {
                                 // A trace that does not share: the last commit is the whole truth (no pending span
                                 // can point to an old version: a pointer is made only from a table).
                                 _ => row2 = self.next_piece > 0,
+                            }
+                        }
+                        // 3.6, point 1: ONE old version, in this hour, with its piece part known, of a trace that
+                        // shares, the option on (the guard of the numbers ran before: 3.5, step 1). Each of its texts
+                        // with own pieces whose new text is cut is a candidate. A text with the hash of the text of
+                        // one of two or more copies is counted. (A text in another hour has another hash: the hour is
+                        // in the identity of a piece, 3.3.)
+                        if let (Some(tables), true) = (&p.tables, on) {
+                            for (old_hour, parts) in lost.iter().filter(|_| copies > 1 || row2) {
+                                for w in (0..2).filter(|w| parts[*w].1 > 0) {
+                                    if cuts[w].as_deref().is_some_and(|c| tables.text(*old_hour, parts[w].0) == Some(c.hash)) {
+                                        self.planned[23].fetch_add(1, Relaxed);
+                                        testing::PIECES_DONE[23].fetch_add(1, Relaxed);
+                                    }
+                                }
+                            }
+                            if let ([(old_hour, parts)], 1, false) = (lost.as_mut_slice(), copies, row2) {
+                                for w in 0..2 {
+                                    if *old_hour == hour && parts[w].1 > 0 && cuts[w].is_some() {
+                                        old[w] = Some((*old_hour, std::mem::take(&mut parts[w])));
+                                    }
+                                }
                             }
                         }
                         let mut dirty_hours: Vec<(i64, usize)> = Vec::new();
@@ -1514,6 +1546,37 @@ impl Writer {
                         self.rebuilt[0].fetch_add(1, Relaxed);
                         testing::REBUILD_DONE[0].fetch_add(1, Relaxed);
                     }
+                    // 3.6: the trials of the candidates, now that the other hard cases of the span are known. A text
+                    // whose trial fails is changed after all: its old run is lost now (row 1), and that can take an
+                    // entry that the trial of the other text needs: the trials run again. Nothing of a trial is put
+                    // into the table unless the hour of the span stays clean (`keep`, below).
+                    let mut trials: [Option<Trial>; 2] = [None, None];
+                    while old.iter().any(Option::is_some) && !p.dirty.contains_key(&hour) {
+                        let tables = p.tables.as_mut().expect("a candidate of 3.6 is of a trace that shares");
+                        let mut failed = Vec::new();
+                        for w in 0..2 {
+                            if let (Some((old_hour, o)), Some(c)) = (old[w], cuts[w].as_deref()) {
+                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o);
+                                failed.extend(trials[w].is_none().then_some(w));
+                            }
+                        }
+                        if failed.is_empty() {
+                            break;
+                        }
+                        for w in failed {
+                            let (old_hour, (first, count)) = old[w].take().expect("a candidate");
+                            if cuts[w].as_deref().is_some_and(|c| tables.text(old_hour, first) == Some(c.hash)) {
+                                self.planned[22].fetch_add(1, Relaxed);
+                                testing::PIECES_DONE[22].fetch_add(1, Relaxed);
+                            }
+                            if !tables.lose(old_hour, first, count) {
+                                self.planned[16].fetch_add(1, Relaxed);
+                                testing::PIECES_DONE[16].fetch_add(1, Relaxed);
+                                p.dirty.entry(old_hour).or_insert(place);
+                                tables.make_plain(old_hour);
+                            }
+                        }
+                    }
                     // A write to a dirty hour is not given to the index: the rebuild of the hour adds it, whole
                     // (3.2). Its fact, its reference and its delete (for an `upsert`) are made as for any write.
                     let dirty = p.dirty.contains_key(&hour);
@@ -1528,11 +1591,29 @@ impl Writer {
                         // 3.5, steps 4 to 8, for each cut text: planned with the table of the trace and hour, or
                         // whole (a trace that does not share, a PLAIN hour, the option off).
                         let mut plans: [Option<Planned>; 2] = [None, None];
-                        let mut counts = [0u64; 20];
-                        for which in 0..2 {
+                        let mut counts = [0u64; 24];
+                        // 3.6: every kept text first says where its bytes are (`adopt`: this span), before any text
+                        // is finished or planned: a pointer from one text of the span into the other then sets no
+                        // POINTED (D159). Then the kept texts are finished first: their bytes are in `batch_texts`
+                        // when a hit of a new text of the span on them compares bytes.
+                        for w in 0..2 {
+                            if let (Some(t), Some((old_hour, _)), Some(c), Some(tables)) = (&trials[w], old[w], cuts[w].as_deref(), p.tables.as_mut()) {
+                                adopt(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, t);
+                            }
+                        }
+                        let order = if trials[1].is_some() && trials[0].is_none() { [1, 0] } else { [0, 1] };
+                        for which in order {
                             let Some(c) = cuts[which].take() else { continue };
                             let len = c.text.len() as u64;
+                            let kept = trials[which].take().zip(old[which].map(|(h, _)| h));
+                            let was_kept = kept.is_some();
                             let planned = match (&mut p.tables, on) {
+                                (Some(tables), true) if kept.is_some() => {
+                                    let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
+                                    (counts[20], counts[21]) = (counts[20] + 1, counts[21] + len);
+                                    let (t, old_hour) = kept.expect("a trial");
+                                    Some(keep(tables, old_hour, &c, &here, t, &mut self.batch_words))
+                                }
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
                                     let planned = plan(tables, hour, &c, &here, &mut self.next_piece, &mut self.batch_words);
@@ -1550,7 +1631,8 @@ impl Writer {
                                     None
                                 }
                             };
-                            if let Some(pl) = &planned {
+                            // The counts of a plan (a kept text has its own: 20, 21).
+                            if let Some(pl) = planned.as_ref().filter(|_| !was_kept) {
                                 let c = pl.counts;
                                 counts[0] += 1;
                                 counts[1] += pl.recipe.is_some() as u64;
@@ -3191,7 +3273,7 @@ pub struct Store {
     /// `testing::owner_counts`: the resolver of owners of the reads of the store, of its writer and of its scan.
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
-    planned: Arc<[std::sync::atomic::AtomicU64; 20]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3440,7 +3522,7 @@ impl Store {
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
-        let planned: Arc<[std::sync::atomic::AtomicU64; 20]> = Arc::default();
+        let planned: Arc<[std::sync::atomic::AtomicU64; 24]> = Arc::default();
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {

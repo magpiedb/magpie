@@ -1,7 +1,10 @@
 // magpiedb harness for bench/SPEC.md. Uses ONLY the public magpiedb API.
 //   magpie-bench ingest <data_dir> <store_dir> <variant>
 //   magpie-bench query  <data_dir> <store_dir> <variant> <profile> <result.json>
-//   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores)
+//   magpie-bench live   <data_dir> <store_dir> <variant>   (M1.5 scenario: interleaved traces, start+end upserts, late scores;
+//       MAGPIE_BENCH_REOPEN_AT=<n>: after n upserts the store commits, closes and opens again: a restart in the middle)
+//   magpie-bench reimport <data_dir> <store_dir> <variant>   (every span upserted in time order, a reopen, then again:
+//       the counts of the writer of a second import, docs/DESIGN-PIECES.md 4.3)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
 //   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q23, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
@@ -197,6 +200,38 @@ fn writer_counts(store: &Store) -> Value {
     })
 }
 
+/// A second import (docs/DESIGN-PIECES.md 4.3, 4.1 "the import"): every span of the data set `upsert`-ed into a new
+/// store in time order, in batches of `BATCH` (the store commits by its own byte limit, and once at the end), the
+/// store closed and opened again, then every span again: no trace is in the writer's cache. The counts of the writer
+/// and the bytes after each pass, in `<store>.reimport.json`. The calls of `magpie-server import` (`upsert` in time
+/// order, D53), not its batches or its memory limit. Counts, not times.
+fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
+    let _ = fs::remove_dir_all(dir);
+    let mut spans: Vec<Span> = Vec::new();
+    for line in BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?).lines() {
+        spans.push(to_span(serde_json::from_str::<In>(&line?).expect("bad span line")));
+    }
+    spans.sort_by_key(|s| s.started_at);
+    let text_bytes: u64 = spans.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum();
+    let mut passes = Vec::new();
+    for _ in 0..2 {
+        let store = Store::open(dir, opts(variant, false))?;
+        for chunk in spans.chunks(BATCH) {
+            store.upsert(chunk.to_vec())?;
+        }
+        store.commit()?;
+        let counts = writer_counts(&store);
+        store.close()?;
+        let ro = Store::open(dir, opts(variant, true))?;
+        assert_eq!(ro.span_count(), spans.len() as u64, "stored span count != the spans of the data set");
+        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count()}));
+    }
+    let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "passes": passes});
+    println!("reimport {stats}");
+    fs::write(dir.with_extension("reimport.json"), stats.to_string())?;
+    Ok(())
+}
+
 fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let _ = fs::remove_dir_all(dir);
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
@@ -254,23 +289,30 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     let o = opts(variant, false);
     let heap = o.writer_heap_bytes;
     let t0 = Instant::now();
-    let store = Store::open(dir, o)?;
+    let mut store = Store::open(dir, o)?;
     // Every segment that a `meta.json` of the store names during the load, with the documents it was written with,
     // per index (spans, traces). Counts, to see what the merge rule writes (ANU-65): the span documents in them,
     // minus the upserts, were written by merges of committed segments.
     let named: std::sync::Arc<std::sync::Mutex<[std::collections::HashMap<String, u64>; 2]>> = Default::default();
-    let for_hook = named.clone();
-    store.on_commit(move |cp| {
-        let mut named = for_hook.lock().unwrap();
-        for (i, meta) in [&cp.spans_meta, &cp.traces_meta].into_iter().enumerate() {
-            let Ok(v) = serde_json::from_slice::<Value>(meta) else { continue };
-            for seg in v["segments"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(docs)) = (seg["segment_id"].as_str(), seg["max_doc"].as_u64()) {
-                    named[i].entry(id.to_string()).or_insert(docs);
+    let hook = |store: &Store| {
+        let for_hook = named.clone();
+        store.on_commit(move |cp| {
+            let mut named = for_hook.lock().unwrap();
+            for (i, meta) in [&cp.spans_meta, &cp.traces_meta].into_iter().enumerate() {
+                let Ok(v) = serde_json::from_slice::<Value>(meta) else { continue };
+                for seg in v["segments"].as_array().into_iter().flatten() {
+                    if let (Some(id), Some(docs)) = (seg["segment_id"].as_str(), seg["max_doc"].as_u64()) {
+                        named[i].entry(id.to_string()).or_insert(docs);
+                    }
                 }
             }
-        }
-    })?;
+        })
+    };
+    hook(&store)?;
+    // A restart in the middle (docs/DESIGN-PIECES.md 4.3): after this many upserts the store commits, closes and
+    // opens again. The counts of the writer before it are kept apart (a store counts from its open).
+    let reopen_at: Option<u64> = std::env::var("MAGPIE_BENCH_REOPEN_AT").ok().and_then(|v| v.parse().ok());
+    let mut before_reopen: Option<Value> = None;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
     // read the next whole trace (the file keeps the spans of a trace together)
     let mut peeked: Option<In> = None;
@@ -311,7 +353,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     let mut trace_ids: Vec<String> = Vec::new();
     let mut buf: Vec<Span> = Vec::with_capacity(100);
     let mut eof = false;
-    let commit = |commit_ms: &mut Vec<f64>| -> magpiedb::Result<()> {
+    let commit = |store: &Store, commit_ms: &mut Vec<f64>| -> magpiedb::Result<()> {
         let t = Instant::now();
         store.commit()?;
         commit_ms.push(ms(t));
@@ -334,19 +376,30 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         if buf.len() == 100 || since_commit >= commit_every || (open.is_empty() && eof) {
             store.upsert(std::mem::take(&mut buf))?;
             if since_commit >= commit_every {
-                commit(&mut commit_ms)?;
+                commit(&store, &mut commit_ms)?;
                 since_commit = 0;
             }
         }
+        if reopen_at == Some(upserts) {
+            if !buf.is_empty() {
+                store.upsert(std::mem::take(&mut buf))?;
+            }
+            commit(&store, &mut commit_ms)?;
+            since_commit = 0;
+            before_reopen = Some(writer_counts(&store));
+            store.close()?;
+            store = Store::open(dir, opts(variant, false))?;
+            hook(&store)?;
+        }
     }
-    commit(&mut commit_ms)?;
+    commit(&store, &mut commit_ms)?;
     // late scores: one per 10th trace, then half of them overwritten
     let scored: Vec<&String> = trace_ids.iter().step_by(10).collect();
     let at = 1_700_000_000_000;
     store.write_scores(scored.iter().map(|t| Score::new(t.as_str(), SCORE_NAME, SCORE_OLD, at)))?;
-    commit(&mut commit_ms)?;
+    commit(&store, &mut commit_ms)?;
     store.write_scores(scored.iter().enumerate().filter(|(k, _)| k % 2 == 0).map(|(_, t)| Score::new(t.as_str(), SCORE_NAME, SCORE_NEW, at + 1)))?;
-    commit(&mut commit_ms)?;
+    commit(&store, &mut commit_ms)?;
     let masked = store.mask_counts();
     let counts = writer_counts(&store);
     store.close()?;
@@ -371,7 +424,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
         "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "pieces": pieces(),
-        "writer_counts": counts, "one_segment": one,
+        "writer_counts": counts, "one_segment": one, "reopened_at_upserts": reopen_at, "writer_counts_before_the_reopen": before_reopen,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -1025,6 +1078,7 @@ fn main() -> magpiedb::Result<()> {
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
+        Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("pieces") => Ok(pieces::main(&a[2..])),
