@@ -1011,3 +1011,26 @@ fn a_failed_trial_runs_the_other_again() -> Result<()> {
     check(&stores, "a failed trial and the other again", &[Text::phrase("aw2 aw3"), Text::words("Aw1"), Text::prefix("sw3")])?;
     close(stores, dirs)
 }
+
+/// D159 with two kept texts (the review of gate 3c, finding 1). A span S whose input points to its own output: input
+/// a / output b, then input b + c / output b (the output is kept, the new input points to it: the span itself, no
+/// POINTED). Then S again with both texts unchanged: both are kept. A kept text must not see the other kept text of
+/// the same span as another span's (its entries said the version before), or POINTED is set and never cleared. Then
+/// the output changes with the input kept: nothing points to the old output but S itself: no hard case, no rebuild.
+#[test]
+fn two_kept_texts_of_one_span_set_no_pointed() -> Result<()> {
+    let (stores, dirs) = two("both-kept-self", &manual())?;
+    let (a, b) = (words("a", 900), words("b", 900));
+    let input = format!("{b}{}", words("c", 60));
+    both(&stores, &[sp("t", "S", 1_000, &a, &b)], true)?;
+    both(&stores, &[sp("t", "S", 1_000, &input, &b)], true)?;
+    assert!(piece_row(&stores[0], "t", "S")?.texts[0].has_recipe, "the new input points to the output of S");
+    both(&stores, &[sp("t", "S", 1_000, &input, &b)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!(c[20], 3, "the output, then both texts kept: {c:?}");
+    both(&stores, &[sp("t", "S", 1_000, &input, &words("new", 900))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[16], testing::rebuild_counts(&stores[0])[1]), (0, 0), "D159: no other span points into the old output: no hard case, no rebuild: {c:?}");
+    check(&stores, "two kept texts of one span", &[Text::phrase("bw3 bw4"), Text::words("neww9")])?;
+    close(stores, dirs)
+}

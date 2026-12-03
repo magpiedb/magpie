@@ -448,16 +448,24 @@ pub(crate) struct Trial {
     counts: PlanCounts,
 }
 
-/// 3.6: a trial put into the table, and the text's part of the new document. The entries of its own pieces say that
-/// their bytes are this span's; POINTED and GLUED as a plan sets them; no entry is made and no number is taken. The
-/// values, the end bytes, W, the stitches and the stored preview are made again from the text that came.
-pub(crate) fn keep(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: Trial, bw: &mut BatchWords) -> Planned {
+/// 3.6: the entries of the own pieces of a kept text say that their bytes are this span's (`at`: this batch, item
+/// and text). For EVERY kept text of a span before any of them is finished (`keep`): a pointer of one kept text into
+/// the other is then a pointer to the span itself, which sets no POINTED (D159; the review of gate 3c found a
+/// POINTED that the version before left, and a needless rebuild).
+pub(crate) fn adopt(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: &Trial) {
     let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
     let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
     for i in (0..t.is.len()).filter(|i| matches!(t.is[*i], Is::New | Is::Alone | Is::Kept(_))) {
         let e = table.entries.get_mut(&t.number[i]).expect("a kept own piece has its entry");
         e.at = Some((here.batch, here.item, here.which, start(i) as u32, cut.pieces[i].0 as u32));
     }
+}
+
+/// 3.6: a trial put into the table (after `adopt`), and the text's part of the new document: POINTED and GLUED as a
+/// plan sets them; no entry is made and no number is taken. The values, the end bytes, W, the stitches and the stored
+/// preview are made again from the text that came.
+pub(crate) fn keep(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: Trial, bw: &mut BatchWords) -> Planned {
+    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
     let out = Planned { end: cut.end, own: t.own, counts: t.counts, ..Default::default() };
     finish(table, cut, here, &t.is, &t.number, out, bw)
 }
@@ -990,7 +998,9 @@ mod tests {
         assert!(trial(&tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &[[Some(text.replacen("w0 ", "w9 ", 1)), None]] }, old).is_none(), "the old text in memory with other bytes");
         let t = trial(&tables, 0, &cut, &here, old).expect("the same text: the trial gives the old run again");
         assert_eq!((state(&tables), next), (before.clone(), at), "a trial, failed or not, leaves the table and the counter as they were");
-        let kept = keep(&mut tables, 0, &cut, &Here { batch: 2, item: 5, which: 0, texts: &texts }, t, &mut BatchWords::default());
+        let there = Here { batch: 2, item: 5, which: 0, texts: &texts };
+        adopt(&mut tables, 0, &cut, &there, &t);
+        let kept = keep(&mut tables, 0, &cut, &there, t, &mut BatchWords::default());
         assert_eq!(format!("{:?}", Planned { counts: PlanCounts::default(), ..kept }), format!("{:?}", Planned { counts: PlanCounts::default(), ..planned }), "the same part of the document");
         let moved = state(&tables);
         assert!(moved != before && moved.replace("Some((2, 5, 0,", "Some((1, 0, 0,") == before, "only where the bytes are changed: {moved}");

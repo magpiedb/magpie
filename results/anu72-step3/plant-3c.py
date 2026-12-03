@@ -57,6 +57,9 @@ BUGS = [
     ("10", "the trials do not run again after a failed trial lost its run: the other text keeps pointers to that run", ALL, [
         (STORE, "                    while old.iter().any(Option::is_some) && !p.dirty.contains_key(&hour) {",
          "                    for _ in 0..1 {\n                        if !(old.iter().any(Option::is_some) && !p.dirty.contains_key(&hour)) {\n                            break;\n                        }")]),
+    ("11", "the entries of a kept text keep the place of the version before (no adopt): a pointer of the other kept text of the span sets POINTED (the review of 3c, finding 1)", ALL, [
+        (STORE, "                        for w in 0..2 {\n                            if let (Some(t), Some((old_hour, _)), Some(c), Some(tables))",
+         "                        for w in 0..0 {\n                            if let (Some(t), Some((old_hour, _)), Some(c), Some(tables))")]),
 ]
 
 

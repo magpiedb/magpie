@@ -34,7 +34,7 @@ use tantivy::{
 };
 
 use crate::cut::Cutter;
-use crate::plan::{keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
+use crate::plan::{adopt, keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
 use crate::dir::{IndexDir, Pinned};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
@@ -1592,8 +1592,15 @@ impl Writer {
                         // whole (a trace that does not share, a PLAIN hour, the option off).
                         let mut plans: [Option<Planned>; 2] = [None, None];
                         let mut counts = [0u64; 24];
-                        // A kept text first (3.6): the entries of its own pieces then say that their bytes are this
-                        // span's, before a new text of the span is planned (a pointer to the span itself is no POINTED).
+                        // 3.6: every kept text first says where its bytes are (`adopt`: this span), before any text
+                        // is finished or planned: a pointer from one text of the span into the other then sets no
+                        // POINTED (D159). Then the kept texts are finished first: their bytes are in `batch_texts`
+                        // when a hit of a new text of the span on them compares bytes.
+                        for w in 0..2 {
+                            if let (Some(t), Some((old_hour, _)), Some(c), Some(tables)) = (&trials[w], old[w], cuts[w].as_deref(), p.tables.as_mut()) {
+                                adopt(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, t);
+                            }
+                        }
                         let order = if trials[1].is_some() && trials[0].is_none() { [1, 0] } else { [0, 1] };
                         for which in order {
                             let Some(c) = cuts[which].take() else { continue };
