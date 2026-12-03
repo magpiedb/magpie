@@ -20,9 +20,12 @@
 //! `RegexPhraseQuery` that `build` makes, with the patterns of `contains.rs`, each word at its own offset (two
 //! words at one position stay two requirements), and Tantivy's own count of the words that the patterns match.
 //!
-//! The word limit of `contains` and `prefix` (`contains::MAX_WORDS`) is counted for each segment. Today's query is
-//! asked first for the segment, so a query that is refused today is refused here, by the same error. The small
-//! index holds texts of the segment and of their owners in the same trace and hour.
+//! The word limit of `contains` and `prefix` of several pieces (`contains::MAX_WORDS`) is counted for each segment
+//! and text field on the words of its WHOLE texts: the own word list and the words field W (`contains::expansions`,
+//! gate 5, D320, D321). It is asked first, where Tantivy asks today's query (`answer`), before the fast search,
+//! today's query and the scan: a refusal reads no stored text, and a legal count leaves no way for today's query on
+//! the own words or for a small index (it holds texts of the segment only) to be over the limit. So the store
+//! refuses where a store with pieces off and the same segments refuses, and only there.
 //!
 //! ONE BATCH AT A TIME FOR A STORE (6.7, points 5 to 7): a batch takes the scan lock of the store
 //! (`ScanState::turn`, first come first served) before its first text is put together, and lets it go after its
@@ -37,7 +40,7 @@ use std::sync::{Arc, OnceLock};
 
 use tantivy::directory::RamDirectory;
 use tantivy::postings::Postings as _;
-use tantivy::query::{BitSetDocSet, ConstScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::query::{BitSetDocSet, ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, RegexPhraseQuery, Scorer, Weight};
 use tantivy::schema::{IndexRecordOption, Schema, Value as _};
 use tantivy::tokenizer::TokenizerManager;
 use tantivy::{BitSet, DocId, DocSet, Index, Searcher, SeekDangerResult, SegmentReader, SingleSegmentIndexWriter, TantivyDocument, TERMINATED};
@@ -90,6 +93,8 @@ impl Query for Scan {
             fast: self.fast.clone().filter(|_| !self.every),
             fast_weight: OnceLock::new(),
             today: self.today.weight(scoring)?,
+            // A `contains` or `prefix` of several pieces: the requirements of its word limit (gate 5, D310).
+            limit: self.today.downcast_ref::<RegexPhraseQuery>().map(|q| q.regexes().map(<[_]>::to_vec)).transpose()?,
             query: self.today.box_clone(),
             small: OnceLock::new(),
             which: self.which,
@@ -108,6 +113,9 @@ struct ScanWeight {
     fast: Option<Arc<crate::fast::Part>>,
     fast_weight: OnceLock<crate::fast::FastWeight>,
     today: Box<dyn Weight>,
+    /// The requirements of the word limit of today's query, in its order (`contains::expansions`): only a
+    /// `RegexPhraseQuery` (a `contains` or `prefix` of several pieces) has the limit.
+    limit: Option<Vec<Arc<tantivy_fst::Regex>>>,
     query: Box<dyn Query>,
     /// The same query for the small index (it has the schema of the store, so the same field): made once, when
     /// a segment first has a candidate.
@@ -190,7 +198,7 @@ impl ScanWeight {
 
     /// The answer of a segment with candidates: today's answer for the others, a scan for the candidates.
     fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        // Today's answer first: a query that today's search refuses for this segment is refused here too.
+        // Today's answer first, for the spans that are no candidates (the word limit was asked before: `answer`).
         let mut today = self.today.scorer(seg, boost)?;
         let mut is_candidate = BitSet::with_max_value(seg.max_doc());
         for d in &candidates {
@@ -275,10 +283,23 @@ impl ScanWeight {
 
     /// The answer of a segment. None: today's query answers it (no candidate). A segment with a recipe in the field
     /// is answered by the fast search; when that has no room, or for a `contains` or `prefix` of several words, by
-    /// the scan of its candidates.
+    /// the scan of its candidates. A segment with no recipe in the field has no W there (the writer gives W only to a
+    /// text with a pointer, and a pointer comes with a recipe; a dead document keeps its column values until a
+    /// merge drops both): its own word list is the whole one, and today's query counts the limit as it is.
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         if !self.recipes(seg)? {
             return Ok(None);
+        }
+        // The word limit of several pieces, on the whole text of the field (own words and W), FIRST: before the fast
+        // search, today's query and the scan, here where the query asks this text of this segment (gate 5, D310).
+        // Legal: neither today's query on the own words nor a small index of the scan can be over it. No word for a
+        // requirement: no span of the field matches.
+        if let Some(regexes) = &self.limit {
+            let field = [self.fields.input, self.fields.output][self.which];
+            let (own, w) = (seg.inverted_index(field)?, seg.inverted_index(self.fields.w[self.which])?);
+            if crate::contains::expansions(regexes, own.terms(), w.terms())?.is_none() {
+                return Ok(Some(Box::new(EmptyScorer)));
+            }
         }
         if !self.every {
             match self.fast()? {

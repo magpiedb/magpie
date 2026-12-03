@@ -16,8 +16,12 @@
 //! What it is not: the bytes of the text. Signs and spaces are not in the index, so `a-b`, `a b` and `a,b` are the
 //! same, and a word of 256 bytes or more is not in the index at all.
 
+use std::sync::Arc;
+
 use tantivy::query::{wildcard_query_to_regex_str, Query, RegexPhraseQuery, RegexQuery};
 use tantivy::schema::Field;
+use tantivy::termdict::TermDictionary;
+use tantivy_fst::Regex;
 
 use crate::tokenizer::{is_cjk, is_pair};
 use crate::{Error, Result};
@@ -71,6 +75,50 @@ pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool) -> Re
     q.set_max_expansions(MAX_WORDS);
     q.regexes().map_err(bad)?; // a pattern that cannot be built fails here, not in the search
     Ok(Box::new(q))
+}
+
+/// Tantivy's word limit of several pieces (`RegexPhraseWeight::phrase_scorer`, 0.27), counted on the WHOLE text of
+/// one text field of one segment (gate 5, D310): its own word list `own` and its words field W `w` together. A text
+/// with a pointer has the words of its pointer pieces only in W (invariant I2: own words and W are the words of the
+/// whole text), so today's query on the own words, or on a small index of the scan, counts fewer words than a store
+/// with pieces off and the same segments, and could answer where that store refuses.
+///
+/// `regexes`: the requirements in Tantivy's order (`RegexPhraseQuery::regexes`: by offset, stable). For each one, the
+/// DIFFERENT words of `own` and `w` that it matches (a word in both lists is one word); none: `None` (no span of the
+/// field can match, and the later requirements are not looked at, as in Tantivy); else they are added to the sum,
+/// never taken out because an earlier requirement had them too, and a sum over `MAX_WORDS` is Tantivy's error, which
+/// `limit_error` gives the public message. `Some(sum)`: legal, and then no own word list and no small index of the
+/// field's texts can be over the limit (each has a part of these words). The count of one requirement stops at the
+/// first word over the limit: the error's number is a lower bound (the public message has none).
+pub(crate) fn expansions(regexes: &[Arc<Regex>], own: &TermDictionary, w: &TermDictionary) -> tantivy::Result<Option<u64>> {
+    let mut sum = 0u64;
+    for regex in regexes {
+        let room = u64::from(MAX_WORDS) - sum;
+        // The two lists are sorted: walk both with the pattern, a word that both have once.
+        let (mut a, mut b) = (own.search(regex.as_ref()).into_stream()?, w.search(regex.as_ref()).into_stream()?);
+        let (mut more_a, mut more_b) = (a.advance(), b.advance());
+        let mut n = 0u64;
+        while (more_a || more_b) && n <= room {
+            n += 1;
+            match (more_a, more_b) {
+                (true, true) => match a.key().cmp(b.key()) {
+                    std::cmp::Ordering::Less => more_a = a.advance(),
+                    std::cmp::Ordering::Greater => more_b = b.advance(),
+                    std::cmp::Ordering::Equal => (more_a, more_b) = (a.advance(), b.advance()),
+                },
+                (true, false) => more_a = a.advance(),
+                _ => more_b = b.advance(),
+            }
+        }
+        if n == 0 {
+            return Ok(None);
+        }
+        sum += n;
+        if sum > u64::from(MAX_WORDS) {
+            return Err(tantivy::TantivyError::InvalidArgument(format!("{TANTIVY_LIMIT} {sum}")));
+        }
+    }
+    Ok(Some(sum))
 }
 
 #[cfg(test)]
