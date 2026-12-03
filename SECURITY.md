@@ -34,7 +34,8 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - A write takes one of 16 places before its body is read (64 more wait; then `429`). With keys, the key is checked first, on both ports.
 - The decode of an OTLP request is counted from its bytes before it is made; one that would cost more than `--ingest-memory-mb` is refused (`413`), and the ones in flight share that budget. One OTLP request may not map to more than `--max-spans-per-request` spans or `--max-mapped-bytes` bytes (`413`).
 - Slow and idle clients have deadlines (`--header-timeout`, `--body-timeout`, `--grpc-max-connection-age`, which closes gracefully), and each port has at most `--max-connections` connections (README "Slow clients").
-- Not bounded yet: on macOS the system allocator keeps the memory of a decoded very long list after the request, so many such requests grow the server's memory (`docs/FINDINGS.md` F78; not measured on Linux). The JSON body of a query is not counted before it is read, and queries, deletes and purges take no place.
+- One list of a request (attributes, events, links, values, a JSON array, the words of a search) has at most `--max-list-items` items, counted before the decode (`413`): on macOS the allocator keeps the memory of a decoded very long list, and this cap is what stops that (`docs/FINDINGS.md` F78; not measured on Linux).
+- Not bounded yet: queries, deletes and purges take no place, and queries have no work budget.
 
 ## Versions
 
