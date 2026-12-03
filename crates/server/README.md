@@ -42,7 +42,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). |
-| `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and loopback addresses; this flag turns that check on for any address. See "Host names". |
+| `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
 | `--ingest-memory-mb` | `512` | What the decodes of the writes in flight may take at once (counted from the bytes before the decode). A request that alone would take more: `413 DECODE_TOO_LARGE` (gRPC `RESOURCE_EXHAUSTED`); the others wait for it. See "Limits". |
 | `--max-list-items` | `10000` | The most items of one list of a request, counted before the decode: OTLP attributes (of a span, the resource, the scope, an event, a link), events and links of a span, values of an array or a kvlist (also nested), resources, scopes; a JSON array of the query API, the words of a `words` text, the scores of one write. More: `413 LIST_TOO_LONG` (gRPC `RESOURCE_EXHAUSTED`). The spans of a scope have their own cap. See "Limits". |
 | `--max-spans-per-request` | `100000` | OTLP: the most spans in one request. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any span is mapped. See "Limits". |
@@ -395,7 +395,38 @@ docker build -t magpie-server .
 docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
 ```
 
-The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's), and the host name the clients use (`--allowed-host traces.example.com`): the image turns on the host check (section "Host names"). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
+The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's). With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
+
+Compose, with no keys (an app in the same file sends to the service name `magpie`):
+
+```yaml
+services:
+  magpie:
+    build: .
+    command: ["--allowed-host", "magpie"]   # added to the image's own flags
+    ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
+    volumes: ["magpie-data:/data"]
+  app:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://magpie:4318
+volumes:
+  magpie-data:
+```
+
+Kubernetes, with no keys (a Service `magpie` in the namespace `observability`; the probe sends the pod's IP, which passes):
+
+```yaml
+containers:
+  - name: magpie
+    image: magpie-server            # built from this repo and pushed to your own registry
+    args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
+           "--allowed-host", "magpie.observability.svc.cluster.local"]
+    ports: [{containerPort: 4318}, {containerPort: 4317}]
+    readinessProbe:
+      httpGet: {path: /healthz, port: 4318}
+```
+
+On a network that other people reach, use `--auth keys` and TLS instead. These two files were not run here (no Docker or Kubernetes on the test machine); the host rule they need is tested on the binary (`tests/hardening.rs`, `an_ip_address_passes_the_host_check_and_keys_turn_it_off`). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
 
 ## Retention
 
@@ -690,10 +721,10 @@ Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search an
 
 ## Host names
 
-DNS rebinding (D266): a web page of `rebind.example`, a name whose owner points it at `127.0.0.1`, is the same origin as the server for the browser, so the cross-site rule ("Query API") lets it pass, and with no keys that page could read and write. Before this rule a score was written so (`200`). So a server with no keys on a loopback address (the default) answers only requests sent to `localhost` or a loopback address (`127.0.0.1`, `127.0.0.2`, `[::1]`; any port), on every route, the viewer and `/healthz` too: else `403 HOST_NOT_ALLOWED` (gRPC `PERMISSION_DENIED`). The host is the `Host` header (HTTP/1.1) or `:authority` (HTTP/2), read as `name`, `name:port` or `[address]:port`; a name that only contains one of these (`127.0.0.1.rebind.example`) is not one of them, and no name is looked up in DNS.
+DNS rebinding (D266): a web page of `rebind.example`, a name whose owner points it at `127.0.0.1`, is the same origin as the server for the browser, so the cross-site rule ("Query API") lets it pass, and with no keys that page could read and write. Before this rule a score was written so (`200`). So a server with no keys on a loopback address (the default) answers only requests sent to `localhost` or an IP address (`127.0.0.1`, `[::1]`, `10.1.2.3`; any port), on every route, the viewer and `/healthz` too: else `403 HOST_NOT_ALLOWED` (gRPC `PERMISSION_DENIED`). An IP address passes (D274): a rebound page always sends its own host name, and a page whose origin is an IP address and port is the server itself; so a Kubernetes probe (it sends the pod's IP) and a client that uses an address pass. The host is the `Host` header (HTTP/1.1) or `:authority` (HTTP/2), read as `name`, `name:port` or `[address]:port`; a name that only contains one of these (`127.0.0.1.rebind.example`) is not one of them, and no name is looked up in DNS.
 
-- Keys stop a rebound page by themselves (it has no key): with keys there is no check, unless `--allowed-host` is given.
-- `--allowed-host <name>` (again for more names) adds a name and turns the check on for any address: a proxy on the same machine that keeps the public `Host`, an alias of `/etc/hosts`, a tunnel's name. The Docker image passes `--allowed-host localhost`, so the check is on in it too (it listens on `0.0.0.0`).
+- Keys stop a rebound page by themselves (it has no key): with keys there is no check, also with `--allowed-host` (D274; before, the Docker image refused service names also with keys).
+- `--allowed-host <name>` (again for more names) adds a name and, with no keys, turns the check on for any address: a service name of compose or Kubernetes, a proxy on the same machine that keeps the public `Host`, an alias of `/etc/hosts`, a tunnel's name. The Docker image passes `--allowed-host localhost`, so with no keys the check is on in it too (it listens on `0.0.0.0`): give it the service name the clients use (section "Docker").
 - On a non-loopback address with no keys and no `--allowed-host`, there is no check: the server cannot know its public names. Use keys there.
 - `X-Forwarded-Host` is not read.
 

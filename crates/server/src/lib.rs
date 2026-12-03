@@ -228,12 +228,15 @@ impl Server {
         self
     }
 
-    /// Whether a request sent to `authority` may be answered (`with_host_check`).
+    /// Whether a request sent to `authority` may be answered (`with_host_check`): `localhost`, a name of `extra`, or
+    /// any IP address (D274). A rebound page always sends its own host name; a page whose origin is an IP address and
+    /// port is this server itself. So an IP passes: a Kubernetes probe (the pod's IP), a client that uses an address.
     fn host_allowed(&self, authority: Option<&[u8]>) -> bool {
         let Some(extra) = &self.hosts else { return true };
-        authority.and_then(|a| std::str::from_utf8(a).ok()).and_then(host_of).is_some_and(|h| {
-            h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || extra.iter().any(|e| e.eq_ignore_ascii_case(&h))
-        })
+        authority
+            .and_then(|a| std::str::from_utf8(a).ok())
+            .and_then(host_of)
+            .is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok() || extra.iter().any(|e| e.eq_ignore_ascii_case(&h)))
     }
 
     /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left
@@ -406,7 +409,7 @@ async fn known_host(State(srv): State<Server>, req: axum::extract::Request, next
     api::ApiError(StatusCode::FORBIDDEN, HOST_NOT_ALLOWED.into()).into_response()
 }
 
-const HOST_NOT_ALLOWED: &str = "HOST_NOT_ALLOWED: with no API keys this server answers only to localhost and loopback addresses (--allowed-host adds a name)";
+const HOST_NOT_ALLOWED: &str = "HOST_NOT_ALLOWED: with no API keys this server answers only to localhost, IP addresses and the names of --allowed-host";
 
 const CROSS_SITE: &str = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
 

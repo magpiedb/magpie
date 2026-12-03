@@ -1145,3 +1145,38 @@ async fn the_list_cap_holds_for_imports_and_the_json_api() {
     assert_eq!(call(&app, "POST", "/v1/traces/delete", json, &ok, &[]).await.0, StatusCode::OK);
     close(store, app, dir);
 }
+
+/// The host check as the Docker image runs it (`--allowed-host localhost` on `0.0.0.0`; here on 127.0.0.1): an IP
+/// address as the host always passes (a Kubernetes probe sends the pod's IP; a rebound page always sends its own name,
+/// never an IP), and with keys there is no check (D274; the third review, item 3). A service name with no keys needs
+/// `--allowed-host`. Before: `Host: 10.1.2.3` got 403, also with a valid key, and gRPC got PERMISSION_DENIED.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ip_address_passes_the_host_check_and_keys_turn_it_off() {
+    let dir = temp("host-ip");
+    let bin = start(&dir.join("store"), &["--allowed-host", "localhost"]);
+    for host in ["10.1.2.3:4318", "10.1.2.3", "[fd00::1]:4318", "192.168.0.7"] {
+        let h = format!("host: {host}");
+        assert_eq!(http1(bin.http, "GET", "/healthz", &[&h], "").0, 200, "{host}");
+        assert_eq!(http1(bin.http, "GET", "/v1/storage", &[&h], "").0, 200, "{host}");
+    }
+    assert_eq!(http1(bin.http, "GET", "/v1/storage", &["host: magpie:4318"], "").0, 403, "a service name with no keys");
+    let by_ip = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{}", bin.grpc)).unwrap().origin("http://10.1.2.3:4317".parse().unwrap());
+    raw_export(by_ip.connect().await.unwrap(), None, vec![], false).await.unwrap();
+    drop(bin);
+    let bin = start(&dir.join("store"), &["--allowed-host", "localhost", "--allowed-host", "magpie"]);
+    assert_eq!(http1(bin.http, "GET", "/v1/storage", &["host: magpie:4318"], "").0, 200, "a listed service name");
+    drop(bin);
+    // With keys: no check, also with --allowed-host (the image gives it always).
+    let (key, line) = magpie_server::auth::new_key("default", "read,write").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), line).unwrap();
+    let bin = start(&dir.join("store"), &["--allowed-host", "localhost", "--auth", "keys", "--keys-file", dir.join("keys.jsonl").to_str().unwrap()]);
+    let auth = format!("authorization: Bearer {key}");
+    for host in ["magpie:4318", "magpie.observability.svc.cluster.local:4318"] {
+        let h = format!("host: {host}");
+        assert_eq!(http1(bin.http, "GET", "/v1/storage", &[&h, &auth], "").0, 200, "{host} with a key");
+    }
+    let named = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{}", bin.grpc)).unwrap().origin("http://magpie:4317".parse().unwrap());
+    raw_export(named.connect().await.unwrap(), Some(&key), vec![], false).await.unwrap();
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
+}

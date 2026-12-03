@@ -17,7 +17,9 @@ USER magpie
 VOLUME /data
 EXPOSE 4318 4317
 # 0.0.0.0: in a container the published ports reach the server only so. Keep them local with -p 127.0.0.1:...,
-# or add --auth keys and TLS. --allowed-host localhost turns on the host check (README "Host names"): a web page of
-# another host name cannot reach the server through the browser; add your own name with --allowed-host <name>.
+# or add --auth keys and TLS. --allowed-host localhost turns on the host check when there are no keys (README "Host
+# names"): a web page of another host name cannot reach the server through the browser; localhost and IP addresses
+# (a probe sends the pod's IP) pass; give a compose or Kubernetes service name with --allowed-host <name>. With
+# --auth keys there is no host check.
 # SIGTERM (docker stop) closes the store.
 ENTRYPOINT ["magpie-server", "--dir", "/data", "--http-addr", "0.0.0.0:4318", "--grpc-addr", "0.0.0.0:4317", "--allowed-host", "localhost"]

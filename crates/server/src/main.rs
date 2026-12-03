@@ -711,8 +711,9 @@ async fn main() -> ExitCode {
         None => srv,
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
-    // DNS rebinding (D266): with no keys on a loopback address, or with --allowed-host, only the known host names.
-    let checked = |addr: SocketAddr| (keys.is_none() && addr.ip().is_loopback()) || !a.allowed_hosts.is_empty();
+    // DNS rebinding (D266, D274): with no keys, on a loopback address or with --allowed-host, only localhost, IP
+    // addresses and the names of --allowed-host. With keys, no check: a rebound page has no key.
+    let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
     let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
     let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
     if let Some(k) = &keys {
