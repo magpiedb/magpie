@@ -33,7 +33,7 @@ impl Rng {
     }
 }
 
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 27] = [
     "word",
     "phrase of 2 to 4 words inside a piece",
     "phrase of 2 to 6 words over a cut",
@@ -54,6 +54,15 @@ const KINDS: [&str; 19] = [
     "phrase of 2 to 6 words over a cut, with the trace id of another span (a miss)",
     "phrase of 2 to 6 words over a cut with a word that is nowhere, with the trace id of its span (a near miss)",
     "phrase of 10 to 20 words over a cut, with the session id of its span",
+    // The full measure of gate 4b (F77): each kind alone and with a trace id, a user, a session, an hour.
+    "word, with the user id of its span",
+    "word, with the hour of its span",
+    "phrase of 10 to 20 words over a cut, with the user id of its span",
+    "phrase of 10 to 20 words over a cut, with the hour of its span",
+    "contains of one word, with the trace id of its span",
+    "contains of one word, with the user id of its span",
+    "contains of one word, with the session id of its span",
+    "contains of one word, with the hour of its span",
 ];
 
 /// A query of a kind from one text, or None (the text has no place for it).
@@ -83,11 +92,11 @@ fn needle(kind: usize, text: &str, toks: &[Tok], pieces: &[(usize, u32)], r: &mu
         (next >= before && next + after <= toks.len() && next < toks.len()).then(|| Text::phrase(raw(next - before, next + after - 1)))
     };
     match kind {
-        0 | 9 | 15 => word(r).map(Text::words),
+        0 | 9 | 15 | 19 | 20 => word(r).map(Text::words),
         1 => inside(2 + r.below(3) as usize, r),
         3 => inside(10 + r.below(11) as usize, r),
         2 | 10 | 12 | 13 | 14 | 16 | 17 => over(1 + r.below(3) as usize, 1 + r.below(3) as usize, r),
-        4 | 11 | 18 => {
+        4 | 11 | 18 | 21 | 22 => {
             let b = 1 + r.below(12) as usize;
             over(b, (10 + r.below(11) as usize).saturating_sub(b).max(1), r)
         }
@@ -100,7 +109,7 @@ fn needle(kind: usize, text: &str, toks: &[Tok], pieces: &[(usize, u32)], r: &mu
             let (x, y) = (1 + r.below(3) as usize, 1 + r.below(3) as usize);
             (a >= x && b + y <= toks.len() && b > a).then(|| Text::phrase(raw(a - x, b + y - 1)))
         }
-        6 => word(r).filter(|w| w.is_ascii()).map(|w| Text::contains(&w[1..w.len() - 1])),
+        6 | 23..=26 => word(r).filter(|w| w.is_ascii()).map(|w| Text::contains(&w[1..w.len() - 1])),
         7 => word(r).filter(|w| w.is_ascii()).map(|w| Text::prefix(&w[..w.len() - 1])),
         _ => {
             // contains of 2 or 3 words: inside a word at both ends
@@ -174,8 +183,16 @@ fn search() {
             };
             let hour = span.started_at.div_euclid(3_600_000) * 3_600_000;
             let f = match kind {
-                9..=11 => Filter { trace_id: Some(span.trace_id.clone()), text: Some(t), ..Default::default() },
-                12 => Filter { from: Some(hour), to: Some(hour + 3_600_000), text: Some(t), ..Default::default() },
+                9..=11 | 23 => Filter { trace_id: Some(span.trace_id.clone()), text: Some(t), ..Default::default() },
+                12 | 20 | 22 | 26 => Filter { from: Some(hour), to: Some(hour + 3_600_000), text: Some(t), ..Default::default() },
+                19 | 21 | 24 => match &span.user_id {
+                    Some(u) => Filter { user_id: Some(u.clone()), text: Some(t), ..Default::default() },
+                    None => continue,
+                },
+                25 => match &span.session_id {
+                    Some(s) => Filter { session_id: Some(s.clone()), text: Some(t), ..Default::default() },
+                    None => continue,
+                },
                 13 | 15 | 18 => match &span.session_id {
                     Some(s) => Filter { session_id: Some(s.clone()), text: Some(t), ..Default::default() },
                     None => continue,
@@ -327,4 +344,77 @@ fn profile() {
     let n_now = testing::fast_counts(&st);
     let fast: Vec<String> = testing::FAST_NAMES.iter().zip(n_now.iter().zip(before)).filter(|(_, (a, b))| *a > b).map(|(name, (a, b))| format!("{name}: {}", (a - b) / done.max(1))).collect();
     eprintln!("LOOP END counts={done} mean_us={:.1} per count: {fast:?}", t.elapsed().as_secs_f64() * 1e6 / done.max(1) as f64);
+}
+
+/// Not a test: the cold cases of F77 on COPIES of two stores of one data set (the test writes and merges them): the
+/// filters of `SEARCH_DUMP` (one kind) on each store, warm; on a read-only store opened next to the writer, the first
+/// pass after a commit and a refresh, then warm; four calls at once (each of 4 threads counts every filter 5 times);
+/// the first pass after a merge (the writer closed, which merges, and opened again). The counts of every pass are
+/// compared, store with pieces against store without. Rough clocks (a direction); the JSON has no text of the data.
+///
+/// `COLD_ON=<copy, pieces> COLD_OFF=<copy, no pieces> COLD_QUERIES=<file> COLD_OUT=<file>
+///  cargo test --release -p magpiedb --test real_search -- --ignored --exact cold --nocapture`
+#[test]
+#[ignore]
+fn cold() {
+    let text = std::fs::read_to_string(std::env::var("COLD_QUERIES").expect("COLD_QUERIES")).unwrap();
+    let filters: Vec<Filter> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let pass = |st: &Store| -> (f64, Vec<u64>) {
+        let t = Instant::now();
+        let counts: Vec<u64> = filters.iter().map(|f| st.count(f).unwrap()).collect();
+        (t.elapsed().as_secs_f64() * 1e6 / filters.len() as f64, counts)
+    };
+    let mut out = serde_json::Map::new();
+    let mut answers: Vec<Vec<Vec<u64>>> = Vec::new();
+    for side in ["COLD_ON", "COLD_OFF"] {
+        let dir = std::env::var(side).expect(side);
+        let mut row = serde_json::Map::new();
+        let mut seen = Vec::new();
+        let w = Store::open(&dir, Options::default()).unwrap();
+        pass(&w);
+        let warm: Vec<f64> = (0..3).map(|_| pass(&w).0).collect();
+        row.insert("warm us".into(), json!(median(warm)));
+        // A read-only store next to the writer: warm, then a commit of the writer (a new segment) and a refresh.
+        let follower = Store::open(&dir, Options { read_only: true, ..Default::default() }).unwrap();
+        pass(&follower);
+        let mut s = Span::new("zz-cold-new", "s0", "model_generation", 1);
+        s.input = "zzcoldword only".into();
+        w.write(vec![s]).unwrap();
+        w.commit().unwrap();
+        follower.refresh().unwrap();
+        let (cold, c) = pass(&follower);
+        seen.push(c);
+        row.insert("first pass after a read-only refresh us".into(), json!(cold));
+        row.insert("then warm us".into(), json!(pass(&follower).0));
+        drop(follower);
+        // Four calls at once: each thread counts every filter 5 times.
+        let t = Instant::now();
+        std::thread::scope(|sc| {
+            for _ in 0..4 {
+                sc.spawn(|| {
+                    for _ in 0..5 {
+                        pass(&w);
+                    }
+                });
+            }
+        });
+        row.insert("four calls at once, us a query (wall time / all counts)".into(), json!(t.elapsed().as_secs_f64() * 1e6 / (20 * filters.len()) as f64));
+        // A merge: the writer closes (it merges its segments) and opens again.
+        let before = w.segments().unwrap().iter().filter(|x| x.index == "spans").count();
+        w.close().unwrap();
+        let w = Store::open(&dir, Options { read_only: true, ..Default::default() }).unwrap();
+        let after = w.segments().unwrap().iter().filter(|x| x.index == "spans").count();
+        let (cold, c) = pass(&w);
+        seen.push(c);
+        row.insert("segments before and after the merge".into(), json!([before, after]));
+        row.insert("first pass after a merge and an open us".into(), json!(cold));
+        row.insert("then warm us".into(), json!(pass(&w).0));
+        row.insert("fast counts".into(), json!(testing::FAST_NAMES.iter().zip(testing::fast_counts(&w)).filter(|x| x.1 > 0).map(|(n, v)| json!([n, v])).collect::<Vec<_>>()));
+        answers.push(seen);
+        out.insert(side.into(), serde_json::Value::Object(row));
+    }
+    out.insert("answers the same".into(), json!(answers[0] == answers[1]));
+    std::fs::write(std::env::var("COLD_OUT").expect("COLD_OUT"), serde_json::to_string_pretty(&out).unwrap()).unwrap();
+    eprintln!("{}", serde_json::to_string_pretty(&out).unwrap());
+    assert_eq!(answers[0], answers[1], "the answers with pieces are the answers without");
 }
