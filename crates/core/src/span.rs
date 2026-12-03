@@ -660,7 +660,9 @@ fn before_pieces() -> SchemaBuilder {
     b.add_u64_field(f::TRACE_NUM, FAST);
 
     b.add_text_field(f::SPAN_ID, exact.clone());
-    b.add_text_field(f::PARENT_SPAN_ID, term_only.clone().set_stored());
+    // Schema 13 (D282, F80): stored only. No query reads it as a term: the export, `trace_spans`, `get_trace` and
+    // `get_span` read the stored value; the root of a trace comes from `is_root`.
+    b.add_text_field(f::PARENT_SPAN_ID, stored.clone());
     b.add_bool_field(f::IS_ROOT, terms() | FAST);
     b.add_bool_field(f::HAS_INPUT, FAST);
     b.add_bool_field(f::HAS_OUTPUT, FAST);
@@ -699,7 +701,10 @@ fn before_pieces() -> SchemaBuilder {
     b.add_i64_field(f::TR_STARTED_AT, FAST);
     b.add_i64_field(f::TR_ENDED_AT, FAST);
     b.add_u64_field(f::TR_DURATION_MS, FAST);
-    for name in [f::TR_ROOT_SPAN_ID, f::TR_NAME, f::TR_USER, f::TR_SESSION] {
+    // Schema 13 (D282, F80): a column only. The trace list, the `root` join and the sums of scores read the column;
+    // no query reads it as a term.
+    b.add_text_field(f::TR_ROOT_SPAN_ID, TextOptions::default().set_fast("raw"));
+    for name in [f::TR_NAME, f::TR_USER, f::TR_SESSION] {
         b.add_text_field(name, column.clone());
     }
     for name in
@@ -754,7 +759,9 @@ fn before_pieces() -> SchemaBuilder {
 /// schema 10; no store has one).
 /// 12: no fieldnorms (the number and bool fields of terms: `doc_type`, `is_root`, `has_error`, `tr_has_error`), and
 /// the five fields that only a range reads are columns with no terms (D210, F72).
-pub(crate) const SCHEMA_VERSION: u32 = 12;
+/// 13: no word list for two id fields that no query reads as terms: `parent_span_id` is stored only,
+/// `tr_root_span_id` a column only (D282, F80).
+pub(crate) const SCHEMA_VERSION: u32 = 13;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {

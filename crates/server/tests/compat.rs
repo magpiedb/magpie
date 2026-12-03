@@ -88,10 +88,10 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// The release fixture of a later build (`testdata/stores/v12-newer`, D255), copied to `d`: (its number, this
+/// The release fixture of a later build (`testdata/stores/v13-newer`, D255), copied to `d`: (its number, this
 /// build's number).
 fn newer_fixture(d: &Path) -> (u64, u64) {
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v12-newer"), d);
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v13-newer"), d);
     (u64::from(u32::MAX), 12)
 }
 

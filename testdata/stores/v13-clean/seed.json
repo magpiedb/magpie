@@ -1,0 +1,6 @@
+{
+  "case": "clean",
+  "format": "v13",
+  "maker": "crates/core/tests/fixtures.rs make_the_fixtures",
+  "what": "closed clean"
+}
