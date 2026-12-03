@@ -65,5 +65,38 @@ def boom():
 qs = fair.run_queries({**{k: (lambda: lambda: (True, '')) for k in fair.QUERY_IDS}, 'Q2': boom}, runs=1)
 expect(qs['Q2']['status'] == 'fail' and 'PRIVTEXT' not in json.dumps(qs) and 'sha256=' in qs['Q2']['note'], f"run_queries: an error note has no raw text (got {qs['Q2']['note']})")
 
+
+# check_settings: the query process stops before any timed query when a cache setting is not the one asked for.
+def raises(f):
+    try:
+        f()
+        return False
+    except Exception:
+        return True
+
+
+expect(raises(lambda: fair.check_settings({'use_query_cache': 0}, {'use_query_cache': 1}, 't')), 'check_settings: a cache still on raises')
+expect(raises(lambda: fair.check_settings({'use_query_cache': 0}, {}, 't')), 'check_settings: a setting not read back raises')
+expect(fair.check_settings({'a': 0}, {'a': 0, 'b': 1}, 't') == {'a': 0}, 'check_settings: returns the values read back')
+
+# The disk contract through the one implementation (bench/fair-disk.mjs CLI), as bench/chdb calls it.
+with tempfile.TemporaryDirectory() as d:
+    store = os.path.join(d, 'store')
+    os.makedirs(os.path.join(store, 'store', 'abc'))
+    os.makedirs(os.path.join(store, 'metadata'))
+    open(os.path.join(store, 'store', 'abc', 'data.bin'), 'wb').write(b'x' * 5000)
+    open(os.path.join(store, 'metadata', 'b.sql'), 'wb').write(b'x' * 70)
+    os.link(os.path.join(store, 'store', 'abc', 'data.bin'), os.path.join(store, 'store', 'abc', 'hard.bin'))
+    pub = {**fair.named_files([os.path.join(store, 'store', 'abc', 'data.bin'), os.path.join(store, 'store', 'abc', 'hard.bin')]), 'exact': True, 'method': 'test'}
+    expect(pub['bytes'] == 5000 and pub['files'] == 1, 'named_files: each inode once')
+    expect(raises(lambda: fair.named_files([os.path.join(store, 'gone.bin')])), 'named_files: a missing named file raises, never 0')
+    snap = fair.disk_snapshot('chdb', 'after-load', pub, [store])
+    expect(snap['complete'] and snap['folder_file_bytes']['bytes'] == 5070 and snap['folder_file_bytes']['by_kind']['metadata']['bytes'] == 70,
+           f"disk_snapshot: W once per inode, metadata apart (got {snap['folder_file_bytes']})")
+    f = fair.disk_fields([snap], 5000, 'what the old number counted')
+    expect(f['disk_contract'] == 'fair-disk-1' and f['published_file_bytes'] == 5000 and f['disk_bytes_legacy'].startswith('LEGACY'), 'disk_fields: the three sizes and the labelled legacy number')
+    expect(raises(lambda: fair.disk_fields([snap], 5000, '')), 'disk_fields: the legacy number needs its note')
+    expect(raises(lambda: fair.disk_snapshot('chdb', 'after-load', pub, [os.path.join(d, 'gone')])), 'disk_snapshot: a missing root raises, never 0 bytes')
+
 print(f'{failed} FAILED' if failed else 'all passed')
 sys.exit(1 if failed else 0)

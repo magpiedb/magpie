@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { DISK_CONTRACT } from './fair-disk.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -173,16 +174,52 @@ export const exitOnWrong = queries => {
 //                is the disk of the Linux VM: say so.
 //   caches_off:  the answer caches and intermediate-result caches turned off, each with how and the doc link.
 //                Page, block and file caches stay on (warm runs).
-//   disk_live_bytes:  the live data (text, columns, every index) after the load.
-//   disk_store_bytes: the whole store needed to recover it (plus WAL, catalog, metadata, kept versions).
-//   disk_note:   what each of the two numbers counts.
-// null = not measured. Never invent a value.
-export const fairFields = ({ durability, durability_note, caches_off, disk_live_bytes = null, disk_store_bytes = null, disk_note }) => {
+//   caches_checked: what the query process read back before the queries (checkSettings below), or the text that says
+//                why there is nothing to read back (the engine has no such cache).
+//   disk:        bench/fair-disk.mjs diskFields: the three sizes (folder_file_bytes, folder_allocated_bytes,
+//                published_file_bytes), the inventory, and disk_bytes only as the labelled legacy field.
+// The old disk_live_bytes / disk_store_bytes / disk_note mixed allocated blocks, relation sizes and part of a folder:
+// they are refused here (bench/FAIR-RUN.md "Disk"). null = not measured. Never invent a value.
+export const fairFields = ({ durability, durability_note, caches_off, caches_checked, disk, ...rest }) => {
   if (!['RAM', 'OS-buffered', 'disk-synced'].includes(durability)) throw new Error(`durability must be RAM, OS-buffered or disk-synced, not ${durability}`);
-  return { durability, durability_note, caches_off, disk_live_bytes, disk_store_bytes, disk_note };
+  const old = Object.keys(rest).filter(k => ['disk_live_bytes', 'disk_store_bytes', 'disk_note'].includes(k));
+  if (old.length) throw new Error(`fairFields: ${old} are gone; give disk (bench/fair-disk.mjs diskFields)`);
+  if (Object.keys(rest).length) throw new Error(`fairFields: unknown keys ${Object.keys(rest)}`);
+  if (disk?.disk_contract !== DISK_CONTRACT) throw new Error('fairFields: disk must come from diskFields (bench/fair-disk.mjs)');
+  if (caches_checked == null) throw new Error('fairFields: caches_checked: the settings read back in the query process, or why there are none');
+  return { durability, durability_note, caches_off, caches_checked, ...disk };
 };
 
-// Bytes of every file under a path (file lengths, not allocated blocks), for the disk numbers.
+// The answer and intermediate-result caches must be off IN THE QUERY SESSION: the harness reads the settings back and
+// calls this before the first timed query. A value that is not the one asked for stops the harness (exit 1 through the
+// throw): a warm time from a cache is not a result. Returns the values read, for caches_checked.
+export const checkSettings = (want, got, what) => {
+  const bad = Object.entries(want).filter(([k, v]) => got?.[k] == null || String(got[k]) !== String(v));
+  if (bad.length) throw new Error(`${what}: cache setting not as required: ${bad.map(([k, v]) => `${k}=${got?.[k]} (want ${v})`).join(', ')}`);
+  return Object.fromEntries(Object.keys(want).map(k => [k, got[k]]));
+};
+
+// The peak resident set of this process (getrusage ru_maxrss). For an engine in process it holds the engine; it counts
+// mapped file pages too, so it is not the engine's own heap (docs/agents/lessons.md: ps RSS and ru_maxrss).
+export const peakRssBytes = () => process.resourceUsage().maxRSS * 1024;
+
+// What the run had: Node, the host, and for a server engine the container record of bench/lane.sh (image digest, memory
+// and CPU limit as Docker reports them). For an engine in process: the peak RSS of the load and query processes.
+export const runtimeFields = ({ ingest_peak_rss_bytes = null, laneFile = null } = {}) => {
+  const lane = laneFile ? JSON.parse(fs.readFileSync(laneFile, 'utf8')) : null;
+  return {
+    runtime: {
+      node: process.versions.node, host: `${process.platform} ${process.arch}`,
+      ...(lane ? { container: lane } : {
+        memory: { ingest_peak_rss_bytes, query_peak_rss_bytes: peakRssBytes(),
+          method: 'getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)' },
+      }),
+    },
+  };
+};
+
+// Bytes of every file under a path (file lengths, not allocated blocks): only for the legacy disk_bytes of a harness
+// that counted this way before. A missing path gives 0 here: never use it for the fair sizes (bench/fair-disk.mjs).
 export const pathBytes = p => {
   if (!fs.existsSync(p)) return 0;
   const st = fs.lstatSync(p); // a symlink counts 0: ClickHouse/chDB link data/<db> to store/<uuid>
