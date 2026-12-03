@@ -1,0 +1,585 @@
+//! The search inside a filter (ANU-72 build step 3, gate 4b; docs/DESIGN-PIECES.md "Gate 4b"; D188 to D191).
+//!
+//! A FLAT level of a span filter (`Store::build`): a text of one word or a phrase (`Words`, `Phrase`), at least one
+//! KEY (a positive term condition of the same level: the trace id, a session, a user, a name, ...), at most a time
+//! range, and nothing else (no `and`, `or`, `not`, `errorText`). Such a level is `Narrow`: in a segment with a recipe
+//! (a text with a pointer), when the shortest key's list has `T` documents or fewer (`doc_freq`, one look in the word
+//! list, no probe: D189), the DIRECT PATH tests each live document of that list, alone, by today's rule: the other
+//! keys by a seek in their lists, the range by the value of `started_at`, each text part by its own word lists (a
+//! text with no pointer) or by `holds` of D on its recipe (a phrase with a pointer), or its list in W (one word with
+//! a pointer, I2). Every other segment, and every other shape, is today's whole answer (`whole`: gate 4).
+//!
+//! The direct path works ONLY through the primitives of prim.rs, each paid BEFORE it runs from the fuel of its call
+//! (D190): a primitive that the fuel cannot pay does not start, everything the direct path made for the segment is
+//! dropped (its leases first), and `whole` answers it; every later segment of the call takes `whole` with no try.
+//! Its memory is reserved in the direct budget of the call (`DIRECT_BUDGET`, apart from the search budget of
+//! `whole`, D191). No answer is ever made of parts of both paths. A stop for no room, or for no fuel, is no error;
+//! an error (of reading, of damage) is the error of the query.
+
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, OnceLock};
+
+use tantivy::query::{ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::{DocId, DocSet, Searcher, SeekDangerResult, SegmentReader, Term, TERMINATED};
+
+use crate::fast::{Ask, DWork, FastWeight, Kind, Meter, Part};
+use crate::prim::{self, Cursor, Prim, Tank};
+use crate::span::{f, Fields};
+use crate::store::ScanState;
+
+/// `T`: a segment takes the direct path when the shortest key's list has this many documents or fewer (D189).
+/// `testing::narrow_threshold` sets another number for one store.
+pub(crate) const NARROW: u32 = 1_024;
+/// `F`: the steps of the direct path of one call (D190). `testing::narrow_fuel` sets another number.
+pub(crate) const FUEL: u64 = 1_000_000;
+
+/// The test policy (`testing::narrow`; the default is `ADAPTIVE`).
+pub(crate) const ADAPTIVE: u8 = 0;
+pub(crate) const DIRECT: u8 = 1;
+pub(crate) const WHOLE: u8 = 2;
+
+/// A flat level of a span filter with a text and a key (see the module doc).
+pub(crate) struct Narrow {
+    pub keys: Vec<Term>,
+    /// `from <= started_at < to`.
+    pub range: (Option<i64>, Option<i64>),
+    /// The text parts: one word or a phrase each.
+    pub parts: Vec<Arc<Part>>,
+    /// Today's query of the level (gate 4 as built).
+    pub whole: Box<dyn Query>,
+    pub fields: Fields,
+    pub state: Arc<ScanState>,
+    pub ask: Arc<Ask>,
+}
+
+impl Clone for Narrow {
+    fn clone(&self) -> Narrow {
+        Narrow { keys: self.keys.clone(), range: self.range, parts: self.parts.clone(), whole: self.whole.box_clone(), fields: self.fields, state: self.state.clone(), ask: self.ask.clone() }
+    }
+}
+
+impl std::fmt::Debug for Narrow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Narrow({:?}, {:?})", self.keys, self.whole)
+    }
+}
+
+impl Query for Narrow {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        Ok(Box::new(NarrowWeight { whole: self.whole.weight(scoring)?, searcher: scoring.searcher().cloned(), fast: self.parts.iter().map(|_| OnceLock::new()).collect(), n: self.clone() }))
+    }
+}
+
+struct NarrowWeight {
+    n: Narrow,
+    whole: Box<dyn Weight>,
+    searcher: Option<Searcher>,
+    /// For each part, its fast search with no weights of its own (for `holds`), made when first needed.
+    fast: Vec<OnceLock<FastWeight>>,
+}
+
+/// Why the direct path stopped.
+enum Stop {
+    Fuel,
+    Room,
+}
+
+/// What the choice and the direct path give a segment.
+enum Outcome {
+    /// The answers of the direct path.
+    Docs(Vec<DocId>),
+    /// A key is not in the segment: no answer (as `whole`).
+    Empty,
+    /// The shortest key's list is longer than `T`: `whole` answers, nothing was made.
+    Whole,
+    Stopped(Stop),
+}
+
+type Go<T> = Result<T, Stop>;
+
+impl NarrowWeight {
+    fn reader(&self) -> &crate::fast::ReaderState {
+        &self.n.state.reader
+    }
+
+    fn fast(&self, i: usize, searcher: &Searcher) -> &FastWeight {
+        self.fast[i].get_or_init(|| FastWeight::bare(self.n.parts[i].clone(), self.n.fields, searcher.clone(), self.n.state.clone()))
+    }
+
+    /// The answer of a segment. None: `whole` answers it.
+    fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
+        let Some(searcher) = &self.searcher else { return Ok(None) };
+        let ff = seg.fast_fields();
+        // 1. No recipe in either text field: today's answer (every segment of a store with no pieces).
+        if ff.u64(f::PIECE_COLUMNS[4])?.values.num_vals() == 0 && ff.u64(f::PIECE_COLUMNS[5])?.values.num_vals() == 0 {
+            return Ok(None);
+        }
+        let policy = self.reader().narrow.load(Relaxed);
+        if policy == WHOLE {
+            return Ok(None);
+        }
+        if self.n.ask.out.load(Relaxed) && policy != DIRECT {
+            self.reader().count(crate::fast::N_NO_TRY, 1);
+            return Ok(None);
+        }
+        let spent = self.n.ask.fuel.spent();
+        let out = self.choose_and_test(seg, searcher);
+        self.reader().count(crate::fast::N_STEPS, self.n.ask.fuel.spent().saturating_sub(spent));
+        match out? {
+            Outcome::Docs(docs) => {
+                self.reader().count(crate::fast::N_DIRECT, 1);
+                Ok(Some(Box::new(ConstScorer::new(Listed { docs, at: 0 }, boost))))
+            }
+            Outcome::Empty => Ok(Some(Box::new(EmptyScorer))),
+            Outcome::Whole => Ok(None),
+            Outcome::Stopped(stop) => {
+                let (count, what) = match stop {
+                    Stop::Fuel => {
+                        self.n.ask.out.store(true, Relaxed);
+                        (crate::fast::N_NO_FUEL, "no fuel")
+                    }
+                    Stop::Room => (crate::fast::N_NO_ROOM, "no room"),
+                };
+                self.reader().count(count, 1);
+                if policy == DIRECT {
+                    return Err(tantivy::TantivyError::InternalError(format!("the direct path stopped ({what}), and the test policy Direct has no fallback")));
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// The choice (D189) and the direct path.
+    fn choose_and_test(&self, seg: &SegmentReader, searcher: &Searcher) -> tantivy::Result<Outcome> {
+        let reader = self.reader();
+        let fw = self.fast(0, searcher);
+        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0 };
+        // 2. The choice: one LOOK for each key; the shortest list.
+        let mut keys = Vec::with_capacity(self.n.keys.len());
+        for key in &self.n.keys {
+            if !m.pay(Prim::Look, prim::look(key.serialized_value_bytes().len())) {
+                return Ok(Outcome::Stopped(Stop::Fuel));
+            }
+            match seg.inverted_index(key.field())?.get_term_info(key)? {
+                None => return Ok(Outcome::Empty),
+                Some(info) => keys.push((key, info)),
+            }
+        }
+        keys.sort_by_key(|(_, info)| info.doc_freq);
+        let t = match reader.narrow_t.load(Relaxed) {
+            0 => NARROW,
+            n => n,
+        };
+        if keys[0].1.doc_freq > t && reader.narrow.load(Relaxed) != DIRECT {
+            reader.count(crate::fast::N_WHOLE, 1);
+            return Ok(Outcome::Whole);
+        }
+        let out = self.direct(seg, searcher, &keys, &mut m)?;
+        if m.done > m.charged {
+            reader.count(crate::fast::N_OVER, 1);
+        }
+        Ok(match out {
+            Ok(docs) => Outcome::Docs(docs),
+            Err(s) => Outcome::Stopped(s),
+        })
+    }
+
+    /// 3. THE DIRECT PATH of a segment (point 2 of the design): the candidates, the other keys, the range, each part.
+    fn direct(&self, seg: &SegmentReader, searcher: &Searcher, keys: &[(&Term, tantivy::postings::TermInfo)], m: &mut Meter) -> tantivy::Result<Go<Vec<DocId>>> {
+        let reader = self.reader();
+        let fw = self.fast(0, searcher);
+        let alive = |d: DocId| !seg.is_deleted(d);
+        // The candidates: a WALK of the shortest key's list (its live documents, in order).
+        let (k0, info0) = &keys[0];
+        let mut cands: Vec<DocId> = Vec::new();
+        if !fw.room(m, &mut cands, info0.doc_freq as usize) {
+            return Ok(Err(stop_of(m)));
+        }
+        if prim::walk_list(&*seg.inverted_index(k0.field())?, info0, alive, &mut cands, &mut m.tank)?.is_none() {
+            return Ok(Err(Stop::Fuel));
+        }
+        m.charged += prim::walk(info0.doc_freq);
+        // Each other key: a cursor on its list, a SEEK to each candidate (they only go forward).
+        for (key, info) in &keys[1..] {
+            let inv = seg.inverted_index(key.field())?;
+            m.charged += prim::open(info.doc_freq, None);
+            let Some(mut c) = Cursor::open(&inv, info, false, None, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
+            let mut keep = Vec::new();
+            for &d in &cands {
+                m.charged += prim::seek(false);
+                match c.seek(d, &mut m.tank) {
+                    None => return Ok(Err(Stop::Fuel)),
+                    Some(x) => keep.push(x == d),
+                }
+            }
+            let mut i = 0;
+            cands.retain(|_| (keep[i], i += 1).0);
+        }
+        // The range: the VALUE of `started_at` of each candidate, `from <= v < to` (every span has one).
+        let Some(cols) = fw.cols_metered(seg, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
+        if self.n.range != (None, None) {
+            let (from, to) = self.n.range;
+            let mut keep = Vec::with_capacity(cands.len());
+            for &d in &cands {
+                if !m.pay(Prim::Value, prim::VALUE) {
+                    return Ok(Err(Stop::Fuel));
+                }
+                let v = cols.time.first(d);
+                keep.push(v.is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b)));
+            }
+            let mut i = 0;
+            cands.retain(|_| (keep[i], i += 1).0);
+        }
+        // The trace id of a candidate: the text of a trace key, or TEXT of its ordinal (KEYS once: the longest id).
+        let trace_key = keys.iter().find(|(k, _)| k.field() == self.n.fields.trace_id).and_then(|(k, _)| k.value().as_str().map(str::to_string));
+        let mut ids = Ids { longest: None, known: std::collections::HashMap::new() };
+        // 4. Each part, on the candidates left: a part holds when its input or its output holds.
+        for (pi, part) in self.n.parts.iter().enumerate() {
+            if cands.is_empty() {
+                break;
+            }
+            let fwp = self.fast(pi, searcher);
+            let mut pass = vec![false; cands.len()];
+            let mut work: Option<DWork> = None;
+            for which in 0..2 {
+                let mut lists = Lists::new(part);
+                for (ci, &d) in cands.iter().enumerate() {
+                    if pass[ci] {
+                        continue;
+                    }
+                    reader.count(crate::fast::N_TESTED, (which == 0) as u64);
+                    // A pointer in the field: a recipe that is not its own run (D150). VALUES of r and p.
+                    let (r, p) = (&cols.r[which], &cols.p[which]);
+                    let (nr, np) = (r.index.value_row_ids(d).len(), p.index.value_row_ids(d).len());
+                    if !m.pay(Prim::Values, prim::values(nr) + prim::values(np)) {
+                        return Ok(Err(Stop::Fuel));
+                    }
+                    let pointer = nr > 0 && !r.values_for_doc(d).eq(p.values_for_doc(d));
+                    let holds = match (&part.kind, pointer) {
+                        (Kind::Word, _) => match lists.word(self, seg, which, d, pointer, m)? {
+                            Ok(x) => x,
+                            Err(s) => return Ok(Err(s)),
+                        },
+                        (Kind::Phrase, false) => match lists.phrase(self, seg, which, d, m)? {
+                            Ok(x) => x,
+                            Err(s) => return Ok(Err(s)),
+                        },
+                        (Kind::Phrase, true) => {
+                            reader.count(crate::fast::N_HOLDS, 1);
+                            // The recipe in packed runs (never expanded), the trace id and the hour.
+                            let mut runs: Vec<u64> = Vec::new();
+                            if !fwp.room(m, &mut runs, nr) {
+                                return Ok(Err(stop_of(m)));
+                            }
+                            runs.extend(r.values_for_doc(d));
+                            let id = match &trace_key {
+                                Some(t) => t.clone(),
+                                None => match ids.of(&cols, d, m)? {
+                                    Ok(x) => x,
+                                    Err(s) => return Ok(Err(s)),
+                                },
+                            };
+                            if !m.pay(Prim::Value, prim::VALUE) {
+                                return Ok(Err(Stop::Fuel));
+                            }
+                            let hour = cols.time.first(d).unwrap_or_default().div_euclid(crate::rollup::HOUR_MS);
+                            let anchor = match lists.anchor(self, seg, which, m)? {
+                                Ok(a) => a,
+                                Err(s) => return Ok(Err(s)),
+                            };
+                            let w = match &mut work {
+                                Some(w) => w,
+                                None => work.insert(DWork::new(Meter { lease: fwp.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0 })),
+                            };
+                            match fwp.holds(w, &id, hour, &runs, anchor)? {
+                                Some(x) => x,
+                                None => return Ok(Err(stop_of(&w.meter))),
+                            }
+                        }
+                        (Kind::Within(_), _) => return Err(tantivy::TantivyError::InternalError("a contains or prefix in the direct path".into())),
+                    };
+                    pass[ci] = holds;
+                }
+            }
+            if let Some(w) = &work {
+                if w.meter.done > w.meter.charged {
+                    reader.count(crate::fast::N_OVER, 1);
+                }
+            }
+            let mut i = 0;
+            let before = cands.len();
+            cands.retain(|_| (pass[i], i += 1).0);
+            reader.count(crate::fast::N_NO, (before - cands.len()) as u64);
+        }
+        reader.count(crate::fast::N_YES, cands.len() as u64);
+        Ok(Ok(cands))
+    }
+}
+
+/// The answers of the direct path of a segment, in order (no bit set of the segment: D188).
+struct Listed {
+    docs: Vec<DocId>,
+    at: usize,
+}
+
+impl DocSet for Listed {
+    fn advance(&mut self) -> DocId {
+        self.at += 1;
+        self.doc()
+    }
+
+    fn doc(&self) -> DocId {
+        self.docs.get(self.at).copied().unwrap_or(TERMINATED)
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.docs.len() as u32
+    }
+}
+
+/// The stop of a meter: no fuel when its tank could not pay, else no room.
+fn stop_of(m: &Meter) -> Stop {
+    if m.tank.failed() {
+        Stop::Fuel
+    } else {
+        Stop::Room
+    }
+}
+
+/// The trace ids of a segment's candidates, by their ordinals in the column (TEXT; KEYS once for the longest).
+struct Ids {
+    longest: Option<usize>,
+    known: std::collections::HashMap<u64, String>,
+}
+
+impl Ids {
+    fn of(&mut self, cols: &crate::fast::Cols, d: DocId, m: &mut Meter) -> tantivy::Result<Go<String>> {
+        let trace = cols.trace.as_ref().ok_or_else(|| tantivy::TantivyError::InternalError("a segment with spans has trace ids".into()))?;
+        if !m.pay(Prim::Value, prim::VALUE) {
+            return Ok(Err(Stop::Fuel));
+        }
+        let Some(ord) = trace.term_ords(d).next() else { return Ok(Ok(String::new())) };
+        if let Some(id) = self.known.get(&ord) {
+            return Ok(Ok(id.clone()));
+        }
+        let longest = match self.longest {
+            Some(l) => l,
+            None => {
+                let dict = trace.dictionary();
+                if !m.pay(Prim::Keys, prim::keys(dict.num_bytes().get_bytes())) {
+                    return Ok(Err(Stop::Fuel));
+                }
+                let mut l = 0;
+                let mut s = dict.stream()?;
+                while s.advance() {
+                    l = l.max(s.key().len());
+                }
+                *self.longest.insert(l)
+            }
+        };
+        if !m.pay(Prim::Text, prim::text(longest)) {
+            return Ok(Err(Stop::Fuel));
+        }
+        let mut id = String::new();
+        trace.ord_to_str(ord, &mut id)?;
+        self.known.insert(ord, id.clone());
+        Ok(Ok(id))
+    }
+}
+
+/// The cursors of one part and one text field in a segment, made when first needed (LOOK, OPEN), and the anchor.
+struct Lists<'p> {
+    part: &'p Part,
+    /// For each different word: its cursor in the text field (None: not in the segment), and in W.
+    own: Vec<Option<Option<Cursor>>>,
+    w: Vec<Option<Option<Cursor>>>,
+    places: Vec<Vec<u32>>,
+    starts: Vec<u32>,
+    anchor: Option<usize>,
+}
+
+impl<'p> Lists<'p> {
+    fn new(part: &'p Part) -> Lists<'p> {
+        let n = part.uniq.len();
+        Lists { part, own: (0..n).map(|_| None).collect(), w: (0..n).map(|_| None).collect(), places: vec![Vec::new(); n], starts: Vec::new(), anchor: None }
+    }
+
+    /// The cursor of word `u` in a field (`w`: the words field W of the text field, no frequencies), opened once.
+    fn cursor<'a>(slot: &'a mut Option<Option<Cursor>>, nw: &NarrowWeight, seg: &SegmentReader, field: tantivy::schema::Field, word: &str, positions: bool, m: &mut Meter) -> tantivy::Result<Go<Option<&'a mut Cursor>>> {
+        if slot.is_none() {
+            if !m.pay(Prim::Look, prim::look(word.len())) {
+                return Ok(Err(Stop::Fuel));
+            }
+            let inv = seg.inverted_index(field)?;
+            let c = match inv.get_term_info(&Term::from_field_text(field, word))? {
+                None => None,
+                Some(info) => {
+                    let blocks = match positions {
+                        true => match crate::fast::pos_blocks(&nw.n.ask, nw.searcher.as_ref().expect("a searcher").index(), seg, field, &info, m)? {
+                            Some(b) => Some(b),
+                            None => return Ok(Err(Stop::Fuel)),
+                        },
+                        false => None,
+                    };
+                    m.charged += prim::open(info.doc_freq, blocks);
+                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
+                    nw.reader().count(crate::fast::N_CURSORS, 1);
+                    Some(c)
+                }
+            };
+            *slot = Some(c);
+        }
+        Ok(Ok(slot.as_mut().and_then(|c| c.as_mut())))
+    }
+
+    /// One word: a SEEK in its own list, or (a text with a pointer) in its W list (I2).
+    fn word(&mut self, nw: &NarrowWeight, seg: &SegmentReader, which: usize, d: DocId, pointer: bool, m: &mut Meter) -> tantivy::Result<Go<bool>> {
+        let fs = nw.n.fields;
+        let word = &self.part.uniq[0];
+        for (slot, field, use_it) in [(&mut self.own[0], [fs.input, fs.output][which], true), (&mut self.w[0], fs.w[which], pointer)] {
+            if !use_it {
+                continue;
+            }
+            let c = match Self::cursor(slot, nw, seg, field, word, false, m)? {
+                Ok(c) => c,
+                Err(s) => return Ok(Err(s)),
+            };
+            if let Some(c) = c {
+                m.charged += prim::seek(false);
+                match c.seek(d, &mut m.tank) {
+                    None => return Ok(Err(Stop::Fuel)),
+                    Some(x) if x == d => return Ok(Ok(true)),
+                    Some(_) => {}
+                }
+            }
+        }
+        Ok(Ok(false))
+    }
+
+    /// A phrase in a text with no pointer: a SEEK in each word's list, the POSITIONS of each, MATCH (today's rule).
+    fn phrase(&mut self, nw: &NarrowWeight, seg: &SegmentReader, which: usize, d: DocId, m: &mut Meter) -> tantivy::Result<Go<bool>> {
+        let field = [nw.n.fields.input, nw.n.fields.output][which];
+        for u in 0..self.part.uniq.len() {
+            let c = match Self::cursor(&mut self.own[u], nw, seg, field, &self.part.uniq[u], true, m)? {
+                Ok(c) => c,
+                Err(s) => return Ok(Err(s)),
+            };
+            let Some(c) = c else { return Ok(Ok(false)) };
+            m.charged += prim::seek(true);
+            match c.seek(d, &mut m.tank) {
+                None => return Ok(Err(Stop::Fuel)),
+                Some(x) if x != d => return Ok(Ok(false)),
+                Some(_) => {}
+            }
+        }
+        for u in 0..self.part.uniq.len() {
+            let c = self.own[u].as_mut().and_then(|c| c.as_mut()).expect("a cursor on the document");
+            m.charged += prim::positions(c.term_freq());
+            if c.positions(&mut self.places[u], &mut m.tank).is_none() {
+                return Ok(Err(Stop::Fuel));
+            }
+            nw.reader().count(crate::fast::N_POSITIONS, 1);
+        }
+        let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();
+        let p_min = words.iter().map(|w| self.places[w.1].len()).min().unwrap_or(0);
+        let p_max = self.places.iter().map(Vec::len).max().unwrap_or(0);
+        if !m.pay(Prim::Match, prim::matching(p_min, words.len(), p_max)) {
+            return Ok(Err(Stop::Fuel));
+        }
+        prim::match_places(&words, &self.places, &mut self.starts, &mut m.done);
+        Ok(Ok(!self.starts.is_empty()))
+    }
+
+    /// The anchor of a phrase for `holds`: the requirement whose word has the fewest documents in the segment, own
+    /// text and W (a LOOK each, once).
+    fn anchor(&mut self, nw: &NarrowWeight, seg: &SegmentReader, which: usize, m: &mut Meter) -> tantivy::Result<Go<usize>> {
+        if let Some(a) = self.anchor {
+            return Ok(Ok(a));
+        }
+        let fs = nw.n.fields;
+        let mut freq = Vec::with_capacity(self.part.uniq.len());
+        for word in &self.part.uniq {
+            let mut n = 0;
+            for field in [[fs.input, fs.output][which], fs.w[which]] {
+                if !m.pay(Prim::Look, prim::look(word.len())) {
+                    return Ok(Err(Stop::Fuel));
+                }
+                n += seg.inverted_index(field)?.get_term_info(&Term::from_field_text(field, word))?.map_or(0, |t| t.doc_freq);
+            }
+            freq.push(n);
+        }
+        let a = (0..self.part.words.len()).min_by_key(|i| (freq[self.part.of[*i]], *i)).expect("a phrase has words");
+        Ok(Ok(*self.anchor.insert(a)))
+    }
+}
+
+impl Weight for NarrowWeight {
+    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+        match self.answer(seg, boost)? {
+            None => self.whole.scorer(seg, boost),
+            Some(s) => Ok(s),
+        }
+    }
+
+    fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
+        let Some(mut scorer) = self.answer(seg, boost)? else { return self.whole.scorer_danger(seg, target, boost) };
+        let doc = scorer.doc();
+        let found = match doc.cmp(&target) {
+            std::cmp::Ordering::Less => scorer.seek_danger(target),
+            std::cmp::Ordering::Equal => SeekDangerResult::Found,
+            std::cmp::Ordering::Greater => SeekDangerResult::SeekLowerBound(doc),
+        };
+        Ok((found, scorer))
+    }
+
+    fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.whole.count(seg) };
+        Ok(match seg.alive_bitset() {
+            Some(alive) => scorer.count(alive),
+            None => scorer.count_including_deleted(),
+        })
+    }
+
+    fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.whole.for_each(seg, callback) };
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            callback(doc, scorer.score());
+            doc = scorer.advance();
+        }
+        Ok(())
+    }
+
+    fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.whole.for_each_no_score(seg, callback) };
+        let mut docs = Vec::new();
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            docs.push(doc);
+            doc = scorer.advance();
+        }
+        docs.chunks(tantivy::COLLECT_BLOCK_BUFFER_LEN).for_each(|chunk| callback(chunk));
+        Ok(())
+    }
+
+    fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.whole.for_each_pruning(threshold, seg, callback) };
+        let mut threshold = threshold;
+        let mut doc = scorer.doc();
+        while doc != TERMINATED {
+            let score = scorer.score();
+            if score > threshold {
+                threshold = callback(doc, score);
+            }
+            doc = scorer.advance();
+        }
+        Ok(())
+    }
+
+    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        match self.scorer(seg, 1.0)?.seek(doc) == doc {
+            true => Ok(Explanation::new("the search inside a filter", 1.0)),
+            false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+        }
+    }
+}

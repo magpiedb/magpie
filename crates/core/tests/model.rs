@@ -3422,6 +3422,19 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
         Ok(res) => res.map_err(|e| format!("THE SCAN SEARCH gives another answer than today's search\n{e}"))?,
         Err(p) => std::panic::resume_unwind(p),
     }
+    // Gate 4b (T1): the same query with the direct path forced on every segment it can take, with NO fallback (a
+    // stop is an error), and with the whole answer forced: both must be the reference's answer too.
+    for policy in [testing::Narrow::Direct, testing::Narrow::Whole] {
+        let was = testing::narrow(st, policy);
+        COUNTING.set(false);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(st, m, q)));
+        COUNTING.set(true);
+        testing::narrow(st, was);
+        match res {
+            Ok(res) => res.map_err(|e| format!("THE POLICY {policy:?} OF GATE 4B gives another answer than the reference\n{e}"))?,
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    }
     for mode in modes {
         SCANS[mode][0].fetch_add(1, Ordering::Relaxed);
         SCANS[mode][1].fetch_add((read > 0) as usize, Ordering::Relaxed);
@@ -3430,10 +3443,12 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
 }
 
 /// The floors of `model_cut` on the counts of the fast search (`testing::FAST_NAMES`) and on the long phrases.
-const FAST_FLOORS: [(usize, u64); 6] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50)];
+/// Gate 4b (T1): segments answered by the direct path, candidates it tested, of them answers and no answers, and
+/// candidates with a pointer that `holds` tested (2026-12-03, this test alone: 248, 396, 116, 270, 98).
+const FAST_FLOORS: [(usize, u64); 11] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50), (15, 120), (19, 200), (20, 55), (21, 130), (22, 45)];
 const FLOOR_LONG: usize = 80;
 
-fn print_fast(test: &str) -> [u64; 15] {
+fn print_fast(test: &str) -> [u64; testing::FAST_COUNT] {
     let n = testing::FAST_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     for (name, n) in testing::FAST_NAMES.iter().zip(n) {
         eprintln!("{test}, the fast search: {name}: {n}");
@@ -4939,6 +4954,8 @@ fn model_cut() {
         for (i, floor) in FAST_FLOORS {
             assert!(fast[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::FAST_NAMES[i], fast[i]);
         }
+        // Gate 4b (D190): no step of this crate's own loops in the direct path went over its charge.
+        assert_eq!(fast[23], 0, "{:?}", testing::FAST_NAMES[23]);
         for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }

@@ -168,27 +168,46 @@ impl Fuel {
 /// What one worker took from the fuel of its call and did not spend yet. It takes `max(64, the charge)` at a time,
 /// and spends only what it took: the steps spent never pass the fuel.
 pub(crate) struct Tank {
-    fuel: Arc<Fuel>,
+    /// None: free work (gate 4's whole answer), which is not metered.
+    fuel: Option<Arc<Fuel>>,
     have: u64,
+    /// A charge could not be paid.
+    failed: bool,
 }
 
 impl Tank {
     pub(crate) fn new(fuel: Arc<Fuel>) -> Tank {
-        Tank { fuel, have: 0 }
+        Tank { fuel: Some(fuel), have: 0, failed: false }
+    }
+
+    /// A tank for work that is not metered: every charge is paid.
+    pub(crate) fn free() -> Tank {
+        Tank { fuel: None, have: 0, failed: false }
+    }
+
+    pub(crate) fn metered(&self) -> bool {
+        self.fuel.is_some()
+    }
+
+    /// A charge could not be paid (the stop of the direct path is for no fuel).
+    pub(crate) fn failed(&self) -> bool {
+        self.failed
     }
 
     /// Pays `n` steps of `p` before it runs. False: the fuel cannot pay, nothing is spent, and the primitive must
     /// not start.
     pub(crate) fn pay(&mut self, p: Prim, n: u64) -> bool {
+        let Some(fuel) = &self.fuel else { return true };
         if self.have < n {
             let need = n - self.have;
-            let mut left = self.fuel.left.load(Relaxed);
+            let mut left = fuel.left.load(Relaxed);
             loop {
                 if left < need {
+                    self.failed = true;
                     return false;
                 }
                 let take = need.max(64).min(left);
-                match self.fuel.left.compare_exchange_weak(left, left - take, Relaxed, Relaxed) {
+                match fuel.left.compare_exchange_weak(left, left - take, Relaxed, Relaxed) {
                     Ok(_) => {
                         self.have += take;
                         break;
@@ -198,8 +217,8 @@ impl Tank {
             }
         }
         self.have -= n;
-        self.fuel.spent.fetch_add(n, Relaxed);
-        if let Some(log) = &self.fuel.log {
+        fuel.spent.fetch_add(n, Relaxed);
+        if let Some(log) = &fuel.log {
             log.lock().unwrap_or_else(|e| e.into_inner()).push((p, n));
         }
         true

@@ -92,7 +92,7 @@ fn same(st: &Store, control: &Store, f: &Filter) -> u64 {
 }
 
 /// The counts of the fast search of a store since `before` (`testing::FAST_NAMES`).
-fn fast_since(st: &Store, before: [u64; 15]) -> [u64; 15] {
+fn fast_since(st: &Store, before: [u64; testing::FAST_COUNT]) -> [u64; testing::FAST_COUNT] {
     let now = testing::fast_counts(st);
     std::array::from_fn(|i| now[i] - before[i])
 }
@@ -152,7 +152,7 @@ fn the_fast_search_answers_as_the_scan_and_the_control() -> Result<()> {
     assert_eq!(n[3..6], [0, 0, 0], "no segment fell back to the scan: {n:?}");
     assert!(n[11] > 0 && n[12] > 0, "D tested spans and found some: {n:?}");
     // The control (pieces off) answered every query too: it never entered the fast search and holds nothing of it.
-    assert_eq!((testing::fast_counts(&stores[1]), testing::state_used(&stores[1])), ([0; 15], 0), "a store with no pieces searches as before");
+    assert_eq!((testing::fast_counts(&stores[1]), testing::state_used(&stores[1])), ([0; testing::FAST_COUNT], 0), "a store with no pieces searches as before");
     close(stores, dirs)
 }
 

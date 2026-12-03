@@ -69,7 +69,7 @@ const STITCH_PHRASE: u32 = 9;
 
 /// The counts of the fast search (`testing::fast_counts`, `FAST_DONE`). A segment is one part of a text condition on
 /// one field of one segment that has a recipe in that field.
-pub const FAST_NAMES: [&str; 15] = [
+pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "segments answered by the fast search: one word",
     "segments answered by the fast search: a phrase",
     "segments answered by the fast search: contains or prefix of one word",
@@ -85,7 +85,22 @@ pub const FAST_NAMES: [&str; 15] = [
     "of them, an answer",
     "answers found only in a stitch (C)",
     "bytes of the parts dropped for room",
+    "segments answered by the direct path (gate 4b)",
+    "segments where the shortest key chose the whole answer",
+    "direct path stopped: no fuel",
+    "direct path stopped: no room",
+    "candidates tested by the direct path",
+    "of them, an answer",
+    "of them, no answer",
+    "candidates with a pointer tested by holds",
+    "steps of the direct path over their charge (must be 0)",
+    "positions read by the direct path",
+    "cursors opened by the direct path",
+    "segments with no try: the fuel of the call was out",
+    "steps spent by the direct path",
 ];
+/// The number of counts.
+pub const FAST_COUNT: usize = 28;
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -97,9 +112,25 @@ const TESTED: usize = 11;
 const TESTED_YES: usize = 12;
 const BY_STITCH: usize = 13;
 const DROPPED_BYTES: usize = 14;
+pub(crate) const N_DIRECT: usize = 15;
+pub(crate) const N_WHOLE: usize = 16;
+pub(crate) const N_NO_FUEL: usize = 17;
+pub(crate) const N_NO_ROOM: usize = 18;
+pub(crate) const N_TESTED: usize = 19;
+pub(crate) const N_YES: usize = 20;
+pub(crate) const N_NO: usize = 21;
+pub(crate) const N_HOLDS: usize = 22;
+pub(crate) const N_OVER: usize = 23;
+pub(crate) const N_POSITIONS: usize = 24;
+pub(crate) const N_CURSORS: usize = 25;
+pub(crate) const N_NO_TRY: usize = 26;
+pub(crate) const N_STEPS: usize = 27;
+/// What the direct path of one call may hold (gate 4b, D191), inside `BUDGET` and apart from `SEARCH_BUDGET`.
+/// `testing::direct_budget` sets another number.
+pub(crate) const DIRECT_BUDGET: usize = 4 << 20;
 
 /// In this process, one number for each name of `FAST_NAMES` (`testing::FAST_DONE`).
-pub static FAST_DONE: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
+pub static FAST_DONE: [AtomicU64; FAST_COUNT] = [const { AtomicU64::new(0) }; FAST_COUNT];
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -156,11 +187,22 @@ pub(crate) struct ReaderState {
     cache: Mutex<Cache>,
     made: Condvar,
     /// `testing::fast_counts`.
-    pub counts: [AtomicU64; 15],
+    pub counts: [AtomicU64; FAST_COUNT],
     /// `testing::state_parts`: when Some (a test asked), every part, cell and work made since, while it is alive.
     pub live: Mutex<Option<Vec<Weak<dyn Measure>>>>,
     /// `testing::fast_hold`: the next segment of a fast search waits here once it holds its parts and cells.
     pub hold: Mutex<Option<Arc<crate::store::testing::Hold>>>,
+    /// `testing::narrow`: 0 adaptive, 1 the direct path always (no fallback), 2 the whole answer always (gate 4b).
+    pub narrow: std::sync::atomic::AtomicU8,
+    /// `testing::narrow_threshold` (0: `narrow::NARROW`).
+    pub narrow_t: std::sync::atomic::AtomicU32,
+    /// `testing::narrow_fuel` (0: `narrow::FUEL`).
+    pub fuel: AtomicU64,
+    /// `testing::fuel_log`: the fuel of the last call keeps a log of its charges.
+    pub fuel_log: std::sync::atomic::AtomicBool,
+    pub last_fuel: Mutex<Option<Arc<crate::prim::Fuel>>>,
+    /// `testing::direct_budget` (0: `DIRECT_BUDGET`).
+    pub direct_budget: AtomicUsize,
 }
 
 /// Takes the slot of a part out of its cache when the search that makes it fails or panics.
@@ -296,6 +338,61 @@ impl ReaderState {
         let mut c = lock(&self.cache);
         c.map.retain(|(seg, _), slot| ids.contains(seg) || !matches!(slot, Slot::Ready(p, ..) if Arc::strong_count(p) == 1));
     }
+}
+
+/// One public call (gate 4b, D191): the search budget of all its parts and fields (16 MiB, the room of the whole
+/// answer), the budget of its direct path, its fuel, the columns its searches opened. Every `Store::build` of a call
+/// takes the same one (`ask`), so a query of several parts holds `SEARCH_BUDGET` in all, not for each part.
+pub(crate) struct Ask {
+    pub(crate) search: Arc<AtomicUsize>,
+    pub(crate) direct: Arc<AtomicUsize>,
+    pub(crate) fuel: Arc<crate::prim::Fuel>,
+    /// The fuel could not pay a primitive: every later segment of the call takes the whole answer with no try.
+    pub(crate) out: std::sync::atomic::AtomicBool,
+    cols: Mutex<HashMap<SegmentId, Arc<Cols>>>,
+    /// The positions of each text field of a segment (the slice of its `.pos` file), opened once for the call.
+    pos: Mutex<HashMap<(SegmentId, Field), tantivy::directory::FileSlice>>,
+}
+
+impl Ask {
+    fn new(state: &ReaderState) -> Ask {
+        let steps = match state.fuel.load(Relaxed) {
+            0 => crate::narrow::FUEL,
+            n => n,
+        };
+        let fuel = Arc::new(crate::prim::Fuel::new(steps, state.fuel_log.load(Relaxed)));
+        if state.fuel_log.load(Relaxed) {
+            *lock(&state.last_fuel) = Some(fuel.clone());
+        }
+        Ask { search: Arc::default(), direct: Arc::default(), fuel, out: Default::default(), cols: Mutex::default(), pos: Mutex::default() }
+    }
+}
+
+thread_local! {
+    static ASK: std::cell::RefCell<Option<Arc<Ask>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While it lives, every `Store::build` on this thread takes one `Ask` (a call that builds several queries holds it).
+pub(crate) struct AskScope(bool);
+
+impl Drop for AskScope {
+    fn drop(&mut self) {
+        if self.0 {
+            ASK.with_borrow_mut(|a| *a = None);
+        }
+    }
+}
+
+/// The `Ask` of the call on this thread: made by the first scope, kept by the ones inside it.
+pub(crate) fn ask_scope(state: &ReaderState) -> (AskScope, Arc<Ask>) {
+    ASK.with_borrow_mut(|a| match a {
+        Some(x) => (AskScope(false), x.clone()),
+        None => {
+            let x = Arc::new(Ask::new(state));
+            *a = Some(x.clone());
+            (AskScope(true), x)
+        }
+    })
 }
 
 /// The kinds of parts of the reader state.
@@ -468,39 +565,40 @@ pub(crate) enum Kind {
 
 /// One part of a text condition, for the fast search. Its input and its output search share it, and its cells.
 pub(crate) struct Part {
-    kind: Kind,
+    pub(crate) kind: Kind,
     /// (offset from the first position, word): each word at each place is a requirement of its own (two words at
     /// one position, the forms of a word after a JSON escape, are two).
-    words: Vec<(u32, String)>,
+    pub(crate) words: Vec<(u32, String)>,
     /// The different words, and for each of `words` its place here.
-    uniq: Vec<String>,
-    of: Vec<usize>,
+    pub(crate) uniq: Vec<String>,
+    pub(crate) of: Vec<usize>,
     /// Positions from the first word to the last.
     len: u32,
     /// Some offset `d` of the phrase has no word in `d - 8 .. d + 8` (64 or fewer words too long to index in a row
     /// around it): no window of a stitch says anything about such a phrase (`over_a_stitch`).
     holes: bool,
     /// The cells of B: the matches in the segments Y, by segment and text field, for the searches of both text
-    /// fields. Kept while the query lives: what one search keeps for itself (6.7 point 3).
+    /// fields. Kept while the query lives; their bytes count in the search budget of the call (6.7 point 3, D191).
     cells: Cells,
-    /// The columns of the pieces of each segment, opened once for the query (an open reads the headers of the
-    /// blocks of a column: D opened the same columns once for each owner and the search was mostly that).
-    cols: Mutex<HashMap<SegmentId, Arc<Cols>>>,
+    /// The call: its budgets, its fuel, and the columns of the pieces of each segment, opened once for the call (an
+    /// open reads the headers of the blocks of a column: D opened the same columns once for each owner and the search
+    /// was mostly that).
+    pub(crate) ask: Arc<Ask>,
 }
 
 /// The columns of a segment that the fast search reads.
-struct Cols {
-    p: [Column<u64>; 2],
-    o: [Column<u64>; 2],
-    r: [Column<u64>; 2],
-    time: Column<i64>,
-    trace: Option<tantivy::columnar::StrColumn>,
+pub(crate) struct Cols {
+    pub(crate) p: [Column<u64>; 2],
+    pub(crate) o: [Column<u64>; 2],
+    pub(crate) r: [Column<u64>; 2],
+    pub(crate) time: Column<i64>,
+    pub(crate) trace: Option<tantivy::columnar::StrColumn>,
 }
 
 impl Part {
     /// `words`: (position, word) of the plain analyzer, not empty. None: the fast search has no way for it (a
     /// `contains` or `prefix` of several words: gate 5), and the scan answers.
-    pub(crate) fn new(words: &[(usize, String)], inside: Option<bool>) -> Option<Part> {
+    pub(crate) fn new(words: &[(usize, String)], inside: Option<bool>, ask: Arc<Ask>) -> Option<Part> {
         let first = words[0].0;
         let kind = match (inside, words.len()) {
             (Some(contains), 1) => Kind::Within(contains),
@@ -521,9 +619,9 @@ impl Part {
             })
             .collect();
         let len = words.iter().map(|w| w.0).max().unwrap_or(0) + 1;
-        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };
+        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: ask.search.clone() };
         let holes = (1..len as i64).any(|d| !words.iter().any(|w| (w.0 as i64) >= d - 8 && (w.0 as i64) < d + 8));
-        Some(Part { kind, words, uniq, of, len, holes, cells, cols: Mutex::default() })
+        Some(Part { kind, words, uniq, of, len, holes, cells, ask })
     }
 
     fn kind_index(&self) -> usize {
@@ -614,6 +712,27 @@ impl FastWeight {
         &self.state.reader
     }
 
+    /// The fast search of a part with no weights of its own: for `holds` of the direct path (narrow.rs).
+    pub(crate) fn bare(part: Arc<Part>, fs: Fields, searcher: Searcher, state: Arc<crate::store::ScanState>) -> FastWeight {
+        FastWeight { part, which: 0, fs, searcher, state, word: None, stitches: None, pattern: None }
+    }
+
+    /// A lease in the direct budget of the call (gate 4b, D191).
+    pub(crate) fn direct_lease(&self) -> Lease {
+        Lease { bytes: 0, used: self.reader().used.clone(), search: Some(self.part.ask.direct.clone()) }
+    }
+
+    /// Room for `more` entries in `v`, reserved in the budget of the meter and paid (GROW).
+    pub(crate) fn room<T>(&self, m: &mut Meter, v: &mut Vec<T>, more: usize) -> bool {
+        room_in(self, m, v, more)
+    }
+
+    /// The columns of the pieces of a segment for the direct path: a COLUMN OPEN paid for each the first time in the
+    /// call. Ok(None): no fuel.
+    pub(crate) fn cols_metered(&self, seg: &SegmentReader, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<Arc<Cols>>> {
+        cols_of(&self.part.ask, seg, tank)
+    }
+
     /// The answer of segment X, which has a recipe in the field. None: a part or a cell did not fit, and the scan
     /// answers X (the worker has let go of every part that only it held: they were held here).
     pub(crate) fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
@@ -648,14 +767,7 @@ impl FastWeight {
     }
 
     fn cols(&self, seg: &SegmentReader) -> tantivy::Result<Arc<Cols>> {
-        if let Some(c) = lock(&self.part.cols).get(&seg.segment_id()) {
-            return Ok(c.clone());
-        }
-        let ff = seg.fast_fields();
-        let u = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
-        let c = Arc::new(Cols { p: [u(0)?, u(1)?], o: [u(2)?, u(3)?], r: [u(4)?, u(5)?], time: ff.i64(f::STARTED_AT)?, trace: ff.str(f::TRACE_ID)? });
-        lock(&self.part.cols).insert(seg.segment_id(), c.clone());
-        Ok(c)
+        Ok(cols_of(&self.part.ask, seg, &mut crate::prim::Tank::free())?.expect("free work is always paid"))
     }
 
     fn info(&self, seg: &SegmentReader) -> tantivy::Result<Option<Arc<SegInfo>>> {
@@ -980,7 +1092,7 @@ impl FastWeight {
                 over_a_stitch(&self.part, &places)
             });
         }
-        let work = Arc::new(Mutex::new(DWork { lease: self.search_lease(), maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }));
+        let work = Arc::new(Mutex::new(DWork::new(Meter::free(self.search_lease()))));
         if cands.is_empty() {
             return Ok(Some(work));
         }
@@ -1002,7 +1114,7 @@ impl FastWeight {
             let id = &ids[&ord];
             let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
             recipe.clear();
-            if !room_search(self, &mut w.lease, &mut recipe, r.index.value_row_ids(d).len()) {
+            if !room_in(self, &mut w.meter, &mut recipe, r.index.value_row_ids(d).len()) {
                 return Ok(None);
             }
             recipe.extend(r.values_for_doc(d));
@@ -1023,8 +1135,10 @@ impl FastWeight {
     /// Does the text of `runs` (the packed recipe of a span of trace `id`, hour `hour`) hold the phrase? The pieces
     /// that hold the anchor word are in the index of the trace hour (made once, from the owners); only around such a
     /// piece of the recipe are the other words looked for, in the owners of the pieces they fall in. A run is never
-    /// expanded: its hits are the entries of the index from its first number to its last. None: no room.
-    fn holds(&self, w: &mut DWork, id: &str, hour: i64, runs: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
+    /// expanded: its hits are the entries of the index from its first number to its last. Each step is paid before
+    /// it runs (RUN, STEP, the binary searches). None: no room, or no fuel.
+    pub(crate) fn holds(&self, w: &mut DWork, id: &str, hour: i64, runs: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
+        use crate::prim::{search, Prim};
         let key = (id.to_string(), hour);
         if !w.maps.contains_key(&key) {
             let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
@@ -1045,8 +1159,15 @@ impl FastWeight {
         let o_star = self.part.words[anchor].0 as i64;
         for (ri, v) in runs.iter().enumerate() {
             let run = cut::run_of(*v);
-            let mut e = index.partition_point(|x| x.0 < run.start);
+            if !w.meter.pay(Prim::Run, search(index.len())) {
+                return Ok(None);
+            }
+            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);
             while e < index.len() && index[e].0 < run.end {
+                if !w.meter.pay(Prim::Run, 1) {
+                    return Ok(None);
+                }
+                w.meter.done += 1;
                 let (n, a) = index[e];
                 e += 1;
                 let at0 = (ri, n - run.start);
@@ -1078,8 +1199,14 @@ impl FastWeight {
                         all = false;
                         break;
                     };
-                    let Some(places2) = self.places(w, seg, doc, which, self.part.of[j])? else { return Ok(None) };
-                    if places2.binary_search(&x).is_err() {
+                    if self.places(w, seg, doc, which, self.part.of[j])?.is_none() {
+                        return Ok(None);
+                    }
+                    let places2 = &w.places[&(seg, doc, which, self.part.of[j] as u16)];
+                    if !w.meter.pay(Prim::Step, search(places2.len())) {
+                        return Ok(None);
+                    }
+                    if crate::prim::binary_search_by(places2, &mut w.meter.done, |p| p.cmp(&x)).is_err() {
                         all = false;
                         break;
                     }
@@ -1092,9 +1219,13 @@ impl FastWeight {
         Ok(Some(false))
     }
 
-    /// The owner of piece `n` of a trace hour, its text field and its positions there [start, end). None: no room.
+    /// The owner of piece `n` of a trace hour, its text field and its positions there [start, end). Paid: a binary
+    /// search in the map (STEP), and the ends of the owner's own pieces the first time. None: no room, or no fuel.
     fn piece_of(&self, w: &mut DWork, map: &[OwnRun], n: u64) -> tantivy::Result<Option<(u32, DocId, u8, u32, u32)>> {
-        let i = map.partition_point(|run| run.first <= n);
+        if !w.meter.pay(crate::prim::Prim::Step, crate::prim::search(map.len())) {
+            return Ok(None);
+        }
+        let i = crate::prim::partition_point(map, &mut w.meter.done, |run| run.first <= n);
         let Some(run) = i.checked_sub(1).map(|i| map[i]).filter(|run| n < run.first + run.count) else {
             return Err(internal(&format!("piece {n} of a recipe has no live owner in its trace and hour (the store is damaged)")));
         };
@@ -1105,98 +1236,123 @@ impl FastWeight {
     /// For each place of word `u` in an own piece of the trace hour of `map`: (the number of the piece, the place
     /// from the start of the piece), sorted. Made from the owners: one look in a word list for each owner text.
     fn anchor_index(&self, w: &mut DWork, map: &[OwnRun], u: usize) -> tantivy::Result<Option<Vec<(u64, u32)>>> {
+        use crate::prim::{search, sort, Prim};
         let mut out: Vec<(u64, u32)> = Vec::new();
         // The runs by owner text, in the order of their pieces (a copy of the map, reserved).
         let mut runs: Vec<OwnRun> = Vec::new();
-        if !room_search(self, &mut w.lease, &mut runs, map.len()) {
+        if !room_in(self, &mut w.meter, &mut runs, map.len()) || !w.meter.pay(Prim::Sort, sort(map.len())) {
             return Ok(None);
         }
         runs.extend_from_slice(map);
-        runs.sort_unstable_by_key(|r| (r.seg, r.doc, r.which, r.base));
+        crate::prim::sort_by_key(&mut runs, &mut w.meter.done, |r| (r.seg, r.doc, r.which, r.base));
         for text in runs.chunk_by(|a, b| (a.seg, a.doc, a.which) == (b.seg, b.doc, b.which)) {
             let (seg, doc, which) = (text[0].seg, text[0].doc, text[0].which);
             if self.piece_at(w, text[0], text[0].base as usize)?.is_none() || self.places(w, seg, doc, which, u)?.is_none() {
                 return Ok(None);
             }
-            // Borrowed from the work, not copied: the places and the pieces of the owner, and the lease, are three
+            // Borrowed from the work, not copied: the places and the pieces of the owner, and the meter, are three
             // fields of it.
             let (places, pieces) = (&w.places[&(seg, doc, which, u as u16)], &w.pieces[&(seg, doc, which)]);
             if places.is_empty() {
                 continue;
             }
-            if !room_search(self, &mut w.lease, &mut out, places.len()) {
+            if !room_in(self, &mut w.meter, &mut out, places.len()) || !w.meter.pay(Prim::Step, places.len() as u64 * (search(pieces.len()) + text.len() as u64)) {
                 return Ok(None);
             }
             for &q in places {
                 // The own piece that holds the place, and its number by the run of the text that has it.
-                let j = pieces.partition_point(|p| p.1 <= q);
+                let j = crate::prim::partition_point(pieces, &mut w.meter.done, |p| p.1 <= q);
                 let Some(&(s, _)) = pieces.get(j) else { continue };
+                w.meter.done += text.len() as u64;
                 let Some(run) = text.iter().find(|r| (r.base as usize..(r.base as u64 + r.count) as usize).contains(&j)) else { continue };
                 out.push((run.first + (j - run.base as usize) as u64, q - s));
             }
         }
-        out.sort_unstable();
+        if !w.meter.pay(Prim::Sort, sort(out.len())) {
+            return Ok(None);
+        }
+        crate::prim::sort_by_key(&mut out, &mut w.meter.done, |x| *x);
         Ok(Some(out))
     }
 
+    /// `n` bytes more for the work: in the search budget of the call (gate 4's D) or in its direct budget.
     fn work_room(&self, w: &mut DWork, n: usize) -> bool {
-        self.search_grow(&mut w.lease, n)
+        grow_meter(self, &mut w.meter, n)
     }
 
     /// Room for one more entry in a map of the work: when the map is full its table grows, and the new table is
-    /// reserved before (the old one is not given back: what is reserved stays above what is allocated).
+    /// reserved before (the old one is not given back: what is reserved stays above what is allocated), and its
+    /// moves paid (GROW).
     fn map_room(&self, w: &mut DWork, len_cap: impl Fn(&DWork) -> (usize, usize), entry: usize) -> bool {
         let (len, cap) = len_cap(w);
-        len < cap || self.work_room(w, table(2 * cap + 4, entry))
+        len < cap || (self.work_room(w, table(2 * cap + 4, entry)) && w.meter.pay(crate::prim::Prim::Grow, crate::prim::grow(2 * cap + 4)))
     }
 
     /// The own runs of the live spans of a trace that start in an hour (as owners.rs `Texts::map`), from the columns
-    /// of the segments whose spans can start in it, each step reserved. Sorted by the first number.
+    /// of the segments whose spans can start in it, each step reserved and paid (COLUMN OPEN, LOOK, WALK, VALUE,
+    /// VALUES, SORT). Sorted by the first number.
     fn owner_map(&self, w: &mut DWork, trace: &str, hour: i64) -> tantivy::Result<Option<Vec<OwnRun>>> {
+        use crate::prim::{look, sort, values, walk, Prim, VALUE};
         let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
         let mut runs: Vec<OwnRun> = Vec::new();
         for (i, seg) in self.searcher.segment_readers().iter().enumerate() {
-            let cols = self.cols(seg)?;
+            let Some(cols) = cols_of(&self.part.ask, seg, &mut w.meter.tank)? else { return Ok(None) };
             let time = &cols.time;
             if time.values.num_vals() == 0 || from.is_some_and(|from| time.max_value() < from) || to.is_some_and(|to| time.min_value() >= to) {
                 continue;
             }
             let inv = seg.inverted_index(self.fs.trace_id)?;
+            if !w.meter.pay(Prim::Look, look(trace.len())) {
+                return Ok(None);
+            }
             let Some(info) = inv.terms().get(trace.as_bytes())? else { continue };
+            if !w.meter.pay(Prim::Walk, walk(info.doc_freq)) {
+                return Ok(None);
+            }
             let p = &cols.p;
             let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             while list.doc() != TERMINATED {
                 let doc = list.doc();
                 // A dead document is no owner: I1 gives a live one.
-                if !seg.is_deleted(doc) && time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
-                    for (which, column) in p.iter().enumerate() {
-                        let mut base = 0u32;
-                        for v in column.values_for_doc(doc) {
-                            if !room_search(self, &mut w.lease, &mut runs, 1) {
+                if !seg.is_deleted(doc) {
+                    if !w.meter.pay(Prim::Value, VALUE) {
+                        return Ok(None);
+                    }
+                    if time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
+                        for (which, column) in p.iter().enumerate() {
+                            let n = column.index.value_row_ids(doc).len();
+                            if !w.meter.pay(Prim::Values, values(n)) || !room_in(self, &mut w.meter, &mut runs, n) {
                                 return Ok(None);
                             }
-                            let r = cut::run_of(v);
-                            runs.push(OwnRun { first: r.start, count: r.end - r.start, seg: i as u32, doc, which: which as u8, base });
-                            base += (r.end - r.start) as u32;
+                            let mut base = 0u32;
+                            for v in column.values_for_doc(doc) {
+                                let r = cut::run_of(v);
+                                runs.push(OwnRun { first: r.start, count: r.end - r.start, seg: i as u32, doc, which: which as u8, base });
+                                base += (r.end - r.start) as u32;
+                            }
                         }
                     }
                 }
                 list.advance();
             }
         }
-        runs.sort_unstable_by_key(|r| r.first);
+        if !w.meter.pay(Prim::Sort, sort(runs.len())) {
+            return Ok(None);
+        }
+        crate::prim::sort_by_key(&mut runs, &mut w.meter.done, |r| r.first);
         Ok(Some(runs))
     }
 
-    /// The positions [start, end) in its text field of own piece `idx` of an owner.
+    /// The positions [start, end) in its text field of own piece `idx` of an owner. The ends of its own pieces are
+    /// read once (VALUES, paid).
     fn piece_at(&self, w: &mut DWork, run: OwnRun, idx: usize) -> tantivy::Result<Option<(u32, u32)>> {
         let key = (run.seg, run.doc, run.which);
         if !w.pieces.contains_key(&key) {
             let seg = &self.searcher.segment_readers()[run.seg as usize];
-            let cols = self.cols(seg)?;
+            let Some(cols) = cols_of(&self.part.ask, seg, &mut w.meter.tank)? else { return Ok(None) };
             let o = &cols.o[run.which as usize];
             let n = o.index.value_row_ids(run.doc).len();
-            if !self.map_room(w, |w| (w.pieces.len(), w.pieces.capacity()), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>()) || !self.work_room(w, n * 8) {
+            if !self.map_room(w, |w| (w.pieces.len(), w.pieces.capacity()), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>()) || !self.work_room(w, n * 8) || !w.meter.pay(crate::prim::Prim::Values, crate::prim::values(n)) {
                 return Ok(None);
             }
             let (mut v, mut start) = (Vec::with_capacity(n), 0u64);
@@ -1209,8 +1365,11 @@ impl FastWeight {
         Ok(Some(*w.pieces[&key].get(idx).ok_or_else(|| internal("an owner has fewer own pieces than its run says (the store is damaged)"))?))
     }
 
-    /// The positions of word `u` in text field `which` of document `doc` of segment `seg`, read once.
+    /// The positions of word `u` in text field `which` of document `doc` of segment `seg`, read once: a cursor for
+    /// each segment, field and word (LOOK and OPEN with the blocks of its positions; a target before the cursor
+    /// opens a new one), a SEEK, POSITIONS. Each paid before it runs. None: no room, or no fuel.
     fn places<'w>(&self, w: &'w mut DWork, seg: u32, doc: DocId, which: u8, u: usize) -> tantivy::Result<Option<&'w Vec<u32>>> {
+        use crate::prim::{look, Cursor, Prim};
         let key = (seg, doc, which, u as u16);
         if !w.places.contains_key(&key) {
             let reader = &self.searcher.segment_readers()[seg as usize];
@@ -1223,16 +1382,37 @@ impl FastWeight {
             };
             if reopen {
                 let is_new = !w.cursors.contains_key(&ckey);
-                if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<SegmentPostings>)>()) || !self.work_room(w, CURSOR_BYTES)) {
+                if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<Cursor>)>()) || !self.work_room(w, CURSOR_BYTES)) {
                     return Ok(None);
                 }
-                let l = reader.inverted_index(field)?.read_postings(&Term::from_field_text(field, &self.part.uniq[u]), IndexRecordOption::WithFreqsAndPositions)?;
-                w.cursors.insert(ckey, l);
+                let word = &self.part.uniq[u];
+                if !w.meter.pay(Prim::Look, look(word.len())) {
+                    return Ok(None);
+                }
+                let inv = reader.inverted_index(field)?;
+                let cursor = match inv.get_term_info(&Term::from_field_text(field, word))? {
+                    None => None,
+                    Some(info) => {
+                        let blocks = match w.meter.tank.metered() {
+                            true => match pos_blocks(&self.part.ask, self.searcher.index(), reader, field, &info, &mut w.meter)? {
+                                Some(b) => b,
+                                None => return Ok(None),
+                            },
+                            false => 0,
+                        };
+                        w.meter.charged += crate::prim::open(info.doc_freq, Some(blocks));
+                        let Some(c) = Cursor::open(&inv, &info, true, Some(blocks), &mut w.meter.tank)? else { return Ok(None) };
+                        self.reader().count(N_CURSORS, w.meter.tank.metered() as u64);
+                        Some(c)
+                    }
+                };
+                w.cursors.insert(ckey, cursor);
             }
             let mut tf = 0;
             if let Some(Some(l)) = w.cursors.get_mut(&ckey) {
-                if l.doc() < doc {
-                    l.seek(doc);
+                w.meter.charged += crate::prim::seek(true);
+                if l.seek(doc, &mut w.meter.tank).is_none() {
+                    return Ok(None);
                 }
                 if l.doc() == doc {
                     tf = l.term_freq() as usize;
@@ -1243,7 +1423,11 @@ impl FastWeight {
             }
             let mut out = Vec::with_capacity(tf);
             if let Some(Some(l)) = w.cursors.get_mut(&ckey).filter(|_| tf > 0) {
-                l.positions(&mut out);
+                w.meter.charged += crate::prim::positions(tf as u32);
+                if l.positions(&mut out, &mut w.meter.tank).is_none() {
+                    return Ok(None);
+                }
+                self.reader().count(N_POSITIONS, w.meter.tank.metered() as u64);
             }
             w.places.insert(key, out);
         }
@@ -1279,20 +1463,72 @@ fn table(cap: usize, entry: usize) -> usize {
 /// counted the same way in the reservation and in what is allocated.
 const CURSOR_BYTES: usize = 4096;
 
+/// How the work of D is counted: its lease (in the search budget of the call for gate 4's D, in its direct budget for
+/// the direct path of gate 4b) and its fuel (free for gate 4's D: `Tank::free`).
+pub(crate) struct Meter {
+    pub(crate) lease: Lease,
+    pub(crate) tank: crate::prim::Tank,
+    pub(crate) direct: bool,
+    /// The compares and steps of this crate's own loops, and what was charged for them (`N_OVER` when more).
+    pub(crate) done: u64,
+    pub(crate) charged: u64,
+}
+
+impl Meter {
+    /// The meter of gate 4's D: its lease in the search budget, no fuel.
+    pub(crate) fn free(lease: Lease) -> Meter {
+        Meter { lease, tank: crate::prim::Tank::free(), direct: false, done: 0, charged: 0 }
+    }
+
+    /// Pays `n` steps of `p` (and counts them as charged). False: no fuel.
+    pub(crate) fn pay(&mut self, p: crate::prim::Prim, n: u64) -> bool {
+        self.charged += n;
+        self.tank.pay(p, n)
+    }
+}
+
+/// The columns of the pieces of a segment, opened once for the call. A metered open pays COLUMN OPEN for each
+/// column first, by its bytes on disk. Ok(None): no fuel.
+fn cols_of(ask: &Ask, seg: &SegmentReader, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<Arc<Cols>>> {
+    if let Some(c) = lock(&ask.cols).get(&seg.segment_id()) {
+        return Ok(Some(c.clone()));
+    }
+    let ff = seg.fast_fields();
+    if tank.metered() {
+        let mut bytes = 0u64;
+        for name in f::PIECE_COLUMNS.iter().chain([&f::STARTED_AT, &f::TRACE_ID]) {
+            for h in ff.dynamic_column_handles(name)? {
+                bytes += crate::prim::column_open(h.num_bytes().get_bytes());
+            }
+        }
+        if !tank.pay(crate::prim::Prim::ColumnOpen, bytes) {
+            return Ok(None);
+        }
+    }
+    let u = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
+    let c = Arc::new(Cols { p: [u(0)?, u(1)?], o: [u(2)?, u(3)?], r: [u(4)?, u(5)?], time: ff.i64(f::STARTED_AT)?, trace: ff.str(f::TRACE_ID)? });
+    lock(&ask.cols).insert(seg.segment_id(), c.clone());
+    Ok(Some(c))
+}
+
 /// The work of D in one segment: the maps of the trace hours of its candidates, the places of the own pieces of an
 /// owner, the positions of the words of the phrase in owners, the cursors of their word lists. Reserved in the
 /// budget of the search before it is allocated.
-struct DWork {
-    lease: Lease,
+pub(crate) struct DWork {
+    pub(crate) meter: Meter,
     maps: HashMap<(String, i64), Arc<Vec<OwnRun>>>,
     /// For each trace hour: the places of the anchor in its pieces, sorted by piece (`anchor_index`).
     anchors: HashMap<(String, i64), Arc<Vec<(u64, u32)>>>,
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
-    cursors: HashMap<(u32, u8, u16), Option<SegmentPostings>>,
+    cursors: HashMap<(u32, u8, u16), Option<crate::prim::Cursor>>,
 }
 
 impl DWork {
+    pub(crate) fn new(meter: Meter) -> DWork {
+        DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }
+    }
+
     /// What its containers allocated: the tables of the maps and the lists in them.
     fn allocated(&self) -> usize {
         table(self.maps.capacity(), size_of::<((String, i64), Arc<Vec<OwnRun>>)>())
@@ -1303,7 +1539,7 @@ impl DWork {
             + self.pieces.values().map(|v| v.capacity() * 8).sum::<usize>()
             + table(self.places.capacity(), size_of::<((u32, DocId, u8, u16), Vec<u32>)>())
             + self.places.values().map(|v| v.capacity() * 4).sum::<usize>()
-            + table(self.cursors.capacity(), size_of::<((u32, u8, u16), Option<SegmentPostings>)>())
+            + table(self.cursors.capacity(), size_of::<((u32, u8, u16), Option<crate::prim::Cursor>)>())
             + self.cursors.len() * CURSOR_BYTES
     }
 }
@@ -1311,8 +1547,64 @@ impl DWork {
 impl Measure for Mutex<DWork> {
     fn measure(&self) -> (&'static str, usize, usize) {
         let w = lock(self);
-        ("work of D", w.lease.bytes, w.allocated())
+        ("work of D", w.meter.lease.bytes, w.allocated())
     }
+}
+
+/// B, the bitpacked blocks of a term's positions (the VInt at the head of its positions range), for the charge of an
+/// OPEN with positions. The positions of a field of a segment are opened once for the call: COMPOSITE paid first (the
+/// footer of the `.pos` file, one entry for each field), from the files of the index (a searcher keeps the files of
+/// its segments). Ok(None): no fuel.
+pub(crate) fn pos_blocks(ask: &Ask, index: &tantivy::Index, seg: &SegmentReader, field: Field, info: &TermInfo, meter: &mut Meter) -> tantivy::Result<Option<u64>> {
+    let key = (seg.segment_id(), field);
+    let slice = lock(&ask.pos).get(&key).cloned();
+    let slice = match slice {
+        Some(s) => s,
+        None => {
+            if !meter.pay(crate::prim::Prim::Composite, crate::prim::composite(index.schema().num_fields())) {
+                return Ok(None);
+            }
+            let path = std::path::PathBuf::from(format!("{}.pos", seg.segment_id().uuid_string()));
+            let file = tantivy::directory::Directory::open_read(index.directory(), &path).map_err(|e| internal(&format!("the positions of a segment: {e}")))?;
+            let s = tantivy::directory::CompositeFile::open(&file)?.open_read(field).ok_or_else(|| internal("a text field with no positions"))?;
+            lock(&ask.pos).insert(key, s.clone());
+            s
+        }
+    };
+    Ok(Some(crate::prim::pos_blocks(&slice, info)?))
+}
+
+/// `n` bytes more for the work of a meter: in the search budget of the call (gate 4's D, `search_grow`) or in its
+/// direct budget (`DIRECT_BUDGET`; nothing is dropped to make room there: no room is a stop of the direct path).
+fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
+    if !m.direct {
+        return fw.search_grow(&mut m.lease, n);
+    }
+    let limit = match fw.reader().direct_budget.load(Relaxed) {
+        0 => DIRECT_BUDGET,
+        n => n,
+    };
+    let count = &fw.part.ask.direct;
+    if count.load(Relaxed).checked_add(n).is_none_or(|t| t > limit) || !fw.reader().grow(&mut m.lease, n) {
+        return false;
+    }
+    count.fetch_add(n, Relaxed);
+    true
+}
+
+/// Room for `more` entries in `v` for a meter: its new capacity reserved before it grows, and the moves paid (GROW).
+fn room_in<T>(fw: &FastWeight, m: &mut Meter, v: &mut Vec<T>, more: usize) -> bool {
+    let need = v.len() + more;
+    if need <= v.capacity() {
+        return true;
+    }
+    let cap = need.max(v.capacity() * 2).max(16);
+    if !grow_meter(fw, m, (cap - v.capacity()) * std::mem::size_of::<T>()) || !m.pay(crate::prim::Prim::Grow, crate::prim::grow(cap)) {
+        return false;
+    }
+    v.reserve_exact(cap - v.len());
+    let extra = v.capacity().saturating_sub(cap) * std::mem::size_of::<T>();
+    extra == 0 || grow_meter(fw, m, extra)
 }
 
 fn room_search<T>(fw: &FastWeight, lease: &mut Lease, v: &mut Vec<T>, more: usize) -> bool {

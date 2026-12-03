@@ -906,8 +906,8 @@ pub mod testing {
     }
     /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
     /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
-    pub use crate::fast::{FAST_DONE, FAST_NAMES};
-    pub fn fast_counts(store: &super::Store) -> [u64; 15] {
+    pub use crate::fast::{FAST_COUNT, FAST_DONE, FAST_NAMES};
+    pub fn fast_counts(store: &super::Store) -> [u64; FAST_COUNT] {
         std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     /// The reader budget of one store (fast.rs `BUDGET`, 64 MiB, when 0). The parts that no search holds are
@@ -942,6 +942,51 @@ pub mod testing {
                 l.iter().filter_map(|w| w.upgrade()).map(|p| p.measure()).collect()
             }
         }
+    }
+    /// The search inside a filter (narrow.rs, gate 4b): how a store chooses for a segment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Narrow {
+        /// By the length of the shortest key's list (`narrow_threshold`), with the fallback to the whole answer.
+        Adaptive,
+        /// The direct path on every segment it can take, whatever the length, and NO fallback: a stop for no fuel or
+        /// no room is an error (so that a wrong direct test cannot hide behind a right whole answer).
+        Direct,
+        /// The whole answer always (gate 4 as built).
+        Whole,
+    }
+    /// Sets the policy of one store. Returns what it was.
+    pub fn narrow(store: &super::Store, policy: Narrow) -> Narrow {
+        let code = match policy {
+            Narrow::Adaptive => crate::narrow::ADAPTIVE,
+            Narrow::Direct => crate::narrow::DIRECT,
+            Narrow::Whole => crate::narrow::WHOLE,
+        };
+        match store.scan.reader.narrow.swap(code, std::sync::atomic::Ordering::Relaxed) {
+            crate::narrow::DIRECT => Narrow::Direct,
+            crate::narrow::WHOLE => Narrow::Whole,
+            _ => Narrow::Adaptive,
+        }
+    }
+    /// `T` of one store (narrow.rs `NARROW` when 0). Returns what it was.
+    pub fn narrow_threshold(store: &super::Store, t: u32) -> u32 {
+        store.scan.reader.narrow_t.swap(t, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// `F`, the steps of the direct path of one call of one store (narrow.rs `FUEL` when 0). Returns what it was.
+    pub fn narrow_fuel(store: &super::Store, steps: u64) -> u64 {
+        store.scan.reader.fuel.swap(steps, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// What the direct path of one call of one store may hold (fast.rs `DIRECT_BUDGET`, 4 MiB, when 0).
+    pub fn direct_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.direct_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// With `on`, the fuel of each call of one store keeps a log of its charges; `fuel_log` gives the log of the
+    /// last call: (the primitive, the steps charged), in order.
+    pub fn log_fuel(store: &super::Store, on: bool) {
+        store.scan.reader.fuel_log.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.log().into_iter().map(|(p, n)| (format!("{p:?}"), n)).collect()).unwrap_or_default()
     }
     /// The next segment that the fast search of one store answers waits on this hold once it holds its parts and
     /// cells (before it gives its answer).

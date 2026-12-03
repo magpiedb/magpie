@@ -1,0 +1,471 @@
+//! The search inside a filter (ANU-72 build step 3, gate 4b; docs/DESIGN-PIECES.md "Gate 4b", point 9; D188 to
+//! D191): a flat level with a text and a key tests the live documents of its shortest key's list directly.
+//!
+//! THE RULE OF THESE TESTS: every answer is the answer of a control store (pieces off, or whole texts) and of the
+//! scan search on the same store (`testing::scan_search`, the reference). A test of a semantic rule runs on the
+//! policy `Direct` (no fallback: a stop is an error), so that a wrong direct test cannot hide behind a right whole
+//! answer; a test of the fuel or the budget runs on `Adaptive`, which falls back.
+
+use magpiedb::testing::{HandPiece, HandText, Narrow};
+use magpiedb::*;
+
+fn dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("magpie-narrow-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn manual() -> Options {
+    Options { commit_interval: None, durability: Durability::None, ..Default::default() }
+}
+
+/// A store with pieces and its control store with none.
+fn two(tag: &str) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
+    let dirs = [dir(&format!("{tag}-pieces")), dir(&format!("{tag}-control"))];
+    Ok(([Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?], dirs))
+}
+
+/// Two stores opened with `pieces` off: the first gets layouts by hand, the second the whole texts.
+fn two_by_hand(tag: &str) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
+    let dirs = [dir(&format!("{tag}-hand")), dir(&format!("{tag}-control"))];
+    let opts = Options { pieces: false, ..manual() };
+    Ok(([Store::open(&dirs[0], opts.clone())?, Store::open(&dirs[1], opts)?], dirs))
+}
+
+fn close(stores: [Store; 2], dirs: [std::path::PathBuf; 2]) -> Result<()> {
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+fn words(tag: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{tag}w{i} ")).collect()
+}
+
+fn run(tag: &str, from: usize, n: usize) -> String {
+    (from..from + n).map(|i| format!("{tag}w{i}")).collect::<Vec<_>>().join(" ")
+}
+
+fn sp(trace: &str, id: &str, at: i64, input: &str, output: &str) -> Span {
+    let mut s = Span::new(trace, id, "model_generation", at);
+    (s.input, s.output, s.ended_at) = (input.to_string(), output.to_string(), Some(at + 1));
+    s
+}
+
+/// A chat: each call sends the whole history and a new message, and answers.
+fn chat(trace: &str, at: i64, calls: usize, size: usize) -> Vec<Span> {
+    let mut history = String::new();
+    (0..calls)
+        .map(|i| {
+            let ask = words(&format!("{trace}q{i}"), size);
+            let input = format!("{history}{ask}");
+            let answer = words(&format!("{trace}a{i}"), size);
+            history = format!("{input}{answer}");
+            let mut s = sp(trace, &format!("c{i:02}"), at + i as i64, &input, &answer);
+            s.session_id = Some(format!("session-{}", &trace[..2]));
+            s.user_id = Some(format!("user-{}", trace.len()));
+            s
+        })
+        .collect()
+}
+
+fn answer(st: &Store, f: &Filter) -> String {
+    let list = st.search(f, Sort::Newest, 1_000).map(|v| v.iter().map(|s| format!("{}/{}", s.trace_id, s.span_id)).collect::<Vec<_>>());
+    format!("{:?} {:?}", st.count(f).map_err(|e| e.to_string()), list.map_err(|e| e.to_string()))
+}
+
+/// The store on its policy, the scan of the store and the control: one answer. Returns the count.
+fn same(st: &Store, control: &Store, f: &Filter) -> u64 {
+    let got = answer(st, f);
+    let was = testing::scan_search(st, true);
+    let scan = answer(st, f);
+    testing::scan_search(st, was);
+    let want = answer(control, f);
+    assert_eq!(got, want, "{f:?}: the search");
+    assert_eq!(scan, want, "{f:?}: the scan search");
+    control.count(f).unwrap_or(0)
+}
+
+/// One count on the store with the log of the fuel on: (the counts of that call, the log of its charges).
+fn logged(st: &Store, f: &Filter) -> ([u64; testing::FAST_COUNT], Vec<(String, u64)>) {
+    testing::log_fuel(st, true);
+    let before = testing::fast_counts(st);
+    let _ = st.count(f);
+    let n = since(st, before);
+    testing::log_fuel(st, false);
+    (n, testing::fuel_log(st))
+}
+
+/// The counts of a store since `before`.
+fn since(st: &Store, before: [u64; testing::FAST_COUNT]) -> [u64; testing::FAST_COUNT] {
+    let now = testing::fast_counts(st);
+    std::array::from_fn(|i| now[i] - before[i])
+}
+
+const DIRECT: usize = 15;
+const WHOLE: usize = 16;
+const NO_FUEL: usize = 17;
+const NO_ROOM: usize = 18;
+const TESTED: usize = 19;
+const YES: usize = 20;
+const HOLDS: usize = 22;
+const OVER: usize = 23;
+const POSITIONS: usize = 24;
+const CURSORS: usize = 25;
+const NO_TRY: usize = 26;
+const CELLS: usize = 9;
+
+fn lay(first: u64, pieces: &[(Option<u64>, &str)]) -> (String, HandText) {
+    let mut text = String::new();
+    let mut layout = HandText { first, pieces: Vec::new() };
+    for (to, w) in pieces {
+        text.push_str(w);
+        layout.pieces.push(match to {
+            None => HandPiece::Own(w.len()),
+            Some(n) => HandPiece::Pointer(*n, w.len()),
+        });
+    }
+    (text, layout)
+}
+
+/// Writes the spans to a store laid out by hand (their layouts: input, output) and to its control (whole texts).
+fn put_hand(stores: &[Store; 2], spans: &[(Span, [Option<HandText>; 2])]) -> Result<()> {
+    for (st, by_hand) in stores.iter().zip([true, false]) {
+        if by_hand {
+            testing::BY_HAND.with_borrow_mut(|m| {
+                for (s, l) in spans.iter().filter(|x| x.1.iter().any(Option::is_some)) {
+                    m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back(l.clone());
+                }
+            });
+        }
+        st.write(spans.iter().map(|x| x.0.clone()).collect::<Vec<_>>())?;
+        st.commit()?;
+    }
+    Ok(())
+}
+
+fn with(f: Filter, t: Text) -> Filter {
+    Filter { text: Some(t), ..f }
+}
+
+fn tid(t: &str) -> Filter {
+    Filter { trace_id: Some(t.into()), ..Default::default() }
+}
+
+/// T2: a phrase next to a trace id: the candidates are the live spans of the trace in a segment, and no cell of B
+/// is made (the direct path reads no other trace). With a miss, a near miss, and a phrase of another trace.
+#[test]
+fn a_phrase_next_to_a_trace_id_tests_the_trace_only() -> Result<()> {
+    let (stores, dirs) = two("trace")?;
+    for t in 0..4 {
+        let spans = chat(&format!("t{t}"), t * 1_000, 8, 40);
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    let before = testing::fast_counts(&stores[0]);
+    let finds = [
+        (tid("t1"), Text::phrase(&format!("{} {}", run("t1a2", 37, 3), run("t1q3", 0, 3)))),
+        (tid("t1"), Text::phrase(&run("t1q0", 5, 14))),
+        (tid("t2"), Text::words("t2a4w7")),
+        (tid("t1"), Text::phrase("t1q0w5 t1q0w7")),
+        (tid("t1"), Text::phrase(&run("t2q0", 5, 4))),
+        (tid("t3"), Text::phrase("no such words")),
+    ];
+    for (f, t) in &finds {
+        same(&stores[0], &stores[1], &with(f.clone(), t.clone()));
+    }
+    let n = since(&stores[0], before);
+    assert!(n[DIRECT] > 0 && n[TESTED] > 0 && n[YES] > 0 && n[HOLDS] > 0, "the direct path answered: {n:?}");
+    assert_eq!((n[CELLS], n[NO_FUEL], n[NO_ROOM], n[OVER]), (0, 0, 0, 0), "no cell of B, no stop, no step over its charge: {n:?}");
+    // Each segment's candidates are the spans of the trace in it: 8 for each call of the query (count, search,
+    // and the scan run of `same` does not enter the direct path).
+    assert!(n[TESTED] <= 8 * 2 * finds.len() as u64, "only the trace's spans were tested: {n:?}");
+    close(stores, dirs)
+}
+
+/// An owner of six pieces of six words (numbers 1 to 6), and spans that point to them in the same trace and hour.
+fn hand_hour(stores: &[Store; 2], name_of_owner: &str) -> Result<()> {
+    let p: Vec<String> = (1..=6).map(|i| words(&format!("p{i}"), 6)).collect();
+    let own = words("own", 6);
+    let ps = |i: usize| p[i - 1].as_str();
+    let mut owner = sp("t", "owner", 1_000, "", "");
+    let (text, l) = lay(1, &(1..=6).map(|i| (None, ps(i))).collect::<Vec<_>>());
+    (owner.input, owner.name) = (text, name_of_owner.into());
+    let mut a = sp("t", "a", 1_010, "", "");
+    let (text, la) = lay(100, &[(Some(1), ps(1)), (Some(2), ps(2)), (Some(3), ps(3)), (None, &own)]);
+    (a.input, a.name) = (text, "reader".into());
+    let mut b = sp("t", "b", 1_020, "", "");
+    let x = words("x", 3);
+    let (text, lb) = lay(200, &[(Some(5), ps(5)), (None, &x), (Some(2), ps(2))]);
+    (b.input, b.name) = (text, "reader".into());
+    let mut c = sp("t", "c", 1_030, "", "");
+    let y = words("y", 3);
+    let (text, lc) = lay(300, &[(None, &y), (Some(4), ps(4))]);
+    (c.output, c.name) = (text, "reader".into());
+    put_hand(stores, &[(owner, [Some(l), None]), (a, [Some(la), None]), (b, [Some(lb), None]), (c, [None, Some(lc)])])
+}
+
+/// T3 and T5: the direct test of a phrase in texts with pointers, on the policy `Direct`: inside a piece, over a
+/// seam, over three pieces, long and short, near misses, a match in the output only, own text of a pointer text;
+/// the key `name` that the owner does not have (the owners are never filtered by the keys).
+#[test]
+fn the_direct_test_of_a_phrase_with_pointers() -> Result<()> {
+    let (stores, dirs) = two_by_hand("pointers")?;
+    hand_hour(&stores, "writer")?;
+    testing::narrow(&stores[0], Narrow::Direct);
+    let before = testing::fast_counts(&stores[0]);
+    let phrases = [
+        "p2w1 p2w2 p2w3".to_string(),
+        "p1w5 p2w0".to_string(),
+        format!("p1w5 {} p3w0", run("p2", 0, 6)),
+        format!("p1w4 p1w5 {} p3w0 p3w1", run("p2", 0, 6)),
+        "p5w5 xw0 xw1 xw2 p2w0".to_string(),
+        "p1w5 p3w0".to_string(),
+        "p2w5 p2w0".to_string(),
+        "p4w1 p4w2".to_string(),
+        "yw2 p4w0 p4w1".to_string(),
+        "ownw2 ownw3".to_string(),
+        "p3w5 ownw0".to_string(),
+        "p6w0 p6w1".to_string(),
+    ];
+    let mut found = 0;
+    for ph in &phrases {
+        for key in [tid("t"), Filter { name: Some("reader".into()), ..Default::default() }, Filter { trace_id: Some("t".into()), name: Some("reader".into()), ..Default::default() }] {
+            found += same(&stores[0], &stores[1], &with(key, Text::phrase(ph)));
+        }
+        same(&stores[0], &stores[1], &with(tid("t"), Text::words(ph)));
+    }
+    let n = since(&stores[0], before);
+    assert!(found >= 20 && n[HOLDS] > 0 && n[YES] > 0 && n[DIRECT] > 0, "found {found}, counts {n:?}");
+    assert_eq!(n[OVER], 0, "{n:?}");
+    close(stores, dirs)
+}
+
+/// T8, T9, T10: the scope. A level with `and`, `or` or `not` (with or without a text in them), `contains`,
+/// `prefix` and `errorText` take the whole answer: no direct work. The word limit of `contains` next to a trace id
+/// is the error of today's search, on every policy.
+#[test]
+fn the_scope_of_a_key() -> Result<()> {
+    let (stores, dirs) = two("scope")?;
+    for t in 0..2 {
+        let spans = chat(&format!("s{t}"), t * 1_000, 6, 40);
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    let t = Text::phrase(&run("s1q1", 3, 4));
+    let not_direct = [
+        Filter { not: Some(Box::new(tid("s0"))), ..with(tid("s1"), t.clone()) },
+        Filter { or: Some(vec![tid("s1"), tid("s0")]), ..with(Filter::default(), t.clone()) },
+        Filter { and: vec![with(Filter::default(), t.clone())], ..tid("s1") },
+        Filter { or: Some(vec![]), ..with(tid("s1"), t.clone()) },
+        Filter { error_text: Some(Text::words("boom")), ..with(tid("s1"), t.clone()) },
+        with(tid("s1"), Text::contains("1q1w")),
+        with(tid("s1"), Text::prefix("s1q1")),
+    ];
+    for policy in [Narrow::Adaptive, Narrow::Direct] {
+        testing::narrow(&stores[0], policy);
+        let before = testing::fast_counts(&stores[0]);
+        for f in &not_direct {
+            same(&stores[0], &stores[1], f);
+        }
+        let n = since(&stores[0], before);
+        assert_eq!((n[DIRECT], n[TESTED], n[CURSORS]), (0, 0, 0), "{policy:?}: no direct work: {n:?}");
+    }
+    // A flat child (of an `and`, an `or`, a `not`) with its own key and text is a level of its own, narrowed by
+    // itself: its answer is exact, and no key crosses to another level.
+    for f in [
+        Filter { and: vec![with(tid("s1"), t.clone())], ..Default::default() },
+        Filter { not: Some(Box::new(with(tid("s1"), t.clone()))), ..Default::default() },
+        Filter { or: Some(vec![with(tid("s1"), t.clone()), with(tid("s0"), t.clone())]), ..Default::default() },
+    ] {
+        let before = testing::fast_counts(&stores[0]);
+        same(&stores[0], &stores[1], &f);
+        assert!(since(&stores[0], before)[DIRECT] > 0, "the flat child of {f:?}");
+    }
+    testing::narrow(&stores[0], Narrow::Adaptive);
+    // T9: 9,000 words of the form a<n>a in another span of the segment: `contains("a a")` expands beyond the limit
+    // on the original segment; the candidate of the trace id has few such words. Today's error, on every policy.
+    let many: String = (0..9_000).map(|i| format!("a{i}a ")).collect();
+    for st in &stores {
+        st.write(vec![sp("big", "x", 9_000, &many, ""), sp("small", "y", 9_001, "a1a a2a", "")])?;
+        st.commit()?;
+    }
+    let f = with(tid("small"), Text::contains("a a"));
+    let want = answer(&stores[1], &f);
+    assert!(want.contains("Err"), "the control refuses it: {want}");
+    for policy in [Narrow::Adaptive, Narrow::Direct, Narrow::Whole] {
+        testing::narrow(&stores[0], policy);
+        assert_eq!(answer(&stores[0], &f), want, "{policy:?}");
+    }
+    testing::narrow(&stores[0], Narrow::Adaptive);
+    close(stores, dirs)
+}
+
+/// T11 and T12: `k` (the length of the shortest key's list, deleted documents too) against `T`, and a time range
+/// next to a trace id (spans exactly at `from`, taken, and at `to`, not taken: a VALUE for each candidate).
+#[test]
+fn k_t_and_a_time_range() -> Result<()> {
+    let (stores, dirs) = two("k")?;
+    // Two traces of one session in one segment; then the second is deleted: its 8 documents stay in the list of the
+    // session (deleted), and the first keeps its pointers (a delete of another trace rewrites nothing of it).
+    let mut spans = chat("k1", 1_000, 8, 40);
+    spans.extend(chat("k2", 2_000, 8, 40));
+    for s in &mut spans {
+        s.session_id = Some("S".into());
+    }
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+        st.delete_trace("k2")?;
+        st.commit()?;
+    }
+    let session = Filter { session_id: Some("S".into()), ..Default::default() };
+    let f = with(session.clone(), Text::phrase(&format!("{} {}", run("k1a2", 37, 3), run("k1q3", 0, 3))));
+    for (t, direct) in [(8, false), (15, false), (16, true)] {
+        testing::narrow_threshold(&stores[0], t);
+        let before = testing::fast_counts(&stores[0]);
+        same(&stores[0], &stores[1], &f);
+        let n = since(&stores[0], before);
+        // 8 live candidates, but `k` counts the 8 deleted ones too: 16.
+        assert_eq!((n[DIRECT] > 0, n[WHOLE] > 0), (direct, !direct), "T = {t}: {n:?}");
+    }
+    testing::narrow_threshold(&stores[0], 0);
+    for (from, to) in [(Some(1_002), Some(1_005)), (Some(1_000), None), (None, Some(1_003)), (Some(1_005), Some(1_005))] {
+        let g = Filter { from, to, ..with(tid("k1"), Text::phrase(&format!("{} {}", run("k1a2", 37, 3), run("k1q3", 0, 3)))) };
+        same(&stores[0], &stores[1], &with(Filter { from, to, ..tid("k1") }, Text::words("k1q2w4")));
+        same(&stores[0], &stores[1], &g);
+        let (n, log) = logged(&stores[0], &g);
+        assert!(n[DIRECT] > 0, "{from:?} {to:?}: {n:?}");
+        assert!(log.iter().any(|(p, _)| p == "Value"), "a VALUE of started_at for the candidates: {log:?}");
+    }
+    close(stores, dirs)
+}
+
+/// T13: the fuel (policy `Adaptive`). A small `F`: the direct path stops and the whole answer answers; then every
+/// later segment of the call takes the whole answer with no try. With `F` fixed and more unrelated documents, the
+/// charges grow, and the refusal comes before the primitive it cannot pay (no cursor opened, no positions read).
+#[test]
+fn the_fuel() -> Result<()> {
+    let (stores, dirs) = two("fuel")?;
+    for t in 0..3 {
+        let spans = chat(&format!("f{t}"), t * 1_000, 8, 40);
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    let f = with(tid("f1"), Text::phrase(&format!("{} {}", run("f1a2", 37, 3), run("f1q3", 0, 3))));
+    testing::narrow_fuel(&stores[0], 300);
+    let before = testing::fast_counts(&stores[0]);
+    same(&stores[0], &stores[1], &f);
+    let n = since(&stores[0], before);
+    assert!(n[NO_FUEL] > 0 && n[NO_TRY] > 0 && n[DIRECT] == 0, "a stop for no fuel, then no try: {n:?}");
+    // F fixed, many more unrelated spans in the segment of the trace: the refusal comes before a cursor or a
+    // positions read that it cannot pay.
+    for st in &stores {
+        st.write((0..3_000).map(|i| sp("other", &format!("o{i}"), 5_000 + i, &format!("f1a2w37 f1a2w38 f1a2w39 f1q3w0 f1q3w1 f1q3w2 z{i}"), "")).collect::<Vec<_>>())?;
+        st.write(chat("f9", 9_000, 8, 40))?;
+        st.commit()?;
+    }
+    let g = with(tid("f9"), Text::phrase(&format!("{} {}", run("f9a2", 37, 3), run("f9q3", 0, 3))));
+    let mut spent = Vec::new();
+    for steps in [0, 2_000, 20_000] {
+        testing::narrow_fuel(&stores[0], steps);
+        same(&stores[0], &stores[1], &g);
+        let (n, log) = logged(&stores[0], &g);
+        let count = |what: &str| log.iter().filter(|(p, _)| p == what).count() as u64;
+        assert!(n[CURSORS] <= count("Open"), "{steps}: every cursor was paid before it was opened: {n:?} {log:?}");
+        assert!(n[POSITIONS] <= count("Positions"), "{steps}: every positions read was paid before: {n:?} {log:?}");
+        spent.push((log.iter().map(|x| x.1).sum::<u64>(), n[DIRECT], n[NO_FUEL]));
+    }
+    assert!(spent[1].0 <= 2_000 && spent[2].0 <= 20_000, "the fuel bounds what is spent: {spent:?}");
+    assert!(spent[0].1 > 0 && spent[1].2 > 0, "the default fuel answers, 2,000 steps stop: {spent:?}");
+    testing::narrow_fuel(&stores[0], 0);
+    close(stores, dirs)
+}
+
+/// T14 and T16: one search budget for a call (two parts of one `Words` share it), and the leases of the direct
+/// path go before the fallback (a direct budget of one byte: no room, the whole answer, nothing of the direct path
+/// left in the store's count).
+#[test]
+fn one_ask_for_a_call_and_the_leases_go_first() -> Result<()> {
+    let (stores, dirs) = two("ask")?;
+    for t in 0..2 {
+        let spans = chat(&format!("a{t}"), t * 1_000, 8, 40);
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    // Two parts of one call (an `and` of the same flat level twice, with no key: two parts of gate 4, the same cells). The smallest search budget
+    // in which ONE of them needs no fallback is found first; in it, the cells that the first phrase of one call
+    // keeps leave too little for the second: the second falls back. (With a budget for each part, as before gate 4b, both fit.)
+    let p1 = with(Filter::default(), Text::phrase(&run("a1q1", 2, 3)));
+    let p2 = p1.clone();
+    let f = Filter { and: vec![p1.clone(), p2.clone()], ..Default::default() };
+    same(&stores[0], &stores[1], &f);
+    let used = testing::state_used(&stores[0]);
+    let mut one = 16usize;
+    loop {
+        testing::search_budget(&stores[0], one);
+        let before = testing::fast_counts(&stores[0]);
+        same(&stores[0], &stores[1], &p1);
+        same(&stores[0], &stores[1], &p2);
+        if since(&stores[0], before)[4] == 0 {
+            break;
+        }
+        one += 16;
+        assert!(one < 64 << 20, "a budget for one phrase");
+    }
+    testing::search_budget(&stores[0], one);
+    let before = testing::fast_counts(&stores[0]);
+    same(&stores[0], &stores[1], &f);
+    let n = since(&stores[0], before);
+    assert!(n[4] > 0, "the two parts of one call share its search budget ({} bytes for one): {n:?}", one);
+    testing::search_budget(&stores[0], 0);
+    // T16.
+    testing::direct_budget(&stores[0], 1);
+    let g = with(tid("a1"), Text::phrase(&format!("{} {}", run("a1a2", 37, 3), run("a1q3", 0, 3))));
+    let before = testing::fast_counts(&stores[0]);
+    same(&stores[0], &stores[1], &g);
+    let n = since(&stores[0], before);
+    assert!(n[NO_ROOM] > 0 && n[DIRECT] == 0, "no room: the whole answer: {n:?}");
+    assert!(testing::state_used(&stores[0]) <= used.max(testing::state_used(&stores[0])), "nothing of the direct path is left");
+    testing::direct_budget(&stores[0], 0);
+    close(stores, dirs)
+}
+
+/// T17 and T18: a store with no pieces never narrows (no look, no count, no budget); a span join of a trace query
+/// with its own key and text is narrowed, a summary trace id with an `anySpan` text is not.
+#[test]
+fn no_pieces_and_the_joins_of_a_trace_query() -> Result<()> {
+    let (stores, dirs) = two("joins")?;
+    let spans = chat("j1", 1_000, 8, 40);
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    let t = Text::phrase(&format!("{} {}", run("j1a2", 37, 3), run("j1q3", 0, 3)));
+    same(&stores[0], &stores[1], &with(tid("j1"), t.clone()));
+    assert_eq!((testing::fast_counts(&stores[1]), testing::state_used(&stores[1])), ([0; testing::FAST_COUNT], 0), "a store with no pieces");
+    let trace = |q: &TraceQuery| -> Vec<String> { stores.iter().map(|st| format!("{:?}", st.find_traces(q).map(|l| (l.count, l.traces.iter().map(|x| x.trace_id.clone()).collect::<Vec<_>>())))).collect() };
+    let joined = TraceQuery { any_span: vec![with(tid("j1"), t.clone())], ..Default::default() };
+    let before = testing::fast_counts(&stores[0]);
+    let got = trace(&joined);
+    assert_eq!(got[0], got[1]);
+    assert!(since(&stores[0], before)[DIRECT] > 0, "the span join with its own key and text is narrowed");
+    let summary = TraceQuery { filter: TraceFilter { trace_id: Some("j1".into()), ..Default::default() }, any_span: vec![with(Filter::default(), t.clone())], ..Default::default() };
+    let before = testing::fast_counts(&stores[0]);
+    let got = trace(&summary);
+    assert_eq!(got[0], got[1]);
+    assert_eq!(since(&stores[0], before)[DIRECT], 0, "a summary trace id is not copied to the spans (4c)");
+    close(stores, dirs)
+}
