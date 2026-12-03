@@ -5183,7 +5183,7 @@ An independent review (Claude Opus, fresh context) of `65537bf..a0419e0` said "m
 | 100 entity refs of 10,000 empty id keys | 3,006,065 | 70,128,295 | 39,334,404 |
 | a score with 100 lists of 10,000 zeros | 2,000,255 | 68,009,751 | 52,434,313 |
 
-An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the default budget of 512 MiB, an ordinary JSON body of up to about 25 MB fits (bodies are at most 16 MiB), and fewer large JSON bodies decode at once than before.
+An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the default budget of 512 MiB, an ordinary JSON body of up to about 25 MB fits (bodies are at most 16 MiB), and fewer large JSON bodies decode at once than before. [Corrected in the fifth round: that held for the one ordinary body above (20.5 times). Four more ordinary shapes counted 8.0 to 40.7 times, and a dense batch of 15 MiB got `413`.]
 
 **On the server** (`results/anu84-hardening/review3-probes.json`, `review3-probes.py`, commit abd7ef2; peak footprint of a fresh server per case; idle 17.8 MB). The reviewer's 2 MB OTLP/JSON body with 30 nested `arrayValue`s: `413 DECODE_TOO_LARGE`, peak 20.3 MB (the reviewer's measure on a0419e0: `200`, 1.04 GB). Its 16 MB score body of zeros: `413 DECODE_TOO_LARGE`, peak 34.4 MB (reviewer: `400` after the decode, 298 MB). The protobuf body with `array_value` 350 times, 16 times: `400` each, peak 25.4 MB, 24.2 MB kept after the 16 (reviewer: `200`, 1.7 GB kept). One list of 10,001: `413 LIST_TOO_LONG`. The reviewer's numbers were not run again here; its probes are not in this repo.
 
@@ -5195,6 +5195,45 @@ An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the 
 - HTTP/2 receive buffers are not in the budget: hyper's windows are 1 MiB per connection and per stream, so 1,024 connections can buffer about 1 GiB of unread data (not measured).
 - `budget::protobuf` refuses wire types 3 and 4 (groups), which prost skips in unknown fields: a valid but unusual body gets `400`. No OTLP encoder sends groups.
 - Scores are still read into a `serde_json::Value` before a `Score`: their count (64 bytes a value, 1 KiB a score) bounds it, a typed reader would make it smaller.
-- `AnyValue` is still read through serde's `flatten`: the copies are counted, not removed; a reader with our own visitor would remove them. Until then an ordinary JSON body counts at about 20 times its bytes.
+- `AnyValue` is still read through serde's `flatten`: the copies are counted, not removed; a reader with our own visitor would remove them. Until then an ordinary JSON body counts at about 20 times its bytes. [Fifth round: 8.0 to 40.7 times then; 6.0 to 20.4 times now.]
 - The README's compose and Kubernetes files were not run here (no Docker or Kubernetes on this machine); the host rule they need is tested on the binary.
 - One Mac; not measured on Linux; the bodies are made up; no load test.
+
+### F78, fifth round: the re-check of 0cd08d6 (Opus), three items, each seen to fail, then fixed (D275)
+
+An independent re-check (Claude Opus, fresh context) of `a0419e0..0cd08d6` said "merge after small fixes": the fourth round's items 2 and 3 hold, and its JSON count (item 1) had two holes and an over-count. Each fix came after a test that failed on 0cd08d6's code (`tests/hardening.rs`, run with the old `src/` and the new tests).
+
+| item | seen before the fix (0cd08d6) | now (D275, 8951c41) |
+|---|---|---|
+| 1. the array form of a struct | serde reads a struct also from a JSON array of its fields, and the count followed objects only. An attribute `["k", v]` whose `v` is 30 nested `arrayValue`s written `[[..]]` (2 MB): counted 68 MB, decoded 1.01 GB, the server answered `200` at a peak of 1.04 GB. 16 MiB of spans written `[]`: `413 TOO_MANY_SPANS` only after the decode, peak 1.51 GB | an array directly in an array is a `400` before the decode (`an array directly in an array`), on HTTP and on an `import` line: peaks 20.3 and 35.1 MB (tests `the_array_form_of_a_struct_is_refused_before_its_decode`, `budget_alloc.rs`) |
+| 2. the spans of a JSON body | the JSON span count was always 0: 16 bodies of 800,000 `{}` spans (2.4 MB each) were each decoded, then refused; peak 3.40 GB, 3.2 GB kept after them (1.0 GB of it freed large blocks the allocator keeps) | the items of `resourceSpans[].scopeSpans[].spans` are counted before the decode: `413 TOO_MANY_SPANS` at once, peak 18.9 MB, 17.9 MB kept. Test `json_spans_are_counted_before_the_decode`: 100,001 spans and a bad field gave `400` from the decode before, `413` now |
+| 3. the over-count | each object priced as a span (528 bytes): ordinary batches counted at 8.0 to 40.7 times their bytes, where the decode takes 1.1 to 2.6 times. The re-check's batch of 15 MiB (8,872 spans, 40 small int attributes each) was counted at 658,617,912 bytes (the message of the test below on that code): `413 DECODE_TOO_LARGE`, which an exporter drops | option A (Anurag): each object costs the struct it becomes. The same batch: `200`, peak 139 MB (test `an_ordinary_json_batch_near_the_body_limit_is_taken`) |
+
+**The count against the real decode** (`results/anu84-hardening/json-count-factors.txt`: `tests/budget_alloc.rs`, release build, a counting allocator; x = times the body):
+
+| body (made up) | body bytes | counted before (x) | counted now (x) | decode peak (x) |
+|---|---|---|---|---|
+| ordinary, 2,000 small spans | 540,129 | 11,074,992 (20.5) | 7,360,944 (13.6) | 1,201,871 (2.2) |
+| HTTP server spans, 10 attributes, 4 MiB | 4,195,417 | 97,530,862 (23.2) | 54,799,070 (13.1) | 8,184,334 (2.0) |
+| DB spans, 3 attributes and 5 events, 4 MiB | 4,195,143 | 113,730,318 (27.1) | 63,263,038 (15.1) | 8,811,628 (2.1) |
+| GenAI spans, prompts of 1.7 KB, 4 MiB | 4,195,641 | 33,704,942 (8.0) | 25,089,246 (6.0) | 4,819,274 (1.1) |
+| 40 small int attributes a span, 4 MiB | 4,195,149 | 170,651,966 (40.7) | 85,559,342 (20.4) | 10,703,818 (2.6) |
+| the same, 15 MiB | 15,730,189 | 639,896,896 (40.7) | 320,821,952 (20.4) | 40,405,105 (2.6) |
+
+The bodies of the fourth round (nested `AnyValue`s with lists of zeros, now in objects: OTLP/JSON refuses lists of lists) and both score bodies are still never above the count. **Correction of the fourth round** ("about 20 times", "up to about 25 MB"): that held for its one ordinary body only. Now an ordinary OTLP/JSON batch counts 6.0 to 20.4 times its bytes in the shapes measured, so with the default budget of 512 MiB one body of each of them fits up to the body limit of 16 MiB (20.4 x 16 MiB = 342 MB). Memory stays capped by the budget: a body whose count is over it is `413 DECODE_TOO_LARGE`.
+
+**Scores and queries** use the array form too (a request struct as an array), and their count (`budget::json`) follows every array in either form: a score body `[[score]]` counts 68,008,639 against a decode of 52,433,803 (`budget_alloc.rs`), and `[{"or": [10,001 filters]}]`, `[[10,001 trace ids]]` and `[[10,001 scores]]` get `413 LIST_TOO_LONG` (test `the_list_cap_holds_for_imports_and_the_json_api`). These held on 0cd08d6 too: no fix was needed.
+
+**On the server** (`results/anu84-hardening/recheck-probes-0cd08d6.json` and `recheck-probes.json`, `recheck-probes.py`, run back to back on the binaries of 0cd08d6 and 8951c41; peak footprint of a fresh server per case; idle 17.6 to 17.8 MB):
+
+| body | bytes | 0cd08d6 | 8951c41 |
+|---|---|---|---|
+| attribute `["k", v]`, 30 nested `[[..]]` | 2,000,934 | `200` (its span refused: no start time), peak 1,040 MB | `400`, 20.3 MB |
+| 5,592,000 spans `[]` | 16,776,048 | `413 TOO_MANY_SPANS` after the decode, 1,512 MB | `400`, 35.1 MB |
+| 800,000 spans `{}`, 16 times | 2,400,048 | `413` x16, 3,398 MB; kept 3.2 GB | `413` x16, 18.9 MB; kept 17.9 MB |
+| dense batch, 8,872 spans of 40 int attributes | 15,730,185 | `413 DECODE_TOO_LARGE`, 34.0 MB | `200`, 139.0 MB |
+
+**Limits:**
+- A JSON body that serde would read (a struct in the array form) is now a `400`. The OTLP/JSON spec writes every message as an object, and no encoder we know writes the array form; a hand-made body gets the `400`.
+- The count is still loose: 6 to 20 times the body against a decode of 1.1 to 2.6. It keeps 64 bytes for every value and key, also outside an `AnyValue`, where serde allocates nothing for a key of a struct. A tighter count needs a measure of each reader path (for ANU-81).
+- Denser shapes than the ones measured (more, smaller attributes) count more; not measured. One Mac; not measured on Linux; the bodies are made up; no load test.
