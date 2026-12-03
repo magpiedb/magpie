@@ -1,0 +1,123 @@
+{
+ "commit_every": 2000,
+ "commits": 812,
+ "disk_bytes": 621996050,
+ "live": true,
+ "mask": null,
+ "one_segment": null,
+ "pieces": true,
+ "raw_bytes": 1132541551,
+ "reopened_at_upserts": 809982,
+ "segment_files": {
+  "spans": {
+   "deleted_docs_at_the_end": 8836,
+   "docs_at_the_end": 809982,
+   "docs_in_them": 10664959,
+   "segments_at_the_end": 12,
+   "segments_named": 1144
+  },
+  "traces": {
+   "deleted_docs_at_the_end": 23620,
+   "docs_at_the_end": 103321,
+   "docs_in_them": 2397639,
+   "segments_at_the_end": 14,
+   "segments_named": 930
+  }
+ },
+ "segments": 12,
+ "spans": 809982,
+ "traces": 90000,
+ "upserts": 1619964,
+ "window": 200,
+ "writer_counts": {
+  "owners": {
+   "bytes put together": 311649,
+   "cache misses: owner documents read": 128,
+   "column visits": 1319,
+   "owner documents asked for": 147,
+   "pointer-piece occurrences": 183,
+   "texts put together through owners": 137
+  },
+  "pieces": {
+   "bytes of the texts written whole because the hour is PLAIN": 375834469,
+   "bytes of the texts written whole because the trace does not share": 1892842,
+   "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 10023,
+   "hard cases, row 1 (an old version with its piece part known)": 35621,
+   "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 18,
+   "new pieces": 216909,
+   "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+   "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+   "pointer pieces": 58551,
+   "seams": 17929,
+   "stitches": 17929,
+   "stored previews": 46422,
+   "texts cut and planned with the table of their trace and hour": 205435,
+   "texts with a pointer": 46422,
+   "texts written to a dirty hour (not planned; the rebuild writes them whole)": 180647,
+   "texts written whole because the hour is PLAIN": 264270,
+   "texts written whole because the option is off or the numbers ran out": 0,
+   "texts written whole because the trace does not share": 1337,
+   "upserts": 809982,
+   "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 27
+  },
+  "rebuilds": {
+   "bytes put together": 163254666,
+   "column visits": 46245,
+   "documents given to the index and then deleted by a rebuild": 32001,
+   "documents written by a rebuild: a pending span, read back by its reference": 182379,
+   "documents written by a rebuild: the copy of a committed document": 20525,
+   "stored documents read by a rebuild": 20525,
+   "the largest pending span that a rebuild read back, in bytes of JSON": 6611,
+   "trace hours marked dirty by the test hook": 0,
+   "trace hours rebuilt": 35639,
+   "trace hours rebuilt in a replay": 0,
+   "writes to a dirty hour that were not given to the index": 172805
+  }
+ },
+ "writer_counts_before_the_reopen": {
+  "owners": {
+   "bytes put together": 331476,
+   "cache misses: owner documents read": 140,
+   "column visits": 1408,
+   "owner documents asked for": 155,
+   "pointer-piece occurrences": 201,
+   "texts put together through owners": 144
+  },
+  "pieces": {
+   "bytes of the texts written whole because the hour is PLAIN": 379486364,
+   "bytes of the texts written whole because the trace does not share": 0,
+   "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 9909,
+   "hard cases, row 1 (an old version with its piece part known)": 35771,
+   "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+   "new pieces": 216376,
+   "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+   "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+   "pointer pieces": 58371,
+   "seams": 17501,
+   "stitches": 17501,
+   "stored previews": 46445,
+   "texts cut and planned with the table of their trace and hour": 205702,
+   "texts with a pointer": 46445,
+   "texts written to a dirty hour (not planned; the rebuild writes them whole)": 178376,
+   "texts written whole because the hour is PLAIN": 267797,
+   "texts written whole because the option is off or the numbers ran out": 0,
+   "texts written whole because the trace does not share": 0,
+   "upserts": 809982,
+   "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+  },
+  "rebuilds": {
+   "bytes put together": 159138674,
+   "column visits": 43572,
+   "documents given to the index and then deleted by a rebuild": 32359,
+   "documents written by a rebuild: a pending span, read back by its reference": 179744,
+   "documents written by a rebuild: the copy of a committed document": 20050,
+   "stored documents read by a rebuild": 20050,
+   "the largest pending span that a rebuild read back, in bytes of JSON": 6531,
+   "trace hours marked dirty by the test hook": 0,
+   "trace hours rebuilt": 35771,
+   "trace hours rebuilt in a replay": 0,
+   "writes to a dirty hour that were not given to the index": 169180
+  }
+ },
+ "writer_heap_bytes": 268435456
+}

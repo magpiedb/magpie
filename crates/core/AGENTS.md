@@ -31,6 +31,7 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 - `INDEXED` on a number field turns fieldnorms on: 1 byte per document per field.
 - Schema 12 (D210, F72): no field has fieldnorms (no search scores), and `started_at`, `tr_started_at`, `ss_started_at`, `ru_hour`, `sc_value` are columns with NO terms: a `RangeQuery` on a FAST field reads the column (Tantivy 0.27 `range_query.rs`, `weight`). A term query of those five finds nothing. A number field for terms is `set_indexed()`, never `INDEXED`. More: `docs/agent-queries.md`.
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
+- The doc store's compressor and a `SegmentPlugin` of our own (F73): `docs/agent-storage.md`, "Doc store".
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves. (also in the root file)
 
 ## Tests
