@@ -968,7 +968,7 @@ impl Fields {
                 Some((cutter, hasher)) => {
                     let c = cutter.cut(&text);
                     let mut from = 0;
-                    let ids = c
+                    let ids: Vec<_> = c
                         .pieces
                         .iter()
                         .map(|&(to, _)| {
@@ -977,7 +977,8 @@ impl Fields {
                             id
                         })
                         .collect();
-                    cuts[i] = Some(Box::new(CutText { text, pieces: c.pieces, end: c.end, ids }));
+                    let hash = hasher.text(&ids, &text.as_bytes()[c.end..]);
+                    cuts[i] = Some(Box::new(CutText { text, pieces: c.pieces, end: c.end, ids, hash }));
                 }
                 None if !text.is_empty() => d.add_text(field, text),
                 None => {}
