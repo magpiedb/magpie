@@ -511,7 +511,7 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
         let old = change_payload(&meta, |p| p["schema_version"] = 9.into());
         for read_only in [false, true] {
             let e = Store::open(&d, Options { read_only, ..manual() }).err().unwrap_or_else(|| panic!("{} with schema 9 opened (read_only {read_only})", meta.display()));
-            assert!(e.to_string().contains("schema 9"), "{}: {e}", meta.display());
+            assert!(e.to_string().contains("format version 9, and this build of magpiedb reads format version 12"), "{}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -544,7 +544,7 @@ fn schema11_rejected_per_index_and_open_api() -> Result<()> {
         ];
         for (how, e) in refusals {
             let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 11", meta.display()));
-            assert!(e.to_string().contains("schema 11, this build reads magpie schema 12"), "{how}, {}: {e}", meta.display());
+            assert!(e.to_string().contains("format version 11, and this build of magpiedb reads format version 12"), "{how}, {}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
