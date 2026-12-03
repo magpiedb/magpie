@@ -198,15 +198,12 @@ impl NarrowWeight {
         if prim::walk_list(&*seg.inverted_index(k0.field())?, info0, alive, &mut cands, &mut m.tank)?.is_none() {
             return Ok(Err(Stop::Fuel));
         }
-        m.charged += prim::walk(info0.doc_freq);
         // Each other key: a cursor on its list, a SEEK to each candidate (they only go forward).
         for (key, info) in &keys[1..] {
             let inv = seg.inverted_index(key.field())?;
-            m.charged += prim::open(info.doc_freq, None);
             let Some(mut c) = Cursor::open(&inv, info, false, None, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
             let mut keep = Vec::new();
             for &d in &cands {
-                m.charged += prim::seek(false);
                 match c.seek(d, &mut m.tank) {
                     None => return Ok(Err(Stop::Fuel)),
                     Some(x) => keep.push(x == d),
@@ -421,7 +418,6 @@ impl<'p> Lists<'p> {
                         },
                         false => None,
                     };
-                    m.charged += prim::open(info.doc_freq, blocks);
                     let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
                     nw.reader().count(crate::fast::N_CURSORS, 1);
                     Some(c)
@@ -445,7 +441,6 @@ impl<'p> Lists<'p> {
                 Err(s) => return Ok(Err(s)),
             };
             if let Some(c) = c {
-                m.charged += prim::seek(false);
                 match c.seek(d, &mut m.tank) {
                     None => return Ok(Err(Stop::Fuel)),
                     Some(x) if x == d => return Ok(Ok(true)),
@@ -465,7 +460,6 @@ impl<'p> Lists<'p> {
                 Err(s) => return Ok(Err(s)),
             };
             let Some(c) = c else { return Ok(Ok(false)) };
-            m.charged += prim::seek(true);
             match c.seek(d, &mut m.tank) {
                 None => return Ok(Err(Stop::Fuel)),
                 Some(x) if x != d => return Ok(Ok(false)),
@@ -474,7 +468,6 @@ impl<'p> Lists<'p> {
         }
         for u in 0..self.part.uniq.len() {
             let c = self.own[u].as_mut().and_then(|c| c.as_mut()).expect("a cursor on the document");
-            m.charged += prim::positions(c.term_freq());
             if c.positions(&mut self.places[u], &mut m.tank).is_none() {
                 return Ok(Err(Stop::Fuel));
             }

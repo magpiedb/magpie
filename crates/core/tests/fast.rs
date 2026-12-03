@@ -782,3 +782,36 @@ fn an_owner_with_a_gap() -> Result<()> {
     }
     close(stores, dirs)
 }
+
+/// Planted bug N12 of gate 4b: the places of a word in an owner are reserved before they are read. The first piece
+/// of the owner has the word `zz` 3,000 times; a phrase of 11 positions over the seams of a span that points to it
+/// makes D read the places of `zz` in the owner (12 KB). While the search is held, every part has reserved at least
+/// what it allocated, and the count of the budget is their sum.
+#[test]
+fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
+    let (stores, dirs) = two_by_hand("places")?;
+    let a1 = format!("{}{}", words("h", 50), "zz ".repeat(3_000));
+    let a2 = words("t", 6);
+    let b = words("o", 60);
+    put_hand(&stores, &[(sp("t", "owner", 1_000, &format!("{a1}{a2}"), ""), Some(lay(1, &[(None, &a1), (None, &a2)]).1))], false)?;
+    put_hand(&stores, &[(sp("t", "pointer", 1_100, &format!("{a1}{a2}{b}"), ""), Some(lay(10, &[(Some(1), &a1), (Some(2), &a2), (None, &b)]).1))], false)?;
+    let f = text(Text::phrase(&format!("zz zz {} {}", run("t", 0, 6), run("o", 0, 3))));
+    testing::state_parts(&stores[0]); // starts the list
+    let want = stores[1].count(&f)?;
+    assert_eq!(want, 1, "the pointer has the whole phrase");
+    let before = testing::fast_counts(&stores[0]);
+    let hold = Arc::new(testing::Hold::default());
+    let _guard = LetGo(vec![hold.clone()]);
+    testing::fast_hold(&stores[0], hold.clone());
+    std::thread::scope(|s| -> Result<()> {
+        let held = s.spawn(|| stores[0].count(&f).unwrap());
+        wait_for(&|| hold.waiting.load(Relaxed));
+        state_holds(&stores[0], usize::MAX, "a search held after D read the places of zz in the owner");
+        hold.release.store(true, Relaxed);
+        assert_eq!(held.join().unwrap(), want);
+        Ok(())
+    })?;
+    let n = fast_since(&stores[0], before);
+    assert!(n[11] > 0, "D tested the pointer: {n:?}");
+    close(stores, dirs)
+}

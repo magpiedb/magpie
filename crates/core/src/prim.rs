@@ -147,17 +147,25 @@ pub(crate) fn composite(fields: usize) -> u64 {
 pub(crate) struct Fuel {
     left: AtomicU64,
     spent: AtomicU64,
+    /// The reads of Tantivy the call did, counted AT the read (cursors opened, positions read): a read before its
+    /// charge shows as more reads than paid charges (`testing::fuel_reads`).
+    reads: [AtomicU64; 2],
     /// `testing::fuel_log`: every charge, in order.
     log: Option<Mutex<Vec<(Prim, u64)>>>,
 }
 
 impl Fuel {
     pub(crate) fn new(steps: u64, log: bool) -> Fuel {
-        Fuel { left: AtomicU64::new(steps), spent: AtomicU64::new(0), log: log.then(Mutex::default) }
+        Fuel { left: AtomicU64::new(steps), spent: AtomicU64::new(0), reads: Default::default(), log: log.then(Mutex::default) }
     }
 
     pub(crate) fn spent(&self) -> u64 {
         self.spent.load(Relaxed)
+    }
+
+    /// (cursors opened, positions read) by the call.
+    pub(crate) fn reads(&self) -> [u64; 2] {
+        [self.reads[0].load(Relaxed), self.reads[1].load(Relaxed)]
     }
 
     pub(crate) fn log(&self) -> Vec<(Prim, u64)> {
@@ -187,6 +195,13 @@ impl Tank {
 
     pub(crate) fn metered(&self) -> bool {
         self.fuel.is_some()
+    }
+
+    /// A read of Tantivy happened (0: a cursor opened, 1: positions read): counted at the read.
+    fn read(&self, i: usize) {
+        if let Some(f) = &self.fuel {
+            f.reads[i].fetch_add(1, Relaxed);
+        }
     }
 
     /// A charge could not be paid (the stop of the direct path is for no fuel).
@@ -243,7 +258,9 @@ impl Cursor {
             (true, false) => IndexRecordOption::WithFreqs,
             (false, false) => IndexRecordOption::Basic,
         };
-        Ok(Some(Cursor { list: inv.read_postings_from_terminfo(info, option)?, freqs }))
+        let list = inv.read_postings_from_terminfo(info, option)?;
+        t.read(0);
+        Ok(Some(Cursor { list, freqs }))
     }
 
     pub(crate) fn doc(&self) -> DocId {
@@ -273,6 +290,7 @@ impl Cursor {
             return None;
         }
         self.list.positions(out);
+        t.read(1);
         Some(())
     }
 }

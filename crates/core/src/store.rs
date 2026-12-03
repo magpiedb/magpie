@@ -984,6 +984,12 @@ pub mod testing {
     pub fn log_fuel(store: &super::Store, on: bool) {
         store.scan.reader.fuel_log.store(on, std::sync::atomic::Ordering::Relaxed);
     }
+    /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
+    /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
+    pub fn fuel_reads(store: &super::Store) -> [u64; 2] {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.reads()).unwrap_or_default()
+    }
     pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
         let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
         last.map(|f| f.log().into_iter().map(|(p, n)| (format!("{p:?}"), n)).collect()).unwrap_or_default()

@@ -1400,7 +1400,6 @@ impl FastWeight {
                             },
                             false => 0,
                         };
-                        w.meter.charged += crate::prim::open(info.doc_freq, Some(blocks));
                         let Some(c) = Cursor::open(&inv, &info, true, Some(blocks), &mut w.meter.tank)? else { return Ok(None) };
                         self.reader().count(N_CURSORS, w.meter.tank.metered() as u64);
                         Some(c)
@@ -1410,7 +1409,6 @@ impl FastWeight {
             }
             let mut tf = 0;
             if let Some(Some(l)) = w.cursors.get_mut(&ckey) {
-                w.meter.charged += crate::prim::seek(true);
                 if l.seek(doc, &mut w.meter.tank).is_none() {
                     return Ok(None);
                 }
@@ -1423,7 +1421,6 @@ impl FastWeight {
             }
             let mut out = Vec::with_capacity(tf);
             if let Some(Some(l)) = w.cursors.get_mut(&ckey).filter(|_| tf > 0) {
-                w.meter.charged += crate::prim::positions(tf as u32);
                 if l.positions(&mut out, &mut w.meter.tank).is_none() {
                     return Ok(None);
                 }
@@ -1480,9 +1477,13 @@ impl Meter {
         Meter { lease, tank: crate::prim::Tank::free(), direct: false, done: 0, charged: 0 }
     }
 
-    /// Pays `n` steps of `p` (and counts them as charged). False: no fuel.
+    /// Pays `n` steps of `p`. The charges of this crate's own loops (RUN, STEP, SORT, MATCH) are counted in
+    /// `charged`, against their compares in `done`: more done than charged is `N_OVER`. False: no fuel.
     pub(crate) fn pay(&mut self, p: crate::prim::Prim, n: u64) -> bool {
-        self.charged += n;
+        use crate::prim::Prim::*;
+        if matches!(p, Run | Step | Sort | Match) {
+            self.charged += n;
+        }
         self.tank.pay(p, n)
     }
 }

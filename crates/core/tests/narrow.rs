@@ -336,6 +336,11 @@ fn k_t_and_a_time_range() -> Result<()> {
         let n = since(&stores[0], before);
         // 8 live candidates, but `k` counts the 8 deleted ones too: 16.
         assert_eq!((n[DIRECT] > 0, n[WHOLE] > 0), (direct, !direct), "T = {t}: {n:?}");
+        // The direct path tests the LIVE documents only (8 for each of the two calls of `same` that narrow): a
+        // deleted one would never reach an answer (every reader skips it), but it is work the path must not do.
+        if direct {
+            assert_eq!(n[TESTED], 2 * 8, "T = {t}: only the live candidates are tested: {n:?}");
+        }
     }
     testing::narrow_threshold(&stores[0], 0);
     for (from, to) in [(Some(1_002), Some(1_005)), (Some(1_000), None), (None, Some(1_003)), (Some(1_005), Some(1_005))] {
@@ -390,6 +395,18 @@ fn the_fuel() -> Result<()> {
         spent.push((log.iter().map(|x| x.1).sum::<u64>(), n[DIRECT], n[NO_FUEL]));
     }
     assert!(spent[1].0 <= 2_000 && spent[2].0 <= 20_000, "the fuel bounds what is spent: {spent:?}");
+    // A sweep of the fuel: at some values the refusal falls on an OPEN or a POSITIONS. At every value, the reads of
+    // Tantivy of the call (counted AT the read) are at most the charges paid for them: no read before its charge.
+    let mut stops = 0;
+    for steps in (200..40_000).step_by(397) {
+        testing::narrow_fuel(&stores[0], steps);
+        let (n, log) = logged(&stores[0], &g);
+        let reads = testing::fuel_reads(&stores[0]);
+        let paid = |what: &str| log.iter().filter(|(p, _)| p == what).count() as u64;
+        assert!(reads[0] <= paid("Open") && reads[1] <= paid("Positions"), "fuel {steps}: reads {reads:?}, paid {} opens and {} positions", paid("Open"), paid("Positions"));
+        stops += n[NO_FUEL];
+    }
+    assert!(stops > 20, "the sweep stopped the direct path at many places: {stops}");
     assert!(spent[0].1 > 0 && spent[1].2 > 0, "the default fuel answers, 2,000 steps stop: {spent:?}");
     testing::narrow_fuel(&stores[0], 0);
     close(stores, dirs)
@@ -497,6 +514,14 @@ fn escape_variants_han_thai_and_long_words_in_the_direct_test() -> Result<()> {
         let spans = vec![sp(&tr, "owner", 1_000, t, ""), sp(&tr, "pointer", 1_100, &format!("{t}{}", words(&format!("own{i}"), 80)), "")];
         for st in &stores {
             st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    // Short texts with no pointer in the same traces (the MATCH of the direct path): the two forms of an escaped
+    // word at one position are two requirements.
+    for (i, t) in [format!("see{bs}nRefund policy here"), "see Refund policy here".to_string(), "see nrefund policy here".to_string()].iter().enumerate() {
+        for st in &stores {
+            st.write(vec![sp(&format!("e{i}"), "short", 2_000, t, "")])?;
             st.commit()?;
         }
     }
