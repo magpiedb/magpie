@@ -42,6 +42,25 @@ function append(doc, node, kids) {
   }
 }
 
+// ---- a value loaded once ----
+
+/** `get()` loads the value at its first call and keeps it. A load that fails is not kept (a 401 before the key is
+ * given): the next `get()` loads again. `reset()` forgets the value (a new key can be of another store). */
+export function cached(load) {
+  let value = null; // a promise
+  return {
+    get() {
+      return (value ??= load().catch(e => {
+        value = null;
+        throw e;
+      }));
+    },
+    reset() {
+      value = null;
+    },
+  };
+}
+
 // ---- formats ----
 
 export const dash = '—';

@@ -60,6 +60,7 @@ $('key-form').addEventListener('submit', e => {
     return;
   }
   sessionStorage.setItem(KEY, key);
+  models.reset();
   $('key-input').value = '';
   $('key-dialog').close();
   keyButton();
@@ -156,18 +157,11 @@ function pager(box, load, gen) {
 
 // ---- traces: search and list ----
 
-let models = null;
-
-async function modelList() {
-  if (models) return models;
-  try {
-    const { rows } = await api('/v1/aggregate', { groupBy: { field: 'model' } });
-    models = rows.map(r => r.key).filter(k => typeof k === 'string');
-  } catch {
-    models = [];
-  }
-  return models;
-}
+/** The models of the store, for the suggestions of the model filter. */
+const models = v.cached(async () => {
+  const { rows } = await api('/v1/aggregate', { groupBy: { field: 'model' } });
+  return rows.map(r => r.key).filter(k => typeof k === 'string');
+});
 
 /** Fills the model cell of each trace row from the trace's spans, 4 requests at a time. */
 async function fillModels(rows, gen) {
@@ -210,7 +204,7 @@ function tracesPage(params, gen) {
   const status = el('p', { class: 'status muted', 'aria-live': 'polite' });
   const list = el('div', { class: 'list' });
   main.replaceChildren(form, status, list);
-  modelList().then(ms => form.querySelector('#models')?.replaceChildren(...ms.map(m => el('option', { value: m }))));
+  models.get().then(ms => form.querySelector('#models')?.replaceChildren(...ms.map(m => el('option', { value: m }))), () => {});
 
   const query = v.traceQuery(f);
   const searched = Object.keys(f).some(k => k !== 'mode' && k !== 'range') || (f.range && f.range !== 'all');

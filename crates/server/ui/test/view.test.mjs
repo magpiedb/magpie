@@ -189,6 +189,23 @@ test('the span tree: order, orphans, a cycle, a long chain', () => {
   assert.equal(v.traceEnd([s('a', null, 0), { spanId: 'b', startedAt: 7, endedAt: null }]), 7);
 });
 
+test('a load that fails is not kept: after a 401, the key is given and the next call loads', async () => {
+  let calls = 0, authorized = false;
+  const models = v.cached(async () => {
+    calls++;
+    if (!authorized) throw new Error('401: an API key is required');
+    return ['made-up-large'];
+  });
+  await models.get().catch(() => {});
+  authorized = true; // the key is given
+  assert.deepEqual(await models.get(), ['made-up-large']);
+  assert.deepEqual(await models.get(), ['made-up-large']);
+  assert.equal(calls, 2, 'a value that loaded is kept');
+  models.reset(); // another key: load again
+  assert.deepEqual(await models.get(), ['made-up-large']);
+  assert.equal(calls, 3);
+});
+
 test('formats', () => {
   assert.equal(v.nanos(0), '—');
   assert.equal(v.nanos(12_345_678), '$0.0123');
