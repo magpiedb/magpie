@@ -1110,16 +1110,19 @@ fn row_1_after_a_reopen_with_a_load() -> Result<()> {
 
 /// Gate 3d: the parent pattern over a reopen (a root and children that point to its input; close; the root again with
 /// the same input and an output): the trace loads, the input keeps its part, no hard case, no rebuild. Before gate 3d:
-/// row 2 found the children's pointers and rebuilt the hour.
+/// row 2 found the children's pointers and rebuilt the hour. In hour 3: an identity made with another hour than the
+/// document's is no match.
 #[test]
 fn a_reopen_then_the_parent_pattern_keeps() -> Result<()> {
     let (stores, dirs) = two("reopen-parent", &manual())?;
     let task = words("task", 400);
-    both(&stores, &[sp("t", "root", 1_000, &task, "")], true)?;
-    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), 1_100 + i, &format!("{task}{}", words(&format!("c{i}"), 50)), "")).collect::<Vec<_>>(), true)?;
+    // In hour 3, not 0: the identity of a loaded piece has the hour of its document (planted bug 4 of 3d).
+    let at = 3 * HOUR;
+    both(&stores, &[sp("t", "root", at + 1_000, &task, "")], true)?;
+    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), at + 1_100 + i, &format!("{task}{}", words(&format!("c{i}"), 50)), "")).collect::<Vec<_>>(), true)?;
     let input = piece_row(&stores[0], "t", "root")?.texts[0].clone();
     let stores = reopen(stores, &dirs, &manual())?;
-    both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80))], true)?;
+    both(&stores, &[sp("t", "root", at + 1_000, &task, &words("done", 80))], true)?;
     let c = testing::piece_counts(&stores[0]);
     assert_eq!((c[24], c[20], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 1, 0, 0, 0), "loaded, kept, no hard case, no rebuild: {c:?}");
     assert_eq!(piece_row(&stores[0], "t", "root")?.texts[0], input, "the input keeps its part");
