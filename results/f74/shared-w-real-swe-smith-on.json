@@ -1,0 +1,94 @@
+{
+  "h1_per_trace_hour": {
+    "bytes": 12500600,
+    "groups": 6316,
+    "membership_before_packing": 20661887,
+    "span_lists": 4757801,
+    "stored_membership": 4848754,
+    "word_lists": 2894045
+  },
+  "h2_covers_w": {
+    "words_of_w_not_in_a_pointed_piece": 0
+  },
+  "h2_per_pointed_piece": {
+    "bytes": 23397227,
+    "columns": 273197,
+    "piece_documents": 276411,
+    "pointed_pieces": 276411,
+    "span_lists": 20485365,
+    "word_lists": 2638665
+  },
+  "samples": {
+    "middle": {
+      "h1_groups": 20,
+      "h1_members_decoded": 1360,
+      "h2_piece_documents": 30,
+      "h2_r_piece_entries": 30,
+      "no_w_owner_documents_to_read_positions": 20,
+      "today_w_entries": 20,
+      "word_hashes": [
+        "31f8c48e72b6b694",
+        "d5f78069282d6464",
+        "925ddbe9fe454ba8",
+        "732a6fdb26b2012e",
+        "47c87155f96edc5e",
+        "0389f68206cce53e",
+        "1664a604b9642a23",
+        "d384d3db8bacbe15",
+        "488dec087d95a920",
+        "3d222b9eaf70dbb9"
+      ],
+      "words": 10
+    },
+    "most_common": {
+      "h1_groups": 57634,
+      "h1_members_decoded": 889304,
+      "h2_piece_documents": 892151,
+      "h2_r_piece_entries": 1020151,
+      "no_w_owner_documents_to_read_positions": 437212,
+      "today_w_entries": 280457,
+      "word_hashes": [
+        "ca2466f91ce8e371",
+        "30a0b80d24abe696",
+        "d10793f4afe180b0",
+        "fa68cdd9fd8222f7",
+        "f3279035972c0fc4",
+        "6d72190f4cbddcdc",
+        "72723050660e5f73",
+        "fc6647014fb554e5",
+        "d409c28886113c9b",
+        "dc3fd0af20a87d98"
+      ],
+      "words": 10
+    },
+    "rare": {
+      "h1_groups": 10,
+      "h1_members_decoded": 134,
+      "h2_piece_documents": 11,
+      "h2_r_piece_entries": 29,
+      "no_w_owner_documents_to_read_positions": 11,
+      "today_w_entries": 10,
+      "word_hashes": [
+        "d50c13829fa592fc",
+        "53f42392ddb1e958",
+        "d71f8138167a6de6",
+        "c960070511f693c5",
+        "f14d1c16886748ba",
+        "fdc5435bbc65cdd6",
+        "698e7c125b3b54a4",
+        "fbeea9f000ab95f4",
+        "ac4d98ccd68a411a",
+        "8465e69dbf5b504c"
+      ],
+      "words": 10
+    }
+  },
+  "store": "/tmp/magpie-f74/index/real-swe-smith-on",
+  "today_w": {
+    "bytes": 18066544,
+    "entries": 11240893,
+    "span_lists": 15085613,
+    "word_lists": 2980931
+  },
+  "what": "F74, Experiment B offline (crates/core/src/disk.rs, test `shared_w`): W shared per trace and hour (H1, exact membership in a stored blob) and per pointed piece (H2, membership by r_piece), each built per real segment as one segment in memory with zstd 9 / 1 MiB (Tantivy 0.27's bytes); today's W from the store. Read counts per class of sample words (sums over the class; hashes, not words). No text."
+}

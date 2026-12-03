@@ -89,13 +89,13 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 1 Dec 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 3 Dec 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
         ("Node.js app", "Uses magpiedb from npm. Built and tested. Not published yet.", "partly"),
         ("Python app", "Uses magpiedb from PyPI. Built and tested. Not published yet.", "partly"),
-        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, a store per customer. Imports old traces from files.", "built"),
+        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, a store per customer, imports, a web viewer.", "built"),
     ]
     for i, (title, body, status) in enumerate(doors):
         x = 40 + i * 390

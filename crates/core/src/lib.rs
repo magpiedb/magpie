@@ -18,6 +18,7 @@
 mod contains;
 mod cut;
 mod dir;
+mod door;
 #[cfg(test)]
 mod disk;
 mod export;
@@ -122,6 +123,26 @@ pub mod internals {
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
     pub use crate::store::UNFINISHED_DOWNLOAD;
+
+    /// The door of a store folder on local disk (door.rs, docs/DESIGN-UPGRADE.md A3), for code of this repo that
+    /// changes a store folder before it opens the store (the S3 writer): it refuses a store of another
+    /// compatibility number, and a folder with files and no record. It reads only. `download_ok`: a folder with the
+    /// mark of a download that did not finish is taken (the S3 writer finishes it); its numbers are still asked.
+    pub fn door(dir: &std::path::Path, download_ok: bool) -> crate::Result<()> {
+        crate::door::look(dir, download_ok).map(|_| ())
+    }
+
+    /// The door on one `meta.json` of a commit point that is not in a folder (a manifest of a bucket): its payload
+    /// must have this build's compatibility number. Returns the write-log number of the commit.
+    pub fn check_commit(meta: &[u8], what: &str) -> crate::Result<u64> {
+        crate::store::commit_seq(meta, what)?.ok_or_else(|| crate::Error::Io(std::io::Error::other(format!("{what}: no commit of a magpie store"))))
+    }
+
+    /// Writes the record of a store (`store.json`, this build's number) into `dir`, with the flushes of a new store:
+    /// the S3 writer, after both `meta.json` of a download and before its mark goes.
+    pub fn write_record(dir: &std::path::Path) -> crate::Result<()> {
+        crate::door::write_record(dir)
+    }
 
     /// The writer lock of a store folder (`store::WriterLock`), for code of this repo that changes files of a
     /// store folder before it opens the store (the S3 writer when it downloads a store). It is free again when the

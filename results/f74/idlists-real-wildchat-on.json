@@ -1,0 +1,159 @@
+{
+  "forms": {
+    "pair_hash.columns": 0,
+    "pair_hash.positions": 0,
+    "pair_hash.span_lists": 1256746,
+    "pair_hash.word_lists": 8277096,
+    "parent_term.columns": 0,
+    "parent_term.positions": 0,
+    "parent_term.span_lists": 545696,
+    "parent_term.word_lists": 2390582,
+    "span_col.columns": 4406852,
+    "span_col.positions": 0,
+    "span_col.span_lists": 0,
+    "span_col.word_lists": 0,
+    "span_hash.columns": 0,
+    "span_hash.positions": 0,
+    "span_hash.span_lists": 1256746,
+    "span_hash.word_lists": 8277529,
+    "span_hex.columns": 0,
+    "span_hex.positions": 0,
+    "span_hex.span_lists": 1256746,
+    "span_hex.word_lists": 8278000,
+    "span_term.columns": 0,
+    "span_term.positions": 0,
+    "span_term.span_lists": 1256746,
+    "span_term.word_lists": 8451349,
+    "trace_hash.columns": 0,
+    "trace_hash.positions": 0,
+    "trace_hash.span_lists": 665411,
+    "trace_hash.word_lists": 2520703,
+    "trace_term.columns": 0,
+    "trace_term.positions": 0,
+    "trace_term.span_lists": 665411,
+    "trace_term.word_lists": 4362333
+  },
+  "live_spans": 454445,
+  "span_ids_not_16_hex": 0,
+  "spans_per_trace": {
+    "max": 60,
+    "mean": 3.7960890121456137,
+    "p50": 3,
+    "p99": 16,
+    "traces": 119714
+  },
+  "store": "/tmp/magpie-f74/index/real-wildchat-on",
+  "store_span_index": {
+    "kind": {
+      "columns": 57379,
+      "positions": 0,
+      "span_lists": 129571,
+      "word_lists": 1001
+    },
+    "model": {
+      "columns": 155129,
+      "positions": 0,
+      "span_lists": 191269,
+      "word_lists": 996
+    },
+    "name": {
+      "columns": 114283,
+      "positions": 0,
+      "span_lists": 265416,
+      "word_lists": 1198
+    },
+    "parent_span_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 545696,
+      "word_lists": 2390582
+    },
+    "r_piece": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 364422,
+      "word_lists": 1184747
+    },
+    "session_id": {
+      "columns": 356,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "span_id": {
+      "columns": 4406852,
+      "positions": 0,
+      "span_lists": 1256746,
+      "word_lists": 8451349
+    },
+    "trace_id": {
+      "columns": 2988973,
+      "positions": 0,
+      "span_lists": 665411,
+      "word_lists": 4362333
+    },
+    "user_id": {
+      "columns": 518648,
+      "positions": 0,
+      "span_lists": 680577,
+      "word_lists": 12140
+    }
+  },
+  "store_traces_index": {
+    "sc_span_id": {
+      "columns": 302,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "ss_id": {
+      "columns": 302,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "tr_facts": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 232058,
+      "word_lists": 1919
+    },
+    "tr_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 295253,
+      "word_lists": 4269176
+    },
+    "tr_name": {
+      "columns": 55930,
+      "positions": 0,
+      "span_lists": 6073,
+      "word_lists": 701
+    },
+    "tr_root_span_id": {
+      "columns": 1218003,
+      "positions": 0,
+      "span_lists": 295253,
+      "word_lists": 2281389
+    },
+    "tr_session": {
+      "columns": 302,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "tr_user": {
+      "columns": 196575,
+      "positions": 0,
+      "span_lists": 212122,
+      "word_lists": 9301
+    },
+    "trace_id": {
+      "columns": 2382069,
+      "positions": 0,
+      "span_lists": 295253,
+      "word_lists": 4269176
+    }
+  },
+  "what": "F74 (crates/core/src/disk.rs, test `idlists`): the id fields of the span index in other forms, each segment's live documents in one segment in memory per real segment (Tantivy 0.27's bytes per field); and the store's own bytes of the id fields of both indexes. No text."
+}

@@ -1,0 +1,159 @@
+{
+  "forms": {
+    "pair_hash.columns": 0,
+    "pair_hash.positions": 0,
+    "pair_hash.span_lists": 965108,
+    "pair_hash.word_lists": 6018490,
+    "parent_term.columns": 0,
+    "parent_term.positions": 0,
+    "parent_term.span_lists": 401604,
+    "parent_term.word_lists": 131287,
+    "span_col.columns": 3303189,
+    "span_col.positions": 0,
+    "span_col.span_lists": 0,
+    "span_col.word_lists": 0,
+    "span_hash.columns": 0,
+    "span_hash.positions": 0,
+    "span_hash.span_lists": 965108,
+    "span_hash.word_lists": 6021430,
+    "span_hex.columns": 0,
+    "span_hex.positions": 0,
+    "span_hex.span_lists": 965108,
+    "span_hex.word_lists": 6017025,
+    "span_term.columns": 0,
+    "span_term.positions": 0,
+    "span_term.span_lists": 965108,
+    "span_term.word_lists": 6299537,
+    "trace_hash.columns": 0,
+    "trace_hash.positions": 0,
+    "trace_hash.span_lists": 409672,
+    "trace_hash.word_lists": 116799,
+    "trace_term.columns": 0,
+    "trace_term.positions": 0,
+    "trace_term.span_lists": 409672,
+    "trace_term.word_lists": 230320
+  },
+  "live_spans": 341370,
+  "span_ids_not_16_hex": 0,
+  "spans_per_trace": {
+    "max": 240,
+    "mean": 56.64951875207434,
+    "p50": 46,
+    "p99": 172,
+    "traces": 6026
+  },
+  "store": "/tmp/magpie-f74/index/real-swe-smith-on",
+  "store_span_index": {
+    "kind": {
+      "columns": 85710,
+      "positions": 0,
+      "span_lists": 91553,
+      "word_lists": 637
+    },
+    "model": {
+      "columns": 83935,
+      "positions": 0,
+      "span_lists": 32595,
+      "word_lists": 646
+    },
+    "name": {
+      "columns": 127456,
+      "positions": 0,
+      "span_lists": 142208,
+      "word_lists": 999
+    },
+    "parent_span_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 401604,
+      "word_lists": 131287
+    },
+    "r_piece": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 828342,
+      "word_lists": 2057264
+    },
+    "session_id": {
+      "columns": 203,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "span_id": {
+      "columns": 3303189,
+      "positions": 0,
+      "span_lists": 965108,
+      "word_lists": 6299537
+    },
+    "trace_id": {
+      "columns": 633014,
+      "positions": 0,
+      "span_lists": 409672,
+      "word_lists": 230320
+    },
+    "user_id": {
+      "columns": 382511,
+      "positions": 0,
+      "span_lists": 587934,
+      "word_lists": 7421
+    }
+  },
+  "store_traces_index": {
+    "sc_span_id": {
+      "columns": 200,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "ss_id": {
+      "columns": 200,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "tr_facts": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 37084,
+      "word_lists": 1699
+    },
+    "tr_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 11578,
+      "word_lists": 220672
+    },
+    "tr_name": {
+      "columns": 12338,
+      "positions": 0,
+      "span_lists": 2019,
+      "word_lists": 465
+    },
+    "tr_root_span_id": {
+      "columns": 72661,
+      "positions": 0,
+      "span_lists": 11578,
+      "word_lists": 121717
+    },
+    "tr_session": {
+      "columns": 200,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "tr_user": {
+      "columns": 21439,
+      "positions": 0,
+      "span_lists": 10447,
+      "word_lists": 5393
+    },
+    "trace_id": {
+      "columns": 131471,
+      "positions": 0,
+      "span_lists": 11578,
+      "word_lists": 220672
+    }
+  },
+  "what": "F74 (crates/core/src/disk.rs, test `idlists`): the id fields of the span index in other forms, each segment's live documents in one segment in memory per real segment (Tantivy 0.27's bytes per field); and the store's own bytes of the id fields of both indexes. No text."
+}

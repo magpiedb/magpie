@@ -1,6 +1,6 @@
 # Design: a store of an older format opens in a newer build, with no export and import (ANU-73). Version 2.1
 
-**Status: DESIGN. Nothing of it is built. Nothing was run for it: no build, no test, no benchmark.** Date: 2026-12-02. Base: `00c2c58`. Every statement about the code names its file and function, read on that commit. Every time, size and memory number is **not measured**.
+**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B is a design: nothing of it is built.** Below, the text of version 2.1 as it was written (design date 2026-12-02); where the code differs, the "Built" notes say so. Date: 2026-12-02. Base: `00c2c58`. Every statement about the code names its file and function, read on that commit. Every time, size and memory number is **not measured**.
 
 **The document has two parts, with a hard line between them.**
 
@@ -281,7 +281,18 @@ After each gate every test is green. Timed runs: a quiet machine, AC power, back
 
 ### Gate D. The door, and the rule of the write log
 
-- **Built:** `store.json`; `door::look`; the order of `Store::open`; "a new store only in an empty folder"; the door in `open_on`, `prepare` (local first, then each round), `restore`, `Reader::open`, `Reader::update`; the record in a restore; **the flush order of the S3 restore** (`restore_locked`, `restore_done_locked`: the mark `s3-restoring` is made and flushed, with its folder, before the first download; `traces/` and the span index folder are flushed before the record is published; the removal of the mark is flushed after); L2 in `Wal::open`; the pin of Tantivy's format number; the tests that write a version into `meta.json` by hand (`tests/scores.rs`, `tests/pieces.rs`) moved to the door.
+**Built (2026-12-03, branch `t3/1ed4a46e`, F76, D250 to D254).** Where the code is not as this section says, the code is right; the differences:
+
+- **The number is 12** (schema 12, F72), not 11: the record is `{"format":"magpie-store","compat":12}`. No schema bump: the record is a new file, and no byte of an index or of a log file changed. A store made before the record is refused as "files and no store.json" (no release has one, D211).
+- **The door also reads the names in `wal/` (L2)**, so a read-only open refuses a log file of another form too, and the writer refuses it before the spool is emptied (`Wal::open` asks again).
+- **"Empty"** is a folder whose names all start with a dot (the lock file of a writer, a `.DS_Store`, the temporary file of the record) or are `s3-writer.lock` and `s3-writer.json`.
+- **A folder with the mark of a download:** the S3 writer and `restore` take it (`internals::door(dir, true)`), and the door does not read its `meta.json`: they are part of the download, which writes both again from a manifest that passed the door (an old S3 test, `a_folder_and_its_bucket`, leaves half a `meta.json` there). A record in it is still asked.
+- **`restore` asks the door on its manifest before the writer lock**, so a refused restore does not even make the folder.
+- **The probe** (`refuses_a_second_create`) is after the first manifest passed (or after the local door, on an empty prefix), as written; no test sees it: the object is deleted at once.
+- **The step hook of the restore** is `magpie_s3::testing::STEPS`; `BEFORE_CLAIM` makes the second round of `prepare` in a test. Planted bugs: `results/planted-bugs-gate-d.jsonl` (`results/gate-d/plant.py`).
+- **Not measured:** the time of one open with the door, and of 1,000 small stores opened in a row (a quiet machine: the main session).
+
+- **Built (the plan):** `store.json`; `door::look`; the order of `Store::open`; "a new store only in an empty folder"; the door in `open_on`, `prepare` (local first, then each round), `restore`, `Reader::open`, `Reader::update`; the record in a restore; **the flush order of the S3 restore** (`restore_locked`, `restore_done_locked`: the mark `s3-restoring` is made and flushed, with its folder, before the first download; `traces/` and the span index folder are flushed before the record is published; the removal of the mark is flushed after); L2 in `Wal::open`; the pin of Tantivy's format number; the tests that write a version into `meta.json` by hand (`tests/scores.rs`, `tests/pieces.rs`) moved to the door.
 - **Tests:**
   - `a_refused_open_changes_nothing`: stores with another number in the record, in the span payload, in the traces payload; an unknown field in the record. A writer open, a read-only open, `open_on`. Every file of the folder is hashed before and after: the spool and the log too. (Fails on `main`: the spool is emptied first.)
   - `a_folder_that_is_not_a_store_is_refused` (files and no record: no index is made); `a_new_store_writes_its_record_first` (a stop after the record: the next open makes the store).
@@ -297,7 +308,15 @@ After each gate every test is green. Timed runs: a quiet machine, AC power, back
 
 ### Gate F. The fixtures
 
-- **Built:** `make_fixture.rs`; the three tests; a line in the release steps: "make the fixtures at the tag, commit them, never change them". Before the tag, the tests run on fixtures of the current commit that are made in the test run.
+**Built (2026-12-03, F76, D255).** The differences:
+
+- **Three fixtures, as the brief of the gate lists them:** `testdata/stores/v12-clean`; `v12-damaged`, which is `tail` and `apart` of A4 in one (the same writes as `clean`, stopped between the two commits of the last commit, with records in the log that no commit of the span index holds, and a cut record at the end of its last log file); and `v12-newer` (`clean` with 4294967295 in its record and in both payloads, a number no build reaches, and a file in its spool). Every open path refuses `newer` and changes no byte: the core (`tests/fixtures.rs`), `magpie-server --dir`, `import` and a tenant of `--tenants-dir` (`crates/server/tests/compat.rs`), and the S3 writer on the folder (`tests/s3.rs`).
+- **The content of A4,** with one difference: the delete by user id matched, so it is committed when its call returns (L3) and the tail after it holds spans, scores and the delete by filter that matched nothing.
+- **The maker is an ignored test of `crates/core/tests/fixtures.rs`** (`make_the_fixtures`), not `examples/make_fixture.rs`: the maker and the test share one copy of the writes. The data is fixed, not drawn from the generator of the model test: `seed.json` names the case.
+- **The expected answers of `clean` and `damaged` are the same bytes** (the crash loses no accepted write), and the test checks it.
+- **Measured:** the bytes of each fixture (F76).
+
+- **Built (the plan):** `make_fixture.rs`; the three tests; a line in the release steps: "make the fixtures at the tag, commit them, never change them". Before the tag, the tests run on fixtures of the current commit that are made in the test run.
 - **Tests:** `fixtures_are_what_their_seed_makes`, `fixtures_are_not_changed`, `a_later_build_keeps_the_release_fixtures`.
 - **Planted bugs:** the maker leaves out the copies with different content; `expected-traces.jsonl` is made with `preview_chars` 200 only; the test compares counts.
 - **Measured:** the bytes of each fixture.

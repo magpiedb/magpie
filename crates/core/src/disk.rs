@@ -8,6 +8,10 @@
 //! DISK_STORE=<a COPY of a store> cargo test --release -p magpiedb --lib disk::merge_one -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::docs -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::keys -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::split -- --ignored --nocapture
+//! DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::idlists -- --ignored --nocapture
+//! DISK_STORE=<store> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::shared_w -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORD=<word> [DISK_BLOCKS=16384,262144,1048576] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture
 //! ```
 
@@ -389,6 +393,475 @@ fn docs() {
         }
         w.flush().unwrap();
     }
+}
+
+/// `DISK_STORE=<store> DISK_WORK=<folder>`: the trace-hour of every document of the span index, for the offline
+/// dictionary test on the REAL doc store blocks (F73, `results/dict-levels/dict_levels.py`, which reads the blocks
+/// from the `.store` files itself). Writes `<work>/spans.keys`, numbers only: for each segment its id (u8 length,
+/// then the 32 hex characters of the `.store` file name) and max_doc (u32 LE), then for each document 0..max_doc a u8
+/// (1 = deleted), the trace number (u64 LE, `u64::MAX` for none) and the hour of its start (i64 LE, `i64::MIN`).
+#[test]
+#[ignore]
+fn keys() {
+    let (_, st) = open();
+    let work = env("DISK_WORK");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut w = io::BufWriter::new(std::fs::File::create(Path::new(&work).join("spans.keys")).unwrap());
+    for seg in st.searcher().segment_readers() {
+        let id = seg.segment_id().uuid_string();
+        w.write_all(&[id.len() as u8]).unwrap();
+        w.write_all(id.as_bytes()).unwrap();
+        w.write_all(&seg.max_doc().to_le_bytes()).unwrap();
+        let num = seg.fast_fields().u64(f::TRACE_NUM).ok();
+        let at = seg.fast_fields().i64(f::STARTED_AT).ok();
+        for doc in 0..seg.max_doc() {
+            let num = num.as_ref().and_then(|c| c.first(doc)).unwrap_or(u64::MAX);
+            let hour = at.as_ref().and_then(|c| c.first(doc)).map_or(i64::MIN, |t| t.div_euclid(3_600_000));
+            w.write_all(&[seg.is_deleted(doc) as u8]).unwrap();
+            w.write_all(&num.to_le_bytes()).unwrap();
+            w.write_all(&hour.to_le_bytes()).unwrap();
+        }
+    }
+    w.flush().unwrap();
+}
+
+/// `DISK_STORE=<store> DISK_WORK=<folder> [DISK_OUT=<file>]`: step 0 of `docs/DESIGN-TEXTSTORE.md`, the span index
+/// split in two. For each segment, every live document is stored again through Tantivy's own `StoreWriter` (the
+/// store's level and block size) twice, into counters: whole (the control), and without `input`, `output`,
+/// `r_in_end`, `r_out_end` (the doc store of the design). The moved values go to `<work>/spans.texts` for
+/// `results/textstore/step0.py`: for each segment its id (u8 length, the 32 hex characters) and max_doc (u32 LE),
+/// then for each document a u8 (1 = deleted) and, for the input and the output, the count of values (u32 LE), each
+/// value (u32 LE length, bytes) and the end bytes (u32 LE length, bytes). That file holds the TEXT of the store:
+/// keep it out of `results/` and delete it after the run. The output: bytes and counts per segment.
+#[test]
+#[ignore]
+fn split() {
+    let (dir, st) = open();
+    let work = env("DISK_WORK");
+    std::fs::create_dir_all(&work).unwrap();
+    let fs = st.fields;
+    let spans = st.searcher();
+    let schema = spans.schema().clone();
+    let settings = spans.index().settings().clone();
+    let moved = [fs.input, fs.output, fs.r_end[0], fs.r_end[1]];
+    let mut w = io::BufWriter::with_capacity(8 << 20, std::fs::File::create(Path::new(&work).join("spans.texts")).unwrap());
+    let mut rows = Vec::new();
+    for seg in spans.segment_readers() {
+        let id = seg.segment_id().uuid_string();
+        w.write_all(&[id.len() as u8]).unwrap();
+        w.write_all(id.as_bytes()).unwrap();
+        w.write_all(&seg.max_doc().to_le_bytes()).unwrap();
+        let counts: [Arc<AtomicU64>; 2] = Default::default();
+        let mut writers: Vec<StoreWriter> = counts
+            .iter()
+            .map(|c| StoreWriter::new(io::BufWriter::new(Box::new(Count(c.clone())) as Box<dyn TerminatingWrite + Send + Sync>), settings.docstore_compression, settings.docstore_blocksize, true).unwrap())
+            .collect();
+        let store = seg.get_store_reader(2).unwrap();
+        let (mut live, mut text_bytes, mut values) = (0u64, 0u64, 0u64);
+        for doc in 0..seg.max_doc() {
+            let deleted = seg.is_deleted(doc);
+            w.write_all(&[deleted as u8]).unwrap();
+            let d: TantivyDocument = if deleted { TantivyDocument::default() } else { store.get(doc).unwrap() };
+            for which in 0..2 {
+                let vals: Vec<&str> = d.get_all([fs.input, fs.output][which]).filter_map(|v| v.as_str()).collect();
+                let end = d.get_first(fs.r_end[which]).and_then(|v| v.as_str()).unwrap_or("");
+                w.write_all(&(vals.len() as u32).to_le_bytes()).unwrap();
+                for v in &vals {
+                    w.write_all(&(v.len() as u32).to_le_bytes()).unwrap();
+                    w.write_all(str::as_bytes(v)).unwrap();
+                }
+                w.write_all(&(end.len() as u32).to_le_bytes()).unwrap();
+                w.write_all(str::as_bytes(end)).unwrap();
+                text_bytes += vals.iter().map(|v| v.len() as u64).sum::<u64>() + end.len() as u64;
+                values += vals.len() as u64;
+            }
+            if deleted {
+                continue;
+            }
+            live += 1;
+            let mut rest = TantivyDocument::default();
+            for (field, value) in d.field_values().filter(|(f, _)| !moved.contains(f)) {
+                rest.add_field_value(field, value);
+            }
+            writers[0].store(&d, &schema).unwrap();
+            writers[1].store(&rest, &schema).unwrap();
+        }
+        writers.into_iter().for_each(|x| x.close().unwrap());
+        rows.push(json!({
+            "segment": id, "max_doc": seg.max_doc(), "live_docs": live, "text_values": values, "text_bytes": text_bytes,
+            "whole_docs_stored_again": counts[0].load(Ordering::Relaxed), "docs_without_texts_stored_again": counts[1].load(Ordering::Relaxed),
+        }));
+    }
+    w.flush().unwrap();
+    out(&json!({
+        "what": "Step 0 of docs/DESIGN-TEXTSTORE.md (crates/core/src/disk.rs, test `split`): each live span document stored again through Tantivy's StoreWriter with the store's own settings, whole and without input, output, r_in_end, r_out_end, per segment. Bytes and counts; the moved values are in a work file that is not a result.",
+        "store": dir, "zstd_and_block": format!("{:?} {}", settings.docstore_compression, settings.docstore_blocksize), "segments": rows,
+    }));
+}
+
+/// One segment in memory made from `docs` with `schema` (zstd 9 in blocks of 1 MiB, as the span index), and
+/// Tantivy's space usage of it (`usage`). For the byte tests of F74.
+fn small_index(schema: &tantivy::schema::Schema, docs: Vec<TantivyDocument>) -> Value {
+    let settings = tantivy::IndexSettings { docstore_compression: Compressor::Zstd(ZstdCompressor { compression_level: Some(9) }), docstore_blocksize: 1 << 20, ..Default::default() };
+    let mut w = tantivy::Index::builder().schema(schema.clone()).settings(settings).single_segment_index_writer(tantivy::directory::RamDirectory::create(), 64 << 20).unwrap();
+    for d in docs {
+        w.add_document(d).unwrap();
+    }
+    usage(&w.finalize().unwrap().reader().unwrap().searcher())
+}
+
+/// A hash of 64 bits for the byte tests of F74 (std's SipHash with its fixed keys: the same in one build; a product
+/// would need a hash named for ever). Only the SIZE of a word list of such numbers is measured with it.
+fn hash64(parts: &[&str]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    parts.iter().for_each(|p| p.hash(&mut h));
+    h.finish()
+}
+
+/// Sum of a per-field map of `usage` for some fields.
+fn of_fields(u: &Value, kind: &str, names: &[&str]) -> u64 {
+    names.iter().map(|n| u[kind][*n].as_u64().unwrap_or(0)).sum()
+}
+
+/// `DISK_STORE=<store> [DISK_OUT=<file>]`: F74, the word lists of the ids. For each segment of the span index, its
+/// live documents' `trace_id`, `span_id` and `parent_span_id` are put into one segment in memory, in each of these
+/// forms, and Tantivy says the bytes of each field: the terms as today (`raw`, Basic; the control of the store's own
+/// word list and span list), the column alone (no terms), a term of a 64-bit hash, a term of a 64-bit hash of the
+/// pair (trace id, span id), the span id as a number when it is 16 hex characters. Also the spans per trace (what a
+/// look-up by the trace and a column costs), and the store's own bytes of every id field of both indexes. No text.
+#[test]
+#[ignore]
+fn idlists() {
+    use tantivy::schema::{IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions};
+    let (dir, st) = open();
+    let fs = st.fields;
+    let (spans, traces) = st.both();
+    let mut b = Schema::builder();
+    let terms = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("raw").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
+    let span_term = b.add_text_field("span_term", terms.clone());
+    let span_col = b.add_text_field("span_col", TextOptions::default().set_fast("raw"));
+    let span_hash = b.add_u64_field("span_hash", NumericOptions::default().set_indexed());
+    let pair_hash = b.add_u64_field("pair_hash", NumericOptions::default().set_indexed());
+    let span_hex = b.add_u64_field("span_hex", NumericOptions::default().set_indexed());
+    let trace_term = b.add_text_field("trace_term", terms.clone());
+    let trace_hash = b.add_u64_field("trace_hash", NumericOptions::default().set_indexed());
+    let parent_term = b.add_text_field("parent_term", terms);
+    let schema = b.build();
+    let names = ["span_term", "span_col", "span_hash", "pair_hash", "span_hex", "trace_term", "trace_hash", "parent_term"];
+    let mut totals: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut not_hex, mut docs_all) = (0u64, 0u64);
+    let mut per_trace: HashMap<String, u64> = HashMap::new();
+    for seg in spans.segment_readers() {
+        let store = seg.get_store_reader(2).unwrap();
+        let mut docs = Vec::new();
+        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+            let d: TantivyDocument = store.get(doc).unwrap();
+            let text = |field| d.get_first(field).and_then(|v| v.as_str()).map(str::to_string);
+            let (t, s, p) = (text(fs.trace_id).unwrap_or_default(), text(fs.span_id).unwrap_or_default(), text(fs.parent_span_id));
+            let mut n = TantivyDocument::default();
+            n.add_text(span_term, &s);
+            n.add_text(span_col, &s);
+            n.add_u64(span_hash, hash64(&[&s]));
+            n.add_u64(pair_hash, hash64(&[&t, &s]));
+            let hex = (s.len() == 16 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).then(|| u64::from_str_radix(&s, 16).ok()).flatten();
+            not_hex += hex.is_none() as u64;
+            n.add_u64(span_hex, hex.unwrap_or_else(|| hash64(&[&s])));
+            n.add_text(trace_term, &t);
+            n.add_u64(trace_hash, hash64(&[&t]));
+            if let Some(p) = p {
+                n.add_text(parent_term, &p);
+            }
+            *per_trace.entry(t).or_insert(0) += 1;
+            docs.push(n);
+        }
+        docs_all += docs.len() as u64;
+        let u = small_index(&schema, docs);
+        for name in names {
+            for kind in ["word_lists", "span_lists", "columns", "positions"] {
+                *totals.entry(format!("{name}.{kind}")).or_insert(0) += u[kind][name].as_u64().unwrap_or(0);
+            }
+        }
+    }
+    let mut sizes: Vec<u64> = per_trace.into_values().collect();
+    let own = |s: &Searcher, names: &[&str]| -> Value {
+        let u = usage(s);
+        names.iter().map(|n| (n.to_string(), json!({"word_lists": of_fields(&u, "word_lists", &[n]), "span_lists": of_fields(&u, "span_lists", &[n]), "columns": of_fields(&u, "columns", &[n]), "positions": of_fields(&u, "positions", &[n])}))).collect::<Map<String, Value>>().into()
+    };
+    sizes.sort_unstable();
+    out(&json!({
+        "what": "F74 (crates/core/src/disk.rs, test `idlists`): the id fields of the span index in other forms, each segment's live documents in one segment in memory per real segment (Tantivy 0.27's bytes per field); and the store's own bytes of the id fields of both indexes. No text.",
+        "store": dir, "live_spans": docs_all, "span_ids_not_16_hex": not_hex,
+        "forms": totals,
+        "spans_per_trace": {"traces": sizes.len(), "mean": docs_all as f64 / sizes.len().max(1) as f64, "p50": sizes.get(sizes.len() / 2), "p99": sizes.get(sizes.len() * 99 / 100), "max": sizes.last()},
+        "store_span_index": own(&spans, &["span_id", "trace_id", "parent_span_id", "user_id", "session_id", "name", "kind", "model", "r_piece"]),
+        "store_traces_index": own(&traces, &["tr_id", "trace_id", "tr_root_span_id", "tr_user", "tr_session", "tr_name", "tr_facts", "sc_span_id", "ss_id"]),
+    }));
+}
+
+/// A VInt (7 bits a byte) into `out`.
+fn vint(mut n: u64, out: &mut Vec<u8>) {
+    while n >= 0x80 {
+        out.push((n as u8 & 0x7F) | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// `DISK_STORE=<store with pieces> [DISK_OUT=<file>]`: F74, Experiment B offline: W (`w_in`, `w_out`) shared, against
+/// today's W. Two exact forms, each built per real segment as one segment in memory (Tantivy's bytes):
+/// H1, per trace and hour: one document per (trace number, hour of the start) of the spans with W in the segment, its
+/// words the union of their W (`gw_in`, `gw_out`, Basic), and a stored blob: the members (VInt deltas of doc ids), then
+/// for each word of the group in word order its members, as a bitmap or a VInt list, whichever is smaller.
+/// H2, per pointed piece: one document per piece that a pointer names (`r_piece`), its words the words of the piece
+/// (the plain analyzer on the owner's value), the piece number as a column; who points to it is `r_piece`, which
+/// the store has already; the field of the pointer is in the recipe columns.
+/// Checks: H2 covers W (every word of W of a span is a word of one of its pointed pieces of that field; counted).
+/// Read counts for sample words (the 10 most common words of W, 10 in the middle, 10 rare; hashes only).
+#[test]
+#[ignore]
+fn shared_w() {
+    use std::collections::{HashSet};
+    use tantivy::schema::{BytesOptions, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions};
+    use tantivy::{DocSet, TERMINATED};
+    let (dir, st) = open();
+    let fs = st.fields;
+    let spans = st.searcher();
+    let segs = spans.segment_readers();
+    let mut an = crate::tokenizer::analyzer();
+    // Words: one id each, over all segments.
+    let mut ids: HashMap<Vec<u8>, u32> = HashMap::new();
+    let id_of = |w: &[u8], ids: &mut HashMap<Vec<u8>, u32>| -> u32 {
+        let n = ids.len() as u32;
+        *ids.entry(w.to_vec()).or_insert(n)
+    };
+    // 1. The pointed pieces and how many spans point to each.
+    let mut pointed: HashMap<u64, u64> = HashMap::new();
+    for seg in segs {
+        let inv = seg.inverted_index(fs.r_piece).unwrap();
+        let mut s = inv.terms().stream().unwrap();
+        while s.advance() {
+            let n = u64::from_be_bytes(s.key().try_into().expect("a u64 term"));
+            *pointed.entry(n).or_insert(0) += s.value().doc_freq as u64;
+        }
+    }
+    // 2. The words of each pointed piece, from its owner's value; per segment the documents of H2.
+    let mut piece_words: HashMap<u64, Vec<u32>> = HashMap::new();
+    let mut piece_owner: HashMap<u64, (u32, u32)> = HashMap::new();
+    let mut b = Schema::builder();
+    let words = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("whitespace").set_fieldnorms(false).set_index_option(IndexRecordOption::Basic));
+    let pw = b.add_text_field("pw", words.clone());
+    let pn = b.add_u64_field("pn", NumericOptions::default().set_fast());
+    let gw = [b.add_text_field("gw_in", words.clone()), b.add_text_field("gw_out", words)];
+    let gm = b.add_bytes_field("gm", BytesOptions::default().set_stored());
+    let schema = b.build();
+    let mut h2 = (0u64, 0u64, 0u64, 0u64); // word lists, span lists, columns, documents
+    for (ord, seg) in segs.iter().enumerate() {
+        let store = seg.get_store_reader(2).unwrap();
+        let cols = [seg.fast_fields().u64(f::PIECE_COLUMNS[0]).unwrap(), seg.fast_fields().u64(f::PIECE_COLUMNS[1]).unwrap()];
+        let mut docs = Vec::new();
+        for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+            let own: [Vec<u64>; 2] = [0, 1].map(|w| cols[w].values_for_doc(doc).flat_map(crate::cut::run_of).collect());
+            if !own.iter().flatten().any(|n| pointed.contains_key(n)) {
+                continue;
+            }
+            let d: TantivyDocument = store.get(doc).unwrap();
+            for which in 0..2 {
+                if own[which].is_empty() {
+                    continue; // a whole text: it owns no piece
+                }
+                let vals: Vec<&str> = d.get_all([fs.input, fs.output][which]).filter_map(|v| v.as_str()).filter(|v| !v.is_empty()).collect();
+                assert_eq!(vals.len(), own[which].len(), "a value for each own piece");
+                for (v, n) in vals.iter().zip(&own[which]) {
+                    if !pointed.contains_key(n) {
+                        continue;
+                    }
+                    let mut set: Vec<u32> = Vec::new();
+                    let mut joined = String::new();
+                    let mut ts = an.token_stream(v);
+                    let mut seen = HashSet::new();
+                    while ts.advance() {
+                        let t = ts.token().text.clone();
+                        if seen.insert(t.clone()) {
+                            set.push(id_of(t.as_bytes(), &mut ids));
+                            joined.push_str(&t);
+                            joined.push(' ');
+                        }
+                    }
+                    piece_words.insert(*n, set);
+                    piece_owner.insert(*n, (ord as u32, doc));
+                    let mut p = TantivyDocument::default();
+                    p.add_text(pw, &joined);
+                    p.add_u64(pn, *n);
+                    docs.push(p);
+                }
+            }
+        }
+        h2.3 += docs.len() as u64;
+        let u = small_index(&schema, docs);
+        (h2.0, h2.1, h2.2) = (h2.0 + of_fields(&u, "word_lists", &["pw"]), h2.1 + of_fields(&u, "span_lists", &["pw"]), h2.2 + of_fields(&u, "columns", &["pn"]));
+    }
+    // 3. Today's W, H1, and the check that H2 covers W.
+    let mut today = (0u64, 0u64, 0u64); // word lists, span lists, postings entries
+    let mut h1 = (0u64, 0u64, 0u64, 0u64, 0u64); // word lists, span lists, stored, groups, blob bytes before packing
+    let mut not_covered = 0u64;
+    let mut df: HashMap<(usize, u32), u64> = HashMap::new(); // (field, word) -> spans with it in W
+    let mut groups_of: HashMap<(usize, u32), u64> = HashMap::new(); // (field, word) -> groups with it
+    let mut members_read: HashMap<(usize, u32), u64> = HashMap::new(); // (field, word) -> members of those groups
+    let u_store = usage(&spans);
+    today.0 = of_fields(&u_store, "word_lists", &["w_in", "w_out"]);
+    today.1 = of_fields(&u_store, "span_lists", &["w_in", "w_out"]);
+    for seg in segs {
+        let num = seg.fast_fields().u64(f::TRACE_NUM).unwrap();
+        let at = seg.fast_fields().i64(f::STARTED_AT).unwrap();
+        let p_cols = [seg.fast_fields().u64(f::PIECE_COLUMNS[0]).unwrap(), seg.fast_fields().u64(f::PIECE_COLUMNS[1]).unwrap()];
+        let r_cols = [seg.fast_fields().u64(f::PIECE_COLUMNS[4]).unwrap(), seg.fast_fields().u64(f::PIECE_COLUMNS[5]).unwrap()];
+        // doc -> words of its W, per field
+        let mut w_of: HashMap<u32, [Vec<u32>; 2]> = HashMap::new();
+        for which in 0..2 {
+            let inv = seg.inverted_index(fs.w[which]).unwrap();
+            let mut s = inv.terms().stream().unwrap();
+            while s.advance() {
+                let id = id_of(s.key(), &mut ids);
+                let mut p = inv.read_postings_from_terminfo(s.value(), IndexRecordOption::Basic).unwrap();
+                let mut doc = p.doc();
+                while doc != TERMINATED {
+                    if !seg.is_deleted(doc) {
+                        w_of.entry(doc).or_default()[which].push(id);
+                        today.2 += 1;
+                        *df.entry((which, id)).or_insert(0) += 1;
+                    }
+                    doc = p.advance();
+                }
+            }
+        }
+        // H2 covers W: each word of W(E, field) is a word of a pointed piece of E's recipe of that field.
+        for (doc, ws) in &w_of {
+            for which in 0..2 {
+                if ws[which].is_empty() {
+                    continue;
+                }
+                let own: HashSet<u64> = p_cols[which].values_for_doc(*doc).flat_map(crate::cut::run_of).collect();
+                let mut cover: HashSet<u32> = HashSet::new();
+                for n in r_cols[which].values_for_doc(*doc).flat_map(crate::cut::run_of).filter(|n| !own.contains(n)) {
+                    cover.extend(piece_words.get(&n).into_iter().flatten().copied());
+                }
+                not_covered += ws[which].iter().filter(|w| !cover.contains(w)).count() as u64;
+            }
+        }
+        // H1: the groups of this segment.
+        let mut groups: BTreeMap<(u64, i64), Vec<u32>> = BTreeMap::new();
+        for doc in w_of.keys() {
+            let key = (num.first(*doc).unwrap_or(u64::MAX), at.first(*doc).map_or(i64::MIN, |t| t.div_euclid(3_600_000)));
+            groups.entry(key).or_default().push(*doc);
+        }
+        let mut word_text: HashMap<u32, Vec<u8>> = HashMap::new();
+        for (w, id) in &ids {
+            word_text.insert(*id, w.clone());
+        }
+        let mut docs = Vec::new();
+        for members in groups.values_mut() {
+            members.sort_unstable();
+            let m = members.len();
+            let mut blob = Vec::new();
+            vint(m as u64, &mut blob);
+            let mut last = 0u32;
+            for d in members.iter() {
+                vint((d - last) as u64, &mut blob);
+                last = *d;
+            }
+            let mut g = TantivyDocument::default();
+            for which in 0..2 {
+                let mut by_word: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+                for (i, d) in members.iter().enumerate() {
+                    for w in &w_of[d][which] {
+                        by_word.entry(*w).or_default().push(i as u32);
+                    }
+                }
+                let mut joined = Vec::new();
+                for (w, list) in &by_word {
+                    joined.extend_from_slice(&word_text[w]);
+                    joined.push(b' ');
+                    *groups_of.entry((which, *w)).or_insert(0) += 1;
+                    *members_read.entry((which, *w)).or_insert(0) += m as u64;
+                    let mut l = Vec::new();
+                    let mut prev = 0u32;
+                    for i in list {
+                        vint((i - prev) as u64, &mut l);
+                        prev = *i;
+                    }
+                    let bitmap = m.div_ceil(8);
+                    if bitmap < l.len() {
+                        blob.push(1);
+                        let mut bits = vec![0u8; bitmap];
+                        list.iter().for_each(|i| bits[*i as usize / 8] |= 1 << (i % 8));
+                        blob.extend(bits);
+                    } else {
+                        blob.push(0);
+                        vint(list.len() as u64, &mut blob);
+                        blob.extend(l);
+                    }
+                }
+                if !joined.is_empty() {
+                    g.add_text(gw[which], String::from_utf8(joined).unwrap());
+                }
+            }
+            h1.4 += blob.len() as u64;
+            g.add_bytes(gm, &blob);
+            docs.push(g);
+        }
+        h1.3 += docs.len() as u64;
+        let u = small_index(&schema, docs);
+        h1.0 += of_fields(&u, "word_lists", &["gw_in", "gw_out"]);
+        h1.1 += of_fields(&u, "span_lists", &["gw_in", "gw_out"]);
+        h1.2 += u["stored_docs"]["blocks"].as_u64().unwrap() + u["stored_docs"]["places_of_blocks"].as_u64().unwrap();
+    }
+    // 4. Read counts for sample words.
+    let mut by_df: Vec<((usize, u32), u64)> = df.iter().map(|(k, v)| (*k, *v)).collect();
+    by_df.sort_by_key(|(k, v)| (std::cmp::Reverse(*v), *k));
+    let n = by_df.len();
+    let pick = |range: std::ops::Range<usize>| -> Vec<(usize, u32)> { by_df[range.start.min(n)..range.end.min(n)].iter().map(|x| x.0).collect() };
+    let classes = [("most_common", pick(0..10)), ("middle", pick(n / 2..n / 2 + 10)), ("rare", pick(n.saturating_sub(10)..n))];
+    let mut text_of: HashMap<u32, Vec<u8>> = HashMap::new();
+    for (w, id) in &ids {
+        text_of.insert(*id, w.clone());
+    }
+    let mut samples = Map::new();
+    for (name, words) in classes {
+        let (mut t_today, mut t_groups, mut t_members, mut t_pieces, mut t_rpiece, mut t_owners) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut hashes = Vec::new();
+        for key in &words {
+            hashes.push(format!("{:016x}", hash64(&[&String::from_utf8_lossy(&text_of[&key.1])])));
+            t_today += df[key];
+            t_groups += groups_of.get(key).copied().unwrap_or(0);
+            t_members += members_read.get(key).copied().unwrap_or(0);
+            let mut owners = HashSet::new();
+            for (p, ws) in &piece_words {
+                if ws.contains(&key.1) {
+                    t_pieces += 1;
+                    t_rpiece += pointed[p];
+                    owners.insert(piece_owner[p]);
+                }
+            }
+            t_owners += owners.len() as u64;
+        }
+        samples.insert(name.into(), json!({
+            "words": words.len(), "word_hashes": hashes,
+            "today_w_entries": t_today,
+            "h1_groups": t_groups, "h1_members_decoded": t_members,
+            "h2_piece_documents": t_pieces, "h2_r_piece_entries": t_rpiece,
+            "no_w_owner_documents_to_read_positions": t_owners,
+        }));
+    }
+    out(&json!({
+        "what": "F74, Experiment B offline (crates/core/src/disk.rs, test `shared_w`): W shared per trace and hour (H1, exact membership in a stored blob) and per pointed piece (H2, membership by r_piece), each built per real segment as one segment in memory with zstd 9 / 1 MiB (Tantivy 0.27's bytes); today's W from the store. Read counts per class of sample words (sums over the class; hashes, not words). No text.",
+        "store": dir,
+        "today_w": {"word_lists": today.0, "span_lists": today.1, "bytes": today.0 + today.1, "entries": today.2},
+        "h1_per_trace_hour": {"groups": h1.3, "word_lists": h1.0, "span_lists": h1.1, "stored_membership": h1.2, "membership_before_packing": h1.4, "bytes": h1.0 + h1.1 + h1.2},
+        "h2_per_pointed_piece": {"pointed_pieces": pointed.len(), "piece_documents": h2.3, "word_lists": h2.0, "span_lists": h2.1, "columns": h2.2, "bytes": h2.0 + h2.1 + h2.2},
+        "h2_covers_w": {"words_of_w_not_in_a_pointed_piece": not_covered},
+        "samples": samples,
+    }));
 }
 
 /// The blocks of the live documents of one segment, by Tantivy's rule (as `Blocks`): for each document, in order,

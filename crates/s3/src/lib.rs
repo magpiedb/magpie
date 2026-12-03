@@ -53,6 +53,32 @@ pub(crate) fn plant(_bug: &str) -> bool {
     false
 }
 
+/// Hooks for the tests of `crates/server/tests/s3.rs`. Not an API: nothing outside this repo may use them.
+#[doc(hidden)]
+pub mod testing {
+    use std::sync::Mutex;
+
+    /// While a test holds `Some` here, `restore` notes each of its steps in order (the test of its flush order).
+    pub static STEPS: Mutex<Option<Vec<&'static str>>> = Mutex::new(None);
+    /// Run once by `prepare`, right before it makes its claim: a test makes that number first, so that `prepare`
+    /// goes into a second round.
+    #[allow(clippy::type_complexity)]
+    pub static BEFORE_CLAIM: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+    pub(crate) fn step(s: &'static str) {
+        if let Some(v) = STEPS.lock().unwrap().as_mut() {
+            v.push(s);
+        }
+    }
+
+    pub(crate) fn before_claim() {
+        let f = BEFORE_CLAIM.lock().unwrap().take();
+        if let Some(f) = f {
+            f();
+        }
+    }
+}
+
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -91,6 +117,15 @@ pub struct Manifest {
 impl Manifest {
     pub fn point(&self) -> CommitPoint {
         CommitPoint { wal_seq: self.wal_seq, spans_meta: self.spans_meta.clone().into_bytes(), traces_meta: self.traces_meta.clone().into_bytes() }
+    }
+
+    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3): both `meta.json` must hold this build's compatibility
+    /// number. Asked before a manifest is downloaded, claimed or shown to a reader.
+    pub fn check(&self, url: &str) -> Res<()> {
+        for (meta, which) in [(&self.spans_meta, "the span index"), (&self.traces_meta, "the traces index")] {
+            magpiedb::internals::check_commit(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n))?;
+        }
+        Ok(())
     }
 
     /// Bytes of the files and of the two `meta.json`.
@@ -203,7 +238,8 @@ impl Bucket {
 
     /// Makes manifest `m.n`, only if the bucket has no object with that number (`If-None-Match: *`). False:
     /// it has one, so another writer made that number.
-    pub(crate) fn put_manifest(&self, m: &Manifest) -> Res<bool> {
+    #[doc(hidden)] // for the tests: a manifest of another build
+    pub fn put_manifest(&self, m: &Manifest) -> Res<bool> {
         let mode = if plant("no-if-none-match") { PutMode::Overwrite } else { PutMode::Create };
         match self.block(self.s3.put_opts(&self.manifest_key(m.n), serde_json::to_vec(m)?.into(), PutOptions { mode, ..Default::default() })) {
             Ok(_) => Ok(true),

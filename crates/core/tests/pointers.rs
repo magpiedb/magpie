@@ -251,27 +251,33 @@ fn exhaustion_survives_a_reopen() -> Result<()> {
 }
 
 /// V3: the numbers run out just when an owner with a pointed input is written again with the same input and a new
-/// output: the option acts as off (no text is kept before gate 3c), row 1 finds its input POINTED: the hour is rebuilt,
-/// and the span that points is written whole. `get_span`, the export, every search kind, a purge: the control's.
+/// output. The kept text is in reach (gate 3c): the new output needs one number and two are left, but the guard of
+/// the numbers counts every piece of the span BEFORE anything of it is kept (3.5, step 1): the option acts as off,
+/// no text is kept, row 1 finds the input POINTED: the hour is rebuilt, and the span that points is written whole.
+/// `get_span`, the export, every search kind, a purge: the control's.
 #[test]
 fn kept_owner_at_piece_number_exhaustion() -> Result<()> {
     let dirs = [dir("v3-pieces"), dir("v3-control")];
     let input = words("own", 1500);
     let p_text = format!("{input}{}", words("p", 40));
     let pieces = |t: &str| internals::Cutter::new(internals::TARGET).cut(t).pieces.len() as u64;
-    // O and P fit under 2^56; the new version of O (its input and a long output) does not.
-    let room = pieces(&input) + pieces(&p_text) + 2;
-    assert!(pieces(&input) + pieces(&words("new", 3000)) > room);
+    // O and P fit under 2^56 (the guard counts every piece of a span; P takes numbers for its own pieces only); the
+    // numbers left after them are enough for the new output of O (one piece), not for its input and output.
+    let new = words("new", 60);
+    let room = pieces(&input) + pieces(&p_text);
+    assert_eq!(pieces(&new), 1);
     testing::NEXT_PIECE.set(MAX_PIECE - room);
     let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
     testing::NEXT_PIECE.set(0);
     both(&stores, &[sp("t", "O", 1_000, &input, "short"), sp("t", "P", 1_100, &p_text, "")], false)?;
     assert!(piece_row(&stores[0], "t", "P")?.pointers.len() >= 2, "P points to the input of O");
-    both(&stores, &[sp("t", "O", 1_000, &input, &words("new", 3000))], true)?;
+    let left = MAX_PIECE - next_piece(&dirs[0])[0];
+    assert!(left >= pieces(&new) && left < pieces(&input) + pieces(&new), "a kept input would be in reach: {left} numbers left");
+    both(&stores, &[sp("t", "O", 1_000, &input, &new)], true)?;
     let c = testing::piece_counts(&stores[0]);
-    // the counter moved to 2^56; the old input was POINTED (row 1): its hour is dirty, so the new texts of O went to
-    // the dirty hour (the rebuild writes them whole)
-    assert!(next_piece(&dirs[0])[0] == MAX_PIECE && c[16] == 1 && c[19] == 2, "the numbers ran out, a hard case of row 1: {c:?}");
+    // the counter moved to 2^56; nothing was kept; the old input was POINTED (row 1): its hour is dirty, so the new
+    // texts of O went to the dirty hour (the rebuild writes them whole)
+    assert!(next_piece(&dirs[0])[0] == MAX_PIECE && c[20] == 0 && c[16] == 1 && c[19] == 2, "the numbers ran out, no text kept, a hard case of row 1: {c:?}");
     assert_eq!(testing::rebuild_counts(&stores[0])[1], 1, "the hour was rebuilt");
     let finds = vec![Text::phrase("ownw3 ownw4 ownw5"), Text::contains("wnw29"), Text::prefix("neww29"), Text::words("pw3 ownw2")];
     check(&stores, "after the numbers ran out", &finds)?;
@@ -441,7 +447,10 @@ fn a_long_live_run_and_a_dead_run_with_a_larger_start() -> Result<()> {
 /// 3.3: an equal hash is not an equal piece. A test hook gives two unequal pieces of one length one hash. In one batch
 /// the bytes are compared: two pieces (the second is own, counted). Over two batches the hash is trusted: the second
 /// span points to the first piece, and reads ITS bytes (identity by chance, written down here). Unequal lengths: two
-/// pieces.
+/// pieces. The same for the hash of a text (gate 3c): two unequal texts whose pieces have one hash have one hash. In
+/// one batch the old text is in memory and compared: not kept (counted), the owner's hour is a hard case. Over two
+/// batches the hash is trusted: the text is kept, and the span that points to it reads the bytes that came (written
+/// down here). Unequal lengths: two texts.
 #[test]
 fn an_equal_hash_is_not_an_equal_piece() -> Result<()> {
     fn hook(b: &[u8]) -> Option<u128> {
@@ -463,6 +472,28 @@ fn an_equal_hash_is_not_an_equal_piece() -> Result<()> {
     st.commit()?;
     assert_eq!(piece_row(&st, "t", "w")?.pointers.len(), 1, "over two batches: a pointer");
     assert_eq!(st.get_span("t", "w")?.unwrap().input, t1, "identity by chance: the span reads the bytes of the first piece");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    // The hash of a text: t1 and t2 are one piece each, with one hash: one hash of the text.
+    testing::PIECE_HASH.set(Some(hook));
+    let st = Store::open(&d, Options { pieces: true, ..manual() })?;
+    testing::PIECE_HASH.set(None);
+    st.upsert(vec![sp("u", "O", 1, &t1, ""), sp("u", "P", 2, &t1, ""), sp("u", "O", 1, &t2, "one batch")])?;
+    st.commit()?;
+    let c = testing::piece_counts(&st);
+    assert_eq!((c[20], c[22], c[16], testing::rebuild_counts(&st)[1]), (0, 1, 1, 1), "one batch: the old text is compared: not kept, a hard case: {c:?}");
+    assert_eq!((st.get_span("u", "O")?.unwrap().input, st.get_span("u", "P")?.unwrap().input), (t2.clone(), t1.clone()));
+    st.upsert(vec![sp("v", "O", 1, &t1, ""), sp("v", "P", 2, &t1, "")])?;
+    st.commit()?;
+    st.upsert(vec![sp("v", "O", 1, &t2, "two batches")])?;
+    st.commit()?;
+    assert_eq!(testing::piece_counts(&st)[20], 1, "over two batches the hash of the text is trusted: kept");
+    assert_eq!((st.get_span("v", "O")?.unwrap().input, st.get_span("v", "P")?.unwrap().input), (t2.clone(), t2.clone()), "identity by chance: the span that points reads the bytes that came");
+    st.upsert(vec![sp("v", "O", 1, &t3, "unequal lengths")])?;
+    st.commit()?;
+    let c = testing::piece_counts(&st);
+    assert_eq!((c[20], c[22], c[16]), (1, 1, 2), "unequal lengths: another hash, not kept, a hard case: {c:?}");
+    assert_eq!(st.get_span("v", "O")?.unwrap().input, t3);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
@@ -500,20 +531,38 @@ fn two_copies_of_one_span_id_and_an_upsert() -> Result<()> {
     close(stores, dirs)
 }
 
-/// The parent pattern (4.3): a parent written at its start, children that point to its input, the parent written
-/// again at its end with the same input and an output. Before gate 3c no text is kept: a hard case of row 1, one
-/// rebuild, and the hour is PLAIN.
+/// The parent pattern (4.3, gate 3c): a parent written at its start, children that point to its input, the parent
+/// written again at its end with the same input and an output: its input keeps its part (3.6), no hard case, no
+/// rebuild, and the children still point to it. Then each child is written again at its end with the same input (a
+/// text with pointers, W and stitches: all of it made again) and its answer: kept too. Before gate 3c the first
+/// update was a hard case of row 1, one rebuild, and the hour was PLAIN.
 #[test]
 fn the_parent_pattern() -> Result<()> {
     let (stores, dirs) = two("parent", &manual())?;
     let task = words("task", 400);
+    let child = |i: usize| format!("{task}{}", words(&format!("c{i}"), 50));
     both(&stores, &[sp("t", "root", 1_000, &task, "")], true)?;
-    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), 1_100 + i, &format!("{task}{}", words(&format!("c{i}"), 50)), &words(&format!("r{i}"), 60))).collect::<Vec<_>>(), true)?;
+    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), 1_100 + i as i64, &child(i), "")).collect::<Vec<_>>(), true)?;
+    let input = piece_row(&stores[0], "t", "root")?.texts[0].clone();
     both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80))], true)?;
     let c = testing::piece_counts(&stores[0]);
-    assert_eq!((c[16], testing::rebuild_counts(&stores[0])[1]), (1, 1), "row 1, one rebuild: {c:?}");
-    assert!(testing::pieces_of(&stores[0])?.iter().all(whole), "the hour is PLAIN");
-    check(&stores, "the parent pattern", &[Text::phrase("taskw3 taskw4"), Text::words("c2w4"), Text::prefix("donew7")])?;
+    assert_eq!((c[20], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 0, 0, 0), "the input kept: no hard case, no rebuild: {c:?}");
+    assert_eq!(piece_row(&stores[0], "t", "root")?.texts[0], input, "the input keeps its part: the same numbers and values");
+    let seen = check(&stores, "the parent pattern", &[Text::phrase("taskw3 taskw4"), Text::words("c2w4"), Text::prefix("donew7")])?;
+    assert!(seen[1] >= 3, "the children still point to the input of the root: {seen:?}");
+    // The children at their end: the same input (with pointers), an answer.
+    let before = testing::pieces_of(&stores[0])?;
+    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), 1_100 + i as i64, &child(i), &words(&format!("r{i}"), 60))).collect::<Vec<_>>(), true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[16], testing::rebuild_counts(&stores[0])[1]), (4, 0, 0), "three inputs with pointers kept: {c:?}");
+    for i in 0..3 {
+        let id = format!("child{i}");
+        let (a, b) = (before.iter().find(|p| p.span_id == id).unwrap(), piece_row(&stores[0], "t", &id)?);
+        assert!(b.texts[0].has_recipe && !b.texts[0].own.is_empty() && !b.texts[0].words.is_empty() && !b.texts[0].stitches.is_empty(), "{id}: own pieces, pointers, W, a stitch");
+        assert_eq!(a.texts[0], b.texts[0], "{id}: the same part of the document: numbers, recipe, values, W, stitches");
+    }
+    let seen = check(&stores, "the children at their end", &[Text::phrase("taskw3 taskw4"), Text::phrase("c1w49 taskw0"), Text::words("c2w4 r1w3"), Text::prefix("donew7")])?;
+    assert!(seen[1] >= 3 && seen[4] >= 3, "pointers and stitches: {seen:?}");
     close(stores, dirs)
 }
 
@@ -537,7 +586,7 @@ fn row_2_after_a_reopen() -> Result<()> {
 }
 
 /// Two upserts of one span in one commit, the hour dirty (planted bug 7 of change 3b-2). The first upsert of the
-/// owner O, which P points to, is a hard case of row 1: its hour is dirty, and O's new version is written to the
+/// owner O, which P points to, with a changed input, is a hard case of row 1: its hour is dirty, and O's new version is written to the
 /// dirty hour (not planned: its piece part is not known). The second upsert of O finds that pending version: it
 /// went to a dirty hour, so it is neither row 1 nor row 2: it is NOT looked up in the index as an old committed
 /// version (that look finds the version of the last commit, which the first upsert has replaced already). One hard
@@ -549,8 +598,9 @@ fn a_pending_version_of_a_dirty_hour_is_not_looked_up() -> Result<()> {
     let p = format!("{a}{}", words("p", 30));
     both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, "")], false)?;
     let before = testing::piece_counts(&stores[0]);
+    // The first upsert changes the input (a text that did not change keeps its part since gate 3c: no hard case).
     for st in &stores {
-        st.upsert(vec![sp("t", "O", 1_000, &a, "one")])?;
+        st.upsert(vec![sp("t", "O", 1_000, &words("b", 300), "one")])?;
         st.upsert(vec![sp("t", "O", 1_000, &a, "two")])?;
         st.commit()?;
     }
@@ -787,5 +837,229 @@ fn a_stored_preview_after_an_own_han_start() -> Result<()> {
     assert!(page.spans.iter().any(|s| s.span_id == "P"));
     assert_eq!(testing::owner_counts(&stores[0])[3] - before[3], 0, "a page with previews of 200 characters reads no owner");
     check(&stores, "a Han start and a pointer", &[Text::words(&han(5, 3))])?;
+    close(stores, dirs)
+}
+
+/// 3.6 and 4.1: a retry by `upsert` with the same texts keeps both, in a commit of its own and in the batch of the old
+/// version (where the old text is in memory and its bytes are compared); a text of pointers only has no own run: it is
+/// planned again, to the same part. Then an owner whose output repeats its input (a pointer to the span itself) is
+/// written again with a new input and the same output: the output's trial fails (its pointers named the old input,
+/// which is lost), so it is planned again; the texts are right.
+#[test]
+fn a_retry_keeps_every_text() -> Result<()> {
+    let (stores, dirs) = two("retry", &manual())?;
+    let (a, b) = (words("a", 900), words("b", 900));
+    both(&stores, &[sp("t", "O", 1_000, &a, &b), sp("t", "P", 1_100, &format!("{a}{}", words("p", 30)), "")], true)?;
+    let before = piece_row(&stores[0], "t", "O")?;
+    both(&stores, &[sp("t", "O", 1_000, &a, &b)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[16], testing::rebuild_counts(&stores[0])[1]), (2, 0, 0), "both texts kept: {c:?}");
+    assert_eq!(piece_row(&stores[0], "t", "O")?.texts, before.texts, "the same part of the document");
+    // In one batch with its old version: the old texts are in memory, the bytes are compared.
+    for st in &stores {
+        st.upsert(vec![sp("t", "Q", 2_000, &format!("{b}{}", words("q", 30)), ""), sp("t", "Q", 2_000, &format!("{b}{}", words("q", 30)), "x")])?;
+        st.commit()?;
+    }
+    assert_eq!(testing::piece_counts(&stores[0])[20], 3, "kept in the batch of its old version");
+    check(&stores, "a retry", &[Text::phrase("aw3 aw4"), Text::words("bw800"), Text::prefix("qw2")])?;
+    // A pointer to the span itself: the output of S repeats its input.
+    let (x, y) = (words("x", 900), words("y", 900));
+    both(&stores, &[sp("t", "S", 3_000, &x, &format!("{x}{}", words("s", 40)))], true)?;
+    assert!(piece_row(&stores[0], "t", "S")?.texts[1].has_recipe, "the output points to the input of S");
+    let failed = testing::piece_counts(&stores[0])[22];
+    both(&stores, &[sp("t", "S", 3_000, &y, &format!("{x}{}", words("s", 40)))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[22] - failed, c[20], c[16]), (1, 3, 0), "the trial of the output failed: its old input is lost; no hard case: {c:?}");
+    check(&stores, "a pointer to the span itself", &[Text::phrase("xw3 xw4"), Text::words("yw7 sw3")])?;
+    close(stores, dirs)
+}
+
+/// 3.6 (the trial leaves no trace, the part of 12.2 `failed_keep_has_no_side_effects` for a span): one kept text and
+/// one hard text in one span. O's input is sent again, its output changes and P points to the old output: a hard
+/// case of row 1. The hour is dirty, so nothing of the input's trial is put in: no text is kept, the span takes no
+/// number (`next_piece` of the commit is the one before), and the rebuild writes the hour whole.
+#[test]
+fn a_kept_text_next_to_a_hard_text() -> Result<()> {
+    let (stores, dirs) = two("kept-and-hard", &manual())?;
+    let (a, b) = (words("a", 900), words("b", 900));
+    both(&stores, &[sp("t", "O", 1_000, &a, &b), sp("t", "P", 1_100, &format!("{b}{}", words("p", 30)), "")], false)?;
+    let next = next_piece(&dirs[0]);
+    both(&stores, &[sp("t", "O", 1_000, &a, &words("c", 900))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[16], testing::rebuild_counts(&stores[0])[1]), (0, 1, 1), "no text kept, a hard case of row 1, one rebuild: {c:?}");
+    assert_eq!(next_piece(&dirs[0]), next, "the span took no number");
+    check(&stores, "a kept text next to a hard text", &[Text::phrase("aw3 aw4"), Text::words("cw7"), Text::prefix("pw2")])?;
+    close(stores, dirs)
+}
+
+/// Planted bug "a text is kept when only its entries agree (no hash of the text)" (gate 3c): two texts that differ in
+/// a copy. A and A' each have a first piece under 512 bytes (l0, l0') and a short tail t. O sends A then more (B):
+/// its first piece is a copy of l0 (a run of repeats under 512 bytes: own text, F59), the rest is own. O is written
+/// again with A' + B: it differs in the copy only, so every entry of the trial agrees (the copy l0' is own at the
+/// same place), but the hash of the text differs: NOT kept. Then O with A' + B again: kept. (Nothing points to a
+/// copy, so no read shows the bug: the count of texts kept does.)
+#[test]
+fn a_text_that_differs_in_a_copy_is_not_kept() -> Result<()> {
+    // The first piece of a text of made-up words, when it is under 512 bytes.
+    let first = |tag: &str| (0..200).map(|k| cut_pieces(&words(&format!("{tag}{k}"), 400))[0].clone()).find(|p| p.len() < 512).expect("a first piece under 512 bytes");
+    // A piece ends at the end of a word: the tail starts with a space.
+    let (l0, l1, t, more) = (first("l"), first("m"), format!(" {}", words("tail", 12)), words("more", 400));
+    let (a, a2) = (format!("{l0}{t}"), format!("{l1}{t}"));
+    let (o, o2) = (format!("{a}{more}"), format!("{a2}{more}"));
+    let (po, po2) = (cut_pieces(&o), cut_pieces(&o2));
+    assert!(cut_pieces(&a)[0] == l0 && cut_pieces(&a2)[0] == l1 && po[0] == l0 && po2[0] == l1 && po[1..] == po2[1..], "the two texts differ in their first piece only");
+    let (stores, dirs) = two("copy-differs", &manual())?;
+    both(&stores, &[sp("t", "A", 1_000, &a, ""), sp("t", "A2", 1_001, &a2, "")], false)?;
+    both(&stores, &[sp("t", "O", 1_100, &o, "")], false)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert!(c[4] >= 1 && !piece_row(&stores[0], "t", "O")?.texts[0].has_recipe, "O's first piece is a copy: own text, no pointer: {c:?}");
+    both(&stores, &[sp("t", "O", 1_100, &o2, "")], true)?;
+    assert_eq!(testing::piece_counts(&stores[0])[20], 0, "a text that differs in a copy is not kept");
+    check(&stores, "a text that differs in a copy", &[Text::phrase("tailw3 tailw4"), Text::words("morew9")])?;
+    both(&stores, &[sp("t", "O", 1_100, &o2, "x")], true)?;
+    assert_eq!(testing::piece_counts(&stores[0])[20], 1, "the same text again: kept");
+    check(&stores, "the same text again", &[Text::phrase("tailw3 tailw4"), Text::words("morew9")])?;
+    close(stores, dirs)
+}
+
+/// Planted bug "a text is kept with two live copies" (gate 3c, 3.6: "not one old document"). The span s is written
+/// two times (`write`), with A and with D, each its own pieces. An `upsert` of s with A: not kept (the hash of A is
+/// the text of one copy: counted), every copy is lost and proved (nothing points to them), A is planned again. A
+/// later span with D has no old number of D to point to: the invariants and the texts.
+#[test]
+fn a_text_is_not_kept_with_two_copies() -> Result<()> {
+    let (stores, dirs) = two("two-copies-keep", &manual())?;
+    let (a, d) = (words("a", 900), words("d", 900));
+    both(&stores, &[sp("t", "s", 1_000, &a, "")], false)?;
+    both(&stores, &[sp("t", "s", 1_000, &d, "")], false)?;
+    both(&stores, &[sp("t", "s", 1_000, &a, "again")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[23], c[16], testing::rebuild_counts(&stores[0])[1]), (0, 1, 0, 0), "two copies: not kept, both lost and proved: {c:?}");
+    both(&stores, &[sp("t", "X", 1_100, &format!("{d}{}", words("x", 30)), "")], false)?;
+    check(&stores, "two copies, then a text of the second", &[Text::phrase("aw3 aw4"), Text::phrase("dw3 dw4"), Text::words("xw7")])?;
+    close(stores, dirs)
+}
+
+/// Planted bug "a text is kept over an hour line" (gate 3c, 3.6: the pieces are of the old hour). The identity of a
+/// piece has its hour, so the hash of a text in another hour differs; a test hook (`testing::PIECE_HASH`) gives
+/// every piece a hash of its bytes alone, so the text has one hash in both hours. O, which P points to, is written
+/// again with the same input one hour later: not kept, its old hour is a hard case and rebuilt; P reads right.
+#[test]
+fn a_text_is_not_kept_over_an_hour_line() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        // FNV-1a of the bytes, 128 bits: no hour.
+        Some(b.iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, x| (h ^ *x as u128).wrapping_mul(0x0000000001000000000000000000013B)))
+    }
+    testing::PIECE_HASH.set(Some(hook));
+    let made = two("hour-line", &manual());
+    testing::PIECE_HASH.set(None);
+    let (stores, dirs) = made?;
+    let a = words("a", 900);
+    let p = format!("{a}{}", words("p", 30));
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, "")], false)?;
+    both(&stores, &[sp("t", "O", HOUR + 1_000, &a, "later")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[16], testing::rebuild_counts(&stores[0])[1]), (0, 1, 1), "another hour: not kept, the old hour rebuilt: {c:?}");
+    assert_eq!(stores[0].get_span("t", "P")?.map(|s| s.input), Some(p));
+    check(&stores, "over an hour line", &[Text::phrase("aw3 aw4"), Text::words("later"), Text::prefix("pw2")])?;
+    close(stores, dirs)
+}
+
+/// 3.6, "when it does not apply": a trace that does not share (after a reopen it is not in the cache) writes whole
+/// texts, and an `upsert` with the same input keeps nothing (row 2 decides: a pointer in the index, one rebuild).
+#[test]
+fn a_trace_that_does_not_share_keeps_no_text() -> Result<()> {
+    let (stores, dirs) = two("no-share-keep", &manual())?;
+    let task = words("task", 400);
+    both(&stores, &[sp("t", "root", 1_000, &task, ""), sp("t", "child", 1_100, &format!("{task}{}", words("c", 40)), "")], true)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80)), sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    // the root's two texts go to its dirty hour (row 2 found the child's pointer); the new span of the next hour:
+    // two whole texts
+    assert_eq!((c[20], c[17], c[19], c[10], testing::rebuild_counts(&stores[0])[1]), (0, 1, 2, 2, 1), "not shared: row 2, one rebuild, whole texts: {c:?}");
+    both(&stores, &[sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[20], testing::piece_counts(&stores[0])[10]), (0, 4), "the same texts again: whole, nothing kept");
+    check(&stores, "a trace that does not share", &[Text::phrase("taskw3 taskw4"), Text::words("donew7"), Text::prefix("latew7")])?;
+    close(stores, dirs)
+}
+
+/// 3.6: a failed trial loses its old run, and the trial of the other text runs again. S's output repeats its input
+/// (pointers to the span itself). In ONE batch S is written again with an input of the same hash but other bytes (a
+/// test hook: the hash of a piece is of its bytes in small letters) and the same output. The input's trial fails (the
+/// old text is in memory: the bytes are compared); its run is lost; the output's trial, which passed before, now
+/// fails too (its pointers named that run): both are planned again. The texts and the invariants hold.
+#[test]
+fn a_failed_trial_runs_the_other_again() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        Some(b.iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, x| (h ^ x.to_ascii_lowercase() as u128).wrapping_mul(0x0000000001000000000000000000013B)))
+    }
+    let x = words("a", 900);
+    let x2 = x.replacen("aw1 ", "Aw1 ", 1);
+    let out = format!("{x}{}", words("s", 40));
+    assert!(x2 != x && cut_pieces(&x2).len() == cut_pieces(&x).len(), "the same cut, other bytes");
+    testing::PIECE_HASH.set(Some(hook));
+    let made = two("trial-again", &manual());
+    testing::PIECE_HASH.set(None);
+    let (stores, dirs) = made?;
+    both(&stores, &[sp("t", "S", 1_000, &x, &out), sp("t", "S", 1_000, &x2, &out)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[22], c[16]), (0, 2, 0), "both trials failed (the output's in the second round), no hard case: {c:?}");
+    check(&stores, "a failed trial and the other again", &[Text::phrase("aw2 aw3"), Text::words("Aw1"), Text::prefix("sw3")])?;
+    close(stores, dirs)
+}
+
+/// D159 with two kept texts (the review of gate 3c, finding 1). A span S whose input points to its own output: input
+/// a / output b, then input b + c / output b (the output is kept, the new input points to it: the span itself, no
+/// POINTED). Then S again with both texts unchanged: both are kept. A kept text must not see the other kept text of
+/// the same span as another span's (its entries said the version before), or POINTED is set and never cleared. Then
+/// the output changes with the input kept: nothing points to the old output but S itself: no hard case, no rebuild.
+#[test]
+fn two_kept_texts_of_one_span_set_no_pointed() -> Result<()> {
+    let (stores, dirs) = two("both-kept-self", &manual())?;
+    let (a, b) = (words("a", 900), words("b", 900));
+    let input = format!("{b}{}", words("c", 60));
+    both(&stores, &[sp("t", "S", 1_000, &a, &b)], true)?;
+    both(&stores, &[sp("t", "S", 1_000, &input, &b)], true)?;
+    assert!(piece_row(&stores[0], "t", "S")?.texts[0].has_recipe, "the new input points to the output of S");
+    both(&stores, &[sp("t", "S", 1_000, &input, &b)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!(c[20], 3, "the output, then both texts kept: {c:?}");
+    both(&stores, &[sp("t", "S", 1_000, &input, &words("new", 900))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[16], testing::rebuild_counts(&stores[0])[1]), (0, 0), "D159: no other span points into the old output: no hard case, no rebuild: {c:?}");
+    check(&stores, "two kept texts of one span", &[Text::phrase("bw3 bw4"), Text::words("neww9")])?;
+    close(stores, dirs)
+}
+
+/// The compare of the whole old text in one batch (planted bug 8 of gate 3c; the review of 3c, finding 2, found the
+/// path). In ONE batch: A sends a short text L (one piece, under 512 bytes); O sends L and then more: its L is a copy
+/// (a run of repeats under 512 bytes: own text, an entry with no identity of its own); then O again with only the
+/// case of its first letter changed. A test hook (`testing::PIECE_HASH`) makes the hash of a piece blind to case, so
+/// the two texts of O have one hash. The trial alone would keep the text: the changed copy hits A's entry (outside
+/// O's run), whose bytes differ, so it is a copy again at the same place. The old text of O is in memory and its
+/// bytes differ: not kept (counted: the same hash, the trial failed).
+#[test]
+fn a_copy_that_differs_in_one_batch_is_not_kept() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        Some(b.iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, x| (h ^ x.to_ascii_lowercase() as u128).wrapping_mul(0x0000000001000000000000000000013B)))
+    }
+    let l = (0..200).map(|k| cut_pieces(&words(&format!("l{k}"), 400))[0].clone()).find(|p| p.len() < 512).expect("a first piece under 512 bytes");
+    let o = format!("{l} {}", words("more", 400));
+    let o2 = format!("{}{}", o[..1].to_ascii_uppercase(), &o[1..]);
+    assert!(o2 != o && cut_pieces(&o)[0] == l && cut_pieces(&o2).len() == cut_pieces(&o).len(), "the same cut, other bytes");
+    testing::PIECE_HASH.set(Some(hook));
+    let made = two("copy-one-batch", &manual());
+    testing::PIECE_HASH.set(None);
+    let (stores, dirs) = made?;
+    both(&stores, &[sp("t", "A", 1_000, &l, ""), sp("t", "O", 1_100, &o, ""), sp("t", "O", 1_100, &o2, "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert!(c[4] >= 1, "O's first piece is a copy: {c:?}");
+    assert_eq!((c[20], c[22]), (0, 1), "the same hash, other bytes in one batch: not kept: {c:?}");
+    assert_eq!(stores[0].get_span("t", "O")?.map(|s| s.input), Some(o2));
+    check(&stores, "a copy that differs in one batch", &[Text::phrase("morew3 morew4"), Text::words("l0w1")])?;
     close(stores, dirs)
 }

@@ -8,6 +8,7 @@ pub mod genai;
 pub mod import;
 pub mod tenants;
 pub mod tls;
+pub mod ui;
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -88,6 +89,8 @@ pub struct Server {
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
+    /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`).
+    ui: bool,
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -100,13 +103,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local }
+        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local }
+        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -126,6 +129,13 @@ impl Server {
     /// deleted file runs once more on the newest manifest.
     pub fn with_s3_reader(mut self, reader: Arc<magpie_s3::Reader>) -> Server {
         self.storage = Storage::S3Reader(reader);
+        self
+    }
+
+    /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`). Its files are public, as `/healthz` is; the API it calls
+    /// keeps its auth.
+    pub fn with_ui(mut self) -> Server {
+        self.ui = true;
         self
     }
 
@@ -155,7 +165,10 @@ impl Server {
             Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
             None => routes,
         };
-        routes.route("/healthz", get(|| async { "ok\n" })).layer(DefaultBodyLimit::max(self.max_body)).with_state(self.clone())
+        // Added after the auth layer: `/healthz` and the viewer's files are public.
+        let routes = routes.route("/healthz", get(|| async { "ok\n" }));
+        let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
+        routes.layer(DefaultBodyLimit::max(self.max_body)).with_state(self.clone())
     }
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the

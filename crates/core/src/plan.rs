@@ -47,6 +47,9 @@ pub(crate) struct CutText {
     /// Where the end bytes start.
     pub end: usize,
     pub ids: Vec<PieceId>,
+    /// The hash of the text (`PieceHasher::text`: the identities of its pieces in order and its end bytes): a text of
+    /// an `upsert` with the hash of the text of its old version keeps its part (3.6).
+    pub hash: u128,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +68,9 @@ struct Entry {
 pub(crate) struct Table {
     by_id: HashMap<PieceId, u64>,
     entries: HashMap<u64, Entry>,
+    /// Each text that the table learned whole (an entry for every own piece): the first number of its own run ->
+    /// the hash of the text (3.6). It goes with the run (`lose`) and with the hour (`make_plain`).
+    texts: HashMap<u64, u128>,
 }
 
 /// The state of an hour of a trace that shares: it has a table, or it is PLAIN (it was rebuilt, or it is dirty and
@@ -135,7 +141,16 @@ impl Tables {
                 }
             }
         }
+        t.texts.remove(&first);
         true
+    }
+
+    /// The hash of the text whose own run starts at `first` in `hour`, when the table learned it whole (3.6).
+    pub fn text(&self, hour: i64, first: u64) -> Option<u128> {
+        match self.hours.get(&hour) {
+            Some(Hour::Table(t)) => t.texts.get(&first).copied(),
+            _ => None,
+        }
     }
 }
 
@@ -181,6 +196,8 @@ enum Is {
     New,
     /// Own, not a target of a pointer: a copy (step 6), or a hit with other bytes.
     Alone,
+    /// Own, in a text that keeps its part (3.6): its entry has this number of the old own run.
+    Kept(u64),
     /// A pointer to the piece with this number (of another span, or of this one in another text).
     Pointer(u64),
     /// The same piece as piece `j` of this text.
@@ -277,71 +294,13 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         Hour::Plain => return None,
         Hour::Table(t) => t,
     };
-    let text = cut.text.as_str();
     let n = cut.pieces.len();
     let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
-    let bytes = |i: usize| &text[start(i)..cut.pieces[i].0];
     let mut out = Planned { end: cut.end, ..Default::default() };
-    // 5. Each piece by its identity. The earlier NEW pieces of this text by identity: the first of them with the
-    // same bytes makes this one the same piece again (a map: a text of a long history has hundreds of pieces).
-    let mut is: Vec<Is> = Vec::with_capacity(n);
-    let mut new_here: HashMap<PieceId, Vec<usize>> = HashMap::new();
-    for i in 0..n {
-        let id = cut.ids[i];
-        let first = new_here.get(&id).and_then(|js| js.iter().copied().find(|&j| bytes(j) == bytes(i)));
-        let x = match (table.by_id.get(&id).copied(), first) {
-            (_, Some(j)) => Is::Again(j),
-            (Some(number), None) => {
-                let e = table.entries[&number];
-                let same = match e.at {
-                    // The owner is a span of this batch (or this span): its bytes are in memory.
-                    Some((batch, item, which, from, to)) if batch == here.batch => {
-                        here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()).is_some_and(|t| &t[from as usize..to as usize] == bytes(i))
-                    }
-                    _ => true, // the hash is trusted (3.3)
-                };
-                if same {
-                    Is::Pointer(number)
-                } else {
-                    out.counts.other_bytes += 1;
-                    Is::Alone
-                }
-            }
-            (None, None) => Is::New,
-        };
-        if x == Is::New {
-            new_here.entry(id).or_default().push(i);
-        }
-        is.push(x);
-    }
-    // 6. The copy rule: a run of repeats under `COPY_UNDER` bytes, in a text that has other pieces too.
-    let repeat = |x: Is| matches!(x, Is::Pointer(_) | Is::Again(_));
-    let mut i = 0;
-    while i < n {
-        let a = i;
-        while i < n && repeat(is[i]) == repeat(is[a]) {
-            i += 1;
-        }
-        let run: usize = (a..i).map(|k| bytes(k).len()).sum();
-        if repeat(is[a]) && i - a < n && run < COPY_UNDER {
-            is[a..i].iter_mut().for_each(|x| *x = Is::Alone);
-            out.counts.copies += (i - a) as u64;
-        }
-    }
+    let is = classify(table, cut, here, None, &mut out.counts).expect("a text with no old run is always planned");
     // 7. The numbers of the own pieces, one after the other; the new ones go into the table while it learns.
     let first = *next;
-    let mut number = vec![0u64; n];
-    for i in 0..n {
-        number[i] = match is[i] {
-            Is::New | Is::Alone => {
-                let x = *next;
-                *next += 1;
-                x
-            }
-            Is::Pointer(x) => x,
-            Is::Again(j) => number[j],
-        };
-    }
+    let number = numbers(&is, next);
     out.own = (first, (*next - first) as u32);
     for i in 0..n {
         if !matches!(is[i], Is::New | Is::Alone) {
@@ -362,7 +321,162 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         }
         tables.entries += 1;
     }
+    // A text with own pieces that the table learned whole: a later `upsert` with the same text can keep its part.
+    if out.own.1 > 0 && out.counts.not_learned == 0 {
+        table.texts.insert(first, cut.hash);
+    }
     out.counts.new = (0..n).filter(|i| is[*i] == Is::New).count() as u64;
+    Some(finish(table, cut, here, &is, &number, out, bw))
+}
+
+/// Steps 5 and 6 of 3.5: what each piece of the text is. `old`: the own run of the old version of a text that may
+/// keep its part (3.6): a piece whose entry has a number of it is own (`Kept`), and an entry of it with other bytes
+/// (its owner's bytes are in memory) is None: the text is not kept. Nothing in the table changes.
+fn classify(table: &Table, cut: &CutText, here: &Here, old: Option<&std::ops::Range<u64>>, counts: &mut PlanCounts) -> Option<Vec<Is>> {
+    let text = cut.text.as_str();
+    let n = cut.pieces.len();
+    let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
+    let bytes = |i: usize| &text[start(i)..cut.pieces[i].0];
+    // 5. Each piece by its identity. The earlier NEW pieces of this text by identity: the first of them with the
+    // same bytes makes this one the same piece again (a map: a text of a long history has hundreds of pieces).
+    let mut is: Vec<Is> = Vec::with_capacity(n);
+    let mut new_here: HashMap<PieceId, Vec<usize>> = HashMap::new();
+    for i in 0..n {
+        let id = cut.ids[i];
+        let first = new_here.get(&id).and_then(|js| js.iter().copied().find(|&j| bytes(j) == bytes(i)));
+        let x = match (table.by_id.get(&id).copied(), first) {
+            (_, Some(j)) => Is::Again(j),
+            (Some(number), None) => {
+                let e = table.entries[&number];
+                let same = match e.at {
+                    // The owner is a span of this batch (or this span): its bytes are in memory.
+                    Some((batch, item, which, from, to)) if batch == here.batch => {
+                        here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()).is_some_and(|t| &t[from as usize..to as usize] == bytes(i))
+                    }
+                    _ => true, // the hash is trusted (3.3)
+                };
+                let kept = old.is_some_and(|r| r.contains(&number));
+                if same && kept {
+                    Is::Kept(number)
+                } else if same {
+                    Is::Pointer(number)
+                } else if kept {
+                    return None; // a piece of the old own text with other bytes: the text is not the same
+                } else {
+                    counts.other_bytes += 1;
+                    Is::Alone
+                }
+            }
+            (None, None) => Is::New,
+        };
+        if matches!(x, Is::New | Is::Kept(_)) {
+            new_here.entry(id).or_default().push(i);
+        }
+        is.push(x);
+    }
+    // 6. The copy rule: a run of repeats under `COPY_UNDER` bytes, in a text that has other pieces too.
+    let repeat = |x: Is| matches!(x, Is::Pointer(_) | Is::Again(_));
+    let mut i = 0;
+    while i < n {
+        let a = i;
+        while i < n && repeat(is[i]) == repeat(is[a]) {
+            i += 1;
+        }
+        let run: usize = (a..i).map(|k| bytes(k).len()).sum();
+        if repeat(is[a]) && i - a < n && run < COPY_UNDER {
+            is[a..i].iter_mut().for_each(|x| *x = Is::Alone);
+            counts.copies += (i - a) as u64;
+        }
+    }
+    Some(is)
+}
+
+/// Step 7 of 3.5, the numbers: the own pieces get numbers that follow each other from `next` on; a pointer its
+/// piece; the same piece again the number of its first time.
+fn numbers(is: &[Is], next: &mut u64) -> Vec<u64> {
+    let mut number = vec![0u64; is.len()];
+    for i in 0..is.len() {
+        number[i] = match is[i] {
+            Is::New | Is::Alone | Is::Kept(_) => {
+                let x = *next;
+                *next += 1;
+                x
+            }
+            Is::Pointer(x) => x,
+            Is::Again(j) => number[j],
+        };
+    }
+    number
+}
+
+/// The trial of 3.6 (point 3) for a text of an `upsert` whose one old version, in this hour of a trace that shares,
+/// had the own run `old`: steps 5 to 7 of 3.5 on a list of their own, with "a piece whose entry has a number of the
+/// old own run is own". Some: the text keeps its part; `keep` puts it into the table. None: it does not (the hour
+/// has no table, the table did not learn the old text whole or has another hash for it (point 2), the old text is in
+/// memory with other bytes, or the trial does not give the old own run again: the same count, each own piece with an
+/// entry, a piece with an entry of the old run at its number). Nothing in the table changes, and no number is taken.
+pub(crate) fn trial(tables: &Tables, hour: i64, cut: &CutText, here: &Here, old: (u64, u32)) -> Option<Trial> {
+    let Some(Hour::Table(table)) = tables.hours.get(&hour) else { return None };
+    if old.1 == 0 || table.texts.get(&old.0) != Some(&cut.hash) {
+        return None;
+    }
+    // The old text is of a span of this batch: its bytes are in memory, and they are compared (3.3).
+    if let Some((batch, item, which, ..)) = table.entries.get(&old.0).and_then(|e| e.at) {
+        if batch == here.batch && here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()) != Some(cut.text.as_str()) {
+            return None;
+        }
+    }
+    let run = old.0..old.0 + old.1 as u64;
+    let mut counts = PlanCounts::default();
+    let is = classify(table, cut, here, Some(&run), &mut counts)?;
+    let mut next = old.0;
+    let number = numbers(&is, &mut next);
+    let same = next == run.end
+        && (0..is.len()).all(|i| match is[i] {
+            Is::Kept(m) => number[i] == m,
+            Is::New | Is::Alone => table.entries.contains_key(&number[i]),
+            Is::Pointer(_) | Is::Again(_) => true,
+        });
+    same.then_some(Trial { is, number, own: old, counts })
+}
+
+/// A text that keeps its part (3.6), as the trial found it.
+pub(crate) struct Trial {
+    is: Vec<Is>,
+    number: Vec<u64>,
+    own: (u64, u32),
+    counts: PlanCounts,
+}
+
+/// 3.6: the entries of the own pieces of a kept text say that their bytes are this span's (`at`: this batch, item
+/// and text). For EVERY kept text of a span before any of them is finished (`keep`): a pointer of one kept text into
+/// the other is then a pointer to the span itself, which sets no POINTED (D159; the review of gate 3c found a
+/// POINTED that the version before left, and a needless rebuild).
+pub(crate) fn adopt(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: &Trial) {
+    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
+    let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
+    for i in (0..t.is.len()).filter(|i| matches!(t.is[*i], Is::New | Is::Alone | Is::Kept(_))) {
+        let e = table.entries.get_mut(&t.number[i]).expect("a kept own piece has its entry");
+        e.at = Some((here.batch, here.item, here.which, start(i) as u32, cut.pieces[i].0 as u32));
+    }
+}
+
+/// 3.6: a trial put into the table (after `adopt`), and the text's part of the new document: POINTED and GLUED as a
+/// plan sets them; no entry is made and no number is taken. The values, the end bytes, W, the stitches and the stored
+/// preview are made again from the text that came.
+pub(crate) fn keep(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, t: Trial, bw: &mut BatchWords) -> Planned {
+    let Some(Hour::Table(table)) = tables.hours.get_mut(&hour) else { panic!("a kept text has the table of its hour") };
+    let out = Planned { end: cut.end, own: t.own, counts: t.counts, ..Default::default() };
+    finish(table, cut, here, &t.is, &t.number, out, bw)
+}
+
+/// The rest of step 7 and step 8 of 3.5: POINTED, glued pairs and seams, the values, and for a text with a pointer
+/// the recipe, W, the stitches and the stored preview.
+fn finish(table: &mut Table, cut: &CutText, here: &Here, is: &[Is], number: &[u64], mut out: Planned, bw: &mut BatchWords) -> Planned {
+    let text = cut.text.as_str();
+    let n = cut.pieces.len();
+    let start = |i: usize| if i == 0 { 0 } else { cut.pieces[i - 1].0 };
+    let bytes = |i: usize| &text[start(i)..cut.pieces[i].0];
     // POINTED: for a pointer of another span. A pointer to a piece of this same span (made in this plan or in its
     // other text) is not: when the span goes, all its texts go with it.
     for i in 0..n {
@@ -375,7 +489,7 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         }
     }
     // 8. Glued pairs and seams.
-    let own = |x: Is| matches!(x, Is::New | Is::Alone);
+    let own = |x: Is| matches!(x, Is::New | Is::Alone | Is::Kept(_));
     let mut seam = vec![false; n];
     for i in 1..n {
         let glued = if own(is[i - 1]) && own(is[i]) {
@@ -408,9 +522,9 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
         last_own = Some(i);
     }
     if !pointed {
-        return Some(out);
+        return out;
     }
-    out.recipe = Some(number.clone());
+    out.recipe = Some(number.to_vec());
     out.pointers = (0..n).filter(|i| !own(is[*i])).map(|i| number[i]).collect();
     // W and the stitches, from the words of each piece (`BatchWords`: a piece is tokenized once in a batch). A piece
     // ends between two words, so its words alone are the words of the text there, at positions from the first
@@ -482,7 +596,7 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
             out.preview = Some(text.chars().take(KEPT_PREVIEW_CHARS).collect());
         }
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]
@@ -558,6 +672,7 @@ mod tests {
                 }
                 Is::Pointer(x) => x,
                 Is::Again(j) => number[j],
+                Is::Kept(_) => unreachable!("the plan of 3b-2 keeps no text"),
             };
         }
         out.own = (first, (*next - first) as u32);
@@ -682,7 +797,7 @@ mod tests {
     fn cut_text(text: &str, hour: i64, h: &PieceHasher) -> CutText {
         let c = Cutter::new(TARGET).cut(text);
         let mut from = 0;
-        let ids = c
+        let ids: Vec<_> = c
             .pieces
             .iter()
             .map(|&(to, _)| {
@@ -691,7 +806,8 @@ mod tests {
                 id
             })
             .collect();
-        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids }
+        let hash = h.text(&ids, &text.as_bytes()[c.end..]);
+        CutText { text: text.to_string(), pieces: c.pieces, end: c.end, ids, hash }
     }
 
     /// What a table holds, in a fixed order (for a compare of two tables).
@@ -755,6 +871,7 @@ mod tests {
             pieces: (0..pieces).map(|k| (300 * (k + 1), 50 * (k + 1) as u32)).collect(),
             end: text.len(),
             ids: (0..pieces).map(|k| PieceId { hash: (batch as u128) << 8 | (k % 3) as u128, len: 300 }).collect(),
+            hash: batch as u128, // not asked by a plan
             text,
         }
     }
@@ -821,7 +938,7 @@ mod tests {
                         let by_hand = k + hand.len() >= items.len();
                         let cut = if by_hand && which == 0 {
                             let c = &hand[k + hand.len() - items.len()];
-                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone() }
+                            CutText { text: c.text.clone(), pieces: c.pieces.clone(), end: c.end, ids: c.ids.clone(), hash: c.hash }
                         } else {
                             cut_text(&item[which], hour.div_euclid(3_600_000), &h)
                         };
@@ -853,6 +970,42 @@ mod tests {
         }
         eprintln!("the_plan_is_the_reference saw {seen:?}");
         assert!(seen.iter().all(|n| *n >= 3), "a shape is missing: {seen:?}");
+    }
+
+    /// 3.6 (gate 3c, 12.2 `failed_keep_has_no_side_effects`): a trial changes nothing in the table and takes no
+    /// number, whether it fails or not; `keep` puts in only where the bytes are (and POINTED, GLUED as a plan sets
+    /// them). A keep that fails at the last piece (one more piece than the old run, with the old text's hash given by
+    /// hand); a text in another hour, a PLAIN hour, another hash, the old text in memory with other bytes: no trial.
+    #[test]
+    fn failed_keep_has_no_side_effects() {
+        let h = PieceHasher::default();
+        let (text, other): (String, String) = ((0..1500).map(|i| format!("w{} ", i * 7919 % 10007)).collect(), (0..400).map(|i| format!("o{i} ")).collect());
+        let (cut, more) = (cut_text(&text, 0, &h), cut_text(&format!("{text}{other}"), 0, &h));
+        assert!(cut.pieces.len() >= 3 && more.pieces.len() > cut.pieces.len());
+        let texts = vec![[Some(text.clone()), None], [Some(other.clone()), None]];
+        let mut tables = Tables::new(TABLE_LIMIT);
+        let mut next = 0;
+        let planned = plan(&mut tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &texts }, &mut next, &mut BatchWords::default()).unwrap();
+        let (old, before, at) = (planned.own, state(&tables), next);
+        // Another batch: the hash of the text is trusted.
+        let here = Here { batch: 2, item: 0, which: 0, texts: &texts };
+        // At the last piece: the pieces of the old text and one more, under the old text's hash.
+        let last = CutText { hash: cut.hash, pieces: more.pieces[..cut.pieces.len() + 1].to_vec(), ids: more.ids[..cut.pieces.len() + 1].to_vec(), end: more.pieces[cut.pieces.len()].0, text: more.text.clone() };
+        assert!(last.ids[..cut.pieces.len() - 1] == cut.ids[..cut.pieces.len() - 1], "the same pieces but the last ones");
+        assert!(trial(&tables, 0, &last, &here, old).is_none(), "the trial fails at the last piece");
+        assert!(trial(&tables, 1, &cut, &here, old).is_none(), "another hour: no table there");
+        assert!(trial(&tables, 0, &CutText { hash: cut.hash ^ 1, ..cut_text(&text, 0, &h) }, &here, old).is_none(), "another hash of the text");
+        assert!(trial(&tables, 0, &cut, &Here { batch: 1, item: 0, which: 0, texts: &[[Some(text.replacen("w0 ", "w9 ", 1)), None]] }, old).is_none(), "the old text in memory with other bytes");
+        let t = trial(&tables, 0, &cut, &here, old).expect("the same text: the trial gives the old run again");
+        assert_eq!((state(&tables), next), (before.clone(), at), "a trial, failed or not, leaves the table and the counter as they were");
+        let there = Here { batch: 2, item: 5, which: 0, texts: &texts };
+        adopt(&mut tables, 0, &cut, &there, &t);
+        let kept = keep(&mut tables, 0, &cut, &there, t, &mut BatchWords::default());
+        assert_eq!(format!("{:?}", Planned { counts: PlanCounts::default(), ..kept }), format!("{:?}", Planned { counts: PlanCounts::default(), ..planned }), "the same part of the document");
+        let moved = state(&tables);
+        assert!(moved != before && moved.replace("Some((2, 5, 0,", "Some((1, 0, 0,") == before, "only where the bytes are changed: {moved}");
+        tables.make_plain(0);
+        assert!(trial(&tables, 0, &cut, &here, old).is_none(), "a PLAIN hour: no trial");
     }
 
     /// Row 1 of 3.7 (planted bug 8 of change 3b-2): an own number below the stop place with no entry is a doubt

@@ -1146,7 +1146,253 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     Ok(json!({"spans_in_the_download": spans}))
 }
 
+// ---------- the door (gate D, docs/DESIGN-UPGRADE.md A3) ----------
+
+fn s(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Every file and folder under `d`: the bytes of a file, None for a folder. Empty when `d` is not there.
+fn tree(d: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![d.to_path_buf()];
+    while let Some(p) = todo.pop() {
+        let Ok(list) = std::fs::read_dir(&p) else { continue };
+        for e in list.flatten() {
+            let rel = e.path().strip_prefix(d).unwrap().to_path_buf();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(e.path());
+                out.insert(rel, None);
+            } else if let Ok(b) = std::fs::read(e.path()) {
+                out.insert(rel, Some(b));
+            }
+        }
+    }
+    out
+}
+
+/// What differs between two looks at a folder, but for the empty lock files that an open may make (A-I3).
+fn changes(before: &BTreeMap<PathBuf, Option<Vec<u8>>>, after: &BTreeMap<PathBuf, Option<Vec<u8>>>) -> Vec<String> {
+    let lock = |p: &PathBuf, v: &Option<Vec<u8>>| [".magpie-writer.lock", "s3-writer.lock"].iter().any(|l| p == Path::new(l)) && v.as_ref().is_some_and(|b| b.is_empty());
+    let mut out: Vec<String> = before
+        .iter()
+        .filter_map(|(p, v)| match after.get(p) {
+            None => Some(format!("{} is gone", p.display())),
+            Some(w) if w != v => Some(format!("{} changed", p.display())),
+            _ => None,
+        })
+        .collect();
+    out.extend(after.iter().filter(|(p, v)| !before.contains_key(*p) && !lock(p, v)).map(|(p, _)| format!("{} is new", p.display())));
+    out
+}
+
+/// The compatibility number in the payload of a `meta.json`.
+fn number_of(meta: &str) -> u64 {
+    let m: Value = serde_json::from_str(meta).unwrap();
+    serde_json::from_str::<Value>(m["payload"].as_str().unwrap()).unwrap()["schema_version"].as_u64().unwrap()
+}
+
+/// The same `meta.json` with `n` as the number in its payload.
+fn with_number(meta: &str, n: u64) -> String {
+    let mut m: Value = serde_json::from_str(meta).unwrap();
+    let mut p: Value = serde_json::from_str(m["payload"].as_str().unwrap()).unwrap();
+    p["schema_version"] = n.into();
+    m["payload"] = p.to_string().into();
+    m.to_string()
+}
+
+fn store_opts() -> magpiedb::Options {
+    magpiedb::Options { commit_interval: None, durability: magpiedb::Durability::Os, ..Default::default() }
+}
+
+/// A store of three traces in the bucket under `prefix`, written and uploaded by a writer of this process on `dir`.
+fn bucket_store(env: &Env, prefix: &str, dir: &Path) -> Res<magpie_s3::Manifest> {
+    let b = env.bucket(prefix)?;
+    let p = magpie_s3::prepare(&b, dir, magpie_s3::WriterOptions { take_over: true, ..Default::default() }).map_err(s)?;
+    let st = magpiedb::Store::open(dir, store_opts()).map_err(s)?;
+    let up = p.attach(&st).map_err(s)?;
+    st.write((1..=3).map(|i| magpiedb::Span::new(&format!("door-{i}"), "r", "agent_run", i))).map_err(s)?;
+    st.close().map_err(s)?;
+    up.finish().map_err(s)?;
+    Ok(b.newest().map_err(s)?.ok_or("no manifest")?.0)
+}
+
+/// The manifest after `m` as a later build would make it: the same files, and the number `n` in both payloads.
+fn later_manifest(b: &Bucket, m: &magpie_s3::Manifest, n: u64) -> Res<magpie_s3::Manifest> {
+    let later = magpie_s3::Manifest {
+        n: m.n + 1,
+        writer_epoch: m.writer_epoch + 1,
+        writer_id: "a-later-build".into(),
+        spans_meta: with_number(&m.spans_meta, n),
+        traces_meta: with_number(&m.traces_meta, n),
+        ..m.clone()
+    };
+    ensure!(b.put_manifest(&later).map_err(s)?, "manifest {} is there already", later.n);
+    Ok(later)
+}
+
+fn names_both(e: &str, later: u64, r: u64) -> bool {
+    e.contains(&format!("format version {later}")) && e.contains(&format!("format version {r}"))
+}
+
+/// `prepare`, the start of the S3 writer, changes nothing for a store it refuses (finding 5 of the review of the
+/// upgrade design): (a) a folder with a store of a later build: no note, no claim (the local door is its first
+/// step); (b) an empty folder and a manifest of a later build: no download, no claim (the door on the manifest);
+/// (c) the manifest of its SECOND round is of a later build: no claim either (the door in every round).
+fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
+    // (a) The folder made the store of the bucket; then a later build changed it (its record says so).
+    let d = env.dir("door-a");
+    let m = bucket_store(env, "door-a", &d)?;
+    let r = number_of(&m.spans_meta);
+    std::fs::write(d.join("store.json"), format!(r#"{{"format":"magpie-store","compat":{}}}"#, r + 1)).map_err(s)?;
+    std::fs::create_dir_all(d.join("spool")).map_err(s)?;
+    std::fs::write(d.join("spool").join("00000000000000000099.log"), b"spans of the run before").map_err(s)?;
+    let b = env.bucket("door-a")?;
+    let (before, listed) = (tree(&d), b.manifests().map_err(s)?);
+    let e = Srv::writer(env, "door-a", "door-a", &d, &[]).err().ok_or("a writer started on a store of a later build")?;
+    ensure!(names_both(&e, r + 1, r), "(a) the error does not name both versions: {e}");
+    let changed = changes(&before, &tree(&d));
+    ensure!(changed.is_empty(), "(a) the refused writer changed the folder: {changed:?}");
+    ensure!(b.manifests().map_err(s)? == listed, "(a) the refused writer made a manifest");
+    // The same folder and a prefix with no store: no note, no manifest.
+    let b2 = env.bucket("door-a2")?;
+    let e = magpie_s3::prepare(&b2, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a2) prepare took a store of a later build")?.to_string();
+    ensure!(names_both(&e, r + 1, r), "(a2) the error does not name both versions: {e}");
+    let changed = changes(&before, &tree(&d));
+    ensure!(changed.is_empty(), "(a2) prepare changed the folder: {changed:?}");
+    ensure!(b2.manifests().map_err(s)?.is_empty(), "(a2) prepare made a manifest");
+    // (a3) The release fixture of a later build (testdata/stores/v12-newer, D255), on a prefix with no store.
+    let d = env.dir("door-a3");
+    ensure!(Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v12-newer")).arg(&d).status().is_ok_and(|x| x.success()), "cp failed");
+    let before = tree(&d);
+    let b3 = env.bucket("door-a3")?;
+    let e = magpie_s3::prepare(&b3, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a3) prepare took the newer fixture")?.to_string();
+    ensure!(names_both(&e, u64::from(u32::MAX), r), "(a3) the error does not name both versions: {e}");
+    let changed = changes(&before, &tree(&d));
+    ensure!(changed.is_empty(), "(a3) prepare changed the newer fixture: {changed:?}");
+    ensure!(b3.manifests().map_err(s)?.is_empty(), "(a3) prepare made a manifest");
+    // (b) An empty folder, and the newest manifest is of a later build.
+    let m = bucket_store(env, "door-b", &env.dir("door-b0"))?;
+    let b = env.bucket("door-b")?;
+    later_manifest(&b, &m, r + 1)?;
+    let listed = b.manifests().map_err(s)?;
+    let d = env.dir("door-b");
+    let e = Srv::writer(env, "door-b", "door-b", &d, &["--s3-take-over"]).err().ok_or("a writer took a store of a later build")?;
+    ensure!(names_both(&e, r + 1, r), "(b) the error does not name both versions: {e}");
+    let changed = changes(&BTreeMap::new(), &tree(&d));
+    ensure!(changed.is_empty(), "(b) the refused writer changed the empty folder: {changed:?}");
+    ensure!(b.manifests().map_err(s)? == listed, "(b) the refused writer made a manifest");
+    // (c) The first round sees this build's manifest; a later build makes the next number before the claim.
+    let m = bucket_store(env, "door-c", &env.dir("door-c0"))?;
+    let b = env.bucket("door-c")?;
+    let d = env.dir("door-c");
+    {
+        let (b, m) = (b.clone(), m.clone());
+        *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = Some(Box::new(move || {
+            let _ = later_manifest(&b, &m, r + 1);
+        }));
+    }
+    let res = magpie_s3::prepare(&b, &d, magpie_s3::WriterOptions { take_over: true, ..Default::default() });
+    *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = None;
+    let e = res.err().ok_or("(c) prepare took the store after a later build made the next manifest")?.to_string();
+    ensure!(names_both(&e, r + 1, r), "(c) the error does not name both versions: {e}");
+    let numbers: Vec<u64> = b.manifests().map_err(s)?.iter().map(|x| x.0).collect();
+    ensure!(numbers.last() == Some(&(m.n + 1)), "(c) a claim was made after the manifest of a later build: {numbers:?}");
+    let opened = magpiedb::Store::open(&d, store_opts()).err().map(|e| e.to_string());
+    ensure!(opened.as_ref().is_some_and(|e| e.contains("did not finish")), "(c) the download of the first round opened as a store: {opened:?}");
+    Ok(json!({"refused": 5}))
+}
+
+/// `magpie_s3::restore` on a manifest of a later build refuses before the first byte: the folder is not even made.
+fn restore_refuses_before_the_first_byte(env: &Env) -> Res<Value> {
+    let m = bucket_store(env, "door-d", &env.dir("door-d0"))?;
+    let r = number_of(&m.spans_meta);
+    let b = env.bucket("door-d")?;
+    let later = later_manifest(&b, &m, r + 1)?;
+    let d = env.dir("door-d");
+    let e = magpie_s3::restore(&b, &d, &later).err().ok_or("a restore ran on a manifest of a later build")?.to_string();
+    ensure!(names_both(&e, r + 1, r), "the error does not name both versions: {e}");
+    let changed = changes(&BTreeMap::new(), &tree(&d));
+    ensure!(changed.is_empty() && !d.exists(), "the refused restore changed the folder: {changed:?}");
+    Ok(json!({}))
+}
+
+/// A reader that finds a manifest of a later build keeps the manifest it shows, answers from it, and its status
+/// says why. A new reader of that bucket is refused, and makes no cache dir.
+fn a_reader_keeps_its_manifest_and_says_why(env: &Env) -> Res<Value> {
+    let m = bucket_store(env, "door-r", &env.dir("door-r0"))?;
+    let r = number_of(&m.spans_meta);
+    let b = env.bucket("door-r")?;
+    let reader = magpie_s3::Reader::open(&b, &env.dir("door-r-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+    let store = reader.store().map_err(s)?;
+    let spans = store.span_count();
+    later_manifest(&b, &m, r + 1)?;
+    let e = reader.refresh(&store).err().ok_or("the reader moved to a manifest of a later build")?.to_string();
+    ensure!(names_both(&e, r + 1, r), "the error does not name both versions: {e}");
+    ensure!(reader.manifest() == m.n, "the reader shows manifest {}, not {}", reader.manifest(), m.n);
+    let status = reader.json();
+    ensure!(status["refused"].as_str().is_some_and(|why| names_both(why, r + 1, r)), "the status does not say why: {status}");
+    ensure!(store.span_count() == spans && spans == 3, "the store has {} spans, not {spans}", store.span_count());
+    let cache = env.dir("door-r-cache2");
+    let e = magpie_s3::Reader::open(&b, &cache, magpie_s3::ReaderOptions::default()).err().ok_or("a new reader opened a store of a later build")?.to_string();
+    ensure!(names_both(&e, r + 1, r), "the error of the new reader does not name both versions: {e}");
+    ensure!(!cache.exists(), "the refused reader made its cache dir");
+    Ok(json!({"spans": spans}))
+}
+
+/// The flush order of a restore (DESIGN-UPGRADE B9, built in gate D): the mark and its flush come before the first
+/// download; `traces/` and the store folder are flushed before the record; the mark goes only after the record. A
+/// download that fails in the middle leaves the mark and no record: every open refuses the folder, and a second
+/// run finishes it. (The steps are noted by a hook: no power cut is made.)
+fn a_restore_keeps_its_mark_until_the_store_is_whole(env: &Env) -> Res<Value> {
+    let m = bucket_store(env, "door-m", &env.dir("door-m0"))?;
+    let b = env.bucket("door-m")?;
+    let d = env.dir("door-m");
+    *magpie_s3::testing::STEPS.lock().unwrap() = Some(Vec::new());
+    let res = magpie_s3::restore(&b, &d, &m);
+    let steps = magpie_s3::testing::STEPS.lock().unwrap().take().unwrap_or_default();
+    res.map_err(s)?;
+    let want = [
+        "make mark",
+        "flush mark",
+        "flush folder",
+        "download files",
+        "write traces/meta.json",
+        "write meta.json",
+        "flush traces/",
+        "flush folder",
+        "write record",
+        "remove mark",
+        "flush folder",
+    ];
+    ensure!(steps == want, "the steps of a restore: {steps:?}");
+    let st = magpiedb::Store::open(&d, store_opts()).map_err(s)?;
+    ensure!(st.span_count() == 3, "the restored store has {} spans", st.span_count());
+    st.close().map_err(s)?;
+    // A download that fails in the middle: one file of the manifest is not in the bucket.
+    let mut broken = m.clone();
+    let (_, at) = broken.files.iter_mut().find(|(n, _)| !n.ends_with(".del")).ok_or("no file")?;
+    at.key = "seg/no-such-writer/no-such-file".into();
+    let d = env.dir("door-m2");
+    ensure!(magpie_s3::restore(&b, &d, &broken).is_err(), "a download of a missing object did not fail");
+    ensure!(d.join("s3-restoring").exists() && !d.join("store.json").exists(), "a failed download: mark {}, record {}", d.join("s3-restoring").exists(), d.join("store.json").exists());
+    for read_only in [false, true] {
+        let e = magpiedb::Store::open(&d, magpiedb::Options { read_only, ..store_opts() }).err().map(|e| e.to_string());
+        ensure!(e.as_ref().is_some_and(|e| e.contains("did not finish")), "read_only {read_only}: a failed download opened: {e:?}");
+    }
+    magpie_s3::restore(&b, &d, &m).map_err(s)?;
+    ensure!(!d.join("s3-restoring").exists() && d.join("store.json").exists(), "the second run did not finish the download");
+    let st = magpiedb::Store::open(&d, store_opts()).map_err(s)?;
+    ensure!(st.span_count() == 3, "the finished download has {} spans", st.span_count());
+    st.close().map_err(s)?;
+    Ok(json!({"steps": steps.len()}))
+}
+
 const TESTS: &[(&str, Test)] = &[
+    ("prepare_changes_nothing_for_a_store_it_refuses", prepare_changes_nothing_for_a_store_it_refuses),
+    ("restore_refuses_before_the_first_byte", restore_refuses_before_the_first_byte),
+    ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why),
+    ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole),
     ("a_download_needs_the_folder", a_download_needs_the_folder),
     ("writer_and_reader_agree", writer_and_reader_agree),
     ("killed_writer_restarts_from_bucket", killed_writer_restarts_from_bucket),

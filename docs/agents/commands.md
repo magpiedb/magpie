@@ -11,6 +11,7 @@ cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the m
 cargo test --release -p magpiedb --test pointers -- --test-threads=4   # the pointer writer against a control store with pieces off (design 12.2): I1 to I3 after every commit, every read, every search kind
 cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true, so every store of every test makes pointers (for a package: `--features magpiedb/pieces-default`). NEVER in a release. (The test switch `MAGPIE_TESTING_CUT_TEXTS` and the variable `MAGPIE_TESTING_SCAN_SEARCH` are gone since change 3b-2: the option cuts; the scan switch is set by a test only)
 .github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
+MAGPIE_FIXTURES_OUT=/tmp/stores cargo test --release -p magpiedb --test fixtures make_the_fixtures -- --ignored --exact   # the release fixtures (D255) into a NEW folder; then replace testdata/stores with it. A RELEASE STEP: at the release tag, make them, commit them, never change them after; before release 1 only when SCHEMA_VERSION changes, with a decision in docs/PLAN.md
 ```
 
 ## Server
@@ -37,6 +38,9 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 
 ```sh
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+scripts/demo.sh [--data small | --real wildchat] [--no-open] [--port 4318]   # a demo: build, import, start, open the viewer; Ctrl-C deletes the store
+scripts/send-trace.sh [--url http://127.0.0.1:4318] [--count N] [--fail]    # made-up agent runs over OTLP/HTTP; exit 1 when a run is not accepted
+node --test crates/server/ui/test/view.test.mjs     # the viewer's helpers: HTML stays text, queries, the span tree
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md

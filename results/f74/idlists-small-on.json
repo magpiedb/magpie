@@ -1,0 +1,159 @@
+{
+  "forms": {
+    "pair_hash.columns": 0,
+    "pair_hash.positions": 0,
+    "pair_hash.span_lists": 2380434,
+    "pair_hash.word_lists": 13252182,
+    "parent_term.columns": 0,
+    "parent_term.positions": 0,
+    "parent_term.span_lists": 894537,
+    "parent_term.word_lists": 1794913,
+    "span_col.columns": 7799163,
+    "span_col.positions": 0,
+    "span_col.span_lists": 0,
+    "span_col.word_lists": 0,
+    "span_hash.columns": 0,
+    "span_hash.positions": 0,
+    "span_hash.span_lists": 2380434,
+    "span_hash.word_lists": 13249837,
+    "span_hex.columns": 0,
+    "span_hex.positions": 0,
+    "span_hex.span_lists": 2380434,
+    "span_hex.word_lists": 13251282,
+    "span_term.columns": 0,
+    "span_term.positions": 0,
+    "span_term.span_lists": 2380434,
+    "span_term.word_lists": 14511836,
+    "trace_hash.columns": 0,
+    "trace_hash.positions": 0,
+    "trace_hash.span_lists": 984543,
+    "trace_hash.word_lists": 1771863,
+    "trace_term.columns": 0,
+    "trace_term.positions": 0,
+    "trace_term.span_lists": 984543,
+    "trace_term.word_lists": 3275162
+  },
+  "live_spans": 809982,
+  "span_ids_not_16_hex": 0,
+  "spans_per_trace": {
+    "max": 19,
+    "mean": 8.9998,
+    "p50": 9,
+    "p99": 16,
+    "traces": 90000
+  },
+  "store": "/tmp/magpie-f74/index/small-on",
+  "store_span_index": {
+    "kind": {
+      "columns": 202772,
+      "positions": 0,
+      "span_lists": 318652,
+      "word_lists": 481
+    },
+    "model": {
+      "columns": 228922,
+      "positions": 0,
+      "span_lists": 347749,
+      "word_lists": 548
+    },
+    "name": {
+      "columns": 405495,
+      "positions": 0,
+      "span_lists": 698205,
+      "word_lists": 932
+    },
+    "parent_span_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 894537,
+      "word_lists": 1794913
+    },
+    "r_piece": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 650573,
+      "word_lists": 2001807
+    },
+    "session_id": {
+      "columns": 153,
+      "positions": 0,
+      "span_lists": 8,
+      "word_lists": 67
+    },
+    "span_id": {
+      "columns": 7799163,
+      "positions": 0,
+      "span_lists": 2380434,
+      "word_lists": 14511836
+    },
+    "trace_id": {
+      "columns": 3237705,
+      "positions": 0,
+      "span_lists": 984543,
+      "word_lists": 3275162
+    },
+    "user_id": {
+      "columns": 914407,
+      "positions": 0,
+      "span_lists": 1399332,
+      "word_lists": 5573
+    }
+  },
+  "store_traces_index": {
+    "sc_span_id": {
+      "columns": 152,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "ss_id": {
+      "columns": 152,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "tr_facts": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 502647,
+      "word_lists": 1647
+    },
+    "tr_id": {
+      "columns": 0,
+      "positions": 0,
+      "span_lists": 233156,
+      "word_lists": 3200699
+    },
+    "tr_name": {
+      "columns": 28430,
+      "positions": 0,
+      "span_lists": 4646,
+      "word_lists": 350
+    },
+    "tr_root_span_id": {
+      "columns": 900437,
+      "positions": 0,
+      "span_lists": 233156,
+      "word_lists": 1697968
+    },
+    "tr_session": {
+      "columns": 152,
+      "positions": 0,
+      "span_lists": 16,
+      "word_lists": 134
+    },
+    "tr_user": {
+      "columns": 132672,
+      "positions": 0,
+      "span_lists": 159671,
+      "word_lists": 4701
+    },
+    "trace_id": {
+      "columns": 1775697,
+      "positions": 0,
+      "span_lists": 233156,
+      "word_lists": 3200699
+    }
+  },
+  "what": "F74 (crates/core/src/disk.rs, test `idlists`): the id fields of the span index in other forms, each segment's live documents in one segment in memory per real segment (Tantivy 0.27's bytes per field); and the store's own bytes of the id fields of both indexes. No text."
+}

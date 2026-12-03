@@ -14,6 +14,13 @@ crates/s3/          magpie-s3: the library `magpie_s3` (writer with uploads, lea
 - A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
 - A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
 
+## The door (gate D, D251, D254, F76)
+
+- `prepare` asks the local door first (`internals::door(dir, true)`: a folder with the mark of a download is taken, a record of another number is not), then the door on the manifest of EVERY round (`Manifest::check`), before its download and its claim; the probe comes after the first manifest passed. A refused start writes no note, no probe, no manifest.
+- `restore` asks the door on its manifest before it makes the folder. Its flush order (D254): the mark and the folder before the first byte; each file and `.managed.json`; both `meta.json`; `traces/` and the folder; the record (`internals::write_record`); then the mark goes and the folder is flushed. Without the record the core refuses the downloaded folder ("files and no store.json").
+- `Reader::open` asks the door before it makes its cache dir; `Reader::update` before `show`: a refused manifest is never shown, the reader keeps its manifest, and `json()` has `refused`.
+- `magpie_s3::testing` (not an API): `STEPS` notes the steps of a restore, `BEFORE_CLAIM` runs once before the claim of `prepare` (a second round). `Bucket::put_manifest` is public for the tests (a manifest of a later build).
+
 ## MinIO and tests
 
 - MinIO takes a folder in its data dir as a bucket: `mkdir <data>/<bucket>` before start, no request needed.

@@ -4410,7 +4410,7 @@ const SEEN_NAMES: [&str; 10] = [
 
 /// The counts of the pointer writer (`testing::PIECES_DONE`, all stores of this run) and of the invariant checks.
 /// Each is printed.
-fn print_pieces(test: &str) -> ([u64; 20], [usize; 10]) {
+fn print_pieces(test: &str) -> ([u64; 24], [usize; 10]) {
     let done = testing::PIECES_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     for (name, n) in testing::PIECE_NAMES.iter().zip(done) {
         eprintln!("{test}, the pointer writer: {name}: {n}");
@@ -4956,7 +4956,11 @@ fn model_cut() {
         }
         // Gate 4b (D190): no step of this crate's own loops in the direct path went over its charge.
         assert_eq!(fast[23], 0, "{:?}", testing::FAST_NAMES[23]);
-        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35)] {
+        // Gate 3c (2026-12-03, this test alone): texts kept (109), and the texts with the hash of an old text that
+        // are not kept because the span id has two or more copies (18). The other cases where a text does not keep
+        // its part (3.6) are counted above: the trace does not share (10), the hour is PLAIN (12), the hour is dirty
+        // (19); a move to another hour is a shape of the generator (`n[22]`).
+        for (i, floor) in [(1, 200), (3, 400), (6, 150), (7, 150), (8, 150), (10, 400), (12, 20), (15, 400), (16, 6), (17, 12), (18, 35), (19, 40), (20, 50), (23, 8)] {
             assert!(done[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::PIECE_NAMES[i], done[i]);
         }
         for (i, floor) in [(1, 350), (2, 850), (4, 250), (6, 300), (7, 45), (8, 200), (9, 14)] {

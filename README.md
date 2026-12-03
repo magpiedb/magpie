@@ -8,11 +8,72 @@ A trace store for AI agents. One engine does three jobs:
 
 It runs inside your app like SQLite. Its data is a folder of files that never change after they are written.
 
+## Use it in 2 minutes
+
+Nothing is published yet: build from this repo (Rust stable; Node 24 for the sample data).
+
+```sh
+cargo build --release -p magpie-server
+target/release/magpie-server --dir ./traces      # OTLP on 127.0.0.1:4318 (HTTP) and :4317 (gRPC), the JSON API on :4318
+open http://127.0.0.1:4318/                      # the read-only viewer: search, trace tree, sessions
+scripts/send-trace.sh                            # one made-up agent run over OTLP; it shows up in the viewer
+```
+
+- **Your agent:** any OpenTelemetry SDK with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra, from their docs (the Vercel AI SDK and LangChain ones were run here with a fake model; the other two are not tested): [crates/server/README.md, "From an agent framework"](crates/server/README.md#from-an-agent-framework).
+- **A demo on sample data, one command:** `node bench/gen.mjs dev && scripts/demo.sh` (Ctrl-C stops it and deletes its store). The 10-minute demo script for a company: [docs/DEMO.md](docs/DEMO.md).
+- **Docker** (a local build, not published): `docker build -t magpie-server . && docker run --rm -p 127.0.0.1:4318:4318 -v magpie-data:/data magpie-server`.
+- **In your app, no server.** Not on npm or PyPI yet: build the package from this repo (needs Rust and Node 24; for Python also `uv`), then use it from your app's folder. From the root of this repo:
+
+```sh
+REPO=$PWD
+(cd bindings/node && npm ci && npm run build)          # the native addon for this machine
+mkdir -p ../my-app && cd ../my-app && npm init -y > /dev/null && npm install "$REPO/bindings/node"
+# write app.mjs (below), then:
+node app.mjs
+```
+
+```js
+// my-app/app.mjs
+import { Store } from 'magpiedb'
+const store = await Store.open('./traces')
+await store.write([
+  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
+  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
+])
+await store.commit()
+console.log(await store.findTraces({ anySpan: [{ text: { words: 'refund' } }], limit: 10 }))
+await store.close()
+```
+
+  Python, from the root of this repo (`maturin develop` installs the package into the venv `bindings/python/.venv`):
+
+```sh
+REPO=$PWD
+(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv)
+mkdir -p ../my-app-py && cd ../my-app-py
+# write app.py (below), then:
+"$REPO/bindings/python/.venv/bin/python" app.py
+```
+
+```python
+# my-app-py/app.py
+import time
+from magpiedb import Store
+now = int(time.time() * 1000)
+with Store.open("./traces") as store:
+    store.write([
+        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
+        {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
+    ])
+    store.commit()
+    print(store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10}))
+```
+
 ![Magpie system design: four ways to use one engine, and where its files live](docs/img/overview.svg)
 
 Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](docs/img/engine.svg).
 
-> **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out) are built and tested, but not published. S3 storage is a mode of the server that is tested on a local MinIO only, not on real S3 (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
+> **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out, a read-only web viewer) are built and tested, but not published. S3 storage is a mode of the server that is tested on a local MinIO only, not on real S3 (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
 **Try it:** [docs/QUICKSTART.md](docs/QUICKSTART.md) starts the server, sends one trace and asks four questions, in 5 minutes. Security: [SECURITY.md](SECURITY.md).
 
@@ -70,6 +131,7 @@ let failed = store.find_traces(&TraceQuery {
 | `bindings/node/` | the Node.js package (napi-rs) |
 | `bench/` | the benchmark: 8 queries with known answers, one harness per engine, the scale test, and real prompt data (`bench/real`) |
 | `stress/` | crash, concurrency, update and long-run tests |
+| `scripts/` | `demo.sh` (a demo on sample data in one command), `send-trace.sh` (made-up agent runs over OTLP) |
 | `results/` | raw result files; [results/TABLES.md](results/TABLES.md) is the summary |
 | `docs/` | [PRODUCT.md](docs/PRODUCT.md) plan and status · [PLAN.md](docs/PLAN.md) engine decisions · [FINDINGS.md](docs/FINDINGS.md) every measurement |
 | `AGENTS.md` | rules for contributors and AI agents |

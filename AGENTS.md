@@ -64,6 +64,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine.
 - A change to the schema or tokenizer changes the file format: bump `SCHEMA_VERSION` in `crates/core/src/span.rs`.
+- The door (D250, D251): every way to open or change a store folder (the core, S3, a tool) first reads its compatibility number (`store.json` and both commit payloads, `crates/core/src/door.rs`) and refuses another one before it changes a byte. A change of `SCHEMA_VERSION` refuses the fixtures in `testdata/stores/`: make them again by a decision (D255), never edit an expected file.
 - `Span` and `Score` refuse unknown JSON fields, and the write log stores them as JSON. Renaming or removing a field makes old log records unreadable, and `open` then refuses the store (D25). Add fields with `#[serde(default)]`; never rename one without a migration.
 - A result file must never hold text of a real data set (a needle, a sample row, a preview): real chats and real agent runs are in `real-wildchat`, `real-swe-smith` and `real-lmcache`. Write a hash and the counts. Check new result files before the first commit: a commit that was pushed cannot be taken back.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.

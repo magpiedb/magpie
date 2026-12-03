@@ -1,0 +1,42 @@
+{
+ "what": "F73: the same test blocks packed with a precomputed dictionary and with the raw dictionary given per block (results/dict-levels/load_probe.py). Bytes only.",
+ "test_blocks": 622,
+ "rows": [
+  {
+   "zstd_level": 3,
+   "dict_bytes": 131072,
+   "plain_test_bytes": 128634397,
+   "precomputed_test_bytes": 132861261,
+   "loaded_per_block_test_bytes": 132861261,
+   "net_precomputed": -0.03387846564865539,
+   "net_loaded_per_block": -0.03387846564865539
+  },
+  {
+   "zstd_level": 3,
+   "dict_bytes": 1048576,
+   "plain_test_bytes": 128634397,
+   "precomputed_test_bytes": 122147532,
+   "loaded_per_block_test_bytes": 122147532,
+   "net_precomputed": 0.04227709793672061,
+   "net_loaded_per_block": 0.04227709793672061
+  },
+  {
+   "zstd_level": 9,
+   "dict_bytes": 131072,
+   "plain_test_bytes": 120170693,
+   "precomputed_test_bytes": 117366055,
+   "loaded_per_block_test_bytes": 117366055,
+   "net_precomputed": 0.02224807008477516,
+   "net_loaded_per_block": 0.02224807008477516
+  },
+  {
+   "zstd_level": 9,
+   "dict_bytes": 1048576,
+   "plain_test_bytes": 120170693,
+   "precomputed_test_bytes": 105771384,
+   "loaded_per_block_test_bytes": 105771384,
+   "net_precomputed": 0.11109807779838633,
+   "net_loaded_per_block": 0.11109807779838633
+  }
+ ]
+}

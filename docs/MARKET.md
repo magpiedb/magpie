@@ -37,7 +37,7 @@ The four research reports with every link are in `docs/market/`:
 
 | theme | sources | an example | what Magpie has to prove | Magpie today |
 |---|---|---|---|---|
-| Self-hosting is heavy | 23 | Langfuse needs 6 parts and has "no plans to create a lightweight mode"; upgrades with long data moves | one process, small memory, a stable file format | yes for one process (7 MB per open store, F25). Upgrade path between schema versions: no (a new schema refuses an old store) |
+| Self-hosting is heavy | 23 | Langfuse needs 6 parts and has "no plans to create a lightweight mode"; upgrades with long data moves | one process, small memory, a stable file format | yes for one process (7 MB per open store, F25). Upgrade path between schema versions: no (a new schema refuses an old store). Since gate D (F76): every open, also of S3, refuses a store of another format version before it changes a byte, so release 1 can be upgraded later |
 | Slow search, filters, dashboards | 21 | a 35 s timeout at 63 M rows; advice ">=128gb memory"; text search wrong for Thai | fast lists and sums at that size; search right in every language | yes for speed on synthetic text (100 M spans: the newest 50 spans with a word 1.9 ms, a phrase count 0.6 ms, page 1 of the trace list 1.3 ms, F29). Chinese and Japanese: yes. Thai, Lao, Khmer, Burmese, Korean: yes, by pairs of characters; 16 languages have a test sentence (F30). A word typed with no space is found as one thing, in every script (F32). Word forms, text without accents: no |
 | Large traces and big payloads | 13 | traces of 3,000 to 33,000 spans crash servers and screens; requests over 20 to 25 MB are dropped | a 30,000-span trace and a 30 MB span as normal cases | yes (F35): a trace of 30,000 and of 100,000 spans and a 30 MB span pass every check; `trace_spans` is a light list by cursor (6 MB of memory in pages of 1,000, against 306 MB for `get_trace` of 100,000 spans) and `get_span` gives one full span. The parent id is not a column yet. Times not measured |
 | Lost or late data | 13 | a server answered OK and then dropped spans | accepted means stored | yes: write log, crash tests with 0 lost writes (F26, F29 runs) |
@@ -65,7 +65,7 @@ The four research reports with every link are in `docs/market/`:
 
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
-| Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | partly: `get_trace` returns full spans only | ANU-57 |
+| Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | yes (D44, ANU-57): the span list of a trace without text, and one span by id. The read-only viewer of `magpie-server` draws the tree and a timeline from them (D230) | ANU-57 |
 | Word search over inputs and outputs | 5 yes, 3 substring only | words and phrases, newest first, in a time range, with other filters | yes | |
 | Substring search | 4 | a second search mode | yes (D48, F38): `contains` and `prefix`, read from the word list of each segment, no extra index; not byte-exact; a limit of 16,384 matching words for a text of several pieces. Times not measured | ANU-42 |
 | Search in metadata and errors | 3 of 11 (F22) | index those texts too | partly (D52, F39): `errorText` searches error messages (words, phrase, contains, prefix). Attribute values: exact match only | |
@@ -170,7 +170,7 @@ These are store features that most products have, or that the strongest complain
 
 ### Not ours (the screen and the app on top)
 
-- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view.
+- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D230: search, the trace list, one trace, sessions. It stays that: no dashboards, no edits.)
 - Prompt management (the store part exists: a prompt name and version as attributes, with a filter).
 - Judges, evaluator libraries, guardrails, a model gateway.
 - Annotation queues and assignments.
@@ -243,6 +243,7 @@ Six small open stores for agent traces were found. Five of them are less than a 
 
 - **Two ideas of theirs to test in Magpie.** NightsWatchDB stores a repeated piece of text once (agent traces repeat the system prompt in every call): that goes at our disk loss. IMBH and Zenith have SQL.
 - **The closed stores** (LangSmith's SmithDB, Braintrust's Brainstore, Pydantic Logfire's store) keep data on object storage and run on many servers. No customer can run them alone. Their numbers are their own, on their own data: SmithDB 400 ms median for text search ([post](https://www.langchain.com/blog/introducing-smithdb)), Brainstore 240 ms ([post](https://www.braintrust.dev/blog/brainstore)). Their posts say why a general database was not enough for traces (very large nested payloads; many small requests to object storage): the market's own words for why a trace store is needed.
+- **Raindrop's Cistern** (announced in a public post on 2026-12-03 as Raindrop's in-house trace store; no public docs found that day): another closed store of an AI monitoring product. Raindrop's query language RQL ([docs](https://www.raindrop.ai/docs/mcp/rql/)) is SQL-like over events, traces, users and conversations, with at most 24 hours of data per query; its `swarm()` runs a model over thousands of conversations (an app feature that needs fast reads of many whole traces).
 - **Not a store:** Quail is an engine that runs AI functions in SQL over tables that live elsewhere. TracePress is an analysis layer.
 - **Not everyone uses ClickHouse.** Langfuse and Opik document ClickHouse (ClickHouse bought Langfuse in 2026-01); Phoenix documents SQLite and Postgres; Laminar adds Quickwit for text search; LangSmith and Braintrust built their own stores.
 - **Grafana Tempo** asks about the shape of a trace (parent, child), but its documented search of a text attribute scans the blocks, with no word index, and its distributor cuts an attribute at 2,048 bytes by default ([configuration](https://grafana.com/docs/tempo/latest/configuration/)).

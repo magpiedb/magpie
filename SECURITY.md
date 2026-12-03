@@ -24,6 +24,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - The store is not encrypted on disk. Use an encrypted disk or bucket if you need that.
 - Prompts and replies are stored as they arrive. Magpie does not mask private data yet.
 - A store is one folder. Anyone who can read the folder can read all of its data.
+- The server serves a read-only web viewer at `/` on its HTTP port (`--no-ui` turns it off). Its files are public and hold no data; the API it calls keeps the same keys. It shows every value as text and sends a strict Content-Security-Policy (`crates/server/README.md`, "Viewer"). A script that breaks out of that would count as a security problem.
 
 ## Versions
 
