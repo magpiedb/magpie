@@ -142,10 +142,10 @@ fn refused_by_the_server(case: &str, make: fn(&Path) -> (u64, u64)) {
         ("import", vec!["import", "--format", "magpie", "--dir", &ds, spans.to_str().unwrap()]),
     ] {
         let (ok, err) = run(&args);
-        assert!(!ok, "{case}, {what}: the server ended well on a store of a later build: {err}");
-        assert!(err.contains(&format!("format version {n}")) && err.contains(&format!("format version {r}")), "{case}, {what}: the error does not name both versions: {err}");
         let changed = changes(&before, &tree(&d));
         assert!(changed.is_empty(), "{case}, {what}: the folder changed: {changed:?}");
+        assert!(!ok, "{case}, {what}: the server ended well on a store of a later build: {err}");
+        assert!(err.contains(&format!("format version {n}")) && err.contains(&format!("format version {r}")), "{case}, {what}: the error does not name both versions: {err}");
     }
     std::fs::remove_file(&spans).unwrap();
     std::fs::remove_dir_all(&d).unwrap();
@@ -165,10 +165,10 @@ async fn a_tenant_of_a_later_build_gets_503_and_keeps_its_bytes() {
         let resp = app.clone().oneshot(req).await.unwrap();
         let status = resp.status();
         let text = String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).into_owned();
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {text}");
-        assert!(text.contains(&format!("format version {}", r + 1)) && text.contains(&format!("format version {r}")), "{path}: {text}");
         let changed = changes(&before, &tree(&root.join("acme")));
         assert!(changed.is_empty(), "{path}: the folder of the tenant changed: {changed:?}");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {text}");
+        assert!(text.contains(&format!("format version {}", r + 1)) && text.contains(&format!("format version {r}")), "{path}: {text}");
     }
     assert!(tenants.close_all());
     std::fs::remove_dir_all(&root).unwrap();
