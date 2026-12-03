@@ -19,6 +19,15 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - Every value from the API goes into the page as text: build nodes with `el` of `ui/view.mjs` only. Never `innerHTML`, `insertAdjacentHTML`, `eval`, an `on...` attribute, a style attribute (the CSP blocks it: set `node.style.x` through `el`'s `style`), or a link that is not a `#` route. `node --test crates/server/ui/test/view.test.mjs` checks it, also by reading the sources.
 - The files are public; the API they call keeps `auth.rs`. The viewer stays read-only: it calls no route that writes.
 
+## Requests from outside (ANU-84, D260 to D264)
+
+- An error never quotes the request (D262): never put a value, a name, a key of an attribute or a header of the client into a message. A typed read of client JSON maps its error with `redact::json`; every 4xx is scrubbed where the answer is made (`api::ApiError`, `otlp_error`, `grpc_status`, `import::Run::problem`): build answers through those, never by hand. The library (bindings) keeps its full messages, so `tests/examples.rs` maps the shared examples to the server's form (`served`).
+- A route that writes: `json_only` (415), and it passes `same_site` (on the whole router; D260). A new route that reads a body takes it through `api::Text` or `Server::body` (body limit and `--body-timeout`), never the `Bytes` extractor: that has no deadline.
+- A write takes `admission.enter()` BEFORE it reads its body, and moves the `Place` into the blocking closure (D263): dropped with the handler's future, a place would be free while the store still works.
+- gRPC: `Server::grpc` returns `Grpc` (the key, the right and the place before tonic decodes). A test serves it with `.add_service(srv.grpc())`. An OTLP path calls `genai::check` before `genai::spans` (D261), live and import.
+- The binary serves HTTP with `serve::http` (hyper's timer and header deadline), not `axum::serve`: that sets no timer, and hyper then has no header deadline (D264). Tests may use `axum::serve`.
+- tonic 0.14.9 (read in its source): with `max_connection_age_grace` it closes at age + grace with no GOAWAY; without it, it asks hyper to close gracefully, and hyper never ends a connection that sent half of its HTTP/2 preface. tokio `TcpStream::readable()` can be ready with no byte: use `peek`.
+
 ## Routes and answers
 
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
