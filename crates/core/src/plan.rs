@@ -24,6 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
+use crate::load::table_bytes;
 use crate::trace::KEPT_PREVIEW_CHARS;
 use crate::tokenizer;
 
@@ -79,6 +80,16 @@ pub(crate) struct Table {
 pub(crate) enum Hour {
     Table(Table),
     Plain,
+}
+
+/// The bytes of the table of an hour made by `Tables::reserve(_, entries, texts)`, an upper bound (D249).
+pub(crate) fn hour_bytes(entries: usize, texts: usize) -> usize {
+    table_bytes(entries, size_of::<(PieceId, u64)>()) + table_bytes(entries, size_of::<(u64, Entry)>()) + table_bytes(texts, size_of::<(u64, u128)>())
+}
+
+/// The bytes of the map of the hours of `Tables::with_hours(_, hours)`, an upper bound (D249).
+pub(crate) fn hours_bytes(hours: usize) -> usize {
+    table_bytes(hours, size_of::<(i64, Hour)>())
 }
 
 /// The tables of a trace that shares (3.4).
@@ -149,6 +160,31 @@ impl Tables {
     /// PLAIN: the load does not make an hour PLAIN (D280).
     pub fn hour(&mut self, hour: i64) {
         self.hours.entry(hour).or_insert_with(|| Hour::Table(Table::default()));
+    }
+
+    /// Gate 3d: the tables of a load, with room for `hours` hours (`reserve` each).
+    pub fn with_hours(limit: usize, hours: usize) -> Tables {
+        Tables { hours: HashMap::with_capacity(hours), entries: 0, stop: None, limit }
+    }
+
+    /// Gate 3d: the table of `hour`, with room for `entries` entries and `texts` texts: the load knows them before it
+    /// learns, so no table grows while it does (`hour_bytes`). Every hour with a live document gets one (D280).
+    pub fn reserve(&mut self, hour: i64, entries: usize, texts: usize) {
+        let t = Table { by_id: HashMap::with_capacity(entries), entries: HashMap::with_capacity(entries), texts: HashMap::with_capacity(texts) };
+        self.hours.insert(hour, Hour::Table(t));
+    }
+
+    /// The bytes it holds, an upper bound by capacity (`load::table_bytes`; D249).
+    pub fn bytes(&self) -> usize {
+        let hour = |h: &Hour| match h {
+            Hour::Table(t) => {
+                table_bytes(t.by_id.capacity(), size_of::<(PieceId, u64)>())
+                    + table_bytes(t.entries.capacity(), size_of::<(u64, Entry)>())
+                    + table_bytes(t.texts.capacity(), size_of::<(u64, u128)>())
+            }
+            Hour::Plain => 0,
+        };
+        hours_bytes(self.hours.capacity()) + self.hours.values().map(hour).sum::<usize>()
     }
 
     /// Gate 3d: the entry of an own piece of a committed document, learned from the index (`at` none: the hash is

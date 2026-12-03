@@ -272,6 +272,23 @@ impl Facts {
         f
     }
 
+    /// The facts of a load (gate 3d): its list is the slots (no copy), its running summary is the one of a big
+    /// trace, and the summary of the last commit (`last`) comes from it.
+    fn of_loaded(slots: Vec<Option<SpanFact>>, sum: Running, big_from: usize) -> Facts {
+        let len = slots.len();
+        let mut f = Facts { slots, len, ..Default::default() };
+        testing::work(2, len);
+        if len >= big_from.max(1) {
+            let hasher = RandomState::new();
+            f.big = Some(Box::new(Big { places: places_of(&f.slots, &hasher), sum, hasher }));
+            f.summary();
+        } else {
+            let sm = sum.summary(|id| f.copies(id));
+            f.last = sm.map(|s| Last { started_at: s.started_at, session: s.session, texts: [s.input, s.output] });
+        }
+        f
+    }
+
     fn push(&mut self, x: SpanFact, big_from: usize) {
         if let Some(b) = &mut self.big {
             let Big { places, hasher, sum } = &mut **b;
@@ -406,12 +423,12 @@ impl Facts {
         }
     }
 
-    /// Bytes it holds, by capacity (for `testing::CACHE_HELD`).
+    /// Bytes it holds, an upper bound by capacity (`testing::CACHE_HELD`; the charge of a load, D249). Not its tables.
     fn bytes(&self) -> usize {
-        let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + b.places.capacity() * (size_of::<usize>() + 1) + b.sum.heap_bytes());
+        let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + crate::load::table_bytes(b.places.capacity(), size_of::<usize>()) + b.sum.heap_bytes());
         let of = |s: &Source| s.span_id.capacity() + s.text.as_ref().map_or(0, String::capacity) + s.tie.as_ref().map_or(0, |t| size_of::<crate::trace::Tie>() + t.fact.heap_bytes());
-        let texts = self.last.iter().flat_map(|l| l.texts.iter().flatten()).map(of).sum::<usize>();
-        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + texts
+        let last = self.last.as_ref().map_or(0, |l| l.session.as_ref().map_or(0, String::capacity) + l.texts.iter().flatten().map(of).sum::<usize>());
+        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + last
     }
 }
 
@@ -428,12 +445,15 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
 
 /// Phase D of a load (gate 3d, D281): its facts as the cache holds them, with the summary of the last commit
 /// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
-/// to `uncommitted_bytes` for them.
+/// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
 fn publish(l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
-    let mut facts = Facts::of(l.facts, big_from);
-    facts.summary();
-    (facts, l.tables, l.bytes as usize)
+    let facts = Facts::of_loaded(l.slots, l.sum, big_from);
+    let bytes = facts.bytes() + l.tables.bytes();
+    debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
+    (facts, l.tables, bytes)
 }
+
+const _: () = assert!(size_of::<Big>() <= crate::load::BIG_BYTES, "the box of a big trace is counted as BIG_BYTES by a load");
 
 /// The facts of the spans in the index, for recently written traces. Always equal to what the last commit holds.
 #[derive(Default)]
@@ -4357,12 +4377,15 @@ mod tests {
             let warm = load(&s, &st.fields, &hasher, trace, &open_limits(), &mut Default::default())?; // the reader's blocks
             assert!(warm.is_ok(), "{trace}: loads with no limit");
             drop(warm);
-            let from = counting::mark();
-            let got = load(&s, &st.fields, &hasher, trace, &lim, &mut Default::default())?;
+            let (from, mut work) = (counting::mark(), crate::load::Work::default());
+            let got = load(&s, &st.fields, &hasher, trace, &lim, &mut work)?;
             let (_, peak) = counting::since(from);
             assert!(matches!(got, Err(Refused::Limit)), "{trace}: refused over its limit");
             drop(got);
             assert!(peak <= 64 << 10, "{trace}: a load refused over its limit held {peak} bytes at its peak");
+            // The cache of 8 spans: the 9th span is over it. The chat: its second span points to more than 10 numbers.
+            assert!(work.visited <= 9 && work.docs == 0, "{trace}: the refused load looked at {} documents and read {}", work.visited, work.docs);
+            eprintln!("{trace}: refused after {} documents, {peak} bytes at its peak", work.visited);
         }
         drop(st);
         fs::remove_dir_all(&dir)?;
@@ -4370,13 +4393,16 @@ mod tests {
     }
 
     /// Gate 3d, the review of F79 (M2, D249): a published load holds no more than it charges to `uncommitted_bytes`,
-    /// and under a limit of half that it is refused, holding at most the limit and one stored document at its peak.
+    /// and no more than its admission counted; under a limit of half that it is refused. At its peak it holds at most
+    /// what it counted (or the limit) and what the reader takes of its own: the most that one read of a stored
+    /// document of the trace takes (measured here: a block of 1 MiB that is not in the reader's cache of 4 is
+    /// unpacked before the oldest goes), and 256 KiB for the column handles and the one document of phase B.
     /// Spans with 20 tags of 32 bytes in several hours; a small and a big trace (`BIG_TRACE_SPANS`), and counts at
     /// the edges where a table grows. Counting allocator of the unit tests (`load::counting`, this thread only).
     #[test]
     fn a_load_holds_no_more_than_it_charges() -> Result<()> {
         use crate::load::{counting, Limits, Refused};
-        const ONE_DOCUMENT: isize = 128 << 10;
+        const HANDLES: isize = 256 << 10;
         let shared = words("shared", 400);
         for (n, hours, tags) in [(255usize, 3i64, 20usize), (257, 3, 20), (3_000, 5, 20), (16, 1, 0), (15, 2, 7)] {
             let spans = (0..n)
@@ -4390,11 +4416,23 @@ mod tests {
             let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
             let load = |lim: &Limits| crate::load::load(&s, &st.fields, &hasher, "t", lim, &mut Default::default());
             drop(load(&open_limits())?); // the reader's blocks
+            // The most one read of a stored document of the trace takes, each document once.
+            let all = s.search(&TermQuery::new(Term::from_field_text(st.fields.trace_id, "t"), IndexRecordOption::Basic), &DocSetCollector)?;
+            let from = counting::mark();
+            for a in &all {
+                drop(s.doc::<TantivyDocument>(*a)?);
+            }
+            let (_, read) = counting::since(from);
+            drop(all);
+            let reader = read + HANDLES;
             let from = counting::mark();
             let Ok(l) = load(&open_limits())? else { panic!("{n} spans: loads with no limit") };
+            let counted = l.peak;
             let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
-            let (held, _) = counting::since(from);
+            let (held, peak) = counting::since(from);
             assert!(held <= charge as isize, "{n} spans in {hours} hours, {tags} tags: the load holds {held} bytes and charges {charge}");
+            assert!(charge <= counted && peak <= counted as isize + reader, "{n} spans: admission counted {counted} bytes, the load charges {charge} and held {peak} at its peak (a read: {read})");
+            eprintln!("{n} spans in {hours} hours, {tags} tags: held {held}, charged {charge}, peak {peak}, counted {counted}, a read {read}");
             drop((facts, tables));
             let limit = charge as u64 / 2;
             let from = counting::mark();
@@ -4402,7 +4440,7 @@ mod tests {
             let (_, peak) = counting::since(from);
             assert!(matches!(got, Err(Refused::Limit)), "{n} spans: admitted under {limit} bytes, half of what it charges");
             drop(got);
-            assert!(peak <= limit as isize + ONE_DOCUMENT, "{n} spans: refused under {limit} bytes, held {peak} at its peak");
+            assert!(peak <= limit as isize + reader, "{n} spans: refused under {limit} bytes, held {peak} at its peak (a read: {read})");
             drop(st);
             fs::remove_dir_all(&dir)?;
         }

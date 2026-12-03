@@ -1264,6 +1264,27 @@ fn a_large_recipe_is_refused() -> Result<()> {
     close(stores, dirs)
 }
 
+/// Gate 3d, D248: own text over the limit of a load (a test hook: 100 bytes; the store's limit is 64 MiB) refuses
+/// the load at the first stored document that takes it over: the trace does not share in that commit (whole texts,
+/// row 2), and every read is the control's.
+#[test]
+fn own_text_over_its_limit_is_refused() -> Result<()> {
+    let (stores, dirs) = two("own-text-limit", &manual())?;
+    both(&stores, &chat("t", 1_000, 6, 50), true)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    testing::LOAD_LIMITS.set([0, 0, 100, 0]);
+    let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
+    testing::LOAD_LIMITS.set([0; 4]);
+    let stores = [opened?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "c00", 1_000, "the first call again", "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[25], c[27], c[17] + c[18]), (0, 1, 1, 1), "refused over the own text limit at the first document: row 2 decides: {c:?}");
+    check(&stores, "own text over the limit", &finds())?;
+    close(stores, dirs)
+}
+
 /// Gate 3d, D281: a load refused after entries were made (a test hook refuses after the first stored document: O's
 /// entries are made, P's recipe is not read, so no POINTED) leaves nothing: the trace does not share, a changed O is
 /// row 2 (P's pointer is in the index): one rebuild, and P reads right. A second write in a new commit is refused
