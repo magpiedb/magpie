@@ -1,0 +1,223 @@
+//! What decoding one OTLP request costs, from its bytes, before it is decoded (D269). A message with no field is
+//! 2 bytes of protobuf (3 of JSON) and a struct of tens to hundreds of bytes once decoded: one body of 16 MiB of
+//! empty spans took the server to 2.27 GB (F78). So the request is counted first, with no allocation: the decode is
+//! refused when it would cost more than the ingest budget (`--ingest-memory-mb`), and a request that fits takes its
+//! cost from that budget until its work ends (`Admission::memory`).
+//!
+//! Protobuf: the schema of `ExportTraceServiceRequest` is walked field by field. Each message that goes into a list
+//! (`Vec`) counts twice its Rust size (a `Vec` that grows by doubling holds up to twice what it uses); a message in a
+//! field of one is inside its parent's size. A string or bytes field is never read as a message; an unknown field is
+//! skipped by its wire type. The bytes of the body count once more, for the texts copied out of it. JSON: every
+//! object counts as the largest OTLP struct, twice, and the bytes twice (an upper bound; JSON is not walked by its
+//! schema). An estimate of the decoder's memory, not a measure of it (F78 has the measure).
+
+use std::mem::size_of;
+
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use opentelemetry_proto::tonic::common::v1::{AnyValue, EntityRef, KeyValue};
+use opentelemetry_proto::tonic::trace::v1::span::{Event, Link};
+use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
+
+/// The spans of a request (protobuf only: 0 for JSON) and the bytes its decode takes (an estimate).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cost {
+    pub spans: u64,
+    pub bytes: u64,
+}
+
+/// A message of the trace request, by the place it has in the schema.
+#[derive(Clone, Copy, PartialEq)]
+enum Msg {
+    Request,
+    ResourceSpans,
+    Resource,
+    ScopeSpans,
+    Scope,
+    Span,
+    Event,
+    Link,
+    Status,
+    KeyValue,
+    AnyValue,
+    ArrayValue,
+    KeyValueList,
+    EntityRef,
+    /// A string of a list (`EntityRef` ids): its `String` is in the list; its text is not read.
+    Text,
+}
+
+impl Msg {
+    /// The message in `field` of this one, and its size when the field is a list.
+    fn child(self, field: u32) -> Option<(Msg, Option<usize>)> {
+        Some(match (self, field) {
+            (Msg::Request, 1) => (Msg::ResourceSpans, Some(size_of::<ResourceSpans>())),
+            (Msg::ResourceSpans, 1) => (Msg::Resource, None),
+            (Msg::ResourceSpans, 2) => (Msg::ScopeSpans, Some(size_of::<ScopeSpans>())),
+            (Msg::Resource, 1) | (Msg::Scope, 3) | (Msg::Span, 9) | (Msg::Event, 3) | (Msg::Link, 4) | (Msg::KeyValueList, 1) => (Msg::KeyValue, Some(size_of::<KeyValue>())),
+            (Msg::Resource, 3) => (Msg::EntityRef, Some(size_of::<EntityRef>())),
+            (Msg::EntityRef, 3 | 4) => (Msg::Text, Some(size_of::<String>())),
+            (Msg::ScopeSpans, 1) => (Msg::Scope, None),
+            (Msg::ScopeSpans, 2) => (Msg::Span, Some(size_of::<Span>())),
+            (Msg::Span, 11) => (Msg::Event, Some(size_of::<Event>())),
+            (Msg::Span, 13) => (Msg::Link, Some(size_of::<Link>())),
+            (Msg::Span, 15) => (Msg::Status, None),
+            (Msg::KeyValue, 2) => (Msg::AnyValue, None),
+            (Msg::AnyValue, 5) => (Msg::ArrayValue, None),
+            (Msg::AnyValue, 6) => (Msg::KeyValueList, None),
+            (Msg::ArrayValue, 1) => (Msg::AnyValue, Some(size_of::<AnyValue>())),
+            _ => return None,
+        })
+    }
+}
+
+/// The cost of an OTLP/protobuf request. Err: not a request that the decoder would take (it refuses it too).
+pub fn protobuf(buf: &[u8]) -> Result<Cost, &'static str> {
+    let mut cost = Cost { spans: 0, bytes: (size_of::<ExportTraceServiceRequest>() as u64).saturating_add(buf.len() as u64) };
+    walk(buf, Msg::Request, 0, &mut cost)?;
+    Ok(cost)
+}
+
+/// prost refuses a message nested deeper than 100 levels (its recursion limit) before it makes it: what is deeper is
+/// not counted, and prost gives its own error, as before this count.
+const MAX_DEPTH: u32 = 101;
+
+fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'static str> {
+    if depth > MAX_DEPTH {
+        return Ok(());
+    }
+    while !buf.is_empty() {
+        let key = varint(&mut buf)?;
+        let (field, wire) = ((key >> 3) as u32, key & 7);
+        match wire {
+            0 => drop(varint(&mut buf)?),
+            1 => buf = buf.get(8..).ok_or("cut short")?,
+            5 => buf = buf.get(4..).ok_or("cut short")?,
+            2 => {
+                let len = usize::try_from(varint(&mut buf)?).map_err(|_| "cut short")?;
+                let inner = buf.get(..len).ok_or("cut short")?;
+                buf = &buf[len..];
+                if let Some((child, each)) = msg.child(field) {
+                    if let Some(size) = each {
+                        cost.bytes = cost.bytes.saturating_add(2 * size as u64);
+                    }
+                    if child == Msg::Span {
+                        cost.spans += 1;
+                    }
+                    if child != Msg::Text {
+                        walk(inner, child, depth + 1, cost)?;
+                    }
+                }
+            }
+            _ => return Err("a wire type that OTLP does not use"),
+        }
+    }
+    Ok(())
+}
+
+fn varint(buf: &mut &[u8]) -> Result<u64, &'static str> {
+    let mut n = 0u64;
+    for i in 0..10 {
+        let (&b, rest) = buf.split_first().ok_or("cut short")?;
+        *buf = rest;
+        n |= u64::from(b & 0x7f) << (7 * i);
+        if b < 0x80 {
+            return Ok(n);
+        }
+    }
+    Err("a number of more than 10 bytes")
+}
+
+/// What one JSON object costs at most once decoded: twice the largest OTLP struct.
+pub fn json_object() -> u64 {
+    2 * [size_of::<ResourceSpans>(), size_of::<ScopeSpans>(), size_of::<Span>(), size_of::<Event>(), size_of::<Link>(), size_of::<KeyValue>(), size_of::<EntityRef>()]
+        .into_iter()
+        .max()
+        .unwrap_or(0) as u64
+}
+
+/// The cost of a JSON body: `per_object` for each object (`{` outside a string), and its bytes twice.
+pub fn json(buf: &[u8], per_object: u64) -> Cost {
+    let (mut objects, mut in_string, mut escaped) = (0u64, false, false);
+    for &b in buf {
+        match (in_string, b) {
+            (true, _) if escaped => escaped = false,
+            (true, b'\\') => escaped = true,
+            (true, b'"') => in_string = false,
+            (false, b'"') => in_string = true,
+            (false, b'{') => objects += 1,
+            _ => {}
+        }
+    }
+    Cost { spans: 0, bytes: objects.saturating_mul(per_object).saturating_add(2 * buf.len() as u64) }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry_proto::tonic::common::v1::{any_value, ArrayValue, KeyValueList};
+    use opentelemetry_proto::tonic::trace::v1::Status;
+    use prost::Message;
+
+    use super::*;
+
+    /// The walk finds every message that the decoder makes, in every list: the count equals one made from the decoded
+    /// request with the same rule.
+    #[test]
+    fn the_walk_counts_what_the_decoder_makes() {
+        let kv = |v: Option<any_value::Value>| KeyValue { key: "k".into(), value: Some(AnyValue { value: v }), ..Default::default() };
+        let nested = kv(Some(any_value::Value::ArrayValue(ArrayValue { values: vec![AnyValue { value: Some(any_value::Value::KvlistValue(KeyValueList { values: vec![kv(None), kv(None)] })) }; 3] })));
+        let span = Span {
+            attributes: vec![nested.clone(), kv(Some(any_value::Value::StringValue("x".into())))],
+            events: vec![Event { attributes: vec![kv(None)], ..Default::default() }; 2],
+            links: vec![Link { attributes: vec![kv(None); 3], ..Default::default() }],
+            status: Some(Status::default()),
+            ..Default::default()
+        };
+        let mut req = ExportTraceServiceRequest { resource_spans: vec![ResourceSpans::default(); 2] };
+        req.resource_spans[0].resource = Some(opentelemetry_proto::tonic::resource::v1::Resource {
+            attributes: vec![nested],
+            entity_refs: vec![EntityRef { id_keys: vec!["a".into(), "b".into()], ..Default::default() }],
+            ..Default::default()
+        });
+        req.resource_spans[0].scope_spans = vec![ScopeSpans { spans: vec![span; 4], ..Default::default() }];
+        let bytes = req.encode_to_vec();
+        let cost = protobuf(&bytes).unwrap();
+
+        // The same rule on the decoded request.
+        let kvs = |v: &[KeyValue]| -> u64 { v.iter().map(|k| 2 * size_of::<KeyValue>() as u64 + k.value.as_ref().map_or(0, any)).sum() };
+        fn any(a: &AnyValue) -> u64 {
+            match &a.value {
+                Some(any_value::Value::ArrayValue(arr)) => arr.values.iter().map(|v| 2 * size_of::<AnyValue>() as u64 + any(v)).sum(),
+                Some(any_value::Value::KvlistValue(l)) => l.values.iter().map(|k| 2 * size_of::<KeyValue>() as u64 + k.value.as_ref().map_or(0, any)).sum(),
+                _ => 0,
+            }
+        }
+        let mut want = (size_of::<ExportTraceServiceRequest>() + bytes.len()) as u64;
+        for rs in &req.resource_spans {
+            want += 2 * size_of::<ResourceSpans>() as u64;
+            if let Some(r) = &rs.resource {
+                want += kvs(&r.attributes) + r.entity_refs.iter().map(|e| 2 * (size_of::<EntityRef>() + (e.id_keys.len() + e.description_keys.len()) * size_of::<String>()) as u64).sum::<u64>();
+            }
+            for ss in &rs.scope_spans {
+                want += 2 * size_of::<ScopeSpans>() as u64;
+                for s in &ss.spans {
+                    want += 2 * size_of::<Span>() as u64 + kvs(&s.attributes);
+                    want += s.events.iter().map(|e| 2 * size_of::<Event>() as u64 + kvs(&e.attributes)).sum::<u64>();
+                    want += s.links.iter().map(|l| 2 * size_of::<Link>() as u64 + kvs(&l.attributes)).sum::<u64>();
+                }
+            }
+        }
+        assert_eq!(cost, Cost { spans: 4, bytes: want });
+        assert!(protobuf(&bytes[..bytes.len() - 1]).is_err(), "a cut body");
+        // The empty spans of F78: 2 bytes each, counted before any decode.
+        let empty = ExportTraceServiceRequest { resource_spans: vec![ResourceSpans { scope_spans: vec![ScopeSpans { spans: vec![Span::default(); 1000], ..Default::default() }], ..Default::default() }] };
+        let cost = protobuf(&empty.encode_to_vec()).unwrap();
+        assert_eq!(cost.spans, 1000);
+        assert!(cost.bytes >= 1000 * 2 * size_of::<Span>() as u64);
+    }
+
+    #[test]
+    fn json_counts_objects_outside_strings() {
+        let b = br#"{"a": "{{\"}", "b": [{}, {}]}"#;
+        assert_eq!(json(b, 100), Cost { spans: 0, bytes: 300 + 2 * b.len() as u64 });
+    }
+}

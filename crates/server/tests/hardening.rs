@@ -871,3 +871,89 @@ async fn an_oversized_grpc_message_is_resource_exhausted() {
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// One span with `n` attributes that have no key and no value: 2 bytes each in protobuf, some tens of bytes once
+/// decoded, and one key once mapped. Every check after the decode lets it pass.
+fn empty_attributes(n: usize) -> opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest {
+    let mut req = otlp_proto(1, 1, "");
+    req.resource_spans[0].scope_spans[0].spans[0].attributes = vec![Default::default(); n];
+    req
+}
+
+/// The decode of a request is measured before it is made (item 2 of the second review; D269): every message in the
+/// protobuf (spans, attributes, values, events, links, resources, scopes) is counted with no allocation, and a JSON
+/// body by its objects; a request whose decode would take more than `--ingest-memory-mb` is refused (413
+/// DECODE_TOO_LARGE, gRPC RESOURCE_EXHAUSTED), and the ones that fit share that budget. Here the budget is 8 MiB and
+/// the request has 200,000 empty attributes (400 KB of protobuf). Before: decoded, then taken (200).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_decodes_to_much_is_refused_before_its_decode() {
+    use prost::Message;
+    let dir = temp("decode");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let srv = Server::new(store.clone(), 16 << 20).with_ingest_memory(8 << 20);
+    let app = srv.http();
+    let req = empty_attributes(200_000);
+    let proto = req.encode_to_vec();
+    assert!(proto.len() < 500_000, "{}", proto.len());
+    let call_bytes = |ct: &'static str, body: Vec<u8>| {
+        let app = app.clone();
+        async move {
+            let r = Request::post("/v1/traces").header("content-type", ct).body(Body::from(body)).unwrap();
+            let resp = app.oneshot(r).await.unwrap();
+            let status = resp.status();
+            (status, String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).into_owned())
+        }
+    };
+    let (status, text) = call_bytes("application/x-protobuf", proto.clone()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "protobuf: {text}");
+    assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
+    let json = serde_json::to_vec(&req).unwrap();
+    let (status, text) = call_bytes("application/json", json).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "json: {text}");
+    assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
+    // Many empty spans (the shape of the 2.27 GB body of F78, smaller): refused by their count before the decode.
+    let mut spans = otlp_proto(1, 1, "");
+    spans.resource_spans[0].scope_spans[0].spans = vec![Default::default(); 200_000];
+    let (status, text) = call_bytes("application/x-protobuf", spans.encode_to_vec()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{text}");
+    assert!(text.contains("TOO_MANY_SPANS"), "{text}");
+    // A small request is taken.
+    let (status, text) = call_bytes("application/x-protobuf", otlp_proto(1, 1, "").encode_to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    // Scores: a body of empty objects.
+    let scores = format!(r#"{{"scores": [{}]}}"#, vec!["{}"; 100_000].join(","));
+    let (status, text) = call(&app, "POST", "/v1/scores", Some("application/json"), &scores, &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "scores: {text}");
+    assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
+    // gRPC.
+    let (addr, stop, server) = grpc(&srv).await;
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect().await.unwrap();
+    let e = raw_export(channel.clone(), None, proto, false).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted, "{e:?}");
+    assert!(e.message().contains("DECODE_TOO_LARGE"), "{e:?}");
+    raw_export(channel, None, empty_attributes(10).encode_to_vec(), false).await.unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.span_count(), 1, "only the small requests are written (one span id, twice)");
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop((srv, app));
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An OTLP line of an import is measured before it is decoded too, with a quarter of the import's memory limit.
+#[test]
+fn an_import_line_that_decodes_to_much_is_skipped() {
+    use magpie_server::import::{self, Format, Input};
+    let dir = temp("decode-import");
+    let store = Store::open(dir.join("store"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    let text = format!("{}\n{}\n", serde_json::to_string(&empty_attributes(5_000)).unwrap(), otlp(2, 1, "small"));
+    let opts = import::Options::new(Format::Otlp, 1 << 20, dir.join("tmp"));
+    let input = Input { name: "in.ndjson".into(), reader: Box::new(std::io::Cursor::new(text.into_bytes())), bytes: None };
+    let report = import::import(&store, vec![input], &opts, &mut |_| {}).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (2, 1), "{:?}", report.first_problems);
+    assert!(report.first_problems[0].reason.contains("DECODE_TOO_LARGE"), "{:?}", report.first_problems);
+    store.close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

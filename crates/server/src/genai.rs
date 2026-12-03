@@ -166,7 +166,7 @@ pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> 
         }
     }
     if spans > caps.spans {
-        return Err(format!("TOO_MANY_SPANS: the request has {spans} spans, more than {} (--max-spans-per-request). Send fewer in one request", caps.spans));
+        return Err(too_many_spans(spans, caps.spans));
     }
     if bytes > caps.bytes {
         return Err(format!(
@@ -175,6 +175,11 @@ pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> 
         ));
     }
     Ok(())
+}
+
+/// The answer to a request with more spans than `--max-spans-per-request` (also counted before the decode: D269).
+pub fn too_many_spans(spans: u64, max: u64) -> String {
+    format!("TOO_MANY_SPANS: the request has {spans} spans, more than {max} (--max-spans-per-request). Send fewer in one request")
 }
 
 /// Every span of one export request as Magpie spans, and one line for each span that is refused (its number in the

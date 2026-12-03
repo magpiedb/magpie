@@ -4,6 +4,7 @@
 
 mod api;
 pub mod auth;
+pub mod budget;
 mod redact;
 pub mod serve;
 pub mod genai;
@@ -12,7 +13,6 @@ pub mod tenants;
 pub mod tls;
 pub mod ui;
 
-use std::borrow::Cow;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -35,6 +35,8 @@ use tonic::codec::CompressionEncoding;
 const INGEST_SLOTS: usize = 16;
 /// Writes that wait for one of the `INGEST_SLOTS`, with their bodies not read yet. More: 429 / UNAVAILABLE at once.
 const INGEST_QUEUE: usize = 64;
+/// `--ingest-memory-mb`: what the decodes of the writes in flight may take at once (D269).
+pub const INGEST_MEMORY: u64 = 512 << 20;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
 /// `--max-spans-per-request` (D261).
@@ -114,21 +116,47 @@ pub struct Server {
 struct Admission {
     slots: Arc<Semaphore>,
     places: Arc<Semaphore>,
+    /// The memory of the decodes in flight, in KiB (D269).
+    memory: Arc<Semaphore>,
+    memory_kib: u32,
 }
 
-/// A place of a write: free again when it is dropped.
-pub(crate) struct Place(#[allow(dead_code)] OwnedSemaphorePermit, #[allow(dead_code)] OwnedSemaphorePermit);
+/// A place of a write, and the memory its decode takes: free again when it is dropped.
+pub(crate) struct Place {
+    _place: OwnedSemaphorePermit,
+    _slot: OwnedSemaphorePermit,
+    _memory: Option<OwnedSemaphorePermit>,
+}
 
 impl Admission {
-    fn new() -> Admission {
-        Admission { slots: Arc::new(Semaphore::new(INGEST_SLOTS)), places: Arc::new(Semaphore::new(INGEST_SLOTS + INGEST_QUEUE)) }
+    fn new(memory: u64) -> Admission {
+        let memory_kib = u32::try_from(memory.div_ceil(1024)).unwrap_or(u32::MAX).max(1);
+        Admission {
+            slots: Arc::new(Semaphore::new(INGEST_SLOTS)),
+            places: Arc::new(Semaphore::new(INGEST_SLOTS + INGEST_QUEUE)),
+            memory: Arc::new(Semaphore::new(memory_kib as usize)),
+            memory_kib,
+        }
     }
 
     async fn enter(&self) -> Result<Place, Failure> {
         let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {INGEST_SLOTS} writes run and {INGEST_QUEUE} wait; send it again later"));
         let place = self.places.clone().try_acquire_owned().map_err(|_| busy())?;
         let slot = self.slots.clone().acquire_owned().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
-        Ok(Place(place, slot))
+        Ok(Place { _place: place, _slot: slot, _memory: None })
+    }
+
+    /// The memory of a decode of `cost` bytes, for `place` (D269): a decode that would take more than the whole budget
+    /// is a 413 (it can never run); one that fits waits, with its place, until the decodes before it have ended.
+    async fn memory(&self, mut place: Place, cost: u64) -> Result<Place, Failure> {
+        let kib = cost.div_ceil(1024);
+        if kib > u64::from(self.memory_kib) {
+            let m = format!("DECODE_TOO_LARGE: decoding the request would take about {cost} bytes, more than {} KiB (--ingest-memory-mb). Send fewer spans or attributes in one request", self.memory_kib);
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, m));
+        }
+        let permit = self.memory.clone().acquire_many_owned(kib.max(1) as u32).await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        place._memory = Some(permit);
+        Ok(place)
     }
 }
 
@@ -166,13 +194,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -196,6 +224,13 @@ impl Server {
         authority.and_then(|a| std::str::from_utf8(a).ok()).and_then(host_of).is_some_and(|h| {
             h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || extra.iter().any(|e| e.eq_ignore_ascii_case(&h))
         })
+    }
+
+    /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left
+    /// out: `INGEST_MEMORY`.
+    pub fn with_ingest_memory(mut self, bytes: u64) -> Server {
+        self.admission = Admission::new(bytes);
+        self
     }
 
     /// A request body that has not arrived in `t` after its headers is a 408, and its connection closes (D264).
@@ -452,10 +487,26 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
         }
         Err(f) => return otlp_error(json, f),
     };
+    // What the decode would cost, from the bytes, before the decode; then the memory for it (D269).
+    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
+        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+        let cost = if json { budget::json(&body, budget::json_object()) } else { budget::protobuf(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))? };
+        Ok((body, cost))
+    });
+    let (body, cost) = match counted.await.expect("count") {
+        Ok(c) => c,
+        Err(f) => return otlp_error(json, f),
+    };
+    if cost.spans > caps.spans {
+        return otlp_error(json, (StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, caps.spans)));
+    }
+    let place = match srv.admission.memory(place, cost.bytes).await {
+        Ok(p) => p,
+        Err(f) => return otlp_error(json, f),
+    };
     let res = srv
         .blocking(tenant, true, move |store| {
             let _place = place;
-            let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
             let req = if json {
                 magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
             } else {
@@ -618,7 +669,17 @@ impl Server {
             Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
             Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
         };
-        let msg = tokio::task::spawn_blocking(move || unframe(&raw, gzip, max)).await.expect("unframe").map_err(refuse)?;
+        // The message, and what its decode would cost, before tonic decodes it; then the memory for it (D269).
+        let counted = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, budget::Cost), Failure> {
+            let msg = unframe(&raw, gzip, max)?;
+            let cost = budget::protobuf(&msg).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))?;
+            Ok((msg, cost))
+        });
+        let (msg, cost) = counted.await.expect("count").map_err(refuse)?;
+        if cost.spans > self.caps.spans {
+            return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, self.caps.spans))));
+        }
+        let place = self.admission.memory(place, cost.bytes).await.map_err(refuse)?;
         let mut framed = Vec::with_capacity(msg.len() + 5);
         framed.push(0);
         framed.extend_from_slice(&(msg.len() as u32).to_be_bytes());
@@ -691,5 +752,40 @@ impl TraceService for Server {
             .map_err(status)?;
         let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The decodes in flight share the budget (D269): a second decode waits until the first has ended, and one that
+    /// alone is more than the budget is refused at once.
+    #[tokio::test]
+    async fn decodes_share_the_ingest_memory() {
+        let a = Admission::new(8 << 20);
+        let first = a.memory(a.enter().await.unwrap(), 6 << 20).await.unwrap();
+        let second = tokio::spawn({
+            let a = a.clone();
+            async move { a.memory(a.enter().await.unwrap(), 6 << 20).await.map(drop) }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!second.is_finished(), "the second decode ran while the first held the memory");
+        drop(first);
+        tokio::time::timeout(std::time::Duration::from_secs(5), second).await.expect("the second decode got its memory").unwrap().unwrap();
+        let e = a.memory(a.enter().await.unwrap(), (8 << 20) + 1).await.err().unwrap();
+        assert_eq!(e.0, StatusCode::PAYLOAD_TOO_LARGE);
+        eprintln!(
+            "sizes: Span {} ResourceSpans {} ScopeSpans {} KeyValue {} AnyValue {} Event {} Link {} EntityRef {}; JSON object {}",
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::Span>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::ResourceSpans>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::ScopeSpans>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::KeyValue>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::AnyValue>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::span::Event>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::span::Link>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::EntityRef>(),
+            budget::json_object()
+        );
     }
 }

@@ -298,6 +298,11 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
             },
         },
         Format::Otlp => {
+            // The cost of the decode first, as live ingest counts it (D269).
+            let cost = crate::budget::json(line.as_bytes(), crate::budget::json_object());
+            if cost.bytes > caps.bytes {
+                return Err(format!("DECODE_TOO_LARGE: decoding the line would take about {} bytes, more than {} (a quarter of --memory-mb)", cost.bytes, caps.bytes));
+            }
             // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
             let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.

@@ -299,6 +299,8 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Re
     srv.no_writes()?;
     let place = srv.admission.enter().await?;
     let body = srv.body(&h, body).await?;
+    // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
+    let place = srv.admission.memory(place, crate::budget::json(&body, 1024).bytes).await?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores
