@@ -97,6 +97,8 @@ pub struct Server {
     admission: Admission,
     /// The most time a request body may take to arrive (`--body-timeout`, D264).
     body_timeout: std::time::Duration,
+    /// The host names it answers to besides `localhost` and loopback addresses (`with_host_check`, D266). None: any.
+    hosts: Option<Arc<Vec<String>>>,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
@@ -164,13 +166,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -178,6 +180,22 @@ impl Server {
     pub fn with_request_caps(mut self, max_spans: u64, max_mapped_bytes: u64) -> Server {
         self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes };
         self
+    }
+
+    /// Answer only requests sent to `localhost`, a loopback address or one of `extra` (`Host`; gRPC `:authority`), on
+    /// every route (D266). For a server with no keys on a loopback address: a page of a host name that its attacker
+    /// points at 127.0.0.1 is the same origin as the server for the browser, so the cross-site rule does not stop it.
+    pub fn with_host_check(mut self, extra: Vec<String>) -> Server {
+        self.hosts = Some(Arc::new(extra));
+        self
+    }
+
+    /// Whether a request sent to `authority` may be answered (`with_host_check`).
+    fn host_allowed(&self, authority: Option<&[u8]>) -> bool {
+        let Some(extra) = &self.hosts else { return true };
+        authority.and_then(|a| std::str::from_utf8(a).ok()).and_then(host_of).is_some_and(|h| {
+            h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || extra.iter().any(|e| e.eq_ignore_ascii_case(&h))
+        })
     }
 
     /// A request body that has not arrived in `t` after its headers is a 408, and its connection closes (D264).
@@ -250,7 +268,9 @@ impl Server {
         // Added after the auth layer: `/healthz` and the viewer's files are public.
         let routes = routes.route("/healthz", get(|| async { "ok\n" }));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
-        routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site)).with_state(self.clone())
+        let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
+        // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
+        routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).with_state(self.clone())
     }
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
@@ -316,6 +336,32 @@ async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) ->
     }
     api::ApiError(StatusCode::FORBIDDEN, CROSS_SITE.into()).into_response()
 }
+
+/// The host of an authority: `name`, `name:port`, `[v6]` or `[v6]:port`, in lower case and with no dot at its end.
+/// None: none of these (no substring is ever matched).
+fn host_of(a: &str) -> Option<String> {
+    let (host, rest) = match a.strip_prefix('[') {
+        Some(v6) => {
+            let (h, rest) = v6.split_once(']')?;
+            h.parse::<std::net::Ipv6Addr>().ok()?;
+            (h, rest)
+        }
+        None => a.split_once(':').map_or((a, ""), |(h, _)| (h, &a[h.len()..])),
+    };
+    let port_ok = rest.is_empty() || rest.strip_prefix(':').is_some_and(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (port_ok && !host.is_empty()).then_some(host)
+}
+
+/// Refuses a request sent to a host name this server does not answer to (`Server::with_host_check`, D266).
+async fn known_host(State(srv): State<Server>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if srv.host_allowed(authority(&req)) {
+        return next.run(req).await;
+    }
+    api::ApiError(StatusCode::FORBIDDEN, HOST_NOT_ALLOWED.into()).into_response()
+}
+
+const HOST_NOT_ALLOWED: &str = "HOST_NOT_ALLOWED: with no API keys this server answers only to localhost and loopback addresses (--allowed-host adds a name)";
 
 const CROSS_SITE: &str = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
 
@@ -524,6 +570,9 @@ impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> f
     fn call(&mut self, mut req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
         let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
         Box::pin(async move {
+            if !srv.host_allowed(authority(&req)) {
+                return Ok(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
+            }
             // What a page of another site can send: refused before the key is looked at or the body read (D265).
             if !grpc_type(req.headers()) {
                 let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();

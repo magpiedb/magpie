@@ -17,5 +17,7 @@ USER magpie
 VOLUME /data
 EXPOSE 4318 4317
 # 0.0.0.0: in a container the published ports reach the server only so. Keep them local with -p 127.0.0.1:...,
-# or add --auth keys and TLS. SIGTERM (docker stop) closes the store.
-ENTRYPOINT ["magpie-server", "--dir", "/data", "--http-addr", "0.0.0.0:4318", "--grpc-addr", "0.0.0.0:4317"]
+# or add --auth keys and TLS. --allowed-host localhost turns on the host check (README "Host names"): a web page of
+# another host name cannot reach the server through the browser; add your own name with --allowed-host <name>.
+# SIGTERM (docker stop) closes the store.
+ENTRYPOINT ["magpie-server", "--dir", "/data", "--http-addr", "0.0.0.0:4318", "--grpc-addr", "0.0.0.0:4317", "--allowed-host", "localhost"]

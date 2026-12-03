@@ -542,7 +542,7 @@ fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
             use std::io::{Read, Write};
             s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
             let mut out = String::new();
-            if s.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").is_ok() && s.read_to_string(&mut out).is_ok() && out.starts_with("HTTP/1.1 200") {
+            if s.write_all(b"GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n").is_ok() && s.read_to_string(&mut out).is_ok() && out.starts_with("HTTP/1.1 200") {
                 break;
             }
         }
@@ -579,16 +579,16 @@ fn slow_and_idle_http_clients_are_cut_off() {
     let wait = Duration::from_secs(5);
     // Headers that never end: the connection is closed.
     let t = Instant::now();
-    let (_, closed) = send_and_wait(bin.http, "POST /v1/count HTTP/1.1\r\nhost: x\r\ncontent-type: appl", wait);
+    let (_, closed) = send_and_wait(bin.http, "POST /v1/count HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: appl", wait);
     assert!(closed && t.elapsed() < Duration::from_secs(4), "slow headers: closed {closed} after {:?}", t.elapsed());
     // An idle connection after a request.
-    let (out, closed) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: x\r\n\r\n", wait);
+    let (out, closed) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n", wait);
     assert!(out.starts_with("HTTP/1.1 200") && closed, "idle keep-alive: closed {closed}: {out}");
     // A body that never ends, and the connection is closed. A query and a score: 408. An OTLP export: 503 with
     // Retry-After, a code the OTLP spec says to send again (it drops a 408: the second review of ANU-84, item 5).
     for (path, want) in [("/v1/count", "HTTP/1.1 408"), ("/v1/scores", "HTTP/1.1 408"), ("/v1/traces", "HTTP/1.1 503")] {
         let t = Instant::now();
-        let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{");
+        let head = format!("POST {path} HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{");
         let (out, closed) = send_and_wait(bin.http, &head, wait);
         assert!(out.starts_with(want) && out.contains("BODY_TIMEOUT") && closed, "{path}: closed {closed} after {:?}: {out}", t.elapsed());
         assert!(out.to_ascii_lowercase().contains("connection: close"), "{path}: {out}");
@@ -611,7 +611,7 @@ fn connections_over_the_cap_wait() {
     let idle: Vec<_> = (0..3).map(|_| std::net::TcpStream::connect(("127.0.0.1", bin.http)).unwrap()).collect();
     std::thread::sleep(Duration::from_millis(300));
     let mut fourth = std::net::TcpStream::connect(("127.0.0.1", bin.http)).unwrap(); // the kernel takes it; the server does not
-    fourth.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    fourth.write_all(b"GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n").unwrap();
     fourth.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
     let mut out = Vec::new();
     assert!(fourth.read_to_end(&mut out).is_err() && out.is_empty(), "over the cap, served: {}", String::from_utf8_lossy(&out));
@@ -707,4 +707,64 @@ async fn the_grpc_door_refuses_a_page_of_another_site() {
     server.await.unwrap().unwrap();
     drop(srv);
     close(store, app, dir);
+}
+
+/// One HTTP/1.1 request on a new connection, with `headers` (a `host` among them, or none): the status code and the
+/// answer.
+fn http1(port: u16, method: &str, path: &str, headers: &[&str], body: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n", body.len());
+    for h in headers {
+        req += h;
+        req += "\r\n";
+    }
+    write!(s, "{req}\r\n{body}").unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    (out.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0), out)
+}
+
+/// DNS rebinding (item 3 of the second review; D266): a page of `rebind.example`, whose name the attacker points at
+/// 127.0.0.1, is the same origin as the server for the browser, so the cross-site rule lets it pass. With no keys on
+/// a loopback address, the server answers only to `localhost` and loopback addresses (`Host`, gRPC `:authority`), on
+/// every route; `--allowed-host` adds a name. Before: the score was written (`200 {"written":1}`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rebound_host_name_is_refused_with_no_keys() {
+    let dir = temp("rebind");
+    let bin = start(&dir.join("store"), &["--allowed-host", "magpie.test"]);
+    let p = bin.http;
+    let score = r#"{"scores": [{"traceId": "t", "name": "q", "value": 1}]}"#;
+    let json = "content-type: application/json";
+    let (code, out) = http1(p, "POST", "/v1/scores", &["host: rebind.example", "origin: http://rebind.example", "sec-fetch-site: same-origin", json], score);
+    assert_eq!(code, 403, "{out}");
+    assert!(out.contains("HOST_NOT_ALLOWED") && !out.contains("rebind"), "{out}");
+    for host in ["rebind.example", "rebind.example:4318", "127.0.0.1.rebind.example", "localhost.rebind.example", "[::1].rebind.example", "127.0.0.1:x"] {
+        let h = format!("host: {host}");
+        assert_eq!(http1(p, "GET", "/v1/storage", &[&h], "").0, 403, "{host}");
+    }
+    assert_eq!(http1(p, "GET", "/v1/storage", &[], "").0, 403, "no host");
+    for host in [format!("127.0.0.1:{p}"), format!("localhost:{p}"), "LOCALHOST".into(), format!("[::1]:{p}"), "127.0.0.2".into(), format!("magpie.test:{p}")] {
+        let h = format!("host: {host}");
+        assert_eq!(http1(p, "GET", "/v1/storage", &[&h], "").0, 200, "{host}");
+    }
+    assert_eq!(http1(p, "POST", "/v1/scores", &["host: localhost", json], score).0, 200);
+    // gRPC: the authority of HTTP/2.
+    let rebound = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{}", bin.grpc)).unwrap().origin("http://rebind.example".parse().unwrap());
+    let e = raw_export(rebound.connect().await.unwrap(), None, vec![], false).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::PermissionDenied, "{e:?}");
+    let local = tonic::transport::Endpoint::from_shared(format!("http://localhost:{}", bin.grpc)).unwrap();
+    raw_export(local.connect().await.unwrap(), None, vec![], false).await.unwrap();
+    drop(bin);
+
+    // With keys a page has no key: no check of the name.
+    let (key, line) = magpie_server::auth::new_key("default", "read").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), line).unwrap();
+    let bin = start(&dir.join("store"), &["--auth", "keys", "--keys-file", dir.join("keys.jsonl").to_str().unwrap()]);
+    let auth = format!("authorization: Bearer {key}");
+    assert_eq!(http1(bin.http, "GET", "/v1/storage", &["host: rebind.example", &auth], "").0, 200);
+    assert_eq!(http1(bin.http, "GET", "/v1/storage", &["host: rebind.example"], "").0, 401);
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
 }

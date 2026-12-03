@@ -42,6 +42,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
+| `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and loopback addresses; this flag turns that check on for any address. See "Host names". |
 | `--max-spans-per-request` | `100000` | OTLP: the most spans in one request. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any span is mapped. See "Limits". |
 | `--header-timeout` | `30s` | HTTP: the headers of a request must arrive in this time (`ms`, `s`, `m`, `h` or `d`); an idle keep-alive connection is closed after it; a gRPC connection must send its first byte in it. See "Slow clients". |
 | `--body-timeout` | `60s` | A request body must arrive in this time once it is read: else `BODY_TIMEOUT` and the connection closes (OTLP: `503` with `Retry-After`; other routes: `408`). gRPC: the whole export (wait, body, write), else `CANCELLED`. See "Slow clients". |
@@ -392,7 +393,7 @@ docker build -t magpie-server .
 docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
 ```
 
-The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
+The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's), and the host name the clients use (`--allowed-host traces.example.com`): the image turns on the host check (section "Host names"). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
 
 ## Retention
 
@@ -683,6 +684,15 @@ printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-t
 
 Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search and every read; `import --mask`; `mask-test`; wrong policies) and in the core (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`: no file of the store folder holds a masked value, also before the first commit and after a stop before the commit).
 
+## Host names
+
+DNS rebinding (D266): a web page of `rebind.example`, a name whose owner points it at `127.0.0.1`, is the same origin as the server for the browser, so the cross-site rule ("Query API") lets it pass, and with no keys that page could read and write. Before this rule a score was written so (`200`). So a server with no keys on a loopback address (the default) answers only requests sent to `localhost` or a loopback address (`127.0.0.1`, `127.0.0.2`, `[::1]`; any port), on every route, the viewer and `/healthz` too: else `403 HOST_NOT_ALLOWED` (gRPC `PERMISSION_DENIED`). The host is the `Host` header (HTTP/1.1) or `:authority` (HTTP/2), read as `name`, `name:port` or `[address]:port`; a name that only contains one of these (`127.0.0.1.rebind.example`) is not one of them, and no name is looked up in DNS.
+
+- Keys stop a rebound page by themselves (it has no key): with keys there is no check, unless `--allowed-host` is given.
+- `--allowed-host <name>` (again for more names) adds a name and turns the check on for any address: a proxy on the same machine that keeps the public `Host`, an alias of `/etc/hosts`, a tunnel's name. The Docker image passes `--allowed-host localhost`, so the check is on in it too (it listens on `0.0.0.0`).
+- On a non-loopback address with no keys and no `--allowed-host`, there is no check: the server cannot know its public names. Use keys there.
+- `X-Forwarded-Host` is not read.
+
 ## Slow clients
 
 A client that sends slowly, or opens a connection and sends nothing, holds a connection, and a write's place while its body arrives (D264; `src/serve.rs`). Each one has a deadline:
@@ -697,7 +707,6 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 
 - An export has no time limit and no size limit, and it holds one thread of the server while it runs (also while a slow client reads). There is no limit on the number of exports at one time.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
-- DNS rebinding (OPEN): a page of a host name that the attacker points at `127.0.0.1` is the same origin as the server for the browser, so the cross-site rule ("Query API") lets it pass, and with no keys that page can read and write. Keys stop it (the page has no key). A list of the host names the server answers to (`Host`) would stop it without keys; not built.
 - API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder. With `--s3`: one writer per prefix, and its own limits (section "S3").
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.

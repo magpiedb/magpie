@@ -39,6 +39,10 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--max-connections 1024]       connections at a time, on each port; the next one waits until one closes
   [--grpc-max-connection-age 10m]  a gRPC connection is closed after this time; clients open a new one (a gRPC
                                  connection must send its first byte within --header-timeout)
+  [--allowed-host <name>]        answer requests sent to this host name too (Host, gRPC :authority); again for
+                                 more. With no keys on a loopback address the server answers only to localhost
+                                 and loopback addresses; this flag turns that check on for any address (README:
+                                 Host names)
   [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
   [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
                                  resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
@@ -110,6 +114,8 @@ struct Args {
     /// `--max-spans-per-request` and `--max-mapped-bytes` (None: `MAPPED_PER_BODY` times `max_body`).
     max_spans: u64,
     max_mapped: Option<u64>,
+    /// `--allowed-host`: more host names; also turns the host check on for any address (D266).
+    allowed_hosts: Vec<String>,
     /// Slow and idle clients (D264, `serve.rs`).
     header_timeout: Duration,
     body_timeout: Duration,
@@ -411,6 +417,7 @@ fn parse_args() -> Result<Args, String> {
         max_body: 16 << 20,
         max_spans: magpie_server::MAX_SPANS,
         max_mapped: None,
+        allowed_hosts: Vec::new(),
         header_timeout: magpie_server::serve::HEADER_TIMEOUT,
         body_timeout: magpie_server::serve::BODY_TIMEOUT,
         max_connections: magpie_server::serve::MAX_CONNECTIONS,
@@ -443,6 +450,7 @@ fn parse_args() -> Result<Args, String> {
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--allowed-host" => a.allowed_hosts.push(value.trim().trim_end_matches('.').to_ascii_lowercase()),
             "--header-timeout" => a.header_timeout = span(&value).map_err(|e| bad(&e))?,
             "--body-timeout" => a.body_timeout = span(&value).map_err(|e| bad(&e))?,
             "--max-connections" => a.max_connections = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
@@ -684,6 +692,10 @@ async fn main() -> ExitCode {
         None => srv,
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
+    // DNS rebinding (D266): with no keys on a loopback address, or with --allowed-host, only the known host names.
+    let checked = |addr: SocketAddr| (keys.is_none() && addr.ip().is_loopback()) || !a.allowed_hosts.is_empty();
+    let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
+    let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
     if let Some(k) = &keys {
         // Read the key file again now and then: a new key works, and a removed key stops working, without a restart.
         let k = k.clone();
@@ -780,12 +792,12 @@ async fn main() -> ExitCode {
         // Deadlines and a cap on connections (D264, `serve.rs`).
         let r = match http_tls {
             None => {
-                serve::http(serve::Capped::new(http, a.max_connections), srv.http(), a.header_timeout, stopped()).await;
+                serve::http(serve::Capped::new(http, a.max_connections), http_srv.http(), a.header_timeout, stopped()).await;
                 Ok(())
             }
             Some(config) => match TlsListener::capped(http, config, a.max_connections) {
                 Ok(l) => {
-                    serve::http(l, srv.http(), a.header_timeout, stopped()).await;
+                    serve::http(l, http_srv.http(), a.header_timeout, stopped()).await;
                     Ok(())
                 }
                 Err(e) => Err(e),
@@ -806,7 +818,7 @@ async fn main() -> ExitCode {
             };
         }
         let r = builder
-            .add_service(srv.grpc())
+            .add_service(grpc_srv.grpc())
             .serve_with_incoming_shutdown(serve::grpc_incoming(grpc, a.max_connections, a.header_timeout), stopped())
             .await;
         tx.send_replace(true);
@@ -820,7 +832,7 @@ async fn main() -> ExitCode {
         tx.send_replace(true);
     };
     let (h, g, ()) = tokio::join!(http_run, grpc_run, signal);
-    drop(srv);
+    drop((srv, http_srv, grpc_srv));
     if let Some(r) = refresher {
         r.abort();
         let _ = r.await; // it holds the store
