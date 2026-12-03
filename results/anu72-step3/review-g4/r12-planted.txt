@@ -1,0 +1,5 @@
+test the_dictionary_of_trace_ids_is_charged_its_work ... FAILED
+test no_read_before_its_charge ... ok
+thread 'the_dictionary_of_trace_ids_is_charged_its_work' (80532501) panicked at crates/core/tests/fuel.rs:135:5:
+after Text (entry 52) the next entry is Some(("Room", 0)), not a reservation of at least the largest block (4002 bytes)
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s

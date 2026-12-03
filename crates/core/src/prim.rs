@@ -75,6 +75,9 @@ pub(crate) enum Prim {
     Head,
     /// The walk of the block headers of a dictionary.
     Blocks,
+    /// NOT a charge: a reservation of that many bytes, in the log only (`testing::fuel_log`), so that a test sees
+    /// what was reserved before a buffer is made.
+    Room,
 }
 
 /// `⌈log2(n + 1)⌉`: the most compares of a binary search in `n` entries, but one.
@@ -291,6 +294,13 @@ impl Tank {
 
     /// Pays `n` steps of `p` before it runs. False: the fuel cannot pay, nothing is spent, and the primitive must
     /// not start.
+    /// Notes a reservation of `n` bytes in the log of the fuel (when a test keeps one); spends nothing.
+    pub(crate) fn note_room(&self, n: usize) {
+        if let Some(log) = self.fuel.as_ref().and_then(|f| f.log.as_ref()) {
+            log.lock().unwrap_or_else(|e| e.into_inner()).push((Prim::Room, n as u64));
+        }
+    }
+
     pub(crate) fn pay(&mut self, p: Prim, n: u64) -> bool {
         let Some(fuel) = &self.fuel else { return true };
         if self.have < n {

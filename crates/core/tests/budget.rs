@@ -137,12 +137,24 @@ fn every_buffer_of_the_direct_path_and_the_matcher_is_reserved() -> Result<()> {
         set(0);
         Ok(hi)
     };
-    let direct = smallest(&|b| drop(testing::direct_budget(on, b)), &keyed, &|n| n[NO_ROOM] > 0)?;
+    let direct = smallest(
+        &|b| {
+            testing::direct_budget(on, b);
+        },
+        &keyed,
+        &|n| n[NO_ROOM] > 0,
+    )?;
     if direct < 2 * 4_096 + 2 * 40_000 {
         bad.push(format!("the direct path answered with a budget of {direct} bytes: its cursors and positions (88,192 bytes) were not all reserved"));
     }
     testing::narrow(on, Narrow::Whole);
-    let whole = smallest(&|b| drop(testing::search_budget(on, b)), &unkeyed, &|n| n[3..6].iter().sum::<u64>() > 0)?;
+    let whole = smallest(
+        &|b| {
+            testing::search_budget(on, b);
+        },
+        &unkeyed,
+        &|n| n[3..6].iter().sum::<u64>() > 0,
+    )?;
     testing::narrow(on, Narrow::Adaptive);
     if whole < 2 * 40_000 {
         bad.push(format!("gate 4's matcher answered with a search budget of {whole} bytes: its positions (80,000 bytes) were not all reserved"));

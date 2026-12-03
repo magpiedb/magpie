@@ -120,6 +120,18 @@ fn the_dictionary_of_trace_ids_is_charged_its_work() -> Result<()> {
         }
     }
     assert!(seen > 0, "the dictionary of trace ids was read: {log:?}");
+    // The buffers of a text are reserved before it is made (`Room` in the log: a reservation, not a charge): after
+    // BLOCKS the buffer that a block decompresses into, after each TEXT the text; each at least the largest block,
+    // counted here from the dictionary.
+    let largest = dicts.iter().flat_map(|x| x.2.iter()).copied().max().unwrap_or(0);
+    for (i, (p, _)) in log.iter().enumerate() {
+        if p == "Blocks" || p == "Text" {
+            match log.get(i + 1) {
+                Some((r, n)) if r == "Room" && *n >= largest => {}
+                next => bad.push(format!("after {p} (entry {i}) the next entry is {next:?}, not a reservation of at least the largest block ({largest} bytes)")),
+            }
+        }
+    }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
     st.close()?;
     std::fs::remove_dir_all(&d)?;

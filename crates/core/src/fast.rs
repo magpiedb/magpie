@@ -2032,6 +2032,7 @@ fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
         0 => DIRECT_BUDGET,
         n => n,
     };
+    m.tank.note_room(n);
     let hook = admission(fw.reader(), 0);
     admit(&fw.part.ask.direct, limit, n, hook.as_deref(), || fw.reader().grow(&mut m.lease, n)) == Admit::Yes
 }
