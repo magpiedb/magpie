@@ -89,6 +89,10 @@ pub(crate) struct Loaded {
     /// The most that any check of the load asked for (D249): what it held at once, and will hold when the summary
     /// of the last commit is made from `sum` (`store::publish`). A limit of this many bytes admits it again.
     pub peak: usize,
+    /// The count of the step of publication: what the load holds when it returns, and what its summary takes while
+    /// it is made. Publication must hold no more (the tests compare with this, not with `peak`: a check of the second
+    /// pass asks for room for a moment that publication does not use).
+    pub publish: usize,
 }
 
 /// What loads did: [stored documents read, own text bytes hashed, recipe numbers visited, own pieces learned], and
@@ -357,7 +361,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
         return Ok(Err(Refused::Limit));
     }
     let peak = most.max(publish);
-    Ok(Ok(Loaded { slots, sum, tables, peak }))
+    Ok(Ok(Loaded { slots, sum, tables, peak, publish }))
 }
 
 /// The allocator of the unit tests: it counts the bytes that each thread holds, and the most it held since a mark

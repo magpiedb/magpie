@@ -4427,11 +4427,11 @@ mod tests {
             let reader = read + HANDLES;
             let from = counting::mark();
             let Ok(l) = load(&open_limits())? else { panic!("{n} spans: loads with no limit") };
-            let counted = l.peak;
+            let (counted, count) = (l.peak, l.publish);
             let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
             let (held, peak) = counting::since(from);
             assert!(held <= charge as isize, "{n} spans in {hours} hours, {tags} tags: the load holds {held} bytes and charges {charge}");
-            assert!(charge <= counted && peak <= counted as isize + reader, "{n} spans: admission counted {counted} bytes, the load charges {charge} and held {peak} at its peak (a read: {read})");
+            assert!(charge <= count && peak <= counted as isize + reader, "{n} spans: admission counted {counted} bytes, the load charges {charge} and held {peak} at its peak (a read: {read})");
             // The first pass counts the list of facts with room for exactly them: a list that grew would hold up to
             // twice that, and both blocks for a moment (planted bug 18 after the review: the slack of the summary's
             // count hid it from the checks above).
@@ -4506,13 +4506,13 @@ mod tests {
                     Err(Refused::Limit) => assert!(copies, "{more} spans more: two spans that are not copies are refused under {limit} bytes"),
                     Err(r) => panic!("{more} spans more, copies of {twice:?}: {r:?}"),
                     Ok(l) => {
-                        let peak = l.peak;
+                        let (peak, count) = (l.peak, l.publish);
                         let at = counting::mark();
                         let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
                         let (_, published) = counting::since(at);
-                        eprintln!("{more} spans more, copies of {twice:?}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {peak}, charged {charge}");
-                        assert!(held + published <= peak as isize, "{more} spans more, copies of {twice:?}: the load held {held} bytes and its publication {published} more at its peak; it counted {peak}");
-                        assert!(charge <= peak, "{more} spans more, copies of {twice:?}: charged {charge}, counted {peak}");
+                        eprintln!("{more} spans more, copies of {twice:?}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {count} for publication ({peak} at most), charged {charge}");
+                        assert!(held + published <= count as isize, "{more} spans more, copies of {twice:?}: the load held {held} bytes and its publication {published} more at its peak; it counted {count} for publication");
+                        assert!(charge <= count, "{more} spans more, copies of {twice:?}: charged {charge}, counted {count} for publication");
                         drop((facts, tables));
                         counted = Some(peak as u64);
                     }

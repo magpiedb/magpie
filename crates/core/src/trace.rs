@@ -715,9 +715,13 @@ impl Running {
     }
 
     /// At most what `summary` holds while it runs, besides `heap_bytes`, for a summary with no tie (`tied`): a copy
-    /// of every key, and of the picks.
+    /// of every key in `Summary::facts`, and of the picks. A `BTreeSet` is built from a list (std collects the keys
+    /// into a `Vec`, sorts it with a scratch of up to as many, then fills nodes of at most 11 keys, at least 5 but at
+    /// the right edge): two lists of the keys, and at most 70 bytes a key and 2 KiB of nodes (a leaf of `String`
+    /// keys is 280 bytes, an inner node 376). The re-review of F79: publication measured alone held the list and the
+    /// scratch above a count of one list.
     pub fn summary_bound(&self) -> usize {
-        self.keys + self.facts.len() * size_of::<String>() + 2 * self.picks() + size_of::<Summary>()
+        self.keys + self.facts.len() * (2 * size_of::<String>() + 70) + 2048 + 2 * self.picks() + size_of::<Summary>()
     }
 }
 
