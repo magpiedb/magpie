@@ -1,15 +1,17 @@
-//! The count of `budget::otlp_json` and `budget::json` is an upper bound of what the readers of the server allocate
-//! for a JSON body (D272, D275; the third review of ANU-84, item 1, and the re-check of 0cd08d6). The array form of a
-//! struct is refused before the decode, and an ordinary batch near the body limit fits the default budget. A counting
-//! allocator measures the peak of the real decode of the reviewers' bodies: OTLP/JSON with
-//! `magpiedb::internals::read_json` (as `POST /v1/traces` and the import read it), and a score body with
-//! `magpiedb::internals::plain_json` (scores are read into a `serde_json::Value` first). Its own test binary: the
-//! allocator counts every allocation of the process, so it has one test.
+//! The counts of `budget` (`otlp_json`, `json`, `protobuf`) are not below what the readers of the server allocate for
+//! any body here (D272, D275, D276; the reviews of ANU-84). The array form of a struct is refused before the decode,
+//! and an ordinary batch near the body limit fits the default budget. A counting allocator measures the peak of the
+//! real decode (the sizes the program asks for; the allocator's rounding is not in it): OTLP/JSON with
+//! `magpiedb::internals::read_json` (as `POST /v1/traces` and the import read it), the same request as protobuf with
+//! prost (as HTTP and gRPC read it), and a score body with `magpiedb::internals::plain_json` (scores are read into a
+//! `serde_json::Value` first). Its own test binary: the allocator counts every allocation of the process, so it has
+//! one test.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use prost::Message;
 
 struct Counting;
 static NOW: AtomicUsize = AtomicUsize::new(0);
@@ -93,6 +95,22 @@ fn genai_span(n: usize) -> String {
     let prompt = "You are a helpful assistant. ".repeat(60);
     span_with(n, &[kv_s("gen_ai.system", "openai"), kv_s("gen_ai.request.model", "gpt-4o"), kv_i("gen_ai.usage.input_tokens", 1200), kv_i("gen_ai.usage.output_tokens", 300), kv_s("gen_ai.prompt", &prompt), kv_s("gen_ai.completion", &prompt[..600])], "")
 }
+/// An attribute whose value is an array of `n` ints, and one of strings.
+fn kv_ints(k: &str, n: usize) -> String {
+    format!(r#"{{"key":"{k}","value":{{"arrayValue":{{"values":[{}]}}}}}}"#, (0..n).map(|v| format!(r#"{{"intValue":"{v}"}}"#)).collect::<Vec<_>>().join(","))
+}
+fn kv_strs(k: &str, vs: &[&str]) -> String {
+    format!(r#"{{"key":"{k}","value":{{"arrayValue":{{"values":[{}]}}}}}}"#, vs.iter().map(|v| format!(r#"{{"stringValue":"{v}"}}"#)).collect::<Vec<_>>().join(","))
+}
+fn int_arrays_span(n: usize) -> String {
+    span_with(n, &(0..10).map(|j| kv_ints(&format!("a{j}"), 5)).collect::<Vec<_>>(), "")
+}
+fn int_array_100_span(n: usize) -> String {
+    span_with(n, &[kv_ints("a", 100)], "")
+}
+fn str_arrays_span(n: usize) -> String {
+    span_with(n, &(0..10).map(|j| kv_strs(&format!("s{j}"), &["alpha", "beta", "gamma"])).collect::<Vec<_>>(), "")
+}
 /// Spans made by `one` up to about `target` bytes, in one resource (7 attributes) and one scope.
 fn batch(one: fn(usize) -> String, target: usize) -> String {
     let (mut spans, mut len) = (Vec::new(), 0);
@@ -131,6 +149,15 @@ fn the_json_count_is_not_below_the_decode() {
     cases.push(("an escaped key \"value\", unknown key, 100 lists".into(), otlp_with_value(&format!(r#"{{"zz":{}}}"#, zero_objects(100))).replace(r#""key":"k","value""#, r#""key":"k","valu\u0065""#)));
     let ids = format!(r#"{{"resourceSpans":[{{"resource":{{"entityRefs":[{}]}},"scopeSpans":[]}}]}}"#, vec![format!(r#"{{"schemaUrl":"","type":"t","descriptionKeys":[],"idKeys":[{}]}}"#, vec![r#""""#; 10_000].join(",")); 100].join(","));
     cases.push(("100 entity refs of 10,000 empty id keys".into(), ids));
+    // Lists of one item (the re-check of dfc6731): a Rust `Vec` that holds one item has room for 4 (`RawVec` starts at
+    // 4 for items of 1 to 1,024 bytes), so a scope or a resource with one span takes 4 times the struct, not 2.
+    let rep = |s: &str, n: usize| vec![s; n].join(",");
+    let resources = |scope: &str, scopes: usize, n: usize| format!(r#"{{"resourceSpans":[{}]}}"#, rep(&format!(r#"{{"scopeSpans":[{}]}}"#, rep(scope, scopes)), n));
+    cases.push(("lists of one: 10 resources x 10,000 scopes x 1 span".into(), resources(r#"{"spans":[{}]}"#, 10_000, 10)));
+    cases.push(("lists of one: 10,000 resources x 1 scope x 1 span".into(), resources(r#"{"spans":[{}]}"#, 1, 10_000)));
+    cases.push(("lists of one: 10 resources x 10,000 scopes x 1 span of 1 link".into(), resources(r#"{"spans":[{"links":[{}]}]}"#, 10_000, 10)));
+    let refs = format!(r#"{{"resourceSpans":[{{"resource":{{"entityRefs":[{}]}},"scopeSpans":[]}}]}}"#, rep(r#"{"schemaUrl":"","type":"t","idKeys":[""],"descriptionKeys":[""]}"#, 10_000));
+    cases.push(("lists of one: 10,000 entity refs of 1 id key and 1 description key".into(), refs));
 
     // The array form of a struct (serde takes a struct also as a JSON array of its fields; the third review of
     // 0cd08d6, item 1): a KeyValue as ["k", value], an ArrayValue as [[values]], a span as [].
@@ -157,6 +184,12 @@ fn the_json_count_is_not_below_the_decode() {
         ("DB spans, 3 attributes, 5 events, 4 MiB", db_span, 4 << 20),
         ("GenAI spans, prompts of 1.7 KB, 4 MiB", genai_span, 4 << 20),
         ("40 small int attributes, 15 MiB", dense_span, 15 << 20),
+        // Arrays in attributes: each item is in two AnyValues, so it counts 3 times (the re-check of dfc6731, later
+        // item 2). These need not fit the budget (F78 limits).
+        ("array attributes: 10 arrays of 5 ints, 15 MiB", int_arrays_span, 15 << 20),
+        ("array attributes: 10 arrays of 5 ints, 16 MiB", int_arrays_span, (16 << 20) - 8192),
+        ("array attributes: 1 array of 100 ints, 15 MiB", int_array_100_span, 15 << 20),
+        ("array attributes: 10 arrays of 3 strings, 16 MiB", str_arrays_span, (16 << 20) - 8192),
     ] {
         cases.push((name.into(), batch(one, target)));
     }
@@ -168,7 +201,7 @@ fn the_json_count_is_not_below_the_decode() {
         assert!(r.is_ok(), "{name}: {r:?}");
         let x = |n: u64| n as f64 / body.len() as f64;
         match &cost {
-            Ok(c) => eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}), decode peak {used} (x{:.1})", body.len(), c.bytes, x(c.bytes), x(used as u64)),
+            Ok(c) => eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}{}), decode peak {used} (x{:.1})", body.len(), c.bytes, x(c.bytes), if c.bytes > magpie_server::INGEST_MEMORY { ", over the default budget" } else { "" }, x(used as u64)),
             Err(m) => eprintln!("OTLP/JSON {name}: body {} bytes, refused before the decode ({m}); decode peak {used} (x{:.1})", body.len(), x(used as u64)),
         }
         measured.push((name, body.len() as u64, cost, used as u64));
@@ -181,11 +214,26 @@ fn the_json_count_is_not_below_the_decode() {
                 assert!(!name.starts_with("array form"), "{name}: the array form was taken");
                 assert!(used <= c.bytes, "{name}: the decode took {used} bytes, the count was {}", c.bytes);
                 // An ordinary batch, also a dense one near the body limit of 16 MiB, fits the default budget.
-                if name.contains("MiB") {
+                if name.contains("MiB") && !name.starts_with("array attributes") {
                     assert!(c.bytes < magpie_server::INGEST_MEMORY, "{name}: counted {} for {len} bytes, more than the budget", c.bytes);
                 }
             }
         }
+    }
+
+    // The same requests as OTLP/protobuf: `budget::protobuf` against prost's decode.
+    let mut measured = Vec::new();
+    for (name, body) in &cases {
+        let bytes = magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()).unwrap().encode_to_vec();
+        let cost = magpie_server::budget::protobuf(&bytes).unwrap();
+        let (used, r) = peak(|| ExportTraceServiceRequest::decode(&bytes[..]).map(drop));
+        assert!(r.is_ok(), "{name}: {r:?}");
+        let x = |n: u64| n as f64 / bytes.len() as f64;
+        eprintln!("OTLP/protobuf {name}: body {} bytes, counted {} (x{:.1}), decode peak {used} (x{:.1})", bytes.len(), cost.bytes, x(cost.bytes), x(used as u64));
+        measured.push((name, cost, used as u64));
+    }
+    for (name, cost, used) in measured {
+        assert!(used <= cost.bytes, "{name}, protobuf: the decode took {used} bytes, the count was {}", cost.bytes);
     }
 
     // Scores: the body is read into a `serde_json::Value` first.

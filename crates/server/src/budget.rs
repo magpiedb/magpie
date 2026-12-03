@@ -5,11 +5,15 @@
 //! cost from that budget until its work ends (`Admission::memory`).
 //!
 //! Protobuf: the schema of `ExportTraceServiceRequest` is walked field by field. Each message that goes into a list
-//! (`Vec`) counts twice its Rust size (a `Vec` that grows by doubling holds up to twice what it uses); a message in a
-//! field of one is inside its parent's size. A string or bytes field is never read as a message; an unknown field is
-//! skipped by its wire type. The bytes of the body count once more, for the texts copied out of it. JSON (`json`):
-//! every value and key, times the `AnyValue` objects around it, and every object as the largest OTLP struct; an
-//! upper bound of the decode (D272, `tests/budget_alloc.rs`). An estimate of the decoder's memory, not a measure.
+//! (`Vec`) counts twice its Rust size (a `Vec` that grows by doubling holds up to twice what it uses), and the first
+//! of each list twice more (a `Vec` of one item has room for 4; D276); a message in a field of one is inside its
+//! parent's size. A string or bytes field is never read as a message; an unknown field is skipped by its wire type.
+//! The bytes of the body count once more, for the texts copied out of it. JSON (`otlp_json`, `json`): every value and
+//! key, times the `AnyValue` objects around it, and every object the struct it becomes (D275, D276). Both are meant to
+//! be above the decode: `tests/budget_alloc.rs` measures the real decode of every body shape we know (the reviews'
+//! bodies, ordinary batches, lists of one item), as JSON and as protobuf, and none is above its count (the protobuf
+//! decode comes to 0.96 to 0.99 of its count in its worst shapes). It counts the sizes the program asks for, not the
+//! allocator's rounding. An estimate of the decoder's memory, not a proof.
 
 use std::mem::size_of;
 
@@ -18,7 +22,7 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, EntityRef, KeyValue};
 use opentelemetry_proto::tonic::trace::v1::span::{Event, Link};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
 
-/// The spans of a request (protobuf only: 0 for JSON), the bytes its decode takes (an estimate), and its longest
+/// The spans of a request (the spans of its scopes), the bytes its decode takes (an estimate), and its longest
 /// list (`items`, D271): the most items of one list in one message (attributes, events, links, values, resources,
 /// scopes, entity ids; a JSON array; the words of a `words` text). The spans of a scope are not a list here: they
 /// have their own cap (`--max-spans-per-request`).
@@ -94,6 +98,9 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
     // The fields of this message that hold one message, seen so far (D273): prost merges a second copy into the
     // first, so the lists of the copies would join past the count of each.
     let mut single = 0u32;
+    // The list fields of this message seen so far: a `Vec` that holds one item has room for 4 (`RawVec` starts at 4
+    // for items of 1 to 1,024 bytes), so the first item of a list counts 4 times its size, the others twice.
+    let mut lists = 0u32;
     while !buf.is_empty() {
         let key = varint(&mut buf)?;
         let (field, wire) = ((key >> 3) as u32, key & 7);
@@ -107,7 +114,9 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
                 buf = &buf[len..];
                 if let Some((child, each)) = msg.child(field) {
                     if let Some(size) = each {
-                        cost.bytes = cost.bytes.saturating_add(2 * size as u64);
+                        let first = lists & (1 << field) == 0;
+                        lists |= 1 << field;
+                        cost.bytes = cost.bytes.saturating_add(if first { 4 } else { 2 } * size as u64);
                         if let Some(n) = items.get_mut(field as usize).filter(|_| !(msg == Msg::ScopeSpans && field == 2)) {
                             *n += 1;
                             cost.items = cost.items.max(*n);
@@ -157,7 +166,7 @@ const _: () = {
     }
 };
 
-/// What a key of a JSON text is to the count. serde reads a key with an escape in it (`"value"`) as its plain
+/// What a key of a JSON text is to the count. serde reads a key with an escape in it (`"valu\u0065"`) as its plain
 /// text, which this scan does not make: such a key counts as every key that adds a cost (`value`, `values`, `words`,
 /// the spans), and as none that takes one off (the list cap of the spans, an object of no cost).
 #[derive(Clone, Copy, PartialEq)]
@@ -199,7 +208,8 @@ impl Key {
 }
 
 /// What an OTLP/JSON object becomes once decoded (D275), from the key of its list (`item`) or of its field: the
-/// struct of that list, twice (a `Vec` that grows by doubling holds up to twice what it uses); nothing for a struct
+/// struct of that list, twice (a `Vec` that grows by doubling holds up to twice what it uses; `scan` counts the
+/// first item of a list twice more, D276); nothing for a struct
 /// that its parent holds in itself (`value`, `resource`, `scope`, `status`, `arrayValue`, `kvlistValue`); any other
 /// key as the largest struct.
 fn otlp_object(key: Key, item: bool) -> u64 {
@@ -253,10 +263,11 @@ pub fn json(buf: &[u8], per_object: u64) -> Cost {
 
 /// Every value and every key `NODE` bytes, every text its bytes; each of them again for every OTLP `AnyValue` it is
 /// in (serde reads `AnyValue` through a `flatten` field, which copies the whole object, and an `AnyValue` in an
-/// `arrayValue` copies it once more); each object its price (`per_object`, or in OTLP `otlp_object`); the bytes of
+/// `arrayValue` copies it once more); each object its price (`per_object`, or in OTLP `otlp_object`, the first item
+/// of a list twice: a `Vec` of one item has room for 4); the bytes of
 /// the body twice. An `AnyValue` is the object of a `"value"` key, or an item of a `"values"` array (also a
-/// `kvlistValue`'s, which only counts more). The count is an upper bound of the decode (`tests/budget_alloc.rs`
-/// measures it).
+/// `kvlistValue`'s, which only counts more). Meant to be above the decode: `tests/budget_alloc.rs` measures the real
+/// decode of every body shape we know, and none is above its count.
 ///
 /// And its longest list (D271): the items of an array, or (not OTLP) the parts of a `"words"` text. In an OTLP body
 /// the one array not counted is `resourceSpans[].scopeSpans[].spans` (the spans have their own cap); any other
@@ -308,7 +319,9 @@ fn scan(buf: &[u8], per_object: Option<u64>) -> Result<Cost, &'static str> {
                 }
                 b'{' | b'[' => {
                     if b == b'{' {
-                        let price = per_object.unwrap_or_else(|| if in_array { otlp_object(list, true) } else { otlp_object(value_of, false) });
+                        // The first item of a list counts twice more: a `Vec` that holds one item has room for 4.
+                        let first = in_array && parent.is_some_and(|d| levels[d].items == 1);
+                        let price = per_object.unwrap_or_else(|| if in_array { otlp_object(list, true) * if first { 2 } else { 1 } } else { otlp_object(value_of, false) });
                         bytes = bytes.saturating_add(price);
                     }
                     // The spans of a scope: the array at resourceSpans[].scopeSpans[].spans (an escaped key counts
@@ -401,27 +414,32 @@ mod tests {
         let bytes = req.encode_to_vec();
         let cost = protobuf(&bytes).unwrap();
 
-        // The same rule on the decoded request.
-        let kvs = |v: &[KeyValue]| -> u64 { v.iter().map(|k| 2 * size_of::<KeyValue>() as u64 + k.value.as_ref().map_or(0, any)).sum() };
+        // The same rule on the decoded request: each list twice its items, and its first item twice more.
+        fn list<T>(v: &[T]) -> u64 {
+            if v.is_empty() { 0 } else { (2 * v.len() as u64 + 2) * size_of::<T>() as u64 }
+        }
+        fn kvs(v: &[KeyValue]) -> u64 {
+            list(v) + v.iter().map(|k| k.value.as_ref().map_or(0, any)).sum::<u64>()
+        }
         fn any(a: &AnyValue) -> u64 {
             match &a.value {
-                Some(any_value::Value::ArrayValue(arr)) => arr.values.iter().map(|v| 2 * size_of::<AnyValue>() as u64 + any(v)).sum(),
-                Some(any_value::Value::KvlistValue(l)) => l.values.iter().map(|k| 2 * size_of::<KeyValue>() as u64 + k.value.as_ref().map_or(0, any)).sum(),
+                Some(any_value::Value::ArrayValue(arr)) => list(&arr.values) + arr.values.iter().map(any).sum::<u64>(),
+                Some(any_value::Value::KvlistValue(l)) => kvs(&l.values),
                 _ => 0,
             }
         }
-        let mut want = (size_of::<ExportTraceServiceRequest>() + bytes.len()) as u64;
+        let mut want = (size_of::<ExportTraceServiceRequest>() + bytes.len()) as u64 + list(&req.resource_spans);
         for rs in &req.resource_spans {
-            want += 2 * size_of::<ResourceSpans>() as u64;
             if let Some(r) = &rs.resource {
-                want += kvs(&r.attributes) + r.entity_refs.iter().map(|e| 2 * (size_of::<EntityRef>() + (e.id_keys.len() + e.description_keys.len()) * size_of::<String>()) as u64).sum::<u64>();
+                want += kvs(&r.attributes) + list(&r.entity_refs) + r.entity_refs.iter().map(|e| list(&e.id_keys) + list(&e.description_keys)).sum::<u64>();
             }
+            want += list(&rs.scope_spans);
             for ss in &rs.scope_spans {
-                want += 2 * size_of::<ScopeSpans>() as u64;
+                want += list(&ss.spans);
                 for s in &ss.spans {
-                    want += 2 * size_of::<Span>() as u64 + kvs(&s.attributes);
-                    want += s.events.iter().map(|e| 2 * size_of::<Event>() as u64 + kvs(&e.attributes)).sum::<u64>();
-                    want += s.links.iter().map(|l| 2 * size_of::<Link>() as u64 + kvs(&l.attributes)).sum::<u64>();
+                    want += kvs(&s.attributes) + list(&s.events) + list(&s.links);
+                    want += s.events.iter().map(|e| kvs(&e.attributes)).sum::<u64>();
+                    want += s.links.iter().map(|l| kvs(&l.attributes)).sum::<u64>();
                 }
             }
         }
