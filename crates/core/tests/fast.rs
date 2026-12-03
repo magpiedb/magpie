@@ -784,13 +784,14 @@ fn an_owner_with_a_gap() -> Result<()> {
 }
 
 /// Planted bug N12 of gate 4b: the places of a word in an owner are reserved before they are read. The first piece
-/// of the owner has the word `zz` 3,000 times; a phrase of 11 positions over the seams of a span that points to it
-/// makes D read the places of `zz` in the owner (12 KB). While the search is held, every part has reserved at least
+/// of the owner has the word `zz` 40,000 times; a phrase of 11 positions over the seams of a span that points to it
+/// makes D read the places of `zz` in the owner (160 KB). While the search is held, every part has reserved at least
 /// what it allocated, and the count of the budget is their sum.
 #[test]
 fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
     let (stores, dirs) = two_by_hand("places")?;
-    let a1 = format!("{}{}", words("h", 50), "zz ".repeat(3_000));
+    // 40,000 places (160 KB): more than the slack of the other reservations of the work of D (about 66 KB here).
+    let a1 = format!("{}{}", words("h", 50), "zz ".repeat(40_000));
     let a2 = words("t", 6);
     let b = words("o", 60);
     put_hand(&stores, &[(sp("t", "owner", 1_000, &format!("{a1}{a2}"), ""), Some(lay(1, &[(None, &a1), (None, &a2)]).1))], false)?;

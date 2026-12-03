@@ -153,7 +153,7 @@ impl NarrowWeight {
     fn choose_and_test(&self, seg: &SegmentReader, searcher: &Searcher) -> tantivy::Result<Outcome> {
         let reader = self.reader();
         let fw = self.fast(0, searcher);
-        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0 };
+        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0, over: 0 };
         // 2. The choice: one LOOK for each key; the shortest list.
         let mut keys = Vec::with_capacity(self.n.keys.len());
         for key in &self.n.keys {
@@ -175,9 +175,7 @@ impl NarrowWeight {
             return Ok(Outcome::Whole);
         }
         let out = self.direct(seg, searcher, &keys, &mut m)?;
-        if m.done > m.charged {
-            reader.count(crate::fast::N_OVER, 1);
-        }
+        reader.count(crate::fast::N_OVER, m.over);
         Ok(match out {
             Ok(docs) => Outcome::Docs(docs),
             Err(s) => Outcome::Stopped(s),
@@ -286,7 +284,7 @@ impl NarrowWeight {
                             };
                             let w = match &mut work {
                                 Some(w) => w,
-                                None => work.insert(DWork::new(Meter { lease: fwp.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0 })),
+                                None => work.insert(DWork::new(Meter { lease: fwp.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0, over: 0 })),
                             };
                             match fwp.holds(w, &id, hour, &runs, anchor)? {
                                 Some(x) => x,
@@ -299,9 +297,7 @@ impl NarrowWeight {
                 }
             }
             if let Some(w) = &work {
-                if w.meter.done > w.meter.charged {
-                    reader.count(crate::fast::N_OVER, 1);
-                }
+                reader.count(crate::fast::N_OVER, w.meter.over);
             }
             let mut i = 0;
             let before = cands.len();
@@ -476,10 +472,13 @@ impl<'p> Lists<'p> {
         let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();
         let p_min = words.iter().map(|w| self.places[w.1].len()).min().unwrap_or(0);
         let p_max = self.places.iter().map(Vec::len).max().unwrap_or(0);
-        if !m.pay(Prim::Match, prim::matching(p_min, words.len(), p_max)) {
+        let charge = prim::matching(p_min, words.len(), p_max);
+        if !m.pay(Prim::Match, charge) {
             return Ok(Err(Stop::Fuel));
         }
+        let from = m.done;
         prim::match_places(&words, &self.places, &mut self.starts, &mut m.done);
+        m.within(charge, from);
         Ok(Ok(!self.starts.is_empty()))
     }
 

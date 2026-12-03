@@ -1162,7 +1162,9 @@ impl FastWeight {
             if !w.meter.pay(Prim::Run, search(index.len())) {
                 return Ok(None);
             }
+            let from = w.meter.done;
             let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);
+            w.meter.within(search(index.len()), from);
             while e < index.len() && index[e].0 < run.end {
                 if !w.meter.pay(Prim::Run, 1) {
                     return Ok(None);
@@ -1206,7 +1208,10 @@ impl FastWeight {
                     if !w.meter.pay(Prim::Step, search(places2.len())) {
                         return Ok(None);
                     }
-                    if crate::prim::binary_search_by(places2, &mut w.meter.done, |p| p.cmp(&x)).is_err() {
+                    let from = w.meter.done;
+                    let hit = crate::prim::binary_search_by(places2, &mut w.meter.done, |p| p.cmp(&x)).is_ok();
+                    w.meter.within(search(places2.len()), from);
+                    if !hit {
                         all = false;
                         break;
                     }
@@ -1225,7 +1230,9 @@ impl FastWeight {
         if !w.meter.pay(crate::prim::Prim::Step, crate::prim::search(map.len())) {
             return Ok(None);
         }
+        let from = w.meter.done;
         let i = crate::prim::partition_point(map, &mut w.meter.done, |run| run.first <= n);
+        w.meter.within(crate::prim::search(map.len()), from);
         let Some(run) = i.checked_sub(1).map(|i| map[i]).filter(|run| n < run.first + run.count) else {
             return Err(internal(&format!("piece {n} of a recipe has no live owner in its trace and hour (the store is damaged)")));
         };
@@ -1244,7 +1251,9 @@ impl FastWeight {
             return Ok(None);
         }
         runs.extend_from_slice(map);
+        let from = w.meter.done;
         crate::prim::sort_by_key(&mut runs, &mut w.meter.done, |r| (r.seg, r.doc, r.which, r.base));
+        w.meter.within(sort(map.len()), from);
         for text in runs.chunk_by(|a, b| (a.seg, a.doc, a.which) == (b.seg, b.doc, b.which)) {
             let (seg, doc, which) = (text[0].seg, text[0].doc, text[0].which);
             if self.piece_at(w, text[0], text[0].base as usize)?.is_none() || self.places(w, seg, doc, which, u)?.is_none() {
@@ -1256,9 +1265,11 @@ impl FastWeight {
             if places.is_empty() {
                 continue;
             }
-            if !room_in(self, &mut w.meter, &mut out, places.len()) || !w.meter.pay(Prim::Step, places.len() as u64 * (search(pieces.len()) + text.len() as u64)) {
+            let charge = places.len() as u64 * (search(pieces.len()) + text.len() as u64);
+            if !room_in(self, &mut w.meter, &mut out, places.len()) || !w.meter.pay(Prim::Step, charge) {
                 return Ok(None);
             }
+            let from = w.meter.done;
             for &q in places {
                 // The own piece that holds the place, and its number by the run of the text that has it.
                 let j = crate::prim::partition_point(pieces, &mut w.meter.done, |p| p.1 <= q);
@@ -1267,11 +1278,14 @@ impl FastWeight {
                 let Some(run) = text.iter().find(|r| (r.base as usize..(r.base as u64 + r.count) as usize).contains(&j)) else { continue };
                 out.push((run.first + (j - run.base as usize) as u64, q - s));
             }
+            w.meter.within(charge, from);
         }
         if !w.meter.pay(Prim::Sort, sort(out.len())) {
             return Ok(None);
         }
+        let from = w.meter.done;
         crate::prim::sort_by_key(&mut out, &mut w.meter.done, |x| *x);
+        w.meter.within(sort(out.len()), from);
         Ok(Some(out))
     }
 
@@ -1339,7 +1353,9 @@ impl FastWeight {
         if !w.meter.pay(Prim::Sort, sort(runs.len())) {
             return Ok(None);
         }
+        let from = w.meter.done;
         crate::prim::sort_by_key(&mut runs, &mut w.meter.done, |r| r.first);
+        w.meter.within(sort(runs.len()), from);
         Ok(Some(runs))
     }
 
@@ -1469,12 +1485,14 @@ pub(crate) struct Meter {
     /// The compares and steps of this crate's own loops, and what was charged for them (`N_OVER` when more).
     pub(crate) done: u64,
     pub(crate) charged: u64,
+    /// The own loops whose compares passed their own charge (`within`): `N_OVER`.
+    pub(crate) over: u64,
 }
 
 impl Meter {
     /// The meter of gate 4's D: its lease in the search budget, no fuel.
     pub(crate) fn free(lease: Lease) -> Meter {
-        Meter { lease, tank: crate::prim::Tank::free(), direct: false, done: 0, charged: 0 }
+        Meter { lease, tank: crate::prim::Tank::free(), direct: false, done: 0, charged: 0, over: 0 }
     }
 
     /// Pays `n` steps of `p`. The charges of this crate's own loops (RUN, STEP, SORT, MATCH) are counted in
@@ -1485,6 +1503,13 @@ impl Meter {
             self.charged += n;
         }
         self.tank.pay(p, n)
+    }
+
+    /// One own loop paid `charge` and started when `done` was `from`: its compares must be at most its charge.
+    pub(crate) fn within(&mut self, charge: u64, from: u64) {
+        if self.done - from > charge {
+            self.over += 1;
+        }
     }
 }
 

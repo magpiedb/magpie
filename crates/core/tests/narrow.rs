@@ -509,19 +509,15 @@ fn escape_variants_han_thai_and_long_words_in_the_direct_test() -> Result<()> {
         format!("{head}see Refund policy here {}", words("tail", 700)),
         format!("{head}退款政策在这里 นโยบายการคืนเงิน see {long} refund {}", words("tail", 700)),
     ];
+    // Short texts with no pointer in the same traces AND segments (the MATCH of the direct path): the two forms of an
+    // escaped word at one position are two requirements.
+    let short = [format!("see{bs}nRefund policy here"), "see Refund policy here".to_string(), "see nrefund policy here".to_string()];
     for (i, t) in texts.iter().enumerate() {
         let tr = format!("e{i}");
-        let spans = vec![sp(&tr, "owner", 1_000, t, ""), sp(&tr, "pointer", 1_100, &format!("{t}{}", words(&format!("own{i}"), 80)), "")];
+        let mut spans = vec![sp(&tr, "owner", 1_000, t, ""), sp(&tr, "pointer", 1_100, &format!("{t}{}", words(&format!("own{i}"), 80)), "")];
+        spans.extend(short.iter().enumerate().map(|(j, s)| sp(&tr, &format!("short{j}"), 2_000 + j as i64, s, "")));
         for st in &stores {
             st.write(spans.clone())?;
-            st.commit()?;
-        }
-    }
-    // Short texts with no pointer in the same traces (the MATCH of the direct path): the two forms of an escaped
-    // word at one position are two requirements.
-    for (i, t) in [format!("see{bs}nRefund policy here"), "see Refund policy here".to_string(), "see nrefund policy here".to_string()].iter().enumerate() {
-        for st in &stores {
-            st.write(vec![sp(&format!("e{i}"), "short", 2_000, t, "")])?;
             st.commit()?;
         }
     }
