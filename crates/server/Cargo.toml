@@ -23,6 +23,10 @@ prost = "0.14"
 tonic = { version = "0.14", default-features = false, features = ["server", "router", "gzip", "tls-ring"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "matched-path"] }  # matched-path: the right a route needs (auth.rs)
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time"] }
+# The HTTP connections with hyper's header deadline (src/serve.rs): axum::serve sets no timer. Both are in Cargo.lock
+# with these features already (axum uses them).
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "service"] }
 flate2 = "1"
 # The body of an export is a stream of chunks (api.rs). Already in Cargo.lock for tonic.
 tokio-stream = { version = "0.1", default-features = false }

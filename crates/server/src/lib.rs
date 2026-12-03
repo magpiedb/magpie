@@ -5,6 +5,7 @@
 mod api;
 pub mod auth;
 mod redact;
+pub mod serve;
 pub mod genai;
 pub mod import;
 pub mod tenants;
@@ -94,6 +95,8 @@ pub struct Server {
     /// What one OTLP request may become (`genai::check`).
     caps: genai::Caps,
     admission: Admission,
+    /// The most time a request body may take to arrive (`--body-timeout`, D264).
+    body_timeout: std::time::Duration,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
@@ -161,13 +164,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), body_timeout: serve::BODY_TIMEOUT, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -175,6 +178,20 @@ impl Server {
     pub fn with_request_caps(mut self, max_spans: u64, max_mapped_bytes: u64) -> Server {
         self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes };
         self
+    }
+
+    /// A request body that has not arrived in `t` after its headers is a 408, and its connection closes (D264).
+    /// Left out: `serve::BODY_TIMEOUT`.
+    pub fn with_body_timeout(mut self, t: std::time::Duration) -> Server {
+        self.body_timeout = t;
+        self
+    }
+
+    /// The body of a request: at most the body limit (else 413), within the body timeout (else 408; D264).
+    pub(crate) async fn body(&self, headers: &HeaderMap, body: axum::body::Body) -> Result<Bytes, Failure> {
+        let t = self.body_timeout;
+        let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
+        tokio::time::timeout(t, read_body(headers, body, self.max_body)).await.unwrap_or_else(|_| Err(late()))
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -365,7 +382,7 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
         Err(f) => return otlp_error(json, f),
     };
     let (max, caps) = (srv.max_body, srv.caps);
-    let body = match read_body(&headers, body, max).await {
+    let body = match srv.body(&headers, body).await {
         Ok(b) => b,
         Err(f) => return otlp_error(json, f),
     };
@@ -434,10 +451,13 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
     resp
 }
 
-/// A 429 says when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`).
+/// A 429 says when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
+/// connection: the rest of the body may still come.
 pub(crate) fn retry_after(resp: &mut Response) {
-    if resp.status() == StatusCode::TOO_MANY_REQUESTS {
-        resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    match resp.status() {
+        StatusCode::TOO_MANY_REQUESTS => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
+        StatusCode::REQUEST_TIMEOUT => drop(resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"))),
+        _ => {}
     }
 }
 

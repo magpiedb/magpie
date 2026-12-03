@@ -8,7 +8,7 @@ use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{genai, import, Server};
+use magpie_server::{genai, import, serve, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -32,6 +32,13 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+  [--header-timeout 30s]         HTTP: the headers of a request must arrive in this time; an idle keep-alive
+                                 connection is closed after it (ms, s, m, h or d)
+  [--body-timeout 60s]           a request body must arrive in this time after its headers (HTTP: 408; gRPC: the
+                                 whole export, CANCELLED)
+  [--max-connections 1024]       connections at a time, on each port; the next one waits until one closes
+  [--grpc-max-connection-age 10m]  a gRPC connection is closed after this time; clients open a new one (a gRPC
+                                 connection must send its first byte within --header-timeout)
   [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
   [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
                                  resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
@@ -103,6 +110,11 @@ struct Args {
     /// `--max-spans-per-request` and `--max-mapped-bytes` (None: `MAPPED_PER_BODY` times `max_body`).
     max_spans: u64,
     max_mapped: Option<u64>,
+    /// Slow and idle clients (D264, `serve.rs`).
+    header_timeout: Duration,
+    body_timeout: Duration,
+    max_connections: usize,
+    grpc_max_age: Duration,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
     tls: Option<(PathBuf, PathBuf)>,
@@ -399,6 +411,10 @@ fn parse_args() -> Result<Args, String> {
         max_body: 16 << 20,
         max_spans: magpie_server::MAX_SPANS,
         max_mapped: None,
+        header_timeout: magpie_server::serve::HEADER_TIMEOUT,
+        body_timeout: magpie_server::serve::BODY_TIMEOUT,
+        max_connections: magpie_server::serve::MAX_CONNECTIONS,
+        grpc_max_age: magpie_server::serve::GRPC_MAX_AGE,
         auth: AuthMode::None,
         keys_file: None,
         tls: None,
@@ -427,6 +443,10 @@ fn parse_args() -> Result<Args, String> {
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--header-timeout" => a.header_timeout = span(&value).map_err(|e| bad(&e))?,
+            "--body-timeout" => a.body_timeout = span(&value).map_err(|e| bad(&e))?,
+            "--max-connections" => a.max_connections = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--grpc-max-connection-age" => a.grpc_max_age = span(&value).map_err(|e| bad(&e))?,
             "--max-mapped-bytes" => a.max_mapped = Some(value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?),
             "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
@@ -658,7 +678,7 @@ async fn main() -> ExitCode {
         }
     };
     let mapped = a.max_mapped.unwrap_or((a.max_body as u64).saturating_mul(magpie_server::MAPPED_PER_BODY));
-    let srv = srv.with_request_caps(a.max_spans, mapped);
+    let srv = srv.with_request_caps(a.max_spans, mapped).with_body_timeout(a.body_timeout);
     let srv = match &keys {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,
@@ -757,10 +777,17 @@ async fn main() -> ExitCode {
         None => (None, None),
     };
     let http_run = async {
+        // Deadlines and a cap on connections (D264, `serve.rs`).
         let r = match http_tls {
-            None => axum::serve(http, srv.http()).with_graceful_shutdown(stopped()).await,
-            Some(config) => match TlsListener::new(http, config) {
-                Ok(l) => axum::serve(l, srv.http()).with_graceful_shutdown(stopped()).await,
+            None => {
+                serve::http(serve::Capped::new(http, a.max_connections), srv.http(), a.header_timeout, stopped()).await;
+                Ok(())
+            }
+            Some(config) => match TlsListener::capped(http, config, a.max_connections) {
+                Ok(l) => {
+                    serve::http(l, srv.http(), a.header_timeout, stopped()).await;
+                    Ok(())
+                }
                 Err(e) => Err(e),
             },
         };
@@ -768,7 +795,7 @@ async fn main() -> ExitCode {
         r.map_err(|e| format!("HTTP server: {e}"))
     };
     let grpc_run = async {
-        let mut builder = tonic::transport::Server::builder();
+        let mut builder = serve::grpc(a.body_timeout, a.grpc_max_age);
         if let Some(config) = grpc_tls {
             builder = match builder.tls_config(config) {
                 Ok(b) => b,
@@ -780,7 +807,7 @@ async fn main() -> ExitCode {
         }
         let r = builder
             .add_service(srv.grpc())
-            .serve_with_incoming_shutdown(tonic::transport::server::TcpIncoming::from(grpc), stopped())
+            .serve_with_incoming_shutdown(serve::grpc_incoming(grpc, a.max_connections, a.header_timeout), stopped())
             .await;
         tx.send_replace(true);
         r.map_err(|e| format!("gRPC server: {e}"))

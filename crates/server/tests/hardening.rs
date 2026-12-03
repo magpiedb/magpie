@@ -505,3 +505,138 @@ async fn http_refuses_a_write_with_no_key_before_its_body() {
     }
     close(store, app, dir);
 }
+
+// ---- slow and idle clients, on the real binary (D264) ----
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// The binary on free ports with `extra` flags; killed (SIGINT) when dropped.
+struct Bin {
+    child: std::process::Child,
+    http: u16,
+    grpc: u16,
+}
+
+impl Drop for Bin {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
+        let _ = self.child.wait();
+    }
+}
+
+fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
+    let (http, grpc) = (free_port(), free_port());
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        .args(["--dir", dir.to_str().unwrap(), "--durability", "none", "--no-ui"])
+        .args(["--http-addr", &format!("127.0.0.1:{http}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
+        .args(extra)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", http)) {
+            use std::io::{Read, Write};
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut out = String::new();
+            if s.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").is_ok() && s.read_to_string(&mut out).is_ok() && out.starts_with("HTTP/1.1 200") {
+                break;
+            }
+        }
+        assert!(child.try_wait().unwrap().is_none(), "the server ended: {:?}", child.try_wait());
+        assert!(std::time::Instant::now() < end, "the server did not start in 60 s");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Bin { child, http, grpc }
+}
+
+/// Sends `head` on a new connection and reads until the server closes it, for at most `wait`. Returns what came back
+/// and whether the server closed the connection in that time.
+fn send_and_wait(port: u16, head: &str, wait: std::time::Duration) -> (String, bool) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(head.as_bytes()).unwrap();
+    s.set_read_timeout(Some(wait)).unwrap();
+    let mut out = Vec::new();
+    let closed = match s.read_to_end(&mut out) {
+        Ok(_) => true,
+        Err(e) => matches!(e.kind(), std::io::ErrorKind::ConnectionReset),
+    };
+    (String::from_utf8_lossy(&out).into_owned(), closed)
+}
+
+/// HTTP: headers that never end, an idle keep-alive connection, and a body that never ends are each ended by the
+/// server (`--header-timeout`, `--body-timeout`; D264). Before: the audit held a request with a body of 1 of 2 bytes
+/// for 35 s and then got 200, and reused an idle connection after 35 s.
+#[test]
+fn slow_and_idle_http_clients_are_cut_off() {
+    use std::time::{Duration, Instant};
+    let dir = temp("slow-http");
+    let bin = start(&dir.join("store"), &["--header-timeout", "1s", "--body-timeout", "1s"]);
+    let wait = Duration::from_secs(5);
+    // Headers that never end: the connection is closed.
+    let t = Instant::now();
+    let (_, closed) = send_and_wait(bin.http, "POST /v1/count HTTP/1.1\r\nhost: x\r\ncontent-type: appl", wait);
+    assert!(closed && t.elapsed() < Duration::from_secs(4), "slow headers: closed {closed} after {:?}", t.elapsed());
+    // An idle connection after a request.
+    let (out, closed) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: x\r\n\r\n", wait);
+    assert!(out.starts_with("HTTP/1.1 200") && closed, "idle keep-alive: closed {closed}: {out}");
+    // A body that never ends: 408, and the connection is closed. A query, a score and an OTLP export.
+    for path in ["/v1/count", "/v1/scores", "/v1/traces"] {
+        let t = Instant::now();
+        let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{");
+        let (out, closed) = send_and_wait(bin.http, &head, wait);
+        assert!(out.starts_with("HTTP/1.1 408") && out.contains("BODY_TIMEOUT") && closed, "{path}: closed {closed} after {:?}: {out}", t.elapsed());
+    }
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `--max-connections` (D264): a connection over the cap is not served until another one closes.
+#[test]
+fn connections_over_the_cap_wait() {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let dir = temp("max-conns");
+    let bin = start(&dir.join("store"), &["--max-connections", "3", "--header-timeout", "30s"]);
+    // The start check above used one connection and closed it. Three idle connections take the cap.
+    let idle: Vec<_> = (0..3).map(|_| std::net::TcpStream::connect(("127.0.0.1", bin.http)).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut fourth = std::net::TcpStream::connect(("127.0.0.1", bin.http)).unwrap(); // the kernel takes it; the server does not
+    fourth.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    fourth.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+    let mut out = Vec::new();
+    assert!(fourth.read_to_end(&mut out).is_err() && out.is_empty(), "over the cap, served: {}", String::from_utf8_lossy(&out));
+    drop(idle);
+    fourth.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    fourth.read_to_end(&mut out).unwrap();
+    assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 200"), "{}", String::from_utf8_lossy(&out));
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// gRPC (D264): an export whose body never ends is ended by the server within `--body-timeout` (a status OTLP clients
+/// send again); a connection that sends nothing is closed after `--header-timeout`, and one that sends half of the
+/// HTTP/2 preface after `--grpc-max-connection-age` (and 1 s). Before: each stayed open (the probe in F78).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_and_idle_grpc_clients_are_cut_off() {
+    use std::time::{Duration, Instant};
+    let dir = temp("slow-grpc");
+    let bin = start(&dir.join("store"), &["--body-timeout", "1s", "--header-timeout", "1s", "--grpc-max-connection-age", "2s"]);
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{}", bin.grpc)).unwrap().connect().await.unwrap();
+    let t = Instant::now();
+    let e = tokio::time::timeout(Duration::from_secs(5), raw_export(channel, None, vec![0x0a, 0x00], true)).await.expect("no answer in 5 s").unwrap_err();
+    assert!(matches!(e.code(), tonic::Code::Cancelled | tonic::Code::DeadlineExceeded | tonic::Code::Unavailable), "{e:?} after {:?}", t.elapsed());
+    let port = bin.grpc;
+    // Nothing: closed by the first-byte deadline, before the age (3 s). Half a preface: by the age.
+    for (what, sent, within) in [("nothing", "", Duration::from_millis(2500)), ("half a preface", "PRI * HTTP/2.0\r\n", Duration::from_secs(5))] {
+        let t = Instant::now();
+        let (_, closed) = tokio::task::spawn_blocking(move || send_and_wait(port, sent, Duration::from_secs(6))).await.unwrap();
+        assert!(closed && t.elapsed() < within, "a gRPC connection that sent {what}: closed {closed} after {:?}", t.elapsed());
+    }
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
+}

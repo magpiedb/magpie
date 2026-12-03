@@ -7,13 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 use tonic::transport::{Identity, ServerTlsConfig};
+
+use crate::serve::Held;
 
 /// A client that has not finished its TLS handshake in this time is dropped.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -43,32 +45,28 @@ pub fn load(cert: &Path, key: &Path) -> Result<Tls, String> {
 }
 
 /// A TCP listener whose connections are TLS. Handshakes run in their own tasks, so a slow client does not hold up
-/// the others.
+/// the others. A connection holds its place among `--max-connections` from its first byte, its handshake too (D264).
 pub struct TlsListener {
-    ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    ready: mpsc::Receiver<(TlsStream<Held<TcpStream>>, SocketAddr)>,
     addr: SocketAddr,
 }
 
 impl TlsListener {
+    /// With no cap on connections.
     pub fn new(tcp: TcpListener, config: Arc<ServerConfig>) -> std::io::Result<TlsListener> {
+        TlsListener::capped(tcp, config, Semaphore::MAX_PERMITS)
+    }
+
+    /// At most `max` connections at a time, handshakes included.
+    pub fn capped(tcp: TcpListener, config: Arc<ServerConfig>, max: usize) -> std::io::Result<TlsListener> {
         let addr = tcp.local_addr()?;
         let (tx, ready) = mpsc::channel(64);
         let acceptor = TlsAcceptor::from(config);
+        let places = Arc::new(Semaphore::new(max));
         tokio::spawn(async move {
             loop {
                 let (conn, peer) = tokio::select! {
-                    r = tcp.accept() => match r {
-                        Ok(c) => c,
-                        Err(e) => {
-                            // as axum's own listener: errors of one connection go on at once, others (out of file
-                            // handles) wait a little
-                            use std::io::ErrorKind::*;
-                            if !matches!(e.kind(), ConnectionRefused | ConnectionAborted | ConnectionReset) {
-                                tokio::time::sleep(Duration::from_secs(1)).await;
-                            }
-                            continue;
-                        }
-                    },
+                    c = crate::serve::accept(&tcp, &places) => c,
                     _ = tx.closed() => return, // the server stopped
                 };
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
@@ -84,7 +82,7 @@ impl TlsListener {
 }
 
 impl axum::serve::Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
+    type Io = TlsStream<Held<TcpStream>>;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
