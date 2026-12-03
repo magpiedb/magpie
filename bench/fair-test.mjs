@@ -15,6 +15,33 @@ const expect = (cond, what) => {
   if (!cond) failed++;
 };
 
+// Review TB1: this suite writes and deletes only inside temp trees it made. A test that runs a real harness script runs
+// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, data/ and node_modules/ linked in), never in this
+// checkout, where other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed
+// before the suite must still be there, the same inode, at its end.
+const BENCH = import.meta.dirname;
+const realData = () => fs.readdirSync(BENCH).flatMap(h => {
+  const d = path.join(BENCH, h, '.data');
+  return fs.existsSync(d) ? fs.readdirSync(d).map(n => `${path.join(d, n)}@${fs.lstatSync(path.join(d, n)).ino}`) : [];
+});
+const realBefore = realData();
+const sandbox = () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb1-'));
+  const tree = path.join(base, 'tree'), foreign = path.join(base, 'foreign');
+  fs.mkdirSync(foreign);
+  fs.writeFileSync(path.join(foreign, 'sentinel'), 'not this test\'s tree'); // outside the tree: must survive its cleanup
+  fs.cpSync(BENCH, path.join(tree, 'bench'), { recursive: true, filter: s => !/\/(\.data|target|\.venv|node_modules)$/.test(s) });
+  for (const n of ['data', 'node_modules']) fs.symlinkSync(path.join(BENCH, '..', n), path.join(tree, n));
+  return {
+    bench: path.join(tree, 'bench'),
+    done(what) {
+      fs.rmSync(tree, { recursive: true, force: true });
+      expect(fs.existsSync(path.join(foreign, 'sentinel')), `TB1: ${what}: the test's cleanup removed its own tree and nothing outside it`);
+      fs.rmSync(base, { recursive: true, force: true });
+    },
+  };
+};
+
 // A data dir with one Q4 trace of one span.
 const span = {
   traceId: 't1', userId: 'u1', spanId: 's1', parentSpanId: null, name: 'agent run', spanType: 'agent_run', model: null,
@@ -158,10 +185,9 @@ expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
 // An at-rest snapshot made the only way there is: `rest` on a state file whose load process has exited (a short child).
 const deadPid = () => spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout.trim() | 0;
 const restOf = (store, published, rules = []) => {
-  if (!disk.rest) return null; // 3d3475f has no `rest`
-  const st = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rest-')), 'state.json');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rest-')), st = path.join(d, 'state.json');
   fs.writeFileSync(st, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], rules, published }) }));
-  return disk.rest(st);
+  try { return disk.rest(st); } finally { fs.rmSync(d, { recursive: true, force: true }); }
 };
 
 // ---- The disk contract (bench/fair-disk.mjs): three sizes, never a coerced 0, every inode once, links checked. ----
@@ -270,11 +296,11 @@ const restOf = (store, published, rules = []) => {
 }
 
 // ---- The manifest (bench/fair-manifest.mjs): fail-closed, fixed codes, no text. ----
-// The tests below run on this tree and on 3d3475f (the commit the second review read): a CONTROL passes on both; a test
-// marked [red on 3d3475f] fails there because of the defect it names, through the same public call, never because a
-// symbol is missing. Tests marked [new API] check a new mechanism and are not claimed as failing-first evidence.
-const AT_REST = disk.PHASES.includes('at-rest'); // this tree; 3d3475f headlines 'after-load'
-const HEAD = AT_REST ? 'at-rest' : 'after-load';
+// The tests below run on this tree and on 6d0b7a3 (the commit the third review read): a CONTROL passes on both; a test
+// marked [red on 6d0b7a3] fails there because of the defect it names, through the same public call, never because a
+// symbol is missing. Tests marked [new API] check a new mechanism and are not claimed as failing-first evidence. Labels
+// [red on 3d3475f] are the second review's: they failed on 3d3475f (that comparison is in the commit that added them).
+const HEAD = 'at-rest';
 const EXTRA = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23'];
 const LANE = { SERVER_MEM: '6g', SERVER_CPUS: '8' };
 const SERVER_H = ['clickhouse', 'quickwit', 'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve'];
@@ -293,10 +319,14 @@ const CACHE_FIX = {
     counters_after_queries: { result_cache_items: 0, aggregation_cache_items: 0, inverted_index_result_cache_files: 0 },
     container_env: { ZO_RESULT_CACHE_ENABLED: 'false', ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED: 'false', ZO_FEATURE_QUERY_STREAMING_AGGS: 'false' } },
 };
+// What `rest` records for a server that it stopped cleanly (review TB3).
+const CLEAN_STOP = { running_before_stop: true, exit_code: 0, oom_killed: false, error: '', stop_ms: 1200, stop_timeout_s: 300 };
 const snapFix = (phase, server) => ({ phase, complete: true, problems: [], folder_file_bytes: { bytes: 10 }, folder_allocated_bytes: { bytes: 12 },
   published_file_bytes: { bytes: 8, exact: true, method: 'named files' },
-  ...(phase === HEAD ? { lifecycle: { load_process: 'exited', load_pid: 1, server: server ? 'stopped' : 'none', ...(server ? { container: 'cid1' } : {}) } } : {}) });
-// A COMPLETE valid result of a harness, as this tree's contract asks (3d3475f's needs a subset, plus its top-level sizes,
+  ...(phase === HEAD ? { lifecycle: { load_process: 'exited', load_pid: 1, server: server ? 'stopped' : 'none', ...(server ? { container: 'cid1', shutdown: { ...CLEAN_STOP } } : {}) } } : {}) });
+// The versions of the pinned plan (review TM2); 6d0b7a3 has no plannedVersions, so the same object is written here.
+const PINNED = manifest.plannedVersions?.('pinned') ?? { images: { postgres: 'postgres:18.7' } };
+// A COMPLETE valid result of a harness, as this tree's contract asks (6d0b7a3's needs a subset, plus its top-level sizes,
 // which are given equal to the snapshot).
 const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
   const server = SERVER_H.includes(harness);
@@ -308,7 +338,9 @@ const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
     disk_contract: disk.DISK_CONTRACT, folder_file_bytes: 10, folder_allocated_bytes: 12, published_file_bytes: 8, published_exact: true,
     disk_inventory: { contract: disk.DISK_CONTRACT, headline_phase: HEAD, snapshots: [snapFix(HEAD, server), snapFix('after-queries', server)] },
     durability: 'RAM', durability_note: 'the tier and its call', caches_checked: structuredClone(CACHE_FIX[harness]),
-    runtime: server ? { container: { id: 'cid1', image_id: 'sha256:x', repo_digests: ['img@sha256:y'], memory_bytes: 6442450944, memory_swap_bytes: 6442450944, nano_cpus: 8e9 } }
+    ...(harness === 'lancedb' ? { packages: { '@lancedb/lancedb': PINNED.lancedb } } : {}),
+    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x', repo_digests: ['img@sha256:y'],
+      memory_bytes: 6442450944, memory_swap_bytes: 6442450944, nano_cpus: 8e9, docker_vm: { id: 'D1' } } }
       : { memory: { ingest_peak_rss_bytes: 1, query_peak_rss_bytes: 1 } },
     fair_run: { run_id: run, config_sha256: config },
   };
@@ -317,8 +349,8 @@ const ctx = (extra = {}) => ({ profile: 'p', variant: 'v', needles: [], run_id: 
 const codesOf = (r, h, c = ctx()) => { try { return manifest.checkResult(r, h, c); } catch (e) { return [`THREW ${e.message}`]; } };
 const throwsAny = f => { try { f(); return false; } catch { return true; } };
 {
-  for (const h of Object.keys(CACHE_FIX))
-    expect(codesOf(valid(h), h).length === 0, `CONTROL manifest: a complete ${h} result passes (got ${codesOf(valid(h), h)})`);
+  for (const h of Object.keys(CACHE_FIX).filter(x => x !== 'doris')) // Doris: no clean stop exists (TB3), see below
+    expect(codesOf(valid(h), h, ctx({ versions: PINNED })).length === 0, `CONTROL manifest: a complete ${h} result passes (got ${codesOf(valid(h), h, ctx({ versions: PINNED }))})`);
   const r1 = valid(); delete r1.queries.Q5;
   expect(codesOf(r1, 'sqlite').includes('QUERY_Q5_MISSING'), 'CONTROL manifest: a missing query is a code');
   const r2 = valid('lancedb'); r2.queries.Q6 = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [] };
@@ -356,6 +388,21 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
   // RB5 (lifecycle): the headline needs the at-rest record (load process exited, server stopped), not only a phase name.
   expect(cut(r => { delete r.disk_inventory.snapshots[0].lifecycle; }).includes('DISK_PHASES'), '[red on 3d3475f] RB5: a headline snapshot without its lifecycle record is refused');
   expect(cut(r => { r.disk_inventory.snapshots[0].lifecycle.server = 'running'; }, 'clickhouse').includes('DISK_PHASES'), '[red on 3d3475f] RB5: a server measured while it runs is refused');
+  // TB3: only a clean shutdown is the common at-rest state.
+  const stop = (h, d) => cut(r => { Object.assign(r.disk_inventory.snapshots[0].lifecycle.shutdown, d); }, h).includes('UNCLEAN_SHUTDOWN');
+  expect(stop('clickhouse', { exit_code: 137 }), '[red on 6d0b7a3] TB3: a server killed at the end of the stop time (exit 137) is refused');
+  expect(stop('clickhouse', { oom_killed: true }), '[red on 6d0b7a3] TB3: an OOM-killed server is refused');
+  expect(stop('clickhouse', { running_before_stop: false, exit_code: 0 }), '[red on 6d0b7a3] TB3: a server that had already exited before the stop is refused');
+  expect(stop('clickhouse', { stop_ms: 300_000 }), '[red on 6d0b7a3] TB3: a stop that took the whole stop time is refused');
+  expect(cut(r => { delete r.disk_inventory.snapshots[0].lifecycle.shutdown; }, 'clickhouse').includes('UNCLEAN_SHUTDOWN'), '[red on 6d0b7a3] TB3: a server result without its shutdown record is refused');
+  expect(!stop('elasticsearch', { exit_code: 143 }) && stop('postgres', { exit_code: 143 }), '[new API] TB3: 143 is clean only for the JVM of Elasticsearch');
+  expect(stop('doris', {}), '[new API] TB3: no Doris stop is clean (its image stops FE and BE with SIGKILL)');
+  // TM1: the container record names the Docker daemon.
+  expect(cut(r => { delete r.runtime.container.docker_vm; }, 'clickhouse').includes('NO_RUNTIME'), '[red on 6d0b7a3] TM1: a server result without the id of its Docker daemon is refused');
+  // TM2: the image or package version is the plan's.
+  const ver = (h, f) => cut(f, h, ctx({ versions: PINNED })).includes('VERSION_NOT_PLANNED');
+  expect(ver('postgres', r => { r.runtime.container.image_ref = 'postgres:17'; }), '[red on 6d0b7a3] TM2: a Postgres result of an image the pinned plan did not choose is refused');
+  expect(ver('lancedb', r => { r.packages['@lancedb/lancedb'] = '0.1.0'; }), '[red on 6d0b7a3] TM2: a LanceDB result of a package the pinned plan did not choose is refused');
 }
 
 // The report reads the sizes from the snapshot, one source (RB3).
@@ -377,7 +424,7 @@ const checksOf = (steps, code = 'OK') => steps.flatMap(st => [{ step: `container
 const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts = { checkConfig: false } }) => {
   const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-manifest-'));
   fs.writeFileSync(path.join(rdir, 'manifest-p.json'), JSON.stringify({ contract: 'fair-manifest-1', profile: 'p', private: false, run_id: 'R', config_sha256: 'C',
-    inputs: { 'spans.ndjson': { bytes: 100 } }, required_inputs: [], server_lane: LANE, planned, ...manifestExtra }));
+    inputs: { 'spans.ndjson': { bytes: 100 } }, required_inputs: [], server_lane: LANE, versions: PINNED, planned, ...manifestExtra }));
   fs.writeFileSync(path.join(rdir, 'steps-p.ndjson'), records.map(x => JSON.stringify(x)).join('\n') + '\n');
   for (const [f, r] of Object.entries(results)) fs.writeFileSync(path.join(rdir, f), JSON.stringify(r));
   const env = process.env.FAIR_PART;
@@ -433,9 +480,20 @@ if (cmd === 'run') { // creates the container (writes its id into --cidfile like
 if (cmd === 'inspect') {
   const fi = args.findIndex(a => a === '--format' || a === '-f');
   const ref = args[args.length - 1], c = find(ref);
-  if (!c || fi < 0) { console.error('Error: No such object: ' + ref); process.exit(1); }
-  console.log(fmt(args[fi + 1], c)); process.exit(0);
+  if (st.fail?.inspect || !c || fi < 0) { console.error('Error: No such object: ' + ref); process.exit(1); }
+  if (args[fi + 1] === '{{json .State}}') console.log(JSON.stringify({ Running: c.running, ExitCode: c.exitCode ?? 0, OOMKilled: !!c.oom, Error: '' }));
+  else console.log(fmt(args[fi + 1], c));
+  process.exit(0);
 }
+if (cmd === 'stop' || cmd === 'start') { // stop: the exit code of the server's own end (st.stopExit: 0 clean, 137 killed)
+  const c = find(args[args.length - 1]);
+  if (!c) process.exit(1);
+  if (cmd === 'stop' && c.running) Object.assign(c, { running: false, exitCode: st.stopExit ?? 0 });
+  if (cmd === 'start') c.running = true;
+  save(); console.log(c.id); process.exit(0);
+}
+if (cmd === 'context') { console.log(st.endpoint ?? 'unix:///fake/docker.sock'); process.exit(0); }
+if (cmd === 'info') { if (!st.daemonId) process.exit(1); console.log(st.daemonId); process.exit(0); }
 if (cmd === 'ps') {
   if (st.fail?.ps) process.exit(1);
   const f = opt('--filter') ?? '';
@@ -461,60 +519,136 @@ const withDocker = (state, cmd, args, { env = {}, cwd } = {}) => {
   const sf = path.join(fakeDocker, 'state.json'), lf = path.join(fakeDocker, 'calls.ndjson');
   fs.writeFileSync(sf, JSON.stringify({ containers: [], ...state })); fs.writeFileSync(lf, '');
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: `${fakeDocker}:${process.env.PATH}`, FAKE_DOCKER_STATE: sf, FAKE_DOCKER_LOG: lf, ...env } });
-  return { status: r.status, state: JSON.parse(fs.readFileSync(sf, 'utf8')), calls: fs.readFileSync(lf, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) };
+  return { status: r.status, stdout: r.stdout, state: JSON.parse(fs.readFileSync(sf, 'utf8')), calls: fs.readFileSync(lf, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) };
 };
-const runRoots = h => (fs.existsSync(path.join(import.meta.dirname, h, '.data')) ? fs.readdirSync(path.join(import.meta.dirname, h, '.data')).filter(n => n.startsWith('run-')) : []);
+const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs.readdirSync(path.join(bench, h, '.data')).filter(n => n.startsWith('run-')) : []);
 
-// RM1: Quickwit's EXIT trap: cleanup runs whatever the harness's status. The real run.sh, a docker whose `run` makes the
-// container and then fails (status 1).
+// RM1: Quickwit's EXIT trap: cleanup runs whatever the harness's status. The real run.sh (in a sandbox copy), a docker
+// whose `run` makes the container and then fails (status 1).
 {
-  const qw = path.join(import.meta.dirname, 'quickwit', 'run.sh');
-  const before = runRoots('quickwit');
+  const sb = sandbox();
+  const qw = path.join(sb.bench, 'quickwit', 'run.sh');
   const r = withDocker({ runFails: true }, 'bash', [qw, 'dev', 'default'], { env: { FAIR_RUN_ID: 'RM1TEST' } });
   expect(r.status !== 0 && r.state.containers.length === 0,
-    `[red on 3d3475f] RM1: quickwit/run.sh that fails after docker made its container removes that container (status ${r.status}, left ${r.state.containers.length})`);
-  expect(runRoots('quickwit').length === before.length, 'RM1: the failed quickwit run leaves no run root behind');
+    `RM1: quickwit/run.sh that fails after docker made its container removes that container (status ${r.status}, left ${r.state.containers.length})`);
+  expect(runRoots(sb.bench, 'quickwit').length === 0, 'RM1: the failed quickwit run leaves no run root behind');
   const ctl = withDocker({ runFailsEarly: true }, 'bash', [qw, 'dev', 'default'], { env: { FAIR_RUN_ID: 'RM1CTL' } });
   expect(ctl.status !== 0 && ctl.state.containers.length === 0, 'CONTROL RM1: a docker run that makes nothing leaves nothing and fails');
-  if (AT_REST) { // [new API] the trap with status 0 and 1, in the shared lane.sh
-    for (const code of [0, 1]) {
-      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-trap-'));
-      const t = withDocker({}, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit ${code}`, '_', path.join(import.meta.dirname, 'lane.sh'), base]);
-      expect(t.status === code && t.state.containers.length === 0 && fs.readdirSync(path.join(base, '.data')).length === 0,
-        `[new API] RM1: fair_exit with status ${code}: the container removed by its cidfile id, the root removed, the status kept (got ${t.status}, ${t.state.containers.length} left)`);
-      fs.rmSync(base, { recursive: true, force: true });
-    }
+  sb.done('RM1');
+  for (const code of [0, 1]) { // the trap with status 0 and 1, in the shared lane.sh
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-trap-'));
-    const t = withDocker({ rmKeeps: true }, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit 0`, '_', path.join(import.meta.dirname, 'lane.sh'), base]);
-    expect(t.status === 97 && fs.readdirSync(path.join(base, '.data')).length === 1, '[new API] RM1: a container that cannot be shown gone gives exit 97 and the root is kept (a container may still use it)');
+    const t = withDocker({}, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit ${code}`, '_', path.join(BENCH, 'lane.sh'), base]);
+    expect(t.status === code && t.state.containers.length === 0 && fs.readdirSync(path.join(base, '.data')).length === 0,
+      `RM1: fair_exit with status ${code}: the container removed by its cidfile id, the root removed, the status kept (got ${t.status}, ${t.state.containers.length} left)`);
     fs.rmSync(base, { recursive: true, force: true });
+  }
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-trap-'));
+  const t = withDocker({ rmKeeps: true }, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit 0`, '_', path.join(BENCH, 'lane.sh'), base]);
+  expect(t.status === 97 && fs.readdirSync(path.join(base, '.data')).length === 1, 'RM1: a container that cannot be shown gone gives exit 97 and the root is kept (a container may still use it)');
+  fs.rmSync(base, { recursive: true, force: true });
+}
+
+// TB3: the real shutdown outcome, through the shared shell path (bench/lane.sh fair_rest, then bench/fair-disk.mjs rest)
+// with a fake docker: a clean stop; a server the stop had to kill (exit 137, as at the end of the 300 s); a server that
+// had crashed (OOM-killed) before the stop; a docker inspect that fails. The gate decides on what `rest` recorded.
+{
+  const run = (state, container) => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb3-'));
+    const store = path.join(base, 'store');
+    fs.mkdirSync(store);
+    fs.writeFileSync(path.join(store, 'f'), 'x');
+    fs.writeFileSync(`${store}.ingest.json`, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
+    const r = withDocker({ containers: [{ id: 'cidTB3', name: 'x', labels: {}, ...container }], ...state }, 'bash',
+      ['-c', '. "$1"; FAIR_STORE=$2; fair_rest "$3" cidTB3', '_', path.join(BENCH, 'lane.sh'), store, path.join(BENCH, 'sqlite')], { env: { FAIR_DOCKER_ID: '' } });
+    const snap = JSON.parse(fs.readFileSync(`${store}.ingest.json`, 'utf8')).snap;
+    fs.rmSync(base, { recursive: true, force: true });
+    const res = valid('clickhouse');
+    res.runtime.container.id = 'cidTB3';
+    if (snap) res.disk_inventory.snapshots[0].lifecycle = snap.lifecycle;
+    return { status: r.status, calls: r.calls.map(c => c[0]), codes: snap ? codesOf(res, 'clickhouse') : null };
+  };
+  const clean = run({}, { running: true });
+  expect(clean.status === 0 && clean.codes?.length === 0, `CONTROL TB3: a clean stop passes fair_rest and the gate (status ${clean.status}, codes ${clean.codes})`);
+  const killed = run({ stopExit: 137 }, { running: true });
+  expect(killed.status === 0 && killed.codes?.includes('UNCLEAN_SHUTDOWN'), `[red on 6d0b7a3] TB3: a server the stop had to kill (exit 137) is refused by the gate (codes ${killed.codes})`);
+  const crashed = run({}, { running: false, exitCode: 137, oom: true });
+  expect(crashed.codes?.includes('UNCLEAN_SHUTDOWN'), `[red on 6d0b7a3] TB3: a server that crashed (OOM) before the stop is refused by the gate (codes ${crashed.codes})`);
+  const blind = run({ fail: { inspect: true } }, { running: true });
+  expect(blind.status !== 0 && !blind.calls.includes('start'), `CONTROL TB3: a docker inspect that fails stops fair_rest before any restart (status ${blind.status})`);
+}
+
+// TM1: one Docker for the whole run. A step gets the frozen endpoint and daemon id (and the toolchain the runner built
+// with); a cleanup on another daemon is not a cleanup; bench/run-fair.sh docker_freeze resolves the endpoint once.
+{
+  const env = step.cleanEnv({ PATH: '/bin', DOCKER_HOST: 'unix:///x.sock', DOCKER_CONTEXT: 'other', FAIR_DOCKER_ID: 'D1', CARGO_HOME: '/c', RUSTUP_HOME: '/r', RUSTUP_TOOLCHAIN: 'stable' });
+  expect(env.DOCKER_HOST === 'unix:///x.sock' && env.FAIR_DOCKER_ID === 'D1', '[red on 6d0b7a3] TM1: a step gets the frozen Docker endpoint and the daemon id');
+  expect(!('DOCKER_CONTEXT' in env), 'CONTROL TM1: DOCKER_CONTEXT never reaches a step (the runner resolves it into DOCKER_HOST)');
+  expect(env.CARGO_HOME === '/c' && env.RUSTUP_HOME === '/r' && env.RUSTUP_TOOLCHAIN === 'stable', '[red on 6d0b7a3] TM1: a step gets the toolchain variables (CARGO_HOME, RUSTUP_HOME, RUSTUP_TOOLCHAIN)');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tm1-'));
+  fs.writeFileSync(path.join(root, 'cid.1'), 'cSTEP'); // the step's container, made on the run's daemon D1
+  const rm = daemonId => withDocker({ daemonId }, 'bash', ['-c', '. "$1"; lane_rm "$2"', '_', path.join(BENCH, 'lane.sh'), root], { env: { FAIR_DOCKER_ID: 'D1' } }).status;
+  expect(rm('D2') !== 0, '[red on 6d0b7a3] TM1: lane_rm on a daemon that is not the run\'s fails (an id that is not there proves nothing)');
+  expect(rm('D1') === 0, 'CONTROL TM1: lane_rm on the run\'s daemon, the container gone: OK');
+  fs.rmSync(root, { recursive: true, force: true });
+  const fn = /^docker_freeze\(\) \{[\s\S]*?^\}$/m.exec(fs.readFileSync(path.join(BENCH, 'run-fair.sh'), 'utf8'))?.[0];
+  if (fn) { // [new API]
+    const freeze = (state, env) => withDocker(state, 'sh', ['-c', `${fn}\ndocker_freeze; echo "$DOCKER_HOST|\${DOCKER_CONTEXT:-}|$FAIR_DOCKER_ID"`], { env });
+    expect(freeze({ daemonId: 'D1' }, { DOCKER_HOST: 'unix:///a', DOCKER_CONTEXT: 'b' }).status === 2, '[new API] TM1: DOCKER_HOST and DOCKER_CONTEXT both set: the run is refused');
+    const f = freeze({ daemonId: 'D1', endpoint: 'unix:///frozen.sock' }, { DOCKER_HOST: '', DOCKER_CONTEXT: 'desktop' });
+    expect(f.status === 0 && f.stdout.trim() === 'unix:///frozen.sock||D1', `[new API] TM1: the context is resolved once into DOCKER_HOST, DOCKER_CONTEXT unset, the daemon id kept (got ${f.stdout.trim()})`);
+    expect(freeze({}, { DOCKER_HOST: '', DOCKER_CONTEXT: '' }).status === 2, '[new API] TM1: no daemon to name: the run is refused');
   }
 }
 
-// RB1: a run never reuses, takes over or deletes a store that existed before it. The real sqlite/run.sh, run by hand,
-// next to a kept store of a FINISHED earlier hand run (its holder process is gone) and to a store with no owner record.
+// TM2: the plan's versions come from the lane, never from the calling shell.
+if (manifest.plannedVersions) { // [new API]
+  const saved = process.env.POSTGRES_IMAGE;
+  process.env.POSTGRES_IMAGE = 'postgres:17';
+  expect(manifest.plannedVersions('pinned').images.postgres === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
+  expect(manifest.plannedVersions('latest').images.postgres === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
+  if (saved === undefined) delete process.env.POSTGRES_IMAGE; else process.env.POSTGRES_IMAGE = saved;
+}
+
+// RB1: a run never reuses, takes over or deletes a store that existed before it. The real sqlite/run.sh, run by hand in
+// a sandbox copy of bench/, next to old-layout stores planted in THAT copy (TB1: mkdirSync without `recursive` refuses
+// a path that is already there, before any write).
 {
-  const data = path.join(import.meta.dirname, 'sqlite', '.data');
-  fs.mkdirSync(data, { recursive: true });
+  const sb = sandbox();
+  const data = path.join(sb.bench, 'sqlite', '.data');
+  fs.mkdirSync(data);
   const plant = (name, owner) => {
     const st = path.join(data, name);
-    fs.mkdirSync(st, { recursive: true });
+    fs.mkdirSync(st);
     fs.writeFileSync(path.join(st, 'sentinel'), 'kept by an earlier run');
     if (owner) fs.writeFileSync(`${st}.owner.json`, JSON.stringify(owner));
-    else fs.rmSync(`${st}.owner.json`, { force: true }); // no owner record: also none left by an earlier run
     return st;
   };
-  const kept = plant('dev-fts5c0-os', { run_id: 'solo-OLD', pid: deadPid(), pid_start: 'gone' }); // the hand run of 3d3475f would take it over
+  const kept = plant('dev-fts5c0-os', { run_id: 'solo-OLD', pid: deadPid(), pid_start: 'gone' }); // a finished earlier hand run
   const ownerless = plant('dev-fts5-os', null);
   const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb1-'));
-  const run = v => spawnSync('bash', [path.join(import.meta.dirname, 'sqlite', 'run.sh'), 'dev', v], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  const run = v => spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', v], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
   run('fts5c0-os');
-  expect(fs.existsSync(path.join(kept, 'sentinel')), '[red on 3d3475f] RB1: a hand run leaves the kept store of a finished earlier run alone (no takeover)');
+  expect(fs.existsSync(path.join(kept, 'sentinel')), 'RB1: a hand run leaves the kept store of a finished earlier run alone (no takeover)');
   run('fts5-os');
   expect(fs.existsSync(path.join(ownerless, 'sentinel')), 'CONTROL RB1: a store with no owner record is left alone');
-  expect(runRoots('sqlite').length === 0, 'RB1: each hand run deleted its own run root, and only it');
-  for (const st of [kept, ownerless]) { fs.rmSync(st, { recursive: true, force: true }); fs.rmSync(`${st}.owner.json`, { force: true }); }
+  expect(runRoots(sb.bench, 'sqlite').length === 0, 'RB1: each hand run deleted its own run root, and only it');
   fs.rmSync(res, { recursive: true, force: true });
+  sb.done('RB1');
+}
+
+// A checkout under a symlinked folder (macOS: /var -> /private/var, where os.tmpdir() is): the run root's path and the
+// harness's path differ only by the link, and the run root is still the harness's (found in a sandbox of the RB5 test).
+{
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-link-')), real = fs.realpathSync(base);
+  fs.mkdirSync(path.join(real, 'h', '.data', 'run-x'), { recursive: true });
+  const saved = { root: process.env.FAIR_RUN_ROOT, store: process.env.FAIR_STORE };
+  process.env.FAIR_RUN_ROOT = path.join(base, 'h', '.data', 'run-x');
+  process.env.FAIR_STORE = path.join(base, 'h', '.data', 'run-x', 'store');
+  expect(!throwsAny(() => disk.variantPaths(path.join(real, 'h'))), `${base === real ? 'CONTROL (no link here)' : '[red on 6d0b7a3]'} variantPaths: a run root given through a symlinked path is the harness's`);
+  process.env.FAIR_RUN_ROOT = path.join(real, 'other', '.data', 'run-x');
+  expect(throwsAny(() => disk.variantPaths(path.join(real, 'h'))), 'CONTROL variantPaths: the run root of another harness is refused');
+  for (const [k, v] of [['FAIR_RUN_ROOT', saved.root], ['FAIR_STORE', saved.store]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  fs.rmSync(base, { recursive: true, force: true });
 }
 
 // RB2: a step sees only the allowed environment: a setting of the shell that started the run cannot reach a harness.
@@ -537,78 +671,91 @@ const runRoots = h => (fs.existsSync(path.join(import.meta.dirname, h, '.data'))
   const srv = http.createServer((req, res) => { let b = ''; req.on('data', d => (b += d)); req.on('end', () => { seen.push(decodeURIComponent(req.url) + ' ' + b); res.end(''); }); });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
-  const h = path.join(import.meta.dirname, 'clickhouse');
-  // The store env of either tree (this one: a run root; 3d3475f: an owned classic store), so the harness gets to its DDL.
-  const storeEnv = {};
-  fs.mkdirSync(path.join(h, '.data'), { recursive: true });
+  const sb = sandbox(); // TB1: the run root is made in a sandbox copy of bench/, never in this checkout
+  const h = path.join(sb.bench, 'clickhouse');
+  fs.mkdirSync(path.join(h, '.data'));
   const root = fs.mkdtempSync(path.join(h, '.data', 'run-'));
-  if (AT_REST) Object.assign(storeEnv, { FAIR_RUN_ROOT: root, FAIR_STORE: path.join(root, 'store') });
-  else {
-    const st = path.join(h, '.data', 'dev-textindex-pos');
-    fs.mkdirSync(st, { recursive: true });
-    fs.writeFileSync(`${st}.owner.json`, JSON.stringify({ run_id: 'solo' }));
-    Object.assign(storeEnv, { FAIR_STORE: st, FAIR_RUN_ID: '' });
-  }
+  const storeEnv = { FAIR_RUN_ROOT: root, FAIR_STORE: path.join(root, 'store') };
   const child = spawn(process.execPath, [path.join(h, 'bench.mjs'), 'ingest', 'dev', 'textindex-pos'], { stdio: 'ignore',
     env: { ...process.env, ...storeEnv, CH_URL: `http://127.0.0.1:${port}`, LANE_FILE: '' } });
   await Promise.race([new Promise(r => child.on('exit', r)), new Promise(r => setTimeout(r, 20_000))]);
   try { process.kill(child.pid, 'SIGKILL'); } catch {}
   srv.close();
-  expect(!seen.some(q => /DROP|CREATE|INSERT/i.test(q)), `[red on 3d3475f] RB2: no DDL reaches an endpoint given by CH_URL (got ${seen.filter(q => /DROP|CREATE/i.test(q)).length} statements)`);
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(path.join(h, '.data', 'dev-textindex-pos'), { recursive: true, force: true });
-  fs.rmSync(path.join(h, '.data', 'dev-textindex-pos.owner.json'), { force: true });
+  expect(!seen.some(q => /DROP|CREATE|INSERT/i.test(q)), `RB2: no DDL reaches an endpoint given by CH_URL (got ${seen.filter(q => /DROP|CREATE/i.test(q)).length} statements)`);
+  sb.done('RB2 ClickHouse');
 }
 
-// RB4: L is measured in the same state as W and A. The chDB adapter's own calls: the active parts read, then a merge
-// replaces part A by part B (the catalog follows), then the snapshot. L must be null or B's files, never A's.
-// (bench/fair_test.py has the same through the Python harness API.)
+// TB2: L comes from the STOPPED store's own metadata, read by `rest`, never from a list made before the stop. The
+// "retained A, published B" case: parts A (all_1_1_0, all_2_2_0) were active when the load read its catalog; a merge then
+// published B (all_1_2_1) and kept A on disk (old_parts_lifetime). Each tree's own plan: 6d0b7a3's chDB / ClickHouse plan
+// names A's folders with the catalog's bytes; this tree's names the table folder.
 {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb4-'));
-  fs.mkdirSync(path.join(base, 'part_a'));
-  fs.writeFileSync(path.join(base, 'part_a', 'data.bin'), Buffer.alloc(100));
-  const plan = AT_REST ? { files_under: [path.join(base, 'part_a')], catalog_bytes: 100, method: 'parts' } : { ...disk.namedFiles([path.join(base, 'part_a', 'data.bin')]), exact: true, method: 'parts' };
-  fs.rmSync(path.join(base, 'part_a'), { recursive: true });
-  fs.mkdirSync(path.join(base, 'part_b'));
-  fs.writeFileSync(path.join(base, 'part_b', 'data.bin'), Buffer.alloc(210));
-  const sn = disk.snapshot({ phase: 'after-queries', roots: [base], published: plan });
-  expect(sn.published_file_bytes.bytes === null || sn.published_file_bytes.bytes === 210,
-    `[red on 3d3475f] RB4: a part list read before a merge gives no L of the old parts (L ${sn.published_file_bytes.bytes}, W ${sn.folder_file_bytes.bytes})`);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb2-'));
+  const store = path.join(base, 'store'), table = path.join(store, 'store', 'abc', 'uuid');
+  const file = (rel, bytes) => { fs.mkdirSync(path.dirname(path.join(table, rel)), { recursive: true }); fs.writeFileSync(path.join(table, rel), Buffer.alloc(bytes)); };
+  file('all_1_1_0/data.bin', 60); file('all_2_2_0/data.bin', 40);
+  const plan = disk.activeParts ? { mergetree: [table], method: 'parts at rest' }
+    : { files_under: [path.join(table, 'all_1_1_0'), path.join(table, 'all_2_2_0')], catalog_bytes: 100, method: 'parts before the stop' };
+  file('all_1_2_1/data.bin', 210);
+  const L = restOf(store, plan).published_file_bytes;
+  expect(L.bytes === 210 && L.exact === true, `[red on 6d0b7a3] TB2: retained A, published B: L is B's files only (L ${L.bytes}, want 210)`);
+  if (disk.activeParts) { // [new API] the rule of MergeTreePartInfo::contains, and what loadDataParts skips
+    file('all_3_3_0/data.bin', 5); file('tmp_merge_all_1_3_2/data.bin', 7); file('detached/all_4_4_0/data.bin', 9); file('format_version.txt', 1);
+    const names = t => disk.activeParts(t).map(p => path.basename(p)).sort().join(' ');
+    expect(names(table) === 'all_1_2_1 all_3_3_0', `[new API] TB2: active = not contained by another part; tmp*, detached and files skipped (got ${names(table)})`);
+    const t2 = path.join(base, 't2');
+    for (const n of ['all_1_2_1', 'all_1_2_1_7', 'all_0_5_2', 'all_0_4_2', 'p2_1_1_0']) fs.mkdirSync(path.join(t2, n), { recursive: true });
+    expect(names(t2) === 'all_0_4_2 all_0_5_2 all_1_2_1_7 p2_1_1_0', `[new API] TB2: a mutation contains its source; equal level with other blocks does not; partitions apart (got ${names(t2)})`);
+    // Quickwit: the Published splits of the stopped metastore.json; a split marked for deletion keeps its file.
+    const qw = path.join(base, 'qw', 'indexes', 'spans');
+    fs.mkdirSync(qw, { recursive: true });
+    fs.writeFileSync(path.join(qw, 'metastore.json'), JSON.stringify({ version: '0.9', splits: [{ split_id: 'a', split_state: 'MarkedForDeletion' }, { split_id: 'b', split_state: 'Published' }, { split_id: 'c', split_state: 'Staged' }] }));
+    for (const [id, n] of [['a', 100], ['b', 210], ['c', 5]]) fs.writeFileSync(path.join(qw, `${id}.split`), Buffer.alloc(n));
+    const q = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+    expect(q.bytes === 210, `[new API] TB2: Quickwit L = the Published splits of the stopped metastore.json (got ${q.bytes})`);
+    fs.unlinkSync(path.join(qw, 'metastore.json'));
+    const gone = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+    expect(gone.bytes === null && !!gone.reason, '[new API] TB2: no metastore at rest: L is null with its reason');
+  }
   fs.rmSync(base, { recursive: true, force: true });
 }
 
 // RB5: one state for every engine: the real SQLite harness measures its store at rest (the connection closed, no -wal or
 // -shm file), and records that the load process had exited.
 {
+  const sb = sandbox();
   const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb5-'));
-  spawnSync('bash', [path.join(import.meta.dirname, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  sb.done('RB5');
   const f = path.join(res, 'sqlite-fts5-os-dev.json');
   const r = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
   const head = r?.disk_inventory?.snapshots?.[0];
-  expect(!!head && !head.folder_file_bytes.by_kind?.wal, `[red on 3d3475f] RB5: the SQLite headline is measured with the connection closed (wal kind: ${JSON.stringify(head?.folder_file_bytes.by_kind?.wal ?? null)})`);
-  expect(head?.lifecycle?.load_process === 'exited', '[red on 3d3475f] RB5: the headline records that the load process had exited');
+  expect(!!head && !head.folder_file_bytes.by_kind?.wal, `RB5: the SQLite headline is measured with the connection closed (wal kind: ${JSON.stringify(head?.folder_file_bytes.by_kind?.wal ?? null)})`);
+  expect(head?.lifecycle?.load_process === 'exited', 'RB5: the headline records that the load process had exited');
   fs.rmSync(res, { recursive: true, force: true });
-  if (AT_REST) { // [new API] `rest` refuses while the load runs or the container runs; a harness cannot write 'at-rest' itself
+  { // `rest` refuses while the load runs or the container runs; a harness cannot write 'at-rest' itself
     const st = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rest-')), 'state.json');
     const store = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-reststore-'));
     fs.writeFileSync(st, JSON.stringify({ load_pid: process.pid, rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
     expect(throwsAny(() => disk.rest(st)), '[new API] RB5: `rest` refuses while the load process still runs');
     fs.writeFileSync(st, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
-    expect(throwsAny(() => disk.rest(st, { container: 'cid', inspect: () => 'true' })), '[new API] RB5: `rest` refuses while the container still runs');
-    expect(disk.rest(st, { container: 'cid', inspect: () => 'false' }).lifecycle?.server === 'stopped', '[new API] RB5: `rest` measures a stopped container and records it');
+    const dk = running => args => (args[0] === 'inspect' ? JSON.stringify({ Running: running, ExitCode: 0, OOMKilled: false, Error: '' }) : '');
+    expect(throwsAny(() => disk.rest(st, { container: 'cid', docker: dk(true) })), '[new API] RB5: `rest` refuses while the container still runs after its stop');
+    expect((() => { try { return disk.rest(st, { container: 'cid', docker: dk(false) }).lifecycle?.server === 'stopped'; } catch { return false; } })(), '[new API] RB5: `rest` measures a stopped container and records it');
     expect(throwsAny(() => disk.snapshot({ phase: 'at-rest', roots: [store], published: { bytes: null, reason: 't' } })), '[new API] RB5: a harness cannot write an at-rest snapshot itself');
     fs.rmSync(path.dirname(st), { recursive: true, force: true });
     fs.rmSync(store, { recursive: true, force: true });
   }
 }
 
-// B6 (first round): a folder that changes while it is measured is never "complete" (CONTROL on both trees).
+// B6 (first round): a folder that changes while it is measured is never "complete" (CONTROL on both trees). The writer
+// ends by itself after 20 s: a suite killed before its cleanup must not leave it writing (it once wrote 850,000 files).
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-b6-'));
   fs.writeFileSync(path.join(root, 'wal.log'), 'x');
   fs.mkdirSync(path.join(root, 'seg'));
-  const writer = spawn(process.execPath, ['-e', `const fs=require('fs');let i=0;setInterval(()=>{fs.appendFileSync(${JSON.stringify(path.join(root, 'wal.log'))},'y'.repeat(100));fs.writeFileSync(${JSON.stringify(path.join(root, 'seg'))}+'/f'+(i++),'z')},1)`], { stdio: 'ignore' });
-  await new Promise(r => setTimeout(r, 200));
+  const writer = spawn(process.execPath, ['-e', `const fs=require('fs');let i=0;setTimeout(()=>process.exit(0),20000);setInterval(()=>{fs.appendFileSync(${JSON.stringify(path.join(root, 'wal.log'))},'y'.repeat(100));fs.writeFileSync(${JSON.stringify(path.join(root, 'seg'))}+'/f'+(i++),'z')},1)`], { stdio: 'ignore' });
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(root, 'seg', 'f1')); i++) await new Promise(r => setTimeout(r, 50)); // the writer runs
   const busy = disk.snapshot({ phase: 'after-queries', roots: [root], published: { bytes: null, reason: 'test' } });
   process.kill(writer.pid, 'SIGKILL');
   expect(!busy.complete && busy.problems.includes('UNSTABLE'), `CONTROL B6: a folder written to during the inventory is incomplete (problems ${busy.problems})`);
@@ -645,6 +792,7 @@ const runRoots = h => (fs.existsSync(path.join(import.meta.dirname, h, '.data'))
   sup.kill('SIGTERM');
   const code = await Promise.race([new Promise(r => sup.on('exit', c => r(c))), new Promise(r => setTimeout(() => r('still running'), 15_000))]);
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let i = 0; i < 40 && alive(leader); i++) await new Promise(r => setTimeout(r, 50)); // a killed leader is reaped by init a moment later
   expect(code !== 'still running' && !alive(leader) && alive(sentinel.pid), `CONTROL M3: an interrupted step ends in the grace time, its stubborn leader gone (exit ${code})`);
   if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} try { process.kill(-leader, 'SIGKILL'); } catch {} }
   try { process.kill(sentinel.pid, 'SIGKILL'); } catch {}
@@ -662,5 +810,8 @@ const runRoots = h => (fs.existsSync(path.join(import.meta.dirname, h, '.data'))
 fs.rmSync(fakeDocker, { recursive: true, force: true });
 
 fs.rmSync(dir, { recursive: true, force: true });
+const realAfter = new Set(realData());
+const lost = realBefore.filter(e => !realAfter.has(e));
+expect(lost.length === 0, `[red on 6d0b7a3's own suite] TB1: the suite deleted nothing of this checkout: every entry of bench/*/.data from before it is still there (gone: ${lost.length ? lost.map(e => path.relative(BENCH, e.split('@')[0])).join(', ') : 'none'})`);
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exitCode = failed ? 1 : 0;
