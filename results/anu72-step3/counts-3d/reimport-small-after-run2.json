@@ -1,0 +1,154 @@
+{
+ "passes": [
+  {
+   "disk_bytes": 545878674,
+   "segment_files": {
+    "spans": {
+     "deleted_docs": 0,
+     "docs": 809982,
+     "segments": 7
+    },
+    "traces": {
+     "deleted_docs": 28,
+     "docs": 94321,
+     "segments": 5
+    }
+   },
+   "segments": 7,
+   "spans": 809982,
+   "writer_counts": {
+    "owners": {
+     "bytes put together": 0,
+     "cache misses: owner documents read": 0,
+     "column visits": 0,
+     "owner documents asked for": 0,
+     "pointer-piece occurrences": 0,
+     "texts put together through owners": 0
+    },
+    "pieces": {
+     "bytes of own text hashed by loads": 0,
+     "bytes of the texts kept": 0,
+     "bytes of the texts written whole because the hour is PLAIN": 0,
+     "bytes of the texts written whole because the trace does not share": 0,
+     "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 49596,
+     "hard cases, row 1 (an old version with its piece part known)": 0,
+     "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+     "new pieces": 1018985,
+     "own pieces learned by loads": 0,
+     "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+     "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+     "pointer pieces": 285773,
+     "recipe numbers visited by loads": 0,
+     "seams": 157979,
+     "stitches": 157979,
+     "stored documents read by loads": 0,
+     "stored previews": 191780,
+     "texts cut and planned with the table of their trace and hour": 914622,
+     "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)": 0,
+     "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id": 0,
+     "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)": 0,
+     "texts with a pointer": 191788,
+     "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+     "texts written whole because the hour is PLAIN": 0,
+     "texts written whole because the option is off or the numbers ran out": 0,
+     "texts written whole because the trace does not share": 0,
+     "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)": 0,
+     "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read": 0,
+     "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the projected bytes, the own text read)": 0,
+     "upserts": 809982,
+     "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+    },
+    "rebuilds": {
+     "bytes put together": 0,
+     "column visits": 0,
+     "documents given to the index and then deleted by a rebuild": 0,
+     "documents written by a rebuild: a pending span, read back by its reference": 0,
+     "documents written by a rebuild: the copy of a committed document": 0,
+     "stored documents read by a rebuild": 0,
+     "the largest pending span that a rebuild read back, in bytes of JSON": 0,
+     "trace hours marked dirty by the test hook": 0,
+     "trace hours rebuilt": 0,
+     "trace hours rebuilt in a replay": 0,
+     "writes to a dirty hour that were not given to the index": 0
+    }
+   }
+  },
+  {
+   "disk_bytes": 510753682,
+   "segment_files": {
+    "spans": {
+     "deleted_docs": 0,
+     "docs": 809982,
+     "segments": 2
+    },
+    "traces": {
+     "deleted_docs": 4615,
+     "docs": 94321,
+     "segments": 4
+    }
+   },
+   "segments": 2,
+   "spans": 809982,
+   "writer_counts": {
+    "owners": {
+     "bytes put together": 0,
+     "cache misses: owner documents read": 0,
+     "column visits": 0,
+     "owner documents asked for": 0,
+     "pointer-piece occurrences": 0,
+     "texts put together through owners": 0
+    },
+    "pieces": {
+     "bytes of own text hashed by loads": 592893672,
+     "bytes of the texts kept": 750934187,
+     "bytes of the texts written whole because the hour is PLAIN": 0,
+     "bytes of the texts written whole because the trace does not share": 0,
+     "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+     "hard cases, row 1 (an old version with its piece part known)": 0,
+     "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+     "new pieces": 0,
+     "own pieces learned by loads": 1068581,
+     "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+     "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+     "pointer pieces": 96101,
+     "recipe numbers visited by loads": 444859,
+     "seams": 0,
+     "stitches": 0,
+     "stored documents read by loads": 623065,
+     "stored previews": 86593,
+     "texts cut and planned with the table of their trace and hour": 86593,
+     "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)": 828029,
+     "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id": 0,
+     "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)": 0,
+     "texts with a pointer": 86593,
+     "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+     "texts written whole because the hour is PLAIN": 0,
+     "texts written whole because the option is off or the numbers ran out": 0,
+     "texts written whole because the trace does not share": 0,
+     "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)": 90000,
+     "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read": 0,
+     "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the projected bytes, the own text read)": 0,
+     "upserts": 809982,
+     "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+    },
+    "rebuilds": {
+     "bytes put together": 0,
+     "column visits": 0,
+     "documents given to the index and then deleted by a rebuild": 0,
+     "documents written by a rebuild: a pending span, read back by its reference": 0,
+     "documents written by a rebuild: the copy of a committed document": 0,
+     "stored documents read by a rebuild": 0,
+     "the largest pending span that a rebuild read back, in bytes of JSON": 0,
+     "trace hours marked dirty by the test hook": 0,
+     "trace hours rebuilt": 0,
+     "trace hours rebuilt in a replay": 0,
+     "writes to a dirty hour that were not given to the index": 0
+    }
+   }
+  }
+ ],
+ "pieces": true,
+ "reimport": true,
+ "spans": 809982,
+ "text_bytes": 873324343
+}

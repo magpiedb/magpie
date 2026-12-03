@@ -23,7 +23,7 @@ import json, re, sys
 d = json.load(open(sys.argv[1]))
 def strip(x):
     if isinstance(x, dict):
-        return {k: strip(v) for k, v in x.items() if not re.search(r"seconds|secs|_ms|ms_|per_s|per_sec|commit_ms|latency|lat_|samples|windows|t_s|rss|footprint|peak|scores|^note$|_s$|time_grows|elapsed", k)}
+        return {k: strip(v) for k, v in x.items() if not re.search(r"seconds|secs|_ms|ms_|per_s|per_sec|commit_ms|latency|lat_|samples|windows|^t_s$|rss|footprint|peak|scores|^note$|_s$|time_grows|elapsed", k)}
     if isinstance(x, list):
         return [strip(v) for v in x]
     return x
