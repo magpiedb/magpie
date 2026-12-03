@@ -5,7 +5,9 @@ Rough clocks of a busy machine: a direction only.
 """
 import json, os, statistics
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+import sys
+# The folder of the cold-<set>-run<k>.json files (this one when not given).
+HERE = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 ROWS = [
     ("warm", "warm us"),
     ("first pass after a commit and a read-only refresh", "first pass after a read-only refresh us"),

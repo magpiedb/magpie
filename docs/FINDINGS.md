@@ -5444,3 +5444,97 @@ So on `real-swe-smith` two thirds of `holds` are the places of a word in an owne
 *A note (2026-12-03): the remedy is on paper, not built.* `docs/DESIGN-PIECES.md` "Gate 4c" (D300 to D307, PROPOSED, not reviewed): start the direct path from the shorter of the key's list and the rarest word's four lists (own and W, input and output: `doc_freq` from four LOOKs, paid from the fuel); check that each word of a phrase is in the candidate's own or W list before `holds` (a necessary condition by I2); keep the `trace_id` column once its open is proven (sstable version 3 keeps its index as slices of the file); one memo of `holds` for the whole call, not one for each segment; a word's places kept across queries only if two conditions hold; four calls at once profiled first (every growth of a reservation takes the one lock of the reader state's cache). Its stop rule: a phrase next to a user id at most 3 times pieces off, next to a trace id at most 1.5, any kind at most 3, 0 answers differ. Kinds with no key over 3 in this measure (a long phrase over a cut 4.87 and one word 3.01 on `real-swe-smith`, a long phrase next to the hour 3.17) are not changed by 4c (D307). In the text of gate 4b, "4c" (D194: a trace id pushed into the span joins) is now called 4d.
 
 *Decision (Anurag, 2026-12-03; D308):* the rule "every kind at most 3 times" stays in gate 4c's stop rule. The three kinds with no key over 3 times in this measure (direction only: a long phrase over a cut 4.87 and one word 3.01 on `real-swe-smith`, a long phrase next to the hour 3.17) are timed on a quiet machine first; those confirmed over 3 get their own design, gate 4e, on paper later.
+
+**The fixes of the two reviews (2026-12-03; D198, D199).** Codex reviewed `b22bf10..9df2fe7` in two parts (answers: `~/magpie-reviews/magpie-g4-review-a.md`; memory, caches, claims: `-b.md`); both said "do not merge". Each fix-now finding was first reproduced by a test that failed on the code before the fix (`results/anu72-step3/review-g4/<finding>-before.txt` and `-after.txt`):
+
+| Finding | The test | Before the fix | After |
+|---|---|---|---|
+| A1 (P1): the anchor index of a trace hour keyed by (trace, hour) only; one work serves both text fields, and each chooses its own anchor | `tests/anchors.rs`: two spans of one trace with the same texts (ordinary writes), the input has `alpha` and not `beta`, the output both or neither; the phrase `alpha beta` with the trace id, every way of asking against pieces off | 24 mismatches: counts 1 for 2 and 1 for 0 on Adaptive and Direct, the newest rows, pages and cursors, a session key, `not`, `or`, `find_traces`, and **a delete by a trace filter that deleted 1 trace and 2 spans where pieces off deletes nothing** | 0 mismatches (Adaptive, Direct with no fallback, Whole, the scan) |
+| B1 (P1): positions, match starts and cursors of the direct path and of gate 4's matcher read with no reservation; the answer list not counted while its scorer lives | `tests/budget.rs` (the reviewer's case: a store written with pieces off, then one commit with a chat and `alpha beta` x 10,000 of an old trace): a direct budget of 16 KiB, a search budget of 16 KiB, the answer list held, and one word with a direct budget of 1 KiB | no stop for room, no fall back to the scan, 74,792 bytes held = 74,792 after | each stops or falls back with the answer of pieces off; the list counted while held |
+| B2 (P1): a request count read, then added in a second step | the unit test of `fast::admit` and `tests/admission.rs` (two workers of one call held by a test hook between the read and the change; a direct budget of 100 bytes, each first admission 64) | both pass: the count reached 128 | one passes; the count at most 100 |
+| B3 (P1): KEYS charged by the compressed bytes and walking every entry; TEXT under a block; reads of the column directory, of offsets and of a positions head before their charge; the open of a column charged 1 step a block | `tests/fuel.rs` (20,000 similar trace ids and a chat of a user; the work counted from the dictionary by its delta format) and a fuel sweep; T21's new cases | KEYS 1,873 steps for 20,001 entries and 240,004 key bytes; TEXT 4,076 for a block of work 8,024; 299 reads before a charge; a blockwise open of work 300 charged 123 | BLOCKS (the block headers) replaces KEYS; every charge at least its work; no read before its charge |
+| B4 (P2): F77 said 7 rows with no code | recounted from `plant-gate4-again-*.json` | 7 | 5 (G1, G2, E25, E26, E27), corrected in place |
+
+*Where else is per-word or per-field work keyed by less than its identity?* Read for A1, each memo of gates 4 and 4b: the owner map (trace, hour: it holds both fields and no word), the piece ends (segment, document, field), the places and cursors of `holds` (segment, document or field, the word's index inside the work of one part), `Lists` (one for each field), the cells (segment, field, inside one part), the parts of the reader state (segment id, kind; the bits of `BITS` are a function of the segment), the call's pins (segment id), the scan's resolver (a piece number, unique in a store: one counter). None keys by less than what it holds; the anchor index was the only one. `tests/anchors.rs` covers the field and anchor case; D303 of gate 4c (a memo for the whole call) must key the same way.
+
+*The proof made stronger (review A, finding 4; a helper's commits `8f4332b`, `d6ba28c`, `012b8fd`, merged).* `model_cut`: each seam, long and three-piece needle is also asked next to each key of its span (trace id, session id, user id), as a count and a list of 100, on Adaptive, the scan, Direct (no fallback) and Whole, from inputs and from outputs, and with phrases from an output that the span's input does not hold in a span whose both texts point (new floors: 1,108 needles from inputs, 1,226 from outputs, 28 of the last kind, on the code with A1 fixed). On the code before the fix of A1 these keyed needles gave 8 wrong answers (`model_cut` seeds 5003, 5006, 5012, 5013; `model_json` 6004, 6006, 6014; `model_rebuild` 7014), all of the A1 class (they go away when the anchor index is cleared between the fields). T7 (`tests/narrow.rs`) now has copies that differ inside the compared previews, a real merge (`purge_deleted`, every span segment id new) between pages 1 and 2 and a read-only follower's refresh between pages 2 and 3, a keyed phrase over pieces (the direct path ran, by its counts), and compares ids, previews, whole texts and cursors with pieces off. `tests/real_search.rs` "same" also compares every field of the newest 50 rows (60-character previews and whole texts, in memory only) and walks pages of 20 rows to the end (at most 50 pages), comparing each page and its cursor. *A cost found by it:* with A1 fixed, three needles of phrases over two cuts stop the direct path for room on Direct with the 4 MiB of the code (each field keeps its own anchor index, and B1 reserves more); Adaptive falls back to the right answer; T1's Direct run now has 64 MiB (it checks answers; the budgets have their own tests), and the full measure counts the stops for room.
+
+*Planted again* (after Anurag's rule of 2026-12-03 that the laptop must not get slow: one campaign at a time, low priority, two test threads; rows `"gate 4b, after the review fixes"`, `"gate 4, after the review fixes"`, `"review g4"`, `"review g4, the tests made stronger"` in `results/planted-bugs-anu72-step3.jsonl`; raw `review-g4/replant-*.json`). The planted bugs of gates 4 and 4b whose code is in a function that these fixes changed: gate 4b N1, N2, N5 to N7, N11, N21, N22, N26, N28, N31 (its edit moved to the new charge): 11 planted, 11 caught; gate 4 G13, E4, E9, E11 to E15, E17 to E19: 11 planted, 11 caught, V1 and V2 pass. (Five more sit in functions named `new` that these fixes did not change: not planted again.) The review's own findings planted again, each the reverse of its fix (`plant-review-g4.py`, R1 to R12): at first 9 caught and 3 NOT CAUGHT: R3 and R4 (positions read with no room asked: the match starts alone already passed the 16 KiB of `tests/budget.rs`) and R12 (the text of a trace id with no room asked: the owner maps of the same call reserve more than the texts); and R2 was caught by the unit test only (the hook kept the value the admission computed, not the count). The tests were made stronger (the smallest budget with which each path answers must cover its cursors and positions; the hook keeps the real count; the fuel log notes each reservation, and after BLOCKS and after each TEXT a reservation of at least the largest block must follow), and R2, R3, R4 and R12 planted again: all caught (R2 now by `tests/admission.rs` too). So 12 of 12 caught; V6 (a cursor reserves 8 KiB) passes. A baseline of the runner also caught a fault of the new log: T13 summed the log as steps, and the reservations are bytes (`fuel_log` stays the charges; `fuel_log_all` has both).
+
+*Left as limits, in ANU-81 (the later items of both reviews):* (A2) the text conditions go last in a level (D181) for every store, so a key that is not in a segment hides the expansion error of a later `contains` of several words (`trace_id = absent AND contains("a a")` gives 0 where main's order gives the error): an error-policy change, not a wrong match; (A3) D171's forced collision (a test hook) is an exception to "every path answers as the scan": the fast word path trusts the words of W, the scan rebuilds the owner's bytes; (review A) the planted bugs N30, N31, N33 to N35, N2 and V4 are caught by allocator, work or counter checks, not by wrong answers; (review B) a cell under construction has no unwind guard (a panic of its builder could leave a waiter); the prune of the reader state runs from text queries only; the memory of many stores and many calls at once (100 tenants x 64 MiB = 6.25 GiB of charged allowance, by arithmetic), S3 and cancelled calls are not measured.
+
+*Suites* on `3dc98f1` (low priority, two test threads): core 390 passed, 0 failed (plain) and 390 passed, 0 failed (`pieces-default`); server 76 passed (S3 tests skipped: no MinIO); bench dev 22 ok, 0 wrong, plain and `PIECES=1`; Node 281 of 281; Python 27 of 27; `check-split.py` exit 0.
+
+*The full measure again, after the fixes* (the stores loaded again by the bench of this branch at `47137de`; searched by `tests/real_search.rs` built from the same engine code; one data set at a time, at low priority, next to the planted-bug campaigns: a direction only; raw `results/anu72-step3/search-review-g4-<set>.json`; tables `gate4b/full-table.py search-review-g4`). "The same" is stronger now (A4): the count and the ids, every field of the newest 50 rows (60-character previews and whole texts), and every page of 20 rows with its cursor, to the end (at most 50 pages). On six data sets, 1,596 queries: **0 answers differ, 0 rows differ, 0 pages differ** (2,053 to 3,609 pages walked for each set; 28 to 54 walks stopped at 50 pages). `real-swe-smith-full-history` is NOT measured after the fixes: with the walk of pages it takes longer than the 2 hours a background job may run here (it ran 1 hour 28 minutes and was stopped; before the fixes it gave 266 queries, 0 different). The command for it: `SEARCH_ON=<store with pieces> SEARCH_OFF=<store without> SEARCH_OUT=results/anu72-step3/search-review-g4-real-swe-smith-full-history.json SEARCH_N=12 nice -n 15 cargo test --release -p magpiedb --test real_search -- --ignored --exact search --nocapture`.
+
+| Data set | spans | segments | queries | answers not the same | kinds over 1.5 (count) | count on / off, all kinds but gate 5 (geometric mean) | newest 50 | count on 4 threads |
+|---|---|---|---|---|---|---|---|---|
+| `small` | 809,982 | 3 | 266 | 0 | 11 of 22 | 1.47 | 1.23 | 1.27 |
+| `heavy` | 126,502 | 8 | 266 | 0 | 4 of 22 | 1.04 | 1.15 | 1.13 |
+| `real-wildchat` | 454,445 | 7 | 266 | 0 | 7 of 22 | 1.05 | 1.12 | 1.26 |
+| `real-swe-smith` | 341,370 | 4 | 266 | 0 | 8 of 22 | 1.38 | 1.22 | 1.32 |
+| `real-lmcache` | 48,034 | 11 | 266 | 0 | 4 of 22 | 0.73 | 0.78 | 0.80 |
+| `real-lmcache-new` | 48,034 | 3 | 266 | 0 | 10 of 22 | 1.64 | 1.35 | 1.45 |
+
+| Kind (count on / off [direct segments, stopped for no fuel]) | `small` | `heavy` | `real-wildchat` | `real-swe-smith` | `real-lmcache` | `real-lmcache-new` |
+|---|---|---|---|---|---|---|
+| word | 3.89 | 1.73 | 2.47 | 2.50 | 2.19 | 2.21 |
+| phrase of 2 to 4 words inside a piece | 1.24 | 0.43 | 1.52 | 1.28 | 0.73 | 1.99 |
+| phrase of 2 to 6 words over a cut | 1.96 | 1.22 | 1.72 | 0.91 | 0.64 | 1.50 |
+| phrase of 10 to 20 words inside a piece | 1.58 | 1.44 | 2.49 | 1.67 | 1.56 | 0.95 |
+| phrase of 10 to 20 words over a cut | 2.59 | 1.60 | 1.80 | 5.56 | 0.23 | 2.62 |
+| phrase over two cuts (a whole piece and words on both sides) | 1.68 | 0.97 | 1.78 | 1.02 | 0.03 | 1.02 |
+| contains of one word | 1.11 | 1.04 | 1.04 | 0.87 | 0.96 | 0.97 |
+| prefix of one word | 2.03 | 1.28 | 1.79 | 1.15 | 1.50 | 1.69 |
+| contains of several words (gate 5: the scan) | 423.46 | 746.82 | 15.54 | 194.50 | 305.84 | 48.84 |
+| word, with the trace id of its span | 0.43 [180, 0] | 0.31 [180, 0] | 0.24 [180, 0] | 0.54 [204, 0] | 0.37 [220, 0] | 0.61 [191, 0] |
+| phrase of 2 to 6 words over a cut, with the trace id of its span | 1.04 [180, 0] | 0.54 [180, 0] | 0.53 [180, 0] | 1.22 [182, 0] | 0.37 [188, 0] | 3.00 [182, 0] |
+| phrase of 10 to 20 words over a cut, with the trace id of its span | 1.17 [180, 0] | 1.36 [180, 0] | 0.56 [180, 0] | 2.26 [180, 0] | 1.54 [207, 0] | 2.46 [180, 0] |
+| phrase of 2 to 6 words over a cut, with the hour of its span | 1.64 | 0.65 | 1.15 | 1.30 | 0.86 | 1.11 |
+| phrase of 2 to 6 words over a cut, with the session id of its span | none | none | none | none | none | none |
+| phrase of 2 to 6 words over a cut, with the user id of its span | 5.47 [51, 301] | 1.26 [194, 541] | 1.13 [23, 399] | 4.64 [94, 278] | 1.38 [350, 27] | 5.58 [224, 65] |
+| word, with the session id of its span | none | none | none | none | none | none |
+| phrase of 2 to 6 words over a cut, with the trace id of another span (a miss) | 0.52 [180, 0] | 0.95 [180, 0] | 0.30 [180, 0] | 0.37 [180, 0] | 0.43 [187, 0] | 3.89 [180, 0] |
+| phrase of 2 to 6 words over a cut with a word that is nowhere, with the trace id of its span (a near miss) | 0.49 [180, 0] | 1.09 [180, 0] | 0.58 [180, 0] | 2.24 [180, 0] | 2.30 [180, 0] | 2.89 [180, 0] |
+| phrase of 10 to 20 words over a cut, with the session id of its span | none | none | none | none | none | none |
+| word, with the user id of its span | 2.51 [450, 0] | 0.67 [1037, 0] | 1.43 [1120, 124] | 0.82 [765, 0] | 0.51 [391, 0] | 0.75 [419, 0] |
+| word, with the hour of its span | 1.32 | 1.06 | 0.92 | 1.15 | 1.11 | 1.11 |
+| phrase of 10 to 20 words over a cut, with the user id of its span | 3.70 [45, 311] | 2.34 [218, 465] | 1.21 [29, 417] | 4.19 [64, 303] | 1.08 [346, 49] | 4.56 [236, 47] |
+| phrase of 10 to 20 words over a cut, with the hour of its span | 1.71 | 2.09 | 1.11 | 2.27 | 0.34 | 1.40 |
+| contains of one word, with the trace id of its span | 1.21 | 1.06 | 1.10 | 0.88 | 1.19 | 1.08 |
+| contains of one word, with the user id of its span | 1.07 | 1.07 | 1.01 | 0.89 | 1.06 | 1.01 |
+| contains of one word, with the session id of its span | none | none | none | none | none | none |
+| contains of one word, with the hour of its span | 1.05 | 1.13 | 0.99 | 0.88 | 1.10 | 1.01 |
+
+What changed against the first measure (count on / off, a direction):
+
+| Kind (count on / off: the first measure -> after the fixes) | `small` | `heavy` | `real-wildchat` | `real-swe-smith` | `real-lmcache` | `real-lmcache-new` |
+|---|---|---|---|---|---|---|
+| a phrase of 2 to 6 words, with the trace id | 0.76 -> 1.04 | 1.31 -> 0.54 | 0.32 -> 0.53 | 0.99 -> 1.22 | 0.32 -> 0.37 | 2.57 -> 3.00 |
+| a phrase of 10 to 20 words, with the trace id | 1.08 -> 1.17 | 1.29 -> 1.36 | 0.84 -> 0.56 | 2.64 -> 2.26 | 1.48 -> 1.54 | 1.70 -> 2.46 |
+| a phrase of 2 to 6 words, with the user id | 14.03 -> 5.47 | 1.93 -> 1.26 | 1.21 -> 1.13 | 6.29 -> 4.64 | 1.41 -> 1.38 | 4.53 -> 5.58 |
+| a phrase of 10 to 20 words, with the user id | 8.36 -> 3.70 | 3.35 -> 2.34 | 1.46 -> 1.21 | 9.83 -> 4.19 | 1.35 -> 1.08 | 4.54 -> 4.56 |
+| one word, with the trace id | 0.48 -> 0.43 | 0.62 -> 0.31 | 0.32 -> 0.24 | 0.49 -> 0.54 | 0.35 -> 0.37 | 0.49 -> 0.61 |
+| one word, with the user id | 2.64 -> 2.51 | 0.78 -> 0.67 | 0.91 -> 1.43 | 0.86 -> 0.82 | 0.98 -> 0.51 | 0.91 -> 0.75 |
+| one word, no filter | 2.98 -> 3.89 | 1.20 -> 1.73 | 2.69 -> 2.47 | 3.01 -> 2.50 | 2.06 -> 2.19 | 2.21 -> 2.21 |
+| a phrase of 10 to 20 words over a cut, no filter | 2.40 -> 2.59 | 1.49 -> 1.60 | 1.63 -> 1.80 | 4.87 -> 5.56 | 0.21 -> 0.23 | 2.27 -> 2.62 |
+| a phrase of 10 to 20 words, with the hour | 1.55 -> 1.71 | 2.44 -> 2.09 | 0.99 -> 1.11 | 3.17 -> 2.27 | 0.35 -> 0.34 | 1.11 -> 1.40 |
+
+A phrase next to a user id is faster than in the first measure (`small` 14.03 -> 5.47, `real-swe-smith` 9.83 -> 4.19); a likely cause, not measured: each call no longer walks the whole dictionary of trace ids (KEYS, B3). **D193's stop rule stays hit** (a direction): a phrase next to a user id up to 5.58 times pieces off, a phrase next to a trace id 3.00 on `real-lmcache-new` and 2.26 (long) on `real-swe-smith`; gate 4c (D300 to D307, on paper) is the plan. With the true charges of B3 the fuel of a call runs out more often: stops for no fuel in a run of the measure 612 (`small`) to 1,006 (`heavy`) (not comparable with the first measure: each query now walks its pages, more calls); the fuel `F` was set before the charges were true, and the timed run sets it again.
+
+*Cold, and four calls at once, after the fixes* (`review-g4/cold-<set>-run<k>.json`, 3 runs; the same filters and steps as above):
+
+| us of a query, median of 3 runs (on / off) | `small` on | off | on / off | `real-swe-smith` on | off | on / off |
+|---|---|---|---|---|---|---|
+| warm | 23.3 | 23.3 | 1.00 | 102.5 | 104.9 | 0.98 |
+| first pass after a commit and a read-only refresh | 41.2 | 36.3 | 1.13 | 122.7 | 127.8 | 0.96 |
+| four calls at once (wall time / all counts) | 33.9 | 17.8 | 1.91 | 92.6 | 32.7 | 2.83 |
+| first pass after a merge (`purge_deleted`) | 54.5 | 40.1 | 1.36 | 547.6 | 649.5 | 0.84 |
+| then warm, after the merge | 24.9 | 24.1 | 1.03 | 88.9 | 110.1 | 0.81 |
+| first pass after a close and a read-only open | 70.4 | 56.3 | 1.25 | 126.6 | 132.3 | 0.96 |
+
+`small`: span segments before the merge, after it, and new: 4, 4, 1; answers the same in all 3 runs
+
+`real-swe-smith`: span segments before the merge, after it, and new: 5, 5, 1; answers the same in all 3 runs
+
+Four calls at once are still slower with pieces on (1.91 and 2.83 times); B2 made the admission one step, not the lock of the reader state's cache (D305 of gate 4c is its plan).
