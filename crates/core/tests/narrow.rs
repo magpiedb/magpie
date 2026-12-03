@@ -511,7 +511,8 @@ fn escape_variants_han_thai_and_long_words_in_the_direct_test() -> Result<()> {
     ];
     // Short texts with no pointer in the same traces AND segments (the MATCH of the direct path): the two forms of an
     // escaped word at one position are two requirements.
-    let short = [format!("see{bs}nRefund policy here"), "see Refund policy here".to_string(), "see nrefund policy here".to_string()];
+    // (The last has both words, but `refund` at another place: only the rule "each word at its offset" refuses it.)
+    let short = [format!("see{bs}nRefund policy here"), "see Refund policy here".to_string(), "see nrefund policy here".to_string(), "see nrefund policy here refund".to_string()];
     for (i, t) in texts.iter().enumerate() {
         let tr = format!("e{i}");
         let mut spans = vec![sp(&tr, "owner", 1_000, t, ""), sp(&tr, "pointer", 1_100, &format!("{t}{}", words(&format!("own{i}"), 80)), "")];

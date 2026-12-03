@@ -804,14 +804,18 @@ fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
     let hold = Arc::new(testing::Hold::default());
     let _guard = LetGo(vec![hold.clone()]);
     testing::fast_hold(&stores[0], hold.clone());
-    std::thread::scope(|s| -> Result<()> {
+    // The parts are read while the search is held, and the hold goes BEFORE any check: a failed check must not
+    // leave the held search waiting (the scope would wait for it for ever).
+    let (parts, used) = std::thread::scope(|s| {
         let held = s.spawn(|| stores[0].count(&f).unwrap());
         wait_for(&|| hold.waiting.load(Relaxed));
-        state_holds(&stores[0], usize::MAX, "a search held after D read the places of zz in the owner");
+        let seen = (testing::state_parts(&stores[0]), testing::state_used(&stores[0]));
         hold.release.store(true, Relaxed);
         assert_eq!(held.join().unwrap(), want);
-        Ok(())
-    })?;
+        seen
+    });
+    assert!(parts.iter().all(|p| p.1 >= p.2), "a part allocated more than it reserved while D held its work: {parts:?}");
+    assert_eq!(used, parts.iter().map(|p| p.1).sum::<usize>(), "the count of the budget is the sum of what is alive: {parts:?}");
     let n = fast_since(&stores[0], before);
     assert!(n[11] > 0, "D tested the pointer: {n:?}");
     close(stores, dirs)
