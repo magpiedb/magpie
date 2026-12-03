@@ -185,8 +185,8 @@ fn the_start_is_the_shorter_list() -> Result<()> {
 
 /// T24. The word `uword` in each of the four lists, in other spans of one trace hour of user `u`, and in a span of
 /// user `v`.
-#[test]
-fn the_word_start_unites_four_lists() -> Result<()> {
+/// The spans of T24.
+fn four_lists() -> Vec<Span> {
     let x1 = format!("uword {}", ws("x", 1_200));
     let y1 = format!("uword {}", ws("y", 1_200));
     let mut spans = vec![
@@ -202,7 +202,12 @@ fn the_word_start_unites_four_lists() -> Result<()> {
     for i in 0..20 {
         spans.push(sp(&format!("g{i:02}"), 1_010 + i, &format!("filler gw{i}"), "g out", "u", "n"));
     }
-    let (stores, dirs) = two("unites", spans)?;
+    spans
+}
+
+#[test]
+fn the_word_start_unites_four_lists() -> Result<()> {
+    let (stores, dirs) = two("unites", four_lists())?;
     let [st, control] = &stores;
     let word = user("u", Text::words("uword"));
     // The lists: own input {o1, a, e, f}, W of the input {b}, own output {c, o2, e}, W of the output {d}: c = 9, and
@@ -218,6 +223,29 @@ fn the_word_start_unites_four_lists() -> Result<()> {
         // their output is not tested either).
         assert_eq!(n[BITS_SKIP], 3, "{policy:?}: the bits skip a field with no word: {n:?}");
         assert_eq!(n[OVER], 0, "{policy:?}: {n:?}");
+        // Reserved before: each list of the word start right before its WALK (4 bytes a document; a WALK of
+        // `df <= 128` documents is charged 256 + 2 df), and its candidates and their bits right before the UNION
+        // (charged 9 x entries + 64): the log with the reservations (`Room`, bytes) in order.
+        testing::log_fuel(st, true);
+        st.count(&word)?;
+        let log = testing::fuel_log_all(st);
+        testing::log_fuel(st, false);
+        let (mut walks, mut unions) = (0, 0);
+        for (i, (p, c)) in log.iter().enumerate() {
+            // The reservations (in order) since the charge before this one (a reservation pays its GROW).
+            let rooms: Vec<u64> = log[..i].iter().rev().take_while(|(r, _)| r == "Room" || r == "Grow").filter(|(r, _)| r == "Room").map(|x| x.1).collect::<Vec<_>>().into_iter().rev().collect();
+            if p == "Walk" && unions == 0 && walks < 4 {
+                walks += 1;
+                let df = (c - 256) / 2;
+                assert!(rooms.iter().any(|r| *r >= 4 * df), "{policy:?}: a WALK of {df} documents after the reservations {rooms:?}: {log:?}");
+            }
+            if p == "Union" {
+                unions += 1;
+                let total = (c - 64) / 9;
+                assert!(rooms.len() == 2 && rooms[0] >= 4 * total && rooms[1] >= total, "{policy:?}: a UNION of {total} entries after the reservations {rooms:?}: {log:?}");
+            }
+        }
+        assert_eq!((walks, unions), (4, 1), "{policy:?}: the four lists walked and united: {log:?}");
         for f in [word.clone(), user("u", Text::phrase("uword xw0")), user("u", Text::phrase("uword cc")), user("u", Text::phrase("uword yw0 yw1")), user("v", Text::words("uword")), user("u", Text::phrase("uword hh"))] {
             same(st, control, &f);
         }
@@ -229,19 +257,23 @@ fn the_word_start_unites_four_lists() -> Result<()> {
 /// T25. The key `rd` (4 spans: it starts, 4 <= 4 × 2 words). `o1` owns a long input; `b` points to all of it; `p2`
 /// points to it and adds `newword` in an own piece; `d` points to the long output of `o2` (key `other`); `g` (key
 /// `other`) has `nowhere`.
-#[test]
-fn the_word_check_before_holds() -> Result<()> {
+/// The spans of T25.
+fn check_spans() -> Vec<Span> {
     let x1 = format!("alpha delta zeta {}", ws("x", 1_200));
     let y1 = format!("beta gamma {}", ws("y", 1_200));
-    let spans = vec![
+    vec![
         sp("o1", 1_000, &x1, "o1 out", "u", "rd"),
         sp("b", 1_001, &x1, "plain", "u", "rd"),
         sp("p2", 1_002, &format!("{x1}newword tail end"), "p2 out", "u", "rd"),
         sp("o2", 1_003, "o2 in", &y1, "u", "other"),
         sp("d", 1_004, "dd ee", &y1, "u", "rd"),
         sp("g", 1_005, "nowhere gg", "g out", "u", "other"),
-    ];
-    let (stores, dirs) = two("check", spans)?;
+    ]
+}
+
+#[test]
+fn the_word_check_before_holds() -> Result<()> {
+    let (stores, dirs) = two("check", check_spans())?;
     let [st, control] = &stores;
     testing::narrow(st, Narrow::Direct);
     // (a) `nowhere` is in the segment but in no list of b, p2 (input) or d (output): the three are refused before
@@ -265,4 +297,72 @@ fn the_word_check_before_holds() -> Result<()> {
         assert_eq!(same(st, control, &name("rd", Text::phrase(ph))), want, "{ph}");
     }
     close(stores, dirs)
+}
+
+/// The fuel and the direct budget swept through the word start, the UNION and the word check (as T13 and
+/// tests/fuel.rs for the key start), on the policy Adaptive (a stop falls back to the whole answer): at each value the
+/// answer is the control's, every read of Tantivy of the call was paid before it (OPEN, POSITIONS, the directory,
+/// the offsets, the head of a positions range), no own loop went over its charge, and no lease outlives its call
+/// (`state_used` comes back to the kept parts of a warm call).
+#[test]
+fn sweeps_through_the_word_start_and_the_check() -> Result<()> {
+    let mut bad = Vec::new();
+    let (mut fuel_stops, mut room_stops, mut word_starts, mut refused) = (0, 0, 0, 0);
+    for (tag, spans, t, queries) in [
+        ("sweep-start", four_lists(), 10, vec![user("u", Text::words("uword")), user("u", Text::phrase("uword xw0")), user("u", Text::phrase("uword yw0 yw1"))]),
+        ("sweep-check", check_spans(), 0, vec![name("rd", Text::phrase("alpha nowhere")), name("rd", Text::phrase("alpha delta")), name("rd", Text::phrase("xw1199 newword"))]),
+    ] {
+        let (stores, dirs) = two(tag, spans)?;
+        let [st, control] = &stores;
+        testing::narrow_threshold(st, t);
+        for f in &queries {
+            let want = control.count(f)?;
+            // Warm, both paths (a stop falls back to the whole answer, which keeps parts of its own): the kept parts
+            // of the segment are made; what is used after a call is theirs only.
+            testing::narrow(st, Narrow::Whole);
+            assert_eq!(st.count(f)?, want);
+            testing::narrow(st, Narrow::Adaptive);
+            assert_eq!(st.count(f)?, want);
+            let kept = testing::state_used(st);
+            for (what, values) in [("fuel", (64..40_000u64).step_by(397).collect::<Vec<_>>()), ("direct budget", (16..12_000u64).step_by(211).collect())] {
+                for v in values {
+                    if what == "fuel" {
+                        testing::narrow_fuel(st, v);
+                    } else {
+                        testing::direct_budget(st, v as usize);
+                    }
+                    testing::log_fuel(st, true);
+                    let before = testing::fast_counts(st);
+                    let got = st.count(f)?;
+                    let log = testing::fuel_log(st);
+                    let reads = testing::fuel_reads(st);
+                    testing::log_fuel(st, false);
+                    let n: Vec<u64> = testing::fast_counts(st).iter().zip(before).map(|(a, b)| a - b).collect();
+                    (fuel_stops, room_stops, word_starts, refused) = (fuel_stops + n[17], room_stops + n[18], word_starts + n[WORD_START], refused + n[CHECK_NO]);
+                    if got != want {
+                        bad.push(format!("{tag} {f:?}, {what} {v}: {got} answers, the control {want}"));
+                    }
+                    let paid = |p: &str| log.iter().filter(|(x, _)| x == p).count() as u64;
+                    for (i, p) in [(0, "Open"), (1, "Positions"), (2, "Directory"), (3, "Offsets"), (4, "Head")] {
+                        if reads[i] > paid(p) {
+                            bad.push(format!("{tag}, {what} {v}: {} reads of {p}, {} paid", reads[i], paid(p)));
+                        }
+                    }
+                    if n[OVER] > 0 {
+                        bad.push(format!("{tag}, {what} {v}: {} loops over their charge", n[OVER]));
+                    }
+                    if testing::state_used(st) != kept {
+                        bad.push(format!("{tag}, {what} {v}: {} bytes used after the call, {kept} kept", testing::state_used(st)));
+                    }
+                }
+                testing::narrow_fuel(st, 0);
+                testing::direct_budget(st, 0);
+            }
+        }
+        close(stores, dirs)?;
+    }
+    assert!(bad.is_empty(), "{} faults, the first:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+    // The sweeps stopped the direct path at many places, for fuel and for room, through both new rules.
+    assert!(fuel_stops > 20 && room_stops > 20 && word_starts > 100 && refused > 100, "stops for fuel {fuel_stops}, for room {room_stops}, word starts {word_starts}, refused by the check {refused}");
+    Ok(())
 }
