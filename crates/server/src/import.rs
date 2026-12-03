@@ -104,12 +104,14 @@ pub struct Options {
     pub strict: bool,
     /// Set it to stop the import: it ends with `Error::Stopped` and removes its temporary files.
     pub stop: Option<Arc<AtomicBool>>,
+    /// The most items of one list of an OTLP line (`--max-list-items`, D271).
+    pub max_list_items: u64,
 }
 
 impl Options {
     /// The options for a memory limit: use them with a store opened with `store_options(memory_bytes, ..)`.
     pub fn new(format: Format, memory_bytes: usize, temp_dir: impl Into<PathBuf>) -> Options {
-        Options { format, memory_bytes, commit_bytes: memory_bytes / 16 * 3, temp_dir: temp_dir.into(), strict: false, stop: None }
+        Options { format, memory_bytes, commit_bytes: memory_bytes / 16 * 3, temp_dir: temp_dir.into(), strict: false, stop: None, max_list_items: crate::MAX_LIST_ITEMS }
     }
 }
 
@@ -300,6 +302,9 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
         Format::Otlp => {
             // The cost of the decode first, as live ingest counts it (D269).
             let cost = crate::budget::json(line.as_bytes(), crate::budget::json_object());
+            if cost.items > caps.items {
+                return Err(genai::list_too_long(cost.items, caps.items));
+            }
             if cost.bytes > caps.bytes {
                 return Err(format!("DECODE_TOO_LARGE: decoding the line would take about {} bytes, more than {} (a quarter of --memory-mb)", cost.bytes, caps.bytes));
             }
@@ -402,7 +407,7 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
     let mut p = Progress { pass: 1, total_bytes, ..Progress::default() };
     let mut sorter = Sorter::new(&temp.0, opts.memory_bytes / 2);
     // One OTLP line may copy at most a quarter of the memory limit (D261); its span count is not limited here.
-    let caps = genai::Caps { spans: u64::MAX, bytes: opts.memory_bytes as u64 / 4 };
+    let caps = genai::Caps { spans: u64::MAX, bytes: opts.memory_bytes as u64 / 4, items: opts.max_list_items };
 
     // Pass 1: every line once.
     let mut line_no = 0u64; // over all files

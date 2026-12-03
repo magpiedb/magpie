@@ -41,6 +41,8 @@ pub const INGEST_MEMORY: u64 = 512 << 20;
 const MAX_REASONS: usize = 5;
 /// `--max-spans-per-request` (D261).
 pub const MAX_SPANS: u64 = 100_000;
+/// `--max-list-items`: the most items of one list of a request (D271).
+pub const MAX_LIST_ITEMS: u64 = 10_000;
 /// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261).
 pub const MAPPED_PER_BODY: u64 = 4;
 
@@ -181,7 +183,7 @@ pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: 
 }
 
 fn caps(max_body: usize) -> genai::Caps {
-    genai::Caps { spans: MAX_SPANS, bytes: (max_body as u64).saturating_mul(MAPPED_PER_BODY) }
+    genai::Caps { spans: MAX_SPANS, bytes: (max_body as u64).saturating_mul(MAPPED_PER_BODY), items: MAX_LIST_ITEMS }
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -206,7 +208,15 @@ impl Server {
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
     /// (`genai::check`, D261). Left out: `MAX_SPANS` and `MAPPED_PER_BODY` times the body limit.
     pub fn with_request_caps(mut self, max_spans: u64, max_mapped_bytes: u64) -> Server {
-        self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes };
+        self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes, items: self.caps.items };
+        self
+    }
+
+    /// At most `items` items in one list of a request, counted before the decode (D271): OTLP attributes, events,
+    /// links, values, resources, scopes; a JSON array of the query API; the words of a `words` text. Left out:
+    /// `MAX_LIST_ITEMS`.
+    pub fn with_list_cap(mut self, items: u64) -> Server {
+        self.caps.items = items;
         self
     }
 
@@ -500,6 +510,9 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
     if cost.spans > caps.spans {
         return otlp_error(json, (StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, caps.spans)));
     }
+    if cost.items > caps.items {
+        return otlp_error(json, (StatusCode::PAYLOAD_TOO_LARGE, genai::list_too_long(cost.items, caps.items)));
+    }
     let place = match srv.admission.memory(place, cost.bytes).await {
         Ok(p) => p,
         Err(f) => return otlp_error(json, f),
@@ -687,6 +700,9 @@ impl Server {
         let (msg, cost) = counted.await.expect("count").map_err(refuse)?;
         if cost.spans > self.caps.spans {
             return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, self.caps.spans))));
+        }
+        if cost.items > self.caps.items {
+            return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::list_too_long(cost.items, self.caps.items))));
         }
         let place = self.admission.memory(place, cost.bytes).await.map_err(refuse)?;
         let mut framed = Vec::with_capacity(msg.len() + 5);

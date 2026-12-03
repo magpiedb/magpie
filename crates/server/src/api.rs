@@ -82,7 +82,13 @@ impl FromRequest<Server> for Text {
 
     async fn from_request(req: axum::extract::Request, srv: &Server) -> Result<Text, ApiError> {
         let (parts, body) = req.into_parts();
-        Ok(Text(srv.body(&parts.headers, body).await?))
+        let body = srv.body(&parts.headers, body).await?;
+        // A long list costs memory once read: refused before (D271), as for OTLP.
+        let items = crate::budget::json(&body, 0).items;
+        if items > srv.caps.items {
+            return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(items, srv.caps.items)));
+        }
+        Ok(Text(body))
     }
 }
 
@@ -300,7 +306,11 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Re
     let place = srv.admission.enter().await?;
     let body = srv.body(&h, body).await?;
     // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
-    let place = srv.admission.memory(place, crate::budget::json(&body, 1024).bytes).await?;
+    let cost = crate::budget::json(&body, 1024);
+    if cost.items > srv.caps.items {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(cost.items, srv.caps.items)));
+    }
+    let place = srv.admission.memory(place, cost.bytes).await?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores

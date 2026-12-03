@@ -18,11 +18,15 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, EntityRef, KeyValue};
 use opentelemetry_proto::tonic::trace::v1::span::{Event, Link};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
 
-/// The spans of a request (protobuf only: 0 for JSON) and the bytes its decode takes (an estimate).
+/// The spans of a request (protobuf only: 0 for JSON), the bytes its decode takes (an estimate), and its longest
+/// list (`items`, D271): the most items of one list in one message (attributes, events, links, values, resources,
+/// scopes, entity ids; a JSON array; the words of a `words` text). The spans of a scope are not a list here: they
+/// have their own cap (`--max-spans-per-request`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cost {
     pub spans: u64,
     pub bytes: u64,
+    pub items: u64,
 }
 
 /// A message of the trace request, by the place it has in the schema.
@@ -72,7 +76,7 @@ impl Msg {
 
 /// The cost of an OTLP/protobuf request. Err: not a request that the decoder would take (it refuses it too).
 pub fn protobuf(buf: &[u8]) -> Result<Cost, &'static str> {
-    let mut cost = Cost { spans: 0, bytes: (size_of::<ExportTraceServiceRequest>() as u64).saturating_add(buf.len() as u64) };
+    let mut cost = Cost { spans: 0, bytes: (size_of::<ExportTraceServiceRequest>() as u64).saturating_add(buf.len() as u64), items: 0 };
     walk(buf, Msg::Request, 0, &mut cost)?;
     Ok(cost)
 }
@@ -85,6 +89,8 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
     if depth > MAX_DEPTH {
         return Ok(());
     }
+    // The items of each list of this message (every list is in a field below 16), but the spans of a scope.
+    let mut items = [0u64; 16];
     while !buf.is_empty() {
         let key = varint(&mut buf)?;
         let (field, wire) = ((key >> 3) as u32, key & 7);
@@ -99,6 +105,10 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
                 if let Some((child, each)) = msg.child(field) {
                     if let Some(size) = each {
                         cost.bytes = cost.bytes.saturating_add(2 * size as u64);
+                        if let Some(n) = items.get_mut(field as usize).filter(|_| !(msg == Msg::ScopeSpans && field == 2)) {
+                            *n += 1;
+                            cost.items = cost.items.max(*n);
+                        }
                     }
                     if child == Msg::Span {
                         cost.spans += 1;
@@ -135,20 +145,94 @@ pub fn json_object() -> u64 {
         .unwrap_or(0) as u64
 }
 
-/// The cost of a JSON body: `per_object` for each object (`{` outside a string), and its bytes twice.
+/// The key whose value comes next in a JSON text, when it matters to `json`.
+#[derive(Clone, Copy, PartialEq)]
+enum Key {
+    Other,
+    Spans,
+    Words,
+}
+
+/// The cost of a JSON body: `per_object` for each object (`{` outside a string), and its bytes twice; and its longest
+/// list: the items of an array, or the parts of a `"words"` text (D271). The array of a `"spans"` key is not counted
+/// (the spans have their own cap). Levels deeper than 128 are not looked at: the reader of JSON refuses them.
 pub fn json(buf: &[u8], per_object: u64) -> Cost {
-    let (mut objects, mut in_string, mut escaped) = (0u64, false, false);
-    for &b in buf {
-        match (in_string, b) {
-            (true, _) if escaped => escaped = false,
-            (true, b'\\') => escaped = true,
-            (true, b'"') => in_string = false,
-            (false, b'"') => in_string = true,
-            (false, b'{') => objects += 1,
+    const DEPTH: usize = 128;
+    // Each open level: an array?, its items, the spans?, has its current item begun?
+    let mut levels = [(false, 0u64, false, false); DEPTH];
+    let (mut depth, mut objects, mut items) = (0usize, 0u64, 0u64);
+    let (mut last, mut value_of) = (Key::Other, Key::Other); // the last string read; the key of the value that comes now
+    let mut i = 0;
+    while i < buf.len() {
+        let b = buf[i];
+        // A value starts here: in an array it is one more item.
+        if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b',' | b':' | b']' | b'}') && (1..=DEPTH).contains(&depth) {
+            let l = &mut levels[depth - 1];
+            if l.0 && !l.3 {
+                (l.1, l.3) = (l.1 + 1, true);
+                if !l.2 {
+                    items = items.max(l.1);
+                }
+            }
+        }
+        match b {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < buf.len() && buf[i] != b'"' {
+                    i += if buf[i] == b'\\' { 2 } else { 1 };
+                }
+                let s = &buf[start..i.min(buf.len())];
+                if value_of == Key::Words {
+                    items = items.max(words(s));
+                }
+                last = match s {
+                    b"spans" => Key::Spans,
+                    b"words" => Key::Words,
+                    _ => Key::Other,
+                };
+                value_of = Key::Other;
+            }
+            b':' => (value_of, last) = (last, Key::Other),
+            b'{' | b'[' => {
+                objects += u64::from(b == b'{');
+                if depth < DEPTH {
+                    levels[depth] = (b == b'[', 0, b == b'[' && value_of == Key::Spans, false);
+                }
+                depth += 1;
+                value_of = Key::Other;
+            }
+            b'}' | b']' => (depth, value_of) = (depth.saturating_sub(1), Key::Other),
+            b',' => {
+                if (1..=DEPTH).contains(&depth) {
+                    levels[depth - 1].3 = false;
+                }
+                value_of = Key::Other;
+            }
             _ => {}
         }
+        i += 1;
     }
-    Cost { spans: 0, bytes: objects.saturating_mul(per_object).saturating_add(2 * buf.len() as u64) }
+    Cost { spans: 0, bytes: objects.saturating_mul(per_object).saturating_add(2 * buf.len() as u64), items }
+}
+
+/// The parts of a `words` text as JSON writes it: a part ends at a space or at an escape (`\n`, `\u3000`). Never
+/// fewer than the engine's `split_whitespace` of the text read; more when an escape is not a space.
+fn words(raw: &[u8]) -> u64 {
+    let (mut n, mut in_part) = (0u64, false);
+    let text = String::from_utf8_lossy(raw);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+            in_part = false;
+        } else if c.is_whitespace() {
+            in_part = false;
+        } else if !in_part {
+            (n, in_part) = (n + 1, true);
+        }
+    }
+    n
 }
 
 #[cfg(test)]
@@ -206,7 +290,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cost, Cost { spans: 4, bytes: want });
+        // The longest list: the 3 values of the array in the attribute (the 4 spans of the scope are not a list here).
+        assert_eq!(cost, Cost { spans: 4, bytes: want, items: 3 });
         assert!(protobuf(&bytes[..bytes.len() - 1]).is_err(), "a cut body");
         // The empty spans of F78: 2 bytes each, counted before any decode.
         let empty = ExportTraceServiceRequest { resource_spans: vec![ResourceSpans { scope_spans: vec![ScopeSpans { spans: vec![Span::default(); 1000], ..Default::default() }], ..Default::default() }] };
@@ -218,6 +303,14 @@ mod tests {
     #[test]
     fn json_counts_objects_outside_strings() {
         let b = br#"{"a": "{{\"}", "b": [{}, {}]}"#;
-        assert_eq!(json(b, 100), Cost { spans: 0, bytes: 300 + 2 * b.len() as u64 });
+        assert_eq!(json(b, 100), Cost { spans: 0, bytes: 300 + 2 * b.len() as u64, items: 2 });
+        // Items of each array; nested ones apart; the spans not; the words of a `words` text, escapes as gaps.
+        let items = |s: &str| json(s.as_bytes(), 0).items;
+        assert_eq!(items(r#"[1, "a,b", [2, 3, 4], {"x": [5]}, null]"#), 5);
+        assert_eq!(items(r#"{"a": [[1, 2, 3, 4], []]}"#), 4);
+        assert_eq!(items(r#"{"spans": [1, 2, 3, 4], "x": [1]}"#), 1);
+        assert_eq!(items(r#"{"key": "spans", "value": [1, 2, 3]}"#), 3);
+        assert_eq!(items(r#"{"text": {"words": "a b  c\nd\u3000e"}}"#), 5);
+        assert_eq!(items(r#"{"text": {"phrase": "a b c d e f"}}"#), 0);
     }
 }

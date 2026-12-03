@@ -138,11 +138,12 @@ impl Origin {
 }
 
 /// What one export request may become (D261): at most `spans` spans, and at most `bytes` bytes that the mapping
-/// copies (`check`).
+/// copies (`check`); and at most `items` items in one list (D271, counted before the decode: `budget`).
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
     pub spans: u64,
     pub bytes: u64,
+    pub items: u64,
 }
 
 /// Refuses a request before any copy is made (D261). The mapping copies the attributes of a resource once per scope
@@ -175,6 +176,12 @@ pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> 
         ));
     }
     Ok(())
+}
+
+/// The answer to a request with a list longer than `--max-list-items` (D271): 413 / RESOURCE_EXHAUSTED, which the
+/// OTLP spec says not to send again (the same request would never fit).
+pub fn list_too_long(items: u64, max: u64) -> String {
+    format!("LIST_TOO_LONG: a list in the request has {items} items, more than {max} (--max-list-items): attributes, events, links, values or another list of one message. Send fewer in one list")
 }
 
 /// The answer to a request with more spans than `--max-spans-per-request` (also counted before the decode: D269).

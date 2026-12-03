@@ -46,6 +46,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  Host names)
   [--ingest-memory-mb 512]       what the decodes of the writes in flight may take at once; a request that
                                  alone would take more: 413 / RESOURCE_EXHAUSTED (README: Limits)
+  [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
+                                 JSON array of the query API); more: 413 / RESOURCE_EXHAUSTED before the decode
   [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
   [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
                                  resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
@@ -73,6 +75,7 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  server must not run on the same store. `-` is the standard input; a `.gz` file is
                                  read as gzip. Safe to run again: a span replaces the stored span with its ids
          [--memory-mb 1024]      memory limit of the import (at least 64)
+         [--max-list-items 10000]  most items of one list of an OTLP line (as the server's)
          [--temp-dir <dir>]      where the temporary files go (about the size of the input; default: next to the
                                  store directory)
          [--strict]              stop at the first bad line (default: skip it and report it at the end)
@@ -119,6 +122,8 @@ struct Args {
     max_mapped: Option<u64>,
     /// `--allowed-host`: more host names; also turns the host check on for any address (D266).
     allowed_hosts: Vec<String>,
+    /// `--max-list-items` (D271).
+    max_list: u64,
     /// `--ingest-memory-mb` in bytes (D269).
     ingest_memory: u64,
     /// Slow and idle clients (D264, `serve.rs`).
@@ -209,12 +214,15 @@ struct ImportArgs {
     prices: Option<PathBuf>,
     mask: Option<PathBuf>,
     pieces: bool,
+    /// `--max-list-items` (D271).
+    max_list: u64,
     files: Vec<String>,
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
     let mut it = args;
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
+    let mut max_list = magpie_server::MAX_LIST_ITEMS;
     let (mut memory_mb, mut strict, mut pieces, mut dur, mut files) = (1024usize, false, false, Durability::None, Vec::new());
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -247,6 +255,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--tenant" => tenant = Some(value),
             "--format" => format = Some(value.parse::<import::Format>().map_err(|e| bad(&e))?),
             "--memory-mb" => memory_mb = value.parse().ok().filter(|m| *m >= 64).ok_or_else(|| bad(&"a whole number, at least 64"))?,
+            "--max-list-items" => max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--temp-dir" => temp = Some(PathBuf::from(&value)),
             "--durability" => dur = durability(&value)?,
             "--prices" => prices = Some(PathBuf::from(&value)),
@@ -279,6 +288,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         prices,
         mask,
         pieces,
+        max_list,
         files,
     })
 }
@@ -343,7 +353,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     };
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut opts = import::Options::new(a.format, a.memory, &a.temp);
-    (opts.strict, opts.stop) = (a.strict, Some(stop.clone()));
+    (opts.strict, opts.stop, opts.max_list_items) = (a.strict, Some(stop.clone()), a.max_list);
     if let Some(n) = std::env::var("MAGPIE_IMPORT_ABORT_AFTER_SPANS").ok().and_then(|v| v.parse().ok()) {
         import::testing::ABORT_AFTER_SPANS.store(n, std::sync::atomic::Ordering::Relaxed); // for the restart test
     }
@@ -424,6 +434,7 @@ fn parse_args() -> Result<Args, String> {
         max_mapped: None,
         allowed_hosts: Vec::new(),
         ingest_memory: magpie_server::INGEST_MEMORY,
+        max_list: magpie_server::MAX_LIST_ITEMS,
         header_timeout: magpie_server::serve::HEADER_TIMEOUT,
         body_timeout: magpie_server::serve::BODY_TIMEOUT,
         max_connections: magpie_server::serve::MAX_CONNECTIONS,
@@ -456,6 +467,7 @@ fn parse_args() -> Result<Args, String> {
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--max-list-items" => a.max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--ingest-memory-mb" => a.ingest_memory = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
             "--allowed-host" => a.allowed_hosts.push(value.trim().trim_end_matches('.').to_ascii_lowercase()),
             "--header-timeout" => a.header_timeout = span(&value).map_err(|e| bad(&e))?,
@@ -693,7 +705,7 @@ async fn main() -> ExitCode {
         }
     };
     let mapped = a.max_mapped.unwrap_or((a.max_body as u64).saturating_mul(magpie_server::MAPPED_PER_BODY));
-    let srv = srv.with_request_caps(a.max_spans, mapped).with_body_timeout(a.body_timeout).with_ingest_memory(a.ingest_memory);
+    let srv = srv.with_request_caps(a.max_spans, mapped).with_body_timeout(a.body_timeout).with_ingest_memory(a.ingest_memory).with_list_cap(a.max_list);
     let srv = match &keys {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,

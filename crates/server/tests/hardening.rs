@@ -880,11 +880,21 @@ fn empty_attributes(n: usize) -> opentelemetry_proto::tonic::collector::trace::v
     req
 }
 
+/// `spans` spans with `per` empty attributes each: every list within `--max-list-items`, many messages in all.
+fn spread_attributes(spans: usize, per: usize) -> opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest {
+    let mut req = otlp_proto(spans, 1, "");
+    for s in &mut req.resource_spans[0].scope_spans[0].spans {
+        s.attributes = vec![Default::default(); per];
+    }
+    req
+}
+
 /// The decode of a request is measured before it is made (item 2 of the second review; D269): every message in the
 /// protobuf (spans, attributes, values, events, links, resources, scopes) is counted with no allocation, and a JSON
 /// body by its objects; a request whose decode would take more than `--ingest-memory-mb` is refused (413
 /// DECODE_TOO_LARGE, gRPC RESOURCE_EXHAUSTED), and the ones that fit share that budget. Here the budget is 8 MiB and
-/// the request has 200,000 empty attributes (400 KB of protobuf). Before: decoded, then taken (200).
+/// the request has 20 spans of 10,000 empty attributes (400 KB of protobuf; each list within the list cap of D271,
+/// which a list of 200,000 meets first). Before: decoded, then taken (200).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_that_decodes_to_much_is_refused_before_its_decode() {
     use prost::Message;
@@ -893,7 +903,7 @@ async fn a_request_that_decodes_to_much_is_refused_before_its_decode() {
     let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
     let srv = Server::new(store.clone(), 16 << 20).with_ingest_memory(8 << 20);
     let app = srv.http();
-    let req = empty_attributes(200_000);
+    let req = spread_attributes(20, 10_000);
     let proto = req.encode_to_vec();
     assert!(proto.len() < 500_000, "{}", proto.len());
     let call_bytes = |ct: &'static str, body: Vec<u8>| {
@@ -921,8 +931,8 @@ async fn a_request_that_decodes_to_much_is_refused_before_its_decode() {
     // A small request is taken.
     let (status, text) = call_bytes("application/x-protobuf", otlp_proto(1, 1, "").encode_to_vec()).await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    // Scores: a body of empty objects.
-    let scores = format!(r#"{{"scores": [{}]}}"#, vec!["{}"; 100_000].join(","));
+    // Scores: a body of 10,000 empty objects (a list within the cap; 1 KiB each is over the budget of 8 MiB).
+    let scores = format!(r#"{{"scores": [{}]}}"#, vec!["{}"; 10_000].join(","));
     let (status, text) = call(&app, "POST", "/v1/scores", Some("application/json"), &scores, &[]).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "scores: {text}");
     assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
@@ -1012,4 +1022,126 @@ async fn an_export_in_progress_outlives_the_connection_age() {
     assert!(out.contains(r#"{"count":2}"#), "{out}");
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// ---- the cap on the length of one list (D271) ----
+
+/// One request of each shape whose one list has `n` items: attributes of a span, of the resource, of the scope, of an
+/// event; events and links of a span; values of an array and of a kvlist in an attribute, and of an array in an array.
+fn long_lists(n: usize) -> Vec<(&'static str, opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest)> {
+    use opentelemetry_proto::tonic::common::v1::{any_value::Value as V, AnyValue, ArrayValue, InstrumentationScope, KeyValue, KeyValueList};
+    use opentelemetry_proto::tonic::resource::v1::Resource;
+    use opentelemetry_proto::tonic::trace::v1::span::{Event, Link};
+    let kv = |v: V| KeyValue { key: "a".into(), value: Some(AnyValue { value: Some(v) }), ..Default::default() };
+    let with = |f: &dyn Fn(&mut opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest)| {
+        let mut r = otlp_proto(1, 1, "");
+        f(&mut r);
+        r
+    };
+    vec![
+        ("span attributes", empty_attributes(n)),
+        ("resource attributes", with(&|r| r.resource_spans[0].resource = Some(Resource { attributes: vec![KeyValue::default(); n], ..Default::default() }))),
+        ("scope attributes", with(&|r| r.resource_spans[0].scope_spans[0].scope = Some(InstrumentationScope { attributes: vec![KeyValue::default(); n], ..Default::default() }))),
+        ("events", with(&|r| r.resource_spans[0].scope_spans[0].spans[0].events = vec![Event::default(); n])),
+        ("links", with(&|r| r.resource_spans[0].scope_spans[0].spans[0].links = vec![Link::default(); n])),
+        ("event attributes", with(&|r| r.resource_spans[0].scope_spans[0].spans[0].events = vec![Event { attributes: vec![KeyValue::default(); n], ..Default::default() }])),
+        ("array values", with(&|r| r.resource_spans[0].scope_spans[0].spans[0].attributes = vec![kv(V::ArrayValue(ArrayValue { values: vec![AnyValue::default(); n] }))])),
+        ("kvlist values", with(&|r| r.resource_spans[0].scope_spans[0].spans[0].attributes = vec![kv(V::KvlistValue(KeyValueList { values: vec![KeyValue::default(); n] }))])),
+        ("nested array values", with(&|r| {
+            let inner = AnyValue { value: Some(V::ArrayValue(ArrayValue { values: vec![AnyValue::default(); n] })) };
+            r.resource_spans[0].scope_spans[0].spans[0].attributes = vec![kv(V::ArrayValue(ArrayValue { values: vec![inner] }))];
+        })),
+    ]
+}
+
+/// A list of more than `--max-list-items` (default 10,000) items is refused before the decode (D271), on HTTP
+/// (protobuf and JSON) and gRPC: 413 / RESOURCE_EXHAUSTED `LIST_TOO_LONG`, which the OTLP spec says not to send again.
+/// The requests of F78 that the decode budget took (one span with 3,500,000 and with 1,000,000 empty attributes) are
+/// among them. A list of 10,000 is taken; the spans of a scope have their own cap (`--max-spans-per-request`).
+/// Before: each of these was decoded and taken (200).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_over_the_cap_is_refused_before_its_decode() {
+    use prost::Message;
+    let dir = temp("list-cap");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let srv = Server::new(store.clone(), 16 << 20);
+    let app = srv.http();
+    let post = |ct: &'static str, body: Vec<u8>| {
+        let app = app.clone();
+        async move {
+            let resp = app.oneshot(Request::post("/v1/traces").header("content-type", ct).body(Body::from(body)).unwrap()).await.unwrap();
+            let status = resp.status();
+            (status, String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).into_owned())
+        }
+    };
+    let (addr, stop, server) = grpc(&srv).await;
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect().await.unwrap();
+    for n in [3_500_000, 1_000_000] {
+        let body = empty_attributes(n).encode_to_vec();
+        let (status, text) = post("application/x-protobuf", body.clone()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{n}: {text}");
+        assert!(text.contains("LIST_TOO_LONG"), "{n}: {text}");
+        let e = raw_export(channel.clone(), None, body, false).await.unwrap_err();
+        assert_eq!(e.code(), tonic::Code::ResourceExhausted, "{n}: {e:?}");
+        assert!(e.message().contains("LIST_TOO_LONG"), "{n}: {e:?}");
+    }
+    for (what, req) in long_lists(10_001) {
+        let (status, text) = post("application/x-protobuf", req.encode_to_vec()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{what}: {text}");
+        assert!(text.contains("LIST_TOO_LONG"), "{what}: {text}");
+        let (status, text) = post("application/json", serde_json::to_vec(&req).unwrap()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{what}, JSON: {text}");
+        let e = raw_export(channel.clone(), None, req.encode_to_vec(), false).await.unwrap_err();
+        assert_eq!(e.code(), tonic::Code::ResourceExhausted, "{what}: {e:?}");
+    }
+    for (what, req) in long_lists(10_000) {
+        let (status, text) = post("application/x-protobuf", req.encode_to_vec()).await;
+        assert_eq!(status, StatusCode::OK, "{what}: {text}");
+    }
+    // 20,000 spans in one scope: under --max-spans-per-request, not a list over the cap (protobuf and JSON).
+    let (status, text) = post("application/x-protobuf", otlp_proto(20_000, 1, "").encode_to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (status, text) = post("application/json", otlp(20_000, 1, "").into_bytes()).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop((srv, app));
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The cap on an OTLP line of an import, and on the JSON bodies of the query API: an `or` of many filters, the
+/// `traceIds` of a delete, a `words` text of many words, the scores of one write (D271).
+#[tokio::test]
+async fn the_list_cap_holds_for_imports_and_the_json_api() {
+    use magpie_server::import::{self, Format, Input};
+    let dir = temp("list-cap-api");
+    let store = Store::open(dir.join("import"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    let text = format!("{}\n{}\n", serde_json::to_string(&empty_attributes(10_001)).unwrap(), otlp(2, 1, "small"));
+    let input = Input { name: "in.ndjson".into(), reader: Box::new(std::io::Cursor::new(text.into_bytes())), bytes: None };
+    let report = import::import(&store, vec![input], &import::Options::new(Format::Otlp, 64 << 20, dir.join("tmp")), &mut |_| {}).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (2, 1), "{:?}", report.first_problems);
+    assert!(report.first_problems[0].reason.contains("LIST_TOO_LONG"), "{:?}", report.first_problems);
+    store.close().unwrap();
+
+    let (store, app) = one_store(&dir);
+    let json = Some("application/json");
+    let many = |item: &str, n: usize| vec![item; n].join(",");
+    let words = vec!["w"; 10_001].join(" ");
+    let escaped = vec!["w"; 10_001].join("\\n");
+    for (path, body) in [
+        ("/v1/count", format!(r#"{{"filter": {{"or": [{}]}}}}"#, many("{}", 10_001))),
+        ("/v1/traces/delete", format!(r#"{{"traceIds": [{}]}}"#, many(r#""t""#, 10_001))),
+        ("/v1/count", format!(r#"{{"filter": {{"text": {{"words": "{words}"}}}}}}"#)),
+        ("/v1/count", format!(r#"{{"filter": {{"text": {{"words": "{escaped}"}}}}}}"#)),
+        ("/v1/scores", format!(r#"{{"scores": [{}]}}"#, many(r#"{"traceId": "t", "name": "q", "value": 1}"#, 10_001))),
+    ] {
+        let (status, text) = call(&app, "POST", path, json, &body, &[]).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {text}");
+        assert!(text.contains("LIST_TOO_LONG"), "{path}: {text}");
+    }
+    let ok = format!(r#"{{"traceIds": [{}]}}"#, many(r#""t""#, 10_000));
+    assert_eq!(call(&app, "POST", "/v1/traces/delete", json, &ok, &[]).await.0, StatusCode::OK);
+    close(store, app, dir);
 }
