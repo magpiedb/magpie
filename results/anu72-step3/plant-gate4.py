@@ -22,7 +22,7 @@ BASE = ["cargo", "test", "--release", "-p", "magpiedb"]
 RUNS = {
     "fast": BASE + ["--test", "fast"],
     "model": BASE + ["--test", "model", "--", "model_cut"],
-    "pointers": BASE + ["--test", "pointers", "--", "--test-threads=4"],
+    "pointers": BASE + ["--test", "pointers", "--", "--test-threads=2"],
     "pieces": BASE + ["--test", "pieces"],
 }
 ALL = ["fast", "model", "pointers", "pieces"]
