@@ -4908,3 +4908,71 @@ One machine, busy: no time here is a result. Two data sets with few repeats (`sm
 - **New: allocated bytes are 5.8% to 7.4% over the file lengths** on this Mac (APFS, 4,096-byte blocks): every file of a finished store is allocated past its end (`allocation-real-wildchat-on.json`: 93 files, about 414 KB each). Neither Magpie's nor Tantivy's directory asks for it. Not measured: whether it goes away later, and on Linux. It is more than the whole saving of the text store.
 - **Splitting the texts out costs bytes before a dictionary** on two of three data sets: the fields of one document pack better together.
 - Limits: one load per data set (the bench's commits; no delete, no upsert, no sorted index); a merge rule that wrote more big segments would give more dictionaries (the arm "every segment" is the ceiling of that: -2.76%, -1.46%, -2.65%); python-zstandard's zstd 1.5.6 (on the whole documents stored again it gives the store's own bytes within 0.06%).
+
+
+## F74. The id word lists and Experiment B (one W shared per trace and hour), offline: what each costs and saves
+
+**Status: MEASURED offline for bytes and counts** (`results/f74/`: `run.sh`, `table.py` -> `TABLES.md`, `summary.json`; the tools `disk::idlists` and `disk::shared_w` in `crates/core/src/disk.rs`, ignored tests). **No time**: another builder built gate 4b on this machine. Date: 2026-12-03. Ticket ANU-72. Base: `main` at `12dcf80` (schema 12), branch `t3/f74-idlists-sharedw`. No product change; no query path was changed, so no answer of a changed store was checked. One machine.
+
+**In plain words.** Three id indexes are written and never read as terms, or are a copy: dropping them saves 1.6% of `small` and 1.7% of `real-wildchat`, with no change to how anything is read. The span id's own index is 3.3% of `small`; it can go too, but then a look-up of a span reads every span of its trace. A shorter form of an id (a 64-bit number in place of the text) saves almost nothing: most of a word list is the data of each word, not the word. Experiment B (one W shared by the spans of an hour) saves 1.5% to 42% of W, short of its own gate of 50% on every data set, and a common word then reads more: the members of every group with the word (1.05 to 3.2 times today's W entries), or one `r_piece` look-up per piece (1.7 to 3.6 times).
+
+**How.** Each data set (`small`, `real-wildchat`, `real-swe-smith`) loaded with pieces on and the default doc store; `disk::parts`; then:
+- `disk::idlists`: for each real segment of the span index, its live documents' `trace_id`, `span_id`, `parent_span_id` put into one segment in memory in each form (the terms as today, the column alone, a term of a 64-bit hash, a term of a 64-bit hash of the pair (trace id, span id), the span id as a number), and Tantivy 0.27's bytes per field. **The forms "as today" give the store's own bytes exactly** (word list and span list of `span_id`, `trace_id` and `parent_span_id`, on all three sets: `summary.json`, `_check_*`). The traces index's id fields from the store's own space usage.
+- `disk::shared_w`: today's W from the store; H1: one document per (trace number, hour) of the spans with W in a segment, its words the union of their W, plus a stored blob with the members and, for each word, its members (a bitmap or a list, the smaller); H2: one document per pointed piece (`r_piece`) with the words of the piece (the plain analyzer on the owner's value) and the piece number as a column, membership by `r_piece` and the recipe columns, which the store has. Each built per real segment in memory (zstd 9, 1 MiB blocks). **Check: every word of W of a span is a word of one of its pointed pieces of that field** (0 misses on all three sets): H2 is exact. Read counts for 10 sample words per class (the most common words of W, 10 in the middle, the 10 rarest; only hashes kept).
+
+**Where each id is a term** (read on `12dcf80`):
+
+| field | used as a term by | lossless alternative and its cost per look-up |
+|---|---|---|
+| `span_id` (span index) | always together with `trace_id`: `get_span` (`export.rs`), `find_copies` (previews, `stored_texts`, the copy order of gate T, `query.rs`), the delete of an upsert's old version (`Writer::apply`), row 2 of 3.7 (`Writer::row2`), the roots of `score_agg`; the server's `GET /v1/traces/{id}/spans/{span_id}` and the packages call `get_span` | (a) a term of a hash of the pair, checked against the two columns: one term look-up for two, a check of two column values per hit; a hash that never changes is part of the format. (b) no term: the trace's term, then the `span_id` column of each span of the trace: 9.0, 3.8, 56.6 values on average (p99 16, 16, 172; most 19, 60, 240); a trace of 100,000 spans (F45) reads 100,000 per look-up, also in the delete of each upsert at a commit |
+| `trace_id` (both indexes) | every read by trace (`get_trace`, export by trace, the trace filter, scores), the deletes (`delete_term` in both indexes), the joins (`trace_nums`) | a term of a hash, checked against the column: deletes by term become deletes by a checked query (a collision must not delete another trace) |
+| `parent_span_id` (span index, stored and term) | **no query** (the export reads its stored value) | drop the terms, keep it stored: no cost |
+| `tr_id` (traces index, summaries) | the trace filter of lists, `find_traces` joins, `trace_nums`, the delete of a summary and of traces by id, `score_agg` | **a copy of `trace_id`, which the summary also has as a term**: drop `tr_id` and find a summary by `trace_id` and `doc_type` 1 (a trace id's list in the traces index holds its summary and its scores): one column check per hit, 6 call sites and one test |
+| `tr_root_span_id` (traces index, column and term) | **no query as a term** (read from its column) | drop the terms, keep the column: no cost |
+| `user_id`, `session_id`, `name`, `kind`, `model`, `tr_user`, `tr_session`, `tr_name` | filters and deletes by user or session | small (under 6 KB of word list each on `small`): nothing to win |
+
+**Bytes saved, each alone, against the store with pieces on** (gap columns: `small` only; Quickwit's 477,106,176 bytes are `du` of its index folder (F73 note 2); its own file lengths are NOT measured, so the file-length gap is Magpie's file lengths minus Quickwit's `du`, a floor of the true gap; the `du` gap takes `small`'s measured `du` of 544,305,152 bytes (F73 note 2) minus the same bytes, an estimate):
+
+| idea | small | % | real-wildchat | % | real-swe-smith | % | small: gap to Quickwit at file lengths | small: gap at du (estimate) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| parent_span_id: drop its terms (kept stored) | 2,689,450 | 0.52% | 2,936,278 | 0.51% | 532,891 | 0.16% | 34,619,889 | 64,509,526 |
+| tr_root_span_id: drop its terms (column kept) | 1,931,124 | 0.38% | 2,576,642 | 0.45% | 133,295 | 0.04% | 35,378,215 | 65,267,852 |
+| tr_id: drop the duplicate (summaries found by trace_id and doc_type) | 3,433,855 | 0.67% | 4,564,429 | 0.79% | 232,250 | 0.07% | 33,875,484 | 63,765,121 |
+| span_id: a term of a 64-bit hash of (trace id, span id) in place of its terms | 1,259,654 | 0.24% | 174,253 | 0.03% | 281,047 | 0.08% | 36,049,685 | 65,939,322 |
+| trace_id: a term of a 64-bit hash in place of its terms (span index) | 1,503,299 | 0.29% | 1,841,630 | 0.32% | 113,521 | 0.03% | 35,806,040 | 65,695,677 |
+| span_id: no terms (the trace's term, then its span_id column) | 16,892,270 | 3.28% | 9,708,095 | 1.68% | 7,264,645 | 2.15% | 20,417,069 | 50,306,706 |
+| Experiment B, H1: W shared per trace and hour, exact membership | 12,780,464 | 2.48% | 2,232,153 | 0.39% | 5,565,944 | 1.64% | 24,528,875 | 54,418,512 |
+| Experiment B, H2: W as the words of each pointed piece (membership by r_piece) | 14,839,824 | 2.88% | 279,411 | 0.05% | -5,330,683 | -1.57% | 22,469,515 | 52,359,152 |
+| no W at all (found at query time from positions, o_in and r_piece) | 35,104,850 | 6.82% | 18,933,750 | 3.27% | 18,066,544 | 5.33% | 2,204,489 | 32,094,126 |
+
+| sum of disjoint fields (arithmetic, not one measured store) | small | real-wildchat | real-swe-smith | small: gap at file lengths | small: gap at du (estimate) |
+|---|---:|---:|---:|---:|---:|
+| the three lossless drops with no read change | 8,054,429 (1.57%) | 10,077,349 (1.74%) | 898,436 (0.27%) | 29,254,910 | 59,144,547 |
+| + span_id pair hash | 9,314,083 (1.81%) | 10,251,602 (1.77%) | 1,179,483 (0.35%) | 27,995,256 | 57,884,893 |
+| + span_id no terms | 24,946,699 (4.85%) | 19,785,444 (3.42%) | 8,163,081 (2.41%) | 12,362,640 | 42,252,277 |
+| + span_id no terms + no W | 60,051,549 (11.67%) | 38,719,194 (6.69%) | 26,229,625 (7.75%) | -22,742,210 | 7,147,427 |
+
+**What gate 4's fast search would read instead of W** (design 6.2 to 6.7: a word is the union of its lists in `input`, `w_in`, `output`, `w_out`; a long phrase (part D) tests the spans with every word in the own text or W). Counts for the sample words:
+
+| read counts, sums over 10 sample words of W (hashes in shared-w-*.json) | class | today: W entries | H1: groups; members decoded | H2: piece documents; r_piece entries | no W: owner documents to read positions |
+|---|---|---:|---:|---:|---:|
+| small | middle | 870 | 482; 1,381 | 605; 932 | 605 |
+| small | most_common | 483,604 | 278,452; 756,350 | 512,645; 826,571 | 486,833 |
+| small | rare | 10 | 10; 27 | 634; 1,079 | 634 |
+| real-wildchat | middle | 20 | 20; 23 | 228; 231 | 190 |
+| real-wildchat | most_common | 236,391 | 232,851; 247,378 | 483,754; 493,000 | 250,967 |
+| real-wildchat | rare | 10 | 10; 14 | 10; 10 | 10 |
+| real-swe-smith | middle | 20 | 20; 1,360 | 30; 30 | 20 |
+| real-swe-smith | most_common | 280,457 | 57,634; 889,304 | 892,151; 1,020,151 | 437,212 |
+| real-swe-smith | rare | 10 | 10; 134 | 11; 29 | 11 |
+
+- **H1** (per trace and hour): a word's list gives groups, and each group's stored blob must be read and unpacked to find its members, then their documents: a doc store read in the middle of a search; for the most common words 1.05 to 3.2 times as many members as today's W entries. **H2** (per pointed piece): a word's list gives pieces, then one `r_piece` look-up per piece and a check of the recipe column for the field: for the most common words 1.7 to 3.6 times today's entries in `r_piece`, plus the piece documents. **No W**: the positions of the word in each owner document, the piece boundaries from `o_in`, `o_out`, then `r_piece`: 1.0 to 1.6 times today's entries, each a positions read and a column walk. The reader state of 6.7 (the words that only the words field has) changes with each form; the count of a word (`Weight::count`) can no longer be the sum of list lengths.
+
+**What it says.**
+1. **Free bytes: 8.1 MB on `small` (1.57%), 10.1 MB on `real-wildchat` (1.74%), 0.9 MB on `real-swe-smith` (0.27%)**, lossless and with no read change: the terms of `parent_span_id` and of `tr_root_span_id` (no query uses them) and the duplicate `tr_id`. The third needs 6 call sites (and one test) to find a summary by `trace_id` and its `doc_type`. A schema change (13).
+2. **A shorter form of an id saves almost nothing**: a 64-bit hash in place of the span id's text saves 8.7% of its word list on `small` (14,511,836 to 13,249,837 bytes) and 2% on `real-wildchat`; of the trace id's, 46%, but that is 1.5 MB. Tantivy's word list keeps data for each word (where its list is, how long it is), and that is most of its bytes.
+3. **The span id's own terms are the one big id cost: 16.9 MB on `small` (3.28%), 9.7 MB (1.68%), 7.3 MB (2.15%).** Without them every span look-up walks its trace: cheap for these data sets (3.8 to 56.6 spans), not for a big trace (F45), and the delete of an upsert's old version runs in every segment at each commit. Not without a rule for big traces.
+4. **Experiment B is a no-go by its own gate** (the brainstorm: at least 50% of W, net, on both targets): H1 saves 36% (`small`), 12% (`real-wildchat`), 31% (`real-swe-smith`); H2 42%, 1.5%, and is 30% LARGER on `real-swe-smith` (a piece is pointed to by few spans there, so its words are written once per piece and the piece documents add their own lists). Both read more for a common word.
+5. **Against Quickwit on `small`**: the free bytes leave 29.3 MB at file lengths (a floor) and 59.1 MB at `du`; with the span id's terms gone too, 12.4 and 42.3 MB. Only with W gone as well (60.1 MB in all) are `small`'s file lengths (454.4 MB) under Quickwit's 477.1 MB of `du`; whether under Quickwit's own file lengths is not known (not measured); at `du` it is still 7.1 MB over (estimate). And that keeps no fast word search over pointer texts.
+
+**Limits.** Offline: the bytes of fields built per real segment, not a changed store; the sums are of disjoint fields, not one measured store. No query path was changed, so no answer was checked with a form in place. Read counts are counts of list entries and documents, not times. One load per data set (no upserts, no deletes, no big trace). The hash is std's SipHash with its fixed keys: only the size of a word list of such numbers is measured; a product needs a hash named for ever. Quickwit's own file lengths are not measured.

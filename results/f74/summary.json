@@ -1,0 +1,266 @@
+{
+ "small": {
+  "store": 514415515,
+  "parent_span_id: drop its terms (kept stored)": 2689450,
+  "tr_root_span_id: drop its terms (column kept)": 1931124,
+  "tr_id: drop the duplicate (summaries found by trace_id and doc_type)": 3433855,
+  "span_id: a term of a 64-bit hash of (trace id, span id) in place of its terms": 1259654,
+  "trace_id: a term of a 64-bit hash in place of its terms (span index)": 1503299,
+  "span_id: no terms (the trace's term, then its span_id column)": 16892270,
+  "Experiment B, H1: W shared per trace and hour, exact membership": 12780464,
+  "Experiment B, H2: W as the words of each pointed piece (membership by r_piece)": 14839824,
+  "no W at all (found at query time from positions, o_in and r_piece)": 35104850,
+  "_W today": 35104850,
+  "_spans_per_trace": {
+   "max": 19,
+   "mean": 8.9998,
+   "p50": 9,
+   "p99": 16,
+   "traces": 90000
+  },
+  "_check_span_term_equals_store": true,
+  "_check_trace_term_equals_store": true,
+  "_check_parent_term_equals_store": true,
+  "_samples": {
+   "middle": {
+    "h1_groups": 482,
+    "h1_members_decoded": 1381,
+    "h2_piece_documents": 605,
+    "h2_r_piece_entries": 932,
+    "no_w_owner_documents_to_read_positions": 605,
+    "today_w_entries": 870,
+    "word_hashes": [
+     "46ad41e99bf95ced",
+     "924c753465a2ab8c",
+     "7b697092583925f6",
+     "24b4e4e090f89f73",
+     "436cc5da314b7a2c",
+     "ef1a69bdf3a0729f",
+     "862ed38782a402c6",
+     "3058c41f504bd966",
+     "3db675568923add6",
+     "0cff92af95d7f68a"
+    ],
+    "words": 10
+   },
+   "most_common": {
+    "h1_groups": 278452,
+    "h1_members_decoded": 756350,
+    "h2_piece_documents": 512645,
+    "h2_r_piece_entries": 826571,
+    "no_w_owner_documents_to_read_positions": 486833,
+    "today_w_entries": 483604,
+    "word_hashes": [
+     "913ba97306934ca6",
+     "dab86bd241f14189",
+     "8e673ba3c2a114af",
+     "507b13866ec6c79a",
+     "33ad23faf12b5cf8",
+     "23a887b401c729d1",
+     "0886bafd3288e8b3",
+     "1f1ea5755fceebd2",
+     "747ed4f2fdb0206f",
+     "0db9244f7883e198"
+    ],
+    "words": 10
+   },
+   "rare": {
+    "h1_groups": 10,
+    "h1_members_decoded": 27,
+    "h2_piece_documents": 634,
+    "h2_r_piece_entries": 1079,
+    "no_w_owner_documents_to_read_positions": 634,
+    "today_w_entries": 10,
+    "word_hashes": [
+     "110ed99d32a85703",
+     "97002544155d1f08",
+     "4ac0373ea1f3960a",
+     "de26367c3e8bff21",
+     "6516d241243105d6",
+     "7d40991beb21fe48",
+     "90cd6d4cc6d12697",
+     "912c7984b88ee9d2",
+     "8bb5d49128c994ef",
+     "dec1f0cdb27b27b3"
+    ],
+    "words": 10
+   }
+  }
+ },
+ "real-wildchat": {
+  "store": 578942378,
+  "parent_span_id: drop its terms (kept stored)": 2936278,
+  "tr_root_span_id: drop its terms (column kept)": 2576642,
+  "tr_id: drop the duplicate (summaries found by trace_id and doc_type)": 4564429,
+  "span_id: a term of a 64-bit hash of (trace id, span id) in place of its terms": 174253,
+  "trace_id: a term of a 64-bit hash in place of its terms (span index)": 1841630,
+  "span_id: no terms (the trace's term, then its span_id column)": 9708095,
+  "Experiment B, H1: W shared per trace and hour, exact membership": 2232153,
+  "Experiment B, H2: W as the words of each pointed piece (membership by r_piece)": 279411,
+  "no W at all (found at query time from positions, o_in and r_piece)": 18933750,
+  "_W today": 18933750,
+  "_spans_per_trace": {
+   "max": 60,
+   "mean": 3.7960890121456137,
+   "p50": 3,
+   "p99": 16,
+   "traces": 119714
+  },
+  "_check_span_term_equals_store": true,
+  "_check_trace_term_equals_store": true,
+  "_check_parent_term_equals_store": true,
+  "_samples": {
+   "middle": {
+    "h1_groups": 20,
+    "h1_members_decoded": 23,
+    "h2_piece_documents": 228,
+    "h2_r_piece_entries": 231,
+    "no_w_owner_documents_to_read_positions": 190,
+    "today_w_entries": 20,
+    "word_hashes": [
+     "c5c9829b70296c50",
+     "b01e07f86517f892",
+     "4c67c2dd13725e79",
+     "4dcaa1750cc59385",
+     "3af939ebd40b7b2b",
+     "c0db74c06068611e",
+     "3c505b4c02362b2c",
+     "643dfe1ed47225e9",
+     "f61b4f6717877dff",
+     "d19ebe6dc03b102b"
+    ],
+    "words": 10
+   },
+   "most_common": {
+    "h1_groups": 232851,
+    "h1_members_decoded": 247378,
+    "h2_piece_documents": 483754,
+    "h2_r_piece_entries": 493000,
+    "no_w_owner_documents_to_read_positions": 250967,
+    "today_w_entries": 236391,
+    "word_hashes": [
+     "913ba97306934ca6",
+     "719b50b9a4f0e9f3",
+     "138cb192373ac813",
+     "d10793f4afe180b0",
+     "30a0b80d24abe696",
+     "8a3757b5a7a40984",
+     "4fdcf19ad61d06df",
+     "72723050660e5f73",
+     "90723f424f8ae8e4",
+     "69e81b73adfa4696"
+    ],
+    "words": 10
+   },
+   "rare": {
+    "h1_groups": 10,
+    "h1_members_decoded": 14,
+    "h2_piece_documents": 10,
+    "h2_r_piece_entries": 10,
+    "no_w_owner_documents_to_read_positions": 10,
+    "today_w_entries": 10,
+    "word_hashes": [
+     "c3e66e2ef5ba8bba",
+     "6a671d7bf1f6b571",
+     "f80c5155cafad580",
+     "fe028065b8a95254",
+     "f905758ee9a0c15a",
+     "022b47a54be80a4a",
+     "83c8c8e6cd3ec1b3",
+     "981e4371cb81d05d",
+     "9eaa252b560db313",
+     "9bda27106fb521ae"
+    ],
+    "words": 10
+   }
+  }
+ },
+ "real-swe-smith": {
+  "store": 338662876,
+  "parent_span_id: drop its terms (kept stored)": 532891,
+  "tr_root_span_id: drop its terms (column kept)": 133295,
+  "tr_id: drop the duplicate (summaries found by trace_id and doc_type)": 232250,
+  "span_id: a term of a 64-bit hash of (trace id, span id) in place of its terms": 281047,
+  "trace_id: a term of a 64-bit hash in place of its terms (span index)": 113521,
+  "span_id: no terms (the trace's term, then its span_id column)": 7264645,
+  "Experiment B, H1: W shared per trace and hour, exact membership": 5565944,
+  "Experiment B, H2: W as the words of each pointed piece (membership by r_piece)": -5330683,
+  "no W at all (found at query time from positions, o_in and r_piece)": 18066544,
+  "_W today": 18066544,
+  "_spans_per_trace": {
+   "max": 240,
+   "mean": 56.64951875207434,
+   "p50": 46,
+   "p99": 172,
+   "traces": 6026
+  },
+  "_check_span_term_equals_store": true,
+  "_check_trace_term_equals_store": true,
+  "_check_parent_term_equals_store": true,
+  "_samples": {
+   "middle": {
+    "h1_groups": 20,
+    "h1_members_decoded": 1360,
+    "h2_piece_documents": 30,
+    "h2_r_piece_entries": 30,
+    "no_w_owner_documents_to_read_positions": 20,
+    "today_w_entries": 20,
+    "word_hashes": [
+     "31f8c48e72b6b694",
+     "d5f78069282d6464",
+     "925ddbe9fe454ba8",
+     "732a6fdb26b2012e",
+     "47c87155f96edc5e",
+     "0389f68206cce53e",
+     "1664a604b9642a23",
+     "d384d3db8bacbe15",
+     "488dec087d95a920",
+     "3d222b9eaf70dbb9"
+    ],
+    "words": 10
+   },
+   "most_common": {
+    "h1_groups": 57634,
+    "h1_members_decoded": 889304,
+    "h2_piece_documents": 892151,
+    "h2_r_piece_entries": 1020151,
+    "no_w_owner_documents_to_read_positions": 437212,
+    "today_w_entries": 280457,
+    "word_hashes": [
+     "ca2466f91ce8e371",
+     "30a0b80d24abe696",
+     "d10793f4afe180b0",
+     "fa68cdd9fd8222f7",
+     "f3279035972c0fc4",
+     "6d72190f4cbddcdc",
+     "72723050660e5f73",
+     "fc6647014fb554e5",
+     "d409c28886113c9b",
+     "dc3fd0af20a87d98"
+    ],
+    "words": 10
+   },
+   "rare": {
+    "h1_groups": 10,
+    "h1_members_decoded": 134,
+    "h2_piece_documents": 11,
+    "h2_r_piece_entries": 29,
+    "no_w_owner_documents_to_read_positions": 11,
+    "today_w_entries": 10,
+    "word_hashes": [
+     "d50c13829fa592fc",
+     "53f42392ddb1e958",
+     "d71f8138167a6de6",
+     "c960070511f693c5",
+     "f14d1c16886748ba",
+     "fdc5435bbc65cdd6",
+     "698e7c125b3b54a4",
+     "fbeea9f000ab95f4",
+     "ac4d98ccd68a411a",
+     "8465e69dbf5b504c"
+    ],
+    "words": 10
+   }
+  }
+ }
+}
