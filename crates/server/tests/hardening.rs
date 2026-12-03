@@ -1250,3 +1250,41 @@ async fn a_field_of_one_message_that_comes_twice_is_refused() {
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The JSON count (D272, D273; the third review, items 1 and 2b), on the server: the reviewer's OTLP/JSON body of 2
+/// MB with 30 nested `arrayValue`s (it took the server to 1.04 GB with 200) and a score body of 16 MB of zeros (298
+/// MB, then 400) are refused before the decode; an array under a `"spans"` key that is not the spans of a scope (in
+/// an attribute, in a score) counts for the list cap. Before: 200, 400 after the decode, and the arrays not counted.
+#[tokio::test]
+async fn the_json_count_holds_for_nested_values_scores_and_other_spans() {
+    let dir = temp("json-count");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let app = Server::new(store.clone(), 16 << 20).http(); // the default body limit
+    let json = Some("application/json");
+    let zeros = |n: usize| format!("[{}]", vec!["0"; n].join(","));
+    let lists = |k: usize| format!("[{}]", vec![zeros(10_000); k].join(","));
+    let with_value = |v: &str| {
+        format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"s","attributes":[{{"key":"k","value":{v}}}]}}]}}]}}]}}"#)
+    };
+    let mut nested = format!(r#"{{"zz":{}}}"#, lists(100));
+    for _ in 0..30 {
+        nested = format!(r#"{{"arrayValue":{{"values":[{nested}]}}}}"#);
+    }
+    let (status, text) = call(&app, "POST", "/v1/traces", json, &with_value(&nested), &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "nested: {text}");
+    assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
+    let scores = format!(r#"{{"scores":[{{"traceId":"t","name":"n","value":1,"x":{}}}]}}"#, lists(800));
+    let (status, text) = call(&app, "POST", "/v1/scores", json, &scores, &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "scores: {text}");
+    assert!(text.contains("DECODE_TOO_LARGE"), "{text}");
+    for (path, body) in [
+        ("/v1/traces", with_value(&format!(r#"{{"spans":{}}}"#, zeros(10_001)))),
+        ("/v1/scores", format!(r#"{{"scores":[{{"traceId":"t","name":"n","value":1,"spans":{}}}]}}"#, zeros(10_001))),
+    ] {
+        let (status, text) = call(&app, "POST", path, json, &body, &[]).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {text}");
+        assert!(text.contains("LIST_TOO_LONG"), "{path}: {text}");
+    }
+    close(store, app, dir);
+}

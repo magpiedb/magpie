@@ -503,7 +503,7 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
     // What the decode would cost, from the bytes, before the decode; then the memory for it (D269).
     let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
         let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
-        let cost = if json { budget::json(&body, budget::json_object()) } else { budget::protobuf(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))? };
+        let cost = if json { budget::json(&body, budget::json_object(), true) } else { budget::protobuf(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))? };
         Ok((body, cost))
     });
     let (body, cost) = match counted.await.expect("count") {

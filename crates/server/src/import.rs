@@ -301,7 +301,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
         },
         Format::Otlp => {
             // The cost of the decode first, as live ingest counts it (D269).
-            let cost = crate::budget::json(line.as_bytes(), crate::budget::json_object());
+            let cost = crate::budget::json(line.as_bytes(), crate::budget::json_object(), true);
             if cost.items > caps.items {
                 return Err(genai::list_too_long(cost.items, caps.items));
             }

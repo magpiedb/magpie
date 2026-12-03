@@ -84,7 +84,7 @@ impl FromRequest<Server> for Text {
         let (parts, body) = req.into_parts();
         let body = srv.body(&parts.headers, body).await?;
         // A long list costs memory once read: refused before (D271), as for OTLP.
-        let items = crate::budget::json(&body, 0).items;
+        let items = crate::budget::json(&body, 0, false).items;
         if items > srv.caps.items {
             return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(items, srv.caps.items)));
         }
@@ -306,7 +306,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Re
     let place = srv.admission.enter().await?;
     let body = srv.body(&h, body).await?;
     // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
-    let cost = crate::budget::json(&body, 1024);
+    let cost = crate::budget::json(&body, 1024, false);
     if cost.items > srv.caps.items {
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(cost.items, srv.caps.items)));
     }
