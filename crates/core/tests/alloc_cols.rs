@@ -80,7 +80,17 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     st.commit()?;
     st.write(vec![sp("tiny", "t0", 30_000, "short", true)])?;
     st.commit()?;
+    // A segment with a LARGE blockwise-linear column: 50,000 spans whose start times jitter (a line in each block of
+    // 512 values beats bit-packing): about 100 blocks, so an open in the preflight, or an estimate too small, shows
+    // over the constants.
+    st.write((0..50_000i64).map(|i| sp(&format!("j{}", i / 100), &format!("s{i}"), 50_000 + i * 1_000 + (i * 7_919) % 997, "few", i % 3 == 0)).collect::<Vec<_>>())?;
+    st.commit()?;
     let looks = testing::preflight(&st)?;
+    if std::env::var("T22_PRINT").is_ok() {
+        for l in &looks {
+            eprintln!("LOOK {:?}", l);
+        }
+    }
     let (mut codecs, mut cards, mut checked) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), 0);
     let segments = looks.iter().map(|l| l.0).max().unwrap_or(0) + 1;
     for seg in 0..segments {
@@ -92,6 +102,9 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
             assert!(pre <= testing::LOOK_BYTES, "segment {seg} {name}: the preflight allocated {pre} bytes, over its reservation {} (it must not open the column)", testing::LOOK_BYTES);
             let (res, used) = allocated_by(|| probe.open());
             res?;
+            if std::env::var("T22_PRINT").is_ok() {
+                eprintln!("segment {seg} {name}: preflight {pre}, open {used}, estimate {bytes}");
+            }
             assert!(used <= bytes, "segment {seg} {name}: the open allocated {used} bytes, over its estimate {bytes}");
             checked += 1;
         }
@@ -102,6 +115,8 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
         cards.insert(card);
     }
     assert!(checked >= 60, "columns checked: {checked}");
+    let big = looks.iter().filter_map(|l| l.2).filter(|l| l.2 == 2).map(|l| l.0).max().unwrap_or(0);
+    assert!(big >= 10_000, "a blockwise-linear column with many blocks was checked: its estimate {big} bytes");
     assert!(codecs.contains(&0) && codecs.contains(&2), "both codecs of a numeric column (bit-packed and blockwise-linear) were seen: {codecs:?}");
     // Tantivy writes a column for every fast field, also with no value (an optional or multi-valued column then).
     assert!(cards.contains(&0) && cards.contains(&1) && cards.contains(&2), "full, optional and multi-valued kept columns were seen: {cards:?}");
