@@ -282,7 +282,8 @@ impl Drop for TempDir {
 
 /// The records of one line. Ok: the spans or scores inside it that were refused, with the reason. Err: the line
 /// gives nothing, and why.
-fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
+/// `caps`: what one OTLP line may become (`genai::check`).
+fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
     let mut refused = Vec::new();
     match format {
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
@@ -303,6 +304,7 @@ fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, Stri
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
             }
+            genai::check(&req, caps)?;
             let (spans, reasons) = genai::spans(req);
             refused = reasons;
             for s in spans {
@@ -392,6 +394,8 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
     let total_bytes = inputs.iter().map(|i| i.bytes).sum::<Option<u64>>();
     let mut p = Progress { pass: 1, total_bytes, ..Progress::default() };
     let mut sorter = Sorter::new(&temp.0, opts.memory_bytes / 2);
+    // One OTLP line may copy at most a quarter of the memory limit (D261); its span count is not limited here.
+    let caps = genai::Caps { spans: u64::MAX, bytes: opts.memory_bytes as u64 / 4 };
 
     // Pass 1: every line once.
     let mut line_no = 0u64; // over all files
@@ -422,7 +426,7 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
             p.lines += 1;
             let mut in_line = 0u64;
             let mut found: Vec<Rec> = Vec::new();
-            let parsed = parse(opts.format, text, |at, trace, score, line| {
+            let parsed = parse(opts.format, text, caps, |at, trace, score, line| {
                 let seq = this * PER_LINE + in_line.min(PER_LINE - 1);
                 in_line += 1;
                 found.push(Rec { key: Key { slot: at.div_euclid(SLOT_MS), trace, at, seq }, score, line });

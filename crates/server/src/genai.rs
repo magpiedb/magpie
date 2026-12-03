@@ -137,6 +137,46 @@ impl Origin {
     }
 }
 
+/// What one export request may become (D261): at most `spans` spans, and at most `bytes` bytes that the mapping
+/// copies (`check`).
+#[derive(Clone, Copy, Debug)]
+pub struct Caps {
+    pub spans: u64,
+    pub bytes: u64,
+}
+
+/// Refuses a request before any copy is made (D261). The mapping copies the attributes of a resource once per scope
+/// (`Origin::with_scope`), and then into each span, with the scope's name and version (`map`): a small request with
+/// a large resource and many spans or scopes becomes a large batch. `bytes` counts, as protobuf, each span, and for
+/// each scope and each span the resource and the scope again. The memory of the mapped spans is some times that
+/// (Rust and JSON values around the bytes; not measured). With checked sums: no overflow.
+pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> {
+    use prost::Message;
+    let (mut spans, mut bytes) = (0u64, 0u64);
+    for rs in &req.resource_spans {
+        let resource = rs.resource.as_ref().map_or(0, |r| r.encoded_len() as u64);
+        bytes = bytes.saturating_add(resource);
+        for ss in &rs.scope_spans {
+            let scope = ss.scope.as_ref().map_or(0, |s| (s.name.len() + s.version.len()) as u64);
+            let each = resource.saturating_add(scope);
+            let n = ss.spans.len() as u64;
+            spans = spans.saturating_add(n);
+            let own = ss.spans.iter().fold(0u64, |sum, s| sum.saturating_add(s.encoded_len() as u64));
+            bytes = bytes.saturating_add(each).saturating_add(n.saturating_mul(each)).saturating_add(own);
+        }
+    }
+    if spans > caps.spans {
+        return Err(format!("TOO_MANY_SPANS: the request has {spans} spans, more than {} (--max-spans-per-request). Send fewer in one request", caps.spans));
+    }
+    if bytes > caps.bytes {
+        return Err(format!(
+            "MAPPED_TOO_LARGE: the spans of the request with a copy of their resource and scope each are {bytes} bytes, more than {} (--max-mapped-bytes). Send fewer spans in one request, or a smaller resource",
+            caps.bytes
+        ));
+    }
+    Ok(())
+}
+
 /// Every span of one export request as Magpie spans, and one line for each span that is refused (its name and the
 /// reason). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
 /// (`import.rs`) both call it, so a span from a file equals the span that live ingest makes from the same request.

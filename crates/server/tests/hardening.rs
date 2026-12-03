@@ -111,3 +111,103 @@ async fn a_json_write_needs_the_json_content_type() {
     }
     close(store, app, dir);
 }
+
+/// An OTLP/JSON request: `spans` spans in its first scope, `scopes` scopes in all, one resource attribute `resource`.
+fn otlp(spans: usize, scopes: usize, resource: &str) -> String {
+    let span = |i: usize| {
+        serde_json::json!({"traceId": format!("{:032x}", i + 1), "spanId": format!("{:016x}", i + 1), "name": "audit", "startTimeUnixNano": "1700000000000000000"})
+    };
+    let mut scope_spans = vec![serde_json::json!({"spans": (0..spans).map(span).collect::<Vec<_>>()})];
+    scope_spans.extend((1..scopes).map(|_| serde_json::json!({})));
+    serde_json::json!({"resourceSpans": [{"resource": {"attributes": [{"key": "audit.resource", "value": {"stringValue": resource}}]}, "scopeSpans": scope_spans}]})
+        .to_string()
+}
+
+/// The same request as protobuf, for gRPC.
+fn otlp_proto(spans: usize, scopes: usize, resource: &str) -> opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest {
+    magpiedb::internals::read_json(otlp(spans, scopes, resource).as_bytes()).unwrap()
+}
+
+/// A gRPC server of `srv` on a free port: its address, and a sender that stops it.
+async fn grpc(srv: &Server) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<Result<(), tonic::transport::Error>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(tonic::transport::Server::builder().add_service(srv.grpc()).serve_with_incoming_shutdown(
+        tonic::transport::server::TcpIncoming::from(listener),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    (addr, stop, server)
+}
+
+/// The audit's request (ANU-84 item 1): 100 spans and one resource attribute of 8 KiB are 30 KB on the wire, under a
+/// body limit of 64 KiB, and the resource is copied into every span: 800 KiB. A request is measured before any copy
+/// is made, and refused when its spans with their copies are more than `--max-mapped-bytes` (default 4 times the body
+/// limit) or more than `--max-spans-per-request` (D261). HTTP 413, gRPC RESOURCE_EXHAUSTED: do not send it again.
+#[tokio::test]
+async fn a_small_request_that_maps_to_much_is_refused() {
+    use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;
+    let dir = temp("mapped");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let srv = Server::new(store.clone(), 64 << 10);
+    let app = srv.http();
+    let r = "R".repeat(8 << 10);
+    let body = otlp(100, 1, &r);
+    assert!(body.len() < 64 << 10, "{}", body.len());
+    let (status, text) = call(&app, "POST", "/v1/traces", Some("application/json"), &body, &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{text}");
+    assert!(text.contains("MAPPED_TOO_LARGE") && !text.contains("RRRR"), "{text}");
+    // The copy per scope counts too: no span, 40 empty scopes.
+    let (status, text) = call(&app, "POST", "/v1/traces", Some("application/json"), &otlp(0, 40, &r), &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{text}");
+    // gRPC: the same answer as RESOURCE_EXHAUSTED.
+    let (addr, stop, server) = grpc(&srv).await;
+    let mut client = TraceServiceClient::connect(format!("http://{addr}")).await.unwrap();
+    let e = client.export(otlp_proto(100, 1, &r)).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted, "{e:?}");
+    assert!(e.message().contains("MAPPED_TOO_LARGE"), "{e:?}");
+    // Under the limit: 10 spans with that resource are taken, on both doors.
+    assert_eq!(call(&app, "POST", "/v1/traces", Some("application/json"), &otlp(10, 1, &r), &[]).await.0, StatusCode::OK);
+    client.export(otlp_proto(10, 1, &r)).await.unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.span_count(), 10, "nothing of a refused request is written");
+    drop(client);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    close(store, app, dir);
+}
+
+/// `--max-spans-per-request`: more spans than that in one request is a 413 (gRPC RESOURCE_EXHAUSTED) before mapping.
+#[tokio::test]
+async fn too_many_spans_in_one_request_are_refused() {
+    let dir = temp("spans");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let app = Server::new(store.clone(), 1 << 20).with_request_caps(10, u64::MAX).http();
+    let (status, text) = call(&app, "POST", "/v1/traces", Some("application/json"), &otlp(11, 1, ""), &[]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{text}");
+    assert!(text.contains("TOO_MANY_SPANS"), "{text}");
+    assert_eq!(call(&app, "POST", "/v1/traces", Some("application/json"), &otlp(10, 1, ""), &[]).await.0, StatusCode::OK);
+    close(store, app, dir);
+}
+
+/// An OTLP line of an import is measured as a live request is, with a quarter of the import's memory limit as its
+/// cap (D261): the audit's request in a file is a skipped line, the next line is imported.
+#[test]
+fn an_otlp_line_of_an_import_is_measured_too() {
+    use magpie_server::import::{self, Format, Input};
+    let dir = temp("import");
+    let store = Store::open(dir.join("store"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    let text = format!("{}\n{}\n", otlp(100, 1, &"R".repeat(8 << 10)), otlp(2, 1, "small"));
+    let opts = import::Options::new(Format::Otlp, 1 << 20, dir.join("tmp"));
+    let input = Input { name: "in.ndjson".into(), reader: Box::new(std::io::Cursor::new(text.into_bytes())), bytes: None };
+    let report = import::import(&store, vec![input], &opts, &mut |_| {}).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (2, 1), "{:?}", report.first_problems);
+    assert!(report.first_problems[0].reason.contains("MAPPED_TOO_LARGE"), "{:?}", report.first_problems);
+    store.close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

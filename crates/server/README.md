@@ -42,6 +42,8 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 | `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
+| `--max-spans-per-request` | `100000` | OTLP: the most spans in one request. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any span is mapped. See "Limits". |
+| `--max-mapped-bytes` | 4 x `--max-body-bytes` | OTLP: the most bytes of one request's spans, each with a copy of its resource and scope. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any copy is made. See "Limits". |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). See "TLS". |
@@ -689,6 +691,8 @@ Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search an
 - The GenAI conventions are still in development. When they change, the mapping changes, and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
 - Numbers in JSON responses are plain JSON numbers. `costNanos` sums above 2^53 lose precision in JavaScript.
 - At most 16 export requests are decoded and written at the same time; others wait. This bounds memory, not speed.
+- What one OTLP request may become (D261). The mapping puts a copy of the resource's attributes (and the scope's name and version) into every span: a request of 30 KB with 100 spans and one resource attribute of 8 KiB was 30 KB on the wire and about 800 KiB of spans (the audit of ANU-84). So each request is measured after it is decoded and before anything is copied: its spans (at most `--max-spans-per-request`, default 100,000) and its bytes as protobuf, where each span counts with its resource and scope, and each scope with its resource (at most `--max-mapped-bytes`, default 4 x `--max-body-bytes`, so 64 MiB). Over either: `413` with `TOO_MANY_SPANS` or `MAPPED_TOO_LARGE`, gRPC `RESOURCE_EXHAUSTED` (the OTLP spec: a client does not send it again). Nothing of it is written. Not measured: the memory of the mapped spans per counted byte (Rust and JSON values around each text). An `import` measures each OTLP line the same way, with a quarter of `--memory-mb` as the byte cap and no span cap.
+- Not bounded yet (OPEN): the decoding of a request, before it is measured. A span with no field is 2 bytes of protobuf and some hundred bytes once decoded: one body of 16 MiB with 8,388,592 empty spans took the server to 2.27 GB (peak memory footprint; it then answered `413 TOO_MANY_SPANS`; `results/anu84-hardening/`, F78). Up to 16 requests are decoded at a time. A count of the messages in the body before it is decoded would bound it (OPEN, ANU-84 report).
 - Speed was not measured. Do not read numbers from the tests.
 
 ## Tests

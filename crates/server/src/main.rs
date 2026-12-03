@@ -32,6 +32,9 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+  [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
+  [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
+                                 resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
   [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
                                  AWS_ variables. Not with --tenants-dir
@@ -97,6 +100,9 @@ struct Args {
     /// `Options::pieces`, for every store.
     pieces: bool,
     max_body: usize,
+    /// `--max-spans-per-request` and `--max-mapped-bytes` (None: `MAPPED_PER_BODY` times `max_body`).
+    max_spans: u64,
+    max_mapped: Option<u64>,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
     tls: Option<(PathBuf, PathBuf)>,
@@ -391,6 +397,8 @@ fn parse_args() -> Result<Args, String> {
         mask: None,
         pieces: false,
         max_body: 16 << 20,
+        max_spans: magpie_server::MAX_SPANS,
+        max_mapped: None,
         auth: AuthMode::None,
         keys_file: None,
         tls: None,
@@ -418,6 +426,8 @@ fn parse_args() -> Result<Args, String> {
             "--http-addr" => a.http = value.parse().map_err(|e| bad(&e))?,
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
+            "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--max-mapped-bytes" => a.max_mapped = Some(value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?),
             "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
@@ -647,6 +657,8 @@ async fn main() -> ExitCode {
             }
         }
     };
+    let mapped = a.max_mapped.unwrap_or((a.max_body as u64).saturating_mul(magpie_server::MAPPED_PER_BODY));
+    let srv = srv.with_request_caps(a.max_spans, mapped);
     let srv = match &keys {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,

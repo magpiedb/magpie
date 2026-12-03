@@ -34,6 +34,10 @@ use tonic::codec::CompressionEncoding;
 const INGEST_SLOTS: usize = 16;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
+/// `--max-spans-per-request` (D261).
+pub const MAX_SPANS: u64 = 100_000;
+/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261).
+pub const MAPPED_PER_BODY: u64 = 4;
 
 /// The price table of `--prices <file>`: the JSON of `magpiedb::Prices` (dollars per million tokens, by model).
 pub fn prices(path: &std::path::Path) -> Result<magpiedb::Prices, String> {
@@ -85,12 +89,18 @@ enum Storage {
 pub struct Server {
     stores: Stores,
     max_body: usize,
+    /// What one OTLP request may become (`genai::check`).
+    caps: genai::Caps,
     slots: Arc<Semaphore>,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`).
     ui: bool,
+}
+
+fn caps(max_body: usize) -> genai::Caps {
+    genai::Caps { spans: MAX_SPANS, bytes: (max_body as u64).saturating_mul(MAPPED_PER_BODY) }
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -103,13 +113,20 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+    }
+
+    /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
+    /// (`genai::check`, D261). Left out: `MAX_SPANS` and `MAPPED_PER_BODY` times the body limit.
+    pub fn with_request_caps(mut self, max_spans: u64, max_mapped_bytes: u64) -> Server {
+        self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes };
+        self
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -249,11 +266,13 @@ fn from_this_site(h: &HeaderMap) -> bool {
     }
 }
 
-/// Maps and writes one export request. Returns the number of refused spans and why.
-fn ingest(store: &Store, req: ExportTraceServiceRequest) -> Result<(i64, String), Error> {
+/// Maps and writes one export request. Returns the number of refused spans and why. A request over `caps` is a 413
+/// before it is mapped (gRPC RESOURCE_EXHAUSTED; OTLP clients do not send it again).
+fn ingest(store: &Store, req: ExportTraceServiceRequest, caps: genai::Caps) -> Result<(i64, String), Failure> {
+    genai::check(&req, caps).map_err(|m| (StatusCode::PAYLOAD_TOO_LARGE, m))?;
     let (spans, reasons) = genai::spans(req);
     // OTLP exporters retry, so the same batch can arrive twice: upsert replaces instead of storing a copy.
-    store.upsert(spans)?;
+    store.upsert(spans).map_err(write_failure)?;
     let refused = reasons.len() as i64;
     let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
     Ok((refused, message))
@@ -293,7 +312,7 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
     let Ok(_slot) = srv.slots.clone().acquire_owned().await else {
         return otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".into()));
     };
-    let max = srv.max_body;
+    let (max, caps) = (srv.max_body, srv.caps);
     let res = srv
         .blocking(tenant, true, move |store| {
             let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
@@ -302,7 +321,7 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
             } else {
                 ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?
             };
-            ingest(store, req).map_err(write_failure)
+            ingest(store, req, caps)
         })
         .await
         .and_then(|r| r);
@@ -343,6 +362,7 @@ struct RpcStatus {
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
     let code = match status {
         StatusCode::SERVICE_UNAVAILABLE => 14,          // UNAVAILABLE
+        StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
         s if s.is_client_error() => 3,                  // INVALID_ARGUMENT
         _ => 13,                                        // INTERNAL
     };
@@ -374,6 +394,7 @@ impl TraceService for Server {
             StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
             StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
             StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
+            StatusCode::PAYLOAD_TOO_LARGE => tonic::Status::resource_exhausted(m), // no RetryInfo: do not try again
             _ => tonic::Status::unavailable(m),
         };
         let md = req.metadata();
@@ -381,7 +402,8 @@ impl TraceService for Server {
         self.no_writes().map_err(status)?; // after the key check: only a caller with a key learns why
         let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
         let req = req.into_inner();
-        let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req).map_err(write_failure)).await.and_then(|r| r).map_err(status)?;
+        let caps = self.caps;
+        let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req, caps)).await.and_then(|r| r).map_err(status)?;
         let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
     }
