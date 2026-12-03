@@ -1180,3 +1180,67 @@ async fn an_ip_address_passes_the_host_check_and_keys_turn_it_off() {
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// ---- the third review of ANU-84 ----
+
+/// A protobuf field of length-delimited bytes: its tag and its bytes.
+fn pb(tag: u32, inner: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut put = |mut n: u64| {
+        while n >= 0x80 {
+            out.push((n as u8) | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    };
+    put(((tag as u64) << 3) | 2);
+    put(inner.len() as u64);
+    out.extend_from_slice(inner);
+    out
+}
+
+/// A request whose span has one attribute whose value holds `copies` copies of `array_value`, each with `per`
+/// empty values: prost merges the copies into one list of `copies * per` values.
+fn repeated_array_value(copies: usize, per: usize) -> Vec<u8> {
+    let values: Vec<u8> = pb(1, &[]).repeat(per);
+    let any: Vec<u8> = pb(5, &values).repeat(copies);
+    let kv = [pb(1, b"k"), pb(2, &any)].concat();
+    let span = [pb(1, &[1; 16]), pb(2, &[1; 8]), pb(5, b"s"), pb(9, &kv)].concat();
+    pb(1, &pb(2, &pb(2, &span)))
+}
+
+/// A field that holds one message (`AnyValue.array_value`, `ResourceSpans.resource`, ...) and comes more than once
+/// is refused with 400 before the decode (D273; the third review, item 2a): prost would merge the copies, so their
+/// lists join past `--max-list-items` while each copy is under it. No OTLP encoder sends a field twice. Before: the
+/// reviewer's request of 350 copies of 10,000 values (3,500,000 in one decoded list) got 200, and 16 of them left
+/// 1.7 GB on macOS.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_field_of_one_message_that_comes_twice_is_refused() {
+    let dir = temp("repeat-single");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let srv = Server::new(store.clone(), 16 << 20);
+    let app = srv.http();
+    let attrs: Vec<u8> = pb(1, &[]).repeat(10_000);
+    let resource_twice = pb(1, &[pb(1, &attrs).repeat(100), pb(2, &[])].concat());
+    for (what, body) in [("array_value x350", repeated_array_value(350, 10_000)), ("array_value x2", repeated_array_value(2, 6_000)), ("resource x100", resource_twice)] {
+        let r = Request::post("/v1/traces").header("content-type", "application/x-protobuf").body(Body::from(body.clone())).unwrap();
+        let resp = app.clone().oneshot(r).await.unwrap();
+        let status = resp.status();
+        let text = String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).into_owned();
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {text}");
+        assert!(text.contains("comes twice"), "{what}: {text}");
+        let (addr, stop, server) = grpc(&srv).await;
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect().await.unwrap();
+        let e = raw_export(channel, None, body, false).await.unwrap_err();
+        assert_eq!(e.code(), tonic::Code::InvalidArgument, "{what}: {e:?}");
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+    }
+    // One copy is taken.
+    let r = Request::post("/v1/traces").header("content-type", "application/x-protobuf").body(Body::from(repeated_array_value(1, 10_000))).unwrap();
+    assert_eq!(app.clone().oneshot(r).await.unwrap().status(), StatusCode::OK);
+    drop((srv, app));
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

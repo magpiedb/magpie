@@ -91,6 +91,9 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
     }
     // The items of each list of this message (every list is in a field below 16), but the spans of a scope.
     let mut items = [0u64; 16];
+    // The fields of this message that hold one message, seen so far (D273): prost merges a second copy into the
+    // first, so the lists of the copies would join past the count of each.
+    let mut single = 0u32;
     while !buf.is_empty() {
         let key = varint(&mut buf)?;
         let (field, wire) = ((key >> 3) as u32, key & 7);
@@ -109,6 +112,12 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
                             *n += 1;
                             cost.items = cost.items.max(*n);
                         }
+                    }
+                    if each.is_none() {
+                        if single & (1 << field) != 0 {
+                            return Err("a field that holds one message comes twice (no OTLP encoder sends that)");
+                        }
+                        single |= 1 << field;
                     }
                     if child == Msg::Span {
                         cost.spans += 1;
@@ -293,6 +302,14 @@ mod tests {
         // The longest list: the 3 values of the array in the attribute (the 4 spans of the scope are not a list here).
         assert_eq!(cost, Cost { spans: 4, bytes: want, items: 3 });
         assert!(protobuf(&bytes[..bytes.len() - 1]).is_err(), "a cut body");
+        // A field of one message twice (D273): prost would join the lists of the copies. Two different fields of a
+        // oneof are not that (prost keeps the last).
+        let field = |tag: u8, inner: &[u8]| [&[tag << 3 | 2, inner.len() as u8][..], inner].concat();
+        let req = |any: Vec<u8>| field(1, &field(2, &field(2, &field(9, &[field(1, b"k"), field(2, &any)].concat()))));
+        let array = field(5, &field(1, &[]));
+        assert!(protobuf(&req(array.clone())).is_ok());
+        assert_eq!(protobuf(&req([array.clone(), array.clone()].concat())).err(), Some("a field that holds one message comes twice (no OTLP encoder sends that)"));
+        assert!(protobuf(&req([array, field(6, &[])].concat())).is_ok(), "array_value, then kvlist_value");
         // The empty spans of F78: 2 bytes each, counted before any decode.
         let empty = ExportTraceServiceRequest { resource_spans: vec![ResourceSpans { scope_spans: vec![ScopeSpans { spans: vec![Span::default(); 1000], ..Default::default() }], ..Default::default() }] };
         let cost = protobuf(&empty.encode_to_vec()).unwrap();
