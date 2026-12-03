@@ -1509,6 +1509,10 @@ impl FastWeight {
                     }
                     if time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
                         for (which, column) in p.iter().enumerate() {
+                            if !w.meter.pay(Prim::Offsets, crate::prim::OFFSETS) {
+                                return Ok(None);
+                            }
+                            w.meter.tank.read(crate::prim::READ_OFFSETS);
                             let n = column.index.value_row_ids(doc).len();
                             if !w.meter.pay(Prim::Values, values(n)) || !room_in(self, &mut w.meter, &mut runs, n) {
                                 return Ok(None);
@@ -1542,6 +1546,10 @@ impl FastWeight {
             let seg = &self.searcher.segment_readers()[run.seg as usize];
             let Some(cols) = cols_of(&self.part.ask, self.reader(), seg, &mut w.meter.tank)? else { return Ok(None) };
             let o = &cols.o[run.which as usize];
+            if !w.meter.pay(crate::prim::Prim::Offsets, crate::prim::OFFSETS) {
+                return Ok(None);
+            }
+            w.meter.tank.read(crate::prim::READ_OFFSETS);
             let n = o.index.value_row_ids(run.doc).len();
             if !self.map_room(w, |w| (w.pieces.len(), w.pieces.capacity()), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>()) || !self.work_room(w, n * 8) || !w.meter.pay(crate::prim::Prim::Values, crate::prim::values(n)) {
                 return Ok(None);
@@ -1783,10 +1791,12 @@ fn values_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> std
     let mut i = 1;
     let (Some(_), Some(_), Some(_), Some(rows)) = (vint(b, &mut i), vint(b, &mut i), vint(b, &mut i), vint(b, &mut i)) else { return Ok(None) };
     Ok(match b[0] {
-        0 | 1 => Some((0, 1, b[0])),
+        0 | 1 => Some((0, 16, b[0])),
+        // The open of a blockwise-linear column decodes for each block a line (two VInts) and a bit width, then walks
+        // the blocks again (`blockwise_linear.rs`, `load`): 4 steps a block (B3 of the review of 2026-12-03: 1 before).
         2 => {
             let blocks = rows.div_ceil(512);
-            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))
+            Some((2 * blocks as usize * BLOCK_BYTES, 16 + 4 * blocks, 2))
         }
         _ => None,
     })
@@ -1800,8 +1810,9 @@ fn optional_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> s
     let head = fs.slice(at..end.min(at + 10)).read_bytes()?;
     let mut i = 0;
     let Some(docs) = vint(head.as_slice(), &mut i) else { return Ok(None) };
+    // Each block meta decoded and its entry written (`deserialize_optional_index_block_metadatas`): 2 steps a block.
     let blocks = docs.div_ceil(65_536) + 1;
-    Ok(Some((3 * blocks as usize * META_BYTES, blocks)))
+    Ok(Some((3 * blocks as usize * META_BYTES, 8 + 2 * blocks)))
 }
 
 /// The preflight of one numeric column (D196). Ok(None): DECLINED (a layout this does not know); nothing was opened.
@@ -1889,9 +1900,10 @@ fn look_all(seg: &SegmentReader, tank: &mut crate::prim::Tank, declined: &mut bo
     let ff = seg.fast_fields();
     let mut looks = Vec::with_capacity(7);
     for name in kept_names() {
-        if !tank.pay(crate::prim::Prim::ColumnOpen, 64 + 2 * crate::prim::DICT_BLOCK + name.len() as u64) {
+        if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {
             return Ok(None);
         }
+        tank.read(crate::prim::READ_DIRECTORY);
         match look_column(ff, name)? {
             Some(l) => looks.push(l),
             None => {
@@ -2002,6 +2014,10 @@ pub(crate) fn pos_blocks(ask: &Ask, state: &ReaderState, index: &tantivy::Index,
     };
     let which = if field == fs.input { 0 } else { 1 };
     let slice = p.slices[which].as_ref().ok_or_else(|| internal("a term with positions in a text field whose segment has no positions file"))?;
+    if !meter.pay(crate::prim::Prim::Head, crate::prim::HEAD) {
+        return Ok(None);
+    }
+    meter.tank.read(crate::prim::READ_HEAD);
     Ok(Some(crate::prim::pos_blocks(slice, info)?))
 }
 

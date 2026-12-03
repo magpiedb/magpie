@@ -1048,7 +1048,7 @@ pub mod testing {
     }
     /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
     /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
-    pub fn fuel_reads(store: &super::Store) -> [u64; 2] {
+    pub fn fuel_reads(store: &super::Store) -> [u64; 5] {
         let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
         last.map(|f| f.reads()).unwrap_or_default()
     }

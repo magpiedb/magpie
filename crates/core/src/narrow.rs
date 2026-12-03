@@ -244,7 +244,7 @@ impl NarrowWeight {
         if trace_key.as_ref().is_some_and(|t| !fw.grow(m, t.len())) {
             return Ok(Err(stop_of(m)));
         }
-        let mut ids = Ids { col: None, longest: None, known: std::collections::HashMap::new() };
+        let mut ids = Ids { col: None, blocks: None, known: std::collections::HashMap::new() };
         // 4. Each part, on the candidates left: a part holds when its input or its output holds.
         for (pi, part) in self.n.parts.iter().enumerate() {
             if cands.is_empty() {
@@ -266,7 +266,17 @@ impl NarrowWeight {
                     reader.count(crate::fast::N_TESTED, (which == 0) as u64);
                     // A pointer in the field: a recipe that is not its own run (D150). VALUES of r and p.
                     let (r, p) = (&cols.r[which], &cols.p[which]);
-                    let (nr, np) = (r.index.value_row_ids(d).len(), p.index.value_row_ids(d).len());
+                    // The offsets of each column, paid before they are read (B3 of the review of 2026-12-03).
+                    if !m.pay(Prim::Offsets, prim::OFFSETS) {
+                        return Ok(Err(Stop::Fuel));
+                    }
+                    m.tank.read(prim::READ_OFFSETS);
+                    let nr = r.index.value_row_ids(d).len();
+                    if !m.pay(Prim::Offsets, prim::OFFSETS) {
+                        return Ok(Err(Stop::Fuel));
+                    }
+                    m.tank.read(prim::READ_OFFSETS);
+                    let np = p.index.value_row_ids(d).len();
                     if !m.pay(Prim::Values, prim::values(nr) + prim::values(np)) {
                         return Ok(Err(Stop::Fuel));
                     }
@@ -368,22 +378,28 @@ fn stop_of(m: &Meter) -> Stop {
 struct Ids {
     /// The column `trace_id` of the segment: not kept (D196), opened for this query, its open charged by its bytes.
     col: Option<tantivy::columnar::StrColumn>,
-    longest: Option<usize>,
+    /// The blocks of its dictionary, from their headers (`prim::dict_blocks`): (the largest once decompressed, their
+    /// count). Read once for the call, before the first text of an ordinal.
+    blocks: Option<(u64, u64)>,
     known: std::collections::HashMap<u64, String>,
 }
 
 impl Ids {
     fn of(&mut self, fw: &FastWeight, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<&str>> {
         if self.col.is_none() {
-            let ff = seg.fast_fields();
-            let mut bytes = 64 + 2 * prim::DICT_BLOCK;
-            for h in ff.dynamic_column_handles(f::TRACE_ID)? {
-                bytes += prim::column_open(h.num_bytes().get_bytes());
-            }
-            if !m.pay(Prim::ColumnOpen, bytes) {
+            // The column found by its name in the directory (paid before: B3 of the review of 2026-12-03), then
+            // opened from that handle (no second look-up), its open paid by its bytes.
+            if !m.pay(Prim::Directory, prim::directory(f::TRACE_ID.len())) {
                 return Ok(Err(Stop::Fuel));
             }
-            self.col = Some(ff.str(f::TRACE_ID)?.ok_or_else(|| tantivy::TantivyError::InternalError("a segment with spans has trace ids".into()))?);
+            m.tank.read(prim::READ_DIRECTORY);
+            let handle = seg.fast_fields().dynamic_column_handles(f::TRACE_ID)?.into_iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str);
+            let Some(handle) = handle else { return Err(tantivy::TantivyError::InternalError("a segment with spans has trace ids".into())) };
+            if !m.pay(Prim::ColumnOpen, prim::column_open(handle.num_bytes().get_bytes())) {
+                return Ok(Err(Stop::Fuel));
+            }
+            let tantivy::columnar::DynamicColumn::Str(col) = handle.open()? else { return Err(tantivy::TantivyError::InternalError("the column of trace ids is not a string column".into())) };
+            self.col = Some(col);
         }
         let trace = self.col.as_ref().expect("opened");
         if !m.pay(Prim::Value, prim::VALUE) {
@@ -393,30 +409,34 @@ impl Ids {
         if self.known.contains_key(&ord) {
             return Ok(Ok(&self.known[&ord]));
         }
-        let longest = match self.longest {
-            Some(l) => l,
+        let (content, blocks) = match self.blocks {
+            Some(b) => b,
             None => {
+                // The headers of the dictionary's blocks, paid by its bytes before they are read (no entry is read:
+                // the KEYS walk of every entry, charged by the compressed bytes, is gone).
                 let dict = trace.dictionary();
-                if !m.pay(Prim::Keys, prim::keys(dict.num_bytes().get_bytes())) {
+                if !m.pay(Prim::Blocks, prim::blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {
                     return Ok(Err(Stop::Fuel));
                 }
-                let mut l = 0;
-                let mut s = dict.stream()?;
-                while s.advance() {
-                    l = l.max(s.key().len());
+                let b = prim::dict_blocks(dict.sstable_slice.read_bytes()?.as_slice());
+                // The buffer that each text decompresses its block into (Tantivy's, one at a time): reserved once.
+                if !fw.grow(m, b.0 as usize) {
+                    return Ok(Err(stop_of(m)));
                 }
-                *self.longest.insert(l)
+                *self.blocks.insert(b)
             }
         };
-        if !m.pay(Prim::Text, prim::text(longest)) {
+        if !m.pay(Prim::Text, prim::text(content, blocks)) {
             return Ok(Err(Stop::Fuel));
         }
-        // The text (at most the longest id) and its entry in the map: reserved before they are made.
-        if !fw.grow(m, longest) || !fw.map_entry(m, self.known.len(), self.known.capacity(), std::mem::size_of::<(u64, String)>()) {
+        // The text (an id lies in one block) and its entry in the map: reserved before they are made.
+        let content = content as usize;
+        if !fw.grow(m, content) || !fw.map_entry(m, self.known.len(), self.known.capacity(), std::mem::size_of::<(u64, String)>()) {
             return Ok(Err(stop_of(m)));
         }
-        let mut id = String::with_capacity(longest);
+        let mut id = String::with_capacity(content);
         trace.ord_to_str(ord, &mut id)?;
+        id.shrink_to_fit();
         Ok(Ok(self.known.entry(ord).or_insert(id)))
     }
 }

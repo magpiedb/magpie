@@ -60,7 +60,6 @@ pub(crate) enum Prim {
     Value,
     Values,
     Text,
-    Keys,
     Match,
     Sort,
     Grow,
@@ -68,6 +67,14 @@ pub(crate) enum Prim {
     Step,
     ColumnOpen,
     Composite,
+    /// The look-up of a column by its name in the columnar's directory (`dynamic_column_handles`).
+    Directory,
+    /// The two offsets of a multi-valued column at a document (`value_row_ids`).
+    Offsets,
+    /// The head of a term's positions range (a VInt: the count of its bitpacked blocks).
+    Head,
+    /// The walk of the block headers of a dictionary.
+    Blocks,
 }
 
 /// `⌈log2(n + 1)⌉`: the most compares of a binary search in `n` entries, but one.
@@ -108,12 +115,77 @@ pub(crate) fn values(n: usize) -> u64 {
     2 * 64 + n as u64
 }
 
-pub(crate) fn text(longest: usize) -> u64 {
-    64 + DICT_BLOCK + longest as u64
+/// The two offsets of a multi-valued column at a document (`value_row_ids`: the rank in its optional index and two
+/// start offsets, each a VALUE). `values_for_doc` reads them again: VALUES has them in its charge too.
+pub(crate) const OFFSETS: u64 = 2 * VALUE;
+
+/// The head of a term's positions range: a VInt of at most 10 bytes.
+pub(crate) const HEAD: u64 = 16;
+
+/// The look-up of a column by name in the columnar's directory (an sstable): the blocks that hold the name (at most
+/// two), each decompressed (at most `DICT_BLOCK` and one entry: a header, the name, its address) and decoded.
+pub(crate) fn directory(name: usize) -> u64 {
+    64 + 4 * (DICT_BLOCK + 64 + 2 * name as u64)
 }
 
-pub(crate) fn keys(dict_bytes: u64) -> u64 {
-    dict_bytes + 64
+/// The walk of the block headers of a dictionary of `bytes` (`dict_blocks`): a block is at least 6 bytes (a length,
+/// a mode byte, data), and its header is at most 23 bytes read (the length, the mode, a zstd frame header).
+pub(crate) fn blocks(bytes: u64) -> u64 {
+    64 + 24 * bytes.div_ceil(6)
+}
+
+/// TEXT: the text of one ordinal of a dictionary of `blocks` blocks whose largest block is `content` bytes once
+/// decompressed (`dict_blocks`): the block found by a binary search of the index (`BlockAddrStore`: the store
+/// blocks, then at most 128 addresses), decompressed, then decoded up to the ordinal (each header and suffix once).
+pub(crate) fn text(content: u64, blocks: u64) -> u64 {
+    64 + 8 * (bits(blocks) + 8) + 3 * content
+}
+
+/// The blocks of a dictionary (its `sstable_slice`), read from their headers only: (the largest block once
+/// decompressed, the count of blocks). A block is a u32 length (the data and the mode byte), a mode byte (1: zstd)
+/// and its data (tantivy-sstable 0.27 `block_reader.rs` `read_block`); a zstd block's size is the content size of its
+/// frame header, or 1 MiB when the frame does not give it (the room that `read_block` reserves then).
+pub(crate) fn dict_blocks(data: &[u8]) -> (u64, u64) {
+    let (mut at, mut largest, mut blocks) = (0usize, 0u64, 0u64);
+    while at + 4 <= data.len() {
+        let len = u32::from_le_bytes(data[at..at + 4].try_into().expect("4 bytes")) as usize;
+        if len <= 1 || at + 4 + len > data.len() {
+            break;
+        }
+        let body = &data[at + 5..at + 4 + len];
+        let size = match data[at + 4] {
+            1 => frame_content_size(body).unwrap_or(1 << 20),
+            _ => body.len() as u64,
+        };
+        largest = largest.max(size);
+        blocks += 1;
+        at += 4 + len;
+    }
+    (largest, blocks)
+}
+
+/// The content size of a zstd frame from its header (RFC 8878, 3.1.1.1): None when the frame does not give it.
+fn frame_content_size(b: &[u8]) -> Option<u64> {
+    if b.len() < 5 || b[..4] != [0x28, 0xB5, 0x2F, 0xFD] {
+        return None;
+    }
+    let fhd = b[4];
+    let (fcs_flag, single) = (fhd >> 6, (fhd >> 5) & 1 == 1);
+    let dict_len = [0, 1, 2, 4][(fhd & 3) as usize];
+    let at = 5 + usize::from(!single) + dict_len;
+    let len = match (fcs_flag, single) {
+        (0, false) => return None,
+        (0, true) => 1,
+        (1, _) => 2,
+        (2, _) => 4,
+        _ => 8,
+    };
+    let f = b.get(at..at + len)?;
+    let mut v = 0u64;
+    for (i, x) in f.iter().enumerate() {
+        v |= (*x as u64) << (8 * i);
+    }
+    Some(if len == 2 { v + 256 } else { v })
 }
 
 /// For each place of the requirement with the fewest places, a binary search in each other requirement's places.
@@ -143,13 +215,21 @@ pub(crate) fn composite(fields: usize) -> u64 {
     64 + 4 * fields as u64
 }
 
+/// The kinds of reads that `Tank::read` counts: a cursor opened, positions read, a column found in the directory,
+/// the offsets of a multi-valued column at a document, the head of a term's positions range.
+pub(crate) const READS: usize = 5;
+pub(crate) const READ_DIRECTORY: usize = 2;
+pub(crate) const READ_OFFSETS: usize = 3;
+pub(crate) const READ_HEAD: usize = 4;
+
 /// The fuel of one public call (`Ask`): steps, and what was spent.
 pub(crate) struct Fuel {
     left: AtomicU64,
     spent: AtomicU64,
-    /// The reads of Tantivy the call did, counted AT the read (cursors opened, positions read): a read before its
-    /// charge shows as more reads than paid charges (`testing::fuel_reads`).
-    reads: [AtomicU64; 2],
+    /// The reads of Tantivy the call did, counted AT the read (cursors opened, positions read, a column found in
+    /// the directory, the offsets of a multi-valued column, the head of a positions range): a read before its charge
+    /// shows as more reads than paid charges (`testing::fuel_reads`).
+    reads: [AtomicU64; READS],
     /// `testing::fuel_log`: every charge, in order.
     log: Option<Mutex<Vec<(Prim, u64)>>>,
 }
@@ -163,9 +243,9 @@ impl Fuel {
         self.spent.load(Relaxed)
     }
 
-    /// (cursors opened, positions read) by the call.
-    pub(crate) fn reads(&self) -> [u64; 2] {
-        [self.reads[0].load(Relaxed), self.reads[1].load(Relaxed)]
+    /// The reads of the call, one count for each kind (`READ_*`).
+    pub(crate) fn reads(&self) -> [u64; READS] {
+        std::array::from_fn(|i| self.reads[i].load(Relaxed))
     }
 
     pub(crate) fn log(&self) -> Vec<(Prim, u64)> {
@@ -197,8 +277,8 @@ impl Tank {
         self.fuel.is_some()
     }
 
-    /// A read of Tantivy happened (0: a cursor opened, 1: positions read): counted at the read.
-    fn read(&self, i: usize) {
+    /// A read of Tantivy happened (`READ_*`): counted at the read.
+    pub(crate) fn read(&self, i: usize) {
         if let Some(f) = &self.fuel {
             f.reads[i].fetch_add(1, Relaxed);
         }
@@ -470,6 +550,11 @@ mod tests {
         let col = b.add_u64_field("c", FAST);
         let _ = col;
         let id = b.add_text_field("id", STRING | FAST);
+        // A column whose values jitter around a line (blockwise-linear: a line in each block of 512 values), and an
+        // optional column (a value on one document of three): the work of their opens (B3 of the review of
+        // 2026-12-03).
+        let jit = b.add_u64_field("jit", FAST);
+        let opt = b.add_u64_field("opt", FAST);
         let index = Index::create_in_ram(b.build());
         let mut writer: IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();
         const N: u32 = 30_000;
@@ -499,6 +584,10 @@ mod tests {
             }
             for v in 0..(d % 4) {
                 docu.add_u64(col, (d as u64) * 10 + v as u64);
+            }
+            docu.add_u64(jit, d as u64 * 1_000 + (d as u64 * 7_919) % 997);
+            if d % 3 == 0 {
+                docu.add_u64(opt, d as u64 * 5);
             }
             writer.add_document(docu).unwrap();
         }
@@ -610,20 +699,49 @@ mod tests {
         let handle = ff.dynamic_column_handles("c").unwrap().pop().unwrap();
         let vals = c.values.num_vals() as u64;
         assert!(column_open(handle.num_bytes().get_bytes()) >= vals.div_ceil(512), "COLUMN OPEN under its blocks");
-        // TEXT and KEYS: no block of the dictionary of a string column passes 4,000 bytes and one key.
+        // The charge of the preflight (D196) against the work of the open in the pinned source: a blockwise-linear
+        // column decodes, for each block of 512 values, a line (two VInts) and a bit width, then walks its blocks
+        // again (`blockwise_linear.rs`, `load`): 4 steps a block; an optional index decodes each block meta and writes
+        // its entry (`optional_index/mod.rs`, `deserialize_optional_index_block_metadatas`): 2 steps a block.
+        let jl = crate::fast::look_column(ff, "jit").unwrap().expect("the preflight takes the column");
+        assert_eq!(jl.codec, 2, "the jittered column is blockwise-linear");
+        let blocks = (N as u64).div_ceil(512);
+        assert!(jl.work >= 64 + 4 * blocks, "the open of a blockwise-linear column of {blocks} blocks charged {} steps, its work is {}", jl.work, 64 + 4 * blocks);
+        let ol = crate::fast::look_column(ff, "opt").unwrap().expect("the preflight takes the column");
+        assert_eq!(ol.cardinality, 1, "the column is optional");
+        let metas = (N as u64).div_ceil(65_536) + 1;
+        assert!(ol.work >= 64 + 2 * metas, "the open of an optional index of {metas} blocks charged {} steps, its work is at least {}", ol.work, 64 + 2 * metas);
+        // TEXT and BLOCKS (B3 of the review of 2026-12-03): the walk of the block headers (`dict_blocks`) finds every
+        // block, and its largest size is at least what each block holds once decompressed, counted here from the
+        // keys by the delta format (a header of one byte, or a mode byte and two VInts, and the suffix; the first key
+        // of a block keeps nothing). TEXT is then at least the work of one block: 2 x its bytes and the search.
         let ids = ff.str("id").unwrap().unwrap();
         let dict = ids.dictionary();
-        let mut longest = 0;
+        let vint = |v: u64| (u64::BITS - v.leading_zeros()).div_ceil(7).max(1) as u64;
+        let mut content: std::collections::BTreeMap<usize, u64> = Default::default();
+        let (mut prev, mut prev_block, mut longest) = (Vec::new(), None, 0);
         let mut stream = dict.stream().unwrap();
         while stream.advance() {
-            longest = longest.max(stream.key().len());
+            let key = stream.key();
+            longest = longest.max(key.len());
+            let at = dict.sstable_index.get_block_with_key(key).unwrap().byte_range.start;
+            if prev_block != Some(at) {
+                prev.clear();
+                prev_block = Some(at);
+            }
+            let keep = prev.iter().zip(key).take_while(|(a, b)| a == b).count() as u64;
+            let add = key.len() as u64 - keep;
+            *content.entry(at).or_default() += if keep < 16 && add < 16 { 1 } else { 1 + vint(keep) + vint(add) } + add;
+            prev = key.to_vec();
         }
         assert_eq!(longest, 5_000);
-        let mut stream = dict.stream().unwrap();
-        while stream.advance() {
-            let block = dict.sstable_index.get_block_with_key(stream.key()).unwrap();
-            assert!(block.byte_range.len() as u64 + 64 <= super::text(longest), "a block of {} bytes", block.byte_range.len());
+        let (largest, blocks) = super::dict_blocks(dict.sstable_slice.read_bytes().unwrap().as_slice());
+        assert_eq!(blocks, content.len() as u64, "the walk found every block");
+        for (at, c) in &content {
+            assert!(largest >= *c, "the block at {at} holds {c} bytes, the walk says at most {largest}");
+            assert!(super::text(largest, blocks) >= 2 * c + 16 + bits(blocks), "TEXT under the work of the block at {at}");
         }
+        assert!(super::blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64) >= 23 * blocks, "BLOCKS under its headers");
         // SORT, search, MATCH: the compares of this crate's loops.
         for n in [0usize, 1, 2, 3, 7, 20, 21, 32, 100, 1_000, 5_000] {
             for shape in 0..5 {
