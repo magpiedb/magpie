@@ -187,8 +187,12 @@ export const fairFields = ({ durability, durability_note, caches_off, caches_che
   if (Object.keys(rest).length) throw new Error(`fairFields: unknown keys ${Object.keys(rest)}`);
   if (disk?.disk_contract !== DISK_CONTRACT) throw new Error('fairFields: disk must come from diskFields (bench/fair-disk.mjs)');
   if (caches_checked == null) throw new Error('fairFields: caches_checked: the settings read back in the query process, or why there are none');
-  return { durability, durability_note, caches_off, caches_checked, ...disk };
+  return { durability, durability_note, caches_off, caches_checked, ...disk, ...runFields() };
 };
+
+// The run a result belongs to (review B4): bench/fair-manifest.mjs accepts a result file only when it carries the run
+// id and the config hash of its own manifest (bench/run-fair.sh exports both). null outside a fair run.
+export const runFields = () => ({ fair_run: { run_id: process.env.FAIR_RUN_ID ?? null, config_sha256: process.env.FAIR_CONFIG_SHA256 ?? null } });
 
 // The answer and intermediate-result caches must be off IN THE QUERY SESSION: the harness reads the settings back and
 // calls this before the first timed query. A value that is not the one asked for stops the harness (exit 1 through the

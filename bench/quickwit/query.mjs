@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
 import { snapshot, diskFields, namedFiles, variantPaths } from '../fair-disk.mjs';
+import { cacheHits } from './metrics.mjs';
 
 const [mode, profile, variant, ...args] = process.argv.slice(2);
 if (!['load', 'query'].includes(mode) || !profile || variant !== 'default') throw new Error('usage: query.mjs <load|query> <profile> default [...]');
@@ -225,10 +226,13 @@ finishQueries(queries); // every Q1..Q8 has a record and a status (bench/fair.mj
 // component_name "partial_request" / "predicate": quickwit-storage/src/metrics.rs at v0.9.3) must show no hit: a hit means a
 // warm time came from a cache, and the run fails here (no result file).
 const version = (await getJson('/api/v1/version').catch(() => null))?.build?.version ?? null; // a missing fact is null, never invented
-const metrics = await (await fetch(`${HOST}/metrics`)).text();
+const mres = await fetch(`${HOST}/metrics`).catch(() => null);
+const metrics = mres ? await mres.text() : '';
 const cacheLines = metrics.split('\n').filter(l => /^quickwit_cache_\w+\{[^}]*component_name="(partial_request|predicate)"/.test(l));
-const hits = cacheLines.filter(l => /^quickwit_cache_cache_hits_total\{/.test(l)).reduce((n, l) => n + Number(l.trim().split(/\s+/).pop()), 0);
-if (!(hits === 0)) throw new Error(`quickwit: ${hits} hits of the partial-request / predicate caches during the queries: the times are not valid`);
+// Missing counters are UNKNOWN, not 0 hits (bench/quickwit/metrics.mjs, review M1): either way the run fails below,
+// after the result file is written, so the evidence is kept.
+const { hits, why: hitsWhy } = cacheHits(mres?.status ?? 0, metrics);
+if (hits !== 0) { console.error(`quickwit cache counters: ${hits === 'unknown' ? `unknown (${hitsWhy})` : `${hits} hits during the queries`}: the times are not valid`); process.exitCode = 1; }
 const after_queries = snapshot({ phase: 'after-queries', roots: [store], rules: RULES,
   published: { bytes: null, reason: 'not measured after the queries' }, boundary: BOUNDARY });
 const LANE = `server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container)`;
@@ -252,7 +256,7 @@ const out = {
     caches_off: 'searcher.partial_request_cache_capacity=0 (the leaf results of a request per split; "It can be disabled by setting the size to 0", https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md) and ' +
       'searcher.predicate_cache_capacity=0 (the matching documents per split and query AST, an intermediate-result cache, default 256 MB: quickwit/quickwit-search/src/leaf_cache.rs at v0.9.3), both in bench/quickwit/node.yaml; ' +
       'a capacity of 0 admits no entry (quickwit/quickwit-storage/src/cache/base_cache.rs). Fast-field and split-footer caches stay on (data caches).',
-    caches_checked: { config_before_queries: cachesRead, cache_hits_after_queries: hits, counters_after_queries: cacheLines },
+    caches_checked: { config_before_queries: cachesRead, cache_hits_after_queries: hits, ...(hitsWhy ? { cache_hits_unknown_because: hitsWhy } : {}), counters_after_queries: cacheLines },
     disk: diskFields([ingest.after_load, after_queries], { bytes: ingest.disk_bytes,
       note: 'du -sk (allocated KiB x 1024) of qwdata/indexes/spans after the load: the split files and metastore.json of the index, not the rest of the data_dir' }),
   }),
