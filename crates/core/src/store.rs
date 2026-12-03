@@ -1053,6 +1053,10 @@ pub mod testing {
         last.map(|f| f.reads()).unwrap_or_default()
     }
     pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
+        fuel_log_all(store).into_iter().filter(|(p, _)| p != "Room").collect()
+    }
+    /// The log of the last call with its reservations too (`Room`, bytes, not a charge), in order.
+    pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {
         let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
         last.map(|f| f.log().into_iter().map(|(p, n)| (format!("{p:?}"), n)).collect()).unwrap_or_default()
     }

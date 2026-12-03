@@ -84,7 +84,8 @@ fn the_dictionary_of_trace_ids_is_charged_its_work() -> Result<()> {
     testing::log_fuel(&st, true);
     let before = testing::fast_counts(&st);
     assert_eq!(st.count(&f)?, 2);
-    let log = testing::fuel_log(&st);
+    // The charges and the reservations (`Room`), in order.
+    let log = testing::fuel_log_all(&st);
     testing::log_fuel(&st, false);
     let n = testing::fast_counts(&st);
     assert!(n[15] > before[15] && n[22] > before[22], "the direct path ran and tested a span with a pointer by holds");
