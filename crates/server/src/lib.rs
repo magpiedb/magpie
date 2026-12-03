@@ -4,6 +4,7 @@
 
 mod api;
 pub mod auth;
+mod redact;
 pub mod genai;
 pub mod import;
 pub mod tenants;
@@ -275,6 +276,7 @@ fn ingest(store: &Store, req: ExportTraceServiceRequest, caps: genai::Caps) -> R
     store.upsert(spans).map_err(write_failure)?;
     let refused = reasons.len() as i64;
     let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
+    let message = redact::scrub(&message, false); // the reasons quote nothing; a new one that does is caught here
     Ok((refused, message))
 }
 
@@ -296,14 +298,14 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         "application/x-protobuf" | "application/protobuf" => false,
         "application/json" => true,
         _ => {
-            let msg = format!("content-type must be application/x-protobuf or application/json, got {content_type:?}");
+            let msg = "content-type must be application/x-protobuf or application/json";
             return (StatusCode::UNSUPPORTED_MEDIA_TYPE, msg).into_response();
         }
     };
     let gzip = match header(header::CONTENT_ENCODING).as_str() {
         "" | "identity" => false,
         "gzip" => true,
-        other => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("content-encoding {other:?} is not supported; use gzip"))),
+        _ => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, "this content-encoding is not supported; use gzip".into())),
     };
     let tenant = match srv.no_writes().and_then(|()| tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes()))) {
         Ok(t) => t,
@@ -317,7 +319,7 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         .blocking(tenant, true, move |store| {
             let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
             let req = if json {
-                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {e}")))?
+                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
             } else {
                 ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?
             };
@@ -360,6 +362,7 @@ struct RpcStatus {
 }
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
+    let message = if status.is_client_error() { redact::scrub(&message, false) } else { message };
     let code = match status {
         StatusCode::SERVICE_UNAVAILABLE => 14,          // UNAVAILABLE
         StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
@@ -389,13 +392,13 @@ fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
 #[tonic::async_trait]
 impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
-        let status = |(code, m): Failure| match code {
-            StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
-            StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
-            StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
-            StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
-            StatusCode::PAYLOAD_TOO_LARGE => tonic::Status::resource_exhausted(m), // no RetryInfo: do not try again
-            _ => tonic::Status::unavailable(m),
+        let status = |(code, m): Failure| match (code, if code.is_client_error() { redact::scrub(&m, false) } else { m }) {
+            (StatusCode::BAD_REQUEST, m) => tonic::Status::invalid_argument(m),
+            (StatusCode::UNAUTHORIZED, m) => tonic::Status::unauthenticated(m),
+            (StatusCode::FORBIDDEN, m) => tonic::Status::permission_denied(m),
+            (StatusCode::METHOD_NOT_ALLOWED, m) => tonic::Status::failed_precondition(m), // read-only: do not try again
+            (StatusCode::PAYLOAD_TOO_LARGE, m) => tonic::Status::resource_exhausted(m), // no RetryInfo: do not try again
+            (_, m) => tonic::Status::unavailable(m),
         };
         let md = req.metadata();
         let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;

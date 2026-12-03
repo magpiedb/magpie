@@ -50,8 +50,10 @@ pub(crate) fn routes() -> Router<Server> {
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
+    /// A 4xx answer never quotes the request (`redact`, D262).
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        let m = if self.0.is_client_error() { crate::redact::scrub(&self.1, false) } else { self.1 };
+        (self.0, Json(serde_json::json!({ "error": m }))).into_response()
     }
 }
 
@@ -83,7 +85,7 @@ fn bad(m: String) -> ApiError {
 /// the tokio thread that has the request (F65).
 fn parse<T: DeserializeOwned + Send>(body: &[u8]) -> Result<T, ApiError> {
     let body: &[u8] = if body.iter().all(u8::is_ascii_whitespace) { b"{}" } else { body };
-    magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {e}")))
+    magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))
 }
 
 /// A route that writes takes `Content-Type: application/json` only: a form of a page of another site can send only
@@ -132,7 +134,7 @@ fn score_objects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<serde_jso
         .enumerate()
         .map(|(i, v)| match v {
             Value::Object(m) => Ok(m),
-            other => Err(D::Error::custom(format!("score {i}: expected an object, got {other}"))),
+            _ => Err(D::Error::custom(format!("score {i}: expected an object"))),
         })
         .collect()
 }
@@ -212,9 +214,9 @@ async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
     let mut q = TraceSpansQuery { trace_id: id, limit: DEFAULT_LIMIT, cursor: None };
     for pair in query.as_deref().unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         match pair.split_once('=') {
-            Some(("limit", v)) => q.limit = v.parse().map_err(|_| bad(format!("limit must be a whole number, got {v:?}")))?,
+            Some(("limit", v)) => q.limit = v.parse().map_err(|_| bad("limit must be a whole number".into()))?,
             Some(("cursor", v)) => q.cursor = Some(v.to_string()),
-            _ => return Err(bad(format!("unknown query parameter {pair:?}: the parameters are limit and cursor"))),
+            _ => return Err(bad("unknown query parameter: the parameters are limit and cursor".into())),
         }
     }
     check_limit(q.limit)?;
@@ -290,7 +292,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
             if m.get("at").is_none_or(Value::is_null) {
                 m.insert("at".into(), now.into());
             }
-            serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {e}")))
+            serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {}", crate::redact::json(&e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
@@ -303,7 +305,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
 async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
     json_only(&h)?;
     srv.no_writes()?;
-    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
+    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
 }
 

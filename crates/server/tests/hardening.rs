@@ -211,3 +211,131 @@ fn an_otlp_line_of_an_import_is_measured_too() {
     store.close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A marker in every place of a request that an error could quote back (ANU-84 item 3, D262). The text of a client
+/// can be private (a prompt, an email, a name): an answer and a log line give a fixed code, a line and column or an
+/// index, and the SHA-256 and length of what was cut out, never the text.
+const M: &str = "MARKER-7f3a@example.test";
+
+fn no_marker(what: &str, text: &str) {
+    assert!(!text.contains("MARKER") && !text.contains("7f3a") && !text.contains("∴∵"), "{what}: the text came back: {text}");
+}
+
+#[tokio::test]
+async fn an_error_never_quotes_the_request() {
+    let dir = temp("echo");
+    let (store, app) = one_store(&dir);
+    let json = Some("application/json");
+    let cases: Vec<(&str, String, Option<&str>, String)> = vec![
+        ("POST", "/v1/scores".into(), json, format!(r#"{{"scores": ["{M}"]}}"#)),
+        ("POST", "/v1/scores".into(), json, format!(r#"{{"scores": [{{"traceId": "t", "name": "q", "value": "{M}"}}]}}"#)),
+        ("POST", "/v1/scores".into(), json, format!(r#"{{"scores": [{{"traceId": "t", "name": "{M}\u001f", "value": 1}}]}}"#)),
+        ("POST", "/v1/search".into(), json, format!(r#"{{"sort": "{M}"}}"#)),
+        ("POST", "/v1/count".into(), json, format!(r#"{{"{M}": 1}}"#)),
+        ("POST", "/v1/count".into(), json, r#"{"filter": {"text": {"words": "∴∵ ∴∵"}}}"#.into()),
+        ("POST", "/v1/count".into(), json, format!(r#"{{"filter": {{"attributes": {{"{M}": [1]}}}}}}"#)),
+        ("POST", "/v1/count".into(), json, format!(r#"{{"filter": {{"attributes": {{"x": {{"{M}": 1}}}}}}}}"#)),
+        ("POST", "/v1/count".into(), json, format!(r#"{{"filter": {{"attributes": "{M}"}}}}"#)),
+        ("POST", "/v1/aggregate".into(), json, format!(r#"{{"groupBy": {{"field": "{M}"}}}}"#)),
+        ("POST", "/v1/traces/delete".into(), json, format!(r#"{{"{M}": 1}}"#)),
+        ("POST", "/v1/traces/delete".into(), json, format!(r#"{{"userId": ["{M}"]}}"#)),
+        ("POST", "/v1/traces".into(), json, format!(r#"{{"resourceSpans": "{M}"}}"#)),
+        ("POST", "/v1/traces".into(), Some("text/MARKER-7f3a"), "{}".into()),
+        ("GET", format!("/v1/traces/t/spans?{M}=1"), None, String::new()),
+        ("GET", format!("/v1/traces/t/spans?limit={M}"), None, String::new()),
+    ];
+    for (method, path, ct, body) in &cases {
+        let (status, text) = call(&app, method, path, *ct, body, &[]).await;
+        assert!(status.is_client_error(), "{path} {body}: {status} {text}");
+        no_marker(&format!("{path} {body}"), &text);
+    }
+    let (status, text) = call(&app, "POST", "/v1/traces", json, "{}", &[("content-encoding", M)]).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    no_marker("content-encoding", &text);
+    // What was cut out is named by its hash and length.
+    let (_, text) = call(&app, "POST", "/v1/scores", json, &cases[1].3, &[]).await;
+    assert!(text.contains("score 0: a value of the wrong type, expected f64 (detail sha256="), "{text}");
+    let (_, text) = call(&app, "POST", "/v1/search", json, &cases[3].3, &[]).await;
+    assert!(text.contains("at line 1 column") && text.contains("sha256="), "{text}");
+    // A refused OTLP span is named by its number in the request, not by its name.
+    let refused = format!(r#"{{"resourceSpans": [{{"scopeSpans": [{{"spans": [{{"name": "{M}"}}]}}]}}]}}"#);
+    let (status, text) = call(&app, "POST", "/v1/traces", json, &refused, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("rejectedSpans") && text.contains("span 0"), "{text}");
+    no_marker("partial success", &text);
+    // gRPC: the same partial success.
+    let srv = Server::new(store.clone(), 1 << 20);
+    let (addr, stop, server) = grpc(&srv).await;
+    let mut client = opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient::connect(format!("http://{addr}")).await.unwrap();
+    let req: opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest = magpiedb::internals::read_json(refused.as_bytes()).unwrap();
+    let p = client.export(req).await.unwrap().into_inner().partial_success.unwrap();
+    assert_eq!(p.rejected_spans, 1);
+    no_marker("gRPC partial success", &p.error_message);
+    drop(client);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    close(store, app, dir);
+}
+
+/// With keys: a tenant header that is not the key's tenant is refused without quoting it.
+#[tokio::test]
+async fn a_refused_tenant_header_is_not_quoted() {
+    let dir = temp("echo-keys");
+    let (key, line) = magpie_server::auth::new_key("acme", "read").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), line).unwrap();
+    let keys = Arc::new(magpie_server::auth::Keys::open(dir.join("keys.jsonl"), false).unwrap());
+    let tenants = Arc::new(magpie_server::tenants::Tenants::new(dir.join("tenants"), Options { durability: Durability::None, ..Options::default() }, 2).unwrap());
+    let app = Server::with_tenants(tenants.clone(), 1 << 20).with_keys(keys).http();
+    let auth = format!("Bearer {key}");
+    let (status, text) = call(&app, "POST", "/v1/count", Some("application/json"), "{}", &[("authorization", &auth), ("x-magpie-tenant", M)]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    no_marker("tenant header", &text);
+    drop(app);
+    assert!(tenants.close_all());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The problems of an import (its report on stdout, its last line on stderr) quote no line, also with `--mask`: the
+/// audit's line had a private email in `startedAt`, and the email came back in both.
+#[test]
+fn an_import_problem_never_quotes_the_line() {
+    use magpie_server::import::{self, Format, Input};
+    let dir = temp("echo-import");
+    let lines = |format| match format {
+        Format::Magpie => vec![
+            format!(r#"{{"traceId": "t", "spanId": "s", "kind": "agent_run", "startedAt": "{M}"}}"#),
+            format!(r#"{{"traceId": "{M}", "spanId": "s", "kind": "agent_run", "startedAt": 5, "endedAt": 1}}"#),
+            format!(r#"{{"{M}": 1}}"#),
+            format!(r#"{{"traceId": "t", "name": "q", "value": "{M}", "at": 1}}"#),
+        ],
+        Format::Otlp => vec![format!(r#"{{"resourceSpans": [{{"scopeSpans": [{{"spans": [{{"name": "{M}"}}]}}]}}]}}"#), format!(r#"{{"resourceSpans": "{M}"}}"#)],
+        Format::Langsmith => vec![format!(r#"{{"id": "r1", "trace_id": "r1", "name": "x", "run_type": "llm", "start_time": "{M}"}}"#)],
+    };
+    for format in [Format::Magpie, Format::Otlp, Format::Langsmith] {
+        let store = Store::open(dir.join(format.name()), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+        let text = lines(format).join("\n") + "\n";
+        let opts = import::Options::new(format, 1 << 20, dir.join("tmp"));
+        let input = Input { name: "in.ndjson".into(), reader: Box::new(std::io::Cursor::new(text.into_bytes())), bytes: None };
+        let report = import::import(&store, vec![input], &opts, &mut |_| {}).unwrap();
+        assert!(!report.first_problems.is_empty(), "{}", format.name());
+        no_marker(format.name(), &serde_json::to_string(&report).unwrap());
+        store.close().unwrap();
+    }
+    // The command, with a mask policy: stdout (the report) and stderr.
+    std::fs::write(dir.join("mask.json"), r#"{"rules": [{"builtin": "email"}]}"#).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        .args(["import", "--dir", dir.join("cli").to_str().unwrap(), "--format", "magpie", "--mask", dir.join("mask.json").to_str().unwrap(), "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(format!("{}\n", lines(Format::Magpie)[0]).as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "nothing was imported");
+    no_marker("import stdout", &String::from_utf8_lossy(&out.stdout));
+    no_marker("import stderr", &String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}

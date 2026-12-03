@@ -299,7 +299,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
         },
         Format::Otlp => {
             // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
-            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {e}"))?;
+            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
@@ -316,7 +316,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
         }
         Format::Langsmith => {
             // The plain reader: a key of a run is a key (magpiedb json.rs).
-            let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {e}"))?;
+            let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {}", crate::redact::json(&e)))?;
             let (span, scores) = langsmith::map(&run)?;
             span.validate().map_err(|e| e.to_string())?;
             for s in scores {
@@ -335,7 +335,7 @@ fn json_of<T: Serialize>(v: &T) -> String {
 /// Why a line is not a Magpie span and not a score: the error of the kind it looks like.
 fn not_magpie(line: &str, not_span: &serde_json::Error, not_score: &serde_json::Error) -> String {
     let v = match magpiedb::internals::plain_json(line) {
-        Err(e) => return format!("not JSON: {e}"),
+        Err(e) => return format!("not JSON: {}", crate::redact::json(&e)),
         Ok(v) => v,
     };
     let has = |k: &str| v.get(k).is_some();
@@ -346,11 +346,11 @@ fn not_magpie(line: &str, not_span: &serde_json::Error, not_score: &serde_json::
     } else if has("run_type") {
         "a LangSmith run, not a Magpie span: use the format langsmith".into()
     } else if has("spanId") || has("kind") || has("startedAt") {
-        format!("not a span: {not_span}")
+        format!("not a span: {}", crate::redact::json(not_span))
     } else if has("value") || has("at") {
-        format!("not a score: {not_score}")
+        format!("not a score: {}", crate::redact::json(not_score))
     } else {
-        format!("not a span ({not_span}) and not a score ({not_score})")
+        format!("not a span ({}) and not a score ({})", crate::redact::json(not_span), crate::redact::json(not_score))
     }
 }
 
@@ -365,9 +365,10 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Counts a problem, keeps the first few, and with `strict` ends the import. `line`: counted over all files.
+    /// The reason never quotes the line (D262): it goes to the report on stdout and to stderr, also with `--mask`.
     fn problem(&mut self, line: u64, reason: String) -> Result<(), Error> {
         let file = self.first_line.partition_point(|first| *first <= line) - 1;
-        let p = Problem { file: self.names[file].clone(), line: line - self.first_line[file] + 1, reason };
+        let p = Problem { file: self.names[file].clone(), line: line - self.first_line[file] + 1, reason: crate::redact::scrub(&reason, false) };
         if self.opts.strict {
             return Err(Error::BadLine(p));
         }

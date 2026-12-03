@@ -177,8 +177,8 @@ pub fn check(req: &ExportTraceServiceRequest, caps: Caps) -> Result<(), String> 
     Ok(())
 }
 
-/// Every span of one export request as Magpie spans, and one line for each span that is refused (its name and the
-/// reason). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
+/// Every span of one export request as Magpie spans, and one line for each span that is refused (its number in the
+/// request, from 0, and the reason; never its name: D262). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
 /// (`import.rs`) both call it, so a span from a file equals the span that live ingest makes from the same request.
 pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
     let (mut spans, mut refused) = (Vec::new(), Vec::new());
@@ -187,10 +187,10 @@ pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
         for ss in rs.scope_spans {
             let origin = origin.with_scope(ss.scope.as_ref());
             for s in ss.spans {
-                let name = s.name.clone();
+                let n = spans.len() + refused.len();
                 match map(s, &origin) {
                     Ok(s) => spans.push(s),
-                    Err(e) => refused.push(format!("span {name:?}: {e}")),
+                    Err(e) => refused.push(format!("span {n}: {e}")),
                 }
             }
         }
