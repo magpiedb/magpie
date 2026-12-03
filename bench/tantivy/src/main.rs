@@ -730,12 +730,19 @@ fn main() -> tantivy::Result<()> {
 mod tests {
     use super::*;
 
+    /// The test's own folder (review FB1): made at once with a random name (tempfile: mkdir that fails when the name
+    /// exists), and only that folder is removed, when it drops, also after a panic. A folder that exists is never
+    /// reused or deleted.
+    fn own_dir(case: &str) -> tempfile::TempDir {
+        tempfile::Builder::new().prefix(&format!("tantivy-bench-{case}-")).tempdir().unwrap()
+    }
+
     /// Review RB5: the load measures nothing itself: it leaves a rest plan (the named files, its pid), and
     /// bench/fair-disk.mjs `rest` measures the index only after this process has exited.
     #[test]
     fn the_load_leaves_a_rest_plan_and_measures_nothing_itself() {
-        let base = std::env::temp_dir().join(format!("tantivy-bench-rest-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base); // the test's own temp folder
+        let own = own_dir("rest");
+        let base = own.path();
         let data = base.join("data");
         fs::create_dir_all(&data).unwrap();
         let lines: Vec<String> = (0..3).map(|i| json!({
@@ -751,19 +758,41 @@ mod tests {
         assert_eq!(ing["load_pid"], json!(std::process::id()));
         let named = ing["rest"]["published"]["named_files"].as_array().expect("a rest plan with the named files");
         assert!(!named.is_empty() && named.iter().all(|f| Path::new(f.as_str().unwrap()).is_file()));
-        fs::remove_dir_all(&base).unwrap();
     }
 
     /// Review RB1: a load never deletes a folder it did not make: a folder that exists is refused and its files stay.
     #[test]
     fn a_load_never_deletes_a_folder_it_did_not_make() {
-        let base = std::env::temp_dir().join(format!("tantivy-bench-fresh-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base); // the test's own temp folder
+        let own = own_dir("fresh");
+        let base = own.path();
         let dir = base.join("store");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("sentinel"), "not yours").unwrap();
         assert!(ingest(&base.join("no-data"), &dir, "fair-lz4").is_err(), "ingest must refuse a folder that exists");
         assert!(dir.join("sentinel").is_file(), "ingest deleted a folder it did not make");
-        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Review FB1: a test never deletes a folder it did not make. Folders at the names an earlier test run could have
+    /// left (the old `tantivy-bench-<case>-<pid>`, here with this process's pid) are made by this control, with a
+    /// marker; the two tests run, and every marker is still there after their own cleanup. The control removes only
+    /// what it made.
+    #[test]
+    fn the_tests_never_delete_a_folder_they_did_not_make() {
+        struct Planted(Vec<PathBuf>);
+        impl Drop for Planted {
+            fn drop(&mut self) { for p in &self.0 { let _ = fs::remove_dir_all(p); } }
+        }
+        let mut planted = Planted(Vec::new());
+        for case in ["rest", "fresh"] {
+            let p = std::env::temp_dir().join(format!("tantivy-bench-{case}-{}", std::process::id()));
+            fs::create_dir(&p).expect("the control makes its own folder; a folder of that name exists already: remove it by hand");
+            planted.0.push(p.clone());
+            fs::write(p.join("FOREIGN"), "left by an earlier run").unwrap();
+        }
+        the_load_leaves_a_rest_plan_and_measures_nothing_itself();
+        a_load_never_deletes_a_folder_it_did_not_make();
+        for p in &planted.0 {
+            assert!(p.join("FOREIGN").is_file(), "a test deleted {}, a folder it did not make", p.display());
+        }
     }
 }

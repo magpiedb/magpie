@@ -1180,6 +1180,13 @@ fn main() -> magpiedb::Result<()> {
 mod disk_tests {
     use super::*;
 
+    /// The test's own folder (review FB1): made at once with a random name (tempfile: mkdir that fails when the name
+    /// exists), and only that folder is removed, when it drops, also after a panic. A folder that exists is never
+    /// reused or deleted.
+    fn own_dir(case: &str) -> tempfile::TempDir {
+        tempfile::Builder::new().prefix(&format!("magpie-bench-{case}-")).tempdir().unwrap()
+    }
+
     fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
         for e in fs::read_dir(dir).unwrap() {
@@ -1193,8 +1200,8 @@ mod disk_tests {
     /// rest, each inode once, a missing one gives null). Not the write log, not store.json, not meta.json.
     #[test]
     fn named_files_are_the_segment_files_only() {
-        let dir = std::env::temp_dir().join(format!("magpie-bench-named-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir); // the test's own temp folder
+        let own = own_dir("named");
+        let dir = own.path().join("store");
         let store = Store::open(&dir, Options { durability: magpiedb::Durability::Os, ..Options::default() }).unwrap();
         store.write((0..20).map(|i| Span::new("t1", format!("s{i}"), "tool_call", 1_700_000_000_000 + i)).collect::<Vec<_>>()).unwrap();
         store.commit().unwrap();
@@ -1214,7 +1221,6 @@ mod disk_tests {
         assert!(bytes < all, "L ({bytes}) must leave out the write log and the metadata of the folder ({all})");
         let plan = rest_plan(&dir).unwrap();
         assert_eq!(plan["published"]["named_files"].as_array().unwrap().len(), named.len());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A tiny data set: one trace of three spans, the 14 fields of bench/SPEC.md.
@@ -1234,9 +1240,9 @@ mod disk_tests {
     /// and bench/fair-disk.mjs `rest` measures the store only after this process has exited.
     #[test]
     fn the_load_leaves_a_rest_plan_and_measures_nothing_itself() {
-        let base = std::env::temp_dir().join(format!("magpie-bench-rest-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base); // the test's own temp folder
-        let data = tiny_data(&base);
+        let own = own_dir("rest");
+        let base = own.path();
+        let data = tiny_data(base);
         let dir = base.join("store");
         ingest(&data, &dir, "zstd9-b1048576").unwrap();
         let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json")).unwrap()).unwrap();
@@ -1244,15 +1250,14 @@ mod disk_tests {
         assert_eq!(ing["load_pid"], json!(std::process::id()), "the rest plan names the load process, so `rest` can wait for its exit");
         let named = ing["rest"]["published"]["named_files"].as_array().expect("a rest plan with the named files");
         assert!(!named.is_empty() && named.iter().all(|f| Path::new(f.as_str().unwrap()).is_file()));
-        fs::remove_dir_all(&base).unwrap();
     }
 
     /// Review RB1: a load never deletes a folder it did not make. A folder that exists (a store of another run, a kept
     /// one, anything) is refused before any change; its files stay.
     #[test]
     fn a_load_never_deletes_a_folder_it_did_not_make() {
-        let base = std::env::temp_dir().join(format!("magpie-bench-fresh-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base); // the test's own temp folder
+        let own = own_dir("fresh");
+        let base = own.path();
         let (dir, no_data) = (base.join("store"), base.join("no-data"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("sentinel"), "not yours").unwrap();
@@ -1264,6 +1269,29 @@ mod disk_tests {
             assert!(r.is_err(), "{what} must refuse a folder that exists");
             assert!(dir.join("sentinel").is_file(), "{what} deleted a folder it did not make");
         }
-        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Review FB1: a test never deletes a folder it did not make. Folders at the names an earlier test run could have
+    /// left (the old `magpie-bench-<case>-<pid>`, here with this process's pid) are made by this control, with a marker;
+    /// the three tests run, and every marker is still there after their own cleanup. The control removes only what it made.
+    #[test]
+    fn the_tests_never_delete_a_folder_they_did_not_make() {
+        struct Planted(Vec<std::path::PathBuf>);
+        impl Drop for Planted {
+            fn drop(&mut self) { for p in &self.0 { let _ = fs::remove_dir_all(p); } }
+        }
+        let mut planted = Planted(Vec::new());
+        for case in ["named", "rest", "fresh"] {
+            let p = std::env::temp_dir().join(format!("magpie-bench-{case}-{}", std::process::id()));
+            fs::create_dir(&p).expect("the control makes its own folder; a folder of that name exists already: remove it by hand");
+            planted.0.push(p.clone());
+            fs::write(p.join("FOREIGN"), "left by an earlier run").unwrap();
+        }
+        named_files_are_the_segment_files_only();
+        the_load_leaves_a_rest_plan_and_measures_nothing_itself();
+        a_load_never_deletes_a_folder_it_did_not_make();
+        for p in &planted.0 {
+            assert!(p.join("FOREIGN").is_file(), "a test deleted {}, a folder it did not make", p.display());
+        }
     }
 }

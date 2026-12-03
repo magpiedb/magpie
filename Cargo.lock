@@ -1270,6 +1270,7 @@ dependencies = [
  "serde_json",
  "tantivy",
  "tantivy-fst",
+ "tempfile",
  "zstd",
 ]
 
