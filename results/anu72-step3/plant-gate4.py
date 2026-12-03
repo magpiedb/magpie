@@ -108,12 +108,12 @@ BUGS = [
     ("E19", "no-middle: the walk of D does not go over a whole piece (forward)", ALL, [
         (FAST, "                            k += 1;\n                            if k == recipe.len() {", "                            k += 1;\n                            if k == recipe.len() || k > i + 1 {")]),
     ("E20", "1e-stitch-of-seven: a stitch holds 7 positions on each side", ALL, [(PLAN, "const STITCH: u32 = 8;", "const STITCH: u32 = 7;")]),
-    ("E21", "1e-no-stitch-after-a-pointer: a seam after a pointer piece gets no stitch", ALL, [(PLAN, "        seam[i] = !glued;", "        seam[i] = !glued && own(is[i - 1]);")]),
+    ("E21", "1e-no-stitch-after-a-pointer: a seam after a pointer piece gets no stitch", ALL, [(PLAN, "\n        seam[i] = !glued;", "\n        seam[i] = !glued && own(is[i - 1]);")]),
     ("E22", "1e-stitches-with-no-gap: the slots of the stitches are 16 positions apart (two stitches touch)", ALL, [
-        (PLAN, "let slot = (n - 1 - i) as u32 * SLOT_POSITIONS + SLOT_POSITIONS / 2;", "let slot = (n - 1 - i) as u32 * 16 + 8;")]),
-    ("E23", "stay-table-without-gaps: the ends of the own pieces (o_in, o_out) leave out the gap", ALL, [(PLAN, "            base += tokenizer::GAP as u64;", "            base += 0;")]),
+        (PLAN, "\n        let slot = (n - 1 - i) as u32 * SLOT_POSITIONS + SLOT_POSITIONS / 2;", "\n        let slot = (n - 1 - i) as u32 * 16 + 8;")]),
+    ("E23", "stay-table-without-gaps: the ends of the own pieces (o_in, o_out) leave out the gap", ALL, [(PLAN, "\n            base += tokenizer::GAP as u64;", "\n            base += 0;")]),
     ("E24", "1e-seam-by-the-numbers-only: two pointers whose numbers follow each other are glued, with no look at GLUED", ALL, [
-        (PLAN, "number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued)", "number[i] == number[i - 1] + 1")]),
+        (PLAN, "\n            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued)", "\n            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1")]),
     ("E25", "1e-stitch-from-its-first-word", ALL, None, "no code: the store's stitch takes words by their positions (plan.rs), never from the first word of a piece"),
     ("E26", "stay-output-numbers-from-first", ALL, None, "no code: the store has one counter of numbers for both texts of a span (plan.rs `next`), no number of the output from the first of the input"),
     ("E27", "1e-variant-owner-lists, 1e-anchor-in-the-first-trace-only, 1e-anchor-of-a-trace-in-one-segment", ALL, None,
