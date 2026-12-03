@@ -177,3 +177,59 @@ fn every_buffer_of_the_direct_path_and_the_matcher_is_reserved() -> Result<()> {
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
     Ok(())
 }
+
+/// The texts of trace ids (a key that is not a trace id: the direct path reads the id of each candidate with a
+/// pointer from the dictionary of `trace_id`) are reserved too: 50 traces of one user, each id 3,000 bytes long and
+/// each with a pointer, so the direct path holds 50 texts of 3,000 bytes. The smallest direct budget with which it
+/// answers with no stop must cover them (150,000 bytes).
+#[test]
+fn the_texts_of_trace_ids_are_reserved() -> Result<()> {
+    let dirs = [dir("ids-on"), dir("ids-off")];
+    let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..opts.clone() })?, Store::open(&dirs[1], Options { pieces: false, ..opts })?];
+    let history = words("hist", 600);
+    let mut spans = Vec::new();
+    for t in 0..50 {
+        let trace = format!("{}{t:03}", "x".repeat(3_000));
+        for (i, input) in [history.clone(), format!("{history}more words")].into_iter().enumerate() {
+            let mut s = sp(&trace, &format!("c{i}"), 1_000 * t + i as i64, &input, "an answer");
+            s.user_id = Some("u".into());
+            spans.push(s);
+        }
+    }
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    let [on, off] = &stores;
+    // A fuel that pays every step: the 50 owner maps of a call pass the fuel of the code, and this test is of room.
+    testing::narrow_fuel(on, 1 << 40);
+    let f = Filter { user_id: Some("u".into()), text: Some(Text::phrase("histw10 histw11 histw12")), ..Default::default() };
+    assert_eq!(on.count(&f)?, off.count(&f)?, "warm");
+    let before = testing::fast_counts(on);
+    on.count(&f)?;
+    let n = since(on, before);
+    assert!(n[DIRECT] > 0 && n[22] >= 50, "the direct path tested 50 spans with a pointer by holds: {n:?}");
+    let (mut lo, mut hi) = (0usize, 4 << 20);
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        testing::direct_budget(on, mid);
+        let before = testing::fast_counts(on);
+        assert_eq!(on.count(&f)?, off.count(&f)?, "a budget of {mid}: the answer");
+        if since(on, before)[NO_ROOM] > 0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    testing::direct_budget(on, 0);
+    testing::narrow_fuel(on, 0);
+    assert!(hi >= 50 * 3_000, "the direct path answered with a budget of {hi} bytes: its 50 texts of trace ids (150,000 bytes) were not all reserved");
+    let [a, b] = stores;
+    a.close()?;
+    b.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
