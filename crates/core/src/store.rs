@@ -1004,8 +1004,8 @@ pub mod testing {
     /// The pointer writer (ANU-72 change 3b-2; docs/DESIGN-PIECES.md 3.4, 3.5, 3.7, 4.3): what it did in this
     /// process, one number per name of `PIECE_NAMES`. Counts, not times. `piece_counts` gives the same numbers for one
     /// store.
-    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 25] = [const { std::sync::atomic::AtomicU64::new(0) }; 25];
-    pub const PIECE_NAMES: [&str; 25] = [
+    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 24] = [const { std::sync::atomic::AtomicU64::new(0) }; 24];
+    pub const PIECE_NAMES: [&str; 24] = [
         "texts cut and planned with the table of their trace and hour",
         "texts with a pointer",
         "new pieces",
@@ -1030,9 +1030,8 @@ pub mod testing {
         "bytes of the texts kept",
         "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)",
         "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id",
-        "texts of an upsert with the hash of the old text, not kept: the span moved to another hour",
     ];
-    pub fn piece_counts(store: &super::Store) -> [u64; 25] {
+    pub fn piece_counts(store: &super::Store) -> [u64; 24] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
@@ -1302,7 +1301,7 @@ struct Writer {
     /// `testing::TABLE_LIMIT`, else `plan::TABLE_LIMIT`.
     table_limit: usize,
     /// `testing::piece_counts`.
-    planned: Arc<[std::sync::atomic::AtomicU64; 25]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1476,14 +1475,15 @@ impl Writer {
                         }
                         // 3.6, point 1: ONE old version, in this hour, with its piece part known, of a trace that
                         // shares, the option on (the guard of the numbers ran before: 3.5, step 1). Each of its texts
-                        // with own pieces whose new text is cut is a candidate. The texts with the hash of an old
-                        // text that cannot keep their part are counted by why (two copies, another hour).
+                        // with own pieces whose new text is cut is a candidate. A text with the hash of the text of
+                        // one of two or more copies is counted. (A text in another hour has another hash: the hour is
+                        // in the identity of a piece, 3.3.)
                         if let (Some(tables), true) = (&p.tables, on) {
-                            for (old_hour, parts) in &lost {
+                            for (old_hour, parts) in lost.iter().filter(|_| copies > 1 || row2) {
                                 for w in (0..2).filter(|w| parts[*w].1 > 0) {
-                                    if cuts[w].as_deref().is_some_and(|c| tables.text(*old_hour, parts[w].0) == Some(c.hash)) && (copies > 1 || row2 || *old_hour != hour) {
-                                        self.planned[if copies > 1 || row2 { 23 } else { 24 }].fetch_add(1, Relaxed);
-                                        testing::PIECES_DONE[if copies > 1 || row2 { 23 } else { 24 }].fetch_add(1, Relaxed);
+                                    if cuts[w].as_deref().is_some_and(|c| tables.text(*old_hour, parts[w].0) == Some(c.hash)) {
+                                        self.planned[23].fetch_add(1, Relaxed);
+                                        testing::PIECES_DONE[23].fetch_add(1, Relaxed);
                                     }
                                 }
                             }
@@ -1591,7 +1591,7 @@ impl Writer {
                         // 3.5, steps 4 to 8, for each cut text: planned with the table of the trace and hour, or
                         // whole (a trace that does not share, a PLAIN hour, the option off).
                         let mut plans: [Option<Planned>; 2] = [None, None];
-                        let mut counts = [0u64; 25];
+                        let mut counts = [0u64; 24];
                         // A kept text first (3.6): the entries of its own pieces then say that their bytes are this
                         // span's, before a new text of the span is planned (a pointer to the span itself is no POINTED).
                         let order = if trials[1].is_some() && trials[0].is_none() { [1, 0] } else { [0, 1] };
@@ -3255,7 +3255,7 @@ pub struct Store {
     /// `testing::owner_counts`: the resolver of owners of the reads of the store, of its writer and of its scan.
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
-    planned: Arc<[std::sync::atomic::AtomicU64; 25]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3501,7 +3501,7 @@ impl Store {
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
-        let planned: Arc<[std::sync::atomic::AtomicU64; 25]> = Arc::default();
+        let planned: Arc<[std::sync::atomic::AtomicU64; 24]> = Arc::default();
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {

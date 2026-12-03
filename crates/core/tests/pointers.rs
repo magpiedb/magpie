@@ -948,7 +948,7 @@ fn a_text_is_not_kept_with_two_copies() -> Result<()> {
 /// Planted bug "a text is kept over an hour line" (gate 3c, 3.6: the pieces are of the old hour). The identity of a
 /// piece has its hour, so the hash of a text in another hour differs; a test hook (`testing::PIECE_HASH`) gives
 /// every piece a hash of its bytes alone, so the text has one hash in both hours. O, which P points to, is written
-/// again with the same input one hour later: not kept (counted), its old hour is a hard case and rebuilt; P reads right.
+/// again with the same input one hour later: not kept, its old hour is a hard case and rebuilt; P reads right.
 #[test]
 fn a_text_is_not_kept_over_an_hour_line() -> Result<()> {
     fn hook(b: &[u8]) -> Option<u128> {
@@ -964,7 +964,7 @@ fn a_text_is_not_kept_over_an_hour_line() -> Result<()> {
     both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, "")], false)?;
     both(&stores, &[sp("t", "O", HOUR + 1_000, &a, "later")], true)?;
     let c = testing::piece_counts(&stores[0]);
-    assert_eq!((c[20], c[24], c[16], testing::rebuild_counts(&stores[0])[1]), (0, 1, 1, 1), "another hour: not kept, the old hour rebuilt: {c:?}");
+    assert_eq!((c[20], c[16], testing::rebuild_counts(&stores[0])[1]), (0, 1, 1), "another hour: not kept, the old hour rebuilt: {c:?}");
     assert_eq!(stores[0].get_span("t", "P")?.map(|s| s.input), Some(p));
     check(&stores, "over an hour line", &[Text::phrase("aw3 aw4"), Text::words("later"), Text::prefix("pw2")])?;
     close(stores, dirs)
@@ -989,5 +989,30 @@ fn a_trace_that_does_not_share_keeps_no_text() -> Result<()> {
     both(&stores, &[sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
     assert_eq!((testing::piece_counts(&stores[0])[20], testing::piece_counts(&stores[0])[10]), (0, 4), "the same texts again: whole, nothing kept");
     check(&stores, "a trace that does not share", &[Text::phrase("taskw3 taskw4"), Text::words("donew7"), Text::prefix("latew7")])?;
+    close(stores, dirs)
+}
+
+/// 3.6: a failed trial loses its old run, and the trial of the other text runs again. S's output repeats its input
+/// (pointers to the span itself). In ONE batch S is written again with an input of the same hash but other bytes (a
+/// test hook: the hash of a piece is of its bytes in small letters) and the same output. The input's trial fails (the
+/// old text is in memory: the bytes are compared); its run is lost; the output's trial, which passed before, now
+/// fails too (its pointers named that run): both are planned again. The texts and the invariants hold.
+#[test]
+fn a_failed_trial_runs_the_other_again() -> Result<()> {
+    fn hook(b: &[u8]) -> Option<u128> {
+        Some(b.iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, x| (h ^ x.to_ascii_lowercase() as u128).wrapping_mul(0x0000000001000000000000000000013B)))
+    }
+    let x = words("a", 900);
+    let x2 = x.replacen("aw1 ", "Aw1 ", 1);
+    let out = format!("{x}{}", words("s", 40));
+    assert!(x2 != x && cut_pieces(&x2).len() == cut_pieces(&x).len(), "the same cut, other bytes");
+    testing::PIECE_HASH.set(Some(hook));
+    let made = two("trial-again", &manual());
+    testing::PIECE_HASH.set(None);
+    let (stores, dirs) = made?;
+    both(&stores, &[sp("t", "S", 1_000, &x, &out), sp("t", "S", 1_000, &x2, &out)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[20], c[22], c[16]), (0, 2, 0), "both trials failed (the output's in the second round), no hard case: {c:?}");
+    check(&stores, "a failed trial and the other again", &[Text::phrase("aw2 aw3"), Text::words("Aw1"), Text::prefix("sw3")])?;
     close(stores, dirs)
 }
