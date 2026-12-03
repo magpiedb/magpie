@@ -349,7 +349,8 @@ fn profile() {
 /// Not a test: the cold cases of F77 on COPIES of two stores of one data set (the test writes and merges them): the
 /// filters of `SEARCH_DUMP` (one kind) on each store, warm; on a read-only store opened next to the writer, the first
 /// pass after a commit and a refresh, then warm; four calls at once (each of 4 threads counts every filter 5 times);
-/// the first pass after a merge (the writer closed, which merges, and opened again). The counts of every pass are
+/// the first pass after a merge (`purge_deleted` after a delete of one trace); the first pass after a close and a
+/// read-only open. The counts of every pass are
 /// compared, store with pieces against store without. Rough clocks (a direction); the JSON has no text of the data.
 ///
 /// `COLD_ON=<copy, pieces> COLD_OFF=<copy, no pieces> COLD_QUERIES=<file> COLD_OUT=<file>
@@ -399,15 +400,27 @@ fn cold() {
             }
         });
         row.insert("four calls at once, us a query (wall time / all counts)".into(), json!(t.elapsed().as_secs_f64() * 1e6 / (20 * filters.len()) as f64));
-        // A merge: the writer closes (it merges its segments) and opens again.
-        let before = w.segments().unwrap().iter().filter(|x| x.index == "spans").count();
-        w.close().unwrap();
-        let w = Store::open(&dir, Options { read_only: true, ..Default::default() }).unwrap();
-        let after = w.segments().unwrap().iter().filter(|x| x.index == "spans").count();
+        // A merge: the trace of the first filter is deleted on both stores and `purge_deleted` writes the segments
+        // that hold it again (new segment ids), then the first pass on the writer. (`close` does not merge: the
+        // first version of this test took a close and an open for a merge, and its segment ids did not change.)
+        let ids = |st: &Store| -> Vec<String> { st.segments().unwrap().into_iter().filter(|x| x.index == "spans").map(|x| x.id).collect() };
+        let before = ids(&w);
+        let gone = filters.iter().find_map(|f| f.trace_id.clone()).expect("a filter with a trace id");
+        w.delete_trace(&gone).unwrap();
+        w.commit().unwrap();
+        w.purge_deleted().unwrap();
+        let after = ids(&w);
         let (cold, c) = pass(&w);
         seen.push(c);
-        row.insert("segments before and after the merge".into(), json!([before, after]));
-        row.insert("first pass after a merge and an open us".into(), json!(cold));
+        row.insert("span segments before and after the merge, and of them new".into(), json!([before.len(), after.len(), after.iter().filter(|x| !before.contains(x)).count()]));
+        row.insert("first pass after a merge us".into(), json!(cold));
+        row.insert("then warm us, after the merge".into(), json!(pass(&w).0));
+        // A fresh open: the writer closes and a read-only store opens; every segment is new to its reader state.
+        w.close().unwrap();
+        let w = Store::open(&dir, Options { read_only: true, ..Default::default() }).unwrap();
+        let (cold, c) = pass(&w);
+        seen.push(c);
+        row.insert("first pass after a close and an open us".into(), json!(cold));
         row.insert("then warm us".into(), json!(pass(&w).0));
         row.insert("fast counts".into(), json!(testing::FAST_NAMES.iter().zip(testing::fast_counts(&w)).filter(|x| x.1 > 0).map(|(n, v)| json!([n, v])).collect::<Vec<_>>()));
         answers.push(seen);
