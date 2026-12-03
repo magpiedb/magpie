@@ -1180,14 +1180,17 @@ impl FastWeight {
             w.maps.insert(key.clone(), Arc::new(map));
         }
         let map = w.maps[&key].clone();
-        if !w.anchors.contains_key(&key) {
+        // The index holds the places of ONE word: its key is the trace hour AND that word (A1 of the review of
+        // 2026-12-03: one work serves both text fields, and each field chooses its own anchor).
+        let akey = (key.0, key.1, self.part.of[anchor] as u16);
+        if !w.anchors.contains_key(&akey) {
             let Some(index) = self.anchor_index(w, &map, self.part.of[anchor])? else { return Ok(None) };
-            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64), Arc<Vec<(u64, u32)>>)>()) || !self.work_room(w, key.0.capacity()) {
+            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64, u16), Arc<Vec<(u64, u32)>>)>()) || !self.work_room(w, akey.0.capacity()) {
                 return Ok(None);
             }
-            w.anchors.insert(key.clone(), Arc::new(index));
+            w.anchors.insert(akey.clone(), Arc::new(index));
         }
-        let index = w.anchors[&key].clone();
+        let index = w.anchors[&akey].clone();
         let o_star = self.part.words[anchor].0 as i64;
         for (ri, v) in runs.iter().enumerate() {
             let run = cut::run_of(*v);
@@ -1551,8 +1554,9 @@ impl Meter {
 pub(crate) struct DWork {
     pub(crate) meter: Meter,
     maps: HashMap<(String, i64), Arc<Vec<OwnRun>>>,
-    /// For each trace hour: the places of the anchor in its pieces, sorted by piece (`anchor_index`).
-    anchors: HashMap<(String, i64), Arc<Vec<(u64, u32)>>>,
+    /// For each trace hour and anchor word (its index in the part's words): the places of the word in the pieces
+    /// of the trace hour, sorted by piece (`anchor_index`).
+    anchors: HashMap<(String, i64, u16), Arc<Vec<(u64, u32)>>>,
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
     cursors: HashMap<(u32, u8, u16), Option<crate::prim::Cursor>>,
@@ -1567,7 +1571,7 @@ impl DWork {
     fn allocated(&self) -> usize {
         table(self.maps.capacity(), size_of::<((String, i64), Arc<Vec<OwnRun>>)>())
             + self.maps.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<OwnRun>()).sum::<usize>()
-            + table(self.anchors.capacity(), size_of::<((String, i64), Arc<Vec<(u64, u32)>>)>())
+            + table(self.anchors.capacity(), size_of::<((String, i64, u16), Arc<Vec<(u64, u32)>>)>())
             + self.anchors.iter().map(|(k, v)| k.0.capacity() + v.capacity() * size_of::<(u64, u32)>()).sum::<usize>()
             + table(self.pieces.capacity(), size_of::<((u32, DocId, u8), Vec<(u32, u32)>)>())
             + self.pieces.values().map(|v| v.capacity() * 8).sum::<usize>()
