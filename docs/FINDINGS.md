@@ -5097,3 +5097,70 @@ One more fault, found by an old S3 test after the first code of the door: `a_fol
 ### Limits
 
 One machine (macOS, APFS), busy. No power cut was made: the flush order of a restore is noted by a test hook, not proved on a drive. The probe object of `prepare` is deleted at once, so no test sees where it comes (its place is by reading the code). `open_on` reads the record only where its span folder has one: a folder of a bucket has none, and there the two payloads are the door. The fixtures are of this build, not of a release tag: before release 1 a change of `SCHEMA_VERSION` makes them again (D255). Not measured: the time of an open with the door (it reads the record, both `meta.json` of about 24 KB each, and the names of the store folder and of `wal/`, which the open reads again after it).
+
+## F79. Pieces, build step 3, gate 3d: a trace that was not in the cache learns its table again, and a second import rewrites no hour
+
+**Status: BUILT, TESTED and COUNTED. Times: direction only** (other builders shared this machine all day: no time is in the files kept here; the seconds below are read from logs). Date: 2026-12-03. Base: `main` at `36b4888`. Branch `t3/gate-3d`. Design: `docs/DESIGN-PIECES.md` "Gate 3d", revision 2 (after the re-check of 3c). Decisions D246 to D249, D280, D281. One machine (macOS, Apple silicon).
+
+**In plain words.** After gate 3c a text that did not change keeps its piece numbers, but only while the writer knows the trace from memory. After a restart, or when a trace had left the writer's memory, or on a second import, the trace did not share: every update of a span that others point to rewrote its hour whole, without pointers. A second import of `small` rewrote 88% of the trace hours. Now the writer reads such a trace from the store at its first write of a commit and learns its table again. A second import of `small` now rewrites no hour, keeps the texts, and its export is the export with pieces off.
+
+**The paper design first (revision 2, the re-check of 3c, items 1 and 2).** (1) The load never makes an hour PLAIN: `Hour::Plain` means "rebuilt or dirty", and `Tables::lose` proves a loss there with no look, so a long whole text next to an owner and its pointers must not make its hour PLAIN (D280; the re-check's sequence is `a_mixed_hour_after_a_reopen`). (2) The load has four phases and publishes only in the last: admission from columns with a projection of the memory, the identities from the stored own values one document at a time, the recipes walked from their runs (never kept as a list), publish (D281). The memory estimate of revision 1 (38 bytes an entry) is replaced from the measured layout: 165 to 335 bytes an entry, 10 to 21 MiB for a trace at the table limit (D249, an estimate; the cache's weight is not a byte bound: gate 6).
+
+**What was built.**
+
+| Part | Where | What it does |
+|---|---|---|
+| The load | `crates/core/src/load.rs` | A: one look of the trace in each segment of the last commit's searcher, the facts from columns with their piece parts from `p_*`, the counts, refusal over the limits (the weighted cache, the table limit, 4 Mi recipe numbers, 32 MiB projected). B: the stored documents with own pieces, one at a time: an entry for each own value (`hasher.piece` with the hour of the document), GLUED from the gap bits, the hash of each own-only text; refusal over 64 MiB of own text or on a doubt. C: the recipes from their runs: POINTED for a number of another document (none for the document's own, D159), the hash of each text with a recipe (`PieceHasher::text_of`). A refused load leaves nothing |
+| The call | `store.rs` `Writer::load`, at the first write of a commit to a trace with no table (not new, not reset, not stale, option on, `next_piece > 0`, not in a replay) | the facts into the cache (with `Facts::summary`, as the commit does for a trace not in the cache), the tables into the pending trace, the projection into `uncommitted_bytes` |
+| The table from the index | `plan.rs` `Tables::hour`, `learn`, `id`, `point`, `learn_text` | every hour with a live document gets a table, never PLAIN; `by_id` to the lowest live own number |
+| Counts and a hook | `testing::PIECE_NAMES` 24 to 30; `testing::LOAD_LIMITS` | traces loaded, refused over a limit, refused on a doubt, documents read, bytes hashed, recipe numbers, pieces learned |
+| Tools | `magpie-bench hours`, `reimport` (seconds and segments of each pass), `PIECES=1 bench/import/run.sh` | the trace hours that end whole; the second import through the server with its exports against the pieces-off direct load |
+
+**The tests, and how each failed before.** "Before" is planted bug 0 of 3d (no load: the code of `main`). Every test has a control store with pieces off and checks I1 to I3 on what the index says (`tests/pointers.rs`).
+
+| Test | Before (bug 0) | Now |
+|---|---|---|
+| 13 new tests in `tests/pointers.rs`: `row_1_after_a_reopen_with_a_load`, `a_reopen_then_the_parent_pattern_keeps` (in hour 3), `a_second_import_rebuilds_no_hour`, `a_mixed_hour_after_a_reopen` (the re-check's sequence: an unchanged owner kept, a changed pointed owner one rebuild, an hour move one rebuild), `an_owner_after_its_pointer_in_the_index`, `a_pointer_to_the_span_itself_loads_without_pointed`, `texts_of_pointers_only_load`, `a_large_recipe_is_refused`, `a_refused_load_leaves_nothing` (a refusal after entries were made, then a write, then a reopen), `a_trace_over_the_table_limit_is_not_loaded`, `many_traces_under_a_small_weighted_cache`, `a_trace_that_left_the_cache_loads_again`, `a_loaded_gap_is_no_glued_pair` | FAILED: all 12 that were there when bug 0 was planted (14 tests of `pointers.rs` with two older ones whose rule changes, and `model_cut`); `a_loaded_gap_is_no_glued_pair` came later, for bug 3 | pass |
+| Five tests of 3b-2 and 3c whose rule gate 3d changes on purpose: `a_chat_reads_back_and_holds_the_invariants` (after a reopen the old trace loads: no whole text), `uncached_plain_trace_shares_again_only_when_it_fits` (renamed: a trace that fits the weighted cache again shares again), `row_2_after_a_reopen` and `a_trace_that_does_not_share_keeps_no_text` (the path of a trace that does not share, now through a refused load: `refusing`), `pieces.rs` `next_piece_survives_a_reopen` (an old trace after a reopen takes numbers) | their old assertions fail with the load, as intended | pass, with the rule of 3d |
+| `tests/model.rs` `model_cut`: floors of loads (traces loaded at least 70, refused over a limit at least 90, documents read at least 140); the floors that loads take cases from at half of a run alone (row 2 hard 7, row 2 proved 17, whole because the trace does not share 225) | FAILED (no load) | pass: in a run alone 144 traces loaded, 185 refused (the small trace caches of the seeds), 283 documents read; one reopen in four of a cut seed writes whole texts with pieces off, so mixed hours are loaded too |
+| `cut::tests` (the hash of a text from an iterator is the hash from a slice) | (new function) | pass |
+
+**Planted bugs** (`results/planted-bugs-anu72-step3.jsonl`, step "3d": `results/anu72-step3/plant-3d.py`, in a scratch copy; runs `pointers`, `model` (`model_cut`), `unit`). 12 bugs: the design's list, the error of revision 1, and 0. **All 12 caught**; bugs 3 and 4 were NOT caught in the first round and got a test each, then were caught in a second round: 3 (GLUED set for every own pair: no test had a loaded owner with a gap between its own runs; `a_loaded_gap_is_no_glued_pair`), 4 (an identity made with hour 0: every load test wrote in hour 0; `a_reopen_then_the_parent_pattern_keeps` moved to hour 3).
+
+| n | Bug | Caught by |
+|---|---|---|
+| 0 | no load (the code before gate 3d) | 14 tests of `pointers.rs`, `model_cut` |
+| 1 | POINTED not set from the recipes of other documents | `a_mixed_hour_after_a_reopen`, `an_owner_moves_to_another_hour`, `row_1_after_a_reopen_with_a_load`, `model_cut` |
+| 2 | POINTED set for a pointer inside one document | `a_pointer_to_the_span_itself_loads_without_pointed` |
+| 3 | GLUED set for every own pair (gaps ignored) | `a_loaded_gap_is_no_glued_pair` (second round) |
+| 4 | the identity of a loaded piece with another hour than its document's | `a_reopen_then_the_parent_pattern_keeps` (second round) |
+| 5 | a deleted document is loaded | `an_owner_after_its_pointer_in_the_index`, `model_cut` |
+| 6 | a refused load leaves what it made (published before phase D) | `a_refused_load_leaves_nothing` |
+| 7 | the table limit not checked | `a_trace_over_the_table_limit_is_not_loaded` |
+| 8 | the facts loaded with no piece part | 9 tests of `pointers.rs`, `model_cut` |
+| 9 | the hash of a text with a recipe not made | `a_second_import_rebuilds_no_hour` |
+| 10 | the end bytes left out of the hash of a loaded text | 4 tests of `pointers.rs` |
+| 11 | an hour with a whole text made PLAIN by the load (the error of revision 1) | `a_mixed_hour_after_a_reopen`, `a_refused_load_leaves_nothing`, `uncached_plain_trace_shares_again_only_when_it_fits`, `model_cut` |
+
+The planted bugs of 3b-2 and of D170 again on this code (the sharing rule of `Writer::apply` changed): RESULT_3B2_D170_3C
+
+**The counts (pieces on), before (`main` at `36b4888`: gate 3c, no load) and after.** `small`: 809,982 spans, 873,324,343 bytes of input and output text, 90,524 trace hours. Files: `results/anu72-step3/counts-3d/` (`counts-3d.sh`; counts and bytes only).
+
+| Run | | trace hours rebuilt (end PLAIN) | documents written by rebuilds | text written again whole | texts kept | traces loaded / refused | load work |
+|---|---|---:|---:|---:|---:|---:|---|
+| second import of `small` (`magpie-bench reimport`, pass 2: every span upserted again in time order after a reopen) | before | 79,507 (87.8%) | 735,634 (0.908 per upsert) | 814.6 MB (93.3%) + 103,629 texts whole (66.5 MB) | 0 | — | — |
+| | after | **0** | **0** | **0** | 828,029 (750.9 MB) | 90,000 / 0 | 623,065 documents read, 592.9 MB of own text hashed, 444,859 recipe numbers, 1,068,581 pieces learned |
+| the live scenario of `small` with a reopen after half of the upserts | before | 23 | 166 | 0.16 MB + 1,320 texts whole (1.9 MB) | 329,003 | — | — |
+| | after | **0** | **0** | **0** | 329,457 | 182 / 0 | 759 documents read, 0.69 MB hashed |
+| `bench/import/run.sh small` with `PIECES=1` (`magpie-server import --pieces` of the shuffled export, then the same file a second time into the same store; `magpie-bench hours`) | after | trace hours that end whole: 0 of 90,524 after the import and 0 after the second import (90,503 hold a piece; 21 have no long text) | | | | | |
+| | before | trace hours that end whole: 0 after the import (a new store: every trace shares), and 90,503 of 90,524 (99.98%) after the second import: no hour holds a piece any more | | | | | |
+
+**Stop rule of gate 3d: not hit.** The trace hours that end whole on a second import: 0% (rule: 5%; before 87.8%). The time of the second import (direction only, two runs of each on a busy machine): pass 2 of `reimport` took 165.9 s and 121.9 s after, against 174.7 s and 110.5 s before (0.95 and 1.10; rule: 1.5); the second import through the server took 132.4 s after (one run), against 215.1 s and 459.9 s before (two runs; `/usr/bin/time` in the logs of `run.sh`). The main session times it on a quiet machine.
+
+**Exports and answers.** After both imports through the server the export of the store with pieces is the export of the direct load with pieces off (`run.sh` compares sorted lines by sha256: equal after the first import and after the second); its 8 checks are right.
+
+**Store bytes after a second import vary with the merges at the close.** The first run of the after-code ended pass 2 with 9 segments and 1,359,799,725 bytes; a second run of the same code ended with 2 segments, 0 dead documents and 510,753,682 bytes (`reimport-small-after-run2.json`); the before-code ended twice with 6 segments, 48,136 dead documents and 567.9 MB. The extra bytes of the first run are dead documents that merges had not removed when the store closed (the live span count was right in all runs); this is no rule of the load, and one run is no measure of bytes here.
+
+**What differs from the design.** (1) The tests are in `tests/pointers.rs` (D164). (2) The read cost is counted (documents read, bytes hashed, recipe numbers, pieces learned) but not timed. (3) The refusals are not remembered: a refused trace tries again at the next commit's first write (phase A reads columns only). (4) `magpie-bench hours` reads every stored span (`testing::pieces_of`): a measurement tool, not a part of the store.
+
+**Limits.** One machine, busy: every time here is direction only. The second import and the restart are of `small` only (synthetic text, written in random time order, F28). The memory of a load is projected and bounded, not measured with an allocator (D249: OPEN). The cache's weight is not a byte bound (an entry counts an eighth of a span, a third to a sixth of its estimated bytes): gate 6. The P3 of the re-check of 3c (the hook `testing::PIECE_HASH` is reachable in a release build) is not changed here: it goes to the list of later hardening (ANU-81).
