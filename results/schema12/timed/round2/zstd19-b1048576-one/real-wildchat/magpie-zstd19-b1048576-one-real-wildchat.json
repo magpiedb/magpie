@@ -1,0 +1,194 @@
+{
+  "cut_texts": false,
+  "disk_bytes": 556294105,
+  "engine": "magpie",
+  "ingest_seconds": 67.754028667,
+  "ingest_spans_per_sec": 6707.276437147716,
+  "live": null,
+  "mask": null,
+  "one_segment": {
+    "merge_seconds": 6.210319416,
+    "segments_before": {
+      "spans": 7,
+      "traces": 6
+    }
+  },
+  "open_ms": 1.2260000000000002,
+  "peak_rss_bytes": 1046577152,
+  "pieces": false,
+  "profile": "real-wildchat",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.10270800000000001,
+      "note": "count=16",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.00925,
+        0.0052499999999999995,
+        0.006125,
+        0.005458,
+        0.005125,
+        0.005125,
+        0.003208
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.8704999999999999,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.522625,
+        0.503417,
+        0.488166,
+        0.501958,
+        0.499167,
+        0.48883399999999994,
+        0.491708
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.04125,
+      "note": "count=87; Text::phrase on input OR output",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.015083,
+        0.011666,
+        0.010750000000000001,
+        0.010125,
+        0.009791,
+        0.009415999999999999,
+        0.009334
+      ]
+    },
+    "Q4": {
+      "cold_ms": 1.013334,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 105676; run 1: first trace 1.819 ms, slowest 1.819 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.6020840000000001,
+        0.582542,
+        0.580792,
+        0.5695,
+        0.592375,
+        0.574125,
+        0.575834
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.827334,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.5754170000000001,
+        0.56875,
+        0.556125,
+        0.5518339999999999,
+        0.548666,
+        0.540042,
+        0.5483750000000001
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.700708,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.650292,
+        0.632958,
+        0.6421250000000001,
+        0.665875,
+        0.6768329999999999,
+        0.654042,
+        0.6497090000000001
+      ]
+    },
+    "Q7": {
+      "cold_ms": 0.025792,
+      "note": "count=0; find_traces with 2 any_span filters",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.009833,
+        0.008917,
+        0.0085,
+        0.0085,
+        0.008333,
+        0.008417,
+        0.008457999999999999
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.008916,
+      "note": "count=0",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.004208,
+        0.003583,
+        0.003541,
+        0.003542,
+        0.003458,
+        0.003375,
+        0.003417
+      ]
+    }
+  },
+  "raw_bytes": 899301207,
+  "runs_per_query": 8,
+  "segments": 1,
+  "settings": "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 14 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false; after each load both indexes merged into one segment (variant -one, not in the ingest time) (variant zstd19-b1048576-one), heap 268435456 bytes (core default). Doc store: zstd level 19, blocks of 1048576 bytes. Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 1.23 ms. Peak RSS of the ingest process: 1046577152 bytes.",
+  "spans": 454445,
+  "variant": "zstd19-b1048576-one",
+  "version": "0.1.0",
+  "writer_counts": {
+    "owners": {
+      "bytes put together": 0,
+      "cache misses: owner documents read": 0,
+      "column visits": 0,
+      "owner documents asked for": 0,
+      "pointer-piece occurrences": 0,
+      "texts put together through owners": 0
+    },
+    "pieces": {
+      "bytes of the texts written whole because the hour is PLAIN": 0,
+      "bytes of the texts written whole because the trace does not share": 0,
+      "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+      "hard cases, row 1 (an old version with its piece part known)": 0,
+      "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+      "new pieces": 0,
+      "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+      "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+      "pointer pieces": 0,
+      "seams": 0,
+      "stitches": 0,
+      "stored previews": 0,
+      "texts cut and planned with the table of their trace and hour": 0,
+      "texts with a pointer": 0,
+      "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+      "texts written whole because the hour is PLAIN": 0,
+      "texts written whole because the option is off or the numbers ran out": 0,
+      "texts written whole because the trace does not share": 0,
+      "upserts": 0,
+      "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+    },
+    "rebuilds": {
+      "bytes put together": 0,
+      "column visits": 0,
+      "documents given to the index and then deleted by a rebuild": 0,
+      "documents written by a rebuild: a pending span, read back by its reference": 0,
+      "documents written by a rebuild: the copy of a committed document": 0,
+      "stored documents read by a rebuild": 0,
+      "the largest pending span that a rebuild read back, in bytes of JSON": 0,
+      "trace hours marked dirty by the test hook": 0,
+      "trace hours rebuilt": 0,
+      "trace hours rebuilt in a replay": 0,
+      "writes to a dirty hour that were not given to the index": 0
+    }
+  }
+}

@@ -1,0 +1,188 @@
+{
+  "cut_texts": false,
+  "disk_bytes": 588207032,
+  "engine": "magpie",
+  "ingest_seconds": 13.413866916,
+  "ingest_spans_per_sec": 33878.7467361809,
+  "live": null,
+  "mask": null,
+  "one_segment": null,
+  "open_ms": 2.188375,
+  "peak_rss_bytes": 1125515264,
+  "pieces": false,
+  "profile": "real-wildchat",
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.19266699999999998,
+      "note": "count=16",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.019458,
+        0.021584,
+        0.015417000000000002,
+        0.014708,
+        0.01925,
+        0.017458,
+        0.018375
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.718125,
+      "note": "search(Newest, 50); ids from columns",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.545958,
+        0.524084,
+        0.5175,
+        0.559959,
+        0.481792,
+        0.512541,
+        0.507625
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.08574999999999999,
+      "note": "count=87; Text::phrase on input OR output",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.035500000000000004,
+        0.030875,
+        0.030458,
+        0.029750000000000002,
+        0.029332999999999998,
+        0.028875,
+        0.029
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.557708,
+      "note": "each value = median ms per trace over 20 traces via get_trace (all fields decoded); input+output bytes read over all traces = 105676; run 1: first trace 0.629 ms, slowest 0.641 ms; warm runs hit the doc store block cache (tantivy default)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.490791,
+        0.477417,
+        0.481416,
+        0.473667,
+        0.46879099999999996,
+        0.47116600000000003,
+        0.470334
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.878417,
+      "note": "find_traces(filter.user_id)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.723667,
+        0.7052080000000001,
+        0.731292,
+        0.754,
+        0.687959,
+        0.702709,
+        0.69475
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.422792,
+      "note": "aggregate(GroupBy::Field(Model), TotalTokens), exact integer sums",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.421458,
+        0.29050000000000004,
+        0.326458,
+        0.281083,
+        0.296583,
+        0.330667,
+        0.278375
+      ]
+    },
+    "Q7": {
+      "cold_ms": 0.089292,
+      "note": "count=0; find_traces with 2 any_span filters",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.08,
+        0.083291,
+        0.08925,
+        0.056625,
+        0.073791,
+        0.061666000000000006,
+        0.066542
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.035207999999999996,
+      "note": "count=0",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.017458,
+        0.016375,
+        0.016334,
+        0.016084,
+        0.015875,
+        0.016292,
+        0.01575
+      ]
+    }
+  },
+  "raw_bytes": 899301207,
+  "runs_per_query": 8,
+  "segments": 7,
+  "settings": "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one, 14 commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: 1 indexing thread(s), cluster_by_trace=false (variant zstd9-b1048576), heap 268435456 bytes (core default). Doc store: zstd level 9, 1 MB blocks (default). Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): 2.19 ms. Peak RSS of the ingest process: 1125515264 bytes.",
+  "spans": 454445,
+  "variant": "zstd9-b1048576",
+  "version": "0.1.0",
+  "writer_counts": {
+    "owners": {
+      "bytes put together": 0,
+      "cache misses: owner documents read": 0,
+      "column visits": 0,
+      "owner documents asked for": 0,
+      "pointer-piece occurrences": 0,
+      "texts put together through owners": 0
+    },
+    "pieces": {
+      "bytes of the texts written whole because the hour is PLAIN": 0,
+      "bytes of the texts written whole because the trace does not share": 0,
+      "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+      "hard cases, row 1 (an old version with its piece part known)": 0,
+      "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+      "new pieces": 0,
+      "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+      "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+      "pointer pieces": 0,
+      "seams": 0,
+      "stitches": 0,
+      "stored previews": 0,
+      "texts cut and planned with the table of their trace and hour": 0,
+      "texts with a pointer": 0,
+      "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+      "texts written whole because the hour is PLAIN": 0,
+      "texts written whole because the option is off or the numbers ran out": 0,
+      "texts written whole because the trace does not share": 0,
+      "upserts": 0,
+      "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+    },
+    "rebuilds": {
+      "bytes put together": 0,
+      "column visits": 0,
+      "documents given to the index and then deleted by a rebuild": 0,
+      "documents written by a rebuild: a pending span, read back by its reference": 0,
+      "documents written by a rebuild: the copy of a committed document": 0,
+      "stored documents read by a rebuild": 0,
+      "the largest pending span that a rebuild read back, in bytes of JSON": 0,
+      "trace hours marked dirty by the test hook": 0,
+      "trace hours rebuilt": 0,
+      "trace hours rebuilt in a replay": 0,
+      "writes to a dirty hour that were not given to the index": 0
+    }
+  }
+}

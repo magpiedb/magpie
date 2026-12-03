@@ -4794,3 +4794,16 @@ On `small` the variant merges twice: after the base load (3 and 3 segments to 1 
 ### Limits
 
 One machine, busy: no time here is a result. Two data sets with few repeats (`small`, made up; `real-wildchat`, real chat); `heavy`, the `real-swe-smith` and `real-lmcache` sets were not loaded with schema 12 (the trims are per document and per field, so their share there is not known: OPEN). Main's bytes are F71's loads of the same format code, not a new load of `main` (F71's base was within 0.003% of F68's loads of the same code). The answer checks ran each query once. A store of schema 11 is refused, with no migration (D211): the way up is `export` with the old build and `magpie-server import`.
+
+**The timed options of schema 12 (2026-12-03; `results/schema12/timed/`: `plan.txt`, `run.log`, `table.md`, the 27 result files; script `results/schema12/timed-s12.sh`, report `report-s12.py`).** `main` at `1cd0e09` (schema 12), pieces off, the default `zstd9-b1048576` against `zstd19-b1048576` and `zstd19-b1048576-one`, 3 rounds with the order rotated, AC power, no build, test or other agent (`builds=0` on every START line); each load is the full `bench/magpie/run.sh` (every query 8 times, every answer checked); all 27 loads ended with 0 and every answer was right. Ratios to the default of the same round, median over the rounds (span in brackets); "load" includes the `-one` merge.
+
+| Data set | Variant | Store / default | Load / default | Peak / default | Q1 to Q8 median / default |
+|---|---|---|---|---|---|
+| `small` | zstd 19 | 0.9845 | **5.054** (4.863 to 5.190) | 1.036 | 1.021 |
+| `small` | zstd 19, one segment | 0.9671 | **5.341** | 1.032 | 1.019 |
+| `heavy` | zstd 19 | 0.9875 | **3.593** | 1.028 | 1.008 |
+| `heavy` | zstd 19, one segment | 0.9629 | **3.921** | 1.040 | 0.905 |
+| `real-wildchat` | zstd 19 | 0.9743 | **5.044** | 0.941 | 1.067 (0.966 to 1.210) |
+| `real-wildchat` | zstd 19, one segment | 0.9457 | **5.502** | 0.930 | **1.234** (1.232 to 1.375) |
+
+**What is decided (D213).** zstd 19 at write time saves 1.3% to 2.6% of the store and makes the load 3.6 to 5 times slower: far over the gate (1.10). **Not a default.** One segment per index (measured here only together with zstd 19) adds a merge of 4.4 s to 14.2 s after a load and made the queries of `real-wildchat` 1.23 times slower: **not a default** either. The bytes of non-repeating text need another way that does not pay at write time: a zstd dictionary at the default level (not measured: F71 measured the dictionary only at level 19), or a higher level only for data that no longer changes (a compaction of old segments, off the write path; not designed). Limits: one machine, one session, 3 rounds; "one segment" alone (with zstd 9) was not timed.
