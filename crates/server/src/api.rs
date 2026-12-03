@@ -47,7 +47,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/mask", get(mask_counts))
 }
 
-pub(crate) struct ApiError(StatusCode, String);
+pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -84,6 +84,16 @@ fn bad(m: String) -> ApiError {
 fn parse<T: DeserializeOwned + Send>(body: &[u8]) -> Result<T, ApiError> {
     let body: &[u8] = if body.iter().all(u8::is_ascii_whitespace) { b"{}" } else { body };
     magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {e}")))
+}
+
+/// A route that writes takes `Content-Type: application/json` only: a form of a page of another site can send only
+/// `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data` without a CORS preflight (D260).
+fn json_only(h: &HeaderMap) -> Result<(), ApiError> {
+    let ct = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if ct.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
+        return Ok(());
+    }
+    Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE, "NOT_JSON: a write needs Content-Type: application/json".into()))
 }
 
 fn check_limit(l: usize) -> Result<(), ApiError> {
@@ -269,6 +279,7 @@ async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
 }
 
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+    json_only(&h)?;
     srv.no_writes()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
@@ -290,6 +301,7 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
 /// `{"sessionId": ..}`, `{"traceIds": [..]}` or `{"filter": traceFilter}`. The answer comes after the commit: from
 /// then on no query gives the data. A tenant with no store has nothing to delete: `404`, and no folder is made.
 async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
+    json_only(&h)?;
     srv.no_writes()?;
     let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
@@ -298,6 +310,7 @@ async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> 
 /// Takes the bytes of deleted data off the disk (`Store::purge_deleted`). Answers when it is done: on a large
 /// store that can take minutes, so give the client a long timeout.
 async fn purge_deleted(State(srv): State<Server>, h: HeaderMap) -> Reply<PurgeReport> {
+    json_only(&h)?;
     srv.no_writes()?;
     Ok(Json(srv.blocking(tenant(&h)?, false, |s| s.purge_deleted()).await?.map_err(write_failure)?))
 }

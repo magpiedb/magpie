@@ -168,7 +168,7 @@ impl Server {
         // Added after the auth layer: `/healthz` and the viewer's files are public.
         let routes = routes.route("/healthz", get(|| async { "ok\n" }));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
-        routes.layer(DefaultBodyLimit::max(self.max_body)).with_state(self.clone())
+        routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site)).with_state(self.clone())
     }
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
@@ -219,6 +219,33 @@ impl Server {
             Ok(v) => v,
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
+    }
+}
+
+/// Refuses a request that a page of another site makes a browser send (D260): with no keys (or with a key the
+/// browser keeps), such a page could delete traces. Only requests that may change something: a GET, a HEAD and an
+/// OPTIONS pass, so a link from another site still opens the viewer, and a page of another site cannot read an
+/// answer anyway (no CORS header). The rule of Go's `http.CrossOriginProtection`: `Sec-Fetch-Site` (every browser
+/// since 2023) must be `same-origin` or `none`; without it, an `Origin` must name the host of the request. curl
+/// and the SDKs send neither header, and pass.
+async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::Method;
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || from_this_site(req.headers()) {
+        return next.run(req).await;
+    }
+    let m = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
+    api::ApiError(StatusCode::FORBIDDEN, m.into()).into_response()
+}
+
+fn from_this_site(h: &HeaderMap) -> bool {
+    if let Some(site) = h.get("sec-fetch-site") {
+        return matches!(site.as_bytes(), b"same-origin" | b"none");
+    }
+    let Some(origin) = h.get(header::ORIGIN).map(|o| o.as_bytes()) else { return true };
+    let authority = origin.strip_prefix(b"http://").or_else(|| origin.strip_prefix(b"https://"));
+    match (authority, h.get(header::HOST)) {
+        (Some(a), Some(host)) => a.eq_ignore_ascii_case(host.as_bytes()),
+        _ => false, // `Origin: null` (a sandboxed frame, a file), another scheme, no Host
     }
 }
 

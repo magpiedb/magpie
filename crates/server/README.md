@@ -278,6 +278,8 @@ Why LangSmith and not Langfuse, Phoenix, Opik, Helicone or MLflow: it is the one
 
 All bodies are JSON. They are the magpiedb types in their JSON shape, the same as in the Node package (`bindings/node/index.d.ts` has the types): field names are the Rust names in camelCase, and `null` is the same as a missing field. Unknown fields are refused, so a typo is a `400` that names the field, not a filter that matches everything. `testdata/query-examples.json` has examples with their answers. Every error is `{"error": "message"}` with `400` (bad request), `401` or `403` (API keys, see there), `404` or `500`. An empty body is `{}`.
 
+The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body: else `415`. With curl: `-H 'content-type: application/json'` (`-d` alone sends a form type). A request from a page of another site is refused (`403`, `CROSS_SITE`; D260): every request but `GET`, `HEAD` and `OPTIONS` must have `Sec-Fetch-Site: same-origin` (or `none`) when it has that header, else an `Origin` with the request's own host (`Host`) when it has that header. Browsers send these headers and a page cannot change them; curl, the OpenTelemetry SDKs and other programs send neither, and pass. Why: with no keys, a page of any site that a person on this machine opens could send a POST to `127.0.0.1:4318/v1/traces/delete` (seen: `200`, before this rule). With keys, the key is not sent by a browser by itself, but the rule holds the same. The rule is the one of Go's `http.CrossOriginProtection`. A proxy that changes `Host` breaks it only for browsers that send no `Sec-Fetch-Site` (before 2023).
+
 | request | body | response |
 |---|---|---|
 | `POST /v1/search` | `{filter, sort, limit, cursor, previewChars}` | `{"spans": [{traceId, spanId, startedAt}], "nextCursor": c}` |
@@ -369,6 +371,7 @@ Security:
 - Every answer of the viewer comes with `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` (no inline script, no eval, nothing from another origin, not in a frame), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`: the files, a `405` for another method on their paths, and the `404` of a path that no route has (with the viewer on, that is the server's `404` for every unknown path; it has no body).
 - The files are public, as `/healthz` is: they hold no data. Every `/v1` route keeps its rules (section "API keys"). With `--auth keys` the page asks for a key with the `read` right when the API answers `401`, keeps it in `sessionStorage` of the tab (gone when the tab closes; never in a URL, never in a cookie) and sends it as `Authorization: Bearer`. A key in a tab can be read by a script that runs in that page: the CSP and the text-only rule are what stop such a script.
 - With `--auth trusted-header`, the proxy in front sets `x-magpie-tenant`, as for any other client.
+- A page of another site cannot make the browser send a write to the server: see "Query API" (`CROSS_SITE`, D260). The viewer is on the same origin, so its requests pass.
 
 Limits: one span page of the tree is 2,000 spans; a session page draws its first 500 traces. Not tested in browsers other than Chrome (headless, on macOS).
 
@@ -676,6 +679,7 @@ Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search an
 
 - An export has no time limit and no size limit, and it holds one thread of the server while it runs (also while a slow client reads). There is no limit on the number of exports at one time.
 - No rate limit. Without `--auth keys` there is no authentication, and without `--tls-*` no TLS: then use it on a private network, or behind a proxy that does both.
+- DNS rebinding (OPEN): a page of a host name that the attacker points at `127.0.0.1` is the same origin as the server for the browser, so the cross-site rule ("Query API") lets it pass, and with no keys that page can read and write. Keys stop it (the page has no key). A list of the host names the server answers to (`Host`) would stop it without keys; not built.
 - API keys have no expiry date and no per-key limits. To revoke a key, remove its line (in effect within about 2 s).
 - One store, one directory. A second writer on the same directory is refused. With `--tenants-dir`, one store per tenant; one server per tenants folder. With `--s3`: one writer per prefix, and its own limits (section "S3").
 - Tenants: a lock is held while a tenant store opens or closes, so other tenants' first requests wait for it (ms; longer if a close waits for a merge). Each active tenant commits on its own 0.5 s timer, so commits (and disk flushes) grow with the number of tenants that write at the same time.
