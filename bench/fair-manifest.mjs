@@ -69,7 +69,9 @@ export const configHashes = () => {
 
 // The versions of the plan (review TM2), built from the lane only, never from the calling shell: each server harness's
 // image (the pin in its run.sh: IMAGE=${<VAR>:-<pin>}; the latest lane: bench/lanes/latest.env for that VAR) and the
-// LanceDB package (the repo's node_modules; the latest lane: its LANCEDB_LANE_DIR). The gate compares every result with it.
+// LanceDB package: the exact version the lane's checked-in package.json pins (the repo's; the latest lane: the one in
+// its LANCEDB_LANE_DIR), never the installed one (review FM1: a stale install must not validate itself); null when that
+// pin is not one exact version (begin then refuses a plan with LanceDB). The gate compares every result with it.
 export const plannedVersions = (lane = 'pinned') => {
   const env = lane === 'latest' ? Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'bench/lanes/latest.env'), 'utf8').matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]])) : {};
   const images = {};
@@ -78,8 +80,8 @@ export const plannedVersions = (lane = 'pinned') => {
     if (!m) throw new Error(`bench/${h}/run.sh: no IMAGE=\${<VAR>:-<pin>} line`);
     images[h] = env[m[1]] ?? m[2];
   }
-  const lance = path.join(ROOT, env.LANCEDB_LANE_DIR ?? '', 'node_modules/@lancedb/lancedb/package.json');
-  return { lane, images, lancedb: fs.existsSync(lance) ? JSON.parse(fs.readFileSync(lance, 'utf8')).version : null };
+  const pin = JSON.parse(fs.readFileSync(path.join(ROOT, env.LANCEDB_LANE_DIR ?? '', 'package.json'), 'utf8')).dependencies?.['@lancedb/lancedb'];
+  return { lane, images, lancedb: /^\d+\.\d+\.\d+$/.test(pin ?? '') ? pin : null };
 };
 
 export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data', profile) } = {}) => {
@@ -94,6 +96,8 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     inputs[f] = { bytes: st.size, mtime_ms: st.mtimeMs, ...sha256File(p) };
   }
   const { configs, config_sha256: configHash } = configHashes();
+  const versions = plannedVersions(process.env.LANE ?? 'pinned');
+  if (planned.some(s => s.startsWith('lancedb:')) && !versions.lancedb) throw new Error('begin: the lane\'s package.json pins no exact @lancedb/lancedb version');
   const m = {
     contract: 'fair-manifest-1', profile, private: isPrivate(profile), run_id: process.env.FAIR_RUN_ID ?? null,
     part: process.env.FAIR_PART ?? null, lane: process.env.LANE ?? 'pinned', started_at: new Date().toISOString(),
@@ -103,7 +107,7 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     tools: { node: process.versions.node, sqlite_in_node: process.versions.sqlite ?? null, pnpm: tryRun('pnpm', ['-v']), rustc: tryRun('rustc', ['-V']),
       chdb_python: tryRun(path.join(ROOT, 'bench/chdb/.venv/bin/python'), ['-V']), docker: tryRun('docker', ['version', '-f', '{{.Server.Version}}']) },
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh
-    versions: plannedVersions(process.env.LANE ?? 'pinned'),
+    versions,
     keep_stores: process.env.KEEP_STORES === '1',
     required_inputs: required, inputs, config_sha256: configHash, configs, planned,
   };

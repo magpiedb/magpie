@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import * as fair from './fair.mjs';
 import * as disk from './fair-disk.mjs';
 import * as step from './fair-step.mjs';
@@ -609,6 +610,49 @@ if (manifest.plannedVersions) { // [new API]
   if (saved === undefined) delete process.env.POSTGRES_IMAGE; else process.env.POSTGRES_IMAGE = saved;
 }
 
+// FM1: the planned LanceDB version is the lane's checked-in pin (its package.json), never the installed package: a stale
+// install must not validate itself. A sandbox copy of bench/ with its own package.json and node_modules; the pins are
+// the repo's (pinned 0.41.0, latest bench/lanes/latest 0.42.1), the installs are written by the test.
+{
+  const sb = sandbox(), tree = path.dirname(sb.bench), latest = path.join(sb.bench, 'lanes', 'latest');
+  fs.unlinkSync(path.join(tree, 'node_modules'));
+  fs.copyFileSync(path.join(BENCH, '..', 'package.json'), path.join(tree, 'package.json'));
+  const pinOf = d => JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).dependencies['@lancedb/lancedb'];
+  const [pin, latestPin] = [pinOf(tree), pinOf(latest)];
+  const install = (d, v) => {
+    const m = path.join(d, 'node_modules', '@lancedb', 'lancedb');
+    fs.mkdirSync(m, { recursive: true });
+    fs.writeFileSync(path.join(m, 'package.json'), JSON.stringify({ name: '@lancedb/lancedb', version: v }));
+  };
+  const sm = await import(pathToFileURL(path.join(sb.bench, 'fair-manifest.mjs')).href);
+  const refused = (lane, reported) => {
+    const r = valid('lancedb');
+    r.packages['@lancedb/lancedb'] = reported;
+    return codesOf(r, 'lancedb', ctx({ versions: sm.plannedVersions(lane) })).includes('VERSION_NOT_PLANNED');
+  };
+  install(tree, latestPin); // a stale install under the pinned lane: the harness loads and reports it
+  expect(refused('pinned', latestPin), `[red on 5e288ca] FM1: pinned lane pins ${pin}, ${latestPin} installed and reported: refused`);
+  install(tree, pin);
+  expect(!refused('pinned', pin), `CONTROL FM1: pinned lane, ${pin} installed and reported: accepted`);
+  install(latest, pin);
+  expect(refused('latest', pin), `[red on 5e288ca] FM1: latest lane pins ${latestPin}, ${pin} installed and reported: refused`);
+  install(latest, latestPin);
+  expect(!refused('latest', latestPin), `CONTROL FM1: latest lane, ${latestPin} installed and reported: accepted`);
+  // A pin that is not one exact version (a range) plans no version: a plan with LanceDB is refused at begin.
+  const pkg = JSON.parse(fs.readFileSync(path.join(tree, 'package.json'), 'utf8'));
+  pkg.dependencies['@lancedb/lancedb'] = `^${pin}`;
+  fs.writeFileSync(path.join(tree, 'package.json'), JSON.stringify(pkg));
+  const data = path.join(tree, 'in');
+  fs.mkdirSync(data);
+  for (const f of ['spans.ndjson', 'truth.json', 'q4-ref.ndjson']) fs.writeFileSync(path.join(data, f), '{}\n');
+  const lane = process.env.LANE;
+  delete process.env.LANE;
+  expect(throwsAny(() => sm.begin('p-fm1', path.join(tree, 'res'), ['lancedb:default'], { dataDir: data })), '[red on 5e288ca] FM1: a lane whose LanceDB pin is a range plans no version: begin refuses a plan with LanceDB');
+  expect(!throwsAny(() => sm.begin('p-fm1', path.join(tree, 'res'), ['sqlite:fts5-os'], { dataDir: data })), 'CONTROL FM1: the same lane without LanceDB in the plan begins');
+  if (lane !== undefined) process.env.LANE = lane;
+  sb.done('FM1');
+}
+
 // RB1: a run never reuses, takes over or deletes a store that existed before it. The real sqlite/run.sh, run by hand in
 // a sandbox copy of bench/, next to old-layout stores planted in THAT copy (TB1: mkdirSync without `recursive` refuses
 // a path that is already there, before any write).
@@ -787,14 +831,17 @@ if (manifest.plannedVersions) { // [new API]
   const sentinel = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
   const sup = spawn(process.execPath, [path.join(import.meta.dirname, 'fair-step.mjs'), '--seconds', '120', '--grace-ms', '1000', '--out', path.join(tmp, 'out'),
     '--', 'sh', '-c', `trap "" INT TERM; echo $$ > ${tmp}/leader; sleep 120`], { stdio: 'ignore' });
-  for (let i = 0; i < 100 && !fs.existsSync(path.join(tmp, 'leader')); i++) await new Promise(r => setTimeout(r, 50));
-  const leader = Number(fs.readFileSync(path.join(tmp, 'leader'), 'utf8'));
+  // The leader's pid once its line is complete: the file exists before the shell writes it, and a pid read as 0 would
+  // be this process's own group (always "alive", and the cleanup below would kill it).
+  const readLeader = () => { try { return Number(/^(\d+)\n$/.exec(fs.readFileSync(path.join(tmp, 'leader'), 'utf8'))?.[1] ?? 0); } catch { return 0; } };
+  let leader = 0;
+  for (let i = 0; i < 200 && !(leader = readLeader()); i++) await new Promise(r => setTimeout(r, 50));
   sup.kill('SIGTERM');
   const code = await Promise.race([new Promise(r => sup.on('exit', c => r(c))), new Promise(r => setTimeout(() => r('still running'), 15_000))]);
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (let i = 0; i < 40 && alive(leader); i++) await new Promise(r => setTimeout(r, 50)); // a killed leader is reaped by init a moment later
-  expect(code !== 'still running' && !alive(leader) && alive(sentinel.pid), `CONTROL M3: an interrupted step ends in the grace time, its stubborn leader gone (exit ${code})`);
-  if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} try { process.kill(-leader, 'SIGKILL'); } catch {} }
+  expect(leader > 0 && code !== 'still running' && !alive(leader) && alive(sentinel.pid), `CONTROL M3: an interrupted step ends in the grace time, its stubborn leader gone (leader ${leader}, exit ${code})`);
+  if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} if (leader > 0) try { process.kill(-leader, 'SIGKILL'); } catch {} }
   try { process.kill(sentinel.pid, 'SIGKILL'); } catch {}
   fs.rmSync(tmp, { recursive: true, force: true });
 }
