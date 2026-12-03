@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong, checkSettings, peakRssBytes, runtimeFields } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths, RULES } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fts5-os'] = process.argv.slice(2);
 const vm = /^(fts5|fts5c0)-(os|disk)$/.exec(variant);
@@ -15,19 +16,22 @@ if (!vm) throw new Error(`unknown variant ${variant} (fts5-os, fts5-disk, fts5c0
 const [, index, tier] = vm;
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const dbFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.db`);
+// Every variant has its own folder (bench/fair-disk.mjs): the store is spans.db and its -wal/-shm; the state file is next
+// to the folder, outside it.
+const { store, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+const dbFile = path.join(store, 'spans.db');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
-fs.mkdirSync(path.dirname(dbFile), { recursive: true });
 const files = [dbFile, `${dbFile}-wal`, `${dbFile}-shm`];
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 
 // Page cache and temp store: per connection (https://sqlite.org/pragma.html#pragma_cache_size: "the change only endures
 // for the current session"), so the query process sets the same budget as the load.
 const CACHE_PRAGMAS = ['cache_size = -262144', 'temp_store = MEMORY'];
-// Durability (https://sqlite.org/pragma.html#pragma_synchronous, valid for SQLite 3.50.4 that Node 24.11 bundles):
+// Durability (https://sqlite.org/pragma.html#pragma_synchronous; the SQLite is the one the running Node bundles: the result
+// file records sqlite_version(), Node's version and the compile options):
 //   os:   WAL + NORMAL: a commit is written to the WAL with no sync; "WAL mode does lose durability" across a power loss.
 //         The WAL is synced before each checkpoint and the database after it.
 //   disk: WAL + FULL: "an additional sync operation of the WAL file happens after each transaction commit"; fullfsync and
@@ -48,7 +52,9 @@ const SETTINGS = `node:sqlite (bundled SQLite). Load pragmas: ${LOAD_PRAGMAS.joi
   'Word = FTS5 MATCH on the quoted token; phrase = FTS5 phrase "a b c" (must be adjacent, in order, inside one column). No answer cache exists in SQLite to turn off.';
 
 if (mode === 'ingest') {
-  for (const f of files) fs.rmSync(f, { force: true });
+  fs.rmSync(store, { recursive: true, force: true });
+  fs.rmSync(stateFile, { force: true });
+  fs.mkdirSync(store, { recursive: true });
   const t0 = process.hrtime.bigint();
   const db = new DatabaseSync(dbFile);
   for (const p of LOAD_PRAGMAS) db.exec(`pragma ${p}`);
@@ -76,15 +82,23 @@ if (mode === 'ingest') {
   db.exec(`insert into spans_fts(spans_fts) values('rebuild')`);
   db.exec(`insert into spans_fts(spans_fts) values('optimize')`);
   db.exec('pragma optimize');
-  db.exec('pragma wal_checkpoint(TRUNCATE)');
+  // The checkpoint must have moved the whole WAL into the db file: busy = 0 and every frame checkpointed.
+  const cp = db.prepare('pragma wal_checkpoint(TRUNCATE)').get();
   const seconds = ms(t0) / 1000;
-  // live = pages in use (tables, B-tree indexes, FTS shadow tables), store = every file (db + WAL + SHM), after the checkpoint.
+  if (cp.busy !== 0 || cp.log !== cp.checkpointed) throw new Error(`wal_checkpoint(TRUNCATE) did not finish: ${JSON.stringify(cp)}`);
+  // Used pages (tables, B-tree indexes, FTS shadow tables): a diagnostic, NOT a file length (free pages are in the file).
   const page = db.prepare('pragma page_size').get().page_size;
   const used = db.prepare('pragma page_count').get().page_count - db.prepare('pragma freelist_count').get().freelist_count;
   db.close();
-  const disk = files.reduce((s, f) => s + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0);
+  const disk = files.reduce((s, f) => s + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0); // legacy disk_bytes, as before
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  fs.writeFileSync(`${dbFile}.ingest.json`, JSON.stringify({ seconds, disk, live: used * page }));
+  // The disk inventory after the load process closed the db (bench/fair-disk.mjs). L = the whole db file after the
+  // TRUNCATE checkpoint: tables, indexes, FTS shadow tables, the catalog and free pages (they are in the file).
+  const snap = snapshot({ phase: 'after-load-closed', roots: [store], rules: RULES.sqlite,
+    published: { bytes: fs.statSync(dbFile).size, exact: true, files: 1,
+      method: 'st_size of spans.db after pragma wal_checkpoint(TRUNCATE) (busy 0, every WAL frame checkpointed) and close: the whole file, free pages included',
+      cross_check: { used_page_bytes: used * page, page_size: page } } });
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, snap, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ engine: 'sqlite', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   process.exit(0);
 }
@@ -155,24 +169,28 @@ const Q = {
   },
 };
 
+// No answer cache exists in SQLite: what is read back is the page cache budget of this connection (a data cache, kept).
+const pragmas = Object.fromEntries(['cache_size', 'mmap_size', 'journal_mode', 'synchronous', 'temp_store'].map(p => [p, Object.values(rows(`pragma ${p}`)[0])[0]]));
+const caches_checked = { note: 'SQLite and FTS5 have no answer or intermediate-result cache; the page cache of the query connection is read back', ...checkSettings({ cache_size: -262144 }, pragmas, 'sqlite query connection'), ...pragmas };
 const queries = await runQueries(Q);
-const ing = JSON.parse(fs.readFileSync(`${dbFile}.ingest.json`, 'utf8'));
+const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+const after = snapshot({ phase: 'after-queries', roots: [store], rules: RULES.sqlite, published: { bytes: null, reason: 'not measured after the queries (read-only connection; the db file does not change)' } });
 const [{ v }] = rows('select sqlite_version() v');
 const compileOptions = rows('pragma compile_options').map(x => x.compile_options);
 fs.writeFileSync(resultFile(`sqlite-${variant}-${profile}.json`), JSON.stringify({
   engine: 'sqlite', variant, profile, version: `SQLite ${v} (node:sqlite, Node ${process.versions.node})`, settings: SETTINGS,
   compile_options: compileOptions,
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: tier === 'os' ? 'OS-buffered' : 'disk-synced',
     durability_note: tier === 'os'
       ? 'journal_mode=WAL, synchronous=NORMAL: a commit (every 5000 rows) is in the WAL with no sync; the WAL is synced before a checkpoint and the db after it, so the load is synced (fsync, not F_FULLFSYNC) at its final wal_checkpoint(TRUNCATE). https://sqlite.org/pragma.html#pragma_synchronous'
       : 'journal_mode=WAL, synchronous=FULL, fullfsync=1, checkpoint_fullfsync=1: the WAL is synced with F_FULLFSYNC (macOS) after each commit (every 5000 rows), and the checkpoint too. https://sqlite.org/pragma.html#pragma_synchronous #pragma_fullfsync #pragma_checkpoint_fullfsync',
     caches_off: 'SQLite and FTS5 have no answer or intermediate-result cache (none in https://sqlite.org/pragma.html or https://sqlite.org/fts5.html); prepared statements are reused (plans, not rows). Page cache stays on: cache_size=-262144 (256 MiB) in the query connection.',
-    disk_live_bytes: ing.live,
-    disk_store_bytes: ing.disk,
-    disk_note: 'live = (page_count - freelist_count) x page_size of the db file after FTS optimize and wal_checkpoint(TRUNCATE): the spans table, its 3 indexes and the FTS5 shadow tables (external content: the text is stored once). store = the lengths of the db, -wal and -shm files at that moment (= disk_bytes).',
+    caches_checked,
+    disk: diskFields([ing.snap, after], { bytes: ing.disk, note: 'lengths of the db, -wal and -shm files after the load process closed the db' }),
   }),
+  ...runtimeFields({ ingest_peak_rss_bytes: ing.ingest_peak_rss_bytes }),
   queries,
 }, null, 1));
 exitOnWrong(queries);

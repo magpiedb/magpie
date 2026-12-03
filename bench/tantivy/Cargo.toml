@@ -9,6 +9,8 @@ edition = "2021"
 tantivy = { version = "=0.27.0", features = ["zstd-compression"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# peak RSS (getrusage); already in the tree (tantivy uses it)
+libc = "0.2"
 
 [profile.release]
 debug = false

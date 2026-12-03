@@ -42,7 +42,8 @@ fi
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
-cargo build --release -p magpie-bench
+# bench/run-fair.sh builds before the first step (FAIR_PREBUILT=1): no build between two timed steps.
+[ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release -p magpie-bench
 BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/magpie-bench
 mkdir -p index "$OUT"
 if [ "$MODE" = live ]; then
