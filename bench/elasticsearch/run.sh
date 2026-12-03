@@ -10,11 +10,10 @@ case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
 IMAGE=${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:9.5.7}
-NAME=tracestore-elasticsearch
-STORE=$HERE/.data/$PROFILE-$VARIANT   # the store root; its .ingest.json and .lane.json are siblings, outside it (bench/fair-disk.mjs variantPaths)
+NAME=$(lane_name elasticsearch)   # the run id is in the name: two runs never share one
 MIB=$(lane_mib)
 HEAP=$((MIB / 2))m   # heap = half of the lane memory, the rest for Lucene's OS file cache (as before)
-export IMAGE HEAP LANE_FILE=$STORE.lane.json
+export IMAGE HEAP
 
 wait_ready() {
   for _ in $(seq 1 240); do
@@ -24,11 +23,15 @@ wait_ready() {
   echo "elasticsearch not ready" >&2; exit 1
 }
 
-lane_free_name "$NAME"
 # The store root holds the data path and the logs path of the image (the server log goes to the console in the Docker
 # image; the GC log goes to logs/). The image runs as uid 1000: both folders must be writable for it.
-rm -rf "$STORE" "$STORE.ingest.json" "$STORE.lane.json"; mkdir -p "$STORE/data" "$STORE/logs"; chmod 777 "$STORE/data" "$STORE/logs"
-trap 'lane_rm $?' EXIT
+# Ownership first, before any file or container changes (review B1, B2): the name must be free or of this run, and the
+# store's owner record is checked (bench/fair-store.mjs: a store of another live run is refused, exit 3, not touched).
+lane_free_name "$NAME"
+STORE=$(FAIR_STORE_PID=$$ node "$HERE/../fair-store.mjs" acquire "$HERE" "$PROFILE" "$VARIANT") || exit $?
+export FAIR_STORE=$STORE LANE_FILE=$STORE.lane.json
+trap lane_trap EXIT
+mkdir -p "$STORE/data" "$STORE/logs"; chmod 777 "$STORE/data" "$STORE/logs"
 docker run -d --name "$NAME" "${LANE_ARGS[@]}" -p 127.0.0.1:19200:9200 \
   -e discovery.type=single-node -e xpack.security.enabled=false -e "ES_JAVA_OPTS=-Xms$HEAP -Xmx$HEAP" \
   -e cluster.routing.allocation.disk.threshold_enabled=false \

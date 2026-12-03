@@ -33,7 +33,10 @@ case "$P" in real-*) EXTRA=0 ;; esac
 [ "$MODE" = live ] && EXTRA=0
 # The extra data of Q12..Q23: seconds, and the base files do not change (bench/SPEC.md). Made again when the truth is
 # from before Q22: extra.ndjson comes out the same, byte for byte.
+# In bench/run-fair.sh (FAIR_RUNNER=1) the inputs are made and hashed before the first step (its manifest): a harness
+# never makes or changes an input there, it stops instead.
 if [ $EXTRA = 1 ] && { [ ! -f "../../data/$P/extra.ndjson" ] || ! grep -q '"q22_newest50"' "../../data/$P/truth-extra.json"; }; then
+  [ "${FAIR_RUNNER:-0}" = 1 ] && { echo "data/$P/extra.ndjson or truth-extra.json is missing or old: bench/run-fair.sh makes them before its manifest" >&2; exit 2; }
   node ../extra.mjs "$P" "../../data/$P"
 fi
 # The reference of the Q4 value check (bench/q4-ref.mjs): the data lines of the Q4 traces, checked against the truth.
@@ -45,16 +48,20 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 # bench/run-fair.sh builds before the first step (FAIR_PREBUILT=1): no build between two timed steps.
 [ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release -p magpie-bench
 BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/magpie-bench
-mkdir -p index "$OUT"
+mkdir -p "$OUT"
+# Ownership first (bench/fair-store.mjs): the store is checked, then emptied; a store of another live run is refused (exit 3).
+SP=$P; [ "$MODE" = live ] && SP=live-$P
+STORE=$(FAIR_STORE_PID=$$ node "$PWD/../fair-store.mjs" acquire "$PWD" "$SP" "$V$TAG") || exit $?
+export FAIR_STORE="$STORE"
 if [ "$MODE" = live ]; then
-  "$BIN" live "../../data/$P" "index/live-$P-$V$TAG" "$V"
-  "$BIN" query "../../data/$P" "index/live-$P-$V$TAG" "$V" "$P" "$OUT/magpie-live-$V$TAG-$P.json"
+  "$BIN" live "../../data/$P" "$STORE" "$V"
+  "$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-live-$V$TAG-$P.json"
 else
-  "$BIN" ingest "../../data/$P" "index/$P-$V$TAG" "$V"
+  "$BIN" ingest "../../data/$P" "$STORE" "$V"
   # new process for the queries
-  "$BIN" query "../../data/$P" "index/$P-$V$TAG" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
+  "$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
   if [ $EXTRA = 1 ]; then
-    "$BIN" extra "../../data/$P" "index/$P-$V$TAG" "$V"
-    "$BIN" query-extra "../../data/$P" "index/$P-$V$TAG" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
+    "$BIN" extra "../../data/$P" "$STORE" "$V"
+    "$BIN" query-extra "../../data/$P" "$STORE" "$V" "$P" "$OUT/magpie-$V$TAG-$P.json"
   fi
 fi

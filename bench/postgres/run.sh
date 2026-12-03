@@ -8,17 +8,19 @@ case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
 IMAGE=${POSTGRES_IMAGE:-postgres:18.7}
-NAME=tracestore-postgres
-STORE=$HERE/.data/$PROFILE-$VARIANT   # the store root; its .ingest.json and .lane.json are siblings, outside it (bench/fair-disk.mjs variantPaths)
+NAME=$(lane_name postgres)   # the run id is in the name: two runs never share one
 MIB=$(lane_mib)
-export IMAGE LANE_FILE=$STORE.lane.json
+export IMAGE
 
 wait_ready() { for _ in $(seq 1 120); do docker exec "$NAME" pg_isready -q -h localhost -U postgres && return; sleep 0.5; done; echo "postgres not ready" >&2; exit 1; }
 
 # A new container and an empty store per run: an old container keeps its old limits (docs/agents/lessons.md).
+# Ownership first, before any file or container changes (review B1, B2): the name must be free or of this run, and the
+# store's owner record is checked (bench/fair-store.mjs: a store of another live run is refused, exit 3, not touched).
 lane_free_name "$NAME"
-rm -rf "$STORE" "$STORE.ingest.json" "$STORE.lane.json"; mkdir -p "$STORE"
-trap 'lane_rm $?' EXIT
+STORE=$(FAIR_STORE_PID=$$ node "$HERE/../fair-store.mjs" acquire "$HERE" "$PROFILE" "$VARIANT") || exit $?
+export FAIR_STORE=$STORE LANE_FILE=$STORE.lane.json
+trap lane_trap EXIT
 # The store root is /var/lib/postgresql; PGDATA is below it (run.mjs reads SHOW data_directory).
 # shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane (1GB / 3GB at 4g, as before); the rest unchanged.
 docker run -d --name "$NAME" "${LANE_ARGS[@]}" --shm-size 1g -p 15432:5432 -e POSTGRES_PASSWORD=bench \

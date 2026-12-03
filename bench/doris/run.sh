@@ -8,19 +8,22 @@ case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
 IMAGE=${DORIS_IMAGE:-apache/doris:all-in-one-4.1.5}
-NAME=tracestore-doris
-STORE=$HERE/.data/$PROFILE-$VARIANT   # the store root; its .ingest.json and .lane.json are siblings, outside it (bench/fair-disk.mjs variantPaths)
+NAME=$(lane_name doris)   # the run id is in the name: two runs never share one
 MIB=$(lane_mib)
 FE_HEAP=$((MIB / 4))m   # FE JVM heap = 1/4 of the lane; BE mem_limit = 65% (image default 40% is too small: loads failed at 3g)
-export IMAGE FE_HEAP LANE_FILE=$STORE.lane.json
+export IMAGE FE_HEAP
 
 wait_ready() { for _ in $(seq 1 240); do docker exec "$NAME" mysql -h127.0.0.1 -P9030 -uroot -e 'show backends\G' 2>/dev/null | grep -q 'Alive: true' && return; sleep 1; done; echo "doris not ready" >&2; exit 1; }
 
-lane_free_name "$NAME"   # always a new container, so the limits are the lane's
 # One root per store: BE storage, FE metadata, and the FE and BE log folders (fe/log/fe.log and be/log/be.INFO in the
 # image: https://doris.apache.org/community/developer-guide/all-in-one-image/). run.mjs says in the snapshot whether logs were found there.
-rm -rf "$STORE" "$STORE.ingest.json" "$STORE.lane.json"; mkdir -p "$STORE/be" "$STORE/fe" "$STORE/be-log" "$STORE/fe-log"
-trap 'lane_rm $?' EXIT
+# Ownership first, before any file or container changes (review B1, B2): the name must be free or of this run, and the
+# store's owner record is checked (bench/fair-store.mjs: a store of another live run is refused, exit 3, not touched).
+lane_free_name "$NAME"
+STORE=$(FAIR_STORE_PID=$$ node "$HERE/../fair-store.mjs" acquire "$HERE" "$PROFILE" "$VARIANT") || exit $?
+export FAIR_STORE=$STORE LANE_FILE=$STORE.lane.json
+trap lane_trap EXIT
+mkdir -p "$STORE/be" "$STORE/fe" "$STORE/be-log" "$STORE/fe-log"
 docker run -d --name "$NAME" "${LANE_ARGS[@]}" -p 19030:9030 -p 18040:8040 \
   -e FE_HEAP="$FE_HEAP" -e BE_CONFIG_EXTRA="mem_limit = 65%" \
   -v "$STORE/be:/opt/apache-doris/be/storage" -v "$STORE/fe:/opt/apache-doris/fe/doris-meta" \

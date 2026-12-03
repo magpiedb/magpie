@@ -1,9 +1,10 @@
 // One step of bench/run-fair.sh (ANU-70), in its own process group, with a time limit. It replaces
 // `perl -e 'alarm shift; exec @ARGV'`, which sent SIGALRM to the harness's shell only: an engine or a loader that the
 // harness started could keep running into the next timed step (bench/FAIR-RUN.md, limits before this change).
-//   node bench/fair-step.mjs --seconds <n> --out <file> [--record <steps.ndjson> --step <harness:variant>] -- <command> [args...]
+//   node bench/fair-step.mjs --seconds <n> --out <file> [--record <steps.ndjson> --step <harness:variant>] [--grace-ms <ms>] -- <command> [args...]
 // - The command leads a NEW process group (spawn detached = setsid); its stdout and stderr go to <file>.
-// - At the time limit: SIGTERM to the whole group, SIGKILL 20 s later.
+// - At the time limit, or at once when this supervisor gets SIGINT/SIGTERM: SIGTERM to the whole group, SIGKILL after
+//   the grace time (20 s): a step always ends within that bound (exit 130/143 = interrupted, recorded).
 // - When the leader has exited (in any way), a process still in its group (a child left behind) is a failure: the
 //   group gets SIGTERM, then SIGKILL, and must be empty after that. Only this group: never a kill by name or pattern.
 // - Exit status: the command's own; 124 = time limit; 125 = it left processes behind (they were stopped); 126 = a
@@ -38,24 +39,28 @@ export const runStep = async ({ seconds, out, cmd, args, graceMs = 20_000 }) => 
   const child = spawn(cmd, args, { detached: true, stdio: ['ignore', fd, fd] });
   fs.closeSync(fd);
   const pgid = child.pid;
-  let timedOut = false, stopped = false;
-  const onSignal = sig => { stopped = true; killGroup(pgid, sig); };
+  // One stop for the time limit and for an interrupt of this supervisor (review M3): it starts at once, is awaited, and
+  // runs once: SIGTERM to the group, the grace time, SIGKILL. A leader that ignores the signal cannot hold the step.
+  let timedOut = false, interrupted = null, stopping = null;
+  const stop = () => (stopping ??= stopGroup(pgid, graceMs));
+  const onSignal = sig => { interrupted ??= sig; stop(); };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
-  const timer = setTimeout(async () => { timedOut = true; await stopGroup(pgid, graceMs); }, seconds * 1000);
+  const timer = setTimeout(() => { timedOut = true; stop(); }, seconds * 1000);
   const [code, signal] = await new Promise(r => child.on('exit', (c, s) => r([c, s])));
   clearTimeout(timer);
+  let clean = stopping ? await stopping : true;
   // The leader is gone; whatever is still in its group was left behind.
   const left = groupPids(pgid);
-  let clean = true;
-  if (left.length) clean = await stopGroup(pgid, graceMs);
+  if (left.length) clean = (await stopGroup(pgid, graceMs)) && clean;
   process.off('SIGINT', onSignal);
   process.off('SIGTERM', onSignal);
   let exit, why;
   if (!clean) [exit, why] = [126, 'CLEANUP_FAILED'];
+  else if (interrupted) [exit, why] = [128 + os.constants.signals[interrupted], 'INTERRUPTED'];
   else if (timedOut) [exit, why] = [124, 'TIMEOUT'];
   else if (left.length) [exit, why] = [125, 'LEFTOVER_PROCESSES'];
-  else if (signal) [exit, why] = [128 + (os.constants.signals[signal] ?? 0), stopped ? 'INTERRUPTED' : `SIGNAL_${signal}`];
+  else if (signal) [exit, why] = [128 + (os.constants.signals[signal] ?? 0), `SIGNAL_${signal}`];
   else [exit, why] = [code, code === 0 ? 'OK' : `EXIT_${code}`];
   return { exit, code: why, seconds: (Date.now() - t0) / 1000, started_at: new Date(t0).toISOString(), left_behind: left.length };
 };
@@ -66,7 +71,7 @@ if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.re
   const opt = {};
   for (let i = 2; i < sep; i += 2) opt[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
   const [cmd, ...args] = process.argv.slice(sep + 1);
-  const r = await runStep({ seconds: Number(opt.seconds), out: opt.out, cmd, args });
+  const r = await runStep({ seconds: Number(opt.seconds), out: opt.out, cmd, args, ...(opt['grace-ms'] ? { graceMs: Number(opt['grace-ms']) } : {}) });
   if (opt.record) {
     const [harness, variant] = (opt.step ?? '').split(':');
     fs.appendFileSync(opt.record, JSON.stringify({ step: opt.step, harness, variant, run_id: process.env.FAIR_RUN_ID ?? null, ...r }) + '\n');

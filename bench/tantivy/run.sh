@@ -13,7 +13,10 @@ SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release
 BIN=./target/release/tantivy-bench
 OUTDIR=${RESULTS:-../../results}
-mkdir -p index "$OUTDIR"
-"$BIN" ingest "../../data/$P" "index/$P-$V" "$V"
+# Ownership first (bench/fair-store.mjs): the store is checked, then emptied; a store of another live run is refused (exit 3).
+STORE=$(FAIR_STORE_PID=$$ node "$PWD/../fair-store.mjs" acquire "$PWD" "$P" "$V") || exit $?
+export FAIR_STORE="$STORE"
+mkdir -p "$OUTDIR"
+"$BIN" ingest "../../data/$P" "$STORE" "$V"
 # new process for the queries
-"$BIN" query "../../data/$P" "index/$P-$V" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"
+"$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"

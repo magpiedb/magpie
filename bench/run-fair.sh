@@ -4,7 +4,8 @@
 # usage: bench/run-fair.sh <profile> [all|nodocker|docker]
 #   nodocker: Magpie and the engines that run in process (Docker must be off: its VM takes RAM and CPU).
 #   docker:   the server engines, one container at a time (Docker must be on), all in one server lane (bench/lane.sh).
-#   all:      nodocker, then starts Docker Desktop, docker, then quits Docker Desktop.
+#   all:      nodocker, then starts Docker Desktop if it is off, then docker. Docker is never stopped by this runner: it
+#             is shared with other sessions (review B1).
 # Results: $RESULTS (default results/fair/, so the old files in results/ stay as they are). Log: $RESULTS/run-<profile>.log
 # Manifest: $RESULTS/manifest-<profile>-<part>.json (bench/fair-manifest.mjs): input hashes, config hashes, every step's
 # status and fixed failure codes; "publishable": false unless every planned step passed every check.
@@ -24,6 +25,11 @@
 set -u
 P=${1:?profile}; PART=${2:-all}
 case "$PART" in all|nodocker|docker) ;; *) echo "part must be all, nodocker or docker" >&2; exit 2 ;; esac
+# A setting that changes what a harness runs is not part of the plan (review B4, B5): refused, before anything else.
+for v in PIECES MASK CUT MAGPIE_BENCH_RUNS MAGPIE_DURABILITY MAGPIE_BENCH_REOPEN_AT FAIR_STORE; do
+  eval "x=\${$v:-}"
+  [ -z "$x" ] || { echo "$v is set: it changes a variant or its repetitions, and the plan does not name it: unset it (refused)" >&2; exit 2; }
+done
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 LANE=${LANE:-pinned}
@@ -49,7 +55,8 @@ ONLY=${ONLY:-}
 STEP_SECONDS=${STEP_SECONDS:-14400} # one engine variant, load + queries: a safety cap; a step that reaches it is FAILED
 FAIR_RUN_ID=${FAIR_RUN_ID:-fair-$P-$PART-$(date +%Y%m%dT%H%M%S)-$$}
 FAIR_PART=$PART
-export FAIR_RUN_ID FAIR_PART
+FAIR_RUNNER=1 # the harnesses acquire run-scoped stores (bench/fair-store.mjs) and never make an input
+export FAIR_RUN_ID FAIR_PART FAIR_RUNNER
 STEPS=$RESULTS/steps-$P-$PART.ndjson
 MANIFEST=$RESULTS/manifest-$P-$PART.json
 
@@ -92,13 +99,38 @@ case "$PART" in
 esac
 [ -n "$PLANNED" ] || { echo "nothing planned (ONLY=$ONLY)" >&2; exit 2; }
 rm -f "$STEPS"
+# Every input the plan reads is made BEFORE the manifest hashes it (review M4): the extra data of Magpie's Q12..Q23
+# (bench/extra.mjs; it reads the base files and never changes them). A harness never makes an input in a fair run.
+case " $(echo $PLANNED) " in *" magpie:"*)
+  case "$P" in real-*) ;; *)
+    if [ ! -f "data/$P/extra.ndjson" ] || ! grep -q '"q22_newest50"' "data/$P/truth-extra.json" 2>/dev/null; then
+      node bench/extra.mjs "$P" "data/$P" || { echo "bench/extra.mjs $P failed" >&2; exit 2; }
+    fi ;;
+  esac ;;
+esac
+# The manifest: inputs and config hashed; its config hash goes into every result file of the run (review B4).
 # shellcheck disable=SC2086
-node bench/fair-manifest.mjs begin "$P" "$RESULTS" $PLANNED || { echo "bench/fair-manifest.mjs begin failed" >&2; exit 2; }
+FAIR_CONFIG_SHA256=$(node bench/fair-manifest.mjs begin "$P" "$RESULTS" $PLANNED) || { echo "bench/fair-manifest.mjs begin failed" >&2; exit 2; }
+export FAIR_CONFIG_SHA256
 echo "=== run $FAIR_RUN_ID, lane $LANE, manifest $MANIFEST, planned: $(echo $PLANNED | wc -w | tr -d ' ') steps${ONLY:+ (ONLY=$ONLY)}" | tee -a "$LOG"
 
 FAILED=""
-# The store folder of a step (bench/fair-disk.mjs variantPaths; Magpie and Tantivy keep theirs in index/).
-store_of() { case "$1" in magpie|tantivy) echo "bench/$1/index/$P-$2" ;; *) echo "bench/$1/.data/$P-$2" ;; esac; }
+# A check of the runner itself goes into the manifest as a record (review B3): OK, or a failure that makes the run not
+# publishable. stop_run: such a failure ends the run at once (the next step must not start on an unproven state).
+runner_record() { node bench/fair-manifest.mjs record "$P" "$RESULTS" "$1" "$2"; }
+stop_run() { echo "$1: the run stops" | tee -a "$LOG" >&2; finish; exit 1; }
+# The containers of this run only (bench/lane.sh lane_rm: exact run label, each id checked, every docker call checked).
+docker_clean() { # $1 = when
+  if bash -c '. "$1/bench/lane.sh" && lane_rm 0' _ "$ROOT"; then runner_record "cleanup:$1" OK
+  else runner_record "cleanup:$1" CLEANUP_FAILED; stop_run "the containers of run $FAIR_RUN_ID could not be removed or the removal could not be checked ($1)"; fi
+}
+# The store of a step is removed only when its owner record names this run (bench/fair-store.mjs release); a store of a
+# step that was refused is someone else's and stays. KEEP_STORES=1 keeps ours.
+release_store() { # $1 = harness, $2 = variant
+  [ "${KEEP_STORES:-0}" = 1 ] && return 0
+  if node bench/fair-store.mjs release "bench/$1" "$P" "$2"; then runner_record "release:$1:$2" OK
+  else runner_record "release:$1:$2" RELEASE_REFUSED; fi
+}
 step() { # $1 = harness:variant
   h=${1%%:*}; v=${1#*:}
   echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
@@ -115,17 +147,12 @@ step() { # $1 = harness:variant
   echo "=== exit $s end $(date +%T)" | tee -a "$LOG"
   [ $s = 0 ] || FAILED="$FAILED
   $1 (exit $s)"
-  if [ $s = 126 ]; then echo "processes of step $1 could not be stopped: the run stops (check ps before any timed run)" | tee -a "$LOG" >&2; finish; exit 1; fi
-  [ "${KEEP_STORES:-0}" = 1 ] || rm -rf "$(store_of "$h" "$v")"
+  if [ $s = 126 ]; then runner_record "processes:$1" CLEANUP_FAILED; stop_run "processes of step $1 could not be stopped (check ps before any timed run)"; fi
+  # A server step: its containers must be gone (checked) before its store is touched or the next step starts.
+  case " $SERVER_W " in *" $1 "*) docker_clean "after:$1" ;; esac
+  release_store "$h" "$v"
 }
 docker_up() { docker info >/dev/null 2>&1; }
-# Only the containers of this run (label magpie.fair.run=$FAIR_RUN_ID, bench/lane.sh), then a check that none is left.
-docker_clean() {
-  ids=$(docker ps -aq --filter "label=magpie.fair.run=$FAIR_RUN_ID")
-  # shellcheck disable=SC2086
-  [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1
-  [ -z "$(docker ps -aq --filter "label=magpie.fair.run=$FAIR_RUN_ID")" ] || { echo "containers of run $FAIR_RUN_ID are still there: the run stops" | tee -a "$LOG" >&2; finish; exit 1; }
-}
 finish() { # the status of the manifest check itself, not of a pipe (docs/agents/lessons.md)
   node bench/fair-manifest.mjs finish "$P" "$RESULTS" > "$RESULTS/.finish-$$" 2>&1
   r=$?
@@ -155,10 +182,10 @@ docker_part() {
   memb=$(node -e 'const m=/^(\d+)([gm])$/.exec(process.argv[1]); console.log(Number(m[1]) * (m[2] === "g" ? 1024 : 1) * 1048576)' "$mem")
   node -e 'process.exit(Number(process.argv[1]) >= Number(process.argv[2]) ? 0 : 1)' "$1" "$cpus" || { echo "the Docker VM has $1 CPUs, the lane asks $cpus" >&2; exit 2; }
   node -e 'process.exit(Number(process.argv[1]) > Number(process.argv[2]) ? 0 : 1)' "$2" "$memb" || { echo "the Docker VM has $2 bytes, the lane asks $mem per container" >&2; exit 2; }
+  docker_clean "before-servers"
   for s in $PLANNED; do
-    case " $SERVER_W " in *" $s "*) docker_clean; step "$s" ;; esac
+    case " $SERVER_W " in *" $s "*) step "$s" ;; esac
   done
-  docker_clean
 }
 
 case "$PART" in
@@ -169,7 +196,8 @@ case "$PART" in
     open -a Docker
     i=0; until docker_up; do i=$((i + 1)); [ $i -gt 60 ] && { echo "Docker did not start in 5 min" >&2; exit 2; }; perl -e 'select(undef,undef,undef,5)'; done
     docker_part
-    osascript -e 'quit app "Docker"' ;;
+    # Docker Desktop stays on: it is shared with other sessions and their containers; never stopped by this runner.
+    echo "Docker Desktop stays running: quit it yourself when no other session needs it" | tee -a "$LOG" ;;
 esac
 
 finish

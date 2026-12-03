@@ -2,14 +2,21 @@
 # bench/<server engine>/run.sh:   . "$HERE/../lane.sh"
 # - ONE container limit for every server engine: SERVER_MEM (default 6g) and SERVER_CPUS (default 8), swap off
 #   (--memory-swap = --memory). A harness sizes its engine's own budgets (heap, buffers) from lane_mib.
-# - Every container of a run has the labels magpie.fair=1 and magpie.fair.run=$FAIR_RUN_ID: cleanup removes only the
-#   containers of this run (bench/run-fair.sh, lane_rm), never by name or pattern.
+# - Ownership: every container of a run has the labels magpie.fair=1 and magpie.fair.run=$FAIR_RUN_ID and a name
+#   with the run id in it (lane_name). This file only ever removes a container whose run label is EXACTLY this run's,
+#   and only by the immutable id it checked. A container of another run, stopped or not, or one with no label, is
+#   refused and reported, never removed. The Docker daemon is never stopped. This Mac is shared: other containers and
+#   volumes are not ours.
+# - Every docker call is checked: a failed listing, removal or check is a failure (return 1), never "clean".
 # - lane_record writes what Docker applied (image digest, platform, limits) for the result file (runtimeFields).
 SERVER_MEM=${SERVER_MEM:-6g}
 SERVER_CPUS=${SERVER_CPUS:-8}
 FAIR_RUN_ID=${FAIR_RUN_ID:-solo-$$-$(date +%s)}
 export SERVER_MEM SERVER_CPUS FAIR_RUN_ID
 LANE_ARGS=(--memory "$SERVER_MEM" --memory-swap "$SERVER_MEM" --cpus "$SERVER_CPUS" --label magpie.fair=1 --label "magpie.fair.run=$FAIR_RUN_ID")
+
+# The container name of an engine in this run: two runs never share a name.
+lane_name() { echo "tracestore-$1-$FAIR_RUN_ID"; }
 
 # The container memory in MiB (6g -> 6144), for the budgets inside it.
 lane_mib() {
@@ -20,32 +27,55 @@ lane_mib() {
   esac
 }
 
-# Before `docker run --name NAME`: a container of that name may only be a leftover of a fair run that is stopped, or
-# one of this run. Anything else (another session's container) stops the harness: it is not ours to remove.
+# The run label of a container (by id or name), or empty when it has none. Fails when Docker does not answer.
+lane_label_of() {
+  local v
+  v=$(docker inspect --format '{{index .Config.Labels "magpie.fair.run"}}' "$1") || return 1
+  [ "$v" = "<no value>" ] && v=
+  printf '%s' "$v"
+}
+
+# Before `docker run --name NAME`: no container may have the name, or it must be one of THIS run (a leftover of an
+# earlier step of the run): that one is removed by the id that was checked, so a container that takes the name in
+# the meantime is not touched. Anything else is refused (exit 2): it is not ours to remove.
 lane_free_name() {
-  local st
-  st=$(docker inspect -f '{{.State.Running}} {{index .Config.Labels "magpie.fair"}} {{index .Config.Labels "magpie.fair.run"}}' "$1" 2>/dev/null) || return 0
-  # shellcheck disable=SC2086
-  set -- "$1" $st
-  if [ "${3:-}" = 1 ] && { [ "$2" = false ] || [ "${4:-}" = "$FAIR_RUN_ID" ]; }; then
-    docker rm -f "$1" >/dev/null
+  local out id running run
+  if ! out=$(docker inspect --format '{{.Id}}|{{.State.Running}}|{{index .Config.Labels "magpie.fair.run"}}' "$1" 2>/dev/null); then
+    # No such container, or Docker failed: tell them apart with a listing that must succeed.
+    docker ps -aq >/dev/null || { echo "lane: docker does not answer: cannot check the name $1" >&2; exit 2; }
     return 0
   fi
-  echo "a container named $1 exists and is not a stopped leftover of a fair run: not ours, stop (remove it by hand if it is yours)" >&2
+  IFS='|' read -r id running run <<< "$out"
+  if [ -n "$id" ] && [ "$run" = "$FAIR_RUN_ID" ]; then
+    docker rm -f "$id" >/dev/null || { echo "lane: could not remove the container $id of this run" >&2; exit 2; }
+    return 0
+  fi
+  echo "lane: a container named $1 exists (running=$running, run label '${run:-none}') and is not of this run ($FAIR_RUN_ID): refused, not removed" >&2
   exit 2
 }
 
-# Removes every container of this run (label magpie.fair.run), then checks that none is left. For the trap of a harness:
-# with a failed status it first prints the last lines of each container's log to stderr (bench/run-fair.sh keeps the
-# stderr of a real-* profile out of results/).
+# Removes every container of THIS run (label magpie.fair.run=$FAIR_RUN_ID, each checked by id before its removal),
+# then checks that none is left. Returns 1 when any docker call fails or a container of the run is still there.
+# With a failed status ($1) it first prints the last lines of each container's log to stderr (bench/run-fair.sh keeps
+# the stderr of a real-* profile out of results/).
 lane_rm() {
-  local rc=${1:-0} ids
-  ids=$(docker ps -aq --filter "label=magpie.fair.run=$FAIR_RUN_ID" 2>/dev/null) || return 0
-  [ -z "$ids" ] && return 0
-  if [ "$rc" != 0 ]; then for i in $ids; do echo "--- docker logs --tail 40 $i" >&2; docker logs --tail 40 "$i" >&2 2>&1 || true; done; fi
-  # shellcheck disable=SC2086
-  docker rm -f $ids >/dev/null 2>&1 || true
-  [ -z "$(docker ps -aq --filter "label=magpie.fair.run=$FAIR_RUN_ID")" ] || { echo "containers of run $FAIR_RUN_ID are still there" >&2; return 1; }
+  local rc=${1:-0} ids left i
+  ids=$(docker ps -aq --no-trunc --filter "label=magpie.fair.run=$FAIR_RUN_ID") || { echo "lane: docker ps failed: the containers of run $FAIR_RUN_ID are not known" >&2; return 1; }
+  for i in $ids; do
+    [ "$(lane_label_of "$i")" = "$FAIR_RUN_ID" ] || { echo "lane: container $i is not of run $FAIR_RUN_ID (or Docker failed): not removed" >&2; return 1; }
+    [ "$rc" = 0 ] || { echo "--- docker logs --tail 40 $i" >&2; docker logs --tail 40 "$i" >&2 2>&1 || true; }
+    docker rm -f "$i" >/dev/null || { echo "lane: docker rm $i failed" >&2; return 1; }
+  done
+  left=$(docker ps -aq --no-trunc --filter "label=magpie.fair.run=$FAIR_RUN_ID") || { echo "lane: docker ps failed after the removal: cleanup not proven" >&2; return 1; }
+  [ -z "$left" ] || { echo "lane: containers of run $FAIR_RUN_ID are still there: $left" >&2; return 1; }
+}
+
+# The EXIT trap of a server harness: removes the containers of this run; a cleanup that fails turns the exit status
+# into 97 (bench/fair-manifest.mjs: EXIT_97, not publishable), whatever the harness's own status was.
+lane_trap() {
+  local rc=$?
+  lane_rm "$rc" || { echo "lane: CLEANUP_FAILED for run $FAIR_RUN_ID" >&2; exit 97; }
+  exit "$rc"
 }
 
 # lane_record <container> <file>: the image reference, image id, repo digests, platform, and the memory/CPU limits as

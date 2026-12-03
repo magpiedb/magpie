@@ -7,18 +7,20 @@ PROFILE=${1:?profile}; VARIANT=${2:-fts}
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
 IMAGE=${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:v1.2.0}
-NAME=tracestore-openobserve
+NAME=$(lane_name openobserve)   # the run id is in the name: two runs never share one
 # One store per variant (bench/fair-disk.mjs variantPaths) = ZO_DATA_DIR (wal/, stream/, db/, cache/, tmp/, mmdb/ below it by
 # default). State file and lane record are siblings, outside it. The server logs to stdout (ZO_LOG_FILE_DIR empty).
-STORE=$HERE/.data/$PROFILE-$VARIANT
 export IMAGE
 
 wait_ready() { for _ in $(seq 1 240); do curl -sf http://localhost:15080/healthz >/dev/null && return; sleep 0.5; done; echo "openobserve not ready" >&2; exit 1; }
 
 # Empty store for every ingest.
-rm -rf "$STORE" "$STORE.ingest.json" "$STORE.lane.json"; mkdir -p "$STORE"
+# Ownership first, before any file or container changes (review B1, B2): the name must be free or of this run, and the
+# store's owner record is checked (bench/fair-store.mjs: a store of another live run is refused, exit 3, not touched).
 lane_free_name "$NAME"
-trap 'lane_rm $?' EXIT
+STORE=$(FAIR_STORE_PID=$$ node "$HERE/../fair-store.mjs" acquire "$HERE" "$PROFILE" "$VARIANT") || exit $?
+export FAIR_STORE=$STORE LANE_FILE=$STORE.lane.json
+trap lane_trap EXIT
 # ZO_INGEST_ALLOWED_UPTO/IN_FUTURE (hours): default accepts only the last 5h / next 24h; spans are Oct-Nov 2026, so allow ~11 years.
 # ZO_MAX_FILE_RETENTION_TIME (s): default 600 keeps rows in WAL up to 10 min before parquet+index; 10 makes the flush wait short.
 #   Kept as before ANU-70; a run with the default is a named variant for later.
@@ -33,8 +35,7 @@ docker run -d --name "$NAME" "${LANE_ARGS[@]}" -p 15080:5080 -v "$STORE:/data" \
   -e ZO_INGEST_ALLOWED_UPTO=100000 -e ZO_INGEST_ALLOWED_IN_FUTURE=100000 -e ZO_MAX_FILE_RETENTION_TIME=10 -e ZO_RESULT_CACHE_ENABLED=false \
   -e ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false -e ZO_FEATURE_QUERY_STREAMING_AGGS=false -e ZO_WAL_FSYNC_DISABLED=false \
   "$IMAGE" >/dev/null
-lane_record "$NAME" "$STORE.lane.json"
-export LANE_FILE=$STORE.lane.json
+lane_record "$NAME" "$LANE_FILE"
 wait_ready
 
 node "$HERE/run.mjs" ingest "$PROFILE" "$VARIANT"
