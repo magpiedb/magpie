@@ -1,0 +1,156 @@
+{
+ "what": "The profile of D167 (F69): `sample <pid>` (macOS) of `magpie-bench ingest <set> zstd9-b1048576`, pieces on and off, code of b22bf10 (3b-2), 2026-12-03 01:05 to 01:11, load average about 2.8 (other agents: some). Busy samples of each thread (a thread waiting in a lock, a join or a channel is not busy), by the innermost named stage of its stack, in seconds (samples / the samples per second of the main thread). DIRECTION ONLY: not a timed result. The raw sample files were overwritten by a later run (the same file names); these are the numbers the parser printed.",
+ "wall_seconds": {
+  "real-lmcache-on": 49.53,
+  "real-lmcache-off": 18.37,
+  "heavy-on": 90.43,
+  "heavy-off": 52.18
+ },
+ "samples_per_second": {
+  "real-lmcache-on": 751,
+  "real-lmcache-off": 756,
+  "heavy-on": 778,
+  "heavy-off": 754
+ },
+ "busy_seconds_by_stage": {
+  "tantivy: index thread": {
+   "real-lmcache-on": 5.94,
+   "real-lmcache-off": 17.22,
+   "heavy-on": 43.03,
+   "heavy-off": 47.54
+  },
+  "writer: plan, word sets of W (BTreeSet<&str>, memcmp)": {
+   "real-lmcache-on": 13.94,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 23.71,
+   "heavy-off": 0.0
+  },
+  "writer: plan, rest (the identity walk, the stitch filter, sets)": {
+   "real-lmcache-on": 11.67,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 22.0,
+   "heavy-off": 0.0
+  },
+  "other threads (the doc store compressor)": {
+   "real-lmcache-on": 1.3,
+   "real-lmcache-off": 3.53,
+   "heavy-on": 18.28,
+   "heavy-off": 21.36
+  },
+  "tantivy: merge threads": {
+   "real-lmcache-on": 1.1,
+   "real-lmcache-off": 2.58,
+   "heavy-on": 17.49,
+   "heavy-off": 19.88
+  },
+  "caller: cut (tokenize, piece ends)": {
+   "real-lmcache-on": 7.03,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 13.43,
+   "heavy-off": 0.0
+  },
+  "writer: plan, tokenize the text again for W and the stitches": {
+   "real-lmcache-on": 8.09,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 9.85,
+   "heavy-off": 0.0
+  },
+  "writer: plan, a String for every word, and its free": {
+   "real-lmcache-on": 6.16,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 7.47,
+   "heavy-off": 0.0
+  },
+  "tantivy: segment updater": {
+   "real-lmcache-on": 1.1,
+   "real-lmcache-off": 0.98,
+   "heavy-on": 3.07,
+   "heavy-off": 2.79
+  },
+  "caller: other": {
+   "real-lmcache-on": 0.77,
+   "real-lmcache-off": 0.4,
+   "heavy-on": 2.15,
+   "heavy-off": 0.76
+  },
+  "caller: hash of pieces": {
+   "real-lmcache-on": 0.97,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 1.93,
+   "heavy-off": 0.0
+  },
+  "writer: put_texts": {
+   "real-lmcache-on": 0.85,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 1.53,
+   "heavy-off": 0.0
+  },
+  "caller: log record (the spool of Durability::None with pieces)": {
+   "real-lmcache-on": 1.36,
+   "real-lmcache-off": 0.0,
+   "heavy-on": 1.53,
+   "heavy-off": 0.0
+  },
+  "writer: apply, rest": {
+   "real-lmcache-on": 0.6,
+   "real-lmcache-off": 0.02,
+   "heavy-on": 1.0,
+   "heavy-off": 0.06
+  },
+  "caller: parse JSON (the bench)": {
+   "real-lmcache-on": 0.99,
+   "real-lmcache-off": 0.93,
+   "heavy-on": 0.56,
+   "heavy-off": 0.65
+  },
+  "writer: commit": {
+   "real-lmcache-on": 0.11,
+   "real-lmcache-off": 0.05,
+   "heavy-on": 0.34,
+   "heavy-off": 0.21
+  },
+  "caller: to_doc, rest": {
+   "real-lmcache-on": 0.12,
+   "real-lmcache-off": 0.14,
+   "heavy-on": 0.31,
+   "heavy-off": 0.28
+  },
+  "caller: prepare_spans, rest": {
+   "real-lmcache-on": 0.02,
+   "real-lmcache-off": 0.02,
+   "heavy-on": 0.07,
+   "heavy-off": 0.06
+  }
+ },
+ "busy_seconds_by_thread_group": {
+  "real-lmcache-on": {
+   "writer": 41.4,
+   "caller": 10.5,
+   "tantivy": 8.1,
+   "other threads": 1.3,
+   "caller other": 0.8
+  },
+  "real-lmcache-off": {
+   "tantivy": 20.8,
+   "other threads": 3.5,
+   "caller": 1.1,
+   "caller other": 0.4,
+   "writer": 0.1
+  },
+  "heavy-on": {
+   "writer": 65.9,
+   "tantivy": 63.6,
+   "other threads": 18.3,
+   "caller": 17.8,
+   "caller other": 2.1
+  },
+  "heavy-off": {
+   "tantivy": 70.2,
+   "other threads": 21.4,
+   "caller": 1.0,
+   "caller other": 0.8,
+   "writer": 0.3
+  }
+ },
+ "critical_path": "Off: the main thread waits in commit 89% of the load (real-lmcache), for the one Tantivy index thread (indexing_threads 1). On: the main thread waits 76% for the writer thread, busy 81% of the load, 96% of it in plan::plan."
+}

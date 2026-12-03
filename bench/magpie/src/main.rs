@@ -99,7 +99,7 @@ fn to_span_v(i: &In, full: bool) -> Span {
 fn doc_store(variant: &str) -> (Compression, usize) {
     // `lz4` and `zstd` keep the settings of the result files made with these names (zstd 3 and 16 KB blocks were
     // the default of the core until F50). The default of the core now is the variant `zstd9-b1048576`.
-    match variant {
+    match one_segment(variant).0 {
         "lz4" => (Compression::Lz4, 16_384),
         "zstd" | "zstd-cluster" | "zstd-t4" => (Compression::Zstd(3), 16_384),
         v => match v.strip_prefix("zstd").and_then(|v| v.split_once("-b")).map(|(l, b)| (l.parse(), b.parse())) {
@@ -107,6 +107,40 @@ fn doc_store(variant: &str) -> (Compression, usize) {
             _ => panic!("unknown variant {v}"),
         },
     }
+}
+
+/// A variant that ends with `-one` (`zstd19-b1048576-one`; F72, D212): after each load (`ingest`, `live`, `extra`) the
+/// two indexes of the store are merged into one segment each, the way `disk::merge_one` made the stores of F71
+/// ("one segment"): Tantivy's `merge` of every segment, with no merge rule. The rest of the name is the doc store. A
+/// timing of what one segment costs and gives, NOT a rule that a store keeps while it is written: the next commit
+/// of a writer adds segments again, and the store's merge rule (`merge.rs`) takes it from there.
+fn one_segment(variant: &str) -> (&str, bool) {
+    variant.strip_suffix("-one").map_or((variant, false), |v| (v, true))
+}
+
+/// The merge of `one_segment`, on a store that no writer has open (its writer lock is held for it). The payload of
+/// the last commit stays: a merge keeps it (Tantivy 0.27 `segment_updater.rs`, `end_merge`). None for a variant
+/// without `-one`.
+fn merge_to_one(dir: &Path, variant: &str) -> magpiedb::Result<Option<Value>> {
+    if !one_segment(variant).1 {
+        return Ok(None);
+    }
+    let _lock = magpiedb::internals::writer_lock(dir)?;
+    let t0 = Instant::now();
+    let mut before = Vec::new();
+    for path in [dir.to_path_buf(), dir.join("traces")] {
+        let index = tantivy::Index::open_in_dir(&path)?;
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;
+        w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+        let ids = index.searchable_segment_ids()?;
+        if ids.len() > 1 {
+            w.merge(&ids).wait()?;
+        }
+        w.garbage_collect_files().wait()?;
+        w.wait_merging_threads()?;
+        before.push(ids.len());
+    }
+    Ok(Some(json!({"segments_before": {"spans": before[0], "traces": before[1]}, "merge_seconds": t0.elapsed().as_secs_f64()})))
 }
 
 /// MAGPIE_BENCH_PIECES=1 (`PIECES=1 bench/magpie/run.sh` sets it; only this binary reads it): the stores of this
@@ -129,9 +163,9 @@ fn opts(variant: &str, read_only: bool) -> Options {
         docstore_block_bytes,
         read_only,
         mask: if read_only { None } else { mask_policy() },
-        cluster_by_trace: variant == "zstd-cluster",
+        cluster_by_trace: one_segment(variant).0 == "zstd-cluster",
         pieces: pieces(),
-        indexing_threads: if variant == "zstd-t4" { 4 } else { Options::default().indexing_threads },
+        indexing_threads: if one_segment(variant).0 == "zstd-t4" { 4 } else { Options::default().indexing_threads },
         // The harness commits by itself. MAGPIE_DURABILITY=none|os|disk; "none" (no write log) is the default
         // here, so the numbers compare with the earlier rounds and with engines loaded in bulk.
         commit_interval: None,
@@ -193,13 +227,14 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     store.close()?; // waits for merges
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
+    let one = merge_to_one(dir, variant)?; // not in `ingest_seconds`: its own time
     let ro = Store::open(dir, opts(variant, true))?;
     assert_eq!(ro.span_count(), spans, "stored span count != ingested");
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
-        "writer_counts": counts,
+        "writer_counts": counts, "one_segment": one,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -317,6 +352,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
+    let one = merge_to_one(dir, variant)?;
     let ro = Store::open(dir, opts(variant, true))?;
     let finals: Vec<Value> = scored.iter().enumerate().map(|(k, t)| json!([t, if k % 2 == 0 { SCORE_NEW } else { SCORE_OLD }])).collect();
     let q = commit_ms.len() / 4;
@@ -335,7 +371,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
         "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "pieces": pieces(),
-        "writer_counts": counts,
+        "writer_counts": counts, "one_segment": one,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -403,11 +439,12 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let counts = writer_counts(&store);
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
+    let one = merge_to_one(dir, variant)?;
     let ro = Store::open(dir, opts(variant, true))?;
     let stats = json!({
         "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
         "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
-        "mask": masked, "pieces": pieces(), "writer_counts": counts,
+        "mask": masked, "pieces": pieces(), "writer_counts": counts, "one_segment": one,
     });
     println!("extra {stats}");
     fs::write(dir.with_extension("extra.json"), stats.to_string())?;
@@ -645,7 +682,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             if is_live { format!("LIVE: {} traces open at once, round-robin; every span Store::upsert-ed twice (start version, then end version 2 spans later in its trace); commit every {} upserts; then one score per 10th trace, commit, overwrite half, commit", ing["window"], ing["commit_every"]) }
             else { "Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one".to_string() },
             ing["commits"],
-            format!("{} indexing thread(s), cluster_by_trace={}", if variant == "zstd-t4" { 4 } else { 1 }, variant == "zstd-cluster"),
+            format!("{} indexing thread(s), cluster_by_trace={}{}", if one_segment(variant).0 == "zstd-t4" { 4 } else { 1 }, one_segment(variant).0 == "zstd-cluster",
+                if one_segment(variant).1 { "; after each load both indexes merged into one segment (variant -one, not in the ingest time)" } else { "" }),
             ing["writer_heap_bytes"],
             match doc_store(variant) {
                 (Compression::Lz4, _) => "LZ4, 16 KB blocks".to_string(),
@@ -660,7 +698,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             "commit_every": ing["commit_every"], "commits": ing["commits"], "commit_ms": ing["commit_ms"],
             "checks": checks.iter().map(|(n, ok, note)| json!({"name": n, "ok": ok, "note": note})).collect::<Vec<_>>(),
         }) } else { Value::Null },
-        "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
+        "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"], "one_segment": ing["one_segment"],
         "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "runs_per_query": self::runs(), "queries": q,
         // null: no mask policy. Else the rules of the policy and how many matches each replaced in the load.
         "mask": ing["mask"],

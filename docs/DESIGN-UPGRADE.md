@@ -472,7 +472,7 @@ One line each. No mechanism.
 - Gate T, `export` (open question 8): copies with one start come in no promised order; an export and an import keeps one copy of such a pair, which one is not promised (`import.rs`).
 - Gate T, the root filter (`root_join`) and the root attributes of a sum of scores (`RootValues`) take every copy of the root span id (of the earliest that meet a filter; every copy's attributes), not the copy that the summary took. A function of the documents, so no order dependence; another rule than the summary's.
 
-- A store of a build before release 1 (schema 11 and lower, without a record): `export` with that build, `magpie-server import` with the new one.
+- A store of a build before release 1 (schema 12 and lower, without a record): `export` with that build, `magpie-server import` with the new one.
 - A log record of 124 to 126 levels, and a span of more than 64: only a build before the depth rule made them; release 1 takes 64 (`json::MAX_JSON_DEPTH`).
 - Fixtures of schema 9, 10 and 11 moved by hand: formats that were never published.
 - An undo with no later write is taken by `prepare` (equal `wal_seq`): nothing is lost; the words of B9 are right, version 1 was not.

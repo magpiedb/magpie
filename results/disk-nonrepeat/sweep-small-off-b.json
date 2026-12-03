@@ -1,0 +1,151 @@
+{
+  "disk_bytes_now": 535530656,
+  "reads": [
+    {
+      "block_bytes": 16384,
+      "blocks": 60010,
+      "bytes_to_decompress_for_one_span": {
+        "max": 23333,
+        "mean": 17408,
+        "p50": 17047,
+        "p99": 20520
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 67831,
+        "mean": 27478,
+        "p50": 33265,
+        "p99": 53328
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 1048576,
+      "blocks": 1000,
+      "bytes_to_decompress_for_one_span": {
+        "max": 1050700,
+        "mean": 1045854,
+        "p50": 1046083,
+        "p99": 1049375
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 3142242,
+        "mean": 1056299,
+        "p50": 1046088,
+        "p99": 1050700
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 2097152,
+      "blocks": 501,
+      "bytes_to_decompress_for_one_span": {
+        "max": 2095746,
+        "mean": 2089417,
+        "p50": 2091417,
+        "p99": 2095039
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 4189030,
+        "mean": 2099902,
+        "p50": 2091418,
+        "p99": 2095397
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    },
+    {
+      "block_bytes": 4194304,
+      "blocks": 251,
+      "bytes_to_decompress_for_one_span": {
+        "max": 4185888,
+        "mean": 4175659,
+        "p50": 4182104,
+        "p99": 4185337
+      },
+      "bytes_to_decompress_for_one_trace": {
+        "max": 8369268,
+        "mean": 4186446,
+        "p50": 4182104,
+        "p99": 4185859
+      },
+      "stored_bytes_of_one_trace": {
+        "max": 35447,
+        "mean": 11571,
+        "p50": 10595,
+        "p99": 26515
+      }
+    }
+  ],
+  "store": "/tmp/magpie-disk-nonrepeat/index/base-small-off",
+  "store_files_bytes_now": 186195046,
+  "stored_docs_before_compression": {
+    "spans": 1041407205,
+    "traces": 38912966
+  },
+  "tries": [
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 521494954,
+      "spans_store_bytes": 157994277,
+      "traces_store_bytes": 14165067,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 1048576,
+      "disk_bytes_with_it": 521288487,
+      "spans_store_bytes": 157788028,
+      "traces_store_bytes": 14164849,
+      "zstd_level": 22
+    },
+    {
+      "block_bytes": 2097152,
+      "disk_bytes_with_it": 513203299,
+      "spans_store_bytes": 150338796,
+      "traces_store_bytes": 13528893,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 2097152,
+      "disk_bytes_with_it": 512978038,
+      "spans_store_bytes": 150113451,
+      "traces_store_bytes": 13528977,
+      "zstd_level": 22
+    },
+    {
+      "block_bytes": 4194304,
+      "disk_bytes_with_it": 505928449,
+      "spans_store_bytes": 143430848,
+      "traces_store_bytes": 13161991,
+      "zstd_level": 19
+    },
+    {
+      "block_bytes": 4194304,
+      "disk_bytes_with_it": 505675467,
+      "spans_store_bytes": 143179415,
+      "traces_store_bytes": 13160442,
+      "zstd_level": 22
+    },
+    {
+      "block_bytes": 16384,
+      "disk_bytes_with_it": 621281740,
+      "spans_store_bytes": 252852690,
+      "traces_store_bytes": 19093440,
+      "zstd_level": 19
+    }
+  ],
+  "what": "The stored documents of a magpie store written again with other doc store settings (crates/core/src/disk.rs, test `recompress`). No times. zstd_level 0 is LZ4. `disk_bytes_with_it` = the store's bytes now, minus its `.store` files, plus the new ones. `reads`: counted from Tantivy's block rule; a read of one span decompresses its whole block; a read of one trace decompresses each block that holds one of its spans once."
+}
