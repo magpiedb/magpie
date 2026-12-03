@@ -208,3 +208,64 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
     }
     Ok(Ok(Loaded { facts, tables, bytes }))
 }
+
+/// The allocator of the unit tests: it counts the bytes that each thread holds, and the most it held since a mark
+/// (D249: the memory of a load is measured, not only projected). Per thread: other tests run at the same time. A
+/// `realloc` is an `alloc`, a copy and a `dealloc` (the default of `GlobalAlloc`): both blocks count for a moment, as
+/// they may in the system's allocator.
+#[cfg(test)]
+pub(crate) mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static NOW: Cell<isize> = const { Cell::new(0) };
+        static PEAK: Cell<isize> = const { Cell::new(0) };
+    }
+
+    fn add(n: isize) {
+        let _ = NOW.try_with(|c| {
+            let v = c.get() + n;
+            c.set(v);
+            let _ = PEAK.try_with(|p| p.set(p.get().max(v)));
+        });
+    }
+
+    struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc(l) };
+            if !p.is_null() {
+                add(l.size() as isize);
+            }
+            p
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            let p = unsafe { System.alloc_zeroed(l) };
+            if !p.is_null() {
+                add(l.size() as isize);
+            }
+            p
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) };
+            add(-(l.size() as isize));
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    /// The bytes this thread holds now (allocated here and not yet freed here), and makes it the peak.
+    pub fn mark() -> isize {
+        let now = NOW.with(Cell::get);
+        PEAK.with(|p| p.set(now));
+        now
+    }
+
+    /// (held now, the most held since the last `mark`), both minus `from`.
+    pub fn since(from: isize) -> (isize, isize) {
+        (NOW.with(Cell::get) - from, PEAK.with(Cell::get) - from)
+    }
+}

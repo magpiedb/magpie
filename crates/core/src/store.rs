@@ -426,6 +426,15 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
     places
 }
 
+/// Phase D of a load (gate 3d, D281): its facts as the cache holds them, with the summary of the last commit
+/// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
+/// to `uncommitted_bytes` for them.
+fn publish(l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
+    let mut facts = Facts::of(l.facts, big_from);
+    facts.summary();
+    (facts, l.tables, l.bytes as usize)
+}
+
 /// The facts of the spans in the index, for recently written traces. Always equal to what the last commit holds.
 #[derive(Default)]
 struct FactCache {
@@ -1905,12 +1914,11 @@ impl Writer {
             Ok(Ok(l)) => {
                 self.count_piece(24, 1);
                 let p = self.pending.get_mut(trace_id).expect("numbered before the load");
-                let mut facts = Facts::of(l.facts, self.big_from);
-                facts.summary(); // as the commit makes it for a trace that is not in the cache: `Facts::last`
-                p.tables = Some(l.tables);
+                let (facts, tables, bytes) = publish(l, self.big_from);
+                p.tables = Some(tables);
                 let num = p.num;
                 self.cache.put(trace_id.to_string(), facts, num);
-                self.uncommitted_bytes += l.bytes as usize;
+                self.uncommitted_bytes += bytes;
             }
             Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
             Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
@@ -4310,6 +4318,95 @@ mod tests {
     fn the_block_cache_is_bounded_in_bytes() {
         // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
         assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
+    }
+
+    fn words(tag: &str, n: usize) -> String {
+        (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Gate 3d (the review of F79): a store with these spans committed (pieces on), open again read-only.
+    fn load_store(tag: &str, spans: Vec<Span>) -> Result<(Store, std::path::PathBuf)> {
+        let dir = std::env::temp_dir().join(format!("magpie-store-test-load-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::Os, ..Default::default() })?;
+        for batch in spans.chunks(1_000) {
+            st.write(batch.to_vec())?;
+        }
+        st.commit()?;
+        st.close()?;
+        Ok((Store::open(&dir, Options { read_only: true, ..Default::default() })?, dir))
+    }
+
+    fn open_limits() -> crate::load::Limits {
+        crate::load::Limits { cache: usize::MAX, table: TABLE_LIMIT, recipe: u64::MAX, bytes: u64::MAX, text: u64::MAX, fail_after: 0 }
+    }
+
+    /// Gate 3d, the review of F79 (M1): a load refused over a limit stops there. It holds no memory in the measure
+    /// of the trace: not the facts of 20,000 spans under a cache of 8 spans, not the recipes of a chat of 400 spans
+    /// under 10 recipe numbers. Measured with the counting allocator of the unit tests (`load::counting`, this
+    /// thread only).
+    #[test]
+    fn a_refused_load_stops_at_its_limit() -> Result<()> {
+        use crate::load::{counting, load, Limits, Refused};
+        let shared = words("shared", 1_500);
+        let mut spans: Vec<Span> = (0..20_000).map(|i| span("big", &format!("s{i:05}"), i)).collect();
+        spans.extend((0..400).map(|i| Span { input: format!("{shared} {}", words(&format!("m{i}"), 12)), ..span("chat", &format!("c{i:03}"), i) }));
+        let (st, dir) = load_store("refused", spans)?;
+        let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+        for (trace, lim) in [("big", Limits { cache: 8, ..open_limits() }), ("chat", Limits { recipe: 10, ..open_limits() })] {
+            let warm = load(&s, &st.fields, &hasher, trace, &open_limits(), &mut Default::default())?; // the reader's blocks
+            assert!(warm.is_ok(), "{trace}: loads with no limit");
+            drop(warm);
+            let from = counting::mark();
+            let got = load(&s, &st.fields, &hasher, trace, &lim, &mut Default::default())?;
+            let (_, peak) = counting::since(from);
+            assert!(matches!(got, Err(Refused::Limit)), "{trace}: refused over its limit");
+            drop(got);
+            assert!(peak <= 64 << 10, "{trace}: a load refused over its limit held {peak} bytes at its peak");
+        }
+        drop(st);
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Gate 3d, the review of F79 (M2, D249): a published load holds no more than it charges to `uncommitted_bytes`,
+    /// and under a limit of half that it is refused, holding at most the limit and one stored document at its peak.
+    /// Spans with 20 tags of 32 bytes in several hours; a small and a big trace (`BIG_TRACE_SPANS`), and counts at
+    /// the edges where a table grows. Counting allocator of the unit tests (`load::counting`, this thread only).
+    #[test]
+    fn a_load_holds_no_more_than_it_charges() -> Result<()> {
+        use crate::load::{counting, Limits, Refused};
+        const ONE_DOCUMENT: isize = 128 << 10;
+        let shared = words("shared", 400);
+        for (n, hours, tags) in [(255usize, 3i64, 20usize), (257, 3, 20), (3_000, 5, 20), (16, 1, 0), (15, 2, 7)] {
+            let spans = (0..n)
+                .map(|i| Span {
+                    tags: (0..tags).map(|j| format!("{i:05}-{j:02}-{}", "x".repeat(23))).collect(),
+                    input: format!("{shared} {}", words(&format!("m{i}"), 40)),
+                    ..span("t", &format!("s{i:05}"), (i as i64 % hours) * HOUR_MS + i as i64)
+                })
+                .collect();
+            let (st, dir) = load_store(&format!("charge-{n}"), spans)?;
+            let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+            let load = |lim: &Limits| crate::load::load(&s, &st.fields, &hasher, "t", lim, &mut Default::default());
+            drop(load(&open_limits())?); // the reader's blocks
+            let from = counting::mark();
+            let Ok(l) = load(&open_limits())? else { panic!("{n} spans: loads with no limit") };
+            let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
+            let (held, _) = counting::since(from);
+            assert!(held <= charge as isize, "{n} spans in {hours} hours, {tags} tags: the load holds {held} bytes and charges {charge}");
+            drop((facts, tables));
+            let limit = charge as u64 / 2;
+            let from = counting::mark();
+            let got = load(&Limits { bytes: limit, ..open_limits() })?;
+            let (_, peak) = counting::since(from);
+            assert!(matches!(got, Err(Refused::Limit)), "{n} spans: admitted under {limit} bytes, half of what it charges");
+            drop(got);
+            assert!(peak <= limit as isize + ONE_DOCUMENT, "{n} spans: refused under {limit} bytes, held {peak} at its peak");
+            drop(st);
+            fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
     }
 
     /// `CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture`
