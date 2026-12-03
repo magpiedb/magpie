@@ -75,7 +75,7 @@ BUGS = [
     ("E1", "1e-no-search-in-the-stitches", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| false)")]),
     ("E2", "1e-stitches-of-the-input-only", ALL, [(FAST, ".filter(|_| info.has_x[self.which])", ".filter(|_| info.has_x[self.which] && self.which == 0)")]),
     ("E3", "1e-pieces-of-a-match-in-the-input-only: B reads the cells of the input of each segment Y only", ALL, [(FAST, "                for ywhich in 0..2 {", "                for ywhich in 0..1 {")]),
-    ("E4", "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in", ALL, [(FAST, "cell.ranges.push((own[j0], own[j1]));", "cell.ranges.push((own[j0], own[j0]));")]),
+    ("E4", "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in", ALL, [(FAST, "cell.ranges.push((nth(&own, j0), nth(&own, j1)));", "cell.ranges.push((nth(&own, j0), nth(&own, j0)));")]),
     ("E5", "1e-pieces-of-the-span-s-segment: B looks for the matches of the target segment only", ALL, [
         (FAST, "                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {", "                if yseg.segment_id() != seg.segment_id() || !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {")]),
     ("E6", "1e-a-match-by-its-first-piece: B takes a span whose recipe names the first piece of the match", ALL, [(FAST, "if names(&recipe, lo, hi) {", "if names(&recipe, lo, lo) {")]),
@@ -88,25 +88,25 @@ BUGS = [
     ("E11", "1e-candidates-own-only (and 1e-lead-own-only): a candidate of D needs every word in its own text (W is not looked at)", ALL, [
         (FAST, "if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }", "None")]),
     ("E12", "1e-candidate-needs-a-word-in-w: a segment with no words field has no candidate of D", ALL, [
-        (FAST, "        let work = Arc::new(Mutex::new(DWork {", "        if !info.has_w[which] {\n            cands.clear();\n        }\n        let work = Arc::new(Mutex::new(DWork {")]),
+        (FAST, "        let work = Arc::new(Mutex::new(DWork::new(", "        if !info.has_w[which] {\n            cands.clear();\n        }\n        let work = Arc::new(Mutex::new(DWork::new(")]),
     ("E13", "1e-owners-in-the-span-s-segment (as: the map of owners of D reads one segment, the first)", ALL, [
-        (FAST, "        for (i, seg) in self.searcher.segment_readers().iter().enumerate() {\n            let cols = self.cols(seg)?;\n            let time",
-         "        for (i, seg) in self.searcher.segment_readers().iter().enumerate().take(1) {\n            let cols = self.cols(seg)?;\n            let time")]),
+        (FAST, "        for (i, seg) in self.searcher.segment_readers().iter().enumerate() {\n            let Some(cols) = cols_of(",
+         "        for (i, seg) in self.searcher.segment_readers().iter().enumerate().take(1) {\n            let Some(cols) = cols_of(")]),
     ("E14", "1e-owners-of-the-first-run: the map of owners of D has the first run of each text", ALL, [
         (FAST, "                        for v in column.values_for_doc(doc) {", "                        for v in column.values_for_doc(doc).take(1) {")]),
     ("E15", "1e-no-test-before-the-anchor: D does not test the words before the anchor", ALL, [
-        (FAST, "                    if j == anchor {\n                        continue;\n                    }\n                    let (mut k, mut rel)",
-         "                    if j == anchor || self.part.words[j].0 < self.part.words[anchor].0 {\n                        continue;\n                    }\n                    let (mut k, mut rel)")]),
+        (FAST, "                    if j == anchor {\n                        continue;\n                    }\n                    let (mut place, mut rel)",
+         "                    if j == anchor || self.part.words[j].0 < self.part.words[anchor].0 {\n                        continue;\n                    }\n                    let (mut place, mut rel)")]),
     ("E16", "anchor-border-early: the index of D takes a place of the anchor at the last position of a piece as a place in the next piece", ALL, [
-        (FAST, "let j = pieces.partition_point(|p| p.1 <= q);", "let j = pieces.partition_point(|p| p.1 <= q + 1);")]),
+        (FAST, "let j = crate::prim::partition_point(pieces, &mut w.meter.done, |p| p.1 <= q);", "let j = crate::prim::partition_point(pieces, &mut w.meter.done, |p| p.1 <= q + 1);")]),
     ("E17", "anchor-no-own-words: D does not test the words in the piece of the anchor", ALL, [
         (FAST, "                    let Some((seg, doc, which, x)) = at else {\n                        all = false;\n                        break;\n                    };",
-         "                    let Some((seg, doc, which, x)) = at else {\n                        all = false;\n                        break;\n                    };\n                    if k == i {\n                        continue;\n                    }")]),
+         "                    let Some((seg, doc, which, x)) = at else {\n                        all = false;\n                        break;\n                    };\n                    if place == at0 {\n                        continue;\n                    }")]),
     ("E18", "no-run-border: D reads the first run of a recipe only", ALL, [
-        (FAST, "            recipe.extend(r.values_for_doc(d).flat_map(cut::run_of));\n            self.reader().count(TESTED, 1);",
-         "            recipe.extend(r.values_for_doc(d).take(1).flat_map(cut::run_of));\n            self.reader().count(TESTED, 1);")]),
+        (FAST, "            recipe.extend(r.values_for_doc(d));\n            self.reader().count(TESTED, 1);",
+         "            recipe.extend(r.values_for_doc(d).take(1));\n            self.reader().count(TESTED, 1);")]),
     ("E19", "no-middle: the walk of D does not go over a whole piece (forward)", ALL, [
-        (FAST, "                            k += 1;\n                            if k == recipe.len() {", "                            k += 1;\n                            if k == recipe.len() || k > i + 1 {")]),
+        (FAST, "                            let Some(after) = next_place(runs, place) else { break None };", "                            let Some(after) = next_place(runs, place).filter(|_| place == at0) else { break None };")]),
     ("E20", "1e-stitch-of-seven: a stitch holds 7 positions on each side", ALL, [(PLAN, "const STITCH: u32 = 8;", "const STITCH: u32 = 7;")]),
     ("E21", "1e-no-stitch-after-a-pointer: a seam after a pointer piece gets no stitch", ALL, [(PLAN, "\n        seam[i] = !glued;", "\n        seam[i] = !glued && own(is[i - 1]);")]),
     ("E22", "1e-stitches-with-no-gap: the slots of the stitches are 16 positions apart (two stitches touch)", ALL, [
