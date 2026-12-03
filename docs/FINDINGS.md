@@ -4529,6 +4529,16 @@ The loads, wall time, in two rounds back to back (`/tmp/prof/dir.sh`; load avera
 
 **What is next if the timed run is still over 1.20.** On `real-lmcache` the caller's thread is now the longest (the cut and the hash of every long text: 15 s of CPU in the runs above, against the index thread's 32 s with pieces off): the cut tokenizes every text, as the plan did. On `heavy` the index thread indexes W (all words of a history that the own text does not have, again in every call of the trace): a W shared by the spans of an hour (design, section 14) is a change of the design, not of the writer, and would be asked first. On `small` the extra work of the index thread is the piece columns and W.
 
+**The timed loads after the remedy (2026-12-03; `results/anu72-step3/timed-3b2-after-d170/`, the same script `results/anu72-step3/timed-3b2.sh` and report as F68's).** `main` at `1cd0e09` (this remedy and schema 12), pieces off against on, 3 rounds, order flipped each round, AC power, no build, test or other agent (`builds=0` on every START line); all 18 loads ended with 0, every data set stored the same spans in each load, every answer of round 3 right (Q1 to Q8; Q12 to Q23 for `small` and `heavy`).
+
+| Data set | Spans | On / off, load (median, best to worst) | before the remedy (F68) | On / off, peak |
+|---|---|---|---|---|
+| `small` | 809,982 | 1.128 (1.069 to 1.257) | 1.103 | 1.148 |
+| `heavy` | 126,502 | **0.986** (0.984 to 1.031) | 1.694 | 1.155 |
+| `real-lmcache` | 48,034 | **0.790** (0.758 to 0.818) | 2.598 | 0.547 |
+
+**What is decided.** Every load is under the stop rule of change 3b-2 (1.20 time, 1.25 peak) by the median: **D167 is closed.** With pieces on, `real-lmcache` loads 21% faster than with pieces off and needs about half the memory; `heavy` loads at the same speed. `small` (few repeats) stays about 13% slower (one round at 1.257: read with care; its extra work is in Tantivy: the piece columns and W). Limits: one machine, one session, 3 rounds; batch loads only (a live service that sends one span per write still reads its history again for each call: F69, limits).
+
 ## F71. Disk on text with few repeats: where Quickwit's 10% comes from, and what each idea saves (bytes only)
 
 **Status: MEASURED for bytes. No times** (two other builders ran on this machine: every time in these files is from a busy machine and is not a result; a quiet run times what is chosen). Date: 2026-12-03. Ticket ANU-72. Base: `main` at `b22bf10`, plus measurement tools only (`disk::docs`, `disk::rival` in `crates/core/src/disk.rs`; commits `4171022`, `b107faa`). No default changed and no decision taken. Results: `results/disk-nonrepeat/` (table script `table.py` -> `TABLES.md`, `summary.json`; run scripts `scripts/*.sh`; scratch switches `experiment.patch`, `experiment-sstable.patch`). One machine (macOS, Apple silicon, AC power). Read with the research report of the same day (`/tmp/magpie-disk-nonrepeating-brainstorm.md`, not in the repo).
