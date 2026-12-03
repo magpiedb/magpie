@@ -41,7 +41,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--prices` | (no cost is computed) | A price table file (JSON). The cost of a model call that comes with tokens and no cost is computed from it. See "Cost". |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
-| `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413`. |
+| `--max-body-bytes` | `16777216` | The largest request body, before and after gzip decoding. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and loopback addresses; this flag turns that check on for any address. See "Host names". |
 | `--max-spans-per-request` | `100000` | OTLP: the most spans in one request. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any span is mapped. See "Limits". |
 | `--header-timeout` | `30s` | HTTP: the headers of a request must arrive in this time (`ms`, `s`, `m`, `h` or `d`); an idle keep-alive connection is closed after it; a gRPC connection must send its first byte in it. See "Slow clients". |

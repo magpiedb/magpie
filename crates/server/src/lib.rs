@@ -564,41 +564,94 @@ impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> f
         std::task::Poll::Ready(Ok(())) // the generated server is always ready
     }
 
-    fn call(&mut self, mut req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
+    fn call(&mut self, req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
         let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
         Box::pin(async move {
-            if !srv.host_allowed(authority(&req)) {
-                return Ok(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
-            }
-            // What a page of another site can send: refused before the key is looked at or the body read (D265).
-            if !grpc_type(req.headers()) {
-                let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
-                *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
-                return Ok(resp);
-            }
-            if !from_this_site(req.headers(), authority(&req)) {
-                return Ok(tonic::Status::permission_denied(CROSS_SITE).into_http());
-            }
-            let h = req.headers();
-            let door = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| srv.no_writes());
-            // An encoding tonic does not know: refused here, with a message that does not quote the header (D267).
-            if req.headers().get("grpc-encoding").is_some_and(|e| !matches!(e.as_bytes(), b"identity" | b"gzip")) {
-                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
-                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
-                return Ok(resp);
-            }
-            let place = match door {
-                Ok(()) => srv.admission.enter().await,
-                Err(f) => Err(f),
-            };
-            match place {
-                Ok(p) => {
-                    req.extensions_mut().insert(Admitted(Arc::new(std::sync::Mutex::new(Some(p)))));
-                    tonic::codegen::Service::call(&mut inner, req).await
-                }
-                Err(f) => Ok(grpc_status(f).into_http()),
+            match srv.grpc_door(req).await {
+                Ok(req) => tonic::codegen::Service::call(&mut inner, req).await,
+                Err(refused) => Ok(refused),
             }
         })
+    }
+}
+
+type GrpcRequest = tonic::codegen::http::Request<tonic::body::Body>;
+type GrpcResponse = tonic::codegen::http::Response<tonic::body::Body>;
+
+impl Server {
+    /// The checks of a gRPC export before tonic sees it (D263, D265 to D268), in this order: the host, the content
+    /// type, a page of another site, the key and its right, the encoding; then a place; then the body is read (at
+    /// most `--max-body-bytes` and its frame), its one frame checked and decoded from gzip (at most `--max-body-bytes`
+    /// again). Too large: RESOURCE_EXHAUSTED, which OTLP clients do not send again. tonic gets the message in a frame
+    /// with no compression, and the place in the request's extensions.
+    async fn grpc_door(&self, req: GrpcRequest) -> Result<GrpcRequest, GrpcResponse> {
+        let refuse = |f: Failure| grpc_status(f).into_http();
+        if !self.host_allowed(authority(&req)) {
+            return Err(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
+        }
+        // What a page of another site can send: refused before the key is looked at or the body read (D265).
+        if !grpc_type(req.headers()) {
+            let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
+            *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+            return Err(resp);
+        }
+        if !from_this_site(req.headers(), authority(&req)) {
+            return Err(tonic::Status::permission_denied(CROSS_SITE).into_http());
+        }
+        let h = req.headers();
+        self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| self.no_writes()).map_err(refuse)?;
+        // An encoding that is not known: refused here, with a message that does not quote the header (D267).
+        let gzip = match h.get("grpc-encoding").map(|e| e.as_bytes()) {
+            None | Some(b"identity") => false,
+            Some(b"gzip") => true,
+            Some(_) => {
+                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
+                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
+                return Err(resp);
+            }
+        };
+        let place = self.admission.enter().await.map_err(refuse)?;
+        let (mut parts, body) = req.into_parts();
+        let max = self.max_body;
+        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5).await {
+            Ok(raw) => raw,
+            Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
+            Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
+        };
+        let msg = tokio::task::spawn_blocking(move || unframe(&raw, gzip, max)).await.expect("unframe").map_err(refuse)?;
+        let mut framed = Vec::with_capacity(msg.len() + 5);
+        framed.push(0);
+        framed.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+        framed.extend_from_slice(&msg);
+        drop(msg);
+        parts.headers.remove("grpc-encoding");
+        let mut req = GrpcRequest::from_parts(parts, tonic::body::Body::new(axum::body::Body::from(framed)));
+        req.extensions_mut().insert(Admitted(Arc::new(std::sync::Mutex::new(Some(place)))));
+        Ok(req)
+    }
+}
+
+fn too_large(max: usize) -> String {
+    format!("TOO_LARGE: the message is larger than {max} bytes (--max-body-bytes), on the wire or after gzip")
+}
+
+/// The one message of a gRPC body: a frame of 5 bytes (compressed or not, the length) and as many bytes; decoded
+/// from gzip when the frame says so. At most `max` bytes, before and after gzip: else 413 (RESOURCE_EXHAUSTED).
+fn unframe(raw: &[u8], gzip: bool, max: usize) -> Result<Vec<u8>, Failure> {
+    let bad = |m: &str| (StatusCode::BAD_REQUEST, format!("BAD_FRAME: {m}"));
+    let (head, msg) = raw.split_at_checked(5).ok_or_else(|| bad("a gRPC message starts with a frame of 5 bytes"))?;
+    let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+    if len > max {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)));
+    }
+    if msg.len() != len {
+        return Err(bad("the body is one message, as long as its frame says"));
+    }
+    match (head[0], gzip) {
+        (0, _) => Ok(msg.to_vec()),
+        (1, true) => gunzip(msg, max).map_err(|(code, m)| if code == StatusCode::PAYLOAD_TOO_LARGE { (code, too_large(max)) } else { (code, m) }),
+        (1, false) => Err(bad("a compressed message needs grpc-encoding: gzip")),
+        _ => Err(bad("the first byte of a frame is 0 or 1")),
     }
 }
 

@@ -845,3 +845,29 @@ fn a_number_of_an_import_line_does_not_come_back() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A gRPC message over `--max-body-bytes` is RESOURCE_EXHAUSTED, which the OTLP spec says not to send again (item 7
+/// of the second review; D268): on the wire, and after gzip. Before: OUT_OF_RANGE on the wire, which OTLP clients
+/// retry for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oversized_grpc_message_is_resource_exhausted() {
+    let dir = temp("grpc-size");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let srv = Server::new(store.clone(), 64 << 10);
+    let (addr, stop, server) = grpc(&srv).await;
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect().await.unwrap();
+    let e = raw_export(channel.clone(), None, vec![0u8; (64 << 10) + 1], false).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted, "on the wire: {e:?}");
+    let mut grpc_client = tonic::client::Grpc::new(channel.clone()).send_compressed(tonic::codec::CompressionEncoding::Gzip);
+    grpc_client.ready().await.unwrap();
+    let e = grpc_client.unary(tonic::Request::new(vec![0u8; (64 << 10) + 1]), axum::http::uri::PathAndQuery::from_static(EXPORT), Raw).await.map(drop).unwrap_err();
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted, "after gzip: {e:?}");
+    // At the limit: taken (an empty request is 0 bytes; the limit is of the message).
+    raw_export(channel, None, vec![], false).await.unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
