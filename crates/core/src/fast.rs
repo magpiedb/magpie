@@ -101,9 +101,13 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "columns of the pieces opened (at the open: a kept part made, or a column for one query)",
     "kept parts of columns found (no open)",
     "positions files opened (at the open)",
+    "candidates with a pointer refused by the word check before holds (gate 4c, D301)",
+    "segments started by the rarest word (gate 4c, D300)",
+    "candidates of the word start (gate 4c, D300)",
+    "fields of a candidate skipped by the bits of the word start (gate 4c, D300)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 31;
+pub const FAST_COUNT: usize = 35;
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -131,6 +135,10 @@ pub(crate) const N_STEPS: usize = 27;
 pub(crate) const N_COL_OPENS: usize = 28;
 pub(crate) const N_COL_HITS: usize = 29;
 pub(crate) const N_POS_OPENS: usize = 30;
+pub(crate) const N_CHECK_NO: usize = 31;
+pub(crate) const N_WORD_START: usize = 32;
+pub(crate) const N_WORD_CANDS: usize = 33;
+pub(crate) const N_BITS_SKIP: usize = 34;
 /// What the direct path of one call may hold (gate 4b, D191), inside `BUDGET` and apart from `SEARCH_BUDGET`.
 /// `testing::direct_budget` sets another number.
 pub(crate) const DIRECT_BUDGET: usize = 4 << 20;
@@ -191,6 +199,22 @@ struct Cache {
     tick: u64,
 }
 
+/// The counts of a store (`FAST_NAMES`): more than 32, so `Default` by hand.
+pub(crate) struct Counts(pub [AtomicU64; FAST_COUNT]);
+
+impl Default for Counts {
+    fn default() -> Counts {
+        Counts(std::array::from_fn(|_| AtomicU64::new(0)))
+    }
+}
+
+impl std::ops::Deref for Counts {
+    type Target = [AtomicU64; FAST_COUNT];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// The reader state of a store (6.7): its parts, in a cache by segment, and the budget.
 #[derive(Default)]
 pub(crate) struct ReaderState {
@@ -203,7 +227,7 @@ pub(crate) struct ReaderState {
     cache: Mutex<Cache>,
     made: Condvar,
     /// `testing::fast_counts`.
-    pub counts: [AtomicU64; FAST_COUNT],
+    pub counts: Counts,
     /// `testing::state_parts`: when Some (a test asked), every part, cell and work made since, while it is alive.
     pub live: Mutex<Option<Vec<Weak<dyn Measure>>>>,
     /// `testing::fast_hold`: the next segment of a fast search waits here once it holds its parts and cells.
@@ -212,6 +236,8 @@ pub(crate) struct ReaderState {
     pub narrow: std::sync::atomic::AtomicU8,
     /// `testing::narrow_threshold` (0: `narrow::NARROW`).
     pub narrow_t: std::sync::atomic::AtomicU32,
+    /// `testing::narrow_start` (gate 4c, D300): 0 the shorter list, 1 the key always, 2 the rarest word always.
+    pub narrow_start: std::sync::atomic::AtomicU8,
     /// `testing::narrow_fuel` (0: `narrow::FUEL`).
     pub fuel: AtomicU64,
     /// `testing::fuel_log`: the fuel of the last call keeps a log of its charges.

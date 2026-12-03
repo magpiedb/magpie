@@ -3353,6 +3353,9 @@ thread_local! {
 /// step 3, gate 2), by mode: [asked, of them with a scan that read a stored span (the store had a cut text where
 /// the query looked)]. A condition on the error text is one mode: the error text is never cut, so its scan reads
 /// nothing by itself. `model_cut` fails when a mode is under its floor.
+/// Gate 4c (T1 six ways): text queries that the direct path answered on Direct and were asked again from the key and
+/// from the word.
+static STARTS: AtomicUsize = AtomicUsize::new(0);
 static SCANS: [[AtomicUsize; 2]; 16] = [const { [const { AtomicUsize::new(0) }; 2] }; 16];
 const SCAN_NAMES: [&str; 16] = [
     "words",
@@ -3435,18 +3438,36 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
     // T1 asks for ANSWERS: on Direct the direct path has room enough (64 MiB) not to stop for its budget, which has
     // tests of its own (tests/budget.rs). With the 4 MiB of the code some phrases over two cuts stop for room once
     // each text field keeps its own anchor index (review A1; F77), and Adaptive then gives the whole answer.
-    for policy in [testing::Narrow::Direct, testing::Narrow::Whole] {
+    // Gate 4c (T1 six ways): where the Direct pass did direct work (a level with a key and a text), the same query on
+    // Direct again, from the key and from the rarest word, forced on every eligible segment (D300).
+    let mut ways = vec![(testing::Narrow::Direct, testing::Start::Adaptive), (testing::Narrow::Whole, testing::Start::Adaptive)];
+    let mut i = 0;
+    while i < ways.len() {
+        let (policy, start) = ways[i];
         let was = testing::narrow(st, policy);
+        let was_start = testing::narrow_start(st, start);
         let budget = testing::direct_budget(st, if policy == testing::Narrow::Direct { 64 << 20 } else { 0 });
+        // A forced start may do more work than the choice (the word's union with no T, every word looked up): it asks
+        // for answers, so it gets the fuel to finish (the fuel has tests of its own: tests/narrow.rs, tests/fuel.rs).
+        let fuel = testing::narrow_fuel(st, if start == testing::Start::Adaptive { 0 } else { 1 << 32 });
+        let before = testing::fast_counts(st)[15];
         COUNTING.set(false);
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(st, m, q)));
         COUNTING.set(true);
+        let direct = testing::fast_counts(st)[15] > before;
         testing::direct_budget(st, budget);
+        testing::narrow_fuel(st, fuel);
+        testing::narrow_start(st, was_start);
         testing::narrow(st, was);
         match res {
-            Ok(res) => res.map_err(|e| format!("THE POLICY {policy:?} OF GATE 4B gives another answer than the reference\n{e}"))?,
+            Ok(res) => res.map_err(|e| format!("THE POLICY {policy:?} (start {start:?}) OF GATE 4B/4C gives another answer than the reference\n{e}"))?,
             Err(p) => std::panic::resume_unwind(p),
         }
+        if i == 0 && direct {
+            ways.extend([(testing::Narrow::Direct, testing::Start::Key), (testing::Narrow::Direct, testing::Start::Word)]);
+            STARTS.fetch_add(1, Ordering::Relaxed);
+        }
+        i += 1;
     }
     for mode in modes {
         SCANS[mode][0].fetch_add(1, Ordering::Relaxed);
@@ -3458,7 +3479,9 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
 /// The floors of `model_cut` on the counts of the fast search (`testing::FAST_NAMES`) and on the long phrases.
 /// Gate 4b (T1): segments answered by the direct path, candidates it tested, of them answers and no answers, and
 /// candidates with a pointer that `holds` tested (2026-12-03, this test alone: 248, 396, 116, 270, 98).
-const FAST_FLOORS: [(usize, u64); 11] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50), (15, 120), (19, 200), (20, 55), (21, 130), (22, 45)];
+/// Gate 4c (T1 six ways; 2026-12-04, this test alone: 3321, 2654, 4460, 1689): candidates refused by the word check,
+/// segments started by the word, its candidates, fields skipped by its bits.
+const FAST_FLOORS: [(usize, u64); 15] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50), (15, 120), (19, 200), (20, 55), (21, 130), (22, 45), (31, 1600), (32, 1300), (33, 2200), (34, 800)];
 const FLOOR_LONG: usize = 80;
 
 fn print_fast(test: &str) -> [u64; testing::FAST_COUNT] {
@@ -4089,7 +4112,11 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text, 
             let f = Filter { text: Some(t.clone()), ..key };
             for q in [Q::Count(f.clone()), Q::Search(f, Sort::Newest, 100)] {
                 testing::narrow(st, testing::Narrow::Adaptive);
-                let res = check(st, &sub, &q).map_err(|e| format!("today's search (Adaptive) gives another answer than the reference\n{e}")).and_then(|()| check_scan(st, &sub, &q));
+                // Gate 4c: on half of the needles a small T (the key's list is then often longer than T, and the
+                // rarest word's lists start the segment when they are shorter, D300), else the T of the code.
+                let t = testing::narrow_threshold(st, if si % 2 == 1 { 6 } else { 0 });
+                let res = check(st, &sub, &q).map_err(|e| format!("today's search (Adaptive, T {}) gives another answer than the reference\n{e}", if si % 2 == 1 { 6 } else { 1024 })).and_then(|()| check_scan(st, &sub, &q));
+                testing::narrow_threshold(st, t);
                 testing::narrow(st, testing::Narrow::Adaptive);
                 if let Err(e) = res {
                     let shown: String = format!("{q:?}").chars().take(600).collect();
@@ -4983,6 +5010,8 @@ fn model_cut() {
     print_deletes("model_cut");
     let scans = print_scans("model_cut");
     let fast = print_fast("model_cut");
+    let starts = STARTS.load(Ordering::Relaxed);
+    eprintln!("model_cut, text queries asked again from the key and from the word (gate 4c): {starts}");
     let back = print_read_back("model_cut");
     let (done, seen) = print_pieces("model_cut");
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5014,6 +5043,9 @@ fn model_cut() {
         for (i, floor) in FAST_FLOORS {
             assert!(fast[i] >= floor, "too few of {:?} in the stores of model_cut: {} (floor {floor})", testing::FAST_NAMES[i], fast[i]);
         }
+        // Gate 4c (T1 six ways; 2026-12-04, this test alone: 2623): queries that the direct path answered, asked again
+        // from the key and from the word.
+        assert!(starts >= 1300, "too few text queries asked from both starts: {starts}");
         // Gate 4b (D190): no step of this crate's own loops in the direct path went over its charge.
         assert_eq!(fast[23], 0, "{:?}", testing::FAST_NAMES[23]);
         // Gate 3c (2026-12-03, this test alone): texts kept (109), and the texts with the hash of an old text that

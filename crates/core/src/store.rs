@@ -971,6 +971,28 @@ pub mod testing {
     pub fn narrow_threshold(store: &super::Store, t: u32) -> u32 {
         store.scan.reader.narrow_t.swap(t, std::sync::atomic::Ordering::Relaxed)
     }
+    /// Where the direct path starts (gate 4c, D300): `Adaptive` the shorter of the key's list and the rarest word's
+    /// four lists; `Key` and `Word` force that start on every segment where the level is eligible (with the policy
+    /// `Direct`, whatever the lengths; with `Adaptive`, a forced start still needs its list at most `T`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Start {
+        Adaptive,
+        Key,
+        Word,
+    }
+    /// Sets the start of one store. Returns what it was.
+    pub fn narrow_start(store: &super::Store, start: Start) -> Start {
+        let code = match start {
+            Start::Adaptive => 0,
+            Start::Key => 1,
+            Start::Word => 2,
+        };
+        match store.scan.reader.narrow_start.swap(code, std::sync::atomic::Ordering::Relaxed) {
+            1 => Start::Key,
+            2 => Start::Word,
+            _ => Start::Adaptive,
+        }
+    }
     /// `F`, the steps of the direct path of one call of one store (narrow.rs `FUEL` when 0). Returns what it was.
     pub fn narrow_fuel(store: &super::Store, steps: u64) -> u64 {
         store.scan.reader.fuel.swap(steps, std::sync::atomic::Ordering::Relaxed)
