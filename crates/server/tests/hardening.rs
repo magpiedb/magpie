@@ -957,3 +957,25 @@ fn an_import_line_that_decodes_to_much_is_skipped() {
     store.close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// F78, macOS only, run by hand (`-- --ignored --nocapture`): a plain decode with prost of a request with one list of
+/// 1,000,000 empty attributes, dropped, ten times on one thread. The footprint grows by about the list each time: the
+/// system allocator keeps the freed block and does not use it again. Not a test of the server: the source of a
+/// number in F78.
+#[test]
+#[ignore]
+fn the_allocator_keeps_a_freed_long_list() {
+    use prost::Message;
+    let footprint = || {
+        let out = std::process::Command::new("footprint").args(["-p", &std::process::id().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().find(|l| l.contains("Footprint")).unwrap_or("").to_string()
+    };
+    let body = empty_attributes(1_000_000).encode_to_vec();
+    eprintln!("before: {}", footprint());
+    for i in 1..=10 {
+        drop(opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest::decode(&body[..]).unwrap());
+        if i % 5 == 0 {
+            eprintln!("after {i} decodes: {}", footprint());
+        }
+    }
+}
