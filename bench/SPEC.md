@@ -113,10 +113,10 @@ Each harness lives in `bench/<engine>/` and has one entry: `bench/<engine>/run.s
   "settings": "anything not default, and why",
   "ingest_seconds": 0, "ingest_spans_per_sec": 0, "raw_bytes": 0,
   "durability": "disk-synced", "durability_note": "...", "caches_off": "...", "caches_checked": {},
-  "disk_contract": "fair-disk-1", "folder_file_bytes": 0, "folder_allocated_bytes": 0, "published_file_bytes": 0, "published_exact": true,
-  "disk_inventory": { "contract": "fair-disk-1", "headline_phase": "after-load-closed", "snapshots": [] },
+  "disk_contract": "fair-disk-2", "folder_file_bytes": 0, "folder_allocated_bytes": 0, "published_file_bytes": 0, "published_exact": true,
+  "disk_inventory": { "contract": "fair-disk-2", "headline_phase": "after-load", "snapshots": [] },
   "disk_bytes": 0, "disk_bytes_legacy": "LEGACY, not comparable between engines: ...",
-  "runtime": {},
+  "runtime": {}, "fair_run": { "run_id": "...", "config_sha256": "..." },
   "queries": { "Q1": { "ok": true, "status": "ok", "cold_ms": 0, "warm_ms": [0,0,0,0,0,0,0], "note": "" } } }
 ```
 
@@ -124,7 +124,7 @@ Older result files have only `disk_bytes` (and the first fair harness `disk_live
 
 ## Disk
 
-Three sizes, each on its own (`bench/fair-disk.mjs`, definitions in `bench/FAIR-RUN.md` "Disk"): `folder_file_bytes` (the lengths of every file under the store's folder, each inode once), `folder_allocated_bytes` (`du` of the same folder), `published_file_bytes` (the engine's live files, or an API figure with `published_exact: false`; `null` with a reason when not known). Each with its phase, roots, file count and a breakdown by kind (data, WAL, metadata, cache, logs, temp, trash, other). A size that is not known is `null`, never 0. `disk_bytes` is a legacy field: what it counts differs by engine. Compare engines only at one of the three sizes, and say which.
+Three sizes, each on its own (`bench/fair-disk.mjs`, definitions in `bench/FAIR-RUN.md` "Disk"): `folder_file_bytes` (the lengths of every file under the store's folder, each inode once), `folder_allocated_bytes` (`du` of the same folder), `published_file_bytes` (the engine's live files, or an API figure with `published_exact: false`; `null` with a reason when not known). Each with its phase, roots, file count and a breakdown by kind (data, WAL, metadata, cache, logs, temp, trash, other). One state for every engine: the headline is `after-load` (readiness reached, the engine open, no query yet); a store measured after its close is an extra observation only. A folder that changes while it is measured is incomplete. Every result file carries `fair_run` (the run id and config hash of its manifest). A size that is not known is `null`, never 0. `disk_bytes` is a legacy field: what it counts differs by engine. Compare engines only at one of the three sizes, and say which.
 
 ## Rules
 
