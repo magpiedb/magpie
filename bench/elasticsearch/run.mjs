@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
-import { snapshot, diskFields, variantPaths } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (!['default', 'best_compression'].includes(variant)) throw new Error(`unknown variant ${variant}`);
@@ -16,7 +16,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 // The store root: run.sh mounts <store>/data at the data path and <store>/logs at the logs path of the image. The state
 // and lane files are next to it, outside it.
-const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname);
 const resultFile = fairResultFile(`elasticsearch-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -46,21 +46,23 @@ const RULES = [
 ];
 // L = _stats primaries.store.size_in_bytes: an API figure of the shard store (exact: false). Whether it equals the file
 // lengths of the files the last Lucene commit names is OPEN (it was not reconciled with IndexCommit.getFileNames()).
-const snapshotAt = async phase => {
+// L is read from the running server after the load; W and A are measured at rest by `rest` (run.sh stops the container).
+const BOUNDARY_ES = 'the root holds the data path (data/) and the logs path (logs/) of the image. The server log goes to the console (docker logs), outside the root: the Docker image turns the file appenders of log4j2 into console ones ' +
+  '(build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/docker/TransformLog4jConfigFilter.java at v9.5.7). The GC log (jvm.options file=gc.log, "the same default location as the Elasticsearch logs": https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) is in logs/. ' +
+  'config/ (keystore, jvm.options.d) stays in the image layer, outside.';
+const loadPlan = async () => {
   const p = (await es('GET', `/${IDX}/_stats/store,translog,segments,docs`))._all.primaries;
   const uuid = (await es('GET', `/${IDX}/_settings`))[IDX].settings.index.uuid;
   if (!fs.existsSync(path.join(store, 'data', 'indices', uuid))) throw new Error(`the index folder data/indices/${uuid} is not under the store root`);
-  return snapshot({
-    phase, roots: [store], rules: RULES, linkMap: MOUNTS,
+  return restPlan({
+    roots: [store], rules: RULES, linkMap: MOUNTS,
     published: {
       bytes: p.store.size_in_bytes, exact: false,
       method: '_stats primaries.store.size_in_bytes of the index (one shard, no replica): an API statistic of the shard store, not checked against the files of the last Lucene commit (OPEN) (https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-stats)',
       cross_check: { translog_bytes: p.translog.size_in_bytes, translog_uncommitted_bytes: p.translog.uncommitted_size_in_bytes, segments: p.segments.count, docs: p.docs.count,
         note: 'the translog is WAL (counted in W), never added to L' },
     },
-    boundary: 'the root holds the data path (data/) and the logs path (logs/) of the image. The server log goes to the console (docker logs), outside the root: the Docker image turns the file appenders of log4j2 into console ones ' +
-      '(build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/docker/TransformLog4jConfigFilter.java at v9.5.7). The GC log (jvm.options file=gc.log, "the same default location as the Elasticsearch logs": https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) is in logs/. ' +
-      'config/ (keystore, jvm.options.d) stays in the image layer, outside.',
+    boundary: BOUNDARY_ES,
   });
 };
 
@@ -103,16 +105,16 @@ if (mode === 'ingest') {
   await es('POST', `/${IDX}/_flush`);
   await es('PUT', `/${IDX}/_settings`, { index: { refresh_interval: '1s' } }); // restore default
   const seconds = ms(t0) / 1000;
-  // The disk after the readiness barrier (refresh, force merge, flush), server still running, before any query.
-  const snap = await snapshotAt('after-load');
-  const docs = snap.published_file_bytes.cross_check.docs;
+  // L after the readiness barrier (refresh, force merge, flush); W and A at rest, by `rest`.
+  const rest = await loadPlan();
+  const docs = rest.published.cross_check.docs;
   if (n !== truth.spans || docs !== n) throw new Error(`loaded ${n}, es has ${docs}, truth ${truth.spans}`);
   const set = (await es('GET', `/${IDX}/_settings?include_defaults=true&flat_settings=true`))[IDX];
   const eff = k => set.settings[k] ?? set.defaults[k];
   const effective = Object.fromEntries(['index.codec', 'index.translog.durability', 'index.queries.cache.enabled', 'index.requests.cache.enable'].map(k => [k, eff(k)]));
   // disk = the old disk_bytes: _stats primaries.store.size_in_bytes after the merge and flush, the same call as L.
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, effective, snap }));
-  console.log(JSON.stringify({ engine: 'elasticsearch', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: rest.published.bytes, effective, rest, load_pid: process.pid }));
+  console.log(JSON.stringify({ engine: 'elasticsearch', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(rest.published.bytes / 1e9).toFixed(3) }));
   process.exit(0);
 }
 
@@ -224,13 +226,13 @@ const countersAfter = await cacheCounters();
 if (countersAfter.request_cache_hits !== countersBefore.request_cache_hits || countersAfter.query_cache_hits !== countersBefore.query_cache_hits)
   throw new Error(`a cache answered during the timed queries: before ${JSON.stringify(countersBefore)}, after ${JSON.stringify(countersAfter)}`);
 const caches_checked = { index_settings: cacheSettings, request_cache_param: 'request_cache=false on every _search', counters_before_queries: countersBefore, counters_after_queries: countersAfter };
-const afterQueries = await snapshotAt('after-queries');
+const afterQueries = snapshot({ phase: 'after-queries', roots: [store], rules: RULES, linkMap: MOUNTS, published: { bytes: null, reason: 'not measured after the queries' }, boundary: BOUNDARY_ES });
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const info = await es('GET', '/');
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'elasticsearch', variant, profile, version: info.version.number,
   settings: `Docker ${process.env.IMAGE}, new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; the limits Docker applied and the image digest are in runtime.container), single node, ` +
-    'data and logs bind-mounted from bench/elasticsearch/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs)/{data,logs} (emptied before each run). ' +
+    'data and logs bind-mounted from a fresh run root bench/elasticsearch/.data/run-XXXXXXXX/store (bench/lane.sh)/{data,logs}. ' +
     `Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = ${process.env.HEAP} (half the lane memory, rest for Lucene OS file cache: https://www.elastic.co/docs/reference/elasticsearch/jvm-settings); ` +
     'cluster.routing.allocation.disk.threshold_enabled=false (Docker disk may be near full watermarks, would block shard allocation). ' +
     'Index: 1 shard, 0 replicas (single node), refresh_interval=-1 during load then restored to 1s, index sort startedAt desc (Q2/Q5/Q7 sort by startedAt desc: early termination on the sorted segment; costs some ingest time). ' +

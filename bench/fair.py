@@ -199,48 +199,20 @@ def runtime_fields(ingest_peak_rss, packages):
                                    'method': 'getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)'}}}
 
 
-def active_parts_published(read_parts, tries=3, sleep=time.sleep):
-    """L of a ClickHouse-family store from its catalog (bench/chdb; review B7): every regular file under the folders of
-    the ACTIVE parts, each inode once. read_parts() -> {'parts': [{'path', 'bytes_on_disk'}], 'merges': running merges}.
-    The part list is read before and after the walk. Merges running, a list that changed, a part folder that is missing
-    or cannot be read (os.walk raises here: by default it skips errors), no file at all, or files that add up to less
-    than the catalog's bytes_on_disk give {'bytes': None, 'reason': ...}: never an exact number with files left out."""
-    last = 'not tried'
-    for i in range(tries):
-        if i:
-            sleep(1)
-        before = read_parts()
-        if before['merges']:
-            last = f"{before['merges']} merge(s) running"
-            continue
-        parts = before['parts']
-        if not parts:
-            return {'bytes': None, 'reason': 'no active part in system.parts'}
-        files = []
-
-        def fail(e):
-            raise e
-        try:
-            for p in parts:
-                if not os.path.isdir(p['path']):
-                    raise FileNotFoundError(p['path'])
-                for dp, _, names in os.walk(p['path'], onerror=fail):
-                    files += [os.path.join(dp, n) for n in names]
-            got = named_files(files)
-        except OSError as e:
-            return {'bytes': None, 'reason': f'a file or folder of an active part could not be read ({type(e).__name__}): the part list is not on disk as the catalog says'}
-        after = read_parts()
-        key = lambda r: sorted((p['path'], int(p['bytes_on_disk'])) for p in r['parts'])
-        if after['merges'] or key(after) != key(before):
-            last = 'the active parts changed during the walk'
-            continue
-        catalog = sum(int(p['bytes_on_disk']) for p in parts)
-        if not files or got['bytes'] < catalog:
-            return {'bytes': None, 'reason': f"the files of the active parts ({got['bytes']} bytes, {got['files']} files) are less than their bytes_on_disk ({catalog}): files are missing"}
-        return {**got, 'exact': True,
-                'method': 'st_size of every regular file under the paths of the active parts in system.parts, each inode once; the part list read before and after the walk, equal, no merge running',
-                'cross_check': {'sum_bytes_on_disk': catalog, 'active_parts': len(parts)}}
-    return {'bytes': None, 'reason': f'the active parts did not hold still in {tries} reads: {last}'}
+def active_parts_published(read_parts):
+    """L of a ClickHouse-family store (bench/chdb; review B7, RB4): the folders of its ACTIVE parts, as a plan that
+    bench/fair-disk.mjs measures inside the stable walk of W and A (every file under them, read strictly; less than the
+    catalog's bytes_on_disk or a folder that is gone gives null). read_parts() -> {'parts': [{'path', 'bytes_on_disk'}],
+    'merges': running merges}. A merge still running, or no part, gives null with the reason: never a number that the
+    later walk could not match."""
+    r = read_parts()
+    if r['merges']:
+        return {'bytes': None, 'reason': f"{r['merges']} merge(s) running: the active parts are not settled"}
+    if not r['parts']:
+        return {'bytes': None, 'reason': 'no active part in system.parts'}
+    return {'files_under': [p['path'] for p in r['parts']], 'catalog_bytes': sum(int(p['bytes_on_disk']) for p in r['parts']),
+            'method': 'st_size of every regular file under the paths of the active parts in system.parts, each inode once, measured in the walk of W and A',
+            'cross_check': {'active_parts': len(r['parts'])}}
 
 
 def run_fields():

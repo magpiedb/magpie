@@ -1,8 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # usage: [RESULTS=<absolute dir>] bench/tantivy/run.sh <profile> [default|shuffled|merged1|ordered|fair-lz4|fair-zstd]
 # Result: $RESULTS/tantivy-<variant>-<profile>.json (default dir: results/). Exit 1 when an answer is wrong.
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")"
+HERE=$PWD
 P=${1:?profile}
 V=${2:-default}
 # This Mac's default SDK (27.0) is newer than its linker (ld-1267) and the link fails; use the 26 SDK if present.
@@ -13,10 +14,10 @@ SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release
 BIN=./target/release/tantivy-bench
 OUTDIR=${RESULTS:-../../results}
-# Ownership first (bench/fair-store.mjs): the store is checked, then emptied; a store of another live run is refused (exit 3).
-STORE=$(FAIR_STORE_PID=$$ node "$PWD/../fair-store.mjs" acquire "$PWD" "$P" "$V") || exit $?
-export FAIR_STORE="$STORE"
 mkdir -p "$OUTDIR"
-"$BIN" ingest "../../data/$P" "$STORE" "$V"
+. "$HERE/../lane.sh"
+fair_root_start "$HERE"   # a fresh run root (mktemp); its EXIT trap deletes it, and only it (bench/lane.sh)
+"$BIN" ingest "../../data/$P" "$FAIR_STORE" "$V"   # the binary refuses a folder that exists: it makes the store
+fair_rest "$HERE"   # the disk at rest: measured by another process once the load process has exited
 # new process for the queries
-"$BIN" query "../../data/$P" "$STORE" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"
+"$BIN" query "../../data/$P" "$FAIR_STORE" "$V" "$P" "$OUTDIR/tantivy-$V-$P.json"

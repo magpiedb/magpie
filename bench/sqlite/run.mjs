@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong, checkSettings, peakRssBytes, runtimeFields } from '../fair.mjs';
-import { snapshot, diskFields, variantPaths, RULES } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan, RULES } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fts5-os'] = process.argv.slice(2);
 const vm = /^(fts5|fts5c0)-(os|disk)$/.exec(variant);
@@ -16,9 +16,8 @@ if (!vm) throw new Error(`unknown variant ${variant} (fts5-os, fts5-disk, fts5c0
 const [, index, tier] = vm;
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-// Every variant has its own folder (bench/fair-disk.mjs): the store is spans.db and its -wal/-shm; the state file is next
-// to the folder, outside it.
-const { store, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+// The store of this run (bench/lane.sh fair_root_start): spans.db and its -wal/-shm; the state file is next to it.
+const { store, state: stateFile } = variantPaths(import.meta.dirname);
 const dbFile = path.join(store, 'spans.db');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -52,7 +51,7 @@ const SETTINGS = `node:sqlite (bundled SQLite). Load pragmas: ${LOAD_PRAGMAS.joi
   'Word = FTS5 MATCH on the quoted token; phrase = FTS5 phrase "a b c" (must be adjacent, in order, inside one column). No answer cache exists in SQLite to turn off.';
 
 if (mode === 'ingest') {
-  // run.sh acquired the store empty (bench/fair-store.mjs): nothing to delete here.
+  // The store is new: run.sh made it in a fresh run root (bench/lane.sh); nothing here deletes a folder.
   const t0 = process.hrtime.bigint();
   const db = new DatabaseSync(dbFile);
   for (const p of LOAD_PRAGMAS) db.exec(`pragma ${p}`);
@@ -88,18 +87,14 @@ if (mode === 'ingest') {
   const page = db.prepare('pragma page_size').get().page_size;
   const used = db.prepare('pragma page_count').get().page_count - db.prepare('pragma freelist_count').get().freelist_count;
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  // The disk inventory (bench/fair-disk.mjs). The headline, as for every engine: after the load with the engine OPEN
-  // (this connection; its -wal and -shm files are there). L = the whole db file after the TRUNCATE checkpoint: tables,
-  // indexes, FTS shadow tables, the catalog and free pages (they are in the file).
-  const pub = () => ({ bytes: fs.statSync(dbFile).size, exact: true, files: 1,
-    method: 'st_size of spans.db after pragma wal_checkpoint(TRUNCATE) (busy 0, every WAL frame checkpointed): the whole file, free pages included',
-    cross_check: { used_page_bytes: used * page, page_size: page } });
-  const snap = snapshot({ phase: 'after-load', roots: [store], rules: RULES.sqlite, published: pub() });
   db.close();
   const disk = files.reduce((s, f) => s + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0); // legacy disk_bytes, as before (after close)
-  // After the close of the last connection (SQLite deletes the -wal and -shm files then): an extra observation.
-  const closed = snapshot({ phase: 'after-load-closed', roots: [store], rules: RULES.sqlite, published: pub() });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, snap, closed, ingest_peak_rss_bytes: peakRssBytes() }));
+  // The disk is measured at rest, by `rest` once this process has exited (bench/fair-disk.mjs). L = the whole db file
+  // after the TRUNCATE checkpoint: tables, indexes, FTS shadow tables, the catalog and free pages (they are in the file).
+  const rest = restPlan({ roots: [store], rules: RULES.sqlite, published: { named_files: [dbFile],
+    method: 'st_size of spans.db after pragma wal_checkpoint(TRUNCATE) (busy 0, every WAL frame checkpointed) and close: the whole file, free pages included',
+    cross_check: { used_page_bytes: used * page, page_size: page } } });
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ engine: 'sqlite', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   process.exit(0);
 }
@@ -189,7 +184,7 @@ fs.writeFileSync(resultFile(`sqlite-${variant}-${profile}.json`), JSON.stringify
       : 'journal_mode=WAL, synchronous=FULL, fullfsync=1, checkpoint_fullfsync=1: the WAL is synced with F_FULLFSYNC (macOS) after each commit (every 5000 rows), and the checkpoint too. https://sqlite.org/pragma.html#pragma_synchronous #pragma_fullfsync #pragma_checkpoint_fullfsync',
     caches_off: 'SQLite and FTS5 have no answer or intermediate-result cache (none in https://sqlite.org/pragma.html or https://sqlite.org/fts5.html); prepared statements are reused (plans, not rows). Page cache stays on: cache_size=-262144 (256 MiB) in the query connection.',
     caches_checked,
-    disk: diskFields([ing.snap, ing.closed, after], { bytes: ing.disk, note: 'lengths of the db, -wal and -shm files after the load process closed the db' }),
+    disk: diskFields([ing.snap, after], { bytes: ing.disk, note: 'lengths of the db, -wal and -shm files after the load process closed the db' }),
   }),
   ...runtimeFields({ ingest_peak_rss_bytes: ing.ingest_peak_rss_bytes }),
   queries,

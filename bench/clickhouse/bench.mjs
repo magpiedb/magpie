@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
 import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
-import { snapshot, diskFields, namedFiles, filesUnder, variantPaths } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
 const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
@@ -21,9 +21,18 @@ const ndjson = path.join(dataDir, 'spans.ndjson');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 // The store of this variant (run.sh): lib/ = /var/lib/clickhouse, log/ = /var/log/clickhouse-server. The state file is outside it.
-const { store, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+const { store, state: stateFile } = variantPaths(import.meta.dirname);
 const DB = 'tracestore';
-const url = process.env.CH_URL ?? 'http://localhost:18123';
+// Review RB2: the client talks only to the container this run's run.sh launched. No endpoint comes from the environment
+// (CH_URL is refused), and before any statement the server must be that container: Docker gives a container the first
+// 12 characters of its id as host name, and run.sh passes the id (FAIR_CH_CONTAINER). The first DDL drops a database.
+if (process.env.CH_URL) throw new Error('CH_URL is refused: bench/clickhouse connects only to the container its run.sh launched');
+const url = 'http://127.0.0.1:18123';
+const ourServer = async () => {
+  const id = process.env.FAIR_CH_CONTAINER ?? '';
+  const [{ h }] = await rows('SELECT hostName() h');
+  if (id.length < 12 || h !== id.slice(0, 12)) throw new Error('the ClickHouse server on 127.0.0.1:18123 is not the container this run launched: refused before any DDL');
+};
 
 // INGEST_SETTINGS: max_insert_block_size_bytes caps parse blocks by bytes (default 0 = rows only,
 // 1M rows of ~50 KB spans would not fit the 6 GB container). Value equals the default min squash size.
@@ -105,6 +114,7 @@ FROM input('traceId String, userId String, spanId String, parentSpanId Nullable(
 FORMAT JSONEachRow`;
 
 async function ingest() {
+  await ourServer();
   for (const q of DDL) await ch.command({ query: q });
   const t0 = performance.now();
   await ch.exec({ query: POS ? INSERT_POS : INSERT, values: fs.createReadStream(ndjson, { highWaterMark: 8 << 20 }), clickhouse_settings: INGEST_SETTINGS });
@@ -119,13 +129,12 @@ async function ingest() {
   const disk_bytes = parts.reduce((s, p) => s + Number(p.b), 0); // the legacy disk_bytes, as before
   const spanRows = Number(parts.find(p => p.table === 'mastra_span_events')?.r ?? 0);
   if (spanRows !== truth.spans) throw new Error(`ingested ${spanRows} spans, truth says ${truth.spans}`);
-  // The disk inventory after the load (OPTIMIZE FINAL done), before any query (bench/fair-disk.mjs).
-  const after_load = await settledSnapshot('after-load');
+  // The rest plan (bench/fair-disk.mjs `rest` measures it with the container stopped, run.sh): L = the active part folders.
+  const rest = await loadPlan();
   const state = { ingest_seconds, ingest_spans_per_sec: Math.round(truth.spans / ingest_seconds), disk_bytes,
-    raw_bytes: fs.statSync(ndjson).size, parts, skip_indexes: idx, after_load };
+    raw_bytes: fs.statSync(ndjson).size, parts, skip_indexes: idx, rest, load_pid: process.pid };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
-  const { folder_file_bytes: W, folder_allocated_bytes: A, published_file_bytes: L } = after_load;
-  console.log(JSON.stringify({ ingest_seconds, disk_bytes, W: W.bytes, A: A.bytes, L: L.bytes, problems: after_load.problems }));
+  console.log(JSON.stringify({ ingest_seconds, disk_bytes }));
 }
 
 // ---- Disk (bench/fair-disk.mjs): W and A of the store's one root, L from the catalog ----
@@ -139,27 +148,18 @@ const LINKS = [['/var/lib/clickhouse', path.join(store, 'lib')]]; // the server 
 const BOUNDARY = 'one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the ' +
   "image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.";
 // L: every regular file under the ACTIVE part folders of the tracestore tables (system.parts.path, a container path mapped to the
-// host side of the bind mount; columns in src/Storages/System/StorageSystemParts.cpp at v26.10.3.7-stable), each inode once. sum(bytes_on_disk) of
-// the same parts is the cross-check. The part list is read before and after the walk: a change makes the walk run again.
-const readPublished = async () => {
+// host side of the bind mount; columns in src/Storages/System/StorageSystemParts.cpp at v26.10.3.7-stable), each inode once,
+// measured by `rest` at rest (container stopped) in the same walk as W and A; sum(bytes_on_disk) is the floor.
+const loadPlan = async () => {
   const ps = await rows(`SELECT path, bytes_on_disk b FROM system.parts WHERE active AND database = '${DB}' ORDER BY path`);
   if (!ps.length) throw new Error('no active parts in system.parts');
   const dirs = ps.map(p => {
     if (!p.path.startsWith('/var/lib/clickhouse/')) throw new Error(`part path outside /var/lib/clickhouse: ${p.path}`);
     return path.join(store, 'lib', p.path.slice('/var/lib/clickhouse/'.length));
   });
-  const { bytes, files } = namedFiles(filesUnder(dirs));
-  return { key: ps.map(p => p.path).join(), published: { bytes, files, exact: true,
+  return restPlan({ roots: [store], rules: RULES, linkMap: LINKS, boundary: BOUNDARY, published: { files_under: dirs, catalog_bytes: ps.reduce((s, p) => s + Number(p.b), 0),
     method: `st_size of every regular file under the ${ps.length} active part folders of database ${DB} (system.parts.path, mapped to the host), each inode once`,
-    cross_check: { system_parts_bytes_on_disk: ps.reduce((s, p) => s + Number(p.b), 0), parts: ps.length } } };
-};
-const settledSnapshot = async phase => {
-  for (let i = 0; i < 3; i++) {
-    const a = await readPublished();
-    const snap = snapshot({ phase, roots: [store], rules: RULES, linkMap: LINKS, published: a.published, boundary: BOUNDARY });
-    if ((await readPublished()).key === a.key) return snap;
-  }
-  throw new Error('the active parts changed during each of 3 disk inventories');
+    cross_check: { parts: ps.length } } });
 };
 
 async function rows(query, query_params) {
@@ -268,7 +268,8 @@ const r2 = x => Math.round(x * 100) / 100;
 
 async function query() {
   if (!process.env.LANE_FILE) throw new Error('LANE_FILE is not set: run bench/clickhouse/run.sh (bench/lane.sh)');
-  const { after_load, ...state } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  await ourServer();
+  const { rest: _rest, load_pid: _pid, snap: after_load, ...state } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   const version = (await rows('SELECT version() v'))[0].v;
   // The answer caches must be off in THIS session before the first timed query: system.settings read with the same client
   // settings as the queries (a Bool setting reads '0'/'1': SettingFieldNumber<bool>::toString, src/Core/SettingsFields.cpp at

@@ -8,35 +8,31 @@ PROFILE=${1:?profile}; VARIANT=${2:-default}
 DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$DIR/../.." && pwd)
 . "$DIR/../lane.sh"
 IMAGE=${QUICKWIT_IMAGE:-quickwit/quickwit:v0.9.3}
-NAME=$(lane_name quickwit); INGEST_NAME=$(lane_name quickwit-ingest)   # the run id is in the names: two runs never share one
-# The store = the data_dir /quickwit/qwdata (bench/fair-store.mjs acquires it below). State file and lane record are
+# The store = the data_dir /quickwit/qwdata, in the run root made below. State file and lane record are
 # siblings, outside it. Quickwit logs to stdout (docker logs), not into the data_dir.
 export IMAGE
 # Every quickwit process (server and local-ingest) reads bench/quickwit/node.yaml: partial request and predicate caches off.
 CONF=(-e QW_CONFIG=/quickwit/config/bench.yaml -v "$DIR/node.yaml":/quickwit/config/bench.yaml:ro)
 now() { node -p 'Date.now()'; }
 CID=
+wait_ready() { for _ in $(seq 1 600); do curl -sf 127.0.0.1:7280/health/readyz >/dev/null && return; sleep 0.2; done; echo "quickwit not ready" >&2; exit 1; }
 start_server() {
-  lane_free_name "$NAME"
-  CID=$(docker run -d --name "$NAME" "${LANE_ARGS[@]}" -p 127.0.0.1:7280:7280 "${CONF[@]}" -v "$STORE":/quickwit/qwdata "$IMAGE" run)
-  for _ in $(seq 1 600); do curl -sf 127.0.0.1:7280/health/readyz >/dev/null && return; sleep 0.2; done
-  echo "quickwit not ready" >&2; exit 1
+  CID=$(docker run -d --cidfile "$(lane_cidfile)" "${LANE_ARGS[@]}" -p 127.0.0.1:7280:7280 "${CONF[@]}" -v "$STORE":/quickwit/qwdata "$IMAGE" run)
+  wait_ready
 }
-stop_server() { docker rm -f "$CID" >/dev/null; } # by id: the container this script started
-LOG=$(mktemp)
-on_exit() { local rc=$?; rm -f "$LOG"; ( exit "$rc" ); lane_trap; } # lane_trap reads the harness's status: keep it
+stop_server() { docker rm -f "$CID" >/dev/null; } # by the id of its own docker run
 
-# Ownership first, before any file or container changes (review B1, B2): the names must be free or of this run, and the
-# store's owner record is checked (bench/fair-store.mjs: a store of another live run is refused, exit 3, not touched).
-lane_free_name "$NAME"
-lane_free_name "$INGEST_NAME"
-STORE=$(FAIR_STORE_PID=$$ node "$DIR/../fair-store.mjs" acquire "$DIR" "$PROFILE" "$VARIANT") || { rc=$?; rm -f "$LOG"; exit $rc; }
-export FAIR_STORE=$STORE LANE_FILE=$STORE.lane.json
-trap on_exit EXIT
+# A fresh run root (mktemp, bench/lane.sh): the store, the state files, the loader log and the cidfiles are inside it.
+# Its EXIT trap (fair_exit, the status passed in) removes the containers of this run by the ids Docker wrote into its
+# cidfiles, then the root, and only it: on success and on failure alike (review RM1).
+fair_root_start "$DIR"
+export LANE_FILE=$FAIR_STORE.lane.json
+STORE=$FAIR_STORE
+mkdir "$STORE"
+LOG=$FAIR_RUN_ROOT/local-ingest.log
 
 # 0. create the index in the empty store (needs a running node), stop it. A fresh container each time, each in the lane.
 start_server
-lane_record "$NAME" "$LANE_FILE"
 curl -sf -XPOST 127.0.0.1:7280/api/v1/indexes -H 'content-type: application/yaml' --data-binary @"$DIR/index.yaml" >/dev/null
 stop_server
 
@@ -44,8 +40,7 @@ stop_server
 # and exits non-zero when a document is invalid ("failed to ingest all the documents", quickwit-cli/src/tool.rs at v0.9.3).
 # The status is the loader's own (no pipe): a failed load stops the script.
 T0=$(now)
-lane_free_name "$INGEST_NAME"
-docker run --rm --name "$INGEST_NAME" "${LANE_ARGS[@]}" "${CONF[@]}" -v "$STORE":/quickwit/qwdata -v "$ROOT/data/$PROFILE":/in:ro "$IMAGE" \
+docker run --rm --cidfile "$(lane_cidfile)" "${LANE_ARGS[@]}" "${CONF[@]}" -v "$STORE":/quickwit/qwdata -v "$ROOT/data/$PROFILE":/in:ro "$IMAGE" \
   tool local-ingest --index spans --input-path /in/spans.ndjson -y --no-color > "$LOG" 2>&1 \
   || { echo "local-ingest failed:" >&2; tail -20 "$LOG" >&2; exit 1; }
 T1=$(now)
@@ -59,6 +54,7 @@ SPLITS=$(ls "$STORE/indexes/spans" | grep -c '\.split$')
 
 # 2. query in a new server process; wait until every span is searchable (at most 120 s, then fail: no endless wait).
 start_server
+lane_record "$CID" "$LANE_FILE"   # the server that is measured at rest and queried (every container of the run has the same limits)
 GOT=
 for _ in $(seq 1 600); do
   GOT=$(curl -s -XPOST 127.0.0.1:7280/api/v1/spans/search -H 'content-type: application/json' -d '{"query":"*","max_hits":0}' | node -p 'JSON.parse(require("fs").readFileSync(0)).num_hits' 2>/dev/null || true)
@@ -68,6 +64,9 @@ done
 [ "$GOT" = "$WANT" ] || { echo "searchable spans: '$GOT', truth says $WANT" >&2; exit 1; }
 T2=$(now)
 
-# 3. the state file and the disk inventory after the load (server open, before any query), then the queries.
+# 3. the state file with L (the published splits, read from the server), then the disk at rest: the server stopped
+# gracefully, measured, started again (a fresh server for the queries), then the queries.
 node "$DIR/query.mjs" load "$PROFILE" "$VARIANT" "$T0" "$T1" "$T2" "$DISK" "$SPLITS"
+fair_rest "$DIR" "$CID"
+wait_ready
 node "$DIR/query.mjs" query "$PROFILE" "$VARIANT"   # its exit status (1 = a wrong answer) is the script's

@@ -14,7 +14,7 @@ import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
 import { diskFields, variantPaths } from '../fair-disk.mjs';
-import { pgSnapshot } from './disk.mjs';
+import { pgPlan, pgAfterQueries } from './disk.mjs';
 
 const VARIANTS = ['gin', 'gin-stored'];
 const [mode, profile = 'dev', variant = 'gin'] = process.argv.slice(2);
@@ -22,7 +22,7 @@ if (!VARIANTS.includes(variant)) throw new Error(`unknown variant ${variant}; on
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 // The store root (run.sh mounts it at /var/lib/postgresql); the state and lane files are next to it, outside it.
-const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
@@ -77,11 +77,11 @@ if (mode === 'ingest') {
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
   const [{ m }] = await rows('select count(*)::int m from spans');
   if (m !== truth.spans) throw new Error(`table has ${m} spans, truth says ${truth.spans}`);
-  // The disk after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT), server still running, before any query.
-  const snap = await pgSnapshot(rows, { store, phase: 'after-load' });
-  // disk = the old disk_bytes: pg_total_relation_size('spans') after the CHECKPOINT, the same call as L.
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, snap }));
-  console.log(JSON.stringify({ engine: 'postgres', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
+  // L from the running server after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT); W and A are measured at
+  // rest by `rest` (run.sh stops the container first). disk = the old disk_bytes: the same call as L.
+  const rest = await pgPlan(rows, { store });
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: rest.published.bytes, rest, load_pid: process.pid }));
+  console.log(JSON.stringify({ engine: 'postgres', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(rest.published.bytes / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
@@ -160,7 +160,7 @@ const caches_checked = {
 const queries = await runQueries(Q);
 // How many rows had a cut position list (Q3 checks them on the raw text): a fact of the data, not timed.
 const [capped] = await rows(`select count(*) filter (where tsv_capped(${V.input}))::int input, count(*) filter (where tsv_capped(${V.output}))::int output from spans`);
-const afterQueries = await pgSnapshot(rows, { store, phase: 'after-queries' });
+const afterQueries = pgAfterQueries(store);
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ version }] = await rows('select version()');
 const conf = await rows(`select name, current_setting(name) v from pg_settings where source not in ('default', 'override', 'client') order by name`);
@@ -169,7 +169,7 @@ const file = resultFile(`postgres-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
   engine: 'postgres', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} image, fresh container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
-    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/postgres/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs), emptied before each run. ' +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/postgres/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
     '(shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). ' +
     `Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), ` +

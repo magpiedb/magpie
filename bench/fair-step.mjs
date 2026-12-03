@@ -18,6 +18,14 @@ import { fileURLToPath } from 'node:url';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// A step runs with a CLEAN environment (review RB2): `env -i` plus this list, nothing else. A setting that changes what
+// a harness measures (MAGPIE_MASK, CH_URL, PIECES, MAGPIE_BENCH_RUNS, ...) cannot leak in from the shell that started
+// the run: what a step may see is named here, and the plan's own settings are the only ones.
+export const ENV_ALLOW = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SDKROOT', 'CARGO_TARGET_DIR',
+  'RESULTS', 'PRIVATE', 'KEEP_STORES', 'LANE', 'SERVER_MEM', 'SERVER_CPUS', 'POSTGRES_IMAGE', 'GREPTIMEDB_IMAGE', 'LANCEDB_LANE_DIR',
+  'FAIR_RUN_ID', 'FAIR_CONFIG_SHA256', 'FAIR_RUNNER', 'FAIR_PREBUILT', 'FAIR_ROOT_REPORT', 'FAIR_PART'];
+export const cleanEnv = (env = process.env) => Object.fromEntries(ENV_ALLOW.filter(k => env[k] != null).map(k => [k, env[k]]));
+
 // The pids of a process group, read from ps (this process excluded).
 export const groupPids = pgid => execFileSync('ps', ['-A', '-o', 'pid=,pgid='], { encoding: 'utf8' }).split('\n')
   .map(l => l.trim().split(/\s+/).map(Number)).filter(([pid, g]) => g === pgid && pid !== process.pid).map(([pid]) => pid);
@@ -33,10 +41,10 @@ const stopGroup = async (pgid, graceMs) => {
   return groupPids(pgid).length === 0;
 };
 
-export const runStep = async ({ seconds, out, cmd, args, graceMs = 20_000 }) => {
+export const runStep = async ({ seconds, out, cmd, args, graceMs = 20_000, env = cleanEnv() }) => {
   const fd = fs.openSync(out, 'a');
   const t0 = Date.now();
-  const child = spawn(cmd, args, { detached: true, stdio: ['ignore', fd, fd] });
+  const child = spawn(cmd, args, { detached: true, stdio: ['ignore', fd, fd], env });
   fs.closeSync(fd);
   const pgid = child.pid;
   // One stop for the time limit and for an interrupt of this supervisor (review M3): it starts at once, is awaited, and

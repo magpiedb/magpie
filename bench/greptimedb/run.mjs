@@ -5,14 +5,14 @@ import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
-import { snapshot, diskFields, namedFiles, variantPaths } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
 if (!['fulltext', 'fulltext-sync'].includes(variant)) throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 // The store of this variant = the bind mount of /greptimedb_data, storage.data_home (run.sh). The state file is outside it.
-const { store: dataRoot, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+const { store: dataRoot, state: stateFile } = variantPaths(import.meta.dirname);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
@@ -44,8 +44,8 @@ const BOUNDARY = 'one root: the store of this variant = storage.data_home /grept
 // visible files only, stat'ed on the host side of the bind mount. The manifest's own sizes and region_statistics
 // (sst_size + index_size, the number before ANU-70) are the cross-checks. Only when the ssts_manifest query itself fails (an
 // image without the table) is L the region_statistics figure, marked a proxy with the reason; when both fail, this throws.
-// The file list is read before and after the walk.
-const readPublished = async () => {
+// The files are measured by `rest` with the container stopped, in the same walk as W and A.
+const loadPlan = async () => {
   const [t] = await rows(`select table_id from information_schema.tables where table_name = 'spans' and table_schema = 'public'`);
   if (!t) throw new Error('table spans not found in information_schema.tables');
   const id = Number(t.table_id);
@@ -57,26 +57,18 @@ const readPublished = async () => {
     manifest = await rows(`select file_path, file_size, index_file_path, index_file_size, visible from information_schema.ssts_manifest where table_id = ${id}`);
   } catch (e) {
     if (region?.sst == null) throw new Error('neither information_schema.ssts_manifest nor region_statistics could be read');
-    return { key: JSON.stringify(region), published: { bytes: Number(region.sst) + Number(region.idx), exact: false,
+    return plan({ bytes: Number(region.sst) + Number(region.idx), exact: false,
       method: 'PROXY, the fallback: information_schema.ssts_manifest failed, so sst_size + index_size of information_schema.region_statistics',
-      cross_check: { ssts_manifest: errorNote(e, 'SSTS_MANIFEST_ERROR'), region_statistics: region } } };
+      cross_check: { ssts_manifest: errorNote(e, 'SSTS_MANIFEST_ERROR'), region_statistics: region } });
   }
   const ssts = manifest.filter(f => f.visible === true || f.visible === 't' || f.visible === 'true');
   if (!ssts.length) throw new Error('information_schema.ssts_manifest has no visible file of the table');
   const names = ssts.flatMap(f => [f.file_path, Number(f.index_file_size) > 0 ? f.index_file_path : null]).filter(Boolean).sort();
-  const { bytes, files } = namedFiles(names.map(n => path.join(dataRoot, n)));
-  return { key: names.join(), published: { bytes, files, exact: true,
+  return plan({ named_files: names.map(n => path.join(dataRoot, n)),
     method: `st_size of the ${ssts.length} visible SST files and their index files named by information_schema.ssts_manifest (file_path, index_file_path under data_home), mapped to the host`,
-    cross_check: { manifest_file_plus_index_size: ssts.reduce((n, f) => n + Number(f.file_size) + Number(f.index_file_size ?? 0), 0), region_statistics: region } } };
+    cross_check: { manifest_file_plus_index_size: ssts.reduce((n, f) => n + Number(f.file_size) + Number(f.index_file_size ?? 0), 0), region_statistics: region } });
 };
-const settledSnapshot = async phase => {
-  for (let i = 0; i < 3; i++) {
-    const a = await readPublished();
-    const snap = snapshot({ phase, roots: [dataRoot], rules: RULES, published: a.published, boundary: BOUNDARY });
-    if ((await readPublished()).key === a.key) return snap;
-  }
-  throw new Error('the SST files changed during each of 3 disk inventories');
-};
+const plan = published => restPlan({ roots: [dataRoot], rules: RULES, published, boundary: BOUNDARY }); // measured by `rest`, the container stopped
 
 if (mode === 'ingest') {
   await c.query('drop table if exists spans');
@@ -97,12 +89,10 @@ if (mode === 'ingest') {
   const [{ n }] = await rows('select count(*) n from spans');
   if (Number(n) !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
   const disk = diskBytes(dataRoot); // the legacy disk_bytes, as before: every file under the data home, logs included
-  // The disk inventory after flush + compact, before any query.
-  const after_load = await settledSnapshot('after-load');
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, after_load }, null, 1));
-  const { folder_file_bytes: W, folder_allocated_bytes: A, published_file_bytes: L } = after_load;
-  console.log(JSON.stringify({ engine: 'greptimedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3),
-    W: W.bytes, A: A.bytes, L: L.bytes, problems: after_load.problems }));
+  // L after flush + compact; W and A at rest, by `rest` (run.sh stops the container first).
+  const rest = await loadPlan();
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid }, null, 1));
+  console.log(JSON.stringify({ engine: 'greptimedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
@@ -221,7 +211,7 @@ fs.writeFileSync(file, JSON.stringify({
   engine: 'greptimedb', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} (GREPTIMEDB_IMAGE overrides; the doc and source links are for the pin v1.3.1), standalone, fresh container per run, server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
     '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), ' +
-    'storage.data_home bind-mounted from bench/greptimedb/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs), emptied before each run, local fs storage (no object store). ' +
+    'storage.data_home bind-mounted from a fresh run root bench/greptimedb/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs), local fs storage (no object store). ' +
     "storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml, a share of the container memory): the default 25% (1 GiB in the old 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". " +
     `[wal] sync_write=${syncWrite} (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE; ${syncWrite ? 'non-default: the disk-synced variant' : 'the default'}). ` +
     'Result caches 0 (standalone.toml): selector_result_cache_size, range_result_cache_size, prefilter_result_cache_size, [region_engine.mito.index] result_cache_size. ' +
@@ -244,7 +234,7 @@ fs.writeFileSync(file, JSON.stringify({
       '[region_engine.mito.index] result_cache_size=0 (0 disables it: src/mito2/src/cache.rs v1.3.1, `(index_result_cache_size != 0).then(..)`). No SQL-level answer cache found in [query]. ' +
       'Page, SST-meta, vector and index content/metadata caches stay on (data caches).',
     caches_checked,
-    disk: diskFields([ing.after_load, after_queries], { bytes: ing.disk,
+    disk: diskFields([ing.snap, after_queries], { bytes: ing.disk,
       note: 'file lengths of every file under the data home after flush + compact, logs included (WAL, manifests, metadata and old files too)' }),
   }),
   ...runtimeFields({ laneFile: process.env.LANE_FILE }),

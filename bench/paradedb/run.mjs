@@ -11,14 +11,14 @@ import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
 import { diskFields, variantPaths } from '../fair-disk.mjs';
-import { paradedbSnapshot } from '../postgres/disk.mjs'; // one disk rule for both Postgres harnesses (ParadeDB: L a proxy, M2)
+import { paradedbPlan, pgAfterQueries } from '../postgres/disk.mjs'; // one disk rule for both Postgres harnesses (ParadeDB: L a proxy, M2)
 
 const [mode, profile = 'dev', variant = 'bm25'] = process.argv.slice(2);
 if (variant !== 'bm25') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 // The store root (run.sh mounts it at /var/lib/postgresql); the state and lane files are next to it, outside it.
-const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname);
 const resultFile = fairResultFile(`paradedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -46,8 +46,7 @@ const INDEX = `create index spans_bm25 on spans using bm25 ((spanId::pdb.literal
 
 // L = pg_total_relation_size('spans'): heap, TOAST, the B-trees and the bm25 index, marked a PROXY (exact: false)
 // because that pg_search 0.27.1 keeps all of its index in that relation's files is not verified (OPEN; review M2).
-// bench/postgres/disk.mjs paradedbSnapshot; W of the whole PGDATA counts every file anyway.
-const snapshotAt = phase => paradedbSnapshot(rows, { store, phase });
+// bench/postgres/disk.mjs paradedbPlan; W of the whole PGDATA counts every file anyway.
 
 if (mode === 'ingest') {
   await c.query('create extension if not exists pg_search');
@@ -77,11 +76,11 @@ if (mode === 'ingest') {
   await c.query('checkpoint'); // everything flushed to the data files, not only to WAL
   const seconds = ms(t0) / 1000;
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  // The disk after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT), server still running, before any query.
-  const snap = await snapshotAt('after-load');
-  // disk = the old disk_bytes: pg_total_relation_size('spans') after the CHECKPOINT, the same call as L.
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, snap }));
-  console.log(JSON.stringify({ engine: 'paradedb', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
+  // L from the running server after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT); W and A are measured at
+  // rest by `rest` (run.sh stops the container first). disk = the old disk_bytes: the same call as L.
+  const rest = await paradedbPlan(rows, { store });
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: rest.published.bytes, rest, load_pid: process.pid }));
+  console.log(JSON.stringify({ engine: 'paradedb', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(rest.published.bytes / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
@@ -188,7 +187,7 @@ for (const id of Object.keys(SQL)) {
   } catch (e) { plans[id] = `explain failed: ${errorNote(e, 'EXPLAIN_ERROR')}`; }
   console.log('plan', id, plans[id]);
 }
-const afterQueries = await snapshotAt('after-queries');
+const afterQueries = pgAfterQueries(store);
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ version }] = await rows('select version()');
 const [{ extversion: pgs }] = await rows(`select extversion from pg_extension where extname = 'pg_search'`);
@@ -197,7 +196,7 @@ const dur = Object.fromEntries((await rows(`select name, setting from pg_setting
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'paradedb', variant, profile, version: `${version} + pg_search ${pgs}`,
   settings: `Docker ${process.env.IMAGE} image (pg_search ${pgs}), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
-    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/paradedb/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs, emptied before each run). ' +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/paradedb/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
     '(same Postgres settings as bench/postgres: shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). ' +
     `pg_search settings (read in the query session): ${Object.entries(caches_checked.paradedb_settings).map(([k, v]) => `${k}=${v}`).join(', ')}. ` +

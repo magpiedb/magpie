@@ -5,14 +5,14 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
-import { snapshot, diskFields, variantPaths } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fts'] = process.argv.slice(2);
 if (variant !== 'fts') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
 // The store of this variant = the bind mount of ZO_DATA_DIR (run.sh). The state file is outside it.
-const { store: ooData, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+const { store: ooData, state: stateFile } = variantPaths(import.meta.dirname);
 const resultFile = fairResultFile(`openobserve-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -51,23 +51,16 @@ const BOUNDARY = 'one root: the store of this variant = ZO_DATA_DIR /data (wal/,
 // stream's files (StreamStats, src/config/src/meta/stream.rs at v1.2.0). The API gives them in MiB (bytes / SIZE_IN_MB =
 // 1048576: transform_stats in src/stream/src/lib.rs, src/config/src/config.rs), so * 1048576 gives the bytes back. They are not
 // file lengths stat'ed on disk: v1.2.0 has no API that lists the stream's live files, and a whole-folder sum would count old
-// files too. After a compaction they lag until the next stats run. The stats are read before and after the walk.
+// files too. After a compaction they lag until the next stats run. Read from the running server after the load; W and A
+// are measured by `rest` with the container stopped.
 const streamStats = async () => (await call('/api/default/streams/spans/schema?type=logs', 'GET')).stats;
-const readPublished = async () => {
+const loadPlan = async () => {
   const s = await streamStats();
-  const key = JSON.stringify(s);
-  if (s?.doc_num !== truth.spans) return { key, published: { bytes: null, reason: `the stream stats count ${s?.doc_num} spans, the truth ${truth.spans}: not current (stats interval)` } };
-  return { key, published: { bytes: Math.round((s.compressed_size + s.index_size + (s.mindex_size ?? 0)) * 1048576), exact: false,
-    method: 'PROXY: stream stats compressed_size + index_size + mindex_size (GET /api/default/streams/spans/schema, MiB * 1048576): the file_list sizes of the stream, not stat\'ed files',
-    cross_check: { doc_num: s.doc_num, file_num: s.file_num, storage_size_mib: s.storage_size, compressed_size_mib: s.compressed_size, index_size_mib: s.index_size, mindex_size_mib: s.mindex_size ?? null } } };
-};
-const settledSnapshot = async phase => {
-  for (let i = 0; i < 3; i++) {
-    const a = await readPublished();
-    const snap = snapshot({ phase, roots: [ooData], rules: RULES, published: a.published, boundary: BOUNDARY });
-    if ((await readPublished()).key === a.key) return snap;
-  }
-  throw new Error('the stream stats changed during each of 3 disk inventories');
+  const published = s?.doc_num !== truth.spans ? { bytes: null, reason: `the stream stats count ${s?.doc_num} spans, the truth ${truth.spans}: not current (stats interval)` }
+    : { bytes: Math.round((s.compressed_size + s.index_size + (s.mindex_size ?? 0)) * 1048576), exact: false,
+      method: 'PROXY: stream stats compressed_size + index_size + mindex_size (GET /api/default/streams/spans/schema, MiB * 1048576): the file_list sizes of the stream, not stat\'ed files',
+      cross_check: { doc_num: s.doc_num, file_num: s.file_num, storage_size_mib: s.storage_size, compressed_size_mib: s.compressed_size, index_size_mib: s.index_size, mindex_size_mib: s.mindex_size ?? null } };
+  return restPlan({ roots: [ooData], rules: RULES, published, boundary: BOUNDARY });
 };
 
 if (mode === 'ingest') {
@@ -116,18 +109,16 @@ if (mode === 'ingest') {
   const disk = du(path.join(ooData, 'stream')) + du(path.join(ooData, 'wal')) + du(path.join(ooData, 'db'));
   const parquet = Number(execFileSync('sh', ['-c', `find "${ooData}/stream" -name '*.parquet' | wc -l`]).toString());
   const ttv = Number(execFileSync('sh', ['-c', `find "${ooData}/stream" -name '*.ttv' | wc -l`]).toString());
-  // The disk inventory after the load, before any query. Its L needs stream stats that count every span: the server writes them
+  // L needs stream stats that count every span (W and A are measured at rest by `rest`): the server writes them
   // from file_list every ZO_CALCULATE_STATS_INTERVAL (default 600 s) and caches them every max(60 s, that)
-  // (src/jobs/src/job/stats.rs at v1.2.0). Wait for them outside every timer, at most 21 min; then W, A and L are taken
-  // together. Stats that never count every span give L = null with the reason, not a guess.
+  // (src/jobs/src/job/stats.rs at v1.2.0). Wait for them outside every timer, at most 21 min. Stats that never count every
+  // span give L = null with the reason, not a guess.
   const w0 = Date.now();
   while ((await streamStats())?.doc_num !== truth.spans && Date.now() - w0 < 21 * 60e3) await sleep(10000);
   const stats_wait_seconds = (Date.now() - w0) / 1000;
-  const after_load = await settledSnapshot('after-load');
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, parquet, ttv, stats_wait_seconds, after_load }, null, 1));
-  const { folder_file_bytes: W, folder_allocated_bytes: A, published_file_bytes: L } = after_load;
-  console.log(JSON.stringify({ engine: 'openobserve', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), parquet_files: parquet, index_files: ttv,
-    stats_wait_seconds, W: W.bytes, A: A.bytes, L: L.bytes, problems: after_load.problems }));
+  const rest = await loadPlan();
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, parquet, ttv, stats_wait_seconds, rest, load_pid: process.pid }, null, 1));
+  console.log(JSON.stringify({ engine: 'openobserve', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), parquet_files: parquet, index_files: ttv, stats_wait_seconds }));
   process.exit(0);
 }
 
@@ -224,7 +215,7 @@ const cacheCounters = async () => {
 };
 const NO_ENTRIES = { result_cache_items: 0, aggregation_cache_items: 0, inverted_index_result_cache_files: 0 };
 const CACHE_ENV = { ZO_RESULT_CACHE_ENABLED: 'false', ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED: 'false', ZO_FEATURE_QUERY_STREAMING_AGGS: 'false' };
-const container = JSON.parse(fs.readFileSync(process.env.LANE_FILE, 'utf8')).name; // only these three keys are read: the env holds the password
+const container = JSON.parse(fs.readFileSync(process.env.LANE_FILE, 'utf8')).id; // only these three keys are read: the env holds the password
 const env = Object.fromEntries(JSON.parse(execFileSync('docker', ['inspect', '-f', '{{json .Config.Env}}', container], { encoding: 'utf8' }))
   .map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]).filter(([k]) => k in CACHE_ENV));
 const serverCfg = await call('/api/default/config', 'GET');
@@ -248,7 +239,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'openobserve', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} (OPENOBSERVE_IMAGE overrides; the doc and source links are for the pin v1.2.0), new container per run, server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
     '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), single node, local disk mode (no object storage), ' +
-    'ZO_DATA_DIR bind-mounted from bench/openobserve/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (emptied before each run). ' +
+    'ZO_DATA_DIR bind-mounted from a fresh run root bench/openobserve/.data/run-XXXXXXXX/store (bench/lane.sh). ' +
     'Non-default env: ZO_INGEST_ALLOWED_UPTO=100000 and ZO_INGEST_ALLOWED_IN_FUTURE=100000 (hours; default accepts only the last 5 h / next 24 h, spans are Oct-Nov 2026); ' +
     'ZO_MAX_FILE_RETENTION_TIME=10 (s; default 600 keeps rows in WAL up to 10 min before parquet + index are written, 10 shortens the flush wait; smaller files may mean more file and index overhead until compaction; kept as before ANU-70: the default is a named variant for later). ' +
     'ZO_WAL_FSYNC_DISABLED=false (default true = no fsync); ZO_RESULT_CACHE_ENABLED=false; ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false (the v1.2.0 default, set explicitly); ZO_FEATURE_QUERY_STREAMING_AGGS=false (default true). ' +
@@ -274,7 +265,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
       'ZO_FEATURE_QUERY_STREAMING_AGGS=false (an aggregation cache, default true; used only for requests with streaming_output, src/search/src/datafusion/optimizer/context.rs, which this harness does not send: off so no request shape can use it). ' +
       'Kept on: OS file cache, index footer and file stat caches (index structures, not answers).',
     caches_checked,
-    disk: diskFields([ing.after_load, after_queries], { bytes: ing.disk,
+    disk: diskFields([ing.snap, after_queries], { bytes: ing.disk,
       note: 'du -sk (allocated KiB x 1024) on the macOS host of stream/ + wal/ + db/ after the load settled: not the caches, tmp/ or the GeoIP data' }),
   }),
   ...runtimeFields({ laneFile: process.env.LANE_FILE }),

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
-import { snapshot, diskFields, namedFiles, variantPaths } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 import { cacheHits } from './metrics.mjs';
 
 const [mode, profile, variant, ...args] = process.argv.slice(2);
@@ -13,7 +13,7 @@ if (!['load', 'query'].includes(mode) || !profile || variant !== 'default') thro
 const ROOT = new URL('../../', import.meta.url).pathname;
 const truth = JSON.parse(fs.readFileSync(`${ROOT}data/${profile}/truth.json`, 'utf8'));
 // The store of this variant = the bind mount of the data_dir /quickwit/qwdata (run.sh). The state file is outside it.
-const { store, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
+const { store, state: stateFile } = variantPaths(import.meta.dirname);
 const HOST = 'http://127.0.0.1:7280';
 const BASE = `${HOST}/api/v1`;
 const getJson = async p => {
@@ -32,9 +32,9 @@ const BOUNDARY = 'one root: the store of this variant = the data_dir /quickwit/q
 // L: the .split files of the Published splits of the metastore (GET /api/v1/indexes/spans/splits, paginated; Split is
 // split_state + the flattened SplitMetadata: quickwit-metastore/src/split_metadata.rs, quickwit-serve/src/index_api/split_resource.rs
 // at v0.9.3), each <index_uri>/<split_id>.split on the host side of the bind mount, stat'ed. describe's size_published_splits
-// (the sum of the published splits' footer ends: index_resource.rs) is the cross-check. The split list is read before and
-// after the walk: a change (a merge of the server) makes the walk run again.
-const readPublished = async () => {
+// (the sum of the published splits' footer ends: index_resource.rs) is the cross-check. The files are measured by `rest` at
+// rest (the server stopped by run.sh), in the same walk as W and A.
+const loadPlan = async () => {
   const d = await getJson('/api/v1/indexes/spans/describe');
   const m = /^file:\/\/\/quickwit\/qwdata(\/.*)?$/.exec(String(d.index_uri));
   if (!m) throw new Error(`index_uri ${d.index_uri} is not under file:///quickwit/qwdata`);
@@ -46,28 +46,17 @@ const readPublished = async () => {
     if (page.length < 1000) break;
   }
   if (ids.size !== d.num_published_splits) throw new Error(`the split list gave ${ids.size} published splits, describe ${d.num_published_splits}`);
-  const sorted = [...ids].sort();
-  const { bytes, files } = namedFiles(sorted.map(id => path.join(dir, `${id}.split`)));
-  return { key: sorted.join(), published: { bytes, files, exact: true,
+  return restPlan({ roots: [store], rules: RULES, boundary: BOUNDARY, published: { named_files: [...ids].sort().map(id => path.join(dir, `${id}.split`)),
     method: 'st_size of <index_uri>/<split_id>.split of every Published split (GET /api/v1/indexes/spans/splits), mapped to the host',
-    cross_check: { size_published_splits: d.size_published_splits, num_published_splits: d.num_published_splits } } };
-};
-const settledSnapshot = async phase => {
-  for (let i = 0; i < 3; i++) {
-    const a = await readPublished();
-    const snap = snapshot({ phase, roots: [store], rules: RULES, published: a.published, boundary: BOUNDARY });
-    if ((await readPublished()).key === a.key) return snap;
-  }
-  throw new Error('the published splits changed during each of 3 disk inventories');
+    cross_check: { size_published_splits: d.size_published_splits, num_published_splits: d.num_published_splits } } });
 };
 
 if (mode === 'load') {
   const [t0, t1, t2, disk_bytes, splits] = args.map(Number);
   if (![t0, t1, t2, disk_bytes, splits].every(Number.isFinite)) throw new Error('load: give <t0> <t1> <t2> <legacy disk bytes> <splits>');
-  const after_load = await settledSnapshot('after-load');
-  fs.writeFileSync(stateFile, JSON.stringify({ ingest_seconds: (t1 - t0) / 1000, server_ready_seconds: (t2 - t1) / 1000, disk_bytes, splits, after_load }, null, 1));
-  const { folder_file_bytes: W, folder_allocated_bytes: A, published_file_bytes: L } = after_load;
-  console.log(JSON.stringify({ ingest_seconds: (t1 - t0) / 1000, disk_bytes, splits, W: W.bytes, A: A.bytes, L: L.bytes, problems: after_load.problems }));
+  const rest = await loadPlan();
+  fs.writeFileSync(stateFile, JSON.stringify({ ingest_seconds: (t1 - t0) / 1000, server_ready_seconds: (t2 - t1) / 1000, disk_bytes, splits, rest, load_pid: process.pid }, null, 1));
+  console.log(JSON.stringify({ ingest_seconds: (t1 - t0) / 1000, disk_bytes, splits }));
   process.exit(0);
 }
 
@@ -257,7 +246,7 @@ const out = {
       'searcher.predicate_cache_capacity=0 (the matching documents per split and query AST, an intermediate-result cache, default 256 MB: quickwit/quickwit-search/src/leaf_cache.rs at v0.9.3), both in bench/quickwit/node.yaml; ' +
       'a capacity of 0 admits no entry (quickwit/quickwit-storage/src/cache/base_cache.rs). Fast-field and split-footer caches stay on (data caches).',
     caches_checked: { config_before_queries: cachesRead, cache_hits_after_queries: hits, ...(hitsWhy ? { cache_hits_unknown_because: hitsWhy } : {}), counters_after_queries: cacheLines },
-    disk: diskFields([ingest.after_load, after_queries], { bytes: ingest.disk_bytes,
+    disk: diskFields([ingest.snap, after_queries], { bytes: ingest.disk_bytes,
       note: 'du -sk (allocated KiB x 1024) of qwdata/indexes/spans after the load: the split files and metastore.json of the index, not the rest of the data_dir' }),
   }),
   ...runtimeFields({ laneFile: process.env.LANE_FILE }),

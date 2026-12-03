@@ -3,8 +3,9 @@
 set -euo pipefail
 PROFILE=${1:?profile}; VARIANT=${2:-fts5-os}
 HERE=$(cd "$(dirname "$0")" && pwd)
-# Ownership first (bench/fair-store.mjs): the store is checked, then emptied; a store of another live run is refused (exit 3).
-STORE=$(FAIR_STORE_PID=$$ node "$HERE/../fair-store.mjs" acquire "$HERE" "$PROFILE" "$VARIANT") || exit $?
-export FAIR_STORE="$STORE"
+. "$HERE/../lane.sh"
+fair_root_start "$HERE"   # a fresh run root (mktemp); its EXIT trap deletes it, and only it (bench/lane.sh)
+mkdir "$FAIR_STORE"
 node "$HERE/run.mjs" ingest "$PROFILE" "$VARIANT"
+fair_rest "$HERE"   # the disk at rest: measured by another process once the load process has exited
 node "$HERE/run.mjs" query "$PROFILE" "$VARIANT"   # new process for queries

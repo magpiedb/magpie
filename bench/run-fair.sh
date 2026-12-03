@@ -5,31 +5,28 @@
 #   nodocker: Magpie and the engines that run in process (Docker must be off: its VM takes RAM and CPU).
 #   docker:   the server engines, one container at a time (Docker must be on), all in one server lane (bench/lane.sh).
 #   all:      nodocker, then starts Docker Desktop if it is off, then docker. Docker is never stopped by this runner: it
-#             is shared with other sessions (review B1).
+#             is shared with other sessions.
 # Results: $RESULTS (default results/fair/, so the old files in results/ stay as they are). Log: $RESULTS/run-<profile>.log
 # Manifest: $RESULTS/manifest-<profile>-<part>.json (bench/fair-manifest.mjs): input hashes, config hashes, every step's
 # status and fixed failure codes; "publishable": false unless every planned step passed every check.
 # Table: RESULTS=$PWD/results/fair node bench/report.mjs <profile>
 # Exit 1 when a step fails: a wrong answer, an error, a time-out, a process left behind, a check of the manifest.
-# Each step runs in its own process group (bench/fair-step.mjs): at STEP_SECONDS (default 4 h, a safety cap, not a
-# planned time) the whole group is stopped and the group must be empty before the next step. Server containers carry
-# the label magpie.fair.run=$FAIR_RUN_ID; after each step the containers of THIS run are removed and checked gone.
-# Nothing is ever killed by name: several sessions share this Mac.
+# Each step runs in its own process group (bench/fair-step.mjs) with a clean environment (ENV_ALLOW there): at
+# STEP_SECONDS (default 4 h, a safety cap, not a planned time) the whole group is stopped and the group must be empty
+# before the next step. Each harness makes its own run root (mktemp) and reports its path; after the step the runner
+# removes the containers by the ids Docker wrote into that root's cidfiles, then the root (bench/lane.sh). Nothing is
+# ever killed or removed by name, label or listing: several sessions share this Mac.
 # A real data set (real-*) or PRIVATE=1: the output of a harness can quote private text (an engine error, a loader log),
 # so it goes to data/<profile>/run-fair-raw.log (git-ignored, never results/); the log in $RESULTS gets only the step
 # lines, and the sha256 and byte count of each step's output.
 # ONLY="sqlite duckdb:fts-art": plan only these harnesses (or harness:variant); the manifest records ONLY.
-# KEEP_STORES=1 keeps each step's store folder (default: removed after its step, so disk use stays at one store).
+# KEEP_STORES=1 keeps each step's run root (default: removed after its step, so disk use stays at one store); remove a kept
+# one by hand (its path is in the log).
 # LANE=latest: the "latest stable" lane of bench/lanes/latest.env (other images and packages, results in
 # results/fair-latest/). Configured, NOT run yet (bench/FAIR-RUN.md).
 set -u
 P=${1:?profile}; PART=${2:-all}
 case "$PART" in all|nodocker|docker) ;; *) echo "part must be all, nodocker or docker" >&2; exit 2 ;; esac
-# A setting that changes what a harness runs is not part of the plan (review B4, B5): refused, before anything else.
-for v in PIECES MASK CUT MAGPIE_BENCH_RUNS MAGPIE_DURABILITY MAGPIE_BENCH_REOPEN_AT FAIR_STORE; do
-  eval "x=\${$v:-}"
-  [ -z "$x" ] || { echo "$v is set: it changes a variant or its repetitions, and the plan does not name it: unset it (refused)" >&2; exit 2; }
-done
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 LANE=${LANE:-pinned}
@@ -53,9 +50,9 @@ RAW=$LOG
 [ "$PRIVATE" = 1 ] && RAW=$ROOT/data/$P/run-fair-raw.log
 ONLY=${ONLY:-}
 STEP_SECONDS=${STEP_SECONDS:-14400} # one engine variant, load + queries: a safety cap; a step that reaches it is FAILED
-FAIR_RUN_ID=${FAIR_RUN_ID:-fair-$P-$PART-$(date +%Y%m%dT%H%M%S)-$$}
+FAIR_RUN_ID=fair-$P-$PART-$(date +%Y%m%dT%H%M%S)-$$-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ') # always new, never the caller's
 FAIR_PART=$PART
-FAIR_RUNNER=1 # the harnesses acquire run-scoped stores (bench/fair-store.mjs) and never make an input
+FAIR_RUNNER=1 # a harness never makes an input in a fair run
 export FAIR_RUN_ID FAIR_PART FAIR_RUNNER
 STEPS=$RESULTS/steps-$P-$PART.ndjson
 MANIFEST=$RESULTS/manifest-$P-$PART.json
@@ -115,27 +112,32 @@ export FAIR_CONFIG_SHA256
 echo "=== run $FAIR_RUN_ID, lane $LANE, manifest $MANIFEST, planned: $(echo $PLANNED | wc -w | tr -d ' ') steps${ONLY:+ (ONLY=$ONLY)}" | tee -a "$LOG"
 
 FAILED=""
-# A check of the runner itself goes into the manifest as a record (review B3): OK, or a failure that makes the run not
-# publishable. stop_run: such a failure ends the run at once (the next step must not start on an unproven state).
-runner_record() { node bench/fair-manifest.mjs record "$P" "$RESULTS" "$1" "$2"; }
+# A check of the runner itself goes into the manifest as a record (review RB3). The manifest needs, for EVERY planned
+# step, `containers:<step>` and `root:<step>` with code OK (root: KEPT with KEEP_STORES=1). A record that cannot be
+# written stops the run (finish then finds it missing: not publishable).
 stop_run() { echo "$1: the run stops" | tee -a "$LOG" >&2; finish; exit 1; }
-# The containers of this run only (bench/lane.sh lane_rm: exact run label, each id checked, every docker call checked).
-docker_clean() { # $1 = when
-  if bash -c '. "$1/bench/lane.sh" && lane_rm 0' _ "$ROOT"; then runner_record "cleanup:$1" OK
-  else runner_record "cleanup:$1" CLEANUP_FAILED; stop_run "the containers of run $FAIR_RUN_ID could not be removed or the removal could not be checked ($1)"; fi
-}
-# The store of a step is removed only when its owner record names this run (bench/fair-store.mjs release); a store of a
-# step that was refused is someone else's and stays. KEEP_STORES=1 keeps ours.
-release_store() { # $1 = harness, $2 = variant
-  [ "${KEEP_STORES:-0}" = 1 ] && return 0
-  if node bench/fair-store.mjs release "bench/$1" "$P" "$2"; then runner_record "release:$1:$2" OK
-  else runner_record "release:$1:$2" RELEASE_REFUSED; fi
+runner_record() { node bench/fair-manifest.mjs record "$P" "$RESULTS" "$1" "$2" || stop_run "the record $1 $2 could not be written"; }
+# After a step: its run root is the path the harness wrote into its report file when it made it (bench/lane.sh
+# fair_root_start), never a path derived from a name. Its containers are removed by the ids Docker wrote into the
+# cidfiles of that root (lane_rm), then the root is removed, if the harness's own EXIT trap did not do both already.
+after_step() { # $1 = harness:variant, $2 = the report file
+  root=$(cat "$2" 2>/dev/null)
+  rm -f "$2"
+  if [ -z "$root" ]; then runner_record "containers:$1" NO_ROOT; runner_record "root:$1" NO_ROOT; return; fi
+  if [ ! -d "$root" ]; then runner_record "containers:$1" OK; runner_record "root:$1" OK; return; fi # the harness's trap cleaned up
+  if bash -c '. "$1/bench/lane.sh" && lane_rm "$2"' _ "$ROOT" "$root"; then runner_record "containers:$1" OK
+  else runner_record "containers:$1" CLEANUP_FAILED; stop_run "the containers of step $1 could not be shown gone (by their cidfile ids)"; fi
+  if [ "$(cat "$root/.fair-run" 2>/dev/null)" != "$FAIR_RUN_ID" ]; then runner_record "root:$1" ROOT_NOT_OURS
+  elif [ "${KEEP_STORES:-0}" = 1 ]; then runner_record "root:$1" KEPT
+  else rm -rf "$root" && runner_record "root:$1" OK || runner_record "root:$1" ROOT_NOT_REMOVED; fi
 }
 step() { # $1 = harness:variant
   h=${1%%:*}; v=${1#*:}
   echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
   OUT=$(mktemp)
-  node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
+  REPORT=$(mktemp)
+  # A clean environment for the step (bench/fair-step.mjs ENV_ALLOW, review RB2): nothing else from this shell reaches it.
+  FAIR_ROOT_REPORT=$REPORT node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
   s=$?
   if [ "$PRIVATE" = 1 ]; then
     { echo "=== $1"; cat "$OUT"; } >> "$RAW"
@@ -148,9 +150,7 @@ step() { # $1 = harness:variant
   [ $s = 0 ] || FAILED="$FAILED
   $1 (exit $s)"
   if [ $s = 126 ]; then runner_record "processes:$1" CLEANUP_FAILED; stop_run "processes of step $1 could not be stopped (check ps before any timed run)"; fi
-  # A server step: its containers must be gone (checked) before its store is touched or the next step starts.
-  case " $SERVER_W " in *" $1 "*) docker_clean "after:$1" ;; esac
-  release_store "$h" "$v"
+  after_step "$1" "$REPORT"
 }
 docker_up() { docker info >/dev/null 2>&1; }
 finish() { # the status of the manifest check itself, not of a pipe (docs/agents/lessons.md)
@@ -182,7 +182,6 @@ docker_part() {
   memb=$(node -e 'const m=/^(\d+)([gm])$/.exec(process.argv[1]); console.log(Number(m[1]) * (m[2] === "g" ? 1024 : 1) * 1048576)' "$mem")
   node -e 'process.exit(Number(process.argv[1]) >= Number(process.argv[2]) ? 0 : 1)' "$1" "$cpus" || { echo "the Docker VM has $1 CPUs, the lane asks $cpus" >&2; exit 2; }
   node -e 'process.exit(Number(process.argv[1]) > Number(process.argv[2]) ? 0 : 1)' "$2" "$memb" || { echo "the Docker VM has $2 bytes, the lane asks $mem per container" >&2; exit 2; }
-  docker_clean "before-servers"
   for s in $PLANNED; do
     case " $SERVER_W " in *" $s "*) step "$s" ;; esac
   done

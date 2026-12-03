@@ -23,10 +23,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 data_dir = os.path.join(ROOT, 'data', profile)
 ndjson = os.path.join(data_dir, 'spans.ndjson')
-# The chDB path: the store run.sh acquired (bench/fair-store.mjs, FAIR_STORE); the state file is next to it, outside it.
-store = os.environ.get('FAIR_STORE') or sys.exit('FAIR_STORE is not set: run bench/chdb/run.sh (it acquires the store)')
-if os.path.basename(store) != f'{profile}-{variant}' or not os.path.abspath(store).startswith(os.path.join(HERE, '.data') + os.sep):
-    sys.exit(f'FAIR_STORE {store} is not the chdb store of {profile}-{variant}')
+# The chDB path: <run root>/store, the run root made by run.sh (bench/lane.sh fair_root_start); the state file is next
+# to the store, in the run root.
+root, store = os.environ.get('FAIR_RUN_ROOT'), os.environ.get('FAIR_STORE')
+if not root or store != os.path.join(root, 'store') or os.path.dirname(os.path.abspath(root)) != os.path.join(HERE, '.data'):
+    sys.exit('FAIR_RUN_ROOT / FAIR_STORE are not a run root of bench/chdb: run bench/chdb/run.sh')
 ingest_file = store + '.ingest.json'
 truth = json.load(open(os.path.join(data_dir, 'truth.json')))
 RARE, COMMON, PHRASE = truth['needles']['RARE'], truth['needles']['COMMON'], truth['needles']['PHRASE']
@@ -99,13 +100,22 @@ SETTINGS = ' '.join([
 ])
 
 if mode == 'ingest':
-    s = session.Session(store)  # run.sh acquired it empty: nothing to delete here
+    s = session.Session(store)  # the run root's own, empty store
     s.query('CREATE DATABASE b')
     s.query(DDL)
+
+    def merges():
+        return int(s.query("SELECT count() FROM system.merges WHERE database = 'b' AND table = 'spans'", 'CSV').bytes())
     t0 = time.perf_counter()
     s.query(INSERT)
     if FROZEN:
         s.query('OPTIMIZE TABLE b.spans FINAL')
+    # Readiness (review RB4): the background merges the load started end inside the load time, so the store that is
+    # measured and queried is the one the load leaves. At most 30 min, then the step fails.
+    while merges():
+        if time.perf_counter() - t0 > 1800:
+            sys.exit('merges still running 30 min after the load')
+        time.sleep(0.2)
     seconds = time.perf_counter() - t0
     rows = int(s.query('SELECT count() FROM b.spans', 'CSV').bytes())
     if rows != truth['spans']:
@@ -114,16 +124,14 @@ if mode == 'ingest':
 
     def read_parts():
         return {'parts': s.query("SELECT path, bytes_on_disk FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist(),
-                'merges': int(s.query("SELECT count() FROM system.merges WHERE database = 'b' AND table = 'spans'", 'CSV').bytes())}
+                'merges': merges()}
     parts = read_parts()['parts']
-    # L (bench/fair.py active_parts_published): every regular file in the folders of the ACTIVE parts of b.spans (columns,
-    # marks, primary index, both text indexes with their positions), read strictly, the part list equal before and after,
-    # no merge running; else null with the reason. The session is still open: the engine OPEN after the load (after-load).
+    # L (bench/fair.py active_parts_published): the folders of the ACTIVE parts of b.spans, measured at rest by `rest`
+    # once this process (and the engine in it) has closed and exited, inside the same stable walk as W and A.
     pub = fair.active_parts_published(read_parts)
-    snap = fair.disk_snapshot('chdb', 'after-load', pub, [store])
     s.close()
     out = {'seconds': seconds, 'live': sum(int(p['bytes_on_disk']) for p in parts), 'parts': len(parts), 'file_syncs': syncs,
-           'snap': snap, 'ingest_peak_rss_bytes': fair.peak_rss_bytes()}
+           'rest': {'engine': 'chdb', 'roots': [store], 'published': pub}, 'load_pid': os.getpid(), 'ingest_peak_rss_bytes': fair.peak_rss_bytes()}
     json.dump(out, open(ingest_file, 'w'))
     print(json.dumps({'variant': variant, 'profile': profile, 'seconds': seconds, 'parts': len(parts), 'live': out['live']}))
     sys.exit(0)

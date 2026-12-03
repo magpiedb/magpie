@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import readline from 'node:readline';
 import { runQueries, checkQ4Trace, useQ4Ref, fairFields, resultFile as fairResultFile, exitOnWrong, peakRssBytes, runtimeFields } from '../fair.mjs';
-import { snapshot, diskFields, variantPaths, RULES } from '../fair-disk.mjs';
+import { snapshot, diskFields, variantPaths, restPlan, RULES } from '../fair-disk.mjs';
 
 // The packages: the pinned lane takes them from the repo's package.json (pnpm-lock.yaml); a later lane (bench/lanes/latest)
 // gives LANCEDB_LANE_DIR, a folder with its own package.json and node_modules. lancedb and apache-arrow come from the
@@ -26,8 +26,8 @@ const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (variant !== 'default') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-// The database folder: the store run.sh acquired (bench/fair-store.mjs); the state file is next to it, outside it.
-const { store: dbDir, state: ingestFile } = variantPaths(import.meta.dirname, profile, variant);
+// The database folder: the store of the run root run.sh made (bench/lane.sh); the state file is next to it, outside it.
+const { store: dbDir, state: ingestFile } = variantPaths(import.meta.dirname);
 const tableDir = path.join(dbDir, 'spans.lance');
 const resultFile = fairResultFile(`lancedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
@@ -69,7 +69,7 @@ const SETTINGS = `@lancedb/lancedb ${VERSION} (embedded, local disk). One table,
   `Durability: OS-buffered (see durability_note). Disk: the three sizes of bench/fair-disk.mjs over the whole database folder; legacy disk_bytes = du -sk of the table folder (allocated blocks).`;
 
 if (mode === 'ingest') {
-  // run.sh acquired the store empty (bench/fair-store.mjs): nothing to delete here.
+  // The store is new: run.sh made it in a fresh run root (bench/lane.sh); nothing here deletes a folder.
   const t0 = process.hrtime.bigint();
   const db = await lancedb.connect(dbDir);
   const tbl = await db.createEmptyTable('spans', schema);
@@ -109,11 +109,13 @@ if (mode === 'ingest') {
   // delete has no deletion file: that is checked here, not assumed. W and A are the WHOLE database folder.
   const deletions = path.join(tableDir, '_deletions');
   const deletionFiles = fs.existsSync(deletions) ? fs.readdirSync(deletions).length : 0;
-  // The headline, as for every engine: after the load with the engine OPEN (this connection and table), before any query.
-  const snap = snapshot({ phase: 'after-load', roots: [dbDir], rules: RULES.lancedb,
+  tbl.close();
+  db.close();
+  // The disk is measured at rest, by `rest` once this process has exited (bench/fair-disk.mjs).
+  const rest = restPlan({ roots: [dbDir], rules: RULES.lancedb,
     published: { bytes: stats.totalBytes, exact: false, method: 'table.stats().totalBytes after the load: the sizes the current manifest records for data, overlay and index files (not deletion files, not files without a recorded size)',
       cross_check: { deletion_files: deletionFiles, fragments: stats.fragmentStats.numFragments } } });
-  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, snap, adds, fragments: stats.fragmentStats.numFragments, indices, ingest_peak_rss_bytes: peakRssBytes() }));
+  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid, adds, fragments: stats.fragmentStats.numFragments, indices, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), adds, fragments: stats.fragmentStats.numFragments, indices }));
   process.exit(0);
 }
