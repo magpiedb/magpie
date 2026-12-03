@@ -326,6 +326,8 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store that made the newest manifest, but its last commit is older | newer | **Refused.** The disk was put back to an older state. |
 | a store that this bucket never saw | a store | **Refused.** |
 | a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
+| a store of another format version (an earlier or a later build of Magpie) | any | **Refused** before anything is written: no note, no download, no manifest. |
+| any | a newest manifest of another format version | **Refused** before anything is written. A read-only server keeps the manifest it shows and says why in `GET /v1/storage` (`refused`). |
 
 A refusal says what to do. The rule behind it: the server never picks a loser by itself. To go on from the bucket, give an empty `--dir` (move the old folder away; a server without `--s3` can still read it and export from it). To keep the folder's store, upload it to a prefix that has no store. `--s3-take-over` does not change these rules: it is only about the lease.
 
