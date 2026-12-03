@@ -1,0 +1,4 @@
+slow headers: ('open after 6s', b'')
+idle keep-alive: ('open after 6s', b'HTTP/1.1 200')
+slow body: ('open after 6s', b'')
+idle gRPC: data

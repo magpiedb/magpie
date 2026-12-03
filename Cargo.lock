@@ -1325,6 +1325,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
+ "hyper",
+ "hyper-util",
  "magpie-s3",
  "magpiedb",
  "opentelemetry-proto",

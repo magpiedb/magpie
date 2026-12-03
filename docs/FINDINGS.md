@@ -5097,3 +5097,182 @@ One more fault, found by an old S3 test after the first code of the door: `a_fol
 ### Limits
 
 One machine (macOS, APFS), busy. No power cut was made: the flush order of a restore is noted by a test hook, not proved on a drive. The probe object of `prepare` is deleted at once, so no test sees where it comes (its place is by reading the code). `open_on` reads the record only where its span folder has one: a folder of a bucket has none, and there the two payloads are the door. The fixtures are of this build, not of a release tag: before release 1 a change of `SCHEMA_VERSION` makes them again (D255). Not measured: the time of an open with the door (it reads the record, both `meta.json` of about 24 KB each, and the names of the store folder and of `wal/`, which the open reads again after it).
+
+## F78. The server before its first release (ANU-84): five gaps of the audit seen to fail, then fixed; the decode of a request is still not bounded
+
+The audit of 2026-12-03 (a review by another model of commit 68ae631; item 2, the modes of new files, is another builder's) named six gaps; the cross-site write came from ANU-83's builder. Each fix here came after a test that failed on the code before it (`crates/server/tests/hardening.rs`), or, where a test needs a new flag, after a probe of the old binary; two gRPC parts were also checked by taking the fix out again ("planted").
+
+| gap | seen before the fix | now (D) |
+|---|---|---|
+| A page of another site writes | `POST /v1/traces/delete` with `Origin: https://evil.example`, no keys: `200`; a form content type: `200` | `403 CROSS_SITE` on every write route and OTLP; `415` without JSON; same origin and no browser header: `200` (D260) |
+| A small OTLP request maps to much | 100 spans and one 8 KiB resource value, 30 KB under a 64 KiB body limit: `200` (about 800 KiB of spans); 11 spans over a cap of 10: `200`; the same request in an import file: 102 spans imported | `413 MAPPED_TOO_LARGE` / `TOO_MANY_SPANS`, gRPC `RESOURCE_EXHAUSTED`, nothing written; the import skips the line (D261) |
+| Errors quote the request | a marker email came back in a score error, a tenant header error and the import report (stdout and stderr, with `--mask`) | no marker in 16 kinds of bad request, OTLP partial success (HTTP, gRPC), the tenant header, three import formats and the import command (D262) |
+| Admission after the body | the 81st HTTP export with a body that never ends: no answer in 5 s; gRPC with no key and a body that is not protobuf: `INTERNAL` "invalid varint" | the 81st gets `429` (scores too), gRPC `UNAVAILABLE`; no key: `UNAUTHENTICATED` before the decode, also for a body that never ends (D263) |
+| No deadline for slow clients | old binary, default flags, each held 6 s: slow headers open, idle keep-alive open, slow body open (`results/anu84-hardening/slow-clients-2f8d1e4-defaults.txt`); SIGTERM waited for an idle gRPC connection (the probe had to be killed) | with 2 s deadlines: all closed, the slow body got `408`, the idle gRPC connection closed, SIGTERM ended at once (`slow-clients-5b98166-2s.txt`); a fourth connection over a cap of 3 waits until one closes (D264) |
+
+**Planted.** gRPC without the first-byte deadline: a connection that sends nothing closed at 3.0 s (the age), not before 2.5 s: the test fails. Without the grace time of the connection age: a connection that sent half of the HTTP/2 preface was still open after 6 s. The first version of the first-byte deadline used tokio's `readable()`, which can be ready with no byte: the test passed only because the age closed the connection; the planted run showed it (`peek` now). An OTLP import without the check: 102 spans imported, the test fails.
+
+**Measured, then fixed in the second round (below): the decode.** One OTLP/protobuf body of 16 MiB with 8,388,592 empty spans (2 bytes each on the wire): the server's peak memory footprint was 2,267,285,520 bytes (17,760,736 idle), and then it answered `413 TOO_MANY_SPANS` (`results/anu84-hardening/decode-empty-spans.json`, `decode-empty-spans.sh`; macOS `/usr/bin/time -l`, the footprint, not RSS). D261 counts after the decode. Up to 16 requests decode at a time (D263), so the worst case is 16 times that. A count of the messages in the body before it is decoded bounds it: built in the second round (D269).
+
+**Limits.** One machine (an M-series Mac, 24 GiB, macOS 26.5), made-up requests, no load test: no many connections at once, no time measured. The deadlines are tested with 1 and 2 s; the defaults (30 s, 60 s, 10 min, 1024) are chosen, not measured. DNS rebinding and the decode: see the second round. S3 was not run. The memory of mapped spans per counted byte (D261) is not measured.
+
+### F78, second round: the review of 65537bf (seven items), each seen to fail, then fixed
+
+A review by another model (Codex) of `b6f1e59..65537bf` said "do not merge" with seven items. Each fix came after a test that failed on the code before it (`crates/server/tests/hardening.rs`), or a probe of the binary before it; where two deadlines could close the same connection, each fix was planted out and its test failed.
+
+| item | seen before the fix | now (D) |
+|---|---|---|
+| 5. OTLP body timeout | a body that stopped got `408 BODY_TIMEOUT`, which the OTLP spec drops | `503` with `Retry-After: 1` and `Connection: close`; the JSON API keeps `408` (D264 note) |
+| 1. gRPC cross-site | a gRPC frame as `text/plain` with `Origin: https://evil.example`: `grpc-status: 0`, a span written | HTTP `415` for any content type but `application/grpc`; `PERMISSION_DENIED CROSS_SITE`; no span written (D265) |
+| 3. DNS rebinding | no keys, `Host: rebind.example`, same-origin headers: `200 {"written":1}` (binary probe) | `403 HOST_NOT_ALLOWED` on every route, gRPC by `:authority`; `localhost`, `127.0.0.2`, `[::1]` and `--allowed-host` names pass; keys: no check (D266) |
+| 6. echoes | `it is 987654321012345`, `cursor is from the list of <email>`, `start_time 987654321012345 is not a time` (report and stderr), and tonic's quote of `grpc-encoding` | none of them; an unknown shape of message is `refused (a reason that is not shown)` with its hash (D267) |
+| 7. oversized gRPC | 65,537 bytes over a 65,536 limit: `OUT_OF_RANGE` (sent again for ever) | `RESOURCE_EXHAUSTED TOO_LARGE`, on the wire and after gzip (D268) |
+| 2. decode memory | one span with 200,000 empty attributes (400 KB) under an 8 MiB budget: decoded, `200`; the same as a JSON import line: imported | `413 DECODE_TOO_LARGE` before the decode (HTTP protobuf and JSON, gRPC, scores, import); 200,000 empty spans: `413 TOO_MANY_SPANS` before the decode (D269) |
+| 4. forced gRPC age | an export whose message came 2.5 s into the call, age 1 s: `UNKNOWN` "transport error", nothing written | the export ends and is written; the next export on the channel is taken (D270) |
+
+**Planted.** A forced close at the age in `serve::grpc`: the export test fails with `UNKNOWN`. No first-request deadline: a gRPC connection that sent nothing was still open after 6 s. The counter's walk equals a count made from the decoded request by the same rule (unit test), and two decodes that do not fit the budget together run one after the other (unit test).
+
+**Measured: the decode budget** (`results/anu84-hardening/decode-budget.json`, `decode-budget.py`, commit c98ade0; macOS footprint peak, 24 GiB Mac; server defaults). Idle 17.7 MB. One 16 MiB body of 8,388,592 empty spans: `413`, peak 35 MB (2.27 GB before D269). 16 of them at once: all `413`, peak 297 MB (their 16 bodies are read before they are counted). One request with one span and 3,500,000 empty attributes (7 MB; it fits the 512 MiB budget): `200`, peak 256 MB. 16 of those at once: all `200` in 1.4 s, peak 3.75 GB, which is not decodes at once:
+
+**Measured, then capped in the third round (below): the macOS allocator keeps a freed long list** (`allocator-retention.json`, `allocator-retention.py`, commit 625b4ec; and the ignored test `the_allocator_keeps_a_freed_long_list`). After a decode of one very long list of small messages, the system allocator keeps the freed block (`MALLOC_LARGE (empty)` in `vmmap`, dirty) and does not use it for the next one. 30 requests of one span with 1,000,000 empty attributes, one after the other: 16.8 MB, then 635 MB, 1.2 GB, 1.8 GB after 10, 20, 30, nearly all of it such blocks (no plateau in 30). 16 requests of 3,500,000, one after the other: 3.4 GB (2.0 GB of such blocks), about what 16 at once gave. A plain decode with prost on one thread, ten times, with no server: 65 MB to 680 MB (the ignored test). Ordinary batches do not grow so: 8,192 spans with 10 attributes (2.5 MB), 30 times: 356 MB, 625 MB, 548 MB, with 31 to 40 MB of such blocks. So a client can grow the memory of a server on macOS by sending, again and again, requests with very long lists that fit the budget. Not measured on Linux (glibc gives large blocks back with `munmap`; not checked). Fixes not built: another allocator (a new dependency; a decision), or a cap on the length of one list in the count of D269.
+
+**Limits** (with the review's "Later" list).
+- Admission and the decode budget cover OTLP exports and scores. Deletes, purges and queries take no place, and a query's JSON body is not counted before it is read: a query of many empty objects in an `or` costs memory by its count (read right, or no keys). No query work budget (the first audit's item 6).
+- The body timeout of a write counts from when the write has its place, not from its headers (README "Slow clients" says so); gRPC's deadline counts from the start, the wait included.
+- The cross-site rule: `Sec-Fetch-Site` decides when it is there; a script that sends `same-origin` and another `Origin` passes (only a program can send that; a browser page cannot). As documented.
+- The budget counts the decoder's memory by an estimate (protobuf exact by the schema, JSON at the largest struct per object), not the mapped spans (D261 bounds those by bytes of protobuf), and not the bodies read before the count (16 at most, each at most `--max-body-bytes`). No process-memory ceiling is claimed: see the allocator above.
+- The host check is off on a non-loopback address with no `--allowed-host` and no keys.
+- One machine, made-up requests, no load test. S3 was run against MinIO (9 tests), not real S3.
+
+### F78, third round: a cap on the length of one list (D271)
+
+Anurag's decision (2026-12-03): no other allocator; cap every list of a request before the decode, `--max-list-items` (default 10,000). Tests that failed first (`tests/hardening.rs`): `a_list_over_the_cap_is_refused_before_its_decode` (before: the request with 3,500,000 empty attributes got `200`; now it and the 1,000,000 one are `413 LIST_TOO_LONG` on HTTP and `RESOURCE_EXHAUSTED` on gRPC, as are lists of 10,001 of nine shapes, attributes of a span, the resource, the scope, an event; events; links; values of an array, a kvlist and a nested array, in protobuf, JSON and gRPC; lists of 10,000 and 20,000 spans in one scope are taken) and `the_list_cap_holds_for_imports_and_the_json_api` (before: an import line with 10,001 attributes was imported; now skipped, and the JSON API refuses an `or` of 10,001 filters, 10,001 `traceIds`, a `words` text of 10,001 words, also with escapes between them, and 10,001 scores; 10,000 `traceIds` are taken).
+
+**Measured after** (`results/anu84-hardening/list-cap-retention.json`, `list-cap-retention.py`, commit 1b79367; the method of the second round; server defaults; direction only). Idle 16.9 MB.
+
+| requests, one after another | answers | footprint after | freed large blocks kept | before the cap (second round) |
+|---|---|---|---|---|
+| one span, 3,500,000 empty attributes (7 MB), 16 times | `413` x 16 | 24.2 MB | 13.1 MB | 3.4 GB after 16 |
+| one span, 1,000,000 empty attributes (2 MB), 30 times | `413` x 30 | 18.5 MB (after 10, 20 and 30) | 6.5 MB | 1.8 GB after 30 |
+| 300 spans of 10,000 empty attributes (6 MB; every list at the cap, within the budget), 30 times | `200` x 30 | 245, 253, 258 MB after 10, 20, 30 | 17.2 MB, flat | not measured |
+| 8,192 spans with 10 attributes (2.5 MB), 30 times | `200` x 30 | 309, 604, 599 MB | 10 to 46 MB | 356, 625, 548 MB |
+
+The lists that the allocator kept are refused before the decode, and the worst shape the cap still takes (lists of 10,000 up to the decode budget) does not grow the kept blocks. Most of the footprint of the accepted requests is the store's own write memory (its writer heap and queue).
+
+**Limits.** One Mac; not measured on Linux. The cap holds per list: a request of many lists of 10,000 is bounded by the decode budget (D269), not by this cap. The spans of a scope (up to `--max-spans-per-request`, 100,000) are a list the cap does not count: whether the allocator keeps such a list after many requests at that size is not measured (OPEN). Lines of the `magpie` and `langsmith` import formats are not counted (an attribute of a Magpie span is free JSON). A `words` text counts a part at each escape, so a text with escapes that are not spaces counts more parts than the engine makes (refused earlier, never later). Queries still take no place and have no work budget (the second round's limits).
+
+### F78, fourth round: the review of a0419e0 (Opus), three items, each seen to fail, then fixed
+
+An independent review (Claude Opus, fresh context) of `65537bf..a0419e0` said "merge after small fixes" with three items before release. Each fix came after a test that failed on the code before it; two were also checked with the old rule planted back.
+
+| item | seen before the fix | now (D) |
+|---|---|---|
+| 3. host check in Docker and Kubernetes | as the image runs (`--allowed-host localhost`): `Host: 10.1.2.3:4318` got `403`, also with a valid key, and gRPC `PERMISSION_DENIED` | any IP address passes (a rebound page always sends its own name); no check with keys; a service name needs `--allowed-host` (README compose and Kubernetes examples, not run here) (D274; test `an_ip_address_passes_the_host_check_and_keys_turn_it_off`) |
+| 2a. a field of one message twice (protobuf) | `array_value` 350 times with 10,000 values each: `200`, one decoded list of 3,500,000 (test `a_field_of_one_message_that_comes_twice_is_refused`) | `400` before the decode, HTTP and gRPC; two different fields of a oneof stay taken (D273) |
+| 2b. any `"spans"` key skipped the cap (JSON) | an array of 10,001 under `"spans"` in an attribute: `200`; in a score: not counted (planted back: the test fails with `200`) | only `resourceSpans[].scopeSpans[].spans` of an OTLP body is skipped; scores and queries skip nothing (D273) |
+| 1. the JSON count | the real decode of an `AnyValue` with an unknown key and 100 lists of 10,000 zeros took 52.4 MB where the count said 4.0 MB (`tests/budget_alloc.rs`, a counting allocator, on the old count) | every value and key counted, again per `AnyValue` around it; the real decode of seven bodies is never above the count (D272) |
+
+**The count against the real decode** (`tests/budget_alloc.rs`, release build, the readers of the server; bytes allocated at the peak):
+
+| body | body bytes | counted | decode peak |
+|---|---|---|---|
+| ordinary OTLP/JSON, 2,000 spans | 540,129 | 11,074,992 | 1,201,871 |
+| an unknown key in an `AnyValue`, 100 lists of 10,000 zeros | 2,000,378 | 132,018,633 | 52,433,180 |
+| the same under 1, 10, 30 nested `arrayValue`s | 2,000,406 to 2,001,218 | 196,027,011; 772,117,533; 2,052,416,133 | 84,437,318; 372,481,927; 1,012,627,087 |
+| the same with the key `value` written with an escape | 2,000,383 | 132,018,648 | 52,433,188 |
+| 100 entity refs of 10,000 empty id keys | 3,006,065 | 70,128,295 | 39,334,404 |
+| a score with 100 lists of 10,000 zeros | 2,000,255 | 68,009,751 | 52,434,313 |
+
+An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the default budget of 512 MiB, an ordinary JSON body of up to about 25 MB fits (bodies are at most 16 MiB), and fewer large JSON bodies decode at once than before. [Corrected in the fifth round: that held for the one ordinary body above (20.5 times). Four more ordinary shapes counted 8.0 to 40.7 times, and a dense batch of 15 MiB got `413`.]
+
+**On the server** (`results/anu84-hardening/review3-probes.json`, `review3-probes.py`, commit abd7ef2; peak footprint of a fresh server per case; idle 17.8 MB). The reviewer's 2 MB OTLP/JSON body with 30 nested `arrayValue`s: `413 DECODE_TOO_LARGE`, peak 20.3 MB (the reviewer's measure on a0419e0: `200`, 1.04 GB). Its 16 MB score body of zeros: `413 DECODE_TOO_LARGE`, peak 34.4 MB (reviewer: `400` after the decode, 298 MB). The protobuf body with `array_value` 350 times, 16 times: `400` each, peak 25.4 MB, 24.2 MB kept after the 16 (reviewer: `200`, 1.7 GB kept). One list of 10,001: `413 LIST_TOO_LONG`. The reviewer's numbers were not run again here; its probes are not in this repo.
+
+**A flaky test seen.** `a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on` failed once with "the server ended" while it started the binary, and passed the next four times (two runs alone, two in larger runs). Its stderr went nowhere; now the tests that start the binary print it. The likely cause (not proven): macOS gives ports in order to every process, so a port that a test picked and released can be taken by another process on this machine before the server binds it.
+
+**Limits** (the review's "Later" list, for Linear ANU-81, and what stays):
+- At SIGTERM, a gRPC connection whose first request has not arrived is dropped, not closed gracefully (`serve.rs`; also at the age when `--header-timeout` is longer than `--grpc-max-connection-age`). A client whose HEADERS come only with its first data byte gets a reset; grpc-js and grpc-go send again, a client that reports UNKNOWN does not. A small window.
+- Any request marks a gRPC connection as served, also a refused one (no key, a wrong host): a client with no key can hold a connection place until `--grpc-max-connection-age` (10 min); 1,024 such connections fill the port. Fix: mark it only when the door admits a request, or an idle deadline.
+- HTTP/2 receive buffers are not in the budget: hyper's windows are 1 MiB per connection and per stream, so 1,024 connections can buffer about 1 GiB of unread data (not measured).
+- `budget::protobuf` refuses wire types 3 and 4 (groups), which prost skips in unknown fields: a valid but unusual body gets `400`. No OTLP encoder sends groups.
+- Scores are still read into a `serde_json::Value` before a `Score`: their count (64 bytes a value, 1 KiB a score) bounds it, a typed reader would make it smaller.
+- `AnyValue` is still read through serde's `flatten`: the copies are counted, not removed; a reader with our own visitor would remove them. Until then an ordinary JSON body counts at about 20 times its bytes. [Fifth round: 8.0 to 40.7 times then; 6.0 to 20.4 times now.]
+- The README's compose and Kubernetes files were not run here (no Docker or Kubernetes on this machine); the host rule they need is tested on the binary.
+- One Mac; not measured on Linux; the bodies are made up; no load test.
+
+### F78, fifth round: the re-check of 0cd08d6 (Opus), three items, each seen to fail, then fixed (D275)
+
+An independent re-check (Claude Opus, fresh context) of `a0419e0..0cd08d6` said "merge after small fixes": the fourth round's items 2 and 3 hold, and its JSON count (item 1) had two holes and an over-count. Each fix came after a test that failed on 0cd08d6's code (`tests/hardening.rs`, run with the old `src/` and the new tests).
+
+| item | seen before the fix (0cd08d6) | now (D275, 8951c41) |
+|---|---|---|
+| 1. the array form of a struct | serde reads a struct also from a JSON array of its fields, and the count followed objects only. An attribute `["k", v]` whose `v` is 30 nested `arrayValue`s written `[[..]]` (2 MB): counted 68 MB, decoded 1.01 GB, the server answered `200` at a peak of 1.04 GB. 16 MiB of spans written `[]`: `413 TOO_MANY_SPANS` only after the decode, peak 1.51 GB | an array directly in an array is a `400` before the decode (`an array directly in an array`), on HTTP and on an `import` line: peaks 20.3 and 35.1 MB (tests `the_array_form_of_a_struct_is_refused_before_its_decode`, `budget_alloc.rs`) |
+| 2. the spans of a JSON body | the JSON span count was always 0: 16 bodies of 800,000 `{}` spans (2.4 MB each) were each decoded, then refused; peak 3.40 GB, 3.2 GB kept after them (1.0 GB of it freed large blocks the allocator keeps) | the items of `resourceSpans[].scopeSpans[].spans` are counted before the decode: `413 TOO_MANY_SPANS` at once, peak 18.9 MB, 17.9 MB kept. Test `json_spans_are_counted_before_the_decode`: 100,001 spans and a bad field gave `400` from the decode before, `413` now |
+| 3. the over-count | each object priced as a span (528 bytes): ordinary batches counted at 8.0 to 40.7 times their bytes, where the decode takes 1.1 to 2.6 times. The re-check's batch of 15 MiB (8,872 spans, 40 small int attributes each) was counted at 658,617,912 bytes (the message of the test below on that code): `413 DECODE_TOO_LARGE`, which an exporter drops | option A (Anurag): each object costs the struct it becomes. The same batch: `200`, peak 139 MB (test `an_ordinary_json_batch_near_the_body_limit_is_taken`) |
+
+**The count against the real decode** (`results/anu84-hardening/json-count-factors.txt`: `tests/budget_alloc.rs`, release build, a counting allocator; x = times the body):
+
+| body (made up) | body bytes | counted before (x) | counted now (x) | decode peak (x) |
+|---|---|---|---|---|
+| ordinary, 2,000 small spans | 540,129 | 11,074,992 (20.5) | 7,360,944 (13.6) | 1,201,871 (2.2) |
+| HTTP server spans, 10 attributes, 4 MiB | 4,195,417 | 97,530,862 (23.2) | 54,799,070 (13.1) | 8,184,334 (2.0) |
+| DB spans, 3 attributes and 5 events, 4 MiB | 4,195,143 | 113,730,318 (27.1) | 63,263,038 (15.1) | 8,811,628 (2.1) |
+| GenAI spans, prompts of 1.7 KB, 4 MiB | 4,195,641 | 33,704,942 (8.0) | 25,089,246 (6.0) | 4,819,274 (1.1) |
+| 40 small int attributes a span, 4 MiB | 4,195,149 | 170,651,966 (40.7) | 85,559,342 (20.4) | 10,703,818 (2.6) |
+| the same, 15 MiB | 15,730,189 | 639,896,896 (40.7) | 320,821,952 (20.4) | 40,405,105 (2.6) |
+
+The bodies of the fourth round (nested `AnyValue`s with lists of zeros, now in objects: OTLP/JSON refuses lists of lists) and both score bodies are still never above the count. **Correction of the fourth round** ("about 20 times", "up to about 25 MB"): that held for its one ordinary body only. Now an ordinary OTLP/JSON batch counts 6.0 to 20.4 times its bytes in the shapes measured, so with the default budget of 512 MiB one body of each of them fits up to the body limit of 16 MiB (20.4 x 16 MiB = 342 MB). Memory stays capped by the budget: a body whose count is over it is `413 DECODE_TOO_LARGE`.
+
+**Scores and queries** use the array form too (a request struct as an array), and their count (`budget::json`) follows every array in either form: a score body `[[score]]` counts 68,008,639 against a decode of 52,433,803 (`budget_alloc.rs`), and `[{"or": [10,001 filters]}]`, `[[10,001 trace ids]]` and `[[10,001 scores]]` get `413 LIST_TOO_LONG` (test `the_list_cap_holds_for_imports_and_the_json_api`). These held on 0cd08d6 too: no fix was needed.
+
+**On the server** (`results/anu84-hardening/recheck-probes-0cd08d6.json` and `recheck-probes.json`, `recheck-probes.py`, run back to back on the binaries of 0cd08d6 and 8951c41; peak footprint of a fresh server per case; idle 17.6 to 17.8 MB):
+
+| body | bytes | 0cd08d6 | 8951c41 |
+|---|---|---|---|
+| attribute `["k", v]`, 30 nested `[[..]]` | 2,000,934 | `200` (its span refused: no start time), peak 1,040 MB | `400`, 20.3 MB |
+| 5,592,000 spans `[]` | 16,776,048 | `413 TOO_MANY_SPANS` after the decode, 1,512 MB | `400`, 35.1 MB |
+| 800,000 spans `{}`, 16 times | 2,400,048 | `413` x16, 3,398 MB; kept 3.2 GB | `413` x16, 18.9 MB; kept 17.9 MB |
+| dense batch, 8,872 spans of 40 int attributes | 15,730,185 | `413 DECODE_TOO_LARGE`, 34.0 MB | `200`, 139.0 MB |
+
+**Limits:**
+- A JSON body that serde would read (a struct in the array form) is now a `400`. The OTLP/JSON spec writes every message as an object, and no encoder we know writes the array form; a hand-made body gets the `400`.
+- The count is still loose: 6 to 20 times the body against a decode of 1.1 to 2.6. It keeps 64 bytes for every value and key, also outside an `AnyValue`, where serde allocates nothing for a key of a struct. A tighter count needs a measure of each reader path (for ANU-81).
+- Denser shapes than the ones measured (more, smaller attributes) count more; not measured. One Mac; not measured on Linux; the bodies are made up; no load test. [Sixth round: arrays in attributes measured; a list of one item was below the count, fixed.]
+
+### F78, sixth round: the re-check of dfc6731 (Opus): a list of one item, seen to fail, then fixed (D276)
+
+A fresh re-check (Claude Opus, fresh context) of `0cd08d6..dfc6731` said "merge after small fixes". The fifth round's three fixes hold on the real binary: an OTel JS JSON exporter that sent array attributes (29 `arrayValue`s, no `[[`) had 6 of 6 spans stored, and 16 bodies of 800,000 spans were refused at about 18 MB. It found one body shape whose decode was above its count: a list of one item. A Rust `Vec` that holds one item has room for 4 (`RawVec` starts at 4 for items of 1 to 1,024 bytes; serde_json and prost give no size hint), and the count gave 2. The protobuf count has the same rule, and failed here with the same body. Each fix came after the test failed (`tests/budget_alloc.rs`, which now also measures each body as protobuf, and four bodies with lists of one).
+
+| body (made up, within every default cap) | count before | count now (D276) | decode peak |
+|---|---|---|---|
+| JSON: 10 resources x 10,000 scopes x 1 span `{}`, 1,500,189 bytes | 107,505,211 (decode 1.18 times it) | 160,307,979 (0.79) | 126,573,184 |
+| JSON: 10,000 resources x 1 scope x 1 span, 320,019 bytes | 15,190,771 (1.14) | 23,030,979 (0.75) | 17,383,936 |
+| JSON: 10 x 10,000 scopes x 1 span of 1 link, 2,700,189 bytes | 150,405,211 (1.12) | 224,007,979 (0.75) | 168,173,184 |
+| protobuf: 10 resources x 10,000 scopes x 1 span, 400,040 bytes | 78,802,144 (1.61) | 131,604,912 (0.96) | 126,573,184 |
+| protobuf: one span with one attribute, 44 bytes | 1,188 (1.92) | 2,308 (0.99) | 2,280 |
+
+The fix: the first item of a list counts twice more, in both counts (4 times the struct; the others still twice). **What it costs** ordinary batches (`results/anu84-hardening/json-count-factors-d276.txt`; before: `json-count-factors.txt` and the "before" lines of the new file):
+
+| batch | JSON count, times the body | protobuf count, times the body | protobuf decode, times the body |
+|---|---|---|---|
+| ordinary, 2,000 small spans | 13.6 -> 14.1 | 7.8 -> 8.9 | 5.2 |
+| HTTP server spans, 10 attributes | 13.1 -> 13.2 | 4.8 -> 5.1 | 4.0 |
+| DB spans, 3 attributes and 5 events | 15.1 -> 15.8 | 8.2 -> 10.5 | 6.8 |
+| GenAI spans, prompts of 1.7 KB | 6.0 -> 6.0 | 1.5 -> 1.5 | 1.3 |
+| 40 small int attributes a span, 15 MiB | 20.4 -> 20.5 | 11.9 -> 12.2 | 9.6 |
+
+JSON +0.3% to +4.9%, protobuf +2.1% to +27.8%. The dense JSON batch of 15 MiB still fits the default budget (321,907,872 bytes). The JSON decode is at most 0.79 of its count in every body measured. The protobuf count has little room: its decode is 0.96 to 0.99 of the count in its worst shapes (lists of one, a tiny request, nested values).
+
+**Arrays in attributes** (the re-check's later item 2, measured in the same test): each item of an `arrayValue` is in two `AnyValue`s and counts 3 times.
+
+| JSON batch (made up) | body bytes | counted (times the body) | decode peak | with the default budget |
+|---|---|---|---|---|
+| 10 arrays of 5 ints a span, 15 MiB | 15,730,733 | 526,249,930 (33.5) | 30,561,632 | fits |
+| the same, 16 MiB | 16,769,821 | 561,011,796 (33.5) | 32,294,517 | `413 DECODE_TOO_LARGE` |
+| 1 array of 100 ints a span, 15 MiB | 15,730,863 | 603,706,193 (38.4) | 28,296,747 | `413`: refused above about 13 MiB |
+| 10 arrays of 3 strings a span, 16 MiB | 16,770,901 | 451,786,266 (26.9) | 29,267,377 | fits |
+
+**Limits** (for Linear ANU-81):
+- Spans dense with arrays of small ints are refused near the body limit, as above (the re-check measured 39.0 times, refused above about 13.1 MiB, with its own span shape). The fix is the fourth round's limit: read `AnyValue` with our own visitor, with no `flatten`.
+- `import` checks the items and the bytes of an OTLP line before its decode, not its spans (`import.rs`). An import has no span cap (`spans: u64::MAX`), and its decode is held by the byte cap (a quarter of `--memory-mb`), so nothing more is refused today; if an import gets a span cap, check `cost.spans` there before the decode.
+- The test counts the sizes the program asks for. The allocator rounds small blocks up to 16 bytes, and a `realloc` can hold the old and the new block for a moment: the re-check modelled both for JSON (at most 0.78 of the count outside lists of one). Not modelled for protobuf, whose count has less room (above).
+- One Mac; not measured on Linux; the bodies are made up; no load test.

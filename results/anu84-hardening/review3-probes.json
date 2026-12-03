@@ -1,0 +1,47 @@
+{
+ "commit": "abd7ef2",
+ "date": "2026-12-03T11:36:03Z",
+ "machine": "arm64, 24 GiB",
+ "idle": {
+  "body_bytes": 0,
+  "requests": 0,
+  "answers": {},
+  "peak_footprint_bytes": 17760736
+ },
+ "otlp_json_30_nested_array_values": {
+  "body_bytes": 2001218,
+  "requests": 1,
+  "answers": {
+   "413 DECODE_TOO_LARGE": 1
+  },
+  "peak_footprint_bytes": 20349408
+ },
+ "scores_800_lists_of_10000_zeros": {
+  "body_bytes": 16001655,
+  "requests": 1,
+  "answers": {
+   "413 DECODE_TOO_LARGE": 1
+  },
+  "peak_footprint_bytes": 34406880
+ },
+ "protobuf_array_value_350_copies_of_10000_16_times": {
+  "body_bytes": 7001459,
+  "requests": 16,
+  "answers": {
+   "400 comes twice": 16
+  },
+  "peak_footprint_bytes": 25444832,
+  "kept_after_the_requests": {
+   "footprint": "24.2M",
+   "freed_large_kept_dirty": "13.1M"
+  }
+ },
+ "protobuf_one_list_of_10001": {
+  "body_bytes": 20060,
+  "requests": 1,
+  "answers": {
+   "413 LIST_TOO_LONG": 1
+  },
+  "peak_footprint_bytes": 17908192
+ }
+}

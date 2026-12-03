@@ -4,13 +4,15 @@
 
 mod api;
 pub mod auth;
+pub mod budget;
+mod redact;
+pub mod serve;
 pub mod genai;
 pub mod import;
 pub mod tenants;
 pub mod tls;
 pub mod ui;
 
-use std::borrow::Cow;
 use std::io::Read;
 use std::sync::Arc;
 
@@ -26,14 +28,23 @@ use tenants::{Tenants, TENANT_HEADER};
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{TraceService, TraceServiceServer};
 use opentelemetry_proto::tonic::collector::trace::v1::{ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse};
 use prost::Message;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tonic::codec::CompressionEncoding;
 
-/// Export requests decoded and written at the same time. Others wait. Bounds the memory of requests in flight
-/// to about this many decoded bodies.
+/// Writes (OTLP exports, scores) that read, decode and write at the same time (D263).
 const INGEST_SLOTS: usize = 16;
+/// Writes that wait for one of the `INGEST_SLOTS`, with their bodies not read yet. More: 429 / UNAVAILABLE at once.
+const INGEST_QUEUE: usize = 64;
+/// `--ingest-memory-mb`: what the decodes of the writes in flight may take at once (D269).
+pub const INGEST_MEMORY: u64 = 512 << 20;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
+/// `--max-spans-per-request` (D261).
+pub const MAX_SPANS: u64 = 100_000;
+/// `--max-list-items`: the most items of one list of a request (D271).
+pub const MAX_LIST_ITEMS: u64 = 10_000;
+/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261).
+pub const MAPPED_PER_BODY: u64 = 4;
 
 /// The price table of `--prices <file>`: the JSON of `magpiedb::Prices` (dollars per million tokens, by model).
 pub fn prices(path: &std::path::Path) -> Result<magpiedb::Prices, String> {
@@ -85,12 +96,94 @@ enum Storage {
 pub struct Server {
     stores: Stores,
     max_body: usize,
-    slots: Arc<Semaphore>,
+    /// What one OTLP request may become (`genai::check`).
+    caps: genai::Caps,
+    admission: Admission,
+    /// The most time a request body may take to arrive (`--body-timeout`, D264).
+    body_timeout: std::time::Duration,
+    /// The host names it answers to besides `localhost` and loopback addresses (`with_host_check`, D266). None: any.
+    hosts: Option<Arc<Vec<String>>>,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`).
     ui: bool,
+}
+
+/// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
+/// (gRPC UNAVAILABLE: OTLP clients send it again later) at once. A write takes its place before its body is read
+/// (HTTP) or decoded (gRPC), so a waiting write holds no body: it waits in the socket. It keeps its place until its
+/// work on the store ends, also when the client goes away (the place goes into the blocking task).
+#[derive(Clone)]
+struct Admission {
+    slots: Arc<Semaphore>,
+    places: Arc<Semaphore>,
+    /// The memory of the decodes in flight, in KiB (D269).
+    memory: Arc<Semaphore>,
+    memory_kib: u32,
+}
+
+/// A place of a write, and the memory its decode takes: free again when it is dropped.
+pub(crate) struct Place {
+    _place: OwnedSemaphorePermit,
+    _slot: OwnedSemaphorePermit,
+    _memory: Option<OwnedSemaphorePermit>,
+}
+
+impl Admission {
+    fn new(memory: u64) -> Admission {
+        let memory_kib = u32::try_from(memory.div_ceil(1024)).unwrap_or(u32::MAX).max(1);
+        Admission {
+            slots: Arc::new(Semaphore::new(INGEST_SLOTS)),
+            places: Arc::new(Semaphore::new(INGEST_SLOTS + INGEST_QUEUE)),
+            memory: Arc::new(Semaphore::new(memory_kib as usize)),
+            memory_kib,
+        }
+    }
+
+    async fn enter(&self) -> Result<Place, Failure> {
+        let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {INGEST_SLOTS} writes run and {INGEST_QUEUE} wait; send it again later"));
+        let place = self.places.clone().try_acquire_owned().map_err(|_| busy())?;
+        let slot = self.slots.clone().acquire_owned().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        Ok(Place { _place: place, _slot: slot, _memory: None })
+    }
+
+    /// The memory of a decode of `cost` bytes, for `place` (D269): a decode that would take more than the whole budget
+    /// is a 413 (it can never run); one that fits waits, with its place, until the decodes before it have ended.
+    async fn memory(&self, mut place: Place, cost: u64) -> Result<Place, Failure> {
+        let kib = cost.div_ceil(1024);
+        if kib > u64::from(self.memory_kib) {
+            let m = format!("DECODE_TOO_LARGE: decoding the request would take about {cost} bytes, more than {} KiB (--ingest-memory-mb). Send fewer spans or attributes in one request", self.memory_kib);
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, m));
+        }
+        let permit = self.memory.clone().acquire_many_owned(kib.max(1) as u32).await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        place._memory = Some(permit);
+        Ok(place)
+    }
+}
+
+/// The body of a request, read after the request has its place: at most `max` bytes, else 413.
+pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize) -> Result<Bytes, Failure> {
+    use tokio_stream::StreamExt;
+    let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes"));
+    let length = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if length.is_some_and(|n| n > max as u64) {
+        return Err(too_large());
+    }
+    let mut stream = body.into_data_stream();
+    let mut buf = Vec::with_capacity(length.unwrap_or(0) as usize);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| (StatusCode::BAD_REQUEST, "the body of the request could not be read".to_string()))?;
+        if buf.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(buf))
+}
+
+fn caps(max_body: usize) -> genai::Caps {
+    genai::Caps { spans: MAX_SPANS, bytes: (max_body as u64).saturating_mul(MAPPED_PER_BODY), items: MAX_LIST_ITEMS }
 }
 
 /// The tenant a request names in the `x-magpie-tenant` header, if any.
@@ -103,13 +196,68 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+    }
+
+    /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
+    /// (`genai::check`, D261). Left out: `MAX_SPANS` and `MAPPED_PER_BODY` times the body limit.
+    pub fn with_request_caps(mut self, max_spans: u64, max_mapped_bytes: u64) -> Server {
+        self.caps = genai::Caps { spans: max_spans, bytes: max_mapped_bytes, items: self.caps.items };
+        self
+    }
+
+    /// At most `items` items in one list of a request, counted before the decode (D271): OTLP attributes, events,
+    /// links, values, resources, scopes; a JSON array of the query API; the words of a `words` text. Left out:
+    /// `MAX_LIST_ITEMS`.
+    pub fn with_list_cap(mut self, items: u64) -> Server {
+        self.caps.items = items;
+        self
+    }
+
+    /// Answer only requests sent to `localhost`, a loopback address or one of `extra` (`Host`; gRPC `:authority`), on
+    /// every route (D266). For a server with no keys on a loopback address: a page of a host name that its attacker
+    /// points at 127.0.0.1 is the same origin as the server for the browser, so the cross-site rule does not stop it.
+    pub fn with_host_check(mut self, extra: Vec<String>) -> Server {
+        self.hosts = Some(Arc::new(extra));
+        self
+    }
+
+    /// Whether a request sent to `authority` may be answered (`with_host_check`): `localhost`, a name of `extra`, or
+    /// any IP address (D274). A rebound page always sends its own host name; a page whose origin is an IP address and
+    /// port is this server itself. So an IP passes: a Kubernetes probe (the pod's IP), a client that uses an address.
+    fn host_allowed(&self, authority: Option<&[u8]>) -> bool {
+        let Some(extra) = &self.hosts else { return true };
+        authority
+            .and_then(|a| std::str::from_utf8(a).ok())
+            .and_then(host_of)
+            .is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok() || extra.iter().any(|e| e.eq_ignore_ascii_case(&h)))
+    }
+
+    /// The memory that the decodes of the writes in flight may take at once (`--ingest-memory-mb`, D269). Left
+    /// out: `INGEST_MEMORY`.
+    pub fn with_ingest_memory(mut self, bytes: u64) -> Server {
+        self.admission = Admission::new(bytes);
+        self
+    }
+
+    /// A request body that has not arrived in `t` after its headers is a 408, and its connection closes (D264).
+    /// Left out: `serve::BODY_TIMEOUT`.
+    pub fn with_body_timeout(mut self, t: std::time::Duration) -> Server {
+        self.body_timeout = t;
+        self
+    }
+
+    /// The body of a request: at most the body limit (else 413), within the body timeout (else 408; D264).
+    pub(crate) async fn body(&self, headers: &HeaderMap, body: axum::body::Body) -> Result<Bytes, Failure> {
+        let t = self.body_timeout;
+        let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
+        tokio::time::timeout(t, read_body(headers, body, self.max_body)).await.unwrap_or_else(|_| Err(late()))
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -168,7 +316,9 @@ impl Server {
         // Added after the auth layer: `/healthz` and the viewer's files are public.
         let routes = routes.route("/healthz", get(|| async { "ok\n" }));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
-        routes.layer(DefaultBodyLimit::max(self.max_body)).with_state(self.clone())
+        let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
+        // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
+        routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).with_state(self.clone())
     }
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
@@ -179,11 +329,10 @@ impl Server {
         Ok(matches!(self.stores, Stores::Tenants(_)).then_some(t))
     }
 
-    /// OTLP/gRPC: `opentelemetry.proto.collector.trace.v1.TraceService/Export`.
-    pub fn grpc(&self) -> TraceServiceServer<Server> {
-        TraceServiceServer::new(self.clone())
-            .accept_compressed(CompressionEncoding::Gzip)
-            .max_decoding_message_size(self.max_body)
+    /// OTLP/gRPC: `opentelemetry.proto.collector.trace.v1.TraceService/Export`, behind its door (`Grpc`).
+    pub fn grpc(&self) -> Grpc {
+        let inner = TraceServiceServer::new(self.clone()).accept_compressed(CompressionEncoding::Gzip).max_decoding_message_size(self.max_body);
+        Grpc { srv: self.clone(), inner }
     }
 
     /// Runs a query on the request's store (`blocking`). On a store in a bucket, a query that meets a file that the
@@ -222,11 +371,79 @@ impl Server {
     }
 }
 
-/// Maps and writes one export request. Returns the number of refused spans and why.
-fn ingest(store: &Store, req: ExportTraceServiceRequest) -> Result<(i64, String), Error> {
+/// Refuses a request that a page of another site makes a browser send (D260): with no keys (or with a key the
+/// browser keeps), such a page could delete traces. Only requests that may change something: a GET, a HEAD and an
+/// OPTIONS pass, so a link from another site still opens the viewer, and a page of another site cannot read an
+/// answer anyway (no CORS header). The rule of Go's `http.CrossOriginProtection`: `Sec-Fetch-Site` (every browser
+/// since 2023) must be `same-origin` or `none`; without it, an `Origin` must name the host of the request. curl
+/// and the SDKs send neither header, and pass.
+async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::Method;
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || from_this_site(req.headers(), authority(&req)) {
+        return next.run(req).await;
+    }
+    api::ApiError(StatusCode::FORBIDDEN, CROSS_SITE.into()).into_response()
+}
+
+/// The host of an authority: `name`, `name:port`, `[v6]` or `[v6]:port`, in lower case and with no dot at its end.
+/// None: none of these (no substring is ever matched).
+fn host_of(a: &str) -> Option<String> {
+    let (host, rest) = match a.strip_prefix('[') {
+        Some(v6) => {
+            let (h, rest) = v6.split_once(']')?;
+            h.parse::<std::net::Ipv6Addr>().ok()?;
+            (h, rest)
+        }
+        None => a.split_once(':').map_or((a, ""), |(h, _)| (h, &a[h.len()..])),
+    };
+    let port_ok = rest.is_empty() || rest.strip_prefix(':').is_some_and(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (port_ok && !host.is_empty()).then_some(host)
+}
+
+/// Refuses a request sent to a host name this server does not answer to (`Server::with_host_check`, D266).
+async fn known_host(State(srv): State<Server>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if srv.host_allowed(authority(&req)) {
+        return next.run(req).await;
+    }
+    api::ApiError(StatusCode::FORBIDDEN, HOST_NOT_ALLOWED.into()).into_response()
+}
+
+const HOST_NOT_ALLOWED: &str = "HOST_NOT_ALLOWED: with no API keys this server answers only to localhost, IP addresses and the names of --allowed-host";
+
+const CROSS_SITE: &str = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
+
+/// The host and port a request was sent to: `Host` (HTTP/1.1), else the authority of the URI (HTTP/2 `:authority`).
+fn authority<B>(req: &axum::http::Request<B>) -> Option<&[u8]> {
+    req.headers().get(header::HOST).map(|h| h.as_bytes()).or_else(|| req.uri().authority().map(|a| a.as_str().as_bytes()))
+}
+
+fn from_this_site(h: &HeaderMap, authority: Option<&[u8]>) -> bool {
+    if let Some(site) = h.get("sec-fetch-site") {
+        return matches!(site.as_bytes(), b"same-origin" | b"none");
+    }
+    let Some(origin) = h.get(header::ORIGIN).map(|o| o.as_bytes()) else { return true };
+    let origin = origin.strip_prefix(b"http://").or_else(|| origin.strip_prefix(b"https://"));
+    match (origin, authority) {
+        (Some(o), Some(a)) => o.eq_ignore_ascii_case(a),
+        _ => false, // `Origin: null` (a sandboxed frame, a file), another scheme, no host
+    }
+}
+
+/// `application/grpc`, `application/grpc+proto`, `application/grpc; ...`: what every gRPC client sends. A browser
+/// can send `text/plain` with any bytes and no CORS preflight, so nothing else is read (D265).
+fn grpc_type(h: &HeaderMap) -> bool {
+    let ct = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    ct == "application/grpc" || ct.starts_with("application/grpc+") || ct.starts_with("application/grpc;")
+}
+
+/// Maps and writes one export request. Returns the number of refused spans and why. A request over `caps` is a 413
+/// before it is mapped (gRPC RESOURCE_EXHAUSTED; OTLP clients do not send it again).
+fn ingest(store: &Store, req: ExportTraceServiceRequest, caps: genai::Caps) -> Result<(i64, String), Failure> {
+    genai::check(&req, caps).map_err(|m| (StatusCode::PAYLOAD_TOO_LARGE, m))?;
     let (spans, reasons) = genai::spans(req);
     // OTLP exporters retry, so the same batch can arrive twice: upsert replaces instead of storing a copy.
-    store.upsert(spans)?;
+    store.upsert(spans).map_err(write_failure)?;
     let refused = reasons.len() as i64;
     let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
     Ok((refused, message))
@@ -238,44 +455,80 @@ pub(crate) type Failure = (StatusCode, String);
 /// should retry, which OTLP clients do on 503 / UNAVAILABLE.
 fn write_failure(e: Error) -> Failure {
     match e {
-        Error::InvalidSpan(_) | Error::InvalidQuery(_) => (StatusCode::BAD_REQUEST, e.to_string()),
+        Error::InvalidSpan(_) | Error::InvalidQuery(_) => (StatusCode::BAD_REQUEST, redact::error(&e)),
         _ => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }
 
-async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -> Response {
+async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers;
     let header = |h| headers.get(h).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
     let content_type = header(header::CONTENT_TYPE);
     let json = match content_type.split(';').next().unwrap_or("").trim() {
         "application/x-protobuf" | "application/protobuf" => false,
         "application/json" => true,
         _ => {
-            let msg = format!("content-type must be application/x-protobuf or application/json, got {content_type:?}");
+            let msg = "content-type must be application/x-protobuf or application/json";
             return (StatusCode::UNSUPPORTED_MEDIA_TYPE, msg).into_response();
         }
     };
     let gzip = match header(header::CONTENT_ENCODING).as_str() {
         "" | "identity" => false,
         "gzip" => true,
-        other => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("content-encoding {other:?} is not supported; use gzip"))),
+        _ => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, "this content-encoding is not supported; use gzip".into())),
     };
     let tenant = match srv.no_writes().and_then(|()| tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes()))) {
         Ok(t) => t,
         Err(f) => return otlp_error(json, f),
     };
-    let Ok(_slot) = srv.slots.clone().acquire_owned().await else {
-        return otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".into()));
+    // The place first, then the body (D263). With keys, the key was checked before this handler (`auth::http`).
+    let place = match srv.admission.enter().await {
+        Ok(p) => p,
+        Err(f) => return otlp_error(json, f),
     };
-    let max = srv.max_body;
+    let (max, caps) = (srv.max_body, srv.caps);
+    let body = match srv.body(&headers, body).await {
+        Ok(b) => b,
+        // The body did not arrive in time, or the connection broke off: the batch is not bad. The OTLP spec drops a
+        // 408 or a 400 and sends a 503 again; the rest of the body may still come, so the connection closes.
+        Err((StatusCode::REQUEST_TIMEOUT | StatusCode::BAD_REQUEST, m)) => {
+            let mut resp = otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, m));
+            resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+            resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+            return resp;
+        }
+        Err(f) => return otlp_error(json, f),
+    };
+    // What the decode would cost, from the bytes, before the decode; then the memory for it (D269).
+    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
+        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+        let cost = if json { budget::otlp_json(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {m}")))? } else { budget::protobuf(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))? };
+        Ok((body, cost))
+    });
+    let (body, cost) = match counted.await.expect("count") {
+        Ok(c) => c,
+        Err(f) => return otlp_error(json, f),
+    };
+    if cost.spans > caps.spans {
+        return otlp_error(json, (StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, caps.spans)));
+    }
+    if cost.items > caps.items {
+        return otlp_error(json, (StatusCode::PAYLOAD_TOO_LARGE, genai::list_too_long(cost.items, caps.items)));
+    }
+    let place = match srv.admission.memory(place, cost.bytes).await {
+        Ok(p) => p,
+        Err(f) => return otlp_error(json, f),
+    };
     let res = srv
         .blocking(tenant, true, move |store| {
-            let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
+            let _place = place;
             let req = if json {
-                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {e}")))?
+                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
             } else {
                 ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?
             };
-            ingest(store, req).map_err(write_failure)
+            ingest(store, req, caps)
         })
         .await
         .and_then(|r| r);
@@ -315,7 +568,8 @@ struct RpcStatus {
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
     let code = match status {
-        StatusCode::SERVICE_UNAVAILABLE => 14,          // UNAVAILABLE
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => 14, // UNAVAILABLE
+        StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
         s if s.is_client_error() => 3,                  // INVALID_ARGUMENT
         _ => 13,                                        // INTERNAL
     };
@@ -324,7 +578,170 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
     } else {
         RpcStatus { code, message }.encode_to_vec()
     };
-    (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response()
+    let mut resp = (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response();
+    retry_after(&mut resp);
+    resp
+}
+
+/// A 429 says when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
+/// connection: the rest of the body may still come.
+pub(crate) fn retry_after(resp: &mut Response) {
+    match resp.status() {
+        StatusCode::TOO_MANY_REQUESTS => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
+        StatusCode::REQUEST_TIMEOUT => drop(resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"))),
+        _ => {}
+    }
+}
+
+/// A failure as a gRPC status.
+fn grpc_status((code, m): Failure) -> tonic::Status {
+    match code {
+        StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
+        StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
+        StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
+        StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
+        StatusCode::PAYLOAD_TOO_LARGE => tonic::Status::resource_exhausted(m),   // no RetryInfo: do not try again
+        _ => tonic::Status::unavailable(m),                                       // 429 and 503: try again (OTLP spec)
+    }
+}
+
+/// The OTLP/gRPC service behind its door (D263). The generated `TraceServiceServer` reads and decodes the whole
+/// message before it calls `export`; this checks the key and its right, and takes a place, before that. The place
+/// goes to `export` in the request's extensions.
+#[derive(Clone)]
+pub struct Grpc {
+    srv: Server,
+    inner: TraceServiceServer<Server>,
+}
+
+/// A place taken by `Grpc`, for `export`.
+#[derive(Clone)]
+struct Admitted(Arc<std::sync::Mutex<Option<Place>>>);
+
+impl tonic::server::NamedService for Grpc {
+    const NAME: &'static str = <TraceServiceServer<Server> as tonic::server::NamedService>::NAME;
+}
+
+impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> for Grpc {
+    type Response = tonic::codegen::http::Response<tonic::body::Body>;
+    type Error = std::convert::Infallible;
+    type Future = tonic::codegen::BoxFuture<Self::Response, Self::Error>;
+
+    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(())) // the generated server is always ready
+    }
+
+    /// The door, then the export, within `--body-timeout` (D270): else DEADLINE_EXCEEDED, which OTLP clients send
+    /// again. A write that has begun still runs to its end (its place is in its task).
+    fn call(&mut self, req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
+        let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
+        Box::pin(async move {
+            let t = srv.body_timeout;
+            let work = async {
+                match srv.grpc_door(req).await {
+                    Ok(req) => tonic::codegen::Service::call(&mut inner, req).await,
+                    Err(refused) => Ok(refused),
+                }
+            };
+            match tokio::time::timeout(t, work).await {
+                Ok(answer) => answer,
+                Err(_) => Ok(tonic::Status::deadline_exceeded(format!("TIMEOUT: the export did not end within {t:?} (--body-timeout)")).into_http()),
+            }
+        })
+    }
+}
+
+type GrpcRequest = tonic::codegen::http::Request<tonic::body::Body>;
+type GrpcResponse = tonic::codegen::http::Response<tonic::body::Body>;
+
+impl Server {
+    /// The checks of a gRPC export before tonic sees it (D263, D265 to D268), in this order: the host, the content
+    /// type, a page of another site, the key and its right, the encoding; then a place; then the body is read (at
+    /// most `--max-body-bytes` and its frame), its one frame checked and decoded from gzip (at most `--max-body-bytes`
+    /// again). Too large: RESOURCE_EXHAUSTED, which OTLP clients do not send again. tonic gets the message in a frame
+    /// with no compression, and the place in the request's extensions.
+    async fn grpc_door(&self, req: GrpcRequest) -> Result<GrpcRequest, GrpcResponse> {
+        let refuse = |f: Failure| grpc_status(f).into_http();
+        if !self.host_allowed(authority(&req)) {
+            return Err(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
+        }
+        // What a page of another site can send: refused before the key is looked at or the body read (D265).
+        if !grpc_type(req.headers()) {
+            let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
+            *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+            return Err(resp);
+        }
+        if !from_this_site(req.headers(), authority(&req)) {
+            return Err(tonic::Status::permission_denied(CROSS_SITE).into_http());
+        }
+        let h = req.headers();
+        self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| self.no_writes()).map_err(refuse)?;
+        // An encoding that is not known: refused here, with a message that does not quote the header (D267).
+        let gzip = match h.get("grpc-encoding").map(|e| e.as_bytes()) {
+            None | Some(b"identity") => false,
+            Some(b"gzip") => true,
+            Some(_) => {
+                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
+                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
+                return Err(resp);
+            }
+        };
+        let place = self.admission.enter().await.map_err(refuse)?;
+        let (mut parts, body) = req.into_parts();
+        let max = self.max_body;
+        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5).await {
+            Ok(raw) => raw,
+            Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
+            Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
+        };
+        // The message, and what its decode would cost, before tonic decodes it; then the memory for it (D269).
+        let counted = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, budget::Cost), Failure> {
+            let msg = unframe(&raw, gzip, max)?;
+            let cost = budget::protobuf(&msg).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))?;
+            Ok((msg, cost))
+        });
+        let (msg, cost) = counted.await.expect("count").map_err(refuse)?;
+        if cost.spans > self.caps.spans {
+            return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::too_many_spans(cost.spans, self.caps.spans))));
+        }
+        if cost.items > self.caps.items {
+            return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, genai::list_too_long(cost.items, self.caps.items))));
+        }
+        let place = self.admission.memory(place, cost.bytes).await.map_err(refuse)?;
+        let mut framed = Vec::with_capacity(msg.len() + 5);
+        framed.push(0);
+        framed.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+        framed.extend_from_slice(&msg);
+        drop(msg);
+        parts.headers.remove("grpc-encoding");
+        let mut req = GrpcRequest::from_parts(parts, tonic::body::Body::new(axum::body::Body::from(framed)));
+        req.extensions_mut().insert(Admitted(Arc::new(std::sync::Mutex::new(Some(place)))));
+        Ok(req)
+    }
+}
+
+fn too_large(max: usize) -> String {
+    format!("TOO_LARGE: the message is larger than {max} bytes (--max-body-bytes), on the wire or after gzip")
+}
+
+/// The one message of a gRPC body: a frame of 5 bytes (compressed or not, the length) and as many bytes; decoded
+/// from gzip when the frame says so. At most `max` bytes, before and after gzip: else 413 (RESOURCE_EXHAUSTED).
+fn unframe(raw: &[u8], gzip: bool, max: usize) -> Result<Vec<u8>, Failure> {
+    let bad = |m: &str| (StatusCode::BAD_REQUEST, format!("BAD_FRAME: {m}"));
+    let (head, msg) = raw.split_at_checked(5).ok_or_else(|| bad("a gRPC message starts with a frame of 5 bytes"))?;
+    let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+    if len > max {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)));
+    }
+    if msg.len() != len {
+        return Err(bad("the body is one message, as long as its frame says"));
+    }
+    match (head[0], gzip) {
+        (0, _) => Ok(msg.to_vec()),
+        (1, true) => gunzip(msg, max).map_err(|(code, m)| if code == StatusCode::PAYLOAD_TOO_LARGE { (code, too_large(max)) } else { (code, m) }),
+        (1, false) => Err(bad("a compressed message needs grpc-encoding: gzip")),
+        _ => Err(bad("the first byte of a frame is 0 or 1")),
+    }
 }
 
 fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
@@ -342,20 +759,60 @@ fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
 #[tonic::async_trait]
 impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
-        let status = |(code, m): Failure| match code {
-            StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
-            StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
-            StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
-            StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
-            _ => tonic::Status::unavailable(m),
-        };
+        let status = grpc_status;
         let md = req.metadata();
         let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;
         self.no_writes().map_err(status)?; // after the key check: only a caller with a key learns why
-        let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
+        // The place that `Grpc` took before the body was decoded; a server without that door takes one now.
+        let place = match req.extensions().get::<Admitted>().and_then(|a| a.0.lock().unwrap().take()) {
+            Some(p) => p,
+            None => self.admission.enter().await.map_err(status)?,
+        };
         let req = req.into_inner();
-        let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req).map_err(write_failure)).await.and_then(|r| r).map_err(status)?;
+        let caps = self.caps;
+        let (refused, message) = self
+            .blocking(tenant, true, move |store| {
+                let _place = place;
+                ingest(store, req, caps)
+            })
+            .await
+            .and_then(|r| r)
+            .map_err(status)?;
         let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The decodes in flight share the budget (D269): a second decode waits until the first has ended, and one that
+    /// alone is more than the budget is refused at once.
+    #[tokio::test]
+    async fn decodes_share_the_ingest_memory() {
+        let a = Admission::new(8 << 20);
+        let first = a.memory(a.enter().await.unwrap(), 6 << 20).await.unwrap();
+        let second = tokio::spawn({
+            let a = a.clone();
+            async move { a.memory(a.enter().await.unwrap(), 6 << 20).await.map(drop) }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!second.is_finished(), "the second decode ran while the first held the memory");
+        drop(first);
+        tokio::time::timeout(std::time::Duration::from_secs(5), second).await.expect("the second decode got its memory").unwrap().unwrap();
+        let e = a.memory(a.enter().await.unwrap(), (8 << 20) + 1).await.err().unwrap();
+        assert_eq!(e.0, StatusCode::PAYLOAD_TOO_LARGE);
+        eprintln!(
+            "sizes: Span {} ResourceSpans {} ScopeSpans {} KeyValue {} AnyValue {} Event {} Link {} EntityRef {}",
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::Span>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::ResourceSpans>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::ScopeSpans>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::KeyValue>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::AnyValue>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::span::Event>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::trace::v1::span::Link>(),
+            std::mem::size_of::<opentelemetry_proto::tonic::common::v1::EntityRef>(),
+        );
     }
 }

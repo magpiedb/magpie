@@ -104,12 +104,14 @@ pub struct Options {
     pub strict: bool,
     /// Set it to stop the import: it ends with `Error::Stopped` and removes its temporary files.
     pub stop: Option<Arc<AtomicBool>>,
+    /// The most items of one list of an OTLP line (`--max-list-items`, D271).
+    pub max_list_items: u64,
 }
 
 impl Options {
     /// The options for a memory limit: use them with a store opened with `store_options(memory_bytes, ..)`.
     pub fn new(format: Format, memory_bytes: usize, temp_dir: impl Into<PathBuf>) -> Options {
-        Options { format, memory_bytes, commit_bytes: memory_bytes / 16 * 3, temp_dir: temp_dir.into(), strict: false, stop: None }
+        Options { format, memory_bytes, commit_bytes: memory_bytes / 16 * 3, temp_dir: temp_dir.into(), strict: false, stop: None, max_list_items: crate::MAX_LIST_ITEMS }
     }
 }
 
@@ -282,13 +284,14 @@ impl Drop for TempDir {
 
 /// The records of one line. Ok: the spans or scores inside it that were refused, with the reason. Err: the line
 /// gives nothing, and why.
-fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
+/// `caps`: what one OTLP line may become (`genai::check`).
+fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
     let mut refused = Vec::new();
     match format {
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
         Format::Magpie => match magpiedb::internals::read_json::<Span>(line.as_bytes()) {
             Ok(s) => {
-                s.validate().map_err(|e| e.to_string())?;
+                s.validate().map_err(|e| crate::redact::error(&e))?;
                 add(s.started_at, s.trace_id, false, line.to_string()); // the line as it is: pass 2 reads it again
             }
             Err(not_span) => match magpiedb::internals::read_json::<Score>(line.as_bytes()) {
@@ -297,26 +300,35 @@ fn parse(format: Format, line: &str, mut add: impl FnMut(i64, String, bool, Stri
             },
         },
         Format::Otlp => {
+            // The cost of the decode first, as live ingest counts it (D269).
+            let cost = crate::budget::otlp_json(line.as_bytes()).map_err(|m| format!("not an OTLP/JSON trace request: {m}"))?;
+            if cost.items > caps.items {
+                return Err(genai::list_too_long(cost.items, caps.items));
+            }
+            if cost.bytes > caps.bytes {
+                return Err(format!("DECODE_TOO_LARGE: decoding the line would take about {} bytes, more than {} (a quarter of --memory-mb)", cost.bytes, caps.bytes));
+            }
             // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
-            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {e}"))?;
+            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
             }
+            genai::check(&req, caps)?;
             let (spans, reasons) = genai::spans(req);
             refused = reasons;
             for s in spans {
                 match s.validate() {
                     Ok(()) => add(s.started_at, s.trace_id.clone(), false, json_of(&s)),
-                    Err(e) => refused.push(e.to_string()),
+                    Err(e) => refused.push(crate::redact::error(&e)),
                 }
             }
         }
         Format::Langsmith => {
             // The plain reader: a key of a run is a key (magpiedb json.rs).
-            let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {e}"))?;
+            let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {}", crate::redact::json(&e)))?;
             let (span, scores) = langsmith::map(&run)?;
-            span.validate().map_err(|e| e.to_string())?;
+            span.validate().map_err(|e| crate::redact::error(&e))?;
             for s in scores {
                 add(s.at, s.trace_id.clone(), true, json_of(&s));
             }
@@ -333,7 +345,7 @@ fn json_of<T: Serialize>(v: &T) -> String {
 /// Why a line is not a Magpie span and not a score: the error of the kind it looks like.
 fn not_magpie(line: &str, not_span: &serde_json::Error, not_score: &serde_json::Error) -> String {
     let v = match magpiedb::internals::plain_json(line) {
-        Err(e) => return format!("not JSON: {e}"),
+        Err(e) => return format!("not JSON: {}", crate::redact::json(&e)),
         Ok(v) => v,
     };
     let has = |k: &str| v.get(k).is_some();
@@ -344,11 +356,11 @@ fn not_magpie(line: &str, not_span: &serde_json::Error, not_score: &serde_json::
     } else if has("run_type") {
         "a LangSmith run, not a Magpie span: use the format langsmith".into()
     } else if has("spanId") || has("kind") || has("startedAt") {
-        format!("not a span: {not_span}")
+        format!("not a span: {}", crate::redact::json(not_span))
     } else if has("value") || has("at") {
-        format!("not a score: {not_score}")
+        format!("not a score: {}", crate::redact::json(not_score))
     } else {
-        format!("not a span ({not_span}) and not a score ({not_score})")
+        format!("not a span ({}) and not a score ({})", crate::redact::json(not_span), crate::redact::json(not_score))
     }
 }
 
@@ -363,6 +375,8 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Counts a problem, keeps the first few, and with `strict` ends the import. `line`: counted over all files.
+    /// The reason never quotes the line (D262, D267): it goes to the report on stdout and to stderr, also with
+    /// `--mask`. Every reason comes from `redact` or is a fixed text of the import.
     fn problem(&mut self, line: u64, reason: String) -> Result<(), Error> {
         let file = self.first_line.partition_point(|first| *first <= line) - 1;
         let p = Problem { file: self.names[file].clone(), line: line - self.first_line[file] + 1, reason };
@@ -392,6 +406,8 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
     let total_bytes = inputs.iter().map(|i| i.bytes).sum::<Option<u64>>();
     let mut p = Progress { pass: 1, total_bytes, ..Progress::default() };
     let mut sorter = Sorter::new(&temp.0, opts.memory_bytes / 2);
+    // One OTLP line may copy at most a quarter of the memory limit (D261); its span count is not limited here.
+    let caps = genai::Caps { spans: u64::MAX, bytes: opts.memory_bytes as u64 / 4, items: opts.max_list_items };
 
     // Pass 1: every line once.
     let mut line_no = 0u64; // over all files
@@ -422,7 +438,7 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
             p.lines += 1;
             let mut in_line = 0u64;
             let mut found: Vec<Rec> = Vec::new();
-            let parsed = parse(opts.format, text, |at, trace, score, line| {
+            let parsed = parse(opts.format, text, caps, |at, trace, score, line| {
                 let seq = this * PER_LINE + in_line.min(PER_LINE - 1);
                 in_line += 1;
                 found.push(Rec { key: Key { slot: at.div_euclid(SLOT_MS), trace, at, seq }, score, line });
@@ -483,9 +499,9 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
                     for (seq, s) in batch {
                         match store.write_scores([s]) {
                             Ok(n) => p.scores += n as u64,
-                            Err(magpiedb::Error::InvalidSpan(reason)) => {
+                            Err(e @ magpiedb::Error::InvalidSpan(_)) => {
                                 run.report.refused += 1;
-                                run.problem(seq / PER_LINE, reason)?;
+                                run.problem(seq / PER_LINE, crate::redact::error(&e))?;
                             }
                             Err(e) => return Err(e.into()),
                         }
