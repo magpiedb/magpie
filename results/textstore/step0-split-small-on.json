@@ -1,0 +1,34 @@
+{
+  "segments": [
+    {
+      "docs_without_texts_stored_again": 33753747,
+      "live_docs": 727000,
+      "max_doc": 727000,
+      "segment": "4df8bd784b264c1b939b5624befe8d5a",
+      "text_bytes": 612009422,
+      "text_values": 1592093,
+      "whole_docs_stored_again": 148982702
+    },
+    {
+      "docs_without_texts_stored_again": 2229640,
+      "live_docs": 48000,
+      "max_doc": 48000,
+      "segment": "4d16f1fe52e2402fa80b460aaea6c431",
+      "text_bytes": 40249766,
+      "text_values": 105108,
+      "whole_docs_stored_again": 9829409
+    },
+    {
+      "docs_without_texts_stored_again": 1626708,
+      "live_docs": 34982,
+      "max_doc": 34982,
+      "segment": "184e2a26378e457bb2854238b504ddf0",
+      "text_bytes": 29466703,
+      "text_values": 76722,
+      "whole_docs_stored_again": 7160775
+    }
+  ],
+  "store": "/tmp/magpie-textstore/index/small-on",
+  "what": "Step 0 of docs/DESIGN-TEXTSTORE.md (crates/core/src/disk.rs, test `split`): each live span document stored again through Tantivy's StoreWriter with the store's own settings, whole and without input, output, r_in_end, r_out_end, per segment. Bytes and counts; the moved values are in a work file that is not a result.",
+  "zstd_and_block": "Zstd(ZstdCompressor { compression_level: Some(9) }) 1048576"
+}

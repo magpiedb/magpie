@@ -1,0 +1,74 @@
+{
+ "what": "F73 note (DESIGN-TEXTSTORE step 0): file lengths against allocated bytes (st_blocks x 512) of a finished store, by kind of file, on this Mac's file system (APFS). Bytes and counts only.",
+ "files": 93,
+ "file_lengths": 578941008,
+ "allocated": 617472000,
+ "du_bytes": 617472000,
+ "by_kind": {
+  ".magpie-writer.lock": {
+   "files": 1,
+   "file_lengths": 0,
+   "allocated": 0
+  },
+  ".managed.json": {
+   "files": 2,
+   "file_lengths": 3429,
+   "allocated": 8192
+  },
+  ".tantivy-meta.lock": {
+   "files": 2,
+   "file_lengths": 0,
+   "allocated": 0
+  },
+  ".tantivy-writer.lock": {
+   "files": 2,
+   "file_lengths": 0,
+   "allocated": 0
+  },
+  "00000000000000000456.log": {
+   "files": 1,
+   "file_lengths": 0,
+   "allocated": 0
+  },
+  "del": {
+   "files": 5,
+   "file_lengths": 15615,
+   "allocated": 28672
+  },
+  "fast": {
+   "files": 13,
+   "file_lengths": 24807253,
+   "allocated": 30547968
+  },
+  "fieldnorm": {
+   "files": 13,
+   "file_lengths": 1287,
+   "allocated": 53248
+  },
+  "idx": {
+   "files": 13,
+   "file_lengths": 127923436,
+   "allocated": 140001280
+  },
+  "meta.json": {
+   "files": 2,
+   "file_lengths": 57020,
+   "allocated": 57344
+  },
+  "pos": {
+   "files": 13,
+   "file_lengths": 133158772,
+   "allocated": 139599872
+  },
+  "store": {
+   "files": 13,
+   "file_lengths": 230358078,
+   "allocated": 239128576
+  },
+  "term": {
+   "files": 13,
+   "file_lengths": 62616118,
+   "allocated": 68046848
+  }
+ }
+}
