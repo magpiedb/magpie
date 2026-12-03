@@ -1,0 +1,70 @@
+{
+  "segments": [
+    {
+      "docs_without_texts_stored_again": 14927851,
+      "live_docs": 271000,
+      "max_doc": 271000,
+      "segment": "f70e8a22b32d4f1a991f43b9883316ab",
+      "text_bytes": 379596073,
+      "text_values": 733429,
+      "whole_docs_stored_again": 118262301
+    },
+    {
+      "docs_without_texts_stored_again": 2051402,
+      "live_docs": 37000,
+      "max_doc": 37000,
+      "segment": "16344af45ab245cf889f458ee54ce2a3",
+      "text_bytes": 48066180,
+      "text_values": 97618,
+      "whole_docs_stored_again": 15216626
+    },
+    {
+      "docs_without_texts_stored_again": 1987068,
+      "live_docs": 36000,
+      "max_doc": 36000,
+      "segment": "a5b9c13035f24515bf418b6aa003a207",
+      "text_bytes": 48217268,
+      "text_values": 96369,
+      "whole_docs_stored_again": 15217245
+    },
+    {
+      "docs_without_texts_stored_again": 1905900,
+      "live_docs": 35000,
+      "max_doc": 35000,
+      "segment": "1428e2740ea743289f90dcea1c353d8c",
+      "text_bytes": 47489849,
+      "text_values": 93756,
+      "whole_docs_stored_again": 15029186
+    },
+    {
+      "docs_without_texts_stored_again": 1940735,
+      "live_docs": 35000,
+      "max_doc": 35000,
+      "segment": "897f7b981f6f4ca7935146909ae4fe58",
+      "text_bytes": 47390042,
+      "text_values": 93464,
+      "whole_docs_stored_again": 14667200
+    },
+    {
+      "docs_without_texts_stored_again": 1858156,
+      "live_docs": 33000,
+      "max_doc": 33000,
+      "segment": "0b7a5f2c0dbc4e0f9e82835cbd1487f6",
+      "text_bytes": 47051058,
+      "text_values": 90264,
+      "whole_docs_stored_again": 14328757
+    },
+    {
+      "docs_without_texts_stored_again": 423295,
+      "live_docs": 7445,
+      "max_doc": 7445,
+      "segment": "66876bda524840d884f9d33fe8b32445",
+      "text_bytes": 11227598,
+      "text_values": 20718,
+      "whole_docs_stored_again": 3369693
+    }
+  ],
+  "store": "/tmp/magpie-textstore/index/real-wildchat-on",
+  "what": "Step 0 of docs/DESIGN-TEXTSTORE.md (crates/core/src/disk.rs, test `split`): each live span document stored again through Tantivy's StoreWriter with the store's own settings, whole and without input, output, r_in_end, r_out_end, per segment. Bytes and counts; the moved values are in a work file that is not a result.",
+  "zstd_and_block": "Zstd(ZstdCompressor { compression_level: Some(9) }) 1048576"
+}

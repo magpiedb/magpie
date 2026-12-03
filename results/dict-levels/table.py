@@ -4,7 +4,7 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 md = []
-for s in ("small", "real-wildchat"):
+for s in ("small", "real-wildchat", "real-swe-smith"):
     p = os.path.join(HERE, f"levels-{s}-on.json")
     if not os.path.exists(p):
         continue

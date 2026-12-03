@@ -1,0 +1,43 @@
+{
+  "segments": [
+    {
+      "docs_without_texts_stored_again": 8487350,
+      "live_docs": 294000,
+      "max_doc": 294000,
+      "segment": "2f6855c22945444eb4bf67bee3068177",
+      "text_bytes": 596207030,
+      "text_values": 870091,
+      "whole_docs_stored_again": 82971879
+    },
+    {
+      "docs_without_texts_stored_again": 576772,
+      "live_docs": 20000,
+      "max_doc": 20000,
+      "segment": "c6412e6ad0174c2bac0a81d2e7b3f010",
+      "text_bytes": 40230341,
+      "text_values": 59198,
+      "whole_docs_stored_again": 5714485
+    },
+    {
+      "docs_without_texts_stored_again": 531918,
+      "live_docs": 18000,
+      "max_doc": 18000,
+      "segment": "6cba61df838d44ceacd38e2dc465d00d",
+      "text_bytes": 39311667,
+      "text_values": 54812,
+      "whole_docs_stored_again": 5349293
+    },
+    {
+      "docs_without_texts_stored_again": 271910,
+      "live_docs": 9370,
+      "max_doc": 9370,
+      "segment": "e5db7e2bae90437aa787a932b659fdb8",
+      "text_bytes": 20912558,
+      "text_values": 28968,
+      "whole_docs_stored_again": 2965578
+    }
+  ],
+  "store": "/tmp/magpie-textstore/index/real-swe-smith-on",
+  "what": "Step 0 of docs/DESIGN-TEXTSTORE.md (crates/core/src/disk.rs, test `split`): each live span document stored again through Tantivy's StoreWriter with the store's own settings, whole and without input, output, r_in_end, r_out_end, per segment. Bytes and counts; the moved values are in a work file that is not a result.",
+  "zstd_and_block": "Zstd(ZstdCompressor { compression_level: Some(9) }) 1048576"
+}

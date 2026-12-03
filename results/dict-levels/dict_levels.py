@@ -35,8 +35,9 @@ from concurrent.futures import ThreadPoolExecutor
 import zstandard as zstd
 
 THREADS = 4  # another builder shares the machine
-LEVELS = (3, 6, 9)
-SIZES = (131072, 262144, 1048576)
+# DICT_LEVELS=6,9 DICT_SIZES=262144,1048576: fewer arms (the run of real-swe-smith; level 9 alone is always run: it is the base).
+LEVELS = tuple(sorted({int(x) for x in os.environ.get("DICT_LEVELS", "3,6,9").split(",")} | {9}))
+SIZES = tuple(int(x) for x in os.environ.get("DICT_SIZES", "131072,262144,1048576").split(","))
 CAP = 64 << 20
 NONE = 0xFFFFFFFFFFFFFFFF
 

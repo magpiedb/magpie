@@ -9,6 +9,7 @@
 //! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::docs -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::keys -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::split -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORD=<word> [DISK_BLOCKS=16384,262144,1048576] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture
 //! ```
 
@@ -420,6 +421,80 @@ fn keys() {
         }
     }
     w.flush().unwrap();
+}
+
+/// `DISK_STORE=<store> DISK_WORK=<folder> [DISK_OUT=<file>]`: step 0 of `docs/DESIGN-TEXTSTORE.md`, the span index
+/// split in two. For each segment, every live document is stored again through Tantivy's own `StoreWriter` (the
+/// store's level and block size) twice, into counters: whole (the control), and without `input`, `output`,
+/// `r_in_end`, `r_out_end` (the doc store of the design). The moved values go to `<work>/spans.texts` for
+/// `results/textstore/step0.py`: for each segment its id (u8 length, the 32 hex characters) and max_doc (u32 LE),
+/// then for each document a u8 (1 = deleted) and, for the input and the output, the count of values (u32 LE), each
+/// value (u32 LE length, bytes) and the end bytes (u32 LE length, bytes). That file holds the TEXT of the store:
+/// keep it out of `results/` and delete it after the run. The output: bytes and counts per segment.
+#[test]
+#[ignore]
+fn split() {
+    let (dir, st) = open();
+    let work = env("DISK_WORK");
+    std::fs::create_dir_all(&work).unwrap();
+    let fs = st.fields;
+    let spans = st.searcher();
+    let schema = spans.schema().clone();
+    let settings = spans.index().settings().clone();
+    let moved = [fs.input, fs.output, fs.r_end[0], fs.r_end[1]];
+    let mut w = io::BufWriter::with_capacity(8 << 20, std::fs::File::create(Path::new(&work).join("spans.texts")).unwrap());
+    let mut rows = Vec::new();
+    for seg in spans.segment_readers() {
+        let id = seg.segment_id().uuid_string();
+        w.write_all(&[id.len() as u8]).unwrap();
+        w.write_all(id.as_bytes()).unwrap();
+        w.write_all(&seg.max_doc().to_le_bytes()).unwrap();
+        let counts: [Arc<AtomicU64>; 2] = Default::default();
+        let mut writers: Vec<StoreWriter> = counts
+            .iter()
+            .map(|c| StoreWriter::new(io::BufWriter::new(Box::new(Count(c.clone())) as Box<dyn TerminatingWrite + Send + Sync>), settings.docstore_compression, settings.docstore_blocksize, true).unwrap())
+            .collect();
+        let store = seg.get_store_reader(2).unwrap();
+        let (mut live, mut text_bytes, mut values) = (0u64, 0u64, 0u64);
+        for doc in 0..seg.max_doc() {
+            let deleted = seg.is_deleted(doc);
+            w.write_all(&[deleted as u8]).unwrap();
+            let d: TantivyDocument = if deleted { TantivyDocument::default() } else { store.get(doc).unwrap() };
+            for which in 0..2 {
+                let vals: Vec<&str> = d.get_all([fs.input, fs.output][which]).filter_map(|v| v.as_str()).collect();
+                let end = d.get_first(fs.r_end[which]).and_then(|v| v.as_str()).unwrap_or("");
+                w.write_all(&(vals.len() as u32).to_le_bytes()).unwrap();
+                for v in &vals {
+                    w.write_all(&(v.len() as u32).to_le_bytes()).unwrap();
+                    w.write_all(str::as_bytes(v)).unwrap();
+                }
+                w.write_all(&(end.len() as u32).to_le_bytes()).unwrap();
+                w.write_all(str::as_bytes(end)).unwrap();
+                text_bytes += vals.iter().map(|v| v.len() as u64).sum::<u64>() + end.len() as u64;
+                values += vals.len() as u64;
+            }
+            if deleted {
+                continue;
+            }
+            live += 1;
+            let mut rest = TantivyDocument::default();
+            for (field, value) in d.field_values().filter(|(f, _)| !moved.contains(f)) {
+                rest.add_field_value(field, value);
+            }
+            writers[0].store(&d, &schema).unwrap();
+            writers[1].store(&rest, &schema).unwrap();
+        }
+        writers.into_iter().for_each(|x| x.close().unwrap());
+        rows.push(json!({
+            "segment": id, "max_doc": seg.max_doc(), "live_docs": live, "text_values": values, "text_bytes": text_bytes,
+            "whole_docs_stored_again": counts[0].load(Ordering::Relaxed), "docs_without_texts_stored_again": counts[1].load(Ordering::Relaxed),
+        }));
+    }
+    w.flush().unwrap();
+    out(&json!({
+        "what": "Step 0 of docs/DESIGN-TEXTSTORE.md (crates/core/src/disk.rs, test `split`): each live span document stored again through Tantivy's StoreWriter with the store's own settings, whole and without input, output, r_in_end, r_out_end, per segment. Bytes and counts; the moved values are in a work file that is not a result.",
+        "store": dir, "zstd_and_block": format!("{:?} {}", settings.docstore_compression, settings.docstore_blocksize), "segments": rows,
+    }));
 }
 
 /// The blocks of the live documents of one segment, by Tantivy's rule (as `Blocks`): for each document, in order,
