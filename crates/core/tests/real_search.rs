@@ -140,6 +140,10 @@ fn search() {
     let n: usize = std::env::var("SEARCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
     let mut r = Rng(std::env::var("SEARCH_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1) * 0x9E37_79B9_7F4A_7C15 | 1);
     assert_eq!(on.span_count(), off.span_count(), "the two stores hold the same spans");
+    // SEARCH_FUEL=<steps>: the fuel of a call of the direct path of gate 4b (narrow.rs `FUEL` when not set).
+    if let Some(steps) = std::env::var("SEARCH_FUEL").ok().and_then(|v| v.parse::<u64>().ok()) {
+        testing::narrow_fuel(&on, steps);
+    }
     let refs = off.search(&Filter::default(), Sort::Newest, 200_000).unwrap();
     let mut cutter = Cutter::new(TARGET);
     let mut toks = Vec::new();
