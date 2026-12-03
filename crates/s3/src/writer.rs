@@ -120,8 +120,14 @@ fn is_empty(dir: &Path) -> std::io::Result<bool> {
 /// After it the folder is a store. The whole of it runs under the writer lock of the folder: a store that is open
 /// there as a writer refuses it, no writer can open the folder in the middle, and the look at "is it empty" and the
 /// download are one step (a store that another process made in between is never written over).
+///
+/// The door first (docs/DESIGN-UPGRADE.md A3): a manifest of another compatibility number is refused before the
+/// folder is even made, and a folder that holds a store of another number (a download of a later build that did not
+/// finish) before a byte changes.
 pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
+    m.check(&bucket.url)?;
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    magpiedb::internals::door(dir, true)?;
     if !is_empty(dir)? && !dir.join(RESTORING).exists() {
         return Err(format!("{} is not empty: a download needs an empty folder, or one where a download did not finish", dir.display()).into());
     }
@@ -129,12 +135,28 @@ pub fn restore(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
     restore_done_locked(dir)
 }
 
+/// Flushes a folder: the names in it are on the drive (on macOS a full flush, `F_FULLFSYNC`).
+fn flush_folder(dir: &Path) -> Res<()> {
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
 /// The download itself: every file, then both `meta.json` (the span index's last: a folder with it is whole).
 /// Safe to run again on a folder where it did not finish: a file that is there with the right size is kept. `dir`
 /// holds the file `s3-restoring` until `restore_done_locked`. The caller holds the writer lock of the folder.
+///
+/// The flush order (docs/DESIGN-UPGRADE.md B9, built in gate D): the mark and the folder are flushed BEFORE the first
+/// byte of the download, so that after a power cut a folder with files of the download has the mark; each file is
+/// flushed; both `meta.json`; then `traces/` and the store folder, so that the whole download is on the drive
+/// before `restore_done_locked` writes the record and takes the mark away.
 fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
+    std::fs::create_dir_all(dir)?;
+    File::create(dir.join(RESTORING))?.sync_all()?;
+    crate::testing::step("make mark");
+    crate::testing::step("flush mark");
+    flush_folder(dir)?;
+    crate::testing::step("flush folder");
     std::fs::create_dir_all(dir.join("traces"))?;
-    File::create(dir.join(RESTORING))?;
     // A delete file of another writer can have the same name and other bytes: never keep one.
     let have = |name: &str, size: u64| !name.ends_with(".del") && std::fs::metadata(dir.join(name)).is_ok_and(|md| md.len() == size);
     let todo: Vec<(&String, &FileAt)> = m.files.iter().filter(|(name, at)| !have(name, at.size)).collect();
@@ -161,6 +183,7 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
         .buffer_unordered(PARALLEL * 2)
         .try_collect::<Vec<()>>(),
     )?;
+    crate::testing::step("download files");
     // Tantivy deletes only files that its list names (`.managed.json`): without it, the files of a segment that
     // is merged away later would stay on the disk until the next open.
     for (sub, meta) in [("traces/", &m.traces_meta), ("", &m.spans_meta)] {
@@ -168,21 +191,33 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
         managed.push("meta.json");
         let mut list = serde_json::to_vec(&managed)?;
         list.push(b'\n');
-        std::fs::write(dir.join(sub).join(".managed.json"), list)?;
+        let f = File::create(dir.join(sub).join(".managed.json"))?;
+        std::io::Write::write_all(&mut &f, &list)?;
+        f.sync_all()?;
         let f = File::create(dir.join(sub).join("meta.json.restoring"))?;
         std::io::Write::write_all(&mut &f, meta.as_bytes())?;
         f.sync_all()?;
         drop(f);
         std::fs::rename(dir.join(sub).join("meta.json.restoring"), dir.join(sub).join("meta.json"))?;
+        crate::testing::step(if sub.is_empty() { "write meta.json" } else { "write traces/meta.json" });
     }
+    flush_folder(&dir.join("traces"))?;
+    crate::testing::step("flush traces/");
+    flush_folder(dir)?;
+    crate::testing::step("flush folder");
     Ok(())
 }
 
-/// The download into `dir` is whole: the folder is a store from now on. The caller holds the writer lock of the
-/// folder (as for the download: the mark of another download must not be taken away).
+/// The download into `dir` is whole: the folder is a store from now on. Its record first (with its own flushes),
+/// then the mark goes, and the folder is flushed. The caller holds the writer lock of the folder (as for the
+/// download: the mark of another download must not be taken away).
 fn restore_done_locked(dir: &Path) -> Res<()> {
-    File::open(dir)?.sync_all()?;
+    magpiedb::internals::write_record(dir)?;
+    crate::testing::step("write record");
     std::fs::remove_file(dir.join(RESTORING))?;
+    crate::testing::step("remove mark");
+    flush_folder(dir)?;
+    crate::testing::step("flush folder");
     Ok(())
 }
 
@@ -226,15 +261,30 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     // And no store may be open on the folder as a writer while this decides and downloads: a plain writer (no
     // bucket) does not know the lock above. Free again at the end of this function: `Store::open` then takes it.
     let _store = magpiedb::internals::writer_lock(dir).map_err(|e| format!("{show}: {e}"))?;
-    if !bucket.refuses_a_second_create(&id)? {
-        return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
-    }
+    // The local door first (docs/DESIGN-UPGRADE.md A3): a store of another compatibility number, or a folder with
+    // files that are not a store, is refused before this writes anything (the probe, the note, a download, a
+    // claim). A folder with a download that did not finish is taken: this finishes it.
+    magpiedb::internals::door(dir, true)?;
+    let mut probed = false;
     for _ in 0..CLAIM_ROUNDS {
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
         let has_store = dir.join("meta.json").exists() && !restoring;
         let mine = note.as_ref().filter(|n| n.url == *url);
-        let Some((m, modified)) = bucket.newest()? else {
+        let newest = bucket.newest()?;
+        // The door on the manifest of THIS round, before its download and its claim: another writer may have made
+        // a manifest of a later build since the round before.
+        if let Some((m, _)) = &newest {
+            m.check(url)?;
+        }
+        // The probe after the first manifest passed the door (on a prefix with no manifest: after the local door).
+        if !probed {
+            if !bucket.refuses_a_second_create(&id)? {
+                return Err(format!("{url}: this S3 service does not refuse a second create of an object (PUT with If-None-Match: *). Two writers could then overwrite each other's manifests: magpie-server does not write to it.").into());
+            }
+            probed = true;
+        }
+        let Some((m, modified)) = newest else {
             if let Some(n) = mine.and_then(|n| n.manifest) {
                 return Err(format!("{show} was uploaded to {url} before (manifest {n}), but {url} has no manifest now. Is it the right bucket? To upload the folder as a new store, delete {show}/{NOTE}.").into());
             }
@@ -297,6 +347,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         // the manifest is made, the folder still knows that the manifest is its own.
         let note = Note { url: url.clone(), ids: vec![m.writer_id.clone(), id.clone()], manifest: Some(m.n) };
         write_note(dir, &note, true)?;
+        crate::testing::before_claim();
         let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, ..m.clone() };
         if bucket.put_manifest(&claim)? {
             if !own {

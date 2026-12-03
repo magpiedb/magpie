@@ -562,7 +562,7 @@ fn old_scores_stay_valid() -> Result<()> {
     }
     for read_only in [false, true] {
         let e = Store::open(&d, Options { read_only, ..manual() }).err().expect("a store of schema 11 opened").to_string();
-        assert!(e.contains("schema 11, this build reads magpie schema 12"), "read_only {read_only}: {e}");
+        assert!(e.contains("format version 11, and this build of magpiedb reads format version 12"), "read_only {read_only}: {e}");
     }
     std::fs::remove_dir_all(&d)?;
     Ok(())

@@ -41,3 +41,5 @@ hashbrown = { version = "0.17", default-features = false }
 serde_json = { workspace = true, features = ["raw_value"] }
 # The tests of this crate (also the files in `tests/`) are built with the test feature `test-pieces-by-hand`.
 magpiedb = { path = ".", features = ["test-pieces-by-hand"] }
+# SHA-256 of the fixture stores (`tests/fixtures.rs`, `testdata/stores/SHA256SUMS`). Already in the tree: the server uses it.
+ring = "0.17"
