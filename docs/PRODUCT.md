@@ -286,6 +286,7 @@ Write log with three durability levels, a writer thread with a commit timer, and
 - Mastra adapter (ANU-16), the first optional framework adapter: span and trace methods of Mastra's `ObservabilityStorage`; Mastra's own main observability test suite passes 72 of 72, word search works through `querySpans`. Logs, metrics, scores and feedback are not built (`bindings/mastra/README.md`).
 - Server (ANU-17): OTLP in over HTTP and gRPC, JSON queries out, GenAI mapping v1. Tested with the OpenTelemetry JS SDK and a fake agent run (no real model).
 - S3 (ANU-18): research and a prototype (`docs/S3.md`, `crates/s3`, F20). Not in the core yet (ANU-25).
+- Viewer and demo (ANU-83, 2026-12-03): built, not released. `magpie-server` serves a read-only web viewer at `/` (search, trace list, span tree with a timeline, sessions, store size; D230), `scripts/demo.sh` runs a demo on sample data in one command, a `Dockerfile` builds a local image (D232), and `docs/DEMO.md` is a 10-minute demo script. The framework setups in `crates/server/README.md` are from each project's docs; the Vercel AI SDK and LangChain ones were run against Magpie with a fake model, the OpenAI Agents SDK and Mastra ones are not tested.
 
 **Next, in this order:**
 1. ~~M2: write log, write queue, byte limit.~~ Done.

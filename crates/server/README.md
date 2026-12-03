@@ -4,6 +4,19 @@ One process that takes OpenTelemetry traces over OTLP and writes them to one Mag
 
 Why: a store has one writer. When many app instances send traces, this server is that one writer.
 
+## Use it in 2 minutes
+
+Nothing is published yet: build it from this repo (Rust stable).
+
+```sh
+cargo build --release -p magpie-server
+target/release/magpie-server --dir ./traces      # OTLP/HTTP and the API on 127.0.0.1:4318, OTLP/gRPC on :4317
+open http://127.0.0.1:4318/                      # the viewer: search, traces, sessions (section "Viewer")
+scripts/send-trace.sh                            # one made-up agent run over OTLP/HTTP; it shows up in the viewer
+```
+
+Then point your agent at it: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` (section "From an agent framework" has the setup for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra). A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: `docker build -t magpie-server .` in the repo root (section "Docker").
+
 ## Run it
 
 ```sh
@@ -32,6 +45,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). See "TLS". |
+| `--no-ui` | (the viewer is on) | Do not serve the read-only web viewer at `/` and `/ui/*`. See "Viewer". |
 | `--s3` | (local disk only) | `s3://<bucket>/<prefix>`: the store is kept in a bucket. With `--dir`: this server is the writer. With `--read-only`: it answers queries from the bucket. Not with `--tenants-dir`. See "S3". |
 | `--s3-endpoint` | `AWS_ENDPOINT_URL`, or AWS | Another S3 service, for example a MinIO: `http://127.0.0.1:9000`. |
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time (`ms`, `s`, `m`, `h` or `d`). At most half of `--s3-lease`. |
@@ -79,6 +93,76 @@ service:
 ```
 
 What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC, with an API key and TLS from the environment variables above (`e2e/`), and Rust clients (`tests/server.rs`, `tests/auth.rs`). A Collector binary was not tested; it speaks the same protocol.
+
+### From an agent framework
+
+Each framework below sends OpenTelemetry spans; Magpie reads their GenAI attribute names (section "Mapping"). The setups are from each project's own docs (links). Two were run against Magpie on 2026-12-03 with the framework's own fake model (no API key, no call to a provider), in a scratch folder: the Vercel AI SDK and LangChain. The OpenAI Agents SDK and Mastra setups were **not tested**. With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`.
+
+**OpenAI Agents SDK (Python)**, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents); the SDK's own tracing page lists such processors: [openai.github.io/openai-agents-python/tracing](https://openai.github.io/openai-agents-python/tracing/)). It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`). Not tested.
+
+```python
+# pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.1:4318/v1/traces")))
+OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
+# ... then run your agents as usual
+```
+
+**Vercel AI SDK** ([ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry)). The current SDK sends its spans to the global OpenTelemetry tracer when you call `registerTelemetry(new OpenTelemetry())` (`@ai-sdk/otel`); it writes the GenAI names (`gen_ai.input.messages`, `gen_ai.usage.input_tokens`, ...). AI SDK 5 used `experimental_telemetry: { isEnabled: true }` on each call instead ([v5 docs](https://ai-sdk.dev/v5/docs/ai-sdk-core/telemetry)) and the `ai.*` names, which Magpie reads too. The AI SDK docs show no exporter; the Node SDK below is the standard OpenTelemetry one (in Next.js: `@vercel/otel` in `instrumentation.ts`). Tested with this code as it is and the SDK's `MockLanguageModelV4` (`ai` 7.0.188, `@ai-sdk/otel` 1.0.188, `@opentelemetry/sdk-node` 0.302.0): a `generateText` run is found by a word of its prompt. It has three spans: `invoke_agent` (kind `agent_run`), `chat` (kind `model_generation`, with the model, the tokens, counted once, and the prompt and answer as text) and `step 1`. Call `await sdk.shutdown()` before a short script ends, or its spans are not sent.
+
+```js
+// npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+// OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node app.mjs
+import { NodeSDK } from '@opentelemetry/sdk-node'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+import { registerTelemetry } from 'ai'
+import { OpenTelemetry } from '@ai-sdk/otel'
+
+new NodeSDK({ traceExporter: new OTLPTraceExporter() }).start()   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+registerTelemetry(new OpenTelemetry())
+// ... then generateText / streamText as usual
+```
+
+**LangChain and LangGraph (Python)**, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Another way is the OpenInference instrumentation `openinference-instrumentation-langchain` ([README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-langchain)), set up like the OpenAI Agents one above. Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain (`langsmith` 0.14.17, `langchain` 1.4.10, `langchain-core` 1.7.7): the run is found by a word of its prompt, with the chain's input and output as text. Limits seen: the prompt-template step is stored with the kind `model_generation` (no tokens), the input of the model call is LangChain's serialized message list as `key: value` lines, and the fake model has no model name (a real one sends `ls_model_name`; not checked). Call `provider.force_flush()` before a short script ends.
+
+```python
+# pip install "langsmith[otel]" langchain
+# LANGSMITH_OTEL_ENABLED=true LANGSMITH_TRACING=true LANGSMITH_OTEL_ONLY=true python app.py
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+trace.set_tracer_provider(provider)
+# ... then run your chains and graphs as usual
+```
+
+**Mastra**, through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints"). It follows the GenAI conventions (semconv 1.41: `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.usage.*`). Not tested.
+
+```ts
+// npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto
+import { Mastra } from '@mastra/core'
+import { Observability } from '@mastra/observability'
+import { OtelExporter } from '@mastra/otel-exporter'
+
+export const mastra = new Mastra({
+  // ... your agents
+  observability: new Observability({
+    configs: { default: { serviceName: 'my-agent', exporters: [
+      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
+    ] } },
+  }),
+})
+```
+
+(`bindings/mastra` is another way for Mastra: a store adapter in the app's own process, no server. It is private and not published.)
 
 OTLP behavior:
 - Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
@@ -213,7 +297,7 @@ All bodies are JSON. They are the magpiedb types in their JSON shape, the same a
 | `GET /v1/sessions/:id` | | `{"session": session, "traces": [trace]}` (every trace, oldest first; for a very large session, page `/v1/traces/find` with `filter.sessionId`), or `404` when no trace has this session id |
 | `POST /v1/traces/delete` | one of `{"userId": id}`, `{"sessionId": id}`, `{"traceIds": [id]}`, `{"filter": traceFilter}` | `{"tracesDeleted", "spansDeleted", "scoresDeleted", "segmentsTouched", "segmentsWithDeleted"}`. Deletes whole traces for privacy; see below |
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
-| `GET /v1/storage` | | Where the store is: `{"mode": "local"}`, or with `--s3` the uploader's or the reader's state (section "S3") |
+| `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
 | `GET /healthz` | | `ok` |
 
@@ -267,6 +351,37 @@ Example:
 ```sh
 curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpan": [{"text": {"words": "refund"}}], "limit": 10}'
 ```
+
+## Viewer
+
+`http://127.0.0.1:4318/` (the HTTP port, also with TLS): a read-only web viewer for a first look and for demos (ANU-83, D230). It is not a dashboard product: no charts, no saved views, no edits (`docs/MARKET.md`, "Not ours"). `--no-ui` turns it off.
+
+- **Traces**: a search box (words; a phrase in double quotes; or the mode `Phrase` or `Contains`), and filters: time range, model, user, session, errors only. The list is newest first, 50 per page (cursor pages), with the root name, the first 200 characters of the input and the output, the models, tokens, cost, duration, span count and a mark for failed spans. Next to the count: the time from the request to the answer, measured in the browser (it includes the network).
+- **A trace**: the span tree with a bar per span on the trace's timeline (first 2,000 spans; a button loads more), the totals and scores of the trace. A click on a span shows every field: the full input and output (pre-wrapped, a copy button; a text of more than 100,000 characters shows its start and a button for the rest), attributes, events and the span's scores.
+- **Sessions**: newest first, filtered by user and time; a session shows its totals, scores and traces.
+- **The store** (top right): spans, traces and bytes on disk, from `GET /v1/storage`.
+- Light or dark by the setting of the system. Plain HTML, CSS and JavaScript (`ui/`), put into the binary at build time: no build step, no file from another origin, works offline.
+
+What it calls: only the query routes (`/v1/traces/find`, `/v1/traces/:id/spans`, `/v1/traces/:id/spans/:spanId`, `/v1/traces/:id/scores`, `/v1/sessions/find`, `/v1/sessions/:id`, `/v1/sessions/:id/scores`, `/v1/aggregate` for the model list, `/v1/storage`). It never writes. The model column of a trace list costs one span-list request per trace on the page (4 at a time): a summary of a trace has no model.
+
+Security:
+- Every value from the API goes into the page as text (`textContent`, `createTextNode`), never as HTML. A span whose input is `<script>alert(1)</script>` shows those characters. `ui/test/view.test.mjs` checks every part of the page with such values, and checks that no file of the viewer uses `innerHTML`, `eval` or the like.
+- Every file comes with `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` (no inline script, no eval, nothing from another origin, not in a frame), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- The files are public, as `/healthz` is: they hold no data. Every `/v1` route keeps its rules (section "API keys"). With `--auth keys` the page asks for a key with the `read` right when the API answers `401`, keeps it in `sessionStorage` of the tab (gone when the tab closes; never in a URL, never in a cookie) and sends it as `Authorization: Bearer`. A key in a tab can be read by a script that runs in that page: the CSP and the text-only rule are what stop such a script.
+- With `--auth trusted-header`, the proxy in front sets `x-magpie-tenant`, as for any other client.
+
+Limits: one span page of the tree is 2,000 spans; a session page draws its first 500 traces. Not tested in browsers other than Chrome (headless, on macOS).
+
+## Docker
+
+A local image, built from this repo; it is not published.
+
+```sh
+docker build -t magpie-server .
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
+```
+
+The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
 
 ## Retention
 
@@ -376,9 +491,9 @@ The writer deletes what no reader can need, every `--s3-gc-interval` (default 10
 
 ### `GET /v1/storage`
 
-Where the store is and what the uploader or the reader did. Right: read.
+Where the store is and what the uploader or the reader did. Right: read. Every answer also has `spans` and `traces` (counts of the store) and `diskBytes` (the bytes of the store's files; on a read-only server: of the files of the manifest it shows), D231.
 
-- A local store: `{"mode": "local"}`.
+- A local store: `{"mode": "local", "spans": .., "traces": .., "diskBytes": ..}`.
 - A writer: `mode: "s3-writer"`, `url`, `writerEpoch`, `writerId`, `manifest` and `walSeq` (the newest manifest of this writer and the last write in it), `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes`, `gc` (`runs`, `deletedFiles`, `deletedManifests`), `fenced` (`null`, or why), `lastError`.
 - A read-only server: `mode: "s3-reader"`, `url`, `manifest` and `walSeq` (the manifest that queries see now, and the last write in it), `writerEpoch`, `refreshes`, `requests` (GET and LIST requests to the bucket), `fetchedBytes`, `notFound` (requests for a file that was deleted), `retries` (queries that ran again), `cache`: `bytes` (in the cache dir now), `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits` (blocks that a read took from the cache dir) and `misses` (blocks it had to fetch).
 
@@ -575,8 +690,9 @@ Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search an
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
-cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # needs the openssl command and Node 24
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
+cargo build --release -p magpie-server && cd crates/server/e2e && npm ci && npm test   # the viewer's Node test, then the e2e run; needs the openssl command and Node 24
+node --test crates/server/ui/test/view.test.mjs              # the viewer alone: escaping, queries, the span tree (no npm package)
 ```
 
 The S3 tests (`tests/s3.rs`) need a MinIO binary. Without one, `cargo test` prints `SKIPPED` for each of them: that is not a pass.

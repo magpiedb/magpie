@@ -37,6 +37,9 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 
 ```sh
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
+scripts/demo.sh [--data small | --real wildchat] [--no-open] [--port 4318]   # a demo: build, import, start, open the viewer; Ctrl-C deletes the store
+scripts/send-trace.sh [--url http://127.0.0.1:4318] [--count N] [--fail]    # made-up agent runs over OTLP/HTTP
+node --test crates/server/ui/test/view.test.mjs     # the viewer's helpers: HTML stays text, queries, the span tree
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
