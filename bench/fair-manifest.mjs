@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { DISK_CONTRACT } from './fair-disk.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -35,8 +36,9 @@ const sha256File = f => {
   const buf = Buffer.allocUnsafe(8 << 20);
   let n, lines = 0;
   while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-    h.update(buf.subarray(0, n));
-    for (let i = 0; i < n; i++) if (buf[i] === 10) lines++;
+    const chunk = buf.subarray(0, n);
+    h.update(chunk);
+    for (let p = chunk.indexOf(10); p !== -1; p = chunk.indexOf(10, p + 1)) lines++;
   }
   fs.closeSync(fd);
   return { sha256: h.digest('hex'), lines };
@@ -149,7 +151,7 @@ export const finish = (profile, dir) => {
   return m;
 };
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd, profile, dir, ...rest] = process.argv.slice(2);
   if (cmd === 'begin') begin(profile, path.resolve(dir), rest);
   else if (cmd === 'finish') {

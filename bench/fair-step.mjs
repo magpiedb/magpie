@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -59,7 +60,7 @@ export const runStep = async ({ seconds, out, cmd, args, graceMs = 20_000 }) => 
   return { exit, code: why, seconds: (Date.now() - t0) / 1000, started_at: new Date(t0).toISOString(), left_behind: left.length };
 };
 
-if (import.meta.url === `file://${fs.realpathSync(process.argv[1])}`) {
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1])) {
   const sep = process.argv.indexOf('--');
   if (sep < 0) { console.error('usage: node bench/fair-step.mjs --seconds <n> --out <file> [--record <file> --step <name>] -- <command> [args...]'); process.exit(2); }
   const opt = {};
