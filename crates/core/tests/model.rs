@@ -4326,7 +4326,7 @@ const SEEN_NAMES: [&str; 10] = [
 
 /// The counts of the pointer writer (`testing::PIECES_DONE`, all stores of this run) and of the invariant checks.
 /// Each is printed.
-fn print_pieces(test: &str) -> ([u64; 24], [usize; 10]) {
+fn print_pieces(test: &str) -> ([u64; 31], [usize; 10]) {
     let done = testing::PIECES_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
     for (name, n) in testing::PIECE_NAMES.iter().zip(done) {
         eprintln!("{test}, the pointer writer: {name}: {n}");

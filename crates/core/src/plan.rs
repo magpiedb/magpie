@@ -145,6 +145,50 @@ impl Tables {
         true
     }
 
+    /// Gate 3d (D247, load.rs): an hour that has a live document gets a table (empty when its texts are whole). Never
+    /// PLAIN: the load does not make an hour PLAIN (D280).
+    pub fn hour(&mut self, hour: i64) {
+        self.hours.entry(hour).or_insert_with(|| Hour::Table(Table::default()));
+    }
+
+    /// Gate 3d: the entry of an own piece of a committed document, learned from the index (`at` none: the hash is
+    /// trusted, 3.3). `by_id` keeps the lowest live own number of an identity. False: the number has an entry already
+    /// (two live owners: a doubt).
+    pub fn learn(&mut self, hour: i64, number: u64, id: PieceId, glued: bool) -> bool {
+        self.hour(hour);
+        let Some(Hour::Table(t)) = self.hours.get_mut(&hour) else { unreachable!("made above") };
+        if t.entries.contains_key(&number) {
+            return false;
+        }
+        t.entries.insert(number, Entry { id, pointed: false, glued, at: None });
+        t.by_id.entry(id).and_modify(|n| *n = (*n).min(number)).or_insert(number);
+        self.entries += 1;
+        true
+    }
+
+    /// Gate 3d: the identity of the entry `number` of `hour`, when it has one.
+    pub fn id(&self, hour: i64, number: u64) -> Option<PieceId> {
+        match self.hours.get(&hour) {
+            Some(Hour::Table(t)) => t.entries.get(&number).map(|e| e.id),
+            _ => None,
+        }
+    }
+
+    /// Gate 3d: another document points to the entry `number` of `hour` (POINTED). False: no such entry.
+    pub fn point(&mut self, hour: i64, number: u64) -> bool {
+        match self.hours.get_mut(&hour) {
+            Some(Hour::Table(t)) => t.entries.get_mut(&number).map(|e| e.pointed = true).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Gate 3d: the hash of a text with own pieces (3.6), by its first own number.
+    pub fn learn_text(&mut self, hour: i64, first: u64, hash: u128) {
+        if let Some(Hour::Table(t)) = self.hours.get_mut(&hour) {
+            t.texts.insert(first, hash);
+        }
+    }
+
     /// The hash of the text whose own run starts at `first` in `hour`, when the table learned it whole (3.6).
     pub fn text(&self, hour: i64, first: u64) -> Option<u128> {
         match self.hours.get(&hour) {

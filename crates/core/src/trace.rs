@@ -691,7 +691,7 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> T
 }
 
 /// The span columns of one segment that facts are read from.
-struct FactColumns {
+pub(crate) struct FactColumns {
     span_id: Option<StrColumn>,
     is_root: Column<bool>,
     kind: Option<StrColumn>,
@@ -718,7 +718,7 @@ struct FactColumns {
 pub(crate) const MORE: [&str; 5] = [f::CACHE_READ_TOKENS, f::CACHE_WRITE_TOKENS, f::REASONING_TOKENS, f::INPUT_COST_NANOS, f::OUTPUT_COST_NANOS];
 
 impl FactColumns {
-    fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
+    pub(crate) fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
         let ff = seg.fast_fields();
         Ok(FactColumns {
             span_id: ff.str(f::SPAN_ID)?,
@@ -744,7 +744,7 @@ impl FactColumns {
         })
     }
 
-    fn fact(&self, doc: DocId) -> std::io::Result<SpanFact> {
+    pub(crate) fn fact(&self, doc: DocId) -> std::io::Result<SpanFact> {
         let strs = |col: &Option<StrColumn>| -> std::io::Result<Vec<String>> {
             let Some(col) = col else { return Ok(vec![]) };
             col.term_ords(doc)

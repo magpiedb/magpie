@@ -1004,8 +1004,8 @@ pub mod testing {
     /// The pointer writer (ANU-72 change 3b-2; docs/DESIGN-PIECES.md 3.4, 3.5, 3.7, 4.3): what it did in this
     /// process, one number per name of `PIECE_NAMES`. Counts, not times. `piece_counts` gives the same numbers for one
     /// store.
-    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 24] = [const { std::sync::atomic::AtomicU64::new(0) }; 24];
-    pub const PIECE_NAMES: [&str; 24] = [
+    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 31] = [const { std::sync::atomic::AtomicU64::new(0) }; 31];
+    pub const PIECE_NAMES: [&str; 31] = [
         "texts cut and planned with the table of their trace and hour",
         "texts with a pointer",
         "new pieces",
@@ -1030,8 +1030,15 @@ pub mod testing {
         "bytes of the texts kept",
         "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)",
         "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id",
+        "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)",
+        "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the projected bytes, the own text read)",
+        "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read",
+        "stored documents read by loads",
+        "bytes of own text hashed by loads",
+        "recipe numbers visited by loads",
+        "own pieces learned by loads",
     ];
-    pub fn piece_counts(store: &super::Store) -> [u64; 24] {
+    pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
@@ -1098,6 +1105,10 @@ pub mod testing {
         /// The tables of a store that this thread opens stop learning at this many entries for a trace
         /// (docs/DESIGN-PIECES.md 3.4; 0: `plan::TABLE_LIMIT`, 65,536).
         pub static TABLE_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// The limits of a load (gate 3d, `load::Limits`) of a store that this thread opens: [recipe numbers,
+        /// projected bytes, own text bytes, refuse as a doubt after this many stored documents]; 0: the default
+        /// (`load::LOAD_RECIPE`, `LOAD_BYTES`, `LOAD_TEXT`; never).
+        pub static LOAD_LIMITS: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
         /// The counter of piece numbers of a store that this thread opens starts at least here (a test of numbers
         /// above `u32::MAX`, and of the numbers running out at 2^56: `plan::MAX_PIECE`).
         pub static NEXT_PIECE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1300,8 +1311,13 @@ struct Writer {
     batch_words: crate::plan::BatchWords,
     /// `testing::TABLE_LIMIT`, else `plan::TABLE_LIMIT`.
     table_limit: usize,
+    /// The hasher of the pieces of the store (the one of `prepare_spans`): a load (gate 3d) makes the identities of
+    /// committed pieces again with it.
+    hasher: Option<Arc<crate::cut::PieceHasher>>,
+    /// The limits of a load (gate 3d, D248).
+    load_limits: crate::load::Limits,
     /// `testing::piece_counts`.
-    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1419,11 +1435,19 @@ impl Writer {
                     let on = self.pieces && self.next_piece < MAX_PIECE;
                     // 3.4: the first write of a commit to a trace decides if it shares: it is new (no span in the
                     // index), or it was deleted in this commit, or its facts in the cache have its tables.
-                    {
+                    let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
                             p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit)) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
+                            // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
+                            // marked by `repair`, loads from the last commit: then it shares. Not in a replay.
+                            p.tables.is_none() && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying
+                        } else {
+                            false
                         }
+                    };
+                    if load {
+                        self.load(&trace_id);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -1591,7 +1615,7 @@ impl Writer {
                         // 3.5, steps 4 to 8, for each cut text: planned with the table of the trace and hour, or
                         // whole (a trace that does not share, a PLAIN hour, the option off).
                         let mut plans: [Option<Planned>; 2] = [None, None];
-                        let mut counts = [0u64; 24];
+                        let mut counts = [0u64; 31];
                         // 3.6: every kept text first says where its bytes are (`adopt`: this span), before any text
                         // is finished or planned: a pointer from one text of the span into the other then sets no
                         // POINTED (D159). Then the kept texts are finished first: their bytes are in `batch_texts`
@@ -1862,6 +1886,34 @@ impl Writer {
                 *x ^= *x << 17;
                 *x % 3 == 0
             }
+        }
+    }
+
+    /// Gate 3d (D246 to D249, D280, D281; `load.rs`): loads a trace with no table from the last commit, at the first
+    /// write of a commit to it. Published (phase D): its facts with their piece parts known go into the cache (they
+    /// take the place of a cached entry with no tables) and its tables into the pending trace, and the projected
+    /// bytes are charged to `uncommitted_bytes`. Refused (a limit, a doubt, an error of a read): nothing changes,
+    /// and the trace does not share in this commit (whole texts, row 2).
+    fn load(&mut self, trace_id: &str) {
+        let Some(hasher) = self.hasher.clone() else { return };
+        let mut work = crate::load::Work::default();
+        let got = crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work);
+        for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
+            self.count_piece(i, n);
+        }
+        match got {
+            Ok(Ok(l)) => {
+                self.count_piece(24, 1);
+                let p = self.pending.get_mut(trace_id).expect("numbered before the load");
+                let mut facts = Facts::of(l.facts, self.big_from);
+                facts.summary(); // as the commit makes it for a trace that is not in the cache: `Facts::last`
+                p.tables = Some(l.tables);
+                let num = p.num;
+                self.cache.put(trace_id.to_string(), facts, num);
+                self.uncommitted_bytes += l.bytes as usize;
+            }
+            Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
+            Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
         }
     }
 
@@ -3273,7 +3325,7 @@ pub struct Store {
     /// `testing::owner_counts`: the resolver of owners of the reads of the store, of its writer and of its scan.
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
-    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3522,7 +3574,7 @@ impl Store {
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
-        let planned: Arc<[std::sync::atomic::AtomicU64; 24]> = Arc::default();
+        let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
@@ -3628,6 +3680,22 @@ impl Store {
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
+                },
+                hasher: hasher.clone(),
+                load_limits: {
+                    let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
+                    let or = |v: u64, d: u64| if v == 0 { d } else { v };
+                    crate::load::Limits {
+                        cache: opts.trace_cache_spans,
+                        table: match testing::TABLE_LIMIT.get() {
+                            0 => TABLE_LIMIT,
+                            n => n,
+                        },
+                        recipe: or(recipe, crate::load::LOAD_RECIPE),
+                        bytes: or(bytes, crate::load::LOAD_BYTES),
+                        text: or(text, crate::load::LOAD_TEXT),
+                        fail_after,
+                    }
                 },
                 planned: planned.clone(),
             };
