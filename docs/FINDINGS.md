@@ -5085,3 +5085,41 @@ Anurag's decision (2026-12-03): no other allocator; cap every list of a request 
 The lists that the allocator kept are refused before the decode, and the worst shape the cap still takes (lists of 10,000 up to the decode budget) does not grow the kept blocks. Most of the footprint of the accepted requests is the store's own write memory (its writer heap and queue).
 
 **Limits.** One Mac; not measured on Linux. The cap holds per list: a request of many lists of 10,000 is bounded by the decode budget (D269), not by this cap. The spans of a scope (up to `--max-spans-per-request`, 100,000) are a list the cap does not count: whether the allocator keeps such a list after many requests at that size is not measured (OPEN). Lines of the `magpie` and `langsmith` import formats are not counted (an attribute of a Magpie span is free JSON). A `words` text counts a part at each escape, so a text with escapes that are not spaces counts more parts than the engine makes (refused earlier, never later). Queries still take no place and have no work budget (the second round's limits).
+
+### F78, fourth round: the review of a0419e0 (Opus), three items, each seen to fail, then fixed
+
+An independent review (Claude Opus, fresh context) of `65537bf..a0419e0` said "merge after small fixes" with three items before release. Each fix came after a test that failed on the code before it; two were also checked with the old rule planted back.
+
+| item | seen before the fix | now (D) |
+|---|---|---|
+| 3. host check in Docker and Kubernetes | as the image runs (`--allowed-host localhost`): `Host: 10.1.2.3:4318` got `403`, also with a valid key, and gRPC `PERMISSION_DENIED` | any IP address passes (a rebound page always sends its own name); no check with keys; a service name needs `--allowed-host` (README compose and Kubernetes examples, not run here) (D274; test `an_ip_address_passes_the_host_check_and_keys_turn_it_off`) |
+| 2a. a field of one message twice (protobuf) | `array_value` 350 times with 10,000 values each: `200`, one decoded list of 3,500,000 (test `a_field_of_one_message_that_comes_twice_is_refused`) | `400` before the decode, HTTP and gRPC; two different fields of a oneof stay taken (D273) |
+| 2b. any `"spans"` key skipped the cap (JSON) | an array of 10,001 under `"spans"` in an attribute: `200`; in a score: not counted (planted back: the test fails with `200`) | only `resourceSpans[].scopeSpans[].spans` of an OTLP body is skipped; scores and queries skip nothing (D273) |
+| 1. the JSON count | the real decode of an `AnyValue` with an unknown key and 100 lists of 10,000 zeros took 52.4 MB where the count said 4.0 MB (`tests/budget_alloc.rs`, a counting allocator, on the old count) | every value and key counted, again per `AnyValue` around it; the real decode of seven bodies is never above the count (D272) |
+
+**The count against the real decode** (`tests/budget_alloc.rs`, release build, the readers of the server; bytes allocated at the peak):
+
+| body | body bytes | counted | decode peak |
+|---|---|---|---|
+| ordinary OTLP/JSON, 2,000 spans | 540,129 | 11,074,992 | 1,201,871 |
+| an unknown key in an `AnyValue`, 100 lists of 10,000 zeros | 2,000,378 | 132,018,633 | 52,433,180 |
+| the same under 1, 10, 30 nested `arrayValue`s | 2,000,406 to 2,001,218 | 196,027,011; 772,117,533; 2,052,416,133 | 84,437,318; 372,481,927; 1,012,627,087 |
+| the same with the key `value` written with an escape | 2,000,383 | 132,018,648 | 52,433,188 |
+| 100 entity refs of 10,000 empty id keys | 3,006,065 | 70,128,295 | 39,334,404 |
+| a score with 100 lists of 10,000 zeros | 2,000,255 | 68,009,751 | 52,434,313 |
+
+An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the default budget of 512 MiB, an ordinary JSON body of up to about 25 MB fits (bodies are at most 16 MiB), and fewer large JSON bodies decode at once than before.
+
+**On the server** (`results/anu84-hardening/review3-probes.json`, `review3-probes.py`, commit abd7ef2; peak footprint of a fresh server per case; idle 17.8 MB). The reviewer's 2 MB OTLP/JSON body with 30 nested `arrayValue`s: `413 DECODE_TOO_LARGE`, peak 20.3 MB (the reviewer's measure on a0419e0: `200`, 1.04 GB). Its 16 MB score body of zeros: `413 DECODE_TOO_LARGE`, peak 34.4 MB (reviewer: `400` after the decode, 298 MB). The protobuf body with `array_value` 350 times, 16 times: `400` each, peak 25.4 MB, 24.2 MB kept after the 16 (reviewer: `200`, 1.7 GB kept). One list of 10,001: `413 LIST_TOO_LONG`. The reviewer's numbers were not run again here; its probes are not in this repo.
+
+**A flaky test seen.** `a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on` failed once with "the server ended" while it started the binary, and passed the next five times. Its stderr went nowhere; now the tests that start the binary print it. The likely cause (not proven): macOS gives ports in order to every process, so a port that a test picked and released can be taken by another process on this machine before the server binds it.
+
+**Limits** (the review's "Later" list, for Linear ANU-81, and what stays):
+- At SIGTERM, a gRPC connection whose first request has not arrived is dropped, not closed gracefully (`serve.rs`; also at the age when `--header-timeout` is longer than `--grpc-max-connection-age`). A client whose HEADERS come only with its first data byte gets a reset; grpc-js and grpc-go send again, a client that reports UNKNOWN does not. A small window.
+- Any request marks a gRPC connection as served, also a refused one (no key, a wrong host): a client with no key can hold a connection place until `--grpc-max-connection-age` (10 min); 1,024 such connections fill the port. Fix: mark it only when the door admits a request, or an idle deadline.
+- HTTP/2 receive buffers are not in the budget: hyper's windows are 1 MiB per connection and per stream, so 1,024 connections can buffer about 1 GiB of unread data (not measured).
+- `budget::protobuf` refuses wire types 3 and 4 (groups), which prost skips in unknown fields: a valid but unusual body gets `400`. No OTLP encoder sends groups.
+- Scores are still read into a `serde_json::Value` before a `Score`: their count (64 bytes a value, 1 KiB a score) bounds it, a typed reader would make it smaller.
+- `AnyValue` is still read through serde's `flatten`: the copies are counted, not removed; a reader with our own visitor would remove them. Until then an ordinary JSON body counts at about 20 times its bytes.
+- The README's compose and Kubernetes files were not run here (no Docker or Kubernetes on this machine); the host rule they need is tested on the binary.
+- One Mac; not measured on Linux; the bodies are made up; no load test.
