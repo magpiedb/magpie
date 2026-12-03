@@ -106,22 +106,25 @@ fn answer(st: &Store, f: &Filter) -> String {
     format!("{:?} {:?}", st.count(f).map_err(|e| e.to_string()), list.map_err(|e| e.to_string()))
 }
 
-/// What a case must give: a count, or the error of the limit.
+/// What a case must give: a count, the error of the limit, or no span because a requirement matches no word of the
+/// segment (then, as for the error, no stored text is read).
 #[derive(Clone, Copy, Debug)]
 enum Want {
     Count(u64),
     Limit,
+    Empty,
 }
 
 /// The answer of the store laid out by hand (as it searches, and with the test switch of the scan) is the control's,
-/// and it is `want`. A refusal reads no stored text as the store searches: the limit is known before the scan (with
-/// the test switch, a segment with no pointer that is under the limit may be scanned before the one that refuses).
+/// and it is `want`. A refusal, or a requirement with no word, reads no stored text as the store searches: both are
+/// known before the scan (with the test switch, a segment with no pointer may be scanned before the one that refuses).
 /// The problems, as lines.
 fn check(stores: &[Store; 2], f: &Filter, want: Want) -> Vec<String> {
     let mut bad = Vec::new();
     let control = answer(&stores[1], f);
     let ok = match want {
         Want::Count(n) => stores[1].count(f).map_err(|e| e.to_string()) == Ok(n),
+        Want::Empty => stores[1].count(f).map_err(|e| e.to_string()) == Ok(0),
         Want::Limit => matches!(stores[1].count(f), Err(Error::InvalidQuery(m)) if m == LIMIT),
     };
     if !ok {
@@ -136,8 +139,8 @@ fn check(stores: &[Store; 2], f: &Filter, want: Want) -> Vec<String> {
         if got != control {
             bad.push(format!("{f:?} (scan switch {scan}): {got}, the control {control}"));
         }
-        if matches!(want, Want::Limit) && !scan && read > 0 {
-            bad.push(format!("{f:?} (scan switch {scan}): a refused query read {read} stored texts"));
+        if matches!(want, Want::Limit | Want::Empty) && !scan && read > 0 {
+            bad.push(format!("{f:?} (scan switch {scan}): {want:?} read {read} stored texts"));
         }
     }
     let threads = testing::count_on_threads(&stores[0], f, 4).map_err(|e| e.to_string());
@@ -231,13 +234,13 @@ fn the_limit_counts_the_whole_text_of_a_segment() -> Result<()> {
             (Text::prefix("stopab m"), Want::Limit),
             (Text::prefix("stopab k1a"), Want::Count(0)),
             // an empty requirement first, in the middle: no error, though a later one alone is over
-            (Text::contains("qqq m"), Want::Count(0)),
-            (Text::contains("stop qqq m"), Want::Count(0)),
+            (Text::contains("qqq m"), Want::Empty),
+            (Text::contains("stop qqq m"), Want::Empty),
             // over at the first requirement, an empty one after it: the error
             (Text::contains("z qqq"), Want::Limit),
             // two words at one position (a JSON escape): as written first (`nstop`, none), then `stop`: empty
             // before the third requirement could take the sum over
-            (Text::contains("x \\nstop"), Want::Count(0)),
+            (Text::contains("x \\nstop"), Want::Empty),
             // one piece: no limit
             (Text::contains("x"), Want::Count(7)),
             (Text::prefix("m"), Want::Count(6)),
@@ -296,7 +299,7 @@ fn every_call_gives_the_error_of_the_limit() -> Result<()> {
         for filter in [TraceFilter { any_span: vec![f.clone()], ..Default::default() }, TraceFilter { root: Some(f.clone()), ..Default::default() }] {
             out.push(e(st.find_traces(&TraceQuery { filter, limit: 10, ..Default::default() }).map(|r| format!("{} traces", r.traces.len()))));
         }
-        out.push(e(st.export(&ExportQuery { filter: f.clone(), ..Default::default() }).and_then(|x| x.collect::<Result<String>>()).map(|s| format!("{} bytes", s.len()))));
+        out.push(e(st.export(&ExportQuery { filter: f.clone() }).and_then(|x| x.collect::<Result<String>>()).map(|s| format!("{} bytes", s.len()))));
         out.push(e(testing::count_on_threads(st, &f, 4).map(|n| n.to_string())));
         out
     };
