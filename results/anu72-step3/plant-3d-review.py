@@ -5,7 +5,8 @@ back. A bug is one or more edits: each replaces `code` with `planted` in `file`.
 run first, and again at the end.
 
 Bugs 0 to 11: the bugs of gate 3d (`plant-3d.py`) again, on the load of two passes (the same rules, the code they
-edit moved). Bugs 12 to 19: the rules of the review: the limits checked only after the facts are made (the order
+edit moved). Bugs 20 to 22 (the re-review of F79): copies of one span on a pick, and the peak of the checks; bugs 16
+and 17 edit the code of the re-review (run again with them). Bugs 12 to 19: the rules of the review: the limits checked only after the facts are made (the order
 before the fix), the recipe numbers not counted, a byte count that leaves out the tags, a charge that leaves out the
 tables, the running summary not checked before each span, the summary's copy left out of the count, a list of facts
 that grows, the own-text limit not checked.
@@ -24,7 +25,7 @@ RUNS = {
     "pointers": BASE + ["--test", "pointers", "--", "--test-threads=2"],
     "model": BASE + ["--test", "model", "--", "model_cut", "--exact", "--test-threads=2"],
     "unit": BASE + ["--lib", "--", "plan::tests", "cut::tests", "--test-threads=2"],
-    "load": BASE + ["--lib", "--", "_load_", "--test-threads=2"],
+    "load": BASE + ["--lib", "--", "_load_", "copies_on_a_pick", "--test-threads=2"],
 }
 STORE = "crates/core/src/store.rs"
 LOAD = "crates/core/src/load.rs"
@@ -78,13 +79,19 @@ BUGS = [
     ("15", "M2: the charge leaves out the tables", REVIEW, [
         (STORE, "    let bytes = facts.bytes() + l.tables.bytes();", "    let bytes = facts.bytes();")]),
     ("16", "M2: the running summary is not checked before each span (only at the end)", REVIEW, [
-        (LOAD, "            if (fixed + sum.heap_bytes() + sum.add_bound(&fact)) as u64 > lim.bytes {", "            if false {")]),
+        (LOAD, "            if at_most as u64 > lim.bytes {", "            if false {")]),
     ("17", "M2: the copy that the summary makes is left out of the count", REVIEW, [
-        (LOAD, "    let peak = fixed + sum.heap_bytes() + end_bytes.max(sum.summary_bound());", "    let peak = fixed + sum.heap_bytes() + end_bytes;")]),
+        (LOAD, "    let publish = fixed + sum.heap_bytes() + sum.summary_bound();", "    let publish = fixed + sum.heap_bytes();")]),
     ("18", "M2: the list of facts grows as they come (no exact room)", REVIEW, [
         (LOAD, "    let mut slots: Vec<Option<SpanFact>> = Vec::with_capacity(spans);", "    let mut slots: Vec<Option<SpanFact>> = Vec::new();")]),
     ("19", "D248: the own-text limit is not checked", REVIEW, [
         (LOAD, "        if text > lim.text {", "        if false {")]),
+    ("20", "the re-review: a load with copies of one span on a pick is not refused (its summary holds whole copies outside the count)", REVIEW, [
+        (LOAD, "    if sum.tied() {", "    if false && sum.tied() {")]),
+    ("21", "the re-review: the check of copies looks at the root only (copies on the input and output picks of a child are missed)", REVIEW, [
+        (TRACE, "[self.root.n(), self.user.n(), self.session.n(), self.input.n(), self.output.n()].into_iter().any(|n| n > 1)", "[self.root.n()].into_iter().any(|n| n > 1)")]),
+    ("22", "the re-review: Loaded::peak leaves out the checks of the second pass (a limit at the count refuses the load again)", REVIEW, [
+        (LOAD, "            most = most.max(at_most);\n", "")]),
 ]
 
 
