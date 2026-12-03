@@ -28,12 +28,13 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 ## What the server does with requests from outside (ANU-84)
 
-- A page of another site cannot make a browser send a write (`403`), and the routes that write take `application/json` only (`crates/server/README.md`, "Query API").
-- An error never quotes the request: no value, name, key or header comes back, also not in the report of an `import`. A hash and a length of what was cut out do.
+- A page of another site cannot make a browser send a write (`403`), on the HTTP port and on the gRPC port; the routes that write take `application/json` only, and the gRPC port `application/grpc` only (`crates/server/README.md`, "Query API").
+- With no keys on a loopback address (the default), the server answers only to `localhost` and loopback addresses: a page of a host name that its owner points at `127.0.0.1` (DNS rebinding) is refused (README "Host names").
+- An error never quotes the request: no value, number, name, key or header comes back, also not in the report of an `import`. A message whose shape the server does not know gives a fixed reason. A hash and a length of what was left out do come back.
 - A write takes one of 16 places before its body is read (64 more wait; then `429`). With keys, the key is checked first, on both ports.
-- One OTLP request may not map to more than `--max-spans-per-request` spans or `--max-mapped-bytes` bytes (`413`).
-- Slow and idle clients have deadlines (`--header-timeout`, `--body-timeout`, `--grpc-max-connection-age`), and each port has at most `--max-connections` connections (README "Slow clients").
-- Not bounded yet: the memory of decoding one request (one body of 16 MiB of empty spans took 2.27 GB; `docs/FINDINGS.md` F78). DNS rebinding is not stopped without keys.
+- The decode of an OTLP request is counted from its bytes before it is made; one that would cost more than `--ingest-memory-mb` is refused (`413`), and the ones in flight share that budget. One OTLP request may not map to more than `--max-spans-per-request` spans or `--max-mapped-bytes` bytes (`413`).
+- Slow and idle clients have deadlines (`--header-timeout`, `--body-timeout`, `--grpc-max-connection-age`, which closes gracefully), and each port has at most `--max-connections` connections (README "Slow clients").
+- Not bounded yet: on macOS the system allocator keeps the memory of a decoded very long list after the request, so many such requests grow the server's memory (`docs/FINDINGS.md` F78; not measured on Linux). The JSON body of a query is not counted before it is read, and queries, deletes and purges take no place.
 
 ## Versions
 

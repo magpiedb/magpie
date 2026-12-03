@@ -45,7 +45,7 @@ def run(body, times_sent):
             seen = {'0': memory(srv.pid)}
             for i in range(1, times_sent + 1):
                 urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{p}/v1/traces', data=body, headers={'content-type': 'application/x-protobuf'}), timeout=300).read()
-                if i % 10 == 0: seen[str(i)] = memory(srv.pid)
+                if i % 10 == 0 or i == times_sent: seen[str(i)] = memory(srv.pid)
             return {'body_bytes': len(body), 'after_requests': seen}
         finally:
             srv.terminate(); srv.wait()
@@ -56,4 +56,5 @@ print(json.dumps({
     'machine': f"{subprocess.run(['uname', '-m'], capture_output=True, text=True).stdout.strip()}, macOS {subprocess.run(['sw_vers', '-productVersion'], capture_output=True, text=True).stdout.strip()}",
     'one_span_1000000_empty_attributes': run(long_list(1_000_000), 30),
     'batch_8192_spans_10_attributes': run(batch(), 30),
+    'one_span_3500000_empty_attributes_one_after_another': run(long_list(3_500_000), 16),
 }, indent=1))
