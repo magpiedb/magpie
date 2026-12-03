@@ -645,3 +645,66 @@ async fn slow_and_idle_grpc_clients_are_cut_off() {
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// ---- the second review of ANU-84 ----
+
+/// One gRPC message in its frame: not compressed, its length, the bytes.
+fn grpc_frame(msg: &[u8]) -> Vec<u8> {
+    let mut f = vec![0u8];
+    f.extend_from_slice(&(msg.len() as u32).to_be_bytes());
+    f.extend_from_slice(msg);
+    f
+}
+
+/// An Export call as raw HTTP/2 (curl, with no TLS), with `headers` as they are: what a page of a browser can send
+/// that a gRPC client never does. The head and the body of the answer.
+fn curl_grpc(port: u16, headers: &[&str], body: &[u8]) -> String {
+    use std::io::Write;
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-s", "-i", "--http2-prior-knowledge", "--max-time", "10", "-X", "POST"]);
+    for h in headers {
+        cmd.args(["-H", h]);
+    }
+    cmd.args(["--data-binary", "@-", &format!("http://127.0.0.1:{port}{EXPORT}")]);
+    let mut child = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("curl");
+    child.stdin.take().unwrap().write_all(body).unwrap();
+    String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned()
+}
+
+/// The gRPC door refuses what a page of another site can send (item 1 of the second review; D265): a content type
+/// that is not `application/grpc` (`text/plain` needs no CORS preflight, and a browser can send any bytes), and
+/// `Sec-Fetch-Site` or `Origin` of another site, as on the HTTP port. A gRPC client (an SDK) sends neither, and
+/// writes. Before: `text/plain` with `Origin: https://evil.example` wrote the span (`grpc-status: 0`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_grpc_door_refuses_a_page_of_another_site() {
+    use prost::Message;
+    let dir = temp("grpc-cross-site");
+    let (store, app) = one_store(&dir);
+    let srv = Server::new(store.clone(), 1 << 20);
+    let (addr, stop, server) = grpc(&srv).await;
+    let frame = grpc_frame(&otlp_proto(1, 1, "").encode_to_vec());
+    let cases: [&[&str]; 5] = [
+        &["content-type: text/plain", "origin: https://evil.example", "sec-fetch-site: cross-site"],
+        &["content-type: text/plain"],
+        &["content-type: application/x-www-form-urlencoded"],
+        &["content-type: application/grpc", "origin: https://evil.example"],
+        &["content-type: application/grpc", "sec-fetch-site: cross-site"],
+    ];
+    for headers in cases {
+        let (port, frame) = (addr.port(), frame.clone());
+        let out = tokio::task::spawn_blocking(move || curl_grpc(port, headers, &frame)).await.unwrap();
+        let refused = out.starts_with("HTTP/2 415") || out.contains("grpc-status: 7");
+        assert!(refused, "{headers:?}: {out}");
+        store.commit().unwrap();
+        assert_eq!(store.span_count(), 0, "{headers:?}: a span was written: {out}");
+    }
+    // A gRPC client: the content type of gRPC, no browser header.
+    let port = addr.port();
+    let out = tokio::task::spawn_blocking(move || curl_grpc(port, &["content-type: application/grpc", "te: trailers"], &frame)).await.unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.span_count(), 1, "{out}");
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    close(store, app, dir);
+}

@@ -311,23 +311,36 @@ impl Server {
 /// and the SDKs send neither header, and pass.
 async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use axum::http::Method;
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || from_this_site(req.headers()) {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || from_this_site(req.headers(), authority(&req)) {
         return next.run(req).await;
     }
-    let m = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
-    api::ApiError(StatusCode::FORBIDDEN, m.into()).into_response()
+    api::ApiError(StatusCode::FORBIDDEN, CROSS_SITE.into()).into_response()
 }
 
-fn from_this_site(h: &HeaderMap) -> bool {
+const CROSS_SITE: &str = "CROSS_SITE: a page of another site cannot send this request (Sec-Fetch-Site or Origin is not this server)";
+
+/// The host and port a request was sent to: `Host` (HTTP/1.1), else the authority of the URI (HTTP/2 `:authority`).
+fn authority<B>(req: &axum::http::Request<B>) -> Option<&[u8]> {
+    req.headers().get(header::HOST).map(|h| h.as_bytes()).or_else(|| req.uri().authority().map(|a| a.as_str().as_bytes()))
+}
+
+fn from_this_site(h: &HeaderMap, authority: Option<&[u8]>) -> bool {
     if let Some(site) = h.get("sec-fetch-site") {
         return matches!(site.as_bytes(), b"same-origin" | b"none");
     }
     let Some(origin) = h.get(header::ORIGIN).map(|o| o.as_bytes()) else { return true };
-    let authority = origin.strip_prefix(b"http://").or_else(|| origin.strip_prefix(b"https://"));
-    match (authority, h.get(header::HOST)) {
-        (Some(a), Some(host)) => a.eq_ignore_ascii_case(host.as_bytes()),
-        _ => false, // `Origin: null` (a sandboxed frame, a file), another scheme, no Host
+    let origin = origin.strip_prefix(b"http://").or_else(|| origin.strip_prefix(b"https://"));
+    match (origin, authority) {
+        (Some(o), Some(a)) => o.eq_ignore_ascii_case(a),
+        _ => false, // `Origin: null` (a sandboxed frame, a file), another scheme, no host
     }
+}
+
+/// `application/grpc`, `application/grpc+proto`, `application/grpc; ...`: what every gRPC client sends. A browser
+/// can send `text/plain` with any bytes and no CORS preflight, so nothing else is read (D265).
+fn grpc_type(h: &HeaderMap) -> bool {
+    let ct = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    ct == "application/grpc" || ct.starts_with("application/grpc+") || ct.starts_with("application/grpc;")
 }
 
 /// Maps and writes one export request. Returns the number of refused spans and why. A request over `caps` is a 413
@@ -511,6 +524,15 @@ impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> f
     fn call(&mut self, mut req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
         let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
         Box::pin(async move {
+            // What a page of another site can send: refused before the key is looked at or the body read (D265).
+            if !grpc_type(req.headers()) {
+                let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
+                *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+                return Ok(resp);
+            }
+            if !from_this_site(req.headers(), authority(&req)) {
+                return Ok(tonic::Status::permission_denied(CROSS_SITE).into_http());
+            }
             let h = req.headers();
             let door = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| srv.no_writes());
             let place = match door {
