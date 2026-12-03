@@ -4451,6 +4451,68 @@ mod tests {
         Ok(())
     }
 
+    /// Gate 3d, the re-review of F79 (M2): copies of one span on a pick of the summary (a `write` retried: one span
+    /// id and one start twice, D140). The summary that publication makes then holds whole copies of the span (`Tie`,
+    /// with its tags and strings), and the facts of a big trace clone them again into `last`. A load is refused before
+    /// it makes that summary, or its publication holds no more than the load counted, with NO allowance for the
+    /// reader (publication reads nothing; the store is small, its blocks stay in the reader's cache). Roots with 128
+    /// tags of 32 bytes, an input and an output: one root twice, with 253 and 254 spans more (the small and the big
+    /// path), and two roots that are not copies (they load); each under a byte limit at exactly what the load counts.
+    #[test]
+    fn copies_on_a_pick_stay_inside_the_count() -> Result<()> {
+        use crate::load::{counting, Limits, Refused};
+        for (more, copies) in [(253usize, true), (254, true), (253, false), (254, false)] {
+            let root = |id: &str| Span {
+                tags: (0..128).map(|j| format!("root-{j:03}-{}", "y".repeat(23))).collect(),
+                input: "the question of the user".into(),
+                output: "the answer of the model".into(),
+                user_id: Some("user-1".into()),
+                session_id: Some("session-1".into()),
+                ..span("t", id, 0)
+            };
+            let dir = std::env::temp_dir().join(format!("magpie-store-test-load-copies-{more}-{copies}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::Os, ..Default::default() })?;
+            st.write(vec![root("root")])?;
+            st.write(vec![root(if copies { "root" } else { "root-b" })])?; // a retry of the same span, or another root
+            st.write((0..more).map(|i| Span { parent_span_id: Some("root".into()), ..span("t", &format!("s{i:03}"), 1 + i as i64) }).collect::<Vec<_>>())?;
+            st.commit()?;
+            st.close()?;
+            let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
+            let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+            let load = |lim: &Limits| crate::load::load(&s, &st.fields, &hasher, "t", lim, &mut Default::default());
+            drop(load(&open_limits())?); // the reader's blocks
+            // 1. With no limit: refused (copies only), or its publication inside its count.
+            let mut counted = None;
+            for limit in [u64::MAX, 0] {
+                // 2. Then under a byte limit at exactly what the load counted: it loads again (its count is the
+                // most that any of its checks asked for).
+                let limit = if limit == 0 { match counted { Some(c) => c, None => break } } else { limit };
+                let from = counting::mark();
+                let got = load(&Limits { bytes: limit, ..open_limits() })?;
+                let (held, _) = counting::since(from);
+                match got {
+                    Err(Refused::Limit) => assert!(copies, "{more} spans more: two roots that are not copies are refused under {limit} bytes"),
+                    Err(r) => panic!("{more} spans more, copies {copies}: {r:?}"),
+                    Ok(l) => {
+                        let peak = l.peak;
+                        let at = counting::mark();
+                        let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
+                        let (_, published) = counting::since(at);
+                        eprintln!("{more} spans more, copies {copies}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {peak}, charged {charge}");
+                        assert!(held + published <= peak as isize, "{more} spans more, copies {copies}: the load held {held} bytes and its publication {published} more at its peak; it counted {peak}");
+                        assert!(charge <= peak, "{more} spans more, copies {copies}: charged {charge}, counted {peak}");
+                        drop((facts, tables));
+                        counted = Some(peak as u64);
+                    }
+                }
+            }
+            drop(st);
+            fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
+    }
+
     /// `CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture`
     #[test]
     #[ignore]
