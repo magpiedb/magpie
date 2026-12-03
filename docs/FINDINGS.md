@@ -5236,4 +5236,43 @@ The bodies of the fourth round (nested `AnyValue`s with lists of zeros, now in o
 **Limits:**
 - A JSON body that serde would read (a struct in the array form) is now a `400`. The OTLP/JSON spec writes every message as an object, and no encoder we know writes the array form; a hand-made body gets the `400`.
 - The count is still loose: 6 to 20 times the body against a decode of 1.1 to 2.6. It keeps 64 bytes for every value and key, also outside an `AnyValue`, where serde allocates nothing for a key of a struct. A tighter count needs a measure of each reader path (for ANU-81).
-- Denser shapes than the ones measured (more, smaller attributes) count more; not measured. One Mac; not measured on Linux; the bodies are made up; no load test.
+- Denser shapes than the ones measured (more, smaller attributes) count more; not measured. One Mac; not measured on Linux; the bodies are made up; no load test. [Sixth round: arrays in attributes measured; a list of one item was below the count, fixed.]
+
+### F78, sixth round: the re-check of dfc6731 (Opus): a list of one item, seen to fail, then fixed (D276)
+
+A fresh re-check (Claude Opus, fresh context) of `0cd08d6..dfc6731` said "merge after small fixes". The fifth round's three fixes hold on the real binary: an OTel JS JSON exporter that sent array attributes (29 `arrayValue`s, no `[[`) had 6 of 6 spans stored, and 16 bodies of 800,000 spans were refused at about 18 MB. It found one body shape whose decode was above its count: a list of one item. A Rust `Vec` that holds one item has room for 4 (`RawVec` starts at 4 for items of 1 to 1,024 bytes; serde_json and prost give no size hint), and the count gave 2. The protobuf count has the same rule, and failed here with the same body. Each fix came after the test failed (`tests/budget_alloc.rs`, which now also measures each body as protobuf, and four bodies with lists of one).
+
+| body (made up, within every default cap) | count before | count now (D276) | decode peak |
+|---|---|---|---|
+| JSON: 10 resources x 10,000 scopes x 1 span `{}`, 1,500,189 bytes | 107,505,211 (decode 1.18 times it) | 160,307,979 (0.79) | 126,573,184 |
+| JSON: 10,000 resources x 1 scope x 1 span, 320,019 bytes | 15,190,771 (1.14) | 23,030,979 (0.75) | 17,383,936 |
+| JSON: 10 x 10,000 scopes x 1 span of 1 link, 2,700,189 bytes | 150,405,211 (1.12) | 224,007,979 (0.75) | 168,173,184 |
+| protobuf: 10 resources x 10,000 scopes x 1 span, 400,040 bytes | 78,802,144 (1.61) | 131,604,912 (0.96) | 126,573,184 |
+| protobuf: one span with one attribute, 44 bytes | 1,188 (1.92) | 2,308 (0.99) | 2,280 |
+
+The fix: the first item of a list counts twice more, in both counts (4 times the struct; the others still twice). **What it costs** ordinary batches (`results/anu84-hardening/json-count-factors-d276.txt`; before: `json-count-factors.txt` and the "before" lines of the new file):
+
+| batch | JSON count, times the body | protobuf count, times the body | protobuf decode, times the body |
+|---|---|---|---|
+| ordinary, 2,000 small spans | 13.6 -> 14.1 | 7.8 -> 8.9 | 5.2 |
+| HTTP server spans, 10 attributes | 13.1 -> 13.2 | 4.8 -> 5.1 | 4.0 |
+| DB spans, 3 attributes and 5 events | 15.1 -> 15.8 | 8.2 -> 10.5 | 6.8 |
+| GenAI spans, prompts of 1.7 KB | 6.0 -> 6.0 | 1.5 -> 1.5 | 1.3 |
+| 40 small int attributes a span, 15 MiB | 20.4 -> 20.5 | 11.9 -> 12.2 | 9.6 |
+
+JSON +0.3% to +4.9%, protobuf +2.1% to +27.8%. The dense JSON batch of 15 MiB still fits the default budget (321,907,872 bytes). The JSON decode is at most 0.79 of its count in every body measured. The protobuf count has little room: its decode is 0.96 to 0.99 of the count in its worst shapes (lists of one, a tiny request, nested values).
+
+**Arrays in attributes** (the re-check's later item 2, measured in the same test): each item of an `arrayValue` is in two `AnyValue`s and counts 3 times.
+
+| JSON batch (made up) | body bytes | counted (times the body) | decode peak | with the default budget |
+|---|---|---|---|---|
+| 10 arrays of 5 ints a span, 15 MiB | 15,730,733 | 526,249,930 (33.5) | 30,561,632 | fits |
+| the same, 16 MiB | 16,769,821 | 561,011,796 (33.5) | 32,294,517 | `413 DECODE_TOO_LARGE` |
+| 1 array of 100 ints a span, 15 MiB | 15,730,863 | 603,706,193 (38.4) | 28,296,747 | `413`: refused above about 13 MiB |
+| 10 arrays of 3 strings a span, 16 MiB | 16,770,901 | 451,786,266 (26.9) | 29,267,377 | fits |
+
+**Limits** (for Linear ANU-81):
+- Spans dense with arrays of small ints are refused near the body limit, as above (the re-check measured 39.0 times, refused above about 13.1 MiB, with its own span shape). The fix is the fourth round's limit: read `AnyValue` with our own visitor, with no `flatten`.
+- `import` checks the items and the bytes of an OTLP line before its decode, not its spans (`import.rs`). An import has no span cap (`spans: u64::MAX`), and its decode is held by the byte cap (a quarter of `--memory-mb`), so nothing more is refused today; if an import gets a span cap, check `cost.spans` there before the decode.
+- The test counts the sizes the program asks for. The allocator rounds small blocks up to 16 bytes, and a `realloc` can hold the old and the new block for a moment: the re-check modelled both for JSON (at most 0.78 of the count outside lists of one). Not modelled for protobuf, whose count has less room (above).
+- One Mac; not measured on Linux; the bodies are made up; no load test.
