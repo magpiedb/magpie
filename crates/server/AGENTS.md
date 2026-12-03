@@ -47,5 +47,6 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## Tests
 
+- A test that starts the binary starts it with `tests/common/mod.rs` `start`: the server binds `127.0.0.1:0` and the test reads both ports from its start line (`common::ports`; change that line in `src/main.rs` and the parse together). Never choose a port in the test (bind port 0, close, pass it on): another process can take it before the server binds, and the server ends with "Address already in use" (seen on a busy machine; `hardening.rs` `a_port_taken_before_the_bind_does_not_stop_the_start`). `scripts/demo.sh` takes a fixed `--port`, so `tests/scripts.rs` tries new ports when it finds one taken.
 - `.gitignore` has `data/`: a folder named `data` anywhere is not committed (test samples are in `tests/samples/`).
 - `docs/QUICKSTART.md`: every command on it was run. Run them again when a route or an answer changes.

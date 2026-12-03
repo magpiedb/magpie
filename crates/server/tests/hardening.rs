@@ -1,6 +1,8 @@
 //! Hardening before the first release (ANU-84, D260..): cross-site writes, the size of a mapped OTLP request,
 //! no submitted text in an error, admission before a body is read, and deadlines for slow clients.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -508,11 +510,7 @@ async fn http_refuses_a_write_with_no_key_before_its_body() {
 
 // ---- slow and idle clients, on the real binary (D264) ----
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
-/// The binary on free ports with `extra` flags; killed (SIGINT) when dropped.
+/// The binary with `extra` flags, on ports it chooses (`common::start`); killed (SIGINT) when dropped.
 struct Bin {
     child: std::process::Child,
     http: u16,
@@ -527,36 +525,38 @@ impl Drop for Bin {
 }
 
 fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
-    let (http, grpc) = (free_port(), free_port());
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
-        .args(["--dir", dir.to_str().unwrap(), "--durability", "none", "--no-ui"])
-        .args(["--http-addr", &format!("127.0.0.1:{http}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
-        .args(extra)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", http)) {
-            use std::io::{Read, Write};
-            s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-            let mut out = String::new();
-            if s.write_all(b"GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n").is_ok() && s.read_to_string(&mut out).is_ok() && out.starts_with("HTTP/1.1 200") {
-                break;
-            }
-        }
-        if child.try_wait().unwrap().is_some() {
-            let mut err = String::new();
-            let _ = std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut err);
-            panic!("the server ended: {err}");
-        }
-        assert!(std::time::Instant::now() < end, "the server did not start in 60 s");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let mut err = child.stderr.take().unwrap();
-    std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"));
+    cmd.args(["--dir", dir.to_str().unwrap(), "--durability", "none", "--no-ui"]).args(extra);
+    let common::Started { child, http, grpc, .. } = common::start(cmd);
     Bin { child, http, grpc }
+}
+
+/// The race of a port that the test chooses, made sure: a port seen free (bind port 0, read it, close it) is taken by
+/// another process before the server binds it. Given that port, the server ends at its start ("Address already in
+/// use"; seen twice on a busy machine in `deep.rs`). `common::start` gives the server no port: it chooses its own and
+/// the test reads them from its start line, so the same taken port does not matter.
+#[test]
+fn a_port_taken_before_the_bind_does_not_stop_the_start() {
+    let dir = std::env::temp_dir().join(format!("magpie-hardening-port-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let seen_free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let other = std::net::TcpListener::bind(("127.0.0.1", seen_free)).unwrap(); // the other process
+    let store = dir.join("store");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        .args(["--dir", store.to_str().unwrap(), "--durability", "none", "--no-ui"])
+        .args(["--http-addr", &format!("127.0.0.1:{seen_free}"), "--grpc-addr", "127.0.0.1:0"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("cannot listen") && err.contains("Address already in use"), "{err}");
+
+    let bin = start(&store, &[]);
+    assert_ne!(bin.http, seen_free);
+    let (head, _) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n", std::time::Duration::from_secs(30));
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(std::net::TcpStream::connect(("127.0.0.1", bin.grpc)).is_ok(), "the gRPC port of the start line");
+    drop((bin, other));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Sends `head` on a new connection and reads until the server closes it, for at most `wait`. Returns what came back

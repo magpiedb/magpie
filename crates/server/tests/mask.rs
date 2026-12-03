@@ -2,8 +2,10 @@
 //! cannot find the secret; the counts route; `mask-test`; `import --mask`; a wrong policy stops the start.
 //! The rules and the "no file holds it" proof are in the core (`crates/core/src/mask.rs`, `tests/mask.rs`).
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -47,10 +49,6 @@ fn server() -> Command {
     Command::new(env!("CARGO_BIN_EXE_magpie-server"))
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("address").port()
-}
-
 /// One HTTP/1.1 request on a new connection: the status and the body as text.
 fn http(port: u16, method: &str, path: &str, body: Option<&Value>) -> std::io::Result<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port))?;
@@ -67,6 +65,7 @@ fn http(port: u16, method: &str, path: &str, body: Option<&Value>) -> std::io::R
 struct Srv {
     child: Child,
     port: u16,
+    err: Option<std::thread::JoinHandle<String>>,
 }
 
 impl Drop for Srv {
@@ -78,23 +77,10 @@ impl Drop for Srv {
 
 impl Srv {
     fn start(dir: &Path, args: &[&str]) -> Srv {
-        let (port, grpc) = (free_port(), free_port());
-        let child = server()
-            .args(["--dir", dir.to_str().unwrap(), "--durability", "os"])
-            .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut srv = Srv { child, port };
-        let end = Instant::now() + Duration::from_secs(60);
-        while !http(port, "GET", "/healthz", None).is_ok_and(|r| r.0 == 200) {
-            assert!(srv.child.try_wait().unwrap().is_none(), "the server ended");
-            assert!(Instant::now() < end, "the server did not start in 60 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        srv
+        let mut cmd = server();
+        cmd.args(["--dir", dir.to_str().unwrap(), "--durability", "os"]).args(args);
+        let common::Started { child, http, err, .. } = common::start(cmd);
+        Srv { child, port: http, err: Some(err) }
     }
 
     /// The body as JSON; the status must be 200.
@@ -109,9 +95,9 @@ impl Srv {
     /// SIGINT: the server commits and closes its store. Returns what it wrote to stderr.
     fn stop(mut self) -> String {
         assert!(Command::new("kill").args(["-INT", &self.child.id().to_string()]).status().unwrap().success());
-        let mut err = String::new();
-        self.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
-        assert!(self.child.wait().unwrap().success(), "{err}");
+        let status = self.child.wait().unwrap();
+        let err = self.err.take().unwrap().join().unwrap();
+        assert!(status.success(), "{err}");
         err
     }
 }

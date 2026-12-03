@@ -14,6 +14,8 @@
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -139,11 +141,11 @@ impl Drop for Srv {
 impl Srv {
     /// Starts a server with `--s3 <prefix>` and `args`, and waits until it serves. Err: it ended; its output.
     fn start(env: &Env, name: &str, prefix: &str, args: &[&str]) -> Res<Srv> {
-        let (port, grpc, log) = (free_port(), free_port(), env.dir(&format!("{name}.log")));
+        let log = env.dir(&format!("{name}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let child = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
             .args(["--s3", &env.url(prefix), "--s3-endpoint", &env.endpoint])
-            .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
+            .args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]) // its own ports: `common`
             .args(args)
             .envs([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")])
             .envs(env.planted.as_ref().map(|bug| ("MAGPIE_S3_PLANT", bug)))
@@ -151,10 +153,12 @@ impl Srv {
             .stderr(out)
             .spawn()
             .map_err(|e| e.to_string())?;
-        let mut srv = Srv { child, port, log };
+        let mut srv = Srv { child, port: 0, log };
         let end = Instant::now() + Duration::from_secs(60);
         loop {
-            if http(port, "GET", "/healthz", None).is_ok_and(|r| r.0 == 200) {
+            // The start line names the ports the server bound.
+            if let Some((port, _)) = srv.output().lines().find_map(common::ports) {
+                srv.port = port;
                 return Ok(srv);
             }
             if let Some(status) = srv.child.try_wait().map_err(|e| e.to_string())? {

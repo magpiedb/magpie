@@ -136,24 +136,14 @@ fn two_free_ports() -> u16 {
     }
 }
 
-#[test]
-fn demo_stops_and_cleans_up_when_a_live_run_fails() {
-    let dir = temp("demo");
-    let tmp = dir.join("tmp");
-    std::fs::create_dir_all(&tmp).unwrap();
-    // A curl that fails every OTLP export (as with no connection) and passes everything else to the real curl.
-    let real = String::from_utf8(Command::new("sh").args(["-c", "command -v curl"]).output().unwrap().stdout).unwrap();
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("curl"), format!("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */v1/traces) exit 7 ;; esac; done\nexec {} \"$@\"\n", real.trim())).unwrap();
-    assert!(Command::new("chmod").arg("+x").arg(bin.join("curl")).status().unwrap().success());
-
-    let port = two_free_ports();
+/// `demo.sh` on `port` with the curl of `bin`, for at most 60 s: its exit (None: it did not stop; it is stopped) and
+/// its stderr.
+fn demo(port: u16, bin: &Path, tmp: &Path) -> (Option<std::process::ExitStatus>, String) {
     let mut child = Command::new("bash")
         .arg(script("demo.sh"))
         .args(["--empty", "--no-build", "--no-open", "--port", &port.to_string()])
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
-        .env("TMPDIR", &tmp)
+        .env("TMPDIR", tmp)
         .env("MAGPIE_BIN", env!("CARGO_BIN_EXE_magpie-server"))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -179,7 +169,31 @@ fn demo_stops_and_cleans_up_when_a_live_run_fails() {
         let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status(); // its cleanup stops the server
         let _ = child.wait();
     }
-    let log = reader.join().unwrap();
+    (status, reader.join().unwrap())
+}
+
+#[test]
+fn demo_stops_and_cleans_up_when_a_live_run_fails() {
+    let dir = temp("demo");
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    // A curl that fails every OTLP export (as with no connection) and passes everything else to the real curl.
+    let real = String::from_utf8(Command::new("sh").args(["-c", "command -v curl"]).output().unwrap().stdout).unwrap();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), format!("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */v1/traces) exit 7 ;; esac; done\nexec {} \"$@\"\n", real.trim())).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(bin.join("curl")).status().unwrap().success());
+
+    // `demo.sh` takes a fixed port, so another process can take it after `two_free_ports` looked: the script then
+    // says the port is in use, or the server cannot listen. That is not what this test checks: new ports, again.
+    let (port, status, log) = (0..5)
+        .map(|_| {
+            let port = two_free_ports();
+            let (status, log) = demo(port, &bin, &tmp);
+            (port, status, log)
+        })
+        .find(|(_, _, log)| !log.contains("is in use") && !log.contains("cannot listen"))
+        .expect("five times a port was taken before demo.sh used it");
     let status = status.unwrap_or_else(|| panic!("demo.sh did not stop after a failed live run:\n{log}"));
     assert_eq!(status.code(), Some(1), "{log}");
     assert!(log.contains("not accepted") && log.contains("the temp store is deleted"), "{log}");
