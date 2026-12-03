@@ -146,25 +146,34 @@ fn varint(buf: &mut &[u8]) -> Result<u64, &'static str> {
     Err("a number of more than 10 bytes")
 }
 
-/// What one JSON object costs at most once decoded: twice the largest OTLP struct.
-pub fn json_object() -> u64 {
-    2 * [size_of::<ResourceSpans>(), size_of::<ScopeSpans>(), size_of::<Span>(), size_of::<Event>(), size_of::<Link>(), size_of::<KeyValue>(), size_of::<EntityRef>()]
-        .into_iter()
-        .max()
-        .unwrap_or(0) as u64
-}
+/// What one OTLP/JSON object costs at most once decoded: twice the largest OTLP struct.
+const LARGEST: u64 = 2 * size_of::<Span>() as u64;
+const _: () = {
+    let s = [size_of::<ResourceSpans>(), size_of::<ScopeSpans>(), size_of::<Event>(), size_of::<Link>(), size_of::<KeyValue>(), size_of::<AnyValue>(), size_of::<EntityRef>()];
+    let mut i = 0;
+    while i < s.len() {
+        assert!(2 * s[i] as u64 <= LARGEST);
+        i += 1;
+    }
+};
 
-/// What a key of a JSON text is to `json`. serde reads a key with an escape in it (`"valu\u0065"`) as its plain text,
-/// which this scan does not make: such a key counts as every key that adds a cost (`value`, `values`, `words`), and
-/// as none that takes one off (the spans).
+/// What a key of a JSON text is to the count. serde reads a key with an escape in it (`"value"`) as its plain
+/// text, which this scan does not make: such a key counts as every key that adds a cost (`value`, `values`, `words`,
+/// the spans), and as none that takes one off (the list cap of the spans, an object of no cost).
 #[derive(Clone, Copy, PartialEq)]
 enum Key {
     Other,
     ResourceSpans,
     ScopeSpans,
     Spans,
+    Events,
+    Links,
+    Attributes,
+    EntityRefs,
     Value,
     Values,
+    /// A field that holds its struct in its parent: `resource`, `scope`, `status`, `arrayValue`, `kvlistValue`.
+    Inline,
     Words,
     Escaped,
 }
@@ -175,12 +184,37 @@ impl Key {
             b"resourceSpans" => Key::ResourceSpans,
             b"scopeSpans" => Key::ScopeSpans,
             b"spans" => Key::Spans,
+            b"events" => Key::Events,
+            b"links" => Key::Links,
+            b"attributes" => Key::Attributes,
+            b"entityRefs" => Key::EntityRefs,
             b"value" => Key::Value,
             b"values" => Key::Values,
+            b"resource" | b"scope" | b"status" | b"arrayValue" | b"kvlistValue" => Key::Inline,
             b"words" => Key::Words,
             r if r.contains(&b'\\') => Key::Escaped,
             _ => Key::Other,
         }
+    }
+}
+
+/// What an OTLP/JSON object becomes once decoded (D275), from the key of its list (`item`) or of its field: the
+/// struct of that list, twice (a `Vec` that grows by doubling holds up to twice what it uses); nothing for a struct
+/// that its parent holds in itself (`value`, `resource`, `scope`, `status`, `arrayValue`, `kvlistValue`); any other
+/// key as the largest struct.
+fn otlp_object(key: Key, item: bool) -> u64 {
+    let two = |n: usize| 2 * n as u64;
+    match (key, item) {
+        (Key::ResourceSpans, true) => two(size_of::<ResourceSpans>()),
+        (Key::ScopeSpans, true) => two(size_of::<ScopeSpans>()),
+        (Key::Spans, true) => two(size_of::<Span>()),
+        (Key::Events, true) => two(size_of::<Event>()),
+        (Key::Links, true) => two(size_of::<Link>()),
+        // An attribute is a KeyValue; an item of `values` an AnyValue (arrayValue) or a KeyValue (kvlistValue).
+        (Key::Attributes | Key::Values, true) => two(size_of::<KeyValue>().max(size_of::<AnyValue>())),
+        (Key::EntityRefs, true) => two(size_of::<EntityRef>()),
+        (Key::Value | Key::Inline, false) => 0,
+        _ => LARGEST,
     }
 }
 
@@ -190,10 +224,12 @@ struct Level {
     array: bool,
     /// The key it is the value of.
     key: Key,
-    /// An array: its items so far, whether the current one has begun, whether it is the spans of a scope.
+    /// An array: its items so far, whether the current one has begun.
     items: u64,
     open: bool,
+    /// An array: its items are the spans of a scope (`spans`); the list cap leaves it out (`free`).
     spans: bool,
+    free: bool,
     /// The OTLP `AnyValue` objects it is in, itself too.
     any: u64,
 }
@@ -202,21 +238,35 @@ struct Level {
 /// bytes, and a `Vec` that grows by doubling holds up to twice what it uses.
 const NODE: u64 = 64;
 
-/// The cost of a JSON body (D272): every value and every key `NODE` bytes, every text its bytes; each of them again
-/// for every OTLP `AnyValue` it is in (`otlp`: serde reads `AnyValue` through a `flatten` field, which copies the
-/// whole object, and an `AnyValue` in an `arrayValue` copies it once more); `per_object` for each object (the
-/// struct it becomes); the bytes of the body twice. An `AnyValue` is the object of a `"value"` key, or an item of a
-/// `"values"` array (also a `kvlistValue`'s, which only counts more). The count is an upper bound of the decode
-/// (`tests/budget_alloc.rs` measures it).
+/// The cost of an OTLP/JSON body (D272, D275), or why it is refused before its decode: an array directly in an array
+/// (serde reads a struct also from an array of its fields, and no OTLP encoder writes one; a span as `[]` was 2
+/// bytes, a third of `{}`). Its objects cost what they become (`otlp_object`); its spans are the items of
+/// `resourceSpans[].scopeSpans[].spans`, counted before the decode as for protobuf.
+pub fn otlp_json(buf: &[u8]) -> Result<Cost, &'static str> {
+    scan(buf, None)
+}
+
+/// The cost of a JSON body of the API (scores, queries): `per_object` for each object.
+pub fn json(buf: &[u8], per_object: u64) -> Cost {
+    scan(buf, Some(per_object)).unwrap_or_else(|_| unreachable!("only OTLP refuses"))
+}
+
+/// Every value and every key `NODE` bytes, every text its bytes; each of them again for every OTLP `AnyValue` it is
+/// in (serde reads `AnyValue` through a `flatten` field, which copies the whole object, and an `AnyValue` in an
+/// `arrayValue` copies it once more); each object its price (`per_object`, or in OTLP `otlp_object`); the bytes of
+/// the body twice. An `AnyValue` is the object of a `"value"` key, or an item of a `"values"` array (also a
+/// `kvlistValue`'s, which only counts more). The count is an upper bound of the decode (`tests/budget_alloc.rs`
+/// measures it).
 ///
-/// And its longest list (D271): the items of an array, or (not `otlp`) the parts of a `"words"` text. In an OTLP
-/// body the one array not counted is `resourceSpans[].scopeSpans[].spans` (the spans have their own cap); any other
+/// And its longest list (D271): the items of an array, or (not OTLP) the parts of a `"words"` text. In an OTLP body
+/// the one array not counted is `resourceSpans[].scopeSpans[].spans` (the spans have their own cap); any other
 /// `"spans"` key counts (D273). Levels deeper than 128 are not looked at: the reader of JSON refuses them.
-pub fn json(buf: &[u8], per_object: u64, otlp: bool) -> Cost {
+fn scan(buf: &[u8], per_object: Option<u64>) -> Result<Cost, &'static str> {
     const DEPTH: usize = 128;
-    let top = Level { array: false, key: Key::Other, items: 0, open: false, spans: false, any: 0 };
+    let otlp = per_object.is_none();
+    let top = Level { array: false, key: Key::Other, items: 0, open: false, spans: false, free: false, any: 0 };
     let mut levels = [top; DEPTH];
-    let (mut depth, mut objects, mut items, mut bytes) = (0usize, 0u64, 0u64, 0u64);
+    let (mut depth, mut spans, mut items, mut bytes) = (0usize, 0u64, 0u64, 0u64);
     let (mut last, mut value_of) = (Key::Other, Key::Other); // the last text read; the key of the value that comes now
     let mut i = 0;
     while i < buf.len() {
@@ -224,17 +274,22 @@ pub fn json(buf: &[u8], per_object: u64, otlp: bool) -> Cost {
         let parent = depth.checked_sub(1).filter(|d| *d < DEPTH);
         if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b',' | b':' | b']' | b'}') {
             // A value or a key starts here. In an array it is one more item.
-            if let Some(d) = parent {
+            let in_array = parent.is_some_and(|d| levels[d].array);
+            if let Some(d) = parent.filter(|_| in_array) {
                 let l = &mut levels[d];
-                if l.array && !l.open {
+                if !l.open {
                     (l.items, l.open) = (l.items + 1, true);
-                    if !l.spans {
+                    spans += u64::from(l.spans);
+                    if !l.free {
                         items = items.max(l.items);
                     }
                 }
             }
-            let (outer, in_values) = parent.map_or((0, false), |d| (levels[d].any, levels[d].array && matches!(levels[d].key, Key::Values | Key::Escaped)));
-            let any = outer + u64::from(otlp && b == b'{' && (matches!(value_of, Key::Value | Key::Escaped) || in_values));
+            if otlp && b == b'[' && in_array {
+                return Err("an array directly in an array (OTLP/JSON has none)");
+            }
+            let (outer, list) = parent.map_or((0, Key::Other), |d| (levels[d].any, if in_array { levels[d].key } else { Key::Other }));
+            let any = outer + u64::from(otlp && b == b'{' && (matches!(value_of, Key::Value | Key::Escaped) || matches!(list, Key::Values | Key::Escaped)));
             let times = 1 + any;
             bytes = bytes.saturating_add(NODE * times);
             match b {
@@ -252,13 +307,20 @@ pub fn json(buf: &[u8], per_object: u64, otlp: bool) -> Cost {
                     (last, value_of) = (Key::of(text), Key::Other);
                 }
                 b'{' | b'[' => {
-                    objects += u64::from(b == b'{');
-                    let is_spans = otlp && b == b'[' && value_of == Key::Spans && depth == 5 && {
-                        let (r, s) = (levels[1], levels[3]);
-                        !levels[0].array && r.array && r.key == Key::ResourceSpans && !levels[2].array && s.array && s.key == Key::ScopeSpans && !levels[4].array
-                    };
+                    if b == b'{' {
+                        let price = per_object.unwrap_or_else(|| if in_array { otlp_object(list, true) } else { otlp_object(value_of, false) });
+                        bytes = bytes.saturating_add(price);
+                    }
+                    // The spans of a scope: the array at resourceSpans[].scopeSpans[].spans (an escaped key counts
+                    // its spans, and leaves them in the list cap).
+                    let (mut is_spans, mut free) = (false, false);
+                    if otlp && b == b'[' && depth == 5 && !levels[0].array && levels[1].array && !levels[2].array && levels[3].array && !levels[4].array {
+                        let (keys, want) = ([value_of, levels[1].key, levels[3].key], [Key::Spans, Key::ResourceSpans, Key::ScopeSpans]);
+                        free = keys == want;
+                        is_spans = keys.iter().zip(want).all(|(k, w)| *k == w || *k == Key::Escaped);
+                    }
                     if depth < DEPTH {
-                        levels[depth] = Level { array: b == b'[', key: value_of, items: 0, open: false, spans: is_spans, any };
+                        levels[depth] = Level { array: b == b'[', key: value_of, items: 0, open: false, spans: is_spans, free, any };
                     }
                     depth += 1;
                     value_of = Key::Other;
@@ -286,8 +348,7 @@ pub fn json(buf: &[u8], per_object: u64, otlp: bool) -> Cost {
         }
         i += 1;
     }
-    let bytes = bytes.saturating_add(objects.saturating_mul(per_object)).saturating_add(2 * buf.len() as u64);
-    Cost { spans: 0, bytes, items }
+    Ok(Cost { spans, bytes: bytes.saturating_add(2 * buf.len() as u64), items })
 }
 
 /// The parts of a `words` text as JSON writes it: a part ends at a space or at an escape (`\n`, `\u3000`). Never
@@ -387,17 +448,39 @@ mod tests {
         // Every value and key is a node; a text its bytes; an object `per_object`; the body twice.
         let b = br#"{"a": "{{\"}", "b": [{}, {}]}"#;
         // nodes: the object, "a", its text, "b", the array, 2 objects = 7; texts: a, {{\"}, b = 1 + 5 + 1
-        assert_eq!(json(b, 100, false), Cost { spans: 0, bytes: 7 * NODE + 7 + 300 + 2 * b.len() as u64, items: 2 });
+        assert_eq!(json(b, 100), Cost { spans: 0, bytes: 7 * NODE + 7 + 300 + 2 * b.len() as u64, items: 2 });
         // A number is one node, however long.
-        assert_eq!(json(b"12345", 0, false).bytes, NODE + 10);
-        // In OTLP, each AnyValue around a node counts it again: "value" objects and items of "values".
-        let flat = json(br#"{"value": {"x": 0}}"#, 0, true).bytes;
-        let nested = json(br#"{"value": {"arrayValue": {"values": [{"x": 0}]}}}"#, 0, true).bytes;
-        assert!(nested > flat && flat > json(br#"{"other": {"x": 0}}"#, 0, true).bytes);
-        // An escaped key counts as "value" (its text is 5 bytes longer; the body is 5 bytes longer twice).
-        assert_eq!(json(br#"{"valu\u0065": {"x": 0}}"#, 0, true).bytes - 15, json(br#"{"value": {"x": 0}}"#, 0, true).bytes);
+        assert_eq!(json(b"12345", 0).bytes, NODE + 10);
+        // In OTLP, each AnyValue around a node counts it again: "value" objects and items of "values". An object costs
+        // what it becomes (D275): the root and an unknown key the largest struct, an AnyValue nothing (it is in its
+        // KeyValue), an attribute a KeyValue twice.
+        let otlp = |s: &str| otlp_json(s.as_bytes()).unwrap();
+        let flat = r#"{"value": {"x": 0}}"#;
+        assert_eq!(otlp(flat).bytes, LARGEST + 2 * NODE + 3 * 2 * NODE + 5 + 2 * 1 + 2 * flat.len() as u64);
+        let other = r#"{"other": {"x": 0}}"#;
+        assert_eq!(otlp(other).bytes, 2 * LARGEST + 5 * NODE + 5 + 1 + 2 * other.len() as u64);
+        assert!(otlp(r#"{"value": {"arrayValue": {"values": [{"x": 0}]}}}"#).bytes > otlp(flat).bytes);
+        let attrs = |n: usize| otlp(&format!(r#"{{"attributes": [{}]}}"#, vec!["{}"; n].join(","))).bytes;
+        assert_eq!(attrs(2) - attrs(1), NODE + 2 * size_of::<KeyValue>() as u64 + 2 * 3);
+        let events = |n: usize| otlp(&format!(r#"{{"events": [{}]}}"#, vec!["{}"; n].join(","))).bytes;
+        assert_eq!(events(2) - events(1), NODE + 2 * size_of::<Event>() as u64 + 2 * 3);
+        // An escaped key counts as "value" (its text is 5 bytes longer; the body is 5 bytes longer twice), and its
+        // object as the largest struct.
+        assert_eq!(otlp(r#"{"valu\u0065": {"x": 0}}"#).bytes - 15 - LARGEST, otlp(flat).bytes);
+        // An array directly in an array is refused (D275): the array form of a struct. Not in a text, not in the API.
+        for refused in [r#"[[]]"#, r#"{"resourceSpans": [[]]}"#, r#"{"resourceSpans": [{"scopeSpans": [{"spans": [[], []]}]}]}"#, r#"{"attributes": [["k", {"intValue": "1"}]]}"#, r#"{"value": {"arrayValue": {"values": [[[]]]}}}"#] {
+            assert_eq!(otlp_json(refused.as_bytes()).err(), Some("an array directly in an array (OTLP/JSON has none)"), "{refused}");
+        }
+        assert!(otlp_json(br#"{"name": "[[x]]", "ids": ["a", "b"], "a": [{"b": []}]}"#).is_ok());
+        assert_eq!(json(b"[[1, 2]]", 0).items, 2);
+        // The spans of every scope, before the decode; an escaped key counts them too (and leaves them in the list cap).
+        let two = r#"{"resourceSpans": [{"scopeSpans": [{"spans": [{}, {}, {}]}, {"spans": [{}]}]}, {"scopeSpans": [{"spans": [{"name": "s"}]}]}]}"#;
+        assert_eq!((otlp(two).spans, otlp(two).items), (5, 2));
+        let escaped = r#"{"resourceSpans": [{"scopeSpans": [{"spa\u006es": [{}, {}, {}]}]}]}"#;
+        assert_eq!((otlp(escaped).spans, otlp(escaped).items), (3, 3));
+        assert_eq!(otlp(r#"{"spans": [{}, {}]}"#).spans, 0, "not the spans of a scope");
         // Items of each array; nested ones apart; the words of a `words` text (not OTLP), escapes as gaps.
-        let items = |s: &str| json(s.as_bytes(), 0, false).items;
+        let items = |s: &str| json(s.as_bytes(), 0).items;
         assert_eq!(items(r#"[1, "a,b", [2, 3, 4], {"x": [5]}, null]"#), 5);
         assert_eq!(items(r#"{"a": [[1, 2, 3, 4], []]}"#), 4);
         assert_eq!(items(r#"{"key": "spans", "value": [1, 2, 3]}"#), 3);
@@ -405,7 +488,7 @@ mod tests {
         assert_eq!(items(r#"{"text": {"wor\u0064s": "a b c"}}"#), 3, "an escaped key counts as words");
         assert_eq!(items(r#"{"text": {"phrase": "a b c d e f"}}"#), 0);
         // The spans: only resourceSpans[].scopeSpans[].spans of an OTLP body is not counted (D273).
-        let otlp = |s: &str| json(s.as_bytes(), 0, true).items;
+        let otlp = |s: &str| otlp_json(s.as_bytes()).unwrap().items;
         assert_eq!(otlp(r#"{"resourceSpans": [{"scopeSpans": [{"spans": [1, 2, 3, 4]}]}]}"#), 1);
         assert_eq!(otlp(r#"{"resourceSpans": [{"scopeSpans": [{"spans": [{"attributes": [{"key": "k", "value": {"spans": [1, 2, 3]}}]}]}]}]}"#), 3);
         assert_eq!(otlp(r#"{"spans": [1, 2, 3, 4]}"#), 4);

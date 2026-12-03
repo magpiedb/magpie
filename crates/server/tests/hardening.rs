@@ -1148,6 +1148,10 @@ async fn the_list_cap_holds_for_imports_and_the_json_api() {
         ("/v1/count", format!(r#"{{"filter": {{"text": {{"words": "{words}"}}}}}}"#)),
         ("/v1/count", format!(r#"{{"filter": {{"text": {{"words": "{escaped}"}}}}}}"#)),
         ("/v1/scores", format!(r#"{{"scores": [{}]}}"#, many(r#"{"traceId": "t", "name": "q", "value": 1}"#, 10_001))),
+        // The array form of a request (serde reads a struct also from an array of its fields): counted the same.
+        ("/v1/count", format!(r#"[{{"or": [{}]}}]"#, many("{}", 10_001))),
+        ("/v1/traces/delete", format!(r#"[[{}]]"#, many(r#""t""#, 10_001))),
+        ("/v1/scores", format!(r#"[[{}]]"#, many(r#"{"traceId": "t", "name": "q", "value": 1}"#, 10_001))),
     ] {
         let (status, text) = call(&app, "POST", path, json, &body, &[]).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {text}");
@@ -1270,10 +1274,11 @@ async fn the_json_count_holds_for_nested_values_scores_and_other_spans() {
     let json = Some("application/json");
     let zeros = |n: usize| format!("[{}]", vec!["0"; n].join(","));
     let lists = |k: usize| format!("[{}]", vec![zeros(10_000); k].join(","));
+    let objects = |k: usize| format!("[{}]", vec![format!(r#"{{"z":{}}}"#, zeros(10_000)); k].join(",")); // OTLP/JSON refuses lists of lists (D275)
     let with_value = |v: &str| {
         format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"s","attributes":[{{"key":"k","value":{v}}}]}}]}}]}}]}}"#)
     };
-    let mut nested = format!(r#"{{"zz":{}}}"#, lists(100));
+    let mut nested = format!(r#"{{"zz":{}}}"#, objects(100));
     for _ in 0..30 {
         nested = format!(r#"{{"arrayValue":{{"values":[{nested}]}}}}"#);
     }
@@ -1292,5 +1297,108 @@ async fn the_json_count_holds_for_nested_values_scores_and_other_spans() {
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {text}");
         assert!(text.contains("LIST_TOO_LONG"), "{path}: {text}");
     }
+    close(store, app, dir);
+}
+
+// ---- the re-check of 0cd08d6 (D275) ----
+
+/// POST an OTLP/JSON body to `/v1/traces` of `app`: the status and the text of the answer.
+async fn post_json(app: &axum::Router, body: String) -> (StatusCode, String) {
+    let resp = app.clone().oneshot(Request::post("/v1/traces").header("content-type", "application/json").body(Body::from(body)).unwrap()).await.unwrap();
+    let status = resp.status();
+    (status, String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).into_owned())
+}
+
+/// The re-check's bodies in the array form of a struct (serde reads a struct also from an array of its fields; the
+/// count did not follow it): 30 nested `arrayValue`s written as `[[..]]` in an attribute `["k", value]` (2 MB; it took
+/// the server to 1.04 GB, then 200) and a body of 16 MiB of spans written as `[]` (counted 391 MB, 2.4 GB held, then
+/// 413 after the decode). An array directly in an array is refused with 400 before the decode (D275): no OTLP encoder
+/// writes one. Also on an import line. Before: 200, 413 after the decode, and the import took the line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_array_form_of_a_struct_is_refused_before_its_decode() {
+    use magpie_server::import::{self, Format, Input};
+    let dir = temp("array-form");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts.clone()).unwrap());
+    let app = Server::new(store.clone(), 16 << 20).http(); // the default body limit
+    let zeros = format!("[{}]", vec![format!("[{}]", vec!["0"; 10_000].join(",")); 100].join(","));
+    let mut v = format!(r#"{{"zz":{zeros}}}"#);
+    for _ in 0..30 {
+        v = format!(r#"{{"arrayValue":[[{v}]]}}"#);
+    }
+    let attrs = |a: &str| format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"s","attributes":{a}}}]}}]}}]}}"#);
+    let empty = format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}]}}]}}"#, vec!["[]"; 5_592_000].join(","));
+    assert!(empty.len() <= 16 << 20);
+    for (what, body) in [("30 nested arrayValues [[..]]", attrs(&format!(r#"[["k",{v}]]"#))), ("5,592,000 spans []", empty)] {
+        let (status, text) = post_json(&app, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {text}");
+        assert!(text.contains("an array directly in an array"), "{what}: {text}");
+    }
+    // The same attribute as an object is taken.
+    let (status, text) = post_json(&app, attrs(r#"[{"key":"k","value":{"arrayValue":{"values":[{"intValue":"1"}]}}}]"#)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+
+    let store = Store::open(dir.join("import"), opts).unwrap();
+    let text = format!("{}\n{}\n", attrs(r#"[["k",{"intValue":"1"}]]"#), otlp(2, 1, "small"));
+    let input = Input { name: "in.ndjson".into(), reader: Box::new(std::io::Cursor::new(text.into_bytes())), bytes: None };
+    let report = import::import(&store, vec![input], &import::Options::new(Format::Otlp, 64 << 20, dir.join("tmp")), &mut |_| {}).unwrap();
+    assert_eq!((report.spans, report.skipped_lines), (2, 1), "{:?}", report.first_problems);
+    assert!(report.first_problems[0].reason.contains("an array directly in an array"), "{:?}", report.first_problems);
+    store.close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The spans of an OTLP/JSON body are counted before the decode, as for protobuf (the re-check, item 2: the JSON count
+/// was always 0, and 16 requests of 800,000 empty spans of 2.4 MB took the server to 3.2 GB). A body of 100,001 spans
+/// with a field the decode refuses tells the two apart: 413 `TOO_MANY_SPANS` before the decode, 400 after it. Before:
+/// 400 (decoded).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_spans_are_counted_before_the_decode() {
+    let dir = temp("json-spans");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let app = Server::new(store.clone(), 16 << 20).http();
+    let spans = |n: usize, tail: &str| format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]{tail}}}]}}]}}"#, vec!["{}"; n].join(","));
+    for (n, tail) in [(100_001, r#","schemaUrl":5"#), (800_000, "")] {
+        let (status, text) = post_json(&app, spans(n, tail)).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{n}: {text}");
+        assert!(text.contains("TOO_MANY_SPANS"), "{n}: {text}");
+    }
+    // Spread over scopes and resources, they add up.
+    let parts = format!(r#"{{"resourceSpans":[{}]}}"#, vec![format!(r#"{{"scopeSpans":[{0},{0}]}}"#, format!(r#"{{"spans":[{}]}}"#, vec!["{}"; 25_001].join(","))); 2].join(","));
+    let (status, text) = post_json(&app, parts).await;
+    assert!(status == StatusCode::PAYLOAD_TOO_LARGE && text.contains("TOO_MANY_SPANS"), "{status}: {text}");
+    // At the cap, the decode answers.
+    assert_eq!(post_json(&app, spans(100_000, r#","schemaUrl":5"#)).await.0, StatusCode::BAD_REQUEST);
+    close(store, app, dir);
+}
+
+/// An ordinary dense batch near the body limit fits the decode budget (the re-check, item 3; D275): the reviewer's
+/// 15 MiB of 8,872 spans with 40 small int attributes each was counted at 658 MB (41 times its bytes; the decode takes
+/// 2.6 times) and got 413 `DECODE_TOO_LARGE`, which an exporter drops. Each object now costs what it becomes (an
+/// attribute a `KeyValue`, an `AnyValue` nothing more). Before: 413.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ordinary_json_batch_near_the_body_limit_is_taken() {
+    let dir = temp("dense-json");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let app = Server::new(store.clone(), 16 << 20).http();
+    let attrs = (0..40).map(|j| format!(r#"{{"key":"a{j}","value":{{"intValue":"{j}"}}}}"#)).collect::<Vec<_>>().join(",");
+    let (mut spans, mut size) = (Vec::new(), 0);
+    while size < 15 << 20 {
+        let n = spans.len() + 1;
+        let s = format!(r#"{{"traceId":"{n:032x}","spanId":"{n:016x}","name":"op","kind":2,"startTimeUnixNano":"1733200000000000000","endTimeUnixNano":"1733200000123000000","attributes":[{attrs}]}}"#);
+        size += s.len() + 1;
+        spans.push(s);
+    }
+    let n = spans.len();
+    let body = format!(r#"{{"resourceSpans":[{{"resource":{{"attributes":[{{"key":"service.name","value":{{"stringValue":"svc"}}}}]}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#, spans.join(","));
+    assert!(n == 8_872 && body.len() > 15 << 20, "{n} spans, {} bytes", body.len());
+    let (status, text) = post_json(&app, body).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    store.commit().unwrap();
+    assert_eq!(store.span_count(), n as u64);
     close(store, app, dir);
 }
