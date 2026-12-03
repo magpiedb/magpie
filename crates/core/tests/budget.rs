@@ -103,6 +103,19 @@ fn every_buffer_of_the_direct_path_and_the_matcher_is_reserved() -> Result<()> {
         bad.push(format!("a search budget of 16 KiB: the matcher read 2 x 40,000 bytes of positions with no room for them: {n:?}"));
     }
 
+    // 4. One word next to the key: the direct path opens cursors (4,096 bytes each) and reads no positions. A direct
+    // budget of 1 KiB has room for the candidates, not for a cursor: it must stop for no room.
+    let word = Filter { trace_id: Some("plain".into()), text: Some(Text::Words("alpha".into())), ..Default::default() };
+    testing::direct_budget(on, 1024);
+    let before = testing::fast_counts(on);
+    let got = on.count(&word)?;
+    let n = since(on, before);
+    testing::direct_budget(on, 0);
+    assert_eq!(got, off.count(&word)?, "a direct budget of 1 KiB, one word: the answer");
+    if n[NO_ROOM] == 0 {
+        bad.push(format!("a direct budget of 1 KiB, one word: a cursor (4,096 bytes) was opened with no room for it: {n:?}"));
+    }
+
     // 3. The answer list of the direct path is counted while its scorer lives (the hold is taken when the scorer of
     // a segment is made, before its answers are read).
     let hold = Arc::new(testing::Hold::default());
