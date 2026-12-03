@@ -116,6 +116,38 @@ fn every_buffer_of_the_direct_path_and_the_matcher_is_reserved() -> Result<()> {
         bad.push(format!("a direct budget of 1 KiB, one word: a cursor (4,096 bytes) was opened with no room for it: {n:?}"));
     }
 
+    // 5. The smallest budget that lets each path answer with no stop (found by halving) must cover the buffers that
+    // the call surely holds at once: for the direct path the two cursors (2 x 4,096 bytes) and the positions of both
+    // words in the long text (2 x 40,000 bytes); for gate 4's matcher the positions of both words. A buffer that is
+    // not reserved shows as a smallest budget under that sum.
+    let smallest = |set: &dyn Fn(usize), f: &Filter, fell: &dyn Fn([u64; testing::FAST_COUNT]) -> bool| -> Result<usize> {
+        let (mut lo, mut hi) = (0usize, 4 << 20);
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            set(mid);
+            let before = testing::fast_counts(on);
+            let got = on.count(f)?;
+            assert_eq!(got, off.count(f)?, "a budget of {mid}: the answer");
+            if fell(since(on, before)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        set(0);
+        Ok(hi)
+    };
+    let direct = smallest(&|b| drop(testing::direct_budget(on, b)), &keyed, &|n| n[NO_ROOM] > 0)?;
+    if direct < 2 * 4_096 + 2 * 40_000 {
+        bad.push(format!("the direct path answered with a budget of {direct} bytes: its cursors and positions (88,192 bytes) were not all reserved"));
+    }
+    testing::narrow(on, Narrow::Whole);
+    let whole = smallest(&|b| drop(testing::search_budget(on, b)), &unkeyed, &|n| n[3..6].iter().sum::<u64>() > 0)?;
+    testing::narrow(on, Narrow::Adaptive);
+    if whole < 2 * 40_000 {
+        bad.push(format!("gate 4's matcher answered with a search budget of {whole} bytes: its positions (80,000 bytes) were not all reserved"));
+    }
+
     // 3. The answer list of the direct path is counted while its scorer lives (the hold is taken when the scorer of
     // a segment is made, before its answers are read).
     let hold = Arc::new(testing::Hold::default());

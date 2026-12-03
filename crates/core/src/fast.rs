@@ -305,8 +305,9 @@ pub(crate) fn admit(count: &AtomicUsize, limit: usize, n: usize, hook: Option<&A
         }
         match count.compare_exchange_weak(now, next, Relaxed, Relaxed) {
             Ok(_) => {
+                // The count as it is now (not the value this admission computed): a lost update shows here.
                 if let Some(h) = hook {
-                    h.peak.fetch_max(next, Relaxed);
+                    h.peak.fetch_max(count.load(Relaxed), Relaxed);
                 }
                 break;
             }
