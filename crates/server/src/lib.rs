@@ -27,12 +27,13 @@ use tenants::{Tenants, TENANT_HEADER};
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{TraceService, TraceServiceServer};
 use opentelemetry_proto::tonic::collector::trace::v1::{ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse};
 use prost::Message;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tonic::codec::CompressionEncoding;
 
-/// Export requests decoded and written at the same time. Others wait. Bounds the memory of requests in flight
-/// to about this many decoded bodies.
+/// Writes (OTLP exports, scores) that read, decode and write at the same time (D263).
 const INGEST_SLOTS: usize = 16;
+/// Writes that wait for one of the `INGEST_SLOTS`, with their bodies not read yet. More: 429 / UNAVAILABLE at once.
+const INGEST_QUEUE: usize = 64;
 /// At most this many reasons for refused spans in one partial-success message.
 const MAX_REASONS: usize = 5;
 /// `--max-spans-per-request` (D261).
@@ -92,12 +93,58 @@ pub struct Server {
     max_body: usize,
     /// What one OTLP request may become (`genai::check`).
     caps: genai::Caps,
-    slots: Arc<Semaphore>,
+    admission: Admission,
     /// API keys. None: no keys; with tenants, the `x-magpie-tenant` header is trusted.
     keys: Option<Arc<Keys>>,
     storage: Storage,
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`).
     ui: bool,
+}
+
+/// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
+/// (gRPC UNAVAILABLE: OTLP clients send it again later) at once. A write takes its place before its body is read
+/// (HTTP) or decoded (gRPC), so a waiting write holds no body: it waits in the socket. It keeps its place until its
+/// work on the store ends, also when the client goes away (the place goes into the blocking task).
+#[derive(Clone)]
+struct Admission {
+    slots: Arc<Semaphore>,
+    places: Arc<Semaphore>,
+}
+
+/// A place of a write: free again when it is dropped.
+pub(crate) struct Place(#[allow(dead_code)] OwnedSemaphorePermit, #[allow(dead_code)] OwnedSemaphorePermit);
+
+impl Admission {
+    fn new() -> Admission {
+        Admission { slots: Arc::new(Semaphore::new(INGEST_SLOTS)), places: Arc::new(Semaphore::new(INGEST_SLOTS + INGEST_QUEUE)) }
+    }
+
+    async fn enter(&self) -> Result<Place, Failure> {
+        let busy = || (StatusCode::TOO_MANY_REQUESTS, format!("BUSY: {INGEST_SLOTS} writes run and {INGEST_QUEUE} wait; send it again later"));
+        let place = self.places.clone().try_acquire_owned().map_err(|_| busy())?;
+        let slot = self.slots.clone().acquire_owned().await.map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".to_string()))?;
+        Ok(Place(place, slot))
+    }
+}
+
+/// The body of a request, read after the request has its place: at most `max` bytes, else 413.
+pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize) -> Result<Bytes, Failure> {
+    use tokio_stream::StreamExt;
+    let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes"));
+    let length = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if length.is_some_and(|n| n > max as u64) {
+        return Err(too_large());
+    }
+    let mut stream = body.into_data_stream();
+    let mut buf = Vec::with_capacity(length.unwrap_or(0) as usize);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| (StatusCode::BAD_REQUEST, "the body of the request could not be read".to_string()))?;
+        if buf.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(buf))
 }
 
 fn caps(max_body: usize) -> genai::Caps {
@@ -114,13 +161,13 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(), keys: None, storage: Storage::Local, ui: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), slots: Arc::new(Semaphore::new(INGEST_SLOTS)), keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(), keys: None, storage: Storage::Local, ui: false }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -197,11 +244,10 @@ impl Server {
         Ok(matches!(self.stores, Stores::Tenants(_)).then_some(t))
     }
 
-    /// OTLP/gRPC: `opentelemetry.proto.collector.trace.v1.TraceService/Export`.
-    pub fn grpc(&self) -> TraceServiceServer<Server> {
-        TraceServiceServer::new(self.clone())
-            .accept_compressed(CompressionEncoding::Gzip)
-            .max_decoding_message_size(self.max_body)
+    /// OTLP/gRPC: `opentelemetry.proto.collector.trace.v1.TraceService/Export`, behind its door (`Grpc`).
+    pub fn grpc(&self) -> Grpc {
+        let inner = TraceServiceServer::new(self.clone()).accept_compressed(CompressionEncoding::Gzip).max_decoding_message_size(self.max_body);
+        Grpc { srv: self.clone(), inner }
     }
 
     /// Runs a query on the request's store (`blocking`). On a store in a bucket, a query that meets a file that the
@@ -291,7 +337,9 @@ fn write_failure(e: Error) -> Failure {
     }
 }
 
-async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -> Response {
+async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers;
     let header = |h| headers.get(h).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
     let content_type = header(header::CONTENT_TYPE);
     let json = match content_type.split(';').next().unwrap_or("").trim() {
@@ -311,12 +359,19 @@ async fn otlp_http(State(srv): State<Server>, headers: HeaderMap, body: Bytes) -
         Ok(t) => t,
         Err(f) => return otlp_error(json, f),
     };
-    let Ok(_slot) = srv.slots.clone().acquire_owned().await else {
-        return otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down".into()));
+    // The place first, then the body (D263). With keys, the key was checked before this handler (`auth::http`).
+    let place = match srv.admission.enter().await {
+        Ok(p) => p,
+        Err(f) => return otlp_error(json, f),
     };
     let (max, caps) = (srv.max_body, srv.caps);
+    let body = match read_body(&headers, body, max).await {
+        Ok(b) => b,
+        Err(f) => return otlp_error(json, f),
+    };
     let res = srv
         .blocking(tenant, true, move |store| {
+            let _place = place;
             let body = if gzip { Cow::Owned(gunzip(&body, max)?) } else { Cow::Borrowed(&body[..]) };
             let req = if json {
                 magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
@@ -364,7 +419,7 @@ struct RpcStatus {
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
     let message = if status.is_client_error() { redact::scrub(&message, false) } else { message };
     let code = match status {
-        StatusCode::SERVICE_UNAVAILABLE => 14,          // UNAVAILABLE
+        StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => 14, // UNAVAILABLE
         StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
         s if s.is_client_error() => 3,                  // INVALID_ARGUMENT
         _ => 13,                                        // INTERNAL
@@ -374,7 +429,75 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
     } else {
         RpcStatus { code, message }.encode_to_vec()
     };
-    (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response()
+    let mut resp = (status, [(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response();
+    retry_after(&mut resp);
+    resp
+}
+
+/// A 429 says when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`).
+pub(crate) fn retry_after(resp: &mut Response) {
+    if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+        resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    }
+}
+
+/// A failure as a gRPC status. A 4xx never quotes the request (`redact`).
+fn grpc_status((code, m): Failure) -> tonic::Status {
+    let m = if code.is_client_error() { redact::scrub(&m, false) } else { m };
+    match code {
+        StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
+        StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
+        StatusCode::FORBIDDEN => tonic::Status::permission_denied(m),
+        StatusCode::METHOD_NOT_ALLOWED => tonic::Status::failed_precondition(m), // read-only: do not try again
+        StatusCode::PAYLOAD_TOO_LARGE => tonic::Status::resource_exhausted(m),   // no RetryInfo: do not try again
+        _ => tonic::Status::unavailable(m),                                       // 429 and 503: try again (OTLP spec)
+    }
+}
+
+/// The OTLP/gRPC service behind its door (D263). The generated `TraceServiceServer` reads and decodes the whole
+/// message before it calls `export`; this checks the key and its right, and takes a place, before that. The place
+/// goes to `export` in the request's extensions.
+#[derive(Clone)]
+pub struct Grpc {
+    srv: Server,
+    inner: TraceServiceServer<Server>,
+}
+
+/// A place taken by `Grpc`, for `export`.
+#[derive(Clone)]
+struct Admitted(Arc<std::sync::Mutex<Option<Place>>>);
+
+impl tonic::server::NamedService for Grpc {
+    const NAME: &'static str = <TraceServiceServer<Server> as tonic::server::NamedService>::NAME;
+}
+
+impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> for Grpc {
+    type Response = tonic::codegen::http::Response<tonic::body::Body>;
+    type Error = std::convert::Infallible;
+    type Future = tonic::codegen::BoxFuture<Self::Response, Self::Error>;
+
+    fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(())) // the generated server is always ready
+    }
+
+    fn call(&mut self, mut req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
+        let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
+        Box::pin(async move {
+            let h = req.headers();
+            let door = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| srv.no_writes());
+            let place = match door {
+                Ok(()) => srv.admission.enter().await,
+                Err(f) => Err(f),
+            };
+            match place {
+                Ok(p) => {
+                    req.extensions_mut().insert(Admitted(Arc::new(std::sync::Mutex::new(Some(p)))));
+                    tonic::codegen::Service::call(&mut inner, req).await
+                }
+                Err(f) => Ok(grpc_status(f).into_http()),
+            }
+        })
+    }
 }
 
 fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
@@ -392,21 +515,25 @@ fn gunzip(b: &[u8], max: usize) -> Result<Vec<u8>, Failure> {
 #[tonic::async_trait]
 impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
-        let status = |(code, m): Failure| match (code, if code.is_client_error() { redact::scrub(&m, false) } else { m }) {
-            (StatusCode::BAD_REQUEST, m) => tonic::Status::invalid_argument(m),
-            (StatusCode::UNAUTHORIZED, m) => tonic::Status::unauthenticated(m),
-            (StatusCode::FORBIDDEN, m) => tonic::Status::permission_denied(m),
-            (StatusCode::METHOD_NOT_ALLOWED, m) => tonic::Status::failed_precondition(m), // read-only: do not try again
-            (StatusCode::PAYLOAD_TOO_LARGE, m) => tonic::Status::resource_exhausted(m), // no RetryInfo: do not try again
-            (_, m) => tonic::Status::unavailable(m),
-        };
+        let status = grpc_status;
         let md = req.metadata();
         let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;
         self.no_writes().map_err(status)?; // after the key check: only a caller with a key learns why
-        let _slot = self.slots.clone().acquire_owned().await.map_err(|_| tonic::Status::unavailable("server is shutting down"))?;
+        // The place that `Grpc` took before the body was decoded; a server without that door takes one now.
+        let place = match req.extensions().get::<Admitted>().and_then(|a| a.0.lock().unwrap().take()) {
+            Some(p) => p,
+            None => self.admission.enter().await.map_err(status)?,
+        };
         let req = req.into_inner();
         let caps = self.caps;
-        let (refused, message) = self.blocking(tenant, true, move |store| ingest(store, req, caps)).await.and_then(|r| r).map_err(status)?;
+        let (refused, message) = self
+            .blocking(tenant, true, move |store| {
+                let _place = place;
+                ingest(store, req, caps)
+            })
+            .await
+            .and_then(|r| r)
+            .map_err(status)?;
         let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
     }

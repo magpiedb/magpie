@@ -53,7 +53,9 @@ impl IntoResponse for ApiError {
     /// A 4xx answer never quotes the request (`redact`, D262).
     fn into_response(self) -> Response {
         let m = if self.0.is_client_error() { crate::redact::scrub(&self.1, false) } else { self.1 };
-        (self.0, Json(serde_json::json!({ "error": m }))).into_response()
+        let mut resp = (self.0, Json(serde_json::json!({ "error": m }))).into_response();
+        crate::retry_after(&mut resp);
+        resp
     }
 }
 
@@ -280,9 +282,12 @@ async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
     Ok(Json(out))
 }
 
-async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+/// Scores are writes: they take a place before their body is read, as OTLP exports do (D263).
+async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Reply<Value> {
     json_only(&h)?;
     srv.no_writes()?;
+    let place = srv.admission.enter().await?;
+    let body = crate::read_body(&h, body, srv.max_body).await?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores
@@ -295,7 +300,12 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
             serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {}", crate::redact::json(&e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
+    let n = srv
+        .blocking(tenant(&h)?, true, move |s| {
+            let _place = place;
+            s.write_scores(scores)
+        })
+        .await??;
     Ok(Json(serde_json::json!({ "written": n })))
 }
 

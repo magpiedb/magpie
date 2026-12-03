@@ -339,3 +339,169 @@ fn an_import_problem_never_quotes_the_line() {
     no_marker("import stderr", &String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A body that sends `first` and then nothing, forever: a slow client, or one that wants to hold the server's memory.
+fn endless(first: &'static [u8]) -> Body {
+    use tokio_stream::StreamExt;
+    Body::from_stream(tokio_stream::iter([Ok::<_, std::io::Error>(axum::body::Bytes::from_static(first))]).chain(tokio_stream::pending()))
+}
+
+/// 16 writes at a time and 64 that wait (D263). An export takes its place before its body is read: 80 exports whose
+/// bodies never end hold every place, and the next one gets `429` at once, without a read of its body. Before, an
+/// export read its whole body first and only then waited: the 81st waited too, and every waiting body was in memory.
+/// Scores share the places.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_takes_its_place_before_its_body_is_read() {
+    let dir = temp("admission");
+    let (store, app) = one_store(&dir);
+    let post = |path: &str| Request::post(path).header("content-type", "application/json").body(endless(b"{")).unwrap();
+    let held: Vec<_> = (0..80).map(|_| tokio::spawn(app.clone().oneshot(post("/v1/traces")))).collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    for path in ["/v1/traces", "/v1/scores"] {
+        let resp = tokio::time::timeout(std::time::Duration::from_secs(5), app.clone().oneshot(post(path))).await;
+        let resp = resp.unwrap_or_else(|_| panic!("{path}: no answer in 5 s: it waits for its body")).unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+        assert_eq!(resp.headers().get("retry-after").map(|v| v.to_str().unwrap()), Some("1"), "{path}");
+        let text = String::from_utf8_lossy(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).into_owned();
+        assert!(text.contains("BUSY"), "{path}: {text}");
+    }
+    for h in held {
+        h.abort();
+        let _ = h.await;
+    }
+    // The places are free again.
+    let ok = Request::post("/v1/traces").header("content-type", "application/json").body(Body::from(r#"{"resourceSpans": []}"#)).unwrap();
+    assert_eq!(app.clone().oneshot(ok).await.unwrap().status(), StatusCode::OK);
+    close(store, app, dir);
+}
+
+/// A gRPC codec of bytes as they are: a body that is not protobuf, or a stream of them that never ends.
+#[derive(Clone, Copy, Default)]
+struct Raw;
+
+impl tonic::codec::Codec for Raw {
+    type Encode = Vec<u8>;
+    type Decode = Vec<u8>;
+    type Encoder = Raw;
+    type Decoder = Raw;
+    fn encoder(&mut self) -> Raw {
+        Raw
+    }
+    fn decoder(&mut self) -> Raw {
+        Raw
+    }
+}
+
+impl tonic::codec::Encoder for Raw {
+    type Item = Vec<u8>;
+    type Error = tonic::Status;
+    fn encode(&mut self, item: Vec<u8>, buf: &mut tonic::codec::EncodeBuf<'_>) -> Result<(), tonic::Status> {
+        prost::bytes::BufMut::put_slice(buf, &item);
+        Ok(())
+    }
+}
+
+impl tonic::codec::Decoder for Raw {
+    type Item = Vec<u8>;
+    type Error = tonic::Status;
+    fn decode(&mut self, buf: &mut tonic::codec::DecodeBuf<'_>) -> Result<Option<Vec<u8>>, tonic::Status> {
+        use prost::bytes::Buf;
+        let v = buf.chunk().to_vec();
+        buf.advance(v.len());
+        Ok(Some(v))
+    }
+}
+
+const EXPORT: &str = "/opentelemetry.proto.collector.trace.v1.TraceService/Export";
+
+/// One Export call with a raw body, and the key if given. `endless`: the body sends `body` and never ends.
+async fn raw_export(channel: tonic::transport::Channel, key: Option<&str>, body: Vec<u8>, endless: bool) -> Result<(), tonic::Status> {
+    use tokio_stream::StreamExt;
+    let mut grpc = tonic::client::Grpc::new(channel);
+    grpc.ready().await.unwrap();
+    let path = axum::http::uri::PathAndQuery::from_static(EXPORT);
+    let auth = |md: &mut tonic::metadata::MetadataMap| {
+        if let Some(k) = key {
+            md.insert("authorization", format!("Bearer {k}").parse().unwrap());
+        }
+    };
+    if endless {
+        let mut req = tonic::Request::new(tokio_stream::iter([body]).chain(tokio_stream::pending()));
+        auth(req.metadata_mut());
+        grpc.client_streaming(req, path, Raw).await.map(drop)
+    } else {
+        let mut req = tonic::Request::new(body);
+        auth(req.metadata_mut());
+        grpc.unary(req, path, Raw).await.map(drop)
+    }
+}
+
+/// gRPC checks the key, and takes a place, before tonic decodes the body (D263). Before: a body that was not
+/// protobuf, sent with no key, got INTERNAL (a decode error) and not UNAUTHENTICATED; a body that never ends, with no
+/// key, got no answer; and the waiting requests held their decoded bodies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn grpc_checks_the_key_and_takes_a_place_before_it_decodes() {
+    use std::time::Duration;
+    let dir = temp("grpc-admission");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let (key, line) = magpie_server::auth::new_key("default", "write").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), line).unwrap();
+    let keys = Arc::new(magpie_server::auth::Keys::open(dir.join("keys.jsonl"), true).unwrap());
+    let srv = Server::new(store.clone(), 1 << 20).with_keys(keys);
+    let (addr, stop, server) = grpc(&srv).await;
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{addr}")).unwrap().connect().await.unwrap();
+    let within = |f| async move { tokio::time::timeout(Duration::from_secs(5), f).await.expect("no answer in 5 s") };
+
+    let e = within(raw_export(channel.clone(), None, vec![0xff], false)).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::Unauthenticated, "{e:?}");
+    let e = within(raw_export(channel.clone(), None, vec![0x0a, 0x00], true)).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::Unauthenticated, "{e:?}");
+
+    let held: Vec<_> = (0..80)
+        .map(|_| {
+            let (channel, key) = (channel.clone(), key.clone());
+            tokio::spawn(async move { raw_export(channel, Some(&key), vec![0x0a, 0x00], true).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let e = within(raw_export(channel.clone(), Some(&key), vec![0x0a, 0x00], true)).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::Unavailable, "{e:?}");
+    assert!(e.message().contains("BUSY"), "{e:?}");
+    for h in held {
+        h.abort();
+        let _ = h.await;
+    }
+    // The places are free again: a whole export is taken.
+    within(raw_export(channel.clone(), Some(&key), vec![], false)).await.unwrap();
+    drop(channel);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// HTTP with keys: a write with no key, or with a key that may not write, is refused before its body is read (the key
+/// is checked before the handler, `auth::http`): a body that never ends gets its 401 or 403 at once.
+#[tokio::test]
+async fn http_refuses_a_write_with_no_key_before_its_body() {
+    let dir = temp("http-key-first");
+    let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
+    let (read, line) = magpie_server::auth::new_key("default", "read").unwrap();
+    std::fs::write(dir.join("keys.jsonl"), line).unwrap();
+    let keys = Arc::new(magpie_server::auth::Keys::open(dir.join("keys.jsonl"), true).unwrap());
+    let app = Server::new(store.clone(), 1 << 20).with_keys(keys).http();
+    for path in ["/v1/traces", "/v1/scores"] {
+        for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some(&read), StatusCode::FORBIDDEN)] {
+            let mut req = Request::post(path).header("content-type", "application/json");
+            if let Some(k) = key {
+                req = req.header("authorization", format!("Bearer {k}"));
+            }
+            let resp = tokio::time::timeout(std::time::Duration::from_secs(5), app.clone().oneshot(req.body(endless(b"{")).unwrap())).await;
+            assert_eq!(resp.expect("no answer in 5 s").unwrap().status(), want, "{path}");
+        }
+    }
+    close(store, app, dir);
+}
