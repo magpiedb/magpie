@@ -26,6 +26,8 @@ pub struct Started {
     pub grpc: u16,
     /// The start line.
     pub line: String,
+    /// The arguments the server got: both addresses are `127.0.0.1:0`.
+    pub args: Vec<String>,
     /// All the server wrote to stderr, when the stderr closes (the server ended). A thread reads it all the time: a
     /// full pipe must never block the server.
     pub err: JoinHandle<String>,
@@ -34,12 +36,9 @@ pub struct Started {
 /// Starts `cmd` (the binary with the flags of the test) on ports the server chooses, and waits for its start line.
 /// Panics with its stderr if it ends first, or after 60 s with no start line.
 pub fn start(mut cmd: Command) -> Started {
-    let mut child = cmd
-        .args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("magpie-server");
+    cmd.args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).stdout(Stdio::null()).stderr(Stdio::piped());
+    let args = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let mut child = cmd.spawn().expect("magpie-server");
     let mut err = BufReader::new(child.stderr.take().unwrap());
     let (tx, rx) = mpsc::channel();
     let err = std::thread::spawn(move || {
@@ -60,7 +59,7 @@ pub fn start(mut cmd: Command) -> Started {
     match rx.recv_timeout(Duration::from_secs(60)) {
         Ok(line) => {
             let (http, grpc) = ports(&line).unwrap();
-            Started { child, http, grpc, line, err }
+            Started { child, http, grpc, line, args, err }
         }
         Err(e) => {
             let _ = child.kill();

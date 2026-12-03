@@ -185,14 +185,22 @@ fn demo_stops_and_cleans_up_when_a_live_run_fails() {
     assert!(Command::new("chmod").arg("+x").arg(bin.join("curl")).status().unwrap().success());
 
     // `demo.sh` takes a fixed port, so another process can take it after `two_free_ports` looked: the script then
-    // says the port is in use, or the server cannot listen. That is not what this test checks: new ports, again.
+    // ends at its check of the ports, or the server cannot bind. That is not what this test checks: new ports, again.
+    // Only for these two; any other end, or no end, fails at once.
+    let taken = |status: &Option<std::process::ExitStatus>, log: &str| {
+        status.is_some()
+            && log.lines().any(|l| {
+                (l.starts_with("magpie-server: cannot listen on ") && l.contains("Address already in use"))
+                    || (l.contains("demo:") && l.contains(" is in use. Stop what runs there"))
+            })
+    };
     let (port, status, log) = (0..5)
         .map(|_| {
             let port = two_free_ports();
             let (status, log) = demo(port, &bin, &tmp);
             (port, status, log)
         })
-        .find(|(_, _, log)| !log.contains("is in use") && !log.contains("cannot listen"))
+        .find(|(_, status, log)| !taken(status, log))
         .expect("five times a port was taken before demo.sh used it");
     let status = status.unwrap_or_else(|| panic!("demo.sh did not stop after a failed live run:\n{log}"));
     assert_eq!(status.code(), Some(1), "{log}");

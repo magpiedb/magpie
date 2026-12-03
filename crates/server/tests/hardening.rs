@@ -531,16 +531,17 @@ fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
     Bin { child, http, grpc }
 }
 
-/// The race of a port that the test chooses, made sure: a port seen free (bind port 0, read it, close it) is taken by
-/// another process before the server binds it. Given that port, the server ends at its start ("Address already in
-/// use"; seen twice on a busy machine in `deep.rs`). `common::start` gives the server no port: it chooses its own and
-/// the test reads them from its start line, so the same taken port does not matter.
+/// The race of a port that the test chooses, made sure: a test saw a port free (bind port 0, read it, close it), and
+/// another process took it before the server bound it. Given that port, the server ends at its start ("Address
+/// already in use"; seen twice on a busy machine in `deep.rs`). `common::start` gives the server no port: both
+/// addresses are `127.0.0.1:0`, the server chooses its own and the test reads them from its start line.
 #[test]
 fn a_port_taken_before_the_bind_does_not_stop_the_start() {
     let dir = std::env::temp_dir().join(format!("magpie-hardening-port-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let seen_free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let other = std::net::TcpListener::bind(("127.0.0.1", seen_free)).unwrap(); // the other process
+    // The other process: it holds the port the test saw free (this listener is never closed before the end).
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let seen_free = other.local_addr().unwrap().port();
     let store = dir.join("store");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
         .args(["--dir", store.to_str().unwrap(), "--durability", "none", "--no-ui"])
@@ -550,7 +551,12 @@ fn a_port_taken_before_the_bind_does_not_stop_the_start() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("cannot listen") && err.contains("Address already in use"), "{err}");
 
-    let bin = start(&store, &[]);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"));
+    cmd.args(["--dir", store.to_str().unwrap(), "--durability", "none", "--no-ui"]);
+    let started = common::start(cmd);
+    let addr = |flag: &str| started.args.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect::<Vec<_>>();
+    assert_eq!((addr("--http-addr"), addr("--grpc-addr")), (vec!["127.0.0.1:0".to_owned()], vec!["127.0.0.1:0".to_owned()]), "{:?}", started.args);
+    let bin = Bin { child: started.child, http: started.http, grpc: started.grpc };
     assert_ne!(bin.http, seen_free);
     let (head, _) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n", std::time::Duration::from_secs(30));
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
