@@ -4432,6 +4432,10 @@ mod tests {
             let (held, peak) = counting::since(from);
             assert!(held <= charge as isize, "{n} spans in {hours} hours, {tags} tags: the load holds {held} bytes and charges {charge}");
             assert!(charge <= counted && peak <= counted as isize + reader, "{n} spans: admission counted {counted} bytes, the load charges {charge} and held {peak} at its peak (a read: {read})");
+            // The first pass counts the list of facts with room for exactly them: a list that grew would hold up to
+            // twice that, and both blocks for a moment (planted bug 18 after the review: the slack of the summary's
+            // count hid it from the checks above).
+            assert_eq!((facts.len, facts.slots.capacity()), (n, n), "{n} spans: the list of facts the cache takes has room for exactly them");
             eprintln!("{n} spans in {hours} hours, {tags} tags: held {held}, charged {charge}, peak {peak}, counted {counted}, a read {read}");
             drop((facts, tables));
             let limit = charge as u64 / 2;

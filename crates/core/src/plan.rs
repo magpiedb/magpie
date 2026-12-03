@@ -684,6 +684,19 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// D249 quotes these sizes. A load counts its tables by `size_of` (`hour_bytes`, `Tables::bytes`), so a change of
+    /// them is counted; this keeps the numbers of the doc true, and `table_bytes` an upper bound of a table that
+    /// `reserve` makes (the counting allocator of `store::tests` checks it on whole loads).
+    #[test]
+    fn the_layout_of_a_table() {
+        let sizes = [size_of::<PieceId>(), size_of::<Entry>(), size_of::<(u64, Entry)>(), size_of::<(PieceId, u64)>(), size_of::<(u64, u128)>()];
+        assert_eq!(sizes, [32, 80, 96, 48, 32], "PieceId, Entry, the pairs of entries, by_id, texts: update D249");
+        for n in [0, 1, 3, 7, 8, 14, 15, 16, 28, 29, 1_000, 65_536] {
+            let m: HashMap<u64, Entry> = HashMap::with_capacity(n);
+            assert!(m.capacity() >= n && table_bytes(m.capacity(), size_of::<(u64, Entry)>()) == table_bytes(n, size_of::<(u64, Entry)>()), "{n}: room {}", m.capacity());
+        }
+    }
+
     /// The plan as change 3b-2 wrote it (before the profile of D167, F69): a set of words in a `BTreeSet` with a
     /// `String` for each word of the text, the stitches by a filter of every word for each seam, the first own
     /// piece with the same identity by a walk of the pieces before. The plan of now must give the same, for every
