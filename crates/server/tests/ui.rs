@@ -84,6 +84,39 @@ async fn every_file_has_its_type_and_the_security_headers() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The headers are on every answer of the viewer's paths, also the errors the router makes: a method the file does
+/// not take (405), a path it does not have (404).
+#[tokio::test]
+async fn every_ui_answer_has_the_security_headers() {
+    let dir = temp("errors");
+    let store = store(&dir);
+    let app = Server::new(store.clone(), 1 << 20).with_ui().http();
+    let mut cases = vec![("GET", "/ui/missing.js", StatusCode::NOT_FOUND), ("HEAD", "/ui/missing.js", StatusCode::NOT_FOUND),
+        ("GET", "/ui", StatusCode::NOT_FOUND), ("GET", "/ui/", StatusCode::NOT_FOUND), ("GET", "/ui/test/view.test.mjs", StatusCode::NOT_FOUND),
+        ("GET", "/index.html", StatusCode::NOT_FOUND), ("GET", "/favicon.ico", StatusCode::NOT_FOUND)];
+    for &(path, _, _) in ui::FILES {
+        for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
+            cases.push((method, path, StatusCode::METHOD_NOT_ALLOWED));
+        }
+    }
+    for (method, path, status) in cases {
+        let (got, h, body) = get(&app, method, path, None).await;
+        assert_eq!(got, status, "{method} {path}");
+        let header = |n: &str| h.get(n).map(|v| v.to_str().unwrap().to_owned());
+        assert_eq!(header("content-security-policy").as_deref(), Some(ui::CSP), "{method} {path}");
+        assert_eq!(header("x-content-type-options").as_deref(), Some("nosniff"), "{method} {path}");
+        assert_eq!(header("x-frame-options").as_deref(), Some("DENY"), "{method} {path}");
+        assert_eq!(header("referrer-policy").as_deref(), Some("no-referrer"), "{method} {path}");
+        assert!(body.is_empty(), "{method} {path}: an error has no body");
+    }
+    // The API is as before.
+    assert_eq!(get(&app, "GET", "/v1/storage", None).await.0, StatusCode::OK);
+    assert_eq!(get(&app, "GET", "/healthz", None).await.0, StatusCode::OK);
+    drop(app);
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn without_the_viewer_there_is_no_page() {
     let dir = temp("off");

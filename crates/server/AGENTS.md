@@ -15,7 +15,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## The viewer (D230)
 
-- `ui/` holds the files; `src/ui.rs` puts them into the binary (`FILES`) with the CSP. A new file goes into `FILES`, and `index.html` may name only files in `FILES` (`tests/ui.rs` checks it).
+- `ui/` holds the files; `src/ui.rs` puts them into the binary (`FILES`) with the CSP. The headers are a layer over the whole UI router, with its own 404 fallback: a 405 and a 404 have them too (`every_ui_answer_has_the_security_headers`). A header set inside one handler misses the answers the router makes. A new file goes into `FILES`, and `index.html` may name only files in `FILES` (`tests/ui.rs` checks it).
 - Every value from the API goes into the page as text: build nodes with `el` of `ui/view.mjs` only. Never `innerHTML`, `insertAdjacentHTML`, `eval`, an `on...` attribute, a style attribute (the CSP blocks it: set `node.style.x` through `el`'s `style`), or a link that is not a `#` route. `node --test crates/server/ui/test/view.test.mjs` checks it, also by reading the sources.
 - The files are public; the API they call keeps `auth.rs`. The viewer stays read-only: it calls no route that writes.
 
