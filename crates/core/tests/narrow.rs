@@ -561,43 +561,97 @@ fn a_number_with_no_live_owner_is_an_error() -> Result<()> {
     close(stores, dirs)
 }
 
-/// T7: two live copies of one span id with different texts: each physical document is tested alone (no look by
-/// span id). A page of one row ends between them; the rows (with their previews) and the cursor continue as the
-/// control's, also after a merge.
+/// T7: two live copies of one span id with different texts (they differ in the first characters of each text, so in
+/// every preview, and at the end of the input): each physical document is tested alone (no look by span id). Pages
+/// of one row (one ends between the copies); between pages 1 and 2 a REAL merge (a delete of another trace of the
+/// same segments, then `purge_deleted`: every span segment is new), between pages 2 and 3 the `refresh` of a
+/// read-only follower, which reads the pages from 3 on; the saved cursor goes on after each. Every page (ids,
+/// previews of 60 characters, whole texts, the cursor) and so the order are the control's.
 #[test]
 fn two_copies_of_one_span_id_and_a_cursor() -> Result<()> {
     let (stores, dirs) = two("copies")?;
     let spans = chat("cc", 1_000, 6, 40);
     let mut copy = spans[4].clone();
-    copy.input = format!("{}{}", spans[4].input, words("copyextra", 30));
+    copy.input = format!("{}{}{}", words("copyhead", 2), spans[4].input, words("copyextra", 30));
+    copy.output = format!("{}{}", words("copyout", 2), spans[4].output);
+    let texts = [Text::phrase(&run("ccq2", 3, 4)), Text::phrase(&run("copyextra", 2, 4)), Text::words("ccq4w1")];
+    // For each text a trace of its own in every segment: its delete and `purge_deleted` write them all again.
+    let other = |i: usize, id: &str| sp(&format!("dd{i}"), id, 1_000, &words("dd", 5), "");
     // The copy in the same segment as the first (one write, one commit), and once more in a segment of its own.
     for st in &stores {
         let mut all = spans.clone();
         all.push(copy.clone());
+        all.extend((0..texts.len()).map(|i| other(i, "a")));
         st.write(all)?;
         st.commit()?;
-        st.write(vec![copy.clone()])?;
+        let mut again = vec![copy.clone()];
+        again.extend((0..texts.len()).map(|i| other(i, "b")));
+        st.write(again)?;
         st.commit()?;
     }
+    let follower = Store::open(&dirs[0], Options { read_only: true, ..Default::default() })?;
     testing::narrow(&stores[0], Narrow::Direct);
-    let rows = |st: &Store, f: &Filter| -> Result<Vec<String>> {
-        let mut out = Vec::new();
-        let mut cursor = None;
-        loop {
-            let page = st.search_query(&SearchQuery { filter: f.clone(), sort: Sort::Newest, limit: 1, cursor: cursor.clone(), preview_chars: Some(60) })?;
-            out.extend(page.spans.iter().map(|s| format!("{}/{} {:?} {:?}", s.trace_id, s.span_id, s.input_preview, s.output_preview)));
-            match page.next_cursor {
-                Some(c) => cursor = Some(c),
-                None => return Ok(out),
-            }
-        }
+    testing::narrow(&follower, Narrow::Direct);
+    let ids = |st: &Store| -> Result<Vec<String>> { Ok(st.segments()?.into_iter().filter(|x| x.index == "spans").map(|x| x.id).collect()) };
+    // One page of one row: the rows with previews of 60 characters, the same rows with whole texts, the cursor.
+    let page = |st: &Store, f: &Filter, cursor: &Option<String>| -> Result<(Vec<SpanRef>, Vec<SpanRef>, Option<String>)> {
+        let q = |n| SearchQuery { filter: f.clone(), sort: Sort::Newest, limit: 1, cursor: cursor.clone(), preview_chars: Some(n) };
+        let (short, whole) = (st.search_query(&q(60))?, st.search_query(&q(usize::MAX))?);
+        assert_eq!(short.next_cursor, whole.next_cursor, "{f:?}: the cursor does not depend on the previews");
+        Ok((short.spans, whole.spans, short.next_cursor))
     };
-    for t in [Text::phrase(&run("ccq2", 3, 4)), Text::phrase(&run("copyextra", 2, 4)), Text::words("ccq4w1")] {
+    let (before, before_f) = (testing::fast_counts(&stores[0]), testing::fast_counts(&follower));
+    let (mut merges, mut refreshed) = (0, 0);
+    for (i, t) in texts.into_iter().enumerate() {
         let f = with(tid("cc"), t);
         same(&stores[0], &stores[1], &f);
-        assert_eq!(rows(&stores[0], &f)?, rows(&stores[1], &f)?, "{f:?}");
+        let (mut cursor, mut control, mut rows) = (None, None, Vec::new());
+        for n in 1.. {
+            let st = if n >= 3 { &follower } else { &stores[0] };
+            let got = page(st, &f, &cursor)?;
+            let want = page(&stores[1], &f, &control)?;
+            assert_eq!(got, want, "{f:?}: page {n}");
+            rows.extend(got.0);
+            (cursor, control) = (got.2, want.2);
+            if cursor.is_none() {
+                break;
+            }
+            match n {
+                1 => {
+                    let old = ids(&stores[0])?;
+                    for st in &stores {
+                        st.delete_trace(&format!("dd{i}"))?;
+                        st.commit()?;
+                        st.purge_deleted()?;
+                    }
+                    let new = ids(&stores[0])?;
+                    assert!(old.iter().all(|x| !new.contains(x)), "{f:?}: every span segment is new after the merge: {old:?} {new:?}");
+                    merges += 1;
+                }
+                2 => {
+                    follower.refresh()?;
+                    assert_eq!(ids(&follower)?, ids(&stores[0])?, "{f:?}: the follower sees the merge");
+                    refreshed += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(rows.len() as u64, stores[1].count(&f)?, "{f:?}: the walk gives each row once");
+        if i == 0 {
+            // The three documents of c04 (the first, the copy twice) are all in the walk, and the previews that the
+            // pages compare tell the first from the copy, in the input and in the output.
+            let c4: Vec<&SpanRef> = rows.iter().filter(|r| r.span_id == "c04").collect();
+            let inputs: std::collections::BTreeSet<_> = c4.iter().map(|r| &r.input_preview).collect();
+            let outputs: std::collections::BTreeSet<_> = c4.iter().map(|r| &r.output_preview).collect();
+            assert!(c4.len() == 3 && inputs.len() == 2 && outputs.len() == 2, "{c4:?}");
+        }
     }
+    // A merge for each text (2 rows or more: the copy twice, ...), a refresh for the two texts with 3 rows or more.
+    assert_eq!((merges, refreshed), (3, 2), "a merge and a refresh between pages");
+    let (n, nf) = (since(&stores[0], before), since(&follower, before_f));
+    assert!(n[DIRECT] > 0 && n[HOLDS] > 0 && nf[DIRECT] > 0 && nf[HOLDS] > 0, "the direct path answered, with pointers: {n:?} {nf:?}");
     testing::narrow(&stores[0], Narrow::Adaptive);
+    follower.close()?;
     close(stores, dirs)
 }
 
