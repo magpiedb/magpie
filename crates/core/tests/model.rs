@@ -1409,7 +1409,8 @@ struct Gen {
     /// of a live text (made again for each list of queries), and the store's cutter: it says where the cuts are.
     /// The test has no copy of the cut rules: it checks them from the outside, by texts and answers.
     longs: Vec<String>,
-    needles: Vec<(usize, Text)>,
+    /// (kind, the query, the span of `State::spans` it came from, its text: 0 input, 1 output).
+    needles: Vec<(usize, Text, usize, usize)>,
     cutter: magpiedb::internals::Cutter,
     /// Random numbers for the queries that build step 3 added to `cut_needles` (one word of a cut text). An `Rng`
     /// of their own: `r` gives every case of build step 2 the numbers it had.
@@ -1431,8 +1432,8 @@ struct Gen {
 
 /// What `model_cut` made and asked. A generator that can make a shape is not proof that it does: the test fails
 /// under a floor.
-static CUTS: [AtomicUsize; 29] = [const { AtomicUsize::new(0) }; 29];
-const CUT_NAMES: [&str; 29] = [
+static CUTS: [AtomicUsize; 32] = [const { AtomicUsize::new(0) }; 32];
+const CUT_NAMES: [&str; 32] = [
     "long texts made",
     "of them cut into 2 pieces or more",
     "pieces of all of them",
@@ -1462,6 +1463,9 @@ const CUT_NAMES: [&str; 29] = [
     "a phrase over two cuts: found a span",
     "a phrase of 9 positions over a cut (1 to 8 words before it): asked",
     "a phrase of 9 positions over a cut: found a span",
+    "a query of a cut text from an input, next to each key of its span (trace, session, user): asked",
+    "a query of a cut text from an output, next to each key of its span: asked",
+    "a phrase from an output that the input of its span does not hold, both texts of the span with a pointer: asked",
 ];
 
 impl Gen {
@@ -1565,10 +1569,12 @@ impl Gen {
     /// last character. 5: contains, without its first and its last character. Each is one piece of a word.
     fn cut_needles(&mut self, s: &State) {
         self.needles.clear();
-        let texts: Vec<&str> = s.spans.iter().flat_map(|sp| [sp.input.as_str(), sp.output.as_str()]).filter(|t| t.len() >= magpiedb::internals::CUT_FROM).collect();
+        // Each text with its span and field (the picks are those of a list of the texts alone: the same cases).
+        let texts: Vec<(usize, usize, &str)> =
+            s.spans.iter().enumerate().flat_map(|(i, sp)| [(i, 0, sp.input.as_str()), (i, 1, sp.output.as_str())]).filter(|t| t.2.len() >= magpiedb::internals::CUT_FROM).collect();
         let mut toks = Vec::new();
         for _ in 0..if texts.is_empty() { 0 } else { 16 } {
-            let text = *self.r.pick(&texts);
+            let (si, which, text) = *self.r.pick(&texts);
             let cut = self.cutter.cut(text);
             if cut.pieces.len() < 2 {
                 continue;
@@ -1583,15 +1589,16 @@ impl Gen {
             let raw = &text[toks[next - before].from as usize..toks[next + after - 1].to as usize];
             let (first, last) = (raw.chars().next().unwrap().len_utf8(), raw.chars().next_back().unwrap().len_utf8());
             let kind = self.r.below(5) as usize;
-            self.needles.push(match kind {
+            let (kind, t) = match kind {
                 0 | 4 => (0, Text::phrase(raw)),
                 1 => (1, Text::words(raw)),
                 2 => (2, Text::contains(&raw[first..raw.len() - last])),
                 _ => (3, Text::prefix(&raw[..raw.len() - last])),
-            });
+            };
+            self.needles.push((kind, t, si, which));
         }
         for _ in 0..if texts.is_empty() { 0 } else { 4 } {
-            let text = *self.r2.pick(&texts);
+            let (si, which, text) = *self.r2.pick(&texts);
             self.cutter.words(text, &mut toks);
             if toks.is_empty() {
                 continue;
@@ -1603,13 +1610,14 @@ impl Gen {
                 continue;
             }
             let (first, last) = (raw.chars().next().unwrap().len_utf8(), raw.chars().next_back().unwrap().len_utf8());
-            self.needles.push(if self.r2.chance(50) { (4, Text::prefix(&raw[..raw.len() - last])) } else { (5, Text::contains(&raw[first..raw.len() - last])) });
+            let (kind, t) = if self.r2.chance(50) { (4, Text::prefix(&raw[..raw.len() - last])) } else { (5, Text::contains(&raw[first..raw.len() - last])) };
+            self.needles.push((kind, t, si, which));
         }
         // Gate 4: phrases that the stitches cannot answer (D of docs/DESIGN-PIECES.md 6.3): 10 positions or more over
         // one cut, and over two cuts (a whole piece with words on both sides). Then the longest phrases that a stitch
         // holds: 9 positions, with 1 to 8 of them before the cut (the stitch has 8 on each side).
         for _ in 0..if texts.is_empty() { 0 } else { 3 } {
-            let text = *self.r5.pick(&texts);
+            let (si, which, text) = *self.r5.pick(&texts);
             let cut = self.cutter.cut(text);
             if cut.pieces.len() < 2 {
                 continue;
@@ -1627,10 +1635,10 @@ impl Gen {
             if last < next || toks[last].pos != p0 + 8 {
                 continue;
             }
-            self.needles.push((8, Text::phrase(&text[toks[next - before].from as usize..toks[last].to as usize])));
+            self.needles.push((8, Text::phrase(&text[toks[next - before].from as usize..toks[last].to as usize]), si, which));
         }
         for _ in 0..if texts.is_empty() { 0 } else { 6 } {
-            let text = *self.r5.pick(&texts);
+            let (si, which, text) = *self.r5.pick(&texts);
             let cut = self.cutter.cut(text);
             if cut.pieces.len() < 2 {
                 continue;
@@ -1646,7 +1654,7 @@ impl Gen {
                 continue;
             }
             let raw = &text[toks[next - before].from as usize..toks[then + after - 1].to as usize];
-            self.needles.push((6 + two as usize, Text::phrase(raw)));
+            self.needles.push((6 + two as usize, Text::phrase(raw), si, which));
         }
     }
 
@@ -4014,9 +4022,16 @@ fn record_block(seed: u64) -> usize {
     }
 }
 
-/// `Cfg::cut`: each query of `Gen::cut_needles` alone, as a count, against the reference.
-fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]) {
-    for (kind, t) in needles {
+/// `Cfg::cut`: each query of `Gen::cut_needles` alone, as a count, against the reference. Then (gate 4b) the same
+/// text next to each key of the span it came from (its trace id, its session, its user), a count and a list, each
+/// with the policy `Adaptive`, with the scan, with `Direct` (no fallback) and with `Whole` (`check`, `check_scan`):
+/// the direct path tests each live span of the key's list by itself, the input and then the output, each by its
+/// own words or, with a pointer, by `holds` on its recipe. A phrase of an output that the input of its span does
+/// not hold, in a span whose two texts both point, makes the input test fail and the output test run.
+fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text, usize, usize)]) {
+    // The live spans with a pointer in both texts (read from the index once, when a phrase of an output needs it).
+    let mut both: Option<BTreeSet<(String, String, i64)>> = None;
+    for (kind, t, si, which) in needles {
         // The two counts of the kind in `CUTS` (the phrases of gate 4 come after the shapes of pointers).
         let at = if *kind < 6 { 6 + 2 * kind } else { 23 + 2 * (kind - 6) };
         let f = Filter { text: Some(t.clone()), ..Default::default() };
@@ -4041,6 +4056,41 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text)]
         for row in [7 + kind].into_iter().chain(text_modes(&Q::Count(f.clone()))) {
             SCANS[row][0].fetch_add(1, Ordering::Relaxed);
             SCANS[row][1].fetch_add(read, Ordering::Relaxed);
+        }
+        // Gate 4b: next to each key of its span.
+        let sp = &m.spans[*si];
+        let mut case = String::from(["from an input", "from an output"][*which]);
+        if *which == 1 && matches!(t, Text::Phrase(_)) && !matches(&f, &Span { output: String::new(), ..sp.clone() }) {
+            let both = both.get_or_insert_with(|| {
+                let pointed = |x: &testing::TextPieces| x.has_recipe && x.recipe != x.own;
+                let all = testing::pieces_of(st).unwrap();
+                all.into_iter().filter(|p| p.texts.iter().all(pointed)).map(|p| (p.trace_id, p.span_id, p.started_at)).collect()
+            });
+            if both.contains(&(sp.trace_id.clone(), sp.span_id.clone(), sp.started_at)) {
+                CUTS[31].fetch_add(1, Ordering::Relaxed);
+                case.push_str(", not in the input of its span, both texts of the span with a pointer");
+            }
+        }
+        CUTS[29 + which].fetch_add(1, Ordering::Relaxed);
+        let keys = [
+            Some(Filter { trace_id: Some(sp.trace_id.clone()), ..Default::default() }),
+            sp.session_id.clone().map(|x| Filter { session_id: Some(x), ..Default::default() }),
+            sp.user_id.clone().map(|x| Filter { user_id: Some(x), ..Default::default() }),
+        ];
+        for key in keys.into_iter().flatten() {
+            // The reference on the spans of the key only: the same answer (a span that matches has the key), with no
+            // read of the texts of the other spans.
+            let sub = State { spans: m.spans.iter().filter(|s| matches(&key, s)).cloned().collect(), priced: m.priced, ..Default::default() };
+            let f = Filter { text: Some(t.clone()), ..key };
+            for q in [Q::Count(f.clone()), Q::Search(f, Sort::Newest, 100)] {
+                testing::narrow(st, testing::Narrow::Adaptive);
+                let res = check(st, &sub, &q).map_err(|e| format!("today's search (Adaptive) gives another answer than the reference\n{e}")).and_then(|()| check_scan(st, &sub, &q));
+                testing::narrow(st, testing::Narrow::Adaptive);
+                if let Err(e) = res {
+                    let shown: String = format!("{q:?}").chars().take(600).collect();
+                    panic!("{ctx}: {} ({case}), next to a key of its span: {shown}\n{e}", CUT_NAMES[at]);
+                }
+            }
         }
     }
 }
@@ -4947,7 +4997,12 @@ fn model_cut() {
         // about half of it.
         assert!(n[18] >= 120 && n[19] >= 35 && n[20] >= 25 && n[21] >= 10 && n[22] >= 10, "the generator makes too few shapes of pointers: {:?}", &n[18..23]);
         // Gate 4: the long phrases (D of docs/DESIGN-PIECES.md 6.3), each against the reference and the scan.
-        assert!(n[23] >= FLOOR_LONG && n[24] * 2 >= n[23] && n[25] >= FLOOR_LONG && n[26] * 2 >= n[25] && n[27] >= FLOOR_LONG && n[28] * 2 >= n[27], "too few phrases of gate 4 over a cut, or too few of them find a span: {:?}", &n[23..]);
+        assert!(n[23] >= FLOOR_LONG && n[24] * 2 >= n[23] && n[25] >= FLOOR_LONG && n[26] * 2 >= n[25] && n[27] >= FLOOR_LONG && n[28] * 2 >= n[27], "too few phrases of gate 4 over a cut, or too few of them find a span: {:?}", &n[23..29]);
+        // Gate 4b (review finding A4): the needles next to each key of their span, from inputs and from outputs, and
+        // the phrases of an output that the input of its span does not hold, in a span whose two texts both point
+        // (the input test fails, the output test runs). This test alone (2026-12-03, on a scratch copy with the
+        // anchor index of review finding A1 made for each field): 1108, 1226, 28; a floor is about half of it.
+        assert!(n[29] >= 500 && n[30] >= 500 && n[31] >= 12, "too few needles next to a key of their span, of a kind: {:?}", &n[29..]);
         // Check 3 of 12.1 (gate 4): the fast search answered each kind in segments with a pointer, D tested spans
         // against their recipes and found some, and C found answers that no own text has. This test alone
         // (2026-12-03): see the lines it prints; a floor is about half of it.
