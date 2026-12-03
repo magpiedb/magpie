@@ -129,13 +129,44 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// The answer of a filter (its count and the 50 newest) and the median times of three runs of the count, the list
-/// and a count on 4 search threads, in ms.
-fn run(st: &Store, f: &Filter, runs: usize) -> (String, [f64; 3]) {
+/// The answer of a filter, IN MEMORY ONLY (its rows hold texts of the data: never into the file).
+#[derive(PartialEq)]
+struct Answer {
+    /// Its count, the ids of the 50 newest, the count on 4 search threads.
+    ids: String,
+    /// The 50 newest, every field of each row: with previews of 60 characters, and with whole texts.
+    rows: Result<[Vec<SpanRef>; 2], String>,
+    /// The walk of its pages of 20 (previews of 300 characters: past what a document keeps, so the owners give them),
+    /// each page's rows and cursor, at most `PAGES` pages.
+    pages: Result<Vec<(Vec<SpanRef>, Option<String>)>, String>,
+}
+
+const PAGES: usize = 50;
+
+/// The answer of a filter and the median times of three runs of the count, the list and a count on 4 search
+/// threads, in ms.
+fn run(st: &Store, f: &Filter, runs: usize) -> (Answer, [f64; 3]) {
     let count = st.count(f).map_err(|e| e.to_string());
     let list = st.search(f, Sort::Newest, 50).map(|v| v.iter().map(|s| format!("{}/{}", s.trace_id, s.span_id)).collect::<Vec<_>>()).map_err(|e| e.to_string());
     let threads = testing::count_on_threads(st, f, 4).map_err(|e| e.to_string());
-    let answer = format!("{count:?} {list:?} {threads:?}");
+    let q = |limit: usize, chars: usize, cursor: Option<String>| SearchQuery { filter: f.clone(), sort: Sort::Newest, limit, cursor, preview_chars: Some(chars) };
+    let rows = [60, usize::MAX].map(|n| st.search_query(&q(50, n, None)).map(|p| p.spans).map_err(|e| e.to_string()));
+    let rows = match rows {
+        [Ok(a), Ok(b)] => Ok([a, b]),
+        [a, b] => Err(format!("{:?} {:?}", a.err(), b.err())),
+    };
+    let pages = (|| -> Result<Vec<(Vec<SpanRef>, Option<String>)>, String> {
+        let (mut out, mut cursor) = (Vec::new(), None);
+        loop {
+            let p = st.search_query(&q(20, 300, cursor)).map_err(|e| e.to_string())?;
+            cursor = p.next_cursor.clone();
+            out.push((p.spans, p.next_cursor));
+            if cursor.is_none() || out.len() == PAGES {
+                return Ok(out);
+            }
+        }
+    })();
+    let answer = Answer { ids: format!("{count:?} {list:?} {threads:?}"), rows, pages };
     let time = |q: &dyn Fn()| median((0..runs).map(|_| (Instant::now(), q()).0.elapsed().as_secs_f64() * 1e3).collect());
     (answer, [time(&|| drop(st.count(f))), time(&|| drop(st.search(f, Sort::Newest, 50))), time(&|| drop(testing::count_on_threads(st, f, 4)))])
 }
@@ -250,7 +281,15 @@ fn search() {
         let fast: Vec<u64> = testing::fast_counts(&on).iter().zip(before).map(|(a, b)| a - b).collect();
         let (a_off, t_off) = run(&off, f, runs);
         let count = off.count(f).unwrap_or(0);
-        rows.push(json!({"kind": kind, "words": words, "spans": count, "same_answer": a_on == a_off, "on_ms": t_on, "off_ms": t_off, "fast": fast}));
+        // Only bools and counts go into the file: the rows hold texts of the data.
+        let (ids, full, pages) = (a_on.ids == a_off.ids, a_on.rows == a_off.rows, a_on.pages == a_off.pages);
+        let walked = a_off.pages.as_ref().map_or(0, Vec::len);
+        let capped = a_off.pages.as_ref().is_ok_and(|v| v.last().is_some_and(|p| p.1.is_some()));
+        rows.push(json!({
+            "kind": kind, "words": words, "spans": count, "same_answer": a_on == a_off,
+            "same_count_ids_threads": ids, "same_rows_of_newest_50": full, "same_pages": pages, "pages": walked, "pages_capped": capped,
+            "on_ms": t_on, "off_ms": t_off, "fast": fast
+        }));
     }
     for (kind, name) in KINDS.iter().enumerate() {
         let of: Vec<&Value> = rows.iter().filter(|x| x["kind"] == kind).collect();
@@ -261,6 +300,11 @@ fn search() {
             "queries": of.len(),
             "found a span": of.iter().filter(|x| x["spans"].as_u64() > Some(0)).count(),
             "answers not the same": of.iter().filter(|x| x["same_answer"] == false).count(),
+            "of them: count, ids of the newest 50 or count on 4 threads": of.iter().filter(|x| x["same_count_ids_threads"] == false).count(),
+            "of them: full rows of the newest 50": of.iter().filter(|x| x["same_rows_of_newest_50"] == false).count(),
+            "of them: pages of 20 and their cursors": of.iter().filter(|x| x["same_pages"] == false).count(),
+            "pages of 20 walked (pieces off)": of.iter().map(|x| x["pages"].as_u64().unwrap()).sum::<u64>(),
+            "walks capped at 50 pages": of.iter().filter(|x| x["pages_capped"] == true).count(),
             "count on/off": sum("on_ms", 0) / sum("off_ms", 0),
             "newest 50 on/off": sum("on_ms", 1) / sum("off_ms", 1),
             "count on 4 threads on/off": sum("on_ms", 2) / sum("off_ms", 2),
