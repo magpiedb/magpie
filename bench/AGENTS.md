@@ -23,6 +23,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 
 `bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q23 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
+- `magpie-bench live` with `MAGPIE_BENCH_REOPEN_AT=<n>` commits, closes and opens its store after n upserts (a restart; the writer's counts before it are `writer_counts_before_the_reopen`). `magpie-bench reimport <data> <store> <variant>`: every span upserted in time order, a reopen, every span again (a second import, D245; the calls of `magpie-server import`, not its batches). Counts only.
 - `MAGPIE_BENCH_RUNS=1` runs each query once (default 8): for a check of answers on a store whose text queries take minutes (pieces on, before the fast search). Never for a timed result; the result file says `runs_per_query`.
 - In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
 - A variant `<doc store>-one` (`zstd19-b1048576-one`, D212) merges both indexes into one segment after each load (`merge_to_one`), outside the store's merge rule: a measure of what one segment costs and gives, not a setting of a store. Read `one_segment` in the result file.

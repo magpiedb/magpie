@@ -16,6 +16,7 @@ stress/             crash, concurrency, updates, big spans, soak
 - `magpie-stress bigtrace-work --tag T --rebuild` is another run than `bigtrace-work --tag T`: one rebuild of one hour of 10,000 and 100,000 spans, counted (`a_trace_of_100000_spans_work_count`). Its `rebuild_commit_rough_ms` is one reading of a clock on a machine that is not kept quiet: never a result.
 - Since ANU-72 change 3b-2 `bigtrace-work --rebuild` has three more cases of 100,000 spans with `Options::pieces` (pointers), with the rebuild's cache of pieces at 32 MB, 64 KB and 1 GB (`testing::REBUILD_CACHE`, set in the child), and checks the rules of 5.1 on the owner counts (`owners_in_the_rebuild`). Only `crash` takes `--pieces`; `bigtrace` and `bigtrace-work` refuse it.
 - `magpie-stress bigtrace` overwrites `results/stress-bigtrace.json` (tracked): copy it to a name of your own, then `git checkout` the file.
+- `--pieces` is for `crash`, `updates` and `soak` (gate 3c, D245): `updates` asks no text, `soak` counts `marker`, one in each span with pieces too. Both write the writer's counts (`writer_counts`). `soak` always writes `results/stress-soak.json` (tracked; `updates` takes `--tag`): run it in a scratch copy of the checkout (`results/anu72-step3/counts-3c.sh` does).
 
 ## Memory readings
 
