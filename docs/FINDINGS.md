@@ -5355,3 +5355,88 @@ Where the time of a warm count goes now, before -> after (us; `results/anu72-ste
 *Suites* at `e08dd11`: core 359 passed, 0 failed (plain); with `pieces-default` 358 passed and 1 failed: `old_scores_stay_valid` ("another writer has this store open"), then 5 of 5 runs of `tests/scores.rs` with `pieces-default` passed: the race of a test that starts a child process while another test of its file holds a store (`crates/core/AGENTS.md`, Tests; `tests/scores.rs` starts children in its crash tests and has not the guard of `tests/references.rs`), in a file this change does not touch; for ANU-81. Server 66 passed; bench dev 22 ok, 0 wrong, plain and `PIECES=1`.
 
 **THE STOP RULE OF D197 HOLDS (warm):** a short phrase next to a trace id is 1.12 times pieces off on `real-swe-smith` and 0.99 times on `small`, warm, every answer the same. D197 is a warm experiment: it does not accept gate 4b (D193's seven data sets and kinds stand), and pieces stay off by default. Next: the measure of F77 on the seven data sets with this code, the first query after a merge, and, on `real-swe-smith`, `holds` (41 us: now the largest part) split by its steps before any other cache.
+
+**The full measure after D195 (2026-12-03): every answer the same on the seven data sets, but D193's targets are missed where the list of the key is long** (a user, or an agent trace of about 1,000 spans). 1,862 queries, 0 answers differ.
+
+*How.* `tests/real_search.rs` `search` with 27 kinds: the 9 of F70 with no filter, the 10 of 4b next to a key or an hour, and 8 more (one word and a long phrase next to a user id and next to the hour; `contains` of one word next to a trace id, a user id, a session id, the hour); 12 queries of each kind (2 for `contains` of several words), each the count, the newest 50 and the count on 4 threads, median of 3, pieces on against off, in one process. The stores were loaded again by the bench of `8b70dda` and searched by the test of `8b70dda`: the search code is the same in the merge `e113744`, but the merged code has the door and refuses a store with no `store.json`. Three sets ran at once, next to the suites and the tests of other sessions (load 11 to 17): every time is a direction only. No data set has a session id on a span found in 20,000 tries: the five session kinds are empty everywhere. Raw: `results/anu72-step3/search-gate4b-full-<set>.json` (each query: its kind, its word count, its count of spans, same or not, its times, its counts; no text); the tables: `results/anu72-step3/gate4b/full-table.py`.
+
+| Data set | spans | segments | queries | answers not the same | kinds over 1.5 (count) | count on / off, all kinds but gate 5 (geometric mean) | newest 50 | count on 4 threads |
+|---|---|---|---|---|---|---|---|---|
+| `small` | 809,982 | 3 | 266 | 0 | 10 of 22 | 1.51 | 1.27 | 1.48 |
+| `heavy` | 126,502 | 15 | 266 | 0 | 5 of 22 | 1.20 | 1.26 | 1.34 |
+| `real-wildchat` | 454,445 | 7 | 266 | 0 | 6 of 22 | 1.09 | 1.23 | 1.34 |
+| `real-swe-smith` | 341,370 | 4 | 266 | 0 | 8 of 22 | 1.48 | 1.16 | 1.31 |
+| `real-swe-smith-full-history` | 341,370 | 22 | 266 | 0 | 3 of 22 | 0.81 | 1.30 | 1.28 |
+| `real-lmcache` | 48,034 | 11 | 266 | 0 | 3 of 22 | 0.75 | 0.77 | 0.76 |
+| `real-lmcache-new` | 48,034 | 3 | 266 | 0 | 10 of 22 | 1.47 | 1.31 | 1.41 |
+
+| Kind (count on / off [direct segments, stopped for no fuel]) | `small` | `heavy` | `real-wildchat` | `real-swe-smith` | `real-swe-smith-full-history` | `real-lmcache` | `real-lmcache-new` |
+|---|---|---|---|---|---|---|---|
+| word | 2.98 | 1.20 | 2.69 | 3.01 | 2.57 | 2.06 | 2.21 |
+| phrase of 2 to 4 words inside a piece | 1.21 | 0.48 | 1.49 | 1.09 | 0.40 | 0.77 | 2.01 |
+| phrase of 2 to 6 words over a cut | 2.10 | 1.04 | 1.86 | 0.98 | 0.49 | 0.74 | 1.49 |
+| phrase of 10 to 20 words inside a piece | 0.82 | 1.55 | 2.43 | 1.87 | 0.35 | 1.71 | 0.81 |
+| phrase of 10 to 20 words over a cut | 2.40 | 1.49 | 1.63 | 4.87 | 3.28 | 0.21 | 2.27 |
+| phrase over two cuts (a whole piece and words on both sides) | 1.57 | 1.11 | 1.43 | 0.88 | 0.05 | 0.03 | 1.09 |
+| contains of one word | 1.09 | 0.99 | 0.83 | 0.94 | 0.73 | 0.95 | 0.88 |
+| prefix of one word | 1.55 | 1.44 | 2.40 | 1.23 | 1.43 | 1.25 | 1.59 |
+| contains of several words (gate 5: the scan) | 429.62 | 591.36 | 12.49 | 139.61 | 428.83 | 301.11 | 48.74 |
+| word, with the trace id of its span | 0.48 [144, 0] | 0.62 [144, 0] | 0.32 [144, 0] | 0.49 [144, 0] | 0.25 [144, 0] | 0.35 [156, 0] | 0.49 [144, 0] |
+| phrase of 2 to 6 words over a cut, with the trace id of its span | 0.76 [144, 0] | 1.31 [144, 0] | 0.32 [144, 0] | 0.99 [144, 0] | 0.80 [144, 0] | 0.32 [144, 0] | 2.57 [144, 0] |
+| phrase of 10 to 20 words over a cut, with the trace id of its span | 1.08 [144, 0] | 1.29 [144, 0] | 0.84 [144, 0] | 2.64 [144, 0] | 1.39 [144, 0] | 1.48 [156, 0] | 1.70 [144, 0] |
+| phrase of 2 to 6 words over a cut, with the hour of its span | 1.66 | 1.31 | 1.19 | 1.15 | 0.72 | 0.86 | 1.15 |
+| phrase of 2 to 6 words over a cut, with the session id of its span | none | none | none | none | none | none | none |
+| phrase of 2 to 6 words over a cut, with the user id of its span | 14.03 [288, 0] | 1.93 [799, 169] | 1.21 [186, 258] | 6.29 [136, 134] | 1.15 [458, 439] | 1.41 [280, 12] | 4.53 [215, 13] |
+| word, with the session id of its span | none | none | none | none | none | none | none |
+| phrase of 2 to 6 words over a cut, with the trace id of another span (a miss) | 0.39 [144, 0] | 0.70 [144, 0] | 0.63 [144, 0] | 0.38 [144, 0] | 0.86 [144, 0] | 0.43 [144, 0] | 2.53 [144, 0] |
+| phrase of 2 to 6 words over a cut with a word that is nowhere, with the trace id of its span (a near miss) | 1.02 [144, 0] | 1.58 [144, 0] | 0.49 [144, 0] | 2.08 [144, 0] | 1.01 [144, 0] | 2.06 [144, 0] | 3.37 [144, 0] |
+| phrase of 10 to 20 words over a cut, with the session id of its span | none | none | none | none | none | none | none |
+| word, with the user id of its span | 2.64 [288, 0] | 0.78 [936, 0] | 0.91 [992, 0] | 0.86 [396, 0] | 0.48 [1068, 0] | 0.98 [264, 0] | 0.91 [264, 0] |
+| word, with the hour of its span | 1.21 | 1.03 | 1.54 | 1.13 | 1.21 | 1.12 | 0.65 |
+| phrase of 10 to 20 words over a cut, with the user id of its span | 8.36 [288, 0] | 3.35 [610, 242] | 1.46 [198, 226] | 9.83 [138, 141] | 2.72 [458, 409] | 1.35 [272, 12] | 4.54 [216, 12] |
+| phrase of 10 to 20 words over a cut, with the hour of its span | 1.55 | 2.44 | 0.99 | 3.17 | 1.25 | 0.35 | 1.11 |
+| contains of one word, with the trace id of its span | 1.17 | 1.16 | 1.07 | 1.03 | 1.06 | 1.17 | 1.08 |
+| contains of one word, with the user id of its span | 1.10 | 1.03 | 0.97 | 0.83 | 0.89 | 1.16 | 0.93 |
+| contains of one word, with the session id of its span | none | none | none | none | none | none | none |
+| contains of one word, with the hour of its span | 1.12 | 1.03 | 1.01 | 0.98 | 0.92 | 1.05 | 0.97 |
+
+*Against D193's targets* (a direction: the targets are for a quiet machine). Under the targets: one word next to a trace id (0.25 to 0.62), one word next to a user id (at most 2.64), the hour kind, `contains` of one word with any key (0.83 to 1.17), and a phrase next to a trace id on `small`, `heavy`, `real-wildchat` and `real-lmcache` (at most 1.48). Over the targets: a phrase next to a user id (2 to 6 words: 14.03 on `small`, 6.29 on `real-swe-smith`, 4.53 on `real-lmcache-new`; 10 to 20 words: 8.36, 9.83, 4.54, and 3.35 on `heavy`), a phrase next to a trace id on `real-lmcache-new` (2.57 and 1.70; the near miss 3.37, the miss 2.53) and a long one on `real-swe-smith` (2.64), and with no filter on `real-swe-smith` a long phrase over a cut (4.87) and one word (3.01). A long phrase next to the hour (a new kind) is up to 3.17 (`real-swe-smith`). On `real-swe-smith-full-history` every kind next to a trace id is at most 1.39 and a phrase next to a user id 1.15 and 2.72; with no filter one word is 2.57 and a long phrase over a cut 3.28 (that kind on the full history is out of 4b by name, D193). **So the stop rule of D193 stays hit** (a direction; D197's warm rule for one kind still holds).
+
+*The cause, by the counts.* Where a kind misses, the direct path tests many candidates: a phrase next to a user id 978 to 4,240 candidates a query, next to a trace id on `real-lmcache-new` and `real-swe-smith` 809 to 1,040 (on `small` 124 to 126, on `real-wildchat` 73 to 91), each with a pointer tested by `holds`. The direct path walks the key's list whenever that list has 1,024 documents or fewer in a segment (`T`), however common or rare the words are; pieces off joins the lists of the words and of the key, which the rarest word drives. Where the fuel stopped the direct path (a user id on `heavy`, `real-wildchat`, `real-swe-smith`: 134 to 258 segments), the whole answer ran after the paid work. *The plan to win* (on paper first, not built): (1) choose the start of the direct path by its cost in the segment: the shorter of the key's list and the rarest word's lists (own and W), each tested against the other by SEEK, instead of a fixed `T`; (2) keep the places of a word in an owner across calls (the split of `holds` below: 51.9 of 79.7 us); (3) find the cost of four calls at once by a profile of four threads (below). Then the full measure again, and the timed run on a quiet machine.
+
+*Cold, and four calls at once* (`tests/real_search.rs` `cold`, on fresh copies of the stores, the 12 filters of a short phrase next to a trace id, 3 runs; raw `gate4b/cold-<set>-run<k>.json`, table `gate4b/cold-table.py`). The merge is `purge_deleted` after a delete of the trace of the first filter on both stores: one span segment new in each run. The first version of this test took a close and an open for a merge; its segment ids did not change (`close` does not merge), so it measured an open, and the test was changed before these runs.
+
+| us of a query, median of 3 runs (on / off) | `small` on | off | on / off | `real-swe-smith` on | off | on / off |
+|---|---|---|---|---|---|---|
+| warm | 30.8 | 30.8 | 1.00 | 128.6 | 150.3 | 0.86 |
+| first pass after a commit and a read-only refresh | 75.4 | 45.0 | 1.67 | 256.4 | 142.5 | 1.80 |
+| four calls at once (wall time / all counts) | 35.9 | 20.4 | 1.77 | 119.0 | 52.8 | 2.25 |
+| first pass after a merge (`purge_deleted`) | 109.0 | 71.9 | 1.52 | 6435.4 | 6952.6 | 0.93 |
+| then warm, after the merge | 45.5 | 49.7 | 0.92 | 130.0 | 162.7 | 0.80 |
+| first pass after a close and a read-only open | 155.8 | 112.6 | 1.38 | 199.9 | 188.4 | 1.06 |
+
+Span segments before the merge, after it, and new: 4, 4, 1 on `small` and 5, 5, 1 on `real-swe-smith`, in each run. Every answer the same in the 3 runs. The first pass after a refresh and four calls at once are slower with pieces on (1.67 to 2.25 times) where one call alone is not (1.00, 0.86). For the refresh, the new segment's parts are made in that pass. For four calls the cause is not measured; the parts they share are the one lock of the reader state's cache (each look-up of a kept part takes it) and the shared atomic counts. After the merge both sides take 6 to 7 ms a query on `real-swe-smith` in the first pass (the files of the new segment; not split further), then warm again.
+
+*`holds` split by its steps* (`results/anu72-step3/gate4b/holds-split.py` on the call graphs of the warm loop after D195, the samples of the table "After D195" above; `profile-d195/holds-split-<set>-on.txt`; a direction). That table gave `holds` 41.3 us of a count on `real-swe-smith`: only the code of `holds` and its maps, because each sample went to the NEAREST category, and the seeks, the cursor opens and the column reads that `holds` calls were counted as cursors and columns. Under the frames of `holds` there are 79.7 of 106.5 us on `real-swe-smith` and 9.9 of 21.0 on `small`. Each sample of a frame's own time goes to the nearest step above it (us of one count):
+
+| Step of `holds` (and inside it) | `real-swe-smith` | `small` |
+|---|---|---|
+| **The places of a word in an owner** (`places`: the positions of the word in the text of the owning span, kept for the call) | **51.9** | **6.7** |
+| ... seek a cursor to the owner (`Cursor::seek`) | 16.5 | 1.7 |
+| ... its own code | 14.0 | 1.5 |
+| ... open a cursor (LOOK, the head of positions, OPEN) | 11.1 | 2.0 |
+| ... hash maps (the memos of places, pieces, cursors) | 6.6 | 1.0 |
+| ... the positions (`Cursor::positions`), allocation, the allowance | 1.6, 1.5, 0.6 | 0.2, 0.3, 0.1 |
+| **The walk of `holds` itself** (runs, hits, binary searches) | **14.5** | **1.8** |
+| ... its own code; column reads; the allowance; allocation | 10.3; 1.3; 1.1; 1.0 | 1.0; 0.1; 0.1; 0.1 (and 0.3 cursor opens) |
+| **The ends of a piece of an owner** (`piece_at`: VALUES of `o`) | **11.6** | **1.2** |
+| ... its own code; hash maps; allocation; column reads | 7.3; 2.7; 0.9; 0.6 | 0.7; 0.3; 0.1; 0.1 |
+| The owner of a piece (`piece_of`: a binary search in the map) | 1.4 | 0.1 |
+| The anchor index (made once for each trace and hour of a call) | 0.2 | 0.0 |
+| The owner map (made once for each trace and hour of a call) | 0.1 | 0.0 |
+
+So on `real-swe-smith` two thirds of `holds` are the places of a word in an owner, and of those more than half are the cursor of the word: its open (11.1; once for each segment, field and word of a call, and again when an owner comes before its place) and its seeks to the owners (16.5). The owner map and the anchor index cost almost nothing (each made once for a trace and hour of a call). No new cache is built. The candidate by these numbers: the places of a word in an owner kept across calls, as a part of the reader state (they depend only on the segment, the owner, the field and the word, so a segment id keys them as it keys `COLS`); a warm query would then skip the open, the seeks and the read of the positions (an expectation, not measured).
+
+*The race of `tests/scores.rs`.* The guard of `tests/references.rs` is in `tests/scores.rs` (`CHILDREN`, `together`; test-only): a crash test starts its child while no other test of the file runs. Then 20 of 20 runs of `tests/scores.rs` with `pieces-default` passed (`gate4b/scores-guard-20-runs.txt`). Twenty passes do not prove the race gone; the guard takes away its cause, as in `tests/references.rs` (0 of 120 after).
+
+*Suites on the merge* `e113744` (main `36b4888` merged: gates D and F, gate 3c, the viewer): core 382 passed, 0 failed (plain) and 382 passed, 0 failed (`pieces-default`); server 76 passed (the S3 tests skipped: no MinIO); bench dev 22 ok, 0 wrong, plain and `PIECES=1`; Node 281 of 281; Python 27 of 27; `check-split.py` exit 0.

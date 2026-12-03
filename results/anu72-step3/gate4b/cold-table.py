@@ -29,4 +29,4 @@ for name, key in ROWS:
     print(f"| {name} | " + " | ".join(cells) + " |")
 for s in SETS:
     seg = {tuple(r["COLD_ON"]["span segments before and after the merge, and of them new"]) for r in runs[s]}
-    print(f"\n`{s}`: span segments before, after the merge, and new: {sorted(seg)}; answers the same in all {len(runs[s])} runs")
+    print(f"\n`{s}`: span segments before the merge, after it, and new: {', '.join(map(str, *seg)) if len(seg) == 1 else sorted(seg)}; answers the same in all {len(runs[s])} runs")
