@@ -1021,11 +1021,17 @@ async fn an_export_in_progress_outlives_the_connection_age() {
     // The channel opens a new connection by itself: the next export is taken too.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     raw_export(channel, None, otlp_proto(2, 1, "").encode_to_vec(), false).await.unwrap();
-    // Both are in the store.
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let (code, out) = http1(bin.http, "POST", "/v1/count", &["host: 127.0.0.1", "content-type: application/json"], "{}");
-    assert_eq!(code, 200, "{out}");
-    assert!(out.contains(r#"{"count":2}"#), "{out}");
+    // Both are in the store, after the next commit (0.5 s; longer on a machine busy with disk flushes: up to 30 s).
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (code, out) = http1(bin.http, "POST", "/v1/count", &["host: 127.0.0.1", "content-type: application/json"], "{}");
+        assert_eq!(code, 200, "{out}");
+        if out.contains(r#"{"count":2}"#) {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "an accepted export is not in the store after 30 s: {out}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
 }
