@@ -101,8 +101,9 @@ async fn query_examples() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The parts of a message of the library that the server keeps (`src/redact.rs`): serde's kinds in the server's
-/// words, and of the engine's own messages what is not in double quotes and not after `got `.
+/// The parts of a message of the library that the server keeps (`src/redact.rs`, D267): serde's kinds in the
+/// server's words, and of a message of the engine the words before the first value of the request in it (a quote, a
+/// brace, `got`, a digit after `of `) or, for the ones the server words again, its own words.
 fn served(want: &str) -> Vec<String> {
     let mut w = want.to_string();
     for (from, to) in [("unknown field `", "an unknown field"), ("unknown variant `", "an unknown name")] {
@@ -117,8 +118,15 @@ fn served(want: &str) -> Vec<String> {
     if w.starts_with("invalid value: ") {
         w = "a value that is not allowed".into();
     }
-    if let Some(i) = w.find("got ") {
-        w.truncate(i + 4);
+    let reworded = [
+        ("invalid query: sort by ", "invalid query: sort by a value that the query does not ask for"),
+        ("invalid query: text \"", "invalid query: text has no searchable words"),
+        ("cursor is from the list of ", "the cursor is of another list"),
+    ];
+    if let Some((_, server)) = reworded.iter().find(|(part, _)| w.contains(part)) {
+        return vec![server.to_string()];
     }
-    w.split('"').step_by(2).filter(|p| !p.is_empty()).map(String::from).collect()
+    let cut = [", got", " got ", "\"", "{", " (this one has"].iter().filter_map(|c| w.find(c)).min().unwrap_or(w.len());
+    w.truncate(cut);
+    vec![w]
 }

@@ -50,10 +50,9 @@ pub(crate) fn routes() -> Router<Server> {
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
-    /// A 4xx answer never quotes the request (`redact`, D262).
+    /// A 4xx answer never quotes the request: its message comes from `redact` or is the server's own (D262, D267).
     fn into_response(self) -> Response {
-        let m = if self.0.is_client_error() { crate::redact::scrub(&self.1, false) } else { self.1 };
-        let mut resp = (self.0, Json(serde_json::json!({ "error": m }))).into_response();
+        let mut resp = (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response();
         crate::retry_after(&mut resp);
         resp
     }
@@ -65,7 +64,7 @@ impl From<Error> for ApiError {
             Error::InvalidQuery(_) | Error::InvalidSpan(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        ApiError(code, e.to_string())
+        ApiError(code, crate::redact::error(&e))
     }
 }
 

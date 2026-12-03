@@ -398,7 +398,6 @@ fn ingest(store: &Store, req: ExportTraceServiceRequest, caps: genai::Caps) -> R
     store.upsert(spans).map_err(write_failure)?;
     let refused = reasons.len() as i64;
     let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
-    let message = redact::scrub(&message, false); // the reasons quote nothing; a new one that does is caught here
     Ok((refused, message))
 }
 
@@ -408,7 +407,7 @@ pub(crate) type Failure = (StatusCode, String);
 /// should retry, which OTLP clients do on 503 / UNAVAILABLE.
 fn write_failure(e: Error) -> Failure {
     match e {
-        Error::InvalidSpan(_) | Error::InvalidQuery(_) => (StatusCode::BAD_REQUEST, e.to_string()),
+        Error::InvalidSpan(_) | Error::InvalidQuery(_) => (StatusCode::BAD_REQUEST, redact::error(&e)),
         _ => (StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }
@@ -501,7 +500,6 @@ struct RpcStatus {
 }
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
-    let message = if status.is_client_error() { redact::scrub(&message, false) } else { message };
     let code = match status {
         StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS => 14, // UNAVAILABLE
         StatusCode::PAYLOAD_TOO_LARGE => 8,             // RESOURCE_EXHAUSTED
@@ -528,9 +526,8 @@ pub(crate) fn retry_after(resp: &mut Response) {
     }
 }
 
-/// A failure as a gRPC status. A 4xx never quotes the request (`redact`).
+/// A failure as a gRPC status.
 fn grpc_status((code, m): Failure) -> tonic::Status {
-    let m = if code.is_client_error() { redact::scrub(&m, false) } else { m };
     match code {
         StatusCode::BAD_REQUEST => tonic::Status::invalid_argument(m),
         StatusCode::UNAUTHORIZED => tonic::Status::unauthenticated(m),
@@ -584,6 +581,12 @@ impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> f
             }
             let h = req.headers();
             let door = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| srv.no_writes());
+            // An encoding tonic does not know: refused here, with a message that does not quote the header (D267).
+            if req.headers().get("grpc-encoding").is_some_and(|e| !matches!(e.as_bytes(), b"identity" | b"gzip")) {
+                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
+                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
+                return Ok(resp);
+            }
             let place = match door {
                 Ok(()) => srv.admission.enter().await,
                 Err(f) => Err(f),

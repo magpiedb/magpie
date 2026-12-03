@@ -289,7 +289,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
         Format::Magpie => match magpiedb::internals::read_json::<Span>(line.as_bytes()) {
             Ok(s) => {
-                s.validate().map_err(|e| e.to_string())?;
+                s.validate().map_err(|e| crate::redact::error(&e))?;
                 add(s.started_at, s.trace_id, false, line.to_string()); // the line as it is: pass 2 reads it again
             }
             Err(not_span) => match magpiedb::internals::read_json::<Score>(line.as_bytes()) {
@@ -310,7 +310,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
             for s in spans {
                 match s.validate() {
                     Ok(()) => add(s.started_at, s.trace_id.clone(), false, json_of(&s)),
-                    Err(e) => refused.push(e.to_string()),
+                    Err(e) => refused.push(crate::redact::error(&e)),
                 }
             }
         }
@@ -318,7 +318,7 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
             // The plain reader: a key of a run is a key (magpiedb json.rs).
             let run: Value = magpiedb::internals::plain_json(line).map_err(|e| format!("not JSON: {}", crate::redact::json(&e)))?;
             let (span, scores) = langsmith::map(&run)?;
-            span.validate().map_err(|e| e.to_string())?;
+            span.validate().map_err(|e| crate::redact::error(&e))?;
             for s in scores {
                 add(s.at, s.trace_id.clone(), true, json_of(&s));
             }
@@ -365,10 +365,11 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Counts a problem, keeps the first few, and with `strict` ends the import. `line`: counted over all files.
-    /// The reason never quotes the line (D262): it goes to the report on stdout and to stderr, also with `--mask`.
+    /// The reason never quotes the line (D262, D267): it goes to the report on stdout and to stderr, also with
+    /// `--mask`. Every reason comes from `redact` or is a fixed text of the import.
     fn problem(&mut self, line: u64, reason: String) -> Result<(), Error> {
         let file = self.first_line.partition_point(|first| *first <= line) - 1;
-        let p = Problem { file: self.names[file].clone(), line: line - self.first_line[file] + 1, reason: crate::redact::scrub(&reason, false) };
+        let p = Problem { file: self.names[file].clone(), line: line - self.first_line[file] + 1, reason };
         if self.opts.strict {
             return Err(Error::BadLine(p));
         }
@@ -488,9 +489,9 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
                     for (seq, s) in batch {
                         match store.write_scores([s]) {
                             Ok(n) => p.scores += n as u64,
-                            Err(magpiedb::Error::InvalidSpan(reason)) => {
+                            Err(e @ magpiedb::Error::InvalidSpan(_)) => {
                                 run.report.refused += 1;
-                                run.problem(seq / PER_LINE, reason)?;
+                                run.problem(seq / PER_LINE, crate::redact::error(&e))?;
                             }
                             Err(e) => return Err(e.into()),
                         }

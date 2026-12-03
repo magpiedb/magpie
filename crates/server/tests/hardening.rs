@@ -768,3 +768,80 @@ async fn a_rebound_host_name_is_refused_with_no_keys() {
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// base64url with no padding (the cursor's encoding).
+fn b64url(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = c.iter().enumerate().fold(0u32, |n, (i, x)| n | (*x as u32) << (16 - 8 * i));
+        for i in 0..=c.len() {
+            out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// The echoes the second review found (item 6; D267): a number where a filter wants an object, a cursor whose
+/// decoded list is a text of the client, and a gRPC `grpc-encoding` header that tonic quoted. Every message of the
+/// engine now passes a list of known shapes, and one that is not on it gives a fixed reason and its hash.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_value_comes_back_in_a_query_error_or_a_grpc_status() {
+    let dir = temp("echo2");
+    let (store, app) = one_store(&dir);
+    let json = Some("application/json");
+    let cursor = b64url(format!(r#"{{"list":"{M}","sort":"newest","time":1,"id":"a","n":1}}"#).as_bytes());
+    let cases = [
+        ("/v1/count", r#"{"filter": {"attributes": 987654321012345}}"#.to_string()),
+        ("/v1/count", r#"{"filter": {"attributes": [987654321012345]}}"#.to_string()),
+        ("/v1/search", format!(r#"{{"cursor": "{cursor}"}}"#)),
+        ("/v1/aggregate", r#"{"groupBy": {"time": {"bucketMs": 1000}}, "thenBy": {"time": {"bucketMs": 987654321012345}}}"#.to_string()),
+        ("/v1/aggregate", r#"{"percentiles": [{"p": 98.7654321012345}]}"#.to_string()),
+        ("/v1/aggregate", r#"{"metrics": ["inputTokens"], "sort": {"by": {"percentile": 987654321012345}}}"#.to_string()),
+    ];
+    for (path, body) in &cases {
+        let (status, text) = call(&app, "POST", path, json, body, &[]).await;
+        assert!(status.is_client_error(), "{path} {body}: {status} {text}");
+        no_marker(&format!("{path} {body}"), &text);
+        assert!(!text.contains("987654321012345") && !text.contains("98.765"), "{path} {body}: {text}");
+    }
+    // gRPC: an encoding that is not known.
+    let srv = Server::new(store.clone(), 1 << 20);
+    let (addr, stop, server) = grpc(&srv).await;
+    let port = addr.port();
+    let out = tokio::task::spawn_blocking(move || {
+        let enc = format!("grpc-encoding: {M}");
+        curl_grpc(port, &["content-type: application/grpc", "te: trailers", &enc], &[1, 0, 0, 0, 0])
+    })
+    .await
+    .unwrap();
+    assert!(out.contains("grpc-status: 12"), "{out}");
+    no_marker("grpc-encoding", &out);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    drop(srv);
+    close(store, app, dir);
+}
+
+/// A number in a LangSmith run's `start_time` came back in the import's report and on its stderr (item 6).
+#[test]
+fn a_number_of_an_import_line_does_not_come_back() {
+    let dir = temp("echo2-import");
+    let line = r#"{"id": "r1", "trace_id": "r1", "name": "x", "run_type": "llm", "start_time": 987654321012345}"#;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        .args(["import", "--dir", dir.join("store").to_str().unwrap(), "--format", "langsmith", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "nothing was imported");
+    for text in [String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)] {
+        assert!(!text.contains("987654321012345"), "{text}");
+        assert!(text.contains("start_time"), "the field is still named: {text}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
