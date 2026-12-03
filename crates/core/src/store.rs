@@ -979,6 +979,31 @@ pub mod testing {
     pub fn direct_budget(store: &super::Store, bytes: usize) -> usize {
         store.scan.reader.direct_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
     }
+    /// A hook between the read of a request count of a call and its change (B2 of the review of 2026-12-03):
+    /// `which` 0 the direct count, 1 the search count. The first `parties` admissions to that count wait there for
+    /// each other (5 s at most). The probe tells if they met, and the largest value the count reached.
+    pub fn admission(store: &super::Store, which: u8, parties: usize) -> AdmissionProbe {
+        let a = std::sync::Arc::new(crate::fast::Admission::new(which, parties));
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
+        store.scan.reader.admit_on.store(true, std::sync::atomic::Ordering::Relaxed);
+        AdmissionProbe(a)
+    }
+    /// Takes the hook of `admission` away.
+    pub fn admission_off(store: &super::Store) {
+        store.scan.reader.admit_on.store(false, std::sync::atomic::Ordering::Relaxed);
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    pub struct AdmissionProbe(std::sync::Arc<crate::fast::Admission>);
+    impl AdmissionProbe {
+        /// The parties met (each waited for the others, not for the time out).
+        pub fn met(&self) -> bool {
+            self.0.met.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        /// The largest value of the count after an admission.
+        pub fn peak(&self) -> usize {
+            self.0.peak.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
     /// With `on`, the fuel of each call of one store keeps a log of its charges; `fuel_log` gives the log of the
     /// last call: (the primitive, the steps charged), in order.
     pub fn log_fuel(store: &super::Store, on: bool) {

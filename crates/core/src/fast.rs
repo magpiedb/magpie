@@ -209,6 +209,97 @@ pub(crate) struct ReaderState {
     pub last_fuel: Mutex<Option<Arc<crate::prim::Fuel>>>,
     /// `testing::direct_budget` (0: `DIRECT_BUDGET`).
     pub direct_budget: AtomicUsize,
+    /// `testing::admission`: a hook between the read of a request count and its change (B2 of the review of
+    /// 2026-12-03). `admit_on` is read first, so a store with no hook pays one relaxed load.
+    pub admit_on: std::sync::atomic::AtomicBool,
+    pub admit: Mutex<Option<Arc<Admission>>>,
+}
+
+/// The hook of `testing::admission` for one request count (`which`: 0 the direct count, 1 the search count): the
+/// first `parties` admissions wait for each other (at most 5 s) between the read of the count and its change, and
+/// the largest value the count reached after an admission is kept.
+pub struct Admission {
+    pub(crate) which: u8,
+    parties: usize,
+    arrived: Mutex<usize>,
+    all: Condvar,
+    /// The largest value of the count after an admission.
+    pub peak: AtomicUsize,
+    /// True when the parties met (each waited for the others, not for the time out).
+    pub met: std::sync::atomic::AtomicBool,
+}
+
+impl Admission {
+    pub(crate) fn new(which: u8, parties: usize) -> Admission {
+        Admission { which, parties, arrived: Mutex::new(0), all: Condvar::new(), peak: AtomicUsize::new(0), met: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    fn pause(&self) {
+        let mut n = lock(&self.arrived);
+        if *n >= self.parties {
+            return;
+        }
+        *n += 1;
+        if *n == self.parties {
+            self.met.store(true, Relaxed);
+            self.all.notify_all();
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while *n < self.parties {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            n = self.all.wait_timeout(n, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+}
+
+/// The hook of a request count, if a test set one for it.
+fn admission(state: &ReaderState, which: u8) -> Option<Arc<Admission>> {
+    if !state.admit_on.load(Relaxed) {
+        return None;
+    }
+    lock(&state.admit).clone().filter(|a| a.which == which)
+}
+
+/// What an admission to a request count gave.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Admit {
+    Yes,
+    /// The request count would pass its limit.
+    Over,
+    /// The store's budget refused (`reserve` was false).
+    NoRoom,
+}
+
+/// Takes `n` bytes of a request count (`count`, at most `limit`) and of the store (`reserve`). The count is read and
+/// changed in ONE step (a compare-and-swap): two workers that read the same value cannot both pass the limit (B2 of
+/// the review of 2026-12-03; before, a check and a later add let both pass). The count is taken first; when the
+/// store then refuses, the count gives its bytes back.
+pub(crate) fn admit(count: &AtomicUsize, limit: usize, n: usize, hook: Option<&Admission>, reserve: impl FnOnce() -> bool) -> Admit {
+    let mut now = count.load(Relaxed);
+    loop {
+        let Some(next) = now.checked_add(n).filter(|t| *t <= limit) else { return Admit::Over };
+        if let Some(h) = hook {
+            h.pause();
+        }
+        match count.compare_exchange_weak(now, next, Relaxed, Relaxed) {
+            Ok(_) => {
+                if let Some(h) = hook {
+                    h.peak.fetch_max(next, Relaxed);
+                }
+                break;
+            }
+            Err(seen) => now = seen,
+        }
+    }
+    if !reserve() {
+        count.fetch_sub(n, Relaxed);
+        return Admit::NoRoom;
+    }
+    Admit::Yes
 }
 
 /// Takes the slot of a part out of its cache when the search that makes it fails or panics.
@@ -985,8 +1076,15 @@ impl FastWeight {
             n => n,
         };
         let cells = &self.part.cells;
-        let mut m = lock(&cells.map);
-        while cells.bytes.load(Relaxed) + n > limit {
+        let hook = admission(self.reader(), 1);
+        loop {
+            match admit(&cells.bytes, limit, n, hook.as_deref(), || self.reader().grow(lease, n)) {
+                Admit::Yes => return true,
+                Admit::NoRoom => return false,
+                Admit::Over => {}
+            }
+            // Over the limit of the call: the oldest cell of this part that no worker holds goes, then again.
+            let mut m = lock(&cells.map);
             let victim = m.map.iter().filter_map(|(k, s)| match s {
                 CellSlot::Ready(c, t) if Arc::strong_count(c) == 1 => Some((*t, *k)),
                 _ => None,
@@ -995,11 +1093,6 @@ impl FastWeight {
             m.map.remove(&y);
             self.reader().count(CELLS_DROPPED, 1);
         }
-        if !self.reader().grow(lease, n) {
-            return false;
-        }
-        cells.bytes.fetch_add(n, Relaxed);
-        true
     }
 
     /// The matches of the phrase in the own text of field `which` of the live spans of `yseg`: the spans (A of that
@@ -1875,12 +1968,8 @@ fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
         0 => DIRECT_BUDGET,
         n => n,
     };
-    let count = &fw.part.ask.direct;
-    if count.load(Relaxed).checked_add(n).is_none_or(|t| t > limit) || !fw.reader().grow(&mut m.lease, n) {
-        return false;
-    }
-    count.fetch_add(n, Relaxed);
-    true
+    let hook = admission(fw.reader(), 0);
+    admit(&fw.part.ask.direct, limit, n, hook.as_deref(), || fw.reader().grow(&mut m.lease, n)) == Admit::Yes
 }
 
 /// Room for `more` entries in `v` for a meter: its new capacity reserved before it grows, and the moves paid (GROW).
@@ -2085,4 +2174,35 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
         target = lists[lead].advance();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    /// B2 of the review of 2026-12-03: two workers of one call read a request count at the same moment; the count
+    /// must never pass its limit (each of them alone fits, both together do not). The same function admits to the
+    /// direct count and to the search count.
+    #[test]
+    fn two_admissions_never_pass_the_limit() {
+        for which in [0u8, 1] {
+            let count = Arc::new(AtomicUsize::new(0));
+            let hook = Arc::new(Admission::new(which, 2));
+            let got: Vec<Admit> = std::thread::scope(|s| {
+                let hs: Vec<_> = (0..2).map(|_| s.spawn(|| admit(&count, 100, 64, Some(&hook), || true))).collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(hook.met.load(Relaxed), "the two admissions ran at once");
+            assert!(count.load(Relaxed) <= 100 && hook.peak.load(Relaxed) <= 100, "count {} {which}: {got:?}", count.load(Relaxed));
+            assert_eq!(got.iter().filter(|a| **a == Admit::Yes).count(), 1, "{got:?}");
+        }
+    }
+
+    /// The store refuses after the count took its bytes: the count gives them back.
+    #[test]
+    fn a_refusal_of_the_store_gives_the_count_back() {
+        let count = AtomicUsize::new(10);
+        assert_eq!(admit(&count, 100, 64, None, || false), Admit::NoRoom);
+        assert_eq!(count.load(Relaxed), 10);
+    }
 }
