@@ -5,7 +5,9 @@
 #   live      magpie-bench live on `small` (each span upserted two times, the start and the end version)
 #   restart   the same with a close and a reopen after half of the upserts (MAGPIE_BENCH_REOPEN_AT)
 #   reimport  magpie-bench reimport on `small` (every span upserted in time order, a reopen, every span again)
-#   updates   magpie-stress updates --pieces (120 s at 2,000 upserts a second, Durability::Os)
+#   updates   magpie-stress updates --pieces (120 s at 2,000 upserts a second, Durability::Os). The files kept are of a
+#             second run of the two (the first runs failed on the tool's count of the word `result`, fixed in 19ef0ae;
+#             every span compared equal in them): /tmp/updates-again.sh, the same command
 #   soak      magpie-stress soak --pieces (120 s, Durability::Os): writes only, no upsert
 # and after the loads: the export of the live store with pieces (after) against a live store with pieces off
 # (disk::same_export), and the answers of the live store (magpie-bench query, one run of each query).
@@ -27,7 +29,7 @@ import json, re, sys
 d = json.load(open(sys.argv[1]))
 def strip(x):
     if isinstance(x, dict):
-        return {k: strip(v) for k, v in x.items() if not re.search(r"seconds|secs|_ms|ms_|per_s|per_sec|commit_ms|latency|lat_|samples|windows|t_s|rss|footprint|peak|scores|^note$|_s$", k)}
+        return {k: strip(v) for k, v in x.items() if not re.search(r"seconds|secs|_ms|ms_|per_s|per_sec|commit_ms|latency|lat_|samples|windows|t_s|rss|footprint|peak|scores|^note$|_s$|time_grows", k)}
     if isinstance(x, list):
         return [strip(v) for v in x]
     return x
