@@ -3030,8 +3030,11 @@ fn updates(a: &[String]) -> R<()> {
     };
     let mut fails = verify(&st, &ids.iter().map(|t| format!("u{t}")).collect::<Vec<_>>(), &exp, total, &[], 60_000);
     let _ = id_s;
-    // every written span is its END version when its end was written: count them without get_trace
+    // every written span is its END version when its end was written: count them without get_trace. Not with
+    // `--pieces`: its long texts are made of `VOCAB`, which has the word `result`, also in the inputs of start
+    // versions (`verify` above compares every span of every trace).
     match st.count(&Filter { text: Some(Text::words("result")), ..Default::default() }) {
+        _ if pieces() => {}
         Ok(c) if c == ended => {}
         x => fails.push(format!("count(output 'result') = {x:?}, spans whose end version was written: {ended}")),
     }
@@ -3383,8 +3386,9 @@ fn main() {
     if pieces() {
         // Only the crash test knows the long texts (the other runs count words that the long texts also have). Its
         // children, and the child of `bigtrace-work --rebuild` that opens its store with pieces, get the flag too.
-        // `updates` asks no text, and `soak` counts the word `marker`, one in each span with pieces too (`long`):
-        // both run with pieces for the counts of the writer (docs/DESIGN-PIECES.md 4.3, gate 3c).
+        // `updates` (its count of the word `result` is left out with pieces: `VOCAB` has it) and `soak` (it counts
+        // the word `marker`, one in each span with pieces too: `long`) run with pieces for the counts of the writer
+        // (docs/DESIGN-PIECES.md 4.3, gate 3c).
         assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")), "--pieces is for `crash`, `updates` and `soak` only");
     }
     if has(&a, "--rebuild") && a.get(1).map(String::as_str) == Some("crash") {
