@@ -2,6 +2,7 @@
 # F73 (ANU-72): for each data set, pieces on, the default doc store (zstd9-b1048576), schema 12 (main 8d535bf):
 # load -> disk::parts -> disk::keys -> dict_levels.py on the REAL blocks of the span index -> delete the store.
 # Bytes, counts, speeds (direction only: another builder runs on this machine). Usage: run.sh small real-wildchat
+# Fewer arms: DICT_LEVELS=6,9 DICT_SIZES=262144,1048576 run.sh real-swe-smith (dict_levels.py reads them).
 set -u
 cd "$(dirname "$0")/../.."
 REPO=$PWD

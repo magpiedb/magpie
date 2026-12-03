@@ -36,3 +36,16 @@ Real blocks 726 (753,143,686 bytes unpacked); test blocks 568 (588,051,770 bytes
 | 9 | 262,144 | 145,897,014 | 4.69% | 4.69% | 569,662,961 | 9,280,334 | 1.60% | 86 | 1433 | 16 |
 | 9 | 1,048,576 | 141,045,463 | 7.34% | 7.34% | 564,241,951 | 14,701,344 | 2.54% | 76 | 1336 | 52 |
 
+## real-swe-smith, pieces on (store 338,662,326 bytes; span doc store 97,010,725)
+
+Real blocks 757 (785,435,030 bytes unpacked); test blocks 531 (551,984,977 bytes unpacked, 68,001,431 as stored: the store's own zstd 1.6.0 frames at level 9); train: 727 of 6,341 trace-hours, 38,908 documents, 90,499,235 bytes. Plain level 9 here / the store's own frames on the same blocks: 0.9985.
+
+| zstd | dictionary | test bytes | net vs the same level | net vs level 9 (today) | implied whole store | saved | % of store | compress MB/s per CPU s | decompress MB/s per CPU s | training s |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6 | none | 69,469,686 | 0 (plain) | -2.31% | 340,905,760 | -2,243,434 | -0.66% | 194 | 2189 |  |
+| 6 | 262,144 | 65,628,261 | 5.15% | 2.96% | 335,679,504 | 2,982,822 | 0.88% | 155 | 1905 | 17 |
+| 6 | 382,883 | 65,735,664 | 4.82% | 2.62% | 335,953,694 | 2,708,632 | 0.80% | 152 | 1878 | 43 |
+| 9 | none | 67,899,468 | 0 (plain) | 0.00% | 338,662,326 | 0 | 0.00% | 121 | 2151 |  |
+| 9 | 262,144 | 63,783,558 | 5.68% | 5.68% | 333,043,902 | 5,618,424 | 1.66% | 108 | 2052 | 33 |
+| 9 | 382,882 | 63,811,697 | 5.46% | 5.46% | 333,204,844 | 5,457,482 | 1.61% | 110 | 2090 | 58 |
+
