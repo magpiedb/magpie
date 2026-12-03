@@ -384,6 +384,14 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
     let (max, caps) = (srv.max_body, srv.caps);
     let body = match srv.body(&headers, body).await {
         Ok(b) => b,
+        // The body did not arrive in time, or the connection broke off: the batch is not bad. The OTLP spec drops a
+        // 408 or a 400 and sends a 503 again; the rest of the body may still come, so the connection closes.
+        Err((StatusCode::REQUEST_TIMEOUT | StatusCode::BAD_REQUEST, m)) => {
+            let mut resp = otlp_error(json, (StatusCode::SERVICE_UNAVAILABLE, m));
+            resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+            resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+            return resp;
+        }
         Err(f) => return otlp_error(json, f),
     };
     let res = srv

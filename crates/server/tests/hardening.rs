@@ -584,12 +584,17 @@ fn slow_and_idle_http_clients_are_cut_off() {
     // An idle connection after a request.
     let (out, closed) = send_and_wait(bin.http, "GET /healthz HTTP/1.1\r\nhost: x\r\n\r\n", wait);
     assert!(out.starts_with("HTTP/1.1 200") && closed, "idle keep-alive: closed {closed}: {out}");
-    // A body that never ends: 408, and the connection is closed. A query, a score and an OTLP export.
-    for path in ["/v1/count", "/v1/scores", "/v1/traces"] {
+    // A body that never ends, and the connection is closed. A query and a score: 408. An OTLP export: 503 with
+    // Retry-After, a code the OTLP spec says to send again (it drops a 408: the second review of ANU-84, item 5).
+    for (path, want) in [("/v1/count", "HTTP/1.1 408"), ("/v1/scores", "HTTP/1.1 408"), ("/v1/traces", "HTTP/1.1 503")] {
         let t = Instant::now();
         let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{{");
         let (out, closed) = send_and_wait(bin.http, &head, wait);
-        assert!(out.starts_with("HTTP/1.1 408") && out.contains("BODY_TIMEOUT") && closed, "{path}: closed {closed} after {:?}: {out}", t.elapsed());
+        assert!(out.starts_with(want) && out.contains("BODY_TIMEOUT") && closed, "{path}: closed {closed} after {:?}: {out}", t.elapsed());
+        assert!(out.to_ascii_lowercase().contains("connection: close"), "{path}: {out}");
+        if path == "/v1/traces" {
+            assert!(out.to_ascii_lowercase().contains("retry-after: 1"), "{out}");
+        }
     }
     drop(bin);
     std::fs::remove_dir_all(dir).unwrap();
