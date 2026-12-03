@@ -338,6 +338,13 @@ fn flag(a: &[String], name: &str, default: u64) -> u64 {
     a.iter().position(|x| x == name).and_then(|i| a.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
+/// What the writer of a store did in this process (ANU-72, docs/DESIGN-PIECES.md 4.3): the counts of the pointer
+/// writer and of the rebuilds, by name. Counts, not times.
+fn writer_counts(st: &Store) -> Value {
+    let named = |names: &[&str], values: &[u64]| -> Value { names.iter().zip(values).map(|(n, v)| (n.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>().into() };
+    json!({"pieces": named(&testing::PIECE_NAMES, &testing::piece_counts(st)), "rebuilds": named(&testing::REBUILD_NAMES, &testing::rebuild_counts(st))})
+}
+
 fn finish(name: &str, mut v: Value, dir: &Path) -> ! {
     let _ = fs::remove_dir_all(dir);
     v["name"] = name.into();
@@ -2635,7 +2642,7 @@ fn soak(a: &[String]) -> R<()> {
     let max_rss = rss.iter().cloned().fold(0.0, f64::max);
     let v = json!({"pass": fails.is_empty() && bounded && max_rss < 3000.0, "secs": secs, "bounded": bounded, "unbounded_reasons": why,
         "max_rss_mb": max_rss, "max_segments": seg.iter().cloned().fold(0.0, f64::max), "final_disk_mb": mb(st.disk_bytes()?),
-        "final_spans": st.span_count(), "failures": fails, "notes": notes, "samples": samples});
+        "final_spans": st.span_count(), "failures": fails, "notes": notes, "samples": samples, "pieces": pieces(), "writer_counts": writer_counts(&st)});
     drop(st);
     finish("soak", v, &dir)
 }
@@ -3001,6 +3008,7 @@ fn updates(a: &[String]) -> R<()> {
     let c0 = Instant::now();
     let final_commit = st.commit().map(|_| c0.elapsed().as_millis() as u64);
     let (segs_end, disk_end) = (st.segment_count(), st.disk_bytes()?);
+    let counts = writer_counts(&st);
     let c0 = Instant::now();
     st.close()?;
     let close_ms = c0.elapsed().as_millis() as u64;
@@ -3082,6 +3090,8 @@ fn updates(a: &[String]) -> R<()> {
         "disk_mb_end": mb(disk_end), "disk_mb_after_reopen": mb(disk_reopen), "max_disk_mb": mb(max_disk),
         "final_commit_ms": final_commit.ok(), "close_ms": close_ms, "reopen_ms": reopen_ms, "verify_s": verify_s,
         "note": "other processes ran on the same machine: timings are noisy"});
+    let mut v = v;
+    (v["pieces"], v["writer_counts"]) = (pieces().into(), counts);
     drop(st);
     finish(&name, v, &dir)
 }
@@ -3373,7 +3383,9 @@ fn main() {
     if pieces() {
         // Only the crash test knows the long texts (the other runs count words that the long texts also have). Its
         // children, and the child of `bigtrace-work --rebuild` that opens its store with pieces, get the flag too.
-        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild")), "--pieces is for `crash` only");
+        // `updates` asks no text, and `soak` counts the word `marker`, one in each span with pieces too (`long`):
+        // both run with pieces for the counts of the writer (docs/DESIGN-PIECES.md 4.3, gate 3c).
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")), "--pieces is for `crash`, `updates` and `soak` only");
     }
     if has(&a, "--rebuild") && a.get(1).map(String::as_str) == Some("crash") {
         // `crash --rebuild N` (ANU-72 build step 3, change 3a-2): the stores of this process and of its children
