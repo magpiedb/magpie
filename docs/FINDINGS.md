@@ -5142,7 +5142,7 @@ One machine (macOS, APFS), busy. No power cut was made: the flush order of a res
 | 10 | the end bytes left out of the hash of a loaded text | 4 tests of `pointers.rs` |
 | 11 | an hour with a whole text made PLAIN by the load (the error of revision 1) | `a_mixed_hour_after_a_reopen`, `a_refused_load_leaves_nothing`, `uncached_plain_trace_shares_again_only_when_it_fits`, `model_cut` |
 
-The planted bugs of 3b-2 and of D170 again on this code (the sharing rule of `Writer::apply` changed): RESULT_3B2_D170_3C
+The planted bugs of 3b-2, of D170 and of 3c again on this code (the sharing rule of `Writer::apply` changed; `plant-3b2-at-3c.py`, `plant-d170.py`, `plant-3c.py`, each in a scratch copy): **3b-2: 24 of 24 caught; D170: 8 of 8; 3c: 12 of 13** (bug 7 has no path of its own, as in F75, D244). The code put back passed after the campaigns of 3b-2, D170 and 3d; the put-back run of the 3c campaign was stopped by a kill of this work (SIGTERM, not a failure), and the full suites below ran on the same source. Steps "3d", "3d, round 2", "3b-2 again at gate 3d", "D170 faster plan, again at gate 3d", "3c again at gate 3d" in `results/planted-bugs-anu72-step3.jsonl`.
 
 **The counts (pieces on), before (`main` at `36b4888`: gate 3c, no load) and after.** `small`: 809,982 spans, 873,324,343 bytes of input and output text, 90,524 trace hours. Files: `results/anu72-step3/counts-3d/` (`counts-3d.sh`; counts and bytes only).
 
