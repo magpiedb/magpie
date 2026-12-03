@@ -91,8 +91,8 @@ enum Stop {
 
 /// What the choice and the direct path give a segment.
 enum Outcome {
-    /// The answers of the direct path.
-    Docs(Vec<DocId>),
+    /// The answers of the direct path, and the lease of their list.
+    Docs((Vec<DocId>, crate::fast::Lease)),
     /// A key is not in the segment: no answer (as `whole`).
     Empty,
     /// The shortest key's list is longer than `T`: `whole` answers, nothing was made.
@@ -132,9 +132,11 @@ impl NarrowWeight {
         let out = self.choose_and_test(seg, searcher);
         self.reader().count(crate::fast::N_STEPS, self.n.ask.fuel.spent().saturating_sub(spent));
         match out? {
-            Outcome::Docs(docs) => {
+            Outcome::Docs((docs, lease)) => {
                 self.reader().count(crate::fast::N_DIRECT, 1);
-                Ok(Some(Box::new(ConstScorer::new(Listed { docs, at: 0 }, boost))))
+                let scorer = Box::new(ConstScorer::new(Listed { docs, at: 0, _lease: lease }, boost));
+                crate::fast::hold(self.reader());
+                Ok(Some(scorer))
             }
             Outcome::Empty => Ok(Some(Box::new(EmptyScorer))),
             Outcome::Whole => Ok(None),
@@ -189,7 +191,7 @@ impl NarrowWeight {
     }
 
     /// 3. THE DIRECT PATH of a segment (point 2 of the design): the candidates, the other keys, the range, each part.
-    fn direct(&self, seg: &SegmentReader, searcher: &Searcher, keys: &[(&Term, tantivy::postings::TermInfo)], m: &mut Meter) -> tantivy::Result<Go<Vec<DocId>>> {
+    fn direct(&self, seg: &SegmentReader, searcher: &Searcher, keys: &[(&Term, tantivy::postings::TermInfo)], m: &mut Meter) -> tantivy::Result<Go<(Vec<DocId>, crate::fast::Lease)>> {
         let reader = self.reader();
         let fw = self.fast(0, searcher);
         let alive = |d: DocId| !seg.is_deleted(d);
@@ -205,8 +207,11 @@ impl NarrowWeight {
         // Each other key: a cursor on its list, a SEEK to each candidate (they only go forward).
         for (key, info) in &keys[1..] {
             let inv = seg.inverted_index(key.field())?;
+            let mut keep: Vec<bool> = Vec::new();
+            if !fw.grow(m, crate::fast::CURSOR_BYTES) || !fw.room(m, &mut keep, cands.len()) {
+                return Ok(Err(stop_of(m)));
+            }
             let Some(mut c) = Cursor::open(&inv, info, false, None, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
-            let mut keep = Vec::new();
             for &d in &cands {
                 match c.seek(d, &mut m.tank) {
                     None => return Ok(Err(Stop::Fuel)),
@@ -220,7 +225,10 @@ impl NarrowWeight {
         let Some(cols) = fw.cols_metered(seg, &mut m.tank)? else { return Ok(Err(stop_of(m))) };
         if self.n.range != (None, None) {
             let (from, to) = self.n.range;
-            let mut keep = Vec::with_capacity(cands.len());
+            let mut keep: Vec<bool> = Vec::new();
+            if !fw.room(m, &mut keep, cands.len()) {
+                return Ok(Err(stop_of(m)));
+            }
             for &d in &cands {
                 if !m.pay(Prim::Value, prim::VALUE) {
                     return Ok(Err(Stop::Fuel));
@@ -232,7 +240,10 @@ impl NarrowWeight {
             cands.retain(|_| (keep[i], i += 1).0);
         }
         // The trace id of a candidate: the text of a trace key, or TEXT of its ordinal (KEYS once: the longest id).
-        let trace_key = keys.iter().find(|(k, _)| k.field() == self.n.fields.trace_id).and_then(|(k, _)| k.value().as_str().map(str::to_string));
+        let trace_key: Option<String> = keys.iter().find(|(k, _)| k.field() == self.n.fields.trace_id).and_then(|(k, _)| k.value().as_str().map(str::to_string));
+        if trace_key.as_ref().is_some_and(|t| !fw.grow(m, t.len())) {
+            return Ok(Err(stop_of(m)));
+        }
         let mut ids = Ids { col: None, longest: None, known: std::collections::HashMap::new() };
         // 4. Each part, on the candidates left: a part holds when its input or its output holds.
         for (pi, part) in self.n.parts.iter().enumerate() {
@@ -240,10 +251,14 @@ impl NarrowWeight {
                 break;
             }
             let fwp = self.fast(pi, searcher);
-            let mut pass = vec![false; cands.len()];
+            let mut pass: Vec<bool> = Vec::new();
+            if !fwp.room(m, &mut pass, cands.len()) {
+                return Ok(Err(stop_of(m)));
+            }
+            pass.resize(cands.len(), false);
             let mut work: Option<DWork> = None;
             for which in 0..2 {
-                let mut lists = Lists::new(part);
+                let mut lists = Lists::new(part, fwp);
                 for (ci, &d) in cands.iter().enumerate() {
                     if pass[ci] {
                         continue;
@@ -273,9 +288,9 @@ impl NarrowWeight {
                                 return Ok(Err(stop_of(m)));
                             }
                             runs.extend(r.values_for_doc(d));
-                            let id = match &trace_key {
-                                Some(t) => t.clone(),
-                                None => match ids.of(seg, d, m)? {
+                            let id: &str = match trace_key.as_deref() {
+                                Some(t) => t,
+                                None => match ids.of(fwp, seg, d, m)? {
                                     Ok(x) => x,
                                     Err(s) => return Ok(Err(s)),
                                 },
@@ -292,7 +307,7 @@ impl NarrowWeight {
                                 Some(w) => w,
                                 None => work.insert(DWork::new(Meter { lease: fwp.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0, over: 0 })),
                             };
-                            match fwp.holds(w, &id, hour, &runs, anchor)? {
+                            match fwp.holds(w, id, hour, &runs, anchor)? {
                                 Some(x) => x,
                                 None => return Ok(Err(stop_of(&w.meter))),
                             }
@@ -311,14 +326,18 @@ impl NarrowWeight {
             reader.count(crate::fast::N_NO, (before - cands.len()) as u64);
         }
         reader.count(crate::fast::N_YES, cands.len() as u64);
-        Ok(Ok(cands))
+        // The list of answers outlives the work of the segment: its bytes go with it to the scorer.
+        let lease = m.lease.split(cands.capacity() * std::mem::size_of::<DocId>());
+        Ok(Ok((cands, lease)))
     }
 }
 
-/// The answers of the direct path of a segment, in order (no bit set of the segment: D188).
+/// The answers of the direct path of a segment, in order (no bit set of the segment: D188), with the lease of their
+/// list: counted while the scorer lives (B1 of the review of 2026-12-03).
 struct Listed {
     docs: Vec<DocId>,
     at: usize,
+    _lease: crate::fast::Lease,
 }
 
 impl DocSet for Listed {
@@ -354,7 +373,7 @@ struct Ids {
 }
 
 impl Ids {
-    fn of(&mut self, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<String>> {
+    fn of(&mut self, fw: &FastWeight, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<&str>> {
         if self.col.is_none() {
             let ff = seg.fast_fields();
             let mut bytes = 64 + 2 * prim::DICT_BLOCK;
@@ -370,9 +389,9 @@ impl Ids {
         if !m.pay(Prim::Value, prim::VALUE) {
             return Ok(Err(Stop::Fuel));
         }
-        let Some(ord) = trace.term_ords(d).next() else { return Ok(Ok(String::new())) };
-        if let Some(id) = self.known.get(&ord) {
-            return Ok(Ok(id.clone()));
+        let Some(ord) = trace.term_ords(d).next() else { return Ok(Ok("")) };
+        if self.known.contains_key(&ord) {
+            return Ok(Ok(&self.known[&ord]));
         }
         let longest = match self.longest {
             Some(l) => l,
@@ -392,16 +411,21 @@ impl Ids {
         if !m.pay(Prim::Text, prim::text(longest)) {
             return Ok(Err(Stop::Fuel));
         }
-        let mut id = String::new();
+        // The text (at most the longest id) and its entry in the map: reserved before they are made.
+        if !fw.grow(m, longest) || !fw.map_entry(m, self.known.len(), self.known.capacity(), std::mem::size_of::<(u64, String)>()) {
+            return Ok(Err(stop_of(m)));
+        }
+        let mut id = String::with_capacity(longest);
         trace.ord_to_str(ord, &mut id)?;
-        self.known.insert(ord, id.clone());
-        Ok(Ok(id))
+        Ok(Ok(self.known.entry(ord).or_insert(id)))
     }
 }
 
 /// The cursors of one part and one text field in a segment, made when first needed (LOOK, OPEN), and the anchor.
 struct Lists<'p> {
     part: &'p Part,
+    /// The weight of the part: the budget of the call (every buffer below is reserved before it grows).
+    fw: &'p FastWeight,
     /// For each different word: its cursor in the text field (None: not in the segment), and in W.
     own: Vec<Option<Option<Cursor>>>,
     w: Vec<Option<Option<Cursor>>>,
@@ -411,13 +435,13 @@ struct Lists<'p> {
 }
 
 impl<'p> Lists<'p> {
-    fn new(part: &'p Part) -> Lists<'p> {
+    fn new(part: &'p Part, fw: &'p FastWeight) -> Lists<'p> {
         let n = part.uniq.len();
-        Lists { part, own: (0..n).map(|_| None).collect(), w: (0..n).map(|_| None).collect(), places: vec![Vec::new(); n], starts: Vec::new(), anchor: None }
+        Lists { part, fw, own: (0..n).map(|_| None).collect(), w: (0..n).map(|_| None).collect(), places: vec![Vec::new(); n], starts: Vec::new(), anchor: None }
     }
 
     /// The cursor of word `u` in a field (`w`: the words field W of the text field, no frequencies), opened once.
-    fn cursor<'a>(slot: &'a mut Option<Option<Cursor>>, nw: &NarrowWeight, seg: &SegmentReader, field: tantivy::schema::Field, word: &str, positions: bool, m: &mut Meter) -> tantivy::Result<Go<Option<&'a mut Cursor>>> {
+    fn cursor<'a>(slot: &'a mut Option<Option<Cursor>>, fw: &FastWeight, nw: &NarrowWeight, seg: &SegmentReader, field: tantivy::schema::Field, word: &str, positions: bool, m: &mut Meter) -> tantivy::Result<Go<Option<&'a mut Cursor>>> {
         if slot.is_none() {
             if !m.pay(Prim::Look, prim::look(word.len())) {
                 return Ok(Err(Stop::Fuel));
@@ -433,6 +457,9 @@ impl<'p> Lists<'p> {
                         },
                         false => None,
                     };
+                    if !fw.grow(m, crate::fast::CURSOR_BYTES) {
+                        return Ok(Err(stop_of(m)));
+                    }
                     let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
                     nw.reader().count(crate::fast::N_CURSORS, 1);
                     Some(c)
@@ -451,7 +478,7 @@ impl<'p> Lists<'p> {
             if !use_it {
                 continue;
             }
-            let c = match Self::cursor(slot, nw, seg, field, word, false, m)? {
+            let c = match Self::cursor(slot, self.fw, nw, seg, field, word, false, m)? {
                 Ok(c) => c,
                 Err(s) => return Ok(Err(s)),
             };
@@ -470,7 +497,7 @@ impl<'p> Lists<'p> {
     fn phrase(&mut self, nw: &NarrowWeight, seg: &SegmentReader, which: usize, d: DocId, m: &mut Meter) -> tantivy::Result<Go<bool>> {
         let field = [nw.n.fields.input, nw.n.fields.output][which];
         for u in 0..self.part.uniq.len() {
-            let c = match Self::cursor(&mut self.own[u], nw, seg, field, &self.part.uniq[u], true, m)? {
+            let c = match Self::cursor(&mut self.own[u], self.fw, nw, seg, field, &self.part.uniq[u], true, m)? {
                 Ok(c) => c,
                 Err(s) => return Ok(Err(s)),
             };
@@ -483,6 +510,10 @@ impl<'p> Lists<'p> {
         }
         for u in 0..self.part.uniq.len() {
             let c = self.own[u].as_mut().and_then(|c| c.as_mut()).expect("a cursor on the document");
+            self.places[u].clear();
+            if !self.fw.room(m, &mut self.places[u], c.term_freq() as usize) {
+                return Ok(Err(stop_of(m)));
+            }
             if c.positions(&mut self.places[u], &mut m.tank).is_none() {
                 return Ok(Err(Stop::Fuel));
             }
@@ -494,6 +525,10 @@ impl<'p> Lists<'p> {
         let charge = prim::matching(p_min, words.len(), p_max);
         if !m.pay(Prim::Match, charge) {
             return Ok(Err(Stop::Fuel));
+        }
+        self.starts.clear();
+        if !self.fw.room(m, &mut self.starts, p_min) {
+            return Ok(Err(stop_of(m)));
         }
         let from = m.done;
         prim::match_places(&words, &self.places, &mut self.starts, &mut m.done);

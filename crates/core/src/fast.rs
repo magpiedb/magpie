@@ -154,6 +154,16 @@ pub(crate) struct Lease {
     search: Option<Arc<AtomicUsize>>,
 }
 
+impl Lease {
+    /// `n` of its bytes (at most all) as a lease of their own, in the same counts: what outlives the work that
+    /// reserved it (the answer list of the direct path, held by its scorer: B1 of the review of 2026-12-03).
+    pub(crate) fn split(&mut self, n: usize) -> Lease {
+        let n = n.min(self.bytes);
+        self.bytes -= n;
+        Lease { bytes: n, used: self.used.clone(), search: self.search.clone() }
+    }
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         self.used.fetch_sub(self.bytes, Relaxed);
@@ -253,6 +263,14 @@ impl Admission {
             }
             n = self.all.wait_timeout(n, left).unwrap_or_else(|e| e.into_inner()).0;
         }
+    }
+}
+
+/// `testing::fast_hold`: the thread waits here once, if a test set a hold.
+pub(crate) fn hold(state: &ReaderState) {
+    let hold = lock(&state.hold).take();
+    if let Some(h) = hold {
+        h.wait();
     }
 }
 
@@ -846,6 +864,17 @@ impl FastWeight {
         room_in(self, m, v, more)
     }
 
+    /// `n` bytes more in the budget of the meter (a cursor, the bytes of a text).
+    pub(crate) fn grow(&self, m: &mut Meter, n: usize) -> bool {
+        grow_meter(self, m, n)
+    }
+
+    /// Room for one more entry of `entry` bytes in a map of `len` entries and room for `cap`: when it is full its
+    /// table grows; the new table is reserved before, and its moves paid (GROW).
+    pub(crate) fn map_entry(&self, m: &mut Meter, len: usize, cap: usize, entry: usize) -> bool {
+        len < cap || (grow_meter(self, m, table(2 * cap + 4, entry)) && m.pay(crate::prim::Prim::Grow, crate::prim::grow(2 * cap + 4)))
+    }
+
     /// The columns of the pieces of a segment for the direct path: a COLUMN OPEN paid for each the first time in the
     /// call. Ok(None): no fuel.
     pub(crate) fn cols_metered(&self, seg: &SegmentReader, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<Arc<Cols>>> {
@@ -895,10 +924,7 @@ impl FastWeight {
     }
 
     fn hold(&self) {
-        let hold = lock(&self.reader().hold).take();
-        if let Some(h) = hold {
-            h.wait();
-        }
+        hold(self.reader());
     }
 
     fn within(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
@@ -1110,7 +1136,10 @@ impl FastWeight {
         // The own runs of a span (packed, reserved) and the ends of its own pieces.
         let (mut own, mut ends): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
         let mut fits = true;
-        matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), |d, starts| {
+        // The matcher's own buffers, in the search budget of the call until the cell is made.
+        let mut tmp = self.search_lease();
+        let room = &mut |v: &mut Vec<u32>, more: usize| room_search(self, &mut tmp, v, more);
+        let all = matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), room, |d, starts| {
             cell.docs.insert(d);
             if !pieces || !p.index.has_value(d) {
                 return true;
@@ -1138,7 +1167,8 @@ impl FastWeight {
             }
             true
         })?;
-        if !fits {
+        drop(tmp);
+        if !fits || !all {
             return Ok(None);
         }
         cell.ranges.sort_unstable();
@@ -1173,7 +1203,13 @@ impl FastWeight {
         // answer yet; then each other word, by a seek in its lists.
         let mut order: Vec<usize> = (0..infos.len()).collect();
         order.sort_by_key(|u| (freq[*u], *u));
+        // The candidates and the places of the stitches: reserved before they grow, in the search budget of the call
+        // until the work of D is made (B1 of the review of 2026-12-03).
+        let mut tmp = self.search_lease();
         let mut cands: Vec<DocId> = Vec::new();
+        if !room_search(self, &mut tmp, &mut cands, freq[order[0]] as usize) {
+            return Ok(None);
+        }
         for mut l in open(order[0])? {
             while l.doc() != TERMINATED {
                 cands.push(l.doc());
@@ -1200,7 +1236,11 @@ impl FastWeight {
                 lists.push(xinv.read_postings(&Term::from_field_text(self.fs.x[which], word), IndexRecordOption::WithFreqsAndPositions)?);
             }
             let mut places: Vec<Vec<u32>> = vec![Vec::new(); lists.len()];
+            let mut fits = true;
             cands.retain(|d| {
+                if !fits {
+                    return false;
+                }
                 for (l, out) in lists.iter_mut().zip(places.iter_mut()) {
                     out.clear();
                     if let Some(l) = l {
@@ -1208,12 +1248,19 @@ impl FastWeight {
                             l.seek(*d);
                         }
                         if l.doc() == *d {
+                            if !room_search(self, &mut tmp, out, l.term_freq() as usize) {
+                                fits = false;
+                                return false;
+                            }
                             l.positions(out);
                         }
                     }
                 }
                 over_a_stitch(&self.part, &places)
             });
+            if !fits {
+                return Ok(None);
+            }
         }
         let work = Arc::new(Mutex::new(DWork::new(Meter::free(self.search_lease()))));
         if cands.is_empty() {
@@ -1602,7 +1649,7 @@ fn table(cap: usize, entry: usize) -> usize {
 
 /// What a cursor of a word list holds (Tantivy's blocks of documents, frequencies and positions): an estimate,
 /// counted the same way in the reservation and in what is allocated.
-const CURSOR_BYTES: usize = 4096;
+pub(crate) const CURSOR_BYTES: usize = 4096;
 
 /// How the work of D is counted: its lease (in the search budget of the call for gate 4's D, in its direct budget for
 /// the direct path of gate 4b) and its fuel (free for gate 4's D: `Tank::free`).
@@ -2126,13 +2173,15 @@ fn number_at(runs: &[u64], (r, j): (usize, u64)) -> u64 {
 
 /// Each document of `seg` that `keep` takes and that has every word of the phrase in `field`, with the positions
 /// where the phrase starts in it (each word at its offset: today's rule of a phrase). `found` returns false to stop.
-fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocId) -> bool, mut found: impl FnMut(DocId, &[u32]) -> bool) -> tantivy::Result<()> {
+/// `room(v, more)` reserves room for `more` entries more in a buffer of the matcher (the positions of a word in a
+/// document, the starts of its matches) BEFORE it grows (B1 of the review of 2026-12-03). Ok(false): no room.
+fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocId) -> bool, room: &mut dyn FnMut(&mut Vec<u32>, usize) -> bool, mut found: impl FnMut(DocId, &[u32]) -> bool) -> tantivy::Result<bool> {
     let inv = seg.inverted_index(field)?;
     let mut lists = Vec::with_capacity(part.uniq.len());
     for u in &part.uniq {
         match inv.read_postings(&Term::from_field_text(field, u), IndexRecordOption::WithFreqsAndPositions)? {
             Some(l) => lists.push(l),
-            None => return Ok(()),
+            None => return Ok(true),
         }
     }
     let lead = (0..lists.len()).min_by_key(|i| lists[*i].doc_freq()).expect("a phrase has words");
@@ -2156,11 +2205,17 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
         if keep(target) {
             for (l, out) in lists.iter_mut().zip(places.iter_mut()) {
                 out.clear();
+                if !room(out, l.term_freq() as usize) {
+                    return Ok(false);
+                }
                 l.positions(out);
             }
             let first = (0..part.words.len()).min_by_key(|i| places[part.of[*i]].len()).expect("a phrase has words");
             let o0 = part.words[first].0;
             starts.clear();
+            if !room(&mut starts, places[part.of[first]].len()) {
+                return Ok(false);
+            }
             for q in &places[part.of[first]] {
                 let Some(s) = q.checked_sub(o0) else { continue };
                 if part.words.iter().zip(&part.of).all(|((o, _), u)| places[*u].binary_search(&(s + o)).is_ok()) {
@@ -2168,12 +2223,12 @@ fn matches_in(seg: &SegmentReader, field: Field, part: &Part, keep: impl Fn(DocI
                 }
             }
             if !starts.is_empty() && !found(target, &starts) {
-                return Ok(());
+                return Ok(true);
             }
         }
         target = lists[lead].advance();
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
