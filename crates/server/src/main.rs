@@ -18,6 +18,7 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
   [--tls-cert <pem> --tls-key <pem>]  TLS on both ports
+  [--no-ui]                      do not serve the read-only web viewer at / (default: served on the HTTP port)
   [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
@@ -107,10 +108,12 @@ struct Args {
     cache_dir: Option<PathBuf>,
     cache: magpie_s3::ReaderOptions,
     refresh: Duration,
+    /// Serve the web viewer at `/` (`--no-ui`: no).
+    ui: bool,
 }
 
 /// Flags that take no value.
-const SWITCHES: [&str; 3] = ["--read-only", "--s3-take-over", "--pieces"];
+const SWITCHES: [&str; 4] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -398,6 +401,7 @@ fn parse_args() -> Result<Args, String> {
         cache_dir: None,
         cache: magpie_s3::ReaderOptions::default(),
         refresh: Duration::from_secs(5),
+        ui: true,
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(1))? {
@@ -441,6 +445,7 @@ fn parse_args() -> Result<Args, String> {
             "--cache-mb" => a.cache.cache_bytes = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
             "--cache-block-kb" => a.cache.block_bytes = value.parse::<u64>().ok().filter(|k| *k > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 10,
             "--s3-refresh" => a.refresh = span(&value).map_err(|e| bad(&e))?,
+            "--no-ui" => a.ui = value != "true",
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -646,6 +651,7 @@ async fn main() -> ExitCode {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,
     };
+    let srv = if a.ui { srv.with_ui() } else { srv };
     if let Some(k) = &keys {
         // Read the key file again now and then: a new key works, and a removed key stops working, without a restart.
         let k = k.clone();
@@ -715,9 +721,10 @@ async fn main() -> ExitCode {
         (AuthMode::TrustedHeader, _) => "no API keys: x-magpie-tenant is trusted".into(),
         _ => "no API keys".into(),
     };
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    let viewer = if a.ui { format!("Viewer: {scheme}://{}/", http.local_addr().unwrap_or(a.http)) } else { "No viewer (--no-ui).".into() };
     eprintln!(
-        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}).",
-        if tls.is_some() { "https" } else { "http" },
+        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {scheme}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}). {viewer}",
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),
         if tls.is_some() { " (TLS)" } else { "" },

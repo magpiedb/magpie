@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Sends a fake agent run through the standard OpenTelemetry JS SDK to magpie-server, then finds it through the HTTP API.",
   "scripts": {
-    "test": "node run.mjs"
+    "test": "node --test ../ui/test/view.test.mjs && node run.mjs"
   },
   "dependencies": {
     "@opentelemetry/api": "1.10.0",

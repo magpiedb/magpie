@@ -13,6 +13,12 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - Workspace builds have rustls with two crypto providers (ring, and aws-lc-rs from magpie-s3). `tls::load` installs ring as the default; without that, rustls panics at the first handshake. A rustls client refuses a server certificate that is a CA: tests sign a `CA:FALSE` certificate with a test CA (`openssl` command).
 - See `crates/core/AGENTS.md`: threads of an open store.
 
+## The viewer (D230)
+
+- `ui/` holds the files; `src/ui.rs` puts them into the binary (`FILES`) with the CSP. A new file goes into `FILES`, and `index.html` may name only files in `FILES` (`tests/ui.rs` checks it).
+- Every value from the API goes into the page as text: build nodes with `el` of `ui/view.mjs` only. Never `innerHTML`, `insertAdjacentHTML`, `eval`, an `on...` attribute, a style attribute (the CSP blocks it: set `node.style.x` through `el`'s `style`), or a link that is not a `#` route. `node --test crates/server/ui/test/view.test.mjs` checks it, also by reading the sources.
+- The files are public; the API they call keeps `auth.rs`. The viewer stays read-only: it calls no route that writes.
+
 ## Routes and answers
 
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.

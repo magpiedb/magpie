@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Magpie</title>
+<link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/app.css">
+<script type="module" src="/ui/app.mjs"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img src="/ui/icon.svg" alt="" width="22" height="22"><span>Magpie</span></a>
+  <nav>
+    <a href="#/" id="nav-traces">Traces</a>
+    <a href="#/sessions" id="nav-sessions">Sessions</a>
+  </nav>
+  <div class="store" id="store"></div>
+  <button type="button" id="key-button" class="ghost" hidden>API key</button>
+</header>
+<main id="main"><p class="muted loading">Loading…</p></main>
+<dialog id="key-dialog">
+  <form id="key-form">
+    <h2>API key</h2>
+    <p>This server asks for an API key (<code>--auth keys</code>). Give a key with the <code>read</code> right.</p>
+    <p class="muted">The key is kept in this browser tab only (sessionStorage) and sent as <code>Authorization: Bearer</code>. It is never put in a URL. It is gone when the tab closes.</p>
+    <input type="password" id="key-input" autocomplete="off" spellcheck="false" placeholder="mgp_…" aria-label="API key">
+    <p class="problem" id="key-error" aria-live="polite"></p>
+    <div class="actions"><button type="submit">Use this key</button></div>
+  </form>
+</dialog>
+<noscript><p class="problem">This viewer needs JavaScript.</p></noscript>
+</body>
+</html>
