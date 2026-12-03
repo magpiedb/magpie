@@ -14,6 +14,7 @@ use tantivy::columnar::{Column, StrColumn};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATED};
 
+use crate::load::table_bytes;
 use crate::span::{f, nanos, Fields, DOC_TRACE};
 use crate::{Result, Span};
 
@@ -436,6 +437,8 @@ pub(crate) struct Running {
     sums: [u128; 8],
     /// Each fact term (`fact`) with the number of times the spans give it.
     facts: HashMap<String, u64>,
+    /// The bytes of the keys of `facts`, by capacity (`heap_bytes` in O(1)).
+    keys: usize,
     start: Least<i64, ()>,
     /// The latest end, of the spans that have one.
     end: Least<Reverse<i64>, ()>,
@@ -474,6 +477,20 @@ fn fact_terms(s: &SpanFact, mut f: impl FnMut(String)) {
     s.environment.iter().for_each(|x| f(fact::environment(x)));
 }
 
+/// The length of each fact term of `fact_terms`, at most (a prefix of at most 4 bytes and the separator).
+fn fact_terms_len(s: &SpanFact, mut f: impl FnMut(usize)) {
+    let k = s.kind.len() + 8;
+    f(k);
+    for x in [&s.model, &s.name].into_iter().flatten() {
+        f(x.len() + 8);
+        f(k + x.len());
+    }
+    if s.has_error {
+        f(k + 8);
+    }
+    s.tags.iter().chain(&s.service).chain(&s.environment).for_each(|x| f(x.len() + 8));
+}
+
 fn sums_of(s: &SpanFact) -> [u64; 8] {
     [s.input_tokens, s.output_tokens, s.cost_nanos, s.more[0], s.more[1], s.more[2], s.more[3], s.more[4]]
 }
@@ -498,7 +515,13 @@ impl Running {
         for (a, b) in self.sums.iter_mut().zip(sums_of(s)) {
             *a += b as u128;
         }
-        fact_terms(s, |t| *self.facts.entry(t).or_default() += 1);
+        fact_terms(s, |t| match self.facts.entry(t) {
+            std::collections::hash_map::Entry::Occupied(mut o) => *o.get_mut() += 1,
+            std::collections::hash_map::Entry::Vacant(v) => {
+                self.keys += v.key().capacity();
+                v.insert(1);
+            }
+        });
         self.start.add(|k| s.started_at.cmp(k), || (s.started_at, ()));
         if let Some(e) = s.ended_at {
             self.end.add(|k| Reverse(e).cmp(k), || (Reverse(e), ()));
@@ -539,7 +562,8 @@ impl Running {
             if let Some(n) = self.facts.get_mut(&t) {
                 *n -= 1;
                 if *n == 0 {
-                    self.facts.remove(&t);
+                    let (k, _) = self.facts.remove_entry(&t).expect("found above");
+                    self.keys -= k.capacity();
                 }
             }
         });
@@ -636,9 +660,68 @@ impl Running {
         })
     }
 
-    /// Bytes it holds on the heap, by capacity (for `testing::CACHE_HELD`): the table of fact terms and its strings.
+    /// Bytes it holds on the heap, an upper bound by capacity (`testing::CACHE_HELD`, the charge of a load: D249): the
+    /// table of fact terms with its keys, and the strings of the picks.
     pub fn heap_bytes(&self) -> usize {
-        self.facts.capacity() * size_of::<(String, u64)>() + self.facts.keys().map(String::capacity).sum::<usize>()
+        table_bytes(self.facts.capacity(), size_of::<(String, u64)>()) + self.keys + self.picks()
+    }
+
+    /// The strings that the picks hold (root, user, session, input, output), by capacity.
+    fn picks(&self) -> usize {
+        let o = |s: &Option<String>| s.as_ref().map_or(0, String::capacity);
+        let t = |t: &SpanText| if let SpanText::Is(b) = t { b.len() } else { 0 };
+        let root = match &self.root {
+            Least::Is(k, v, _) => k.2.capacity() + o(&v.0) + o(&v.1) + o(&v.2) + t(&v.3) + t(&v.4),
+            Least::Above(k) => k.2.capacity(),
+            Least::None => 0,
+        };
+        let pair = |l: &Least<(i64, String), String>| match l {
+            Least::Is(k, v, _) => k.1.capacity() + v.capacity(),
+            Least::Above(k) => k.1.capacity(),
+            Least::None => 0,
+        };
+        let input = match &self.input {
+            Least::Is(k, v, _) => k.1.capacity() + t(&v.0),
+            Least::Above(k) => k.1.capacity(),
+            Least::None => 0,
+        };
+        let output = match &self.output {
+            Least::Is(k, v, _) => k.2.capacity() + t(&v.0),
+            Least::Above(k) => k.2.capacity(),
+            Least::None => 0,
+        };
+        root + pair(&self.user) + pair(&self.session) + input + output
+    }
+
+    /// At most what `add(s)` adds to `heap_bytes`, and holds for a moment (gate 3d: the load checks it before each
+    /// span, D249): each fact term of the span as a new key (a `format!` string holds at most twice its length and
+    /// 16), a growth of the table of terms (the old table is freed after), and the picks it may take (twice the
+    /// strings of the span: the old pick is freed after).
+    pub fn add_bound(&self, s: &SpanFact) -> usize {
+        let (mut n, mut bytes) = (0, 0);
+        fact_terms_len(s, |len| {
+            n += 1;
+            bytes += 2 * len + 16;
+        });
+        let grow = if self.facts.len() + n > self.facts.capacity() { table_bytes(2 * (self.facts.capacity() + n), size_of::<(String, u64)>()) } else { 0 };
+        bytes + grow + 2 * (s.heap_bytes() + s.text_bytes())
+    }
+
+    /// A pick is held by copies of one span (one span id and one start, a `write` twice: D140). Its summary then
+    /// resolves the tie with whole copies of the span (`Tie`), which `summary_bound` does not count: a load refuses
+    /// such a trace before it makes the summary (gate 3d, the re-review of F79), and the commit makes it as before.
+    pub fn tied(&self) -> bool {
+        [self.root.n(), self.user.n(), self.session.n(), self.input.n(), self.output.n()].into_iter().any(|n| n > 1)
+    }
+
+    /// At most what `summary` holds while it runs, besides `heap_bytes`, for a summary with no tie (`tied`): a copy
+    /// of every key in `Summary::facts`, and of the picks. A `BTreeSet` is built from a list (std collects the keys
+    /// into a `Vec`, sorts it with a scratch of up to as many, then fills nodes of at most 11 keys, at least 5 but at
+    /// the right edge): two lists of the keys, and at most 70 bytes a key and 2 KiB of nodes (a leaf of `String`
+    /// keys is 280 bytes, an inner node 376). The re-review of F79: publication measured alone held the list and the
+    /// scratch above a count of one list.
+    pub fn summary_bound(&self) -> usize {
+        self.keys + self.facts.len() * (2 * size_of::<String>() + 70) + 2048 + 2 * self.picks() + size_of::<Summary>()
     }
 }
 
@@ -691,7 +774,7 @@ pub(crate) fn trace_doc(fs: &Fields, trace_id: &str, num: u64, s: &Summary) -> T
 }
 
 /// The span columns of one segment that facts are read from.
-struct FactColumns {
+pub(crate) struct FactColumns {
     span_id: Option<StrColumn>,
     is_root: Column<bool>,
     kind: Option<StrColumn>,
@@ -718,7 +801,7 @@ struct FactColumns {
 pub(crate) const MORE: [&str; 5] = [f::CACHE_READ_TOKENS, f::CACHE_WRITE_TOKENS, f::REASONING_TOKENS, f::INPUT_COST_NANOS, f::OUTPUT_COST_NANOS];
 
 impl FactColumns {
-    fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
+    pub(crate) fn open(seg: &SegmentReader) -> tantivy::Result<FactColumns> {
         let ff = seg.fast_fields();
         Ok(FactColumns {
             span_id: ff.str(f::SPAN_ID)?,
@@ -744,29 +827,38 @@ impl FactColumns {
         })
     }
 
-    fn fact(&self, doc: DocId) -> std::io::Result<SpanFact> {
-        let strs = |col: &Option<StrColumn>| -> std::io::Result<Vec<String>> {
-            let Some(col) = col else { return Ok(vec![]) };
-            col.term_ords(doc)
-                .map(|ord| {
-                    let mut s = String::new();
-                    col.ord_to_str(ord, &mut s)?;
-                    Ok(s)
-                })
-                .collect()
+    /// The facts of a span. Each string and the list of tags have no room to spare (capacity = length), so
+    /// `fact_bytes` counts what this allocates before it does (gate 3d, D249).
+    pub(crate) fn fact(&self, doc: DocId) -> std::io::Result<SpanFact> {
+        let mut buf = String::new();
+        let mut one = |col: &Option<StrColumn>| -> std::io::Result<Option<String>> {
+            let Some(col) = col else { return Ok(None) };
+            let Some(ord) = col.term_ords(doc).last() else { return Ok(None) };
+            col.ord_to_str(ord, &mut buf)?;
+            Ok(Some(buf.as_str().to_owned()))
         };
-        let one = |col: &Option<StrColumn>| -> std::io::Result<Option<String>> { Ok(strs(col)?.pop()) };
+        let (span_id, kind) = (one(&self.span_id)?.unwrap_or_default(), one(&self.kind)?.unwrap_or_default());
+        let (name, model, user_id, session_id) = (one(&self.name)?, one(&self.model)?, one(&self.user_id)?, one(&self.session_id)?);
+        let (service, environment) = (one(&self.service)?, one(&self.environment)?);
+        let mut tags = Vec::new();
+        if let Some(col) = &self.tags {
+            tags.reserve_exact(col.term_ords(doc).count());
+            for ord in col.term_ords(doc) {
+                col.ord_to_str(ord, &mut buf)?;
+                tags.push(buf.as_str().to_owned());
+            }
+        }
         Ok(SpanFact {
-            span_id: one(&self.span_id)?.unwrap_or_default(),
+            span_id,
             is_root: self.is_root.first(doc).unwrap_or(false),
-            kind: one(&self.kind)?.unwrap_or_default(),
-            name: one(&self.name)?,
-            model: one(&self.model)?,
-            user_id: one(&self.user_id)?,
-            session_id: one(&self.session_id)?,
-            service: one(&self.service)?,
-            environment: one(&self.environment)?,
-            tags: strs(&self.tags)?,
+            kind,
+            name,
+            model,
+            user_id,
+            session_id,
+            service,
+            environment,
+            tags,
             has_error: self.has_error.first(doc).unwrap_or(false),
             started_at: self.started_at.first(doc).unwrap_or(0),
             ended_at: self.ended_at.first(doc),
@@ -781,6 +873,29 @@ impl FactColumns {
             at: None,
             pieces: None,
         })
+    }
+
+    /// `SpanFact::heap_bytes` of `fact(doc)` (with no piece part), from the columns: each string is read into `buf`
+    /// and counted, and nothing is kept (gate 3d, the admission of a load).
+    pub(crate) fn fact_bytes(&self, doc: DocId, buf: &mut String) -> std::io::Result<usize> {
+        let mut n = 0;
+        for col in [&self.span_id, &self.kind, &self.name, &self.model, &self.user_id, &self.session_id, &self.service, &self.environment].into_iter().flatten() {
+            if let Some(ord) = col.term_ords(doc).last() {
+                col.ord_to_str(ord, buf)?;
+                n += buf.len();
+            }
+        }
+        if let Some(col) = &self.tags {
+            for ord in col.term_ords(doc) {
+                col.ord_to_str(ord, buf)?;
+                n += size_of::<String>() + buf.len();
+            }
+        }
+        Ok(n)
+    }
+
+    pub(crate) fn started_at(&self, doc: DocId) -> i64 {
+        self.started_at.first(doc).unwrap_or(0)
     }
 }
 

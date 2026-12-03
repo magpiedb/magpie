@@ -151,7 +151,8 @@ fn a_chat_reads_back_and_holds_the_invariants() -> Result<()> {
     }
     invariants::check(&stores[0]).map_err(Error::InvalidQuery)?;
     same_reads("after a reopen", &reads(&stores[0], &finds())?, &reads(&stores[1], &finds())?);
-    assert_eq!(testing::piece_counts(&stores[0])[10], 4, "4 texts of an old trace written whole after the reopen");
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[10], c[24]), (0, 1), "after a reopen the old trace loads its table (gate 3d): no text written whole: {c:?}");
     close(stores, dirs)
 }
 
@@ -311,10 +312,11 @@ fn crossing_trace_cache_limit() -> Result<()> {
     close(stores, dirs)
 }
 
-/// V6: a trace that left the cache never shares again: two new spans with one long text are two whole texts, no
-/// pointer. The same after a reopen, and after a drop that makes the trace small again.
+/// V6, and gate 3d: a trace that left the cache and is over the weighted cache does not share: two new spans with one
+/// long text are two whole texts, no pointer; the same after a reopen (its load is refused: over the cache). After a
+/// drop that makes it small again it fits: it loads its table and shares again (before gate 3d it never did).
 #[test]
-fn uncached_plain_trace_never_restarts_sharing() -> Result<()> {
+fn uncached_plain_trace_shares_again_only_when_it_fits() -> Result<()> {
     let opts = Options { trace_cache_spans: 4, ..manual() };
     let (stores, dirs) = two("plain-trace", &opts)?;
     both(&stores, &(0..6).map(|i| sp("t", &format!("s{i}"), i, &words(&format!("s{i}"), 100), "")).collect::<Vec<_>>(), false)?;
@@ -331,14 +333,16 @@ fn uncached_plain_trace_never_restarts_sharing() -> Result<()> {
     both(&stores, &pair(1), false)?;
     no_pointer(&stores[0], "after a reopen");
     assert_eq!(testing::piece_counts(&stores[0])[10], 2, "after a reopen: two whole texts");
-    // a drop of hour 0: the trace has 4 spans left, under the cache; it is not new: it does not share
+    assert!(testing::piece_counts(&stores[0])[25] >= 1, "the load was refused: over the weighted cache");
+    // a drop of hour 0: the trace has 4 spans left, under the cache: it loads its table and shares again
     for st in &stores {
         st.drop_before(HOUR)?;
     }
     both(&stores, &pair(2), false)?;
-    no_pointer(&stores[0], "after a drop");
-    assert_eq!(testing::piece_counts(&stores[0])[10], 4, "after a drop: whole texts");
-    check(&stores, "a trace that does not share", &[Text::phrase("samew3 samew4"), Text::words("samew9")])?;
+    let c = testing::piece_counts(&stores[0]);
+    assert!(c[24] >= 1 && c[10] == 2, "after a drop the trace fits: loaded, no new text whole: {c:?}");
+    assert!(piece_row(&stores[0], "t", "b2")?.pointers.len() >= 1, "after a drop: b2 points to a2");
+    check(&stores, "a trace that shares again", &[Text::phrase("samew3 samew4"), Text::words("samew9")])?;
     close(stores, dirs)
 }
 
@@ -566,8 +570,18 @@ fn the_parent_pattern() -> Result<()> {
     close(stores, dirs)
 }
 
-/// Row 2 after a reopen (the trace is not in the cache): an `upsert` of a span that owns pieces nothing points to (no
-/// rebuild: row 2 proves it), and of one whose piece a span points to (a rebuild).
+/// Every load refused (`testing::LOAD_LIMITS`: a projection of 1 byte) for a store opened in `f`: a trace that was
+/// not in the cache then does not share, as before gate 3d.
+fn refusing<T>(f: impl FnOnce() -> T) -> T {
+    testing::LOAD_LIMITS.set([0, 1, 0, 0]);
+    let r = f();
+    testing::LOAD_LIMITS.set([0; 4]);
+    r
+}
+
+/// Row 2 after a reopen (the trace is not in the cache, and its load is refused: a test hook): an `upsert` of a span
+/// that owns pieces nothing points to (no rebuild: row 2 proves it), and of one whose piece a span points to (a
+/// rebuild).
 #[test]
 fn row_2_after_a_reopen() -> Result<()> {
     let (stores, dirs) = two("row2", &manual())?;
@@ -576,7 +590,7 @@ fn row_2_after_a_reopen() -> Result<()> {
     let [x, y] = stores;
     x.close()?;
     y.close()?;
-    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    let stores = [refusing(|| Store::open(&dirs[0], Options { pieces: true, ..manual() }))?, Store::open(&dirs[1], manual())?];
     both(&stores, &[sp("t", "L", 1_200, "l again", "")], true)?;
     assert_eq!((testing::piece_counts(&stores[0])[18], testing::rebuild_counts(&stores[0])[1]), (1, 0), "row 2 proved: no rebuild");
     both(&stores, &[sp("t", "O", 1_000, "o again", "")], true)?;
@@ -965,8 +979,9 @@ fn a_text_is_not_kept_over_an_hour_line() -> Result<()> {
     close(stores, dirs)
 }
 
-/// 3.6, "when it does not apply": a trace that does not share (after a reopen it is not in the cache) writes whole
-/// texts, and an `upsert` with the same input keeps nothing (row 2 decides: a pointer in the index, one rebuild).
+/// 3.6, "when it does not apply": a trace that does not share (after a reopen it is not in the cache, and its load is
+/// refused: a test hook) writes whole texts, and an `upsert` with the same input keeps nothing (row 2 decides: a pointer
+/// in the index, one rebuild).
 #[test]
 fn a_trace_that_does_not_share_keeps_no_text() -> Result<()> {
     let (stores, dirs) = two("no-share-keep", &manual())?;
@@ -975,7 +990,7 @@ fn a_trace_that_does_not_share_keeps_no_text() -> Result<()> {
     let [x, y] = stores;
     x.close()?;
     y.close()?;
-    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], manual())?];
+    let stores = [refusing(|| Store::open(&dirs[0], Options { pieces: true, ..manual() }))?, Store::open(&dirs[1], manual())?];
     both(&stores, &[sp("t", "root", 1_000, &task, &words("done", 80)), sp("t", "late", HOUR + 1, &task, &words("late", 80))], true)?;
     let c = testing::piece_counts(&stores[0]);
     // the root's two texts go to its dirty hour (row 2 found the child's pointer); the new span of the next hour:
@@ -1061,5 +1076,333 @@ fn a_copy_that_differs_in_one_batch_is_not_kept() -> Result<()> {
     assert_eq!((c[20], c[22]), (0, 1), "the same hash, other bytes in one batch: not kept: {c:?}");
     assert_eq!(stores[0].get_span("t", "O")?.map(|s| s.input), Some(o2));
     check(&stores, "a copy that differs in one batch", &[Text::phrase("morew3 morew4"), Text::words("l0w1")])?;
+    close(stores, dirs)
+}
+
+// ---------- Gate 3d: a trace that was not in the cache learns its table again (D246 to D249, D280, D281) ----------
+
+/// Closes both stores and opens them again: the first with pieces and `opts`, the control with pieces off.
+fn reopen(stores: [Store; 2], dirs: &[std::path::PathBuf; 2], opts: &Options) -> Result<[Store; 2]> {
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    Ok([Store::open(&dirs[0], Options { pieces: true, ..opts.clone() })?, Store::open(&dirs[1], Options { pieces: false, ..opts.clone() })?])
+}
+
+/// Gate 3d: the calls of `row_2_after_a_reopen` with the load: the trace learns its table, so an `upsert` of a span
+/// nothing points to is proved by row 1 (no look in the index), and one whose piece a span points to is a hard case of
+/// row 1 (POINTED from the recipe of the other document): one rebuild.
+#[test]
+fn row_1_after_a_reopen_with_a_load() -> Result<()> {
+    let (stores, dirs) = two("row1-load", &manual())?;
+    let a = words("a", 300);
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &a, ""), sp("t", "L", 1_200, &words("l", 300), "")], false)?;
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "L", 1_200, "l again", "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[17], c[18], c[16], testing::rebuild_counts(&stores[0])[1]), (1, 0, 0, 0, 0), "loaded; row 1 proved L: {c:?}");
+    both(&stores, &[sp("t", "O", 1_000, "o again", "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 0, 1), "row 1 found P's pointer: one rebuild: {c:?}");
+    check(&stores, "row 1 after a load", &[Text::phrase("aw2 aw3"), Text::words("again")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d: the parent pattern over a reopen (a root and children that point to its input; close; the root again with
+/// the same input and an output): the trace loads, the input keeps its part, no hard case, no rebuild. Before gate 3d:
+/// row 2 found the children's pointers and rebuilt the hour. In hour 3: an identity made with another hour than the
+/// document's is no match.
+#[test]
+fn a_reopen_then_the_parent_pattern_keeps() -> Result<()> {
+    let (stores, dirs) = two("reopen-parent", &manual())?;
+    let task = words("task", 400);
+    // In hour 3, not 0: the identity of a loaded piece has the hour of its document (planted bug 4 of 3d).
+    let at = 3 * HOUR;
+    both(&stores, &[sp("t", "root", at + 1_000, &task, "")], true)?;
+    both(&stores, &(0..3).map(|i| sp("t", &format!("child{i}"), at + 1_100 + i, &format!("{task}{}", words(&format!("c{i}"), 50)), "")).collect::<Vec<_>>(), true)?;
+    let input = piece_row(&stores[0], "t", "root")?.texts[0].clone();
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "root", at + 1_000, &task, &words("done", 80))], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[20], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 1, 0, 0, 0), "loaded, kept, no hard case, no rebuild: {c:?}");
+    assert_eq!(piece_row(&stores[0], "t", "root")?.texts[0], input, "the input keeps its part");
+    check(&stores, "the parent pattern over a reopen", &[Text::phrase("taskw3 taskw4"), Text::words("c2w4"), Text::prefix("donew7")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d: a second import (every span of three chats upserted again with the same texts, in a new process): every
+/// trace loads, every text with own pieces is kept, no hour is rebuilt.
+#[test]
+fn a_second_import_rebuilds_no_hour() -> Result<()> {
+    let (stores, dirs) = two("second-import", &manual())?;
+    let spans: Vec<Span> = (0..3).flat_map(|t| chat(&format!("t{t}"), t * 1000, 8, 50)).collect();
+    both(&stores, &spans, true)?;
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &spans, true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[16], c[17], c[10], testing::rebuild_counts(&stores[0])[1]), (3, 0, 0, 0, 0), "three loads, no hard case, no whole text, no rebuild: {c:?}");
+    assert!(c[20] >= 20, "texts kept: {c:?}");
+    check(&stores, "a second import", &finds())?;
+    close(stores, dirs)
+}
+
+/// The re-check of 3c, item 1: a mixed hour. O owns pieces and P points to them (pieces on); then, with pieces OFF, a
+/// long text W is written whole in the same trace and hour; then pieces on again. The load must never make the hour
+/// PLAIN (`Tables::lose` proves a PLAIN hour with no look): an unchanged O keeps its text; a changed O is a hard case
+/// of row 1 (P points to it): one rebuild; O moved to the next hour loses its text in the old hour: one rebuild.
+#[test]
+fn a_mixed_hour_after_a_reopen() -> Result<()> {
+    for case in ["unchanged", "changed", "moved"] {
+        let tag = format!("mixed-{case}");
+        let (stores, dirs) = two(&tag, &manual())?;
+        let a = words("a", 900);
+        both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &format!("{a}{}", words("p", 30)), "")], false)?;
+        let [x, y] = stores;
+        x.close()?;
+        y.close()?;
+        // pieces OFF, also in a build with the feature `pieces-default` (where `manual()` has them on)
+        let off = [Store::open(&dirs[0], Options { pieces: false, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+        both(&off, &[sp("t", "W", 1_200, &words("w", 900), "")], false)?;
+        let stores = reopen(off, &dirs, &manual())?;
+        let (o, p, w) = (piece_row(&stores[0], "t", "O")?, piece_row(&stores[0], "t", "P")?, piece_row(&stores[0], "t", "W")?);
+        assert!(!o.texts[0].own.is_empty() && p.texts[0].has_recipe && whole(&w), "{tag}: O owns, P points, W is whole");
+        let (new, rebuilds, row1) = match case {
+            "unchanged" => (sp("t", "O", 1_000, &a, "an answer"), 0, 0),
+            "changed" => (sp("t", "O", 1_000, &words("b", 900), ""), 1, 1),
+            _ => (sp("t", "O", HOUR + 1_000, &a, ""), 1, 1),
+        };
+        both(&stores, &[new], true)?;
+        let c = testing::piece_counts(&stores[0]);
+        assert_eq!((c[24], c[16], testing::rebuild_counts(&stores[0])[1]), (1, row1, rebuilds), "{tag}: loaded, hard cases of row 1, rebuilds: {c:?}");
+        assert_eq!(c[20], (case == "unchanged") as u64, "{tag}: texts kept");
+        check(&stores, &tag, &[Text::phrase("aw3 aw4"), Text::words("ww7"), Text::prefix("pw2")])?;
+        close(stores, dirs)?;
+    }
+    Ok(())
+}
+
+/// Gate 3d, D281: an owner after its pointer in the order of the index. O (kept by an `upsert` with the same text, so
+/// its new document is the last) and P that points to it; a reopen: the load learns every identity before it reads a
+/// recipe. A new span Q with O's text points to O (the trace shares again), and a changed O is a hard case (POINTED
+/// from P and Q): one rebuild.
+#[test]
+fn an_owner_after_its_pointer_in_the_index() -> Result<()> {
+    let (stores, dirs) = two("owner-after", &manual())?;
+    let a = words("a", 900);
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &format!("{a}{}", words("p", 30)), "")], false)?;
+    both(&stores, &[sp("t", "O", 1_000, &a, "kept")], true)?;
+    assert_eq!(testing::piece_counts(&stores[0])[20], 1, "O kept: its new document is after P");
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "Q", 1_200, &format!("{a}{}", words("q", 30)), "")], false)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[25], c[26]), (1, 0, 0), "loaded: {c:?}");
+    assert!(!piece_row(&stores[0], "t", "Q")?.pointers.is_empty(), "Q points to O: the trace shares again");
+    both(&stores, &[sp("t", "O", 1_000, &words("b", 900), "")], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[16], testing::rebuild_counts(&stores[0])[1]), (1, 1), "a changed O: row 1, one rebuild");
+    check(&stores, "an owner after its pointer", &[Text::phrase("aw3 aw4"), Text::words("qw7"), Text::prefix("pw2")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D159 in a load: a pointer inside one document sets no POINTED. S's output repeats its input; a reopen;
+/// S again with a new input and the same output: the old input is proved (only S itself pointed to it), the output's
+/// trial fails (it named that input) and is planned again: no hard case, no rebuild.
+#[test]
+fn a_pointer_to_the_span_itself_loads_without_pointed() -> Result<()> {
+    let (stores, dirs) = two("self-load", &manual())?;
+    let (x, y) = (words("x", 900), words("y", 900));
+    let out = format!("{x}{}", words("s", 40));
+    both(&stores, &[sp("t", "S", 1_000, &x, &out)], true)?;
+    assert!(piece_row(&stores[0], "t", "S")?.texts[1].has_recipe, "the output points to the input of S");
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "S", 1_000, &y, &out)], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 0, 0, 0), "loaded; no hard case, no rebuild: {c:?}");
+    check(&stores, "a pointer to the span itself after a load", &[Text::phrase("xw3 xw4"), Text::words("yw7 sw3")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d: texts of pointers only load (no own value, a recipe). S owns x; U sends x (every piece a pointer to S);
+/// a reopen; V sends x again: it points to S (the loaded table); U again unchanged; then S changed: POINTED from U's
+/// and V's recipes: one rebuild.
+#[test]
+fn texts_of_pointers_only_load() -> Result<()> {
+    let (stores, dirs) = two("pointers-only-load", &manual())?;
+    let x = words("x", 900);
+    both(&stores, &[sp("t", "S", 1_000, &x, "")], false)?;
+    both(&stores, &[sp("t", "U", 1_100, &x, "")], false)?;
+    let u = piece_row(&stores[0], "t", "U")?;
+    assert!(u.texts[0].own.is_empty() && u.texts[0].has_recipe, "U is a text of pointers only");
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "V", 1_200, &x, ""), sp("t", "U", 1_100, &x, "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[26]), (1, 0), "loaded: {c:?}");
+    assert!(!piece_row(&stores[0], "t", "V")?.pointers.is_empty(), "V points to S");
+    both(&stores, &[sp("t", "S", 1_000, &words("z", 900), "")], true)?;
+    assert_eq!((testing::piece_counts(&stores[0])[16], testing::rebuild_counts(&stores[0])[1]), (1, 1), "a changed S: row 1, one rebuild");
+    check(&stores, "texts of pointers only", &[Text::phrase("xw3 xw4"), Text::words("zw7"), Text::prefix("xw89")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D248: a recipe over the limit of a load (a test hook: 1 number) refuses the load: the trace does not share
+/// in that commit (whole texts, row 2), and every read is the control's.
+#[test]
+fn a_large_recipe_is_refused() -> Result<()> {
+    let (stores, dirs) = two("large-recipe", &manual())?;
+    let spans = chat("t", 1_000, 6, 50);
+    both(&stores, &spans, true)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    testing::LOAD_LIMITS.set([1, 0, 0, 0]);
+    let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
+    testing::LOAD_LIMITS.set([0; 4]);
+    let stores = [opened?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "c00", 1_000, "the first call again", "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[25], c[17] + c[18]), (0, 1, 1), "refused over the recipe limit: row 2 decides: {c:?}");
+    check(&stores, "a large recipe", &finds())?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D248: own text over the limit of a load (a test hook: 100 bytes; the store's limit is 64 MiB) refuses
+/// the load at the first stored document that takes it over: the trace does not share in that commit (whole texts,
+/// row 2), and every read is the control's.
+#[test]
+fn own_text_over_its_limit_is_refused() -> Result<()> {
+    let (stores, dirs) = two("own-text-limit", &manual())?;
+    both(&stores, &chat("t", 1_000, 6, 50), true)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    testing::LOAD_LIMITS.set([0, 0, 100, 0]);
+    let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
+    testing::LOAD_LIMITS.set([0; 4]);
+    let stores = [opened?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "c00", 1_000, "the first call again", "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[25], c[27], c[17] + c[18]), (0, 1, 1, 1), "refused over the own text limit at the first document: row 2 decides: {c:?}");
+    check(&stores, "own text over the limit", &finds())?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D281: a load refused after entries were made (a test hook refuses after the first stored document: O's
+/// entries are made, P's recipe is not read, so no POINTED) leaves nothing: the trace does not share, a changed O is
+/// row 2 (P's pointer is in the index): one rebuild, and P reads right. A second write in a new commit is refused
+/// again; after a reopen with no hook the trace loads (and L, written whole while it was refused, is planned again).
+#[test]
+fn a_refused_load_leaves_nothing() -> Result<()> {
+    let (stores, dirs) = two("refused-load", &manual())?;
+    let a = words("a", 900);
+    let p = format!("{a}{}", words("p", 30));
+    // L in the next hour: the rebuild of O's hour does not make it whole, so the next load reads it again.
+    both(&stores, &[sp("t", "O", 1_000, &a, ""), sp("t", "P", 1_100, &p, ""), sp("t", "L", HOUR + 1_200, &words("l", 900), "")], false)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    testing::LOAD_LIMITS.set([0, 0, 0, 1]);
+    let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
+    testing::LOAD_LIMITS.set([0; 4]);
+    let stores = [opened?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "O", 1_000, &words("b", 900), "")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[26], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (0, 1, 0, 1, 1), "refused: row 2, one rebuild: {c:?}");
+    assert_eq!(stores[0].get_span("t", "P")?.map(|s| s.input), Some(p.clone()));
+    both(&stores, &[sp("t", "L", HOUR + 1_200, &words("l", 900), "again")], true)?;
+    assert_eq!(testing::piece_counts(&stores[0])[26], 2, "refused again in the next commit");
+    check(&stores, "a refused load", &[Text::phrase("aw3 aw4"), Text::words("bw7"), Text::prefix("pw2")])?;
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "L", HOUR + 1_200, &words("l", 900), "a third time")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    // L was written whole while its loads were refused: nothing of it to keep; now it is planned again, not whole
+    assert_eq!((c[24], c[26], c[10]), (1, 0, 0), "no hook: loaded, L planned: {c:?}");
+    assert!(c[0] >= 1, "L planned: {c:?}");
+    check(&stores, "after the refused loads", &[Text::phrase("aw3 aw4"), Text::words("bw7"), Text::prefix("pw2")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D248: a trace with more own pieces than the table limit (a test hook: 4) is not loaded.
+#[test]
+fn a_trace_over_the_table_limit_is_not_loaded() -> Result<()> {
+    let (stores, dirs) = two("load-table-limit", &manual())?;
+    both(&stores, &[sp("t", "O", 1_000, &words("a", 2000), ""), sp("t", "P", 1_100, &words("b", 2000), "")], false)?;
+    let [x, y] = stores;
+    x.close()?;
+    y.close()?;
+    testing::TABLE_LIMIT.set(4);
+    let opened = Store::open(&dirs[0], Options { pieces: true, ..manual() });
+    testing::TABLE_LIMIT.set(0);
+    let stores = [opened?, Store::open(&dirs[1], manual())?];
+    both(&stores, &[sp("t", "Q", 1_200, &words("a", 2000), "")], false)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[25], c[10]), (0, 1, 1), "over the table limit: not loaded, Q written whole: {c:?}");
+    check(&stores, "over the table limit", &[Text::phrase("aw3 aw4"), Text::words("bw7")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D248: many traces under a small weighted cache (8): they load, leave the cache at the commits and load
+/// again; every read and the invariants hold after each commit.
+#[test]
+fn many_traces_under_a_small_weighted_cache() -> Result<()> {
+    let opts = Options { trace_cache_spans: 8, ..manual() };
+    let (stores, dirs) = two("small-cache-load", &opts)?;
+    let traces: Vec<Vec<Span>> = (0..6).map(|t| chat(&format!("t{t}"), t * 1000, 3, 50)).collect();
+    for spans in &traces {
+        both(&stores, spans, true)?;
+    }
+    let stores = reopen(stores, &dirs, &opts)?;
+    for round in 0..2 {
+        for spans in &traces {
+            both(&stores, &spans[..1], true)?;
+            invariants::check(&stores[0]).map_err(|e| Error::InvalidQuery(format!("round {round}: {e}")))?;
+        }
+    }
+    let c = testing::piece_counts(&stores[0]);
+    assert!(c[24] >= 6, "every trace loaded at least once: {c:?}");
+    check(&stores, "a small weighted cache", &finds())?;
+    close(stores, dirs)
+}
+
+/// Gate 3d: a trace that left the cache (other traces pushed it out) loads again at its next write: an `upsert` of a
+/// pointed owner with the same text keeps it, no rebuild.
+#[test]
+fn a_trace_that_left_the_cache_loads_again() -> Result<()> {
+    let opts = Options { trace_cache_spans: 8, ..manual() };
+    let (stores, dirs) = two("left-cache-load", &opts)?;
+    let a = words("a", 900);
+    both(&stores, &[sp("a", "O", 1_000, &a, ""), sp("a", "P", 1_100, &format!("{a}{}", words("p", 30)), "")], false)?;
+    for t in 0..4 {
+        both(&stores, &(0..4).map(|i| sp(&format!("x{t}"), &format!("s{i}"), 2_000 + i, &words(&format!("x{t}s{i}"), 100), "")).collect::<Vec<_>>(), false)?;
+    }
+    both(&stores, &[sp("a", "O", 1_000, &a, "an answer")], true)?;
+    let c = testing::piece_counts(&stores[0]);
+    assert_eq!((c[24], c[20], c[16], c[17], testing::rebuild_counts(&stores[0])[1]), (1, 1, 0, 0, 0), "loaded again, kept, no rebuild: {c:?}");
+    check(&stores, "a trace that left the cache", &[Text::phrase("aw3 aw4"), Text::words("answer"), Text::prefix("pw2")])?;
+    close(stores, dirs)
+}
+
+/// Gate 3d, D247 (planted bug 3 of 3d): GLUED of a loaded table comes from the gap bits. One long text L, cut into
+/// pieces q0, q1, ...: E sends q3 q4 q5; O sends q0 .. q8, so its own pieces are q0 q1 q2 and q6 q7 q8 with numbers that
+/// follow each other and a GAP between q2 and q6 (q3 q4 q5 are pointers to E). After a reopen (the load) N sends q2 q6:
+/// two pointers whose numbers follow each other, NOT a glued pair (a gap was between them in O): N's document must
+/// have the stitch of that seam (I3).
+#[test]
+fn a_loaded_gap_is_no_glued_pair() -> Result<()> {
+    let l: String = (0..6000).map(|i| format!("gw{} ", i * 7919 % 10007)).collect();
+    let q = cut_pieces(&l);
+    assert!(q.len() >= 10, "{} pieces", q.len());
+    let (e, o, n) = (q[3..6].concat(), q[..9].concat(), format!("{}{}", q[2], q[6]));
+    assert!(cut_pieces(&e) == q[3..6] && cut_pieces(&o) == q[..9] && cut_pieces(&n) == [q[2].clone(), q[6].clone()], "the cuts of E, O and N are pieces of L");
+    let (stores, dirs) = two("loaded-gap", &manual())?;
+    both(&stores, &[sp("t", "E", 1_000, &e, "")], false)?;
+    both(&stores, &[sp("t", "O", 1_100, &o, "")], false)?;
+    let row = piece_row(&stores[0], "t", "O")?;
+    assert!(row.texts[0].own.len() == 6 && row.texts[0].ends.iter().filter(|e| e.1).count() == 1, "O: six own pieces, one gap");
+    let stores = reopen(stores, &dirs, &manual())?;
+    both(&stores, &[sp("t", "N", 1_200, &n, "")], false)?;
+    assert_eq!(testing::piece_counts(&stores[0])[24], 1, "loaded");
+    let row = piece_row(&stores[0], "t", "N")?;
+    assert!(row.texts[0].own.is_empty() && row.texts[0].recipe.windows(2).any(|w| w[1] == w[0] + 1), "N: two pointers whose numbers follow each other");
+    let seen = check(&stores, "a loaded gap", &[Text::phrase(&format!("{} {}", q[2].split_whitespace().last().unwrap(), q[6].split_whitespace().next().unwrap()))])?;
+    assert!(seen[4] >= 1, "N has the stitch of its seam: {seen:?}");
     close(stores, dirs)
 }
