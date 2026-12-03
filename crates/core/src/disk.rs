@@ -8,6 +8,7 @@
 //! DISK_STORE=<a COPY of a store> cargo test --release -p magpiedb --lib disk::merge_one -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::reindex -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::docs -- --ignored --nocapture
+//! DISK_STORE=<store> DISK_WORK=<new folder> cargo test --release -p magpiedb --lib disk::keys -- --ignored --nocapture
 //! DISK_STORE=<store> DISK_WORD=<word> [DISK_BLOCKS=16384,262144,1048576] [DISK_OUT=<file>] cargo test --release -p magpiedb --lib disk::page -- --ignored --nocapture
 //! ```
 
@@ -389,6 +390,36 @@ fn docs() {
         }
         w.flush().unwrap();
     }
+}
+
+/// `DISK_STORE=<store> DISK_WORK=<folder>`: the trace-hour of every document of the span index, for the offline
+/// dictionary test on the REAL doc store blocks (F73, `results/dict-levels/dict_levels.py`, which reads the blocks
+/// from the `.store` files itself). Writes `<work>/spans.keys`, numbers only: for each segment its id (u8 length,
+/// then the 32 hex characters of the `.store` file name) and max_doc (u32 LE), then for each document 0..max_doc a u8
+/// (1 = deleted), the trace number (u64 LE, `u64::MAX` for none) and the hour of its start (i64 LE, `i64::MIN`).
+#[test]
+#[ignore]
+fn keys() {
+    let (_, st) = open();
+    let work = env("DISK_WORK");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut w = io::BufWriter::new(std::fs::File::create(Path::new(&work).join("spans.keys")).unwrap());
+    for seg in st.searcher().segment_readers() {
+        let id = seg.segment_id().uuid_string();
+        w.write_all(&[id.len() as u8]).unwrap();
+        w.write_all(id.as_bytes()).unwrap();
+        w.write_all(&seg.max_doc().to_le_bytes()).unwrap();
+        let num = seg.fast_fields().u64(f::TRACE_NUM).ok();
+        let at = seg.fast_fields().i64(f::STARTED_AT).ok();
+        for doc in 0..seg.max_doc() {
+            let num = num.as_ref().and_then(|c| c.first(doc)).unwrap_or(u64::MAX);
+            let hour = at.as_ref().and_then(|c| c.first(doc)).map_or(i64::MIN, |t| t.div_euclid(3_600_000));
+            w.write_all(&[seg.is_deleted(doc) as u8]).unwrap();
+            w.write_all(&num.to_le_bytes()).unwrap();
+            w.write_all(&hour.to_le_bytes()).unwrap();
+        }
+    }
+    w.flush().unwrap();
 }
 
 /// The blocks of the live documents of one segment, by Tantivy's rule (as `Blocks`): for each document, in order,
