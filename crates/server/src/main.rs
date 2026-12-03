@@ -37,8 +37,9 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--body-timeout 60s]           a request body must arrive in this time after its headers (HTTP: 408; gRPC: the
                                  whole export, CANCELLED)
   [--max-connections 1024]       connections at a time, on each port; the next one waits until one closes
-  [--grpc-max-connection-age 10m]  a gRPC connection is closed after this time; clients open a new one (a gRPC
-                                 connection must send its first byte within --header-timeout)
+  [--grpc-max-connection-age 10m]  a gRPC connection is asked to close (GOAWAY) after this time; the requests in
+                                 progress end, clients open a new one (a gRPC connection must send its first
+                                 request within --header-timeout)
   [--allowed-host <name>]        answer requests sent to this host name too (Host, gRPC :authority); again for
                                  more. With no keys on a loopback address the server answers only to localhost
                                  and loopback addresses; this flag turns that check on for any address (README:
@@ -813,20 +814,21 @@ async fn main() -> ExitCode {
         r.map_err(|e| format!("HTTP server: {e}"))
     };
     let grpc_run = async {
-        let mut builder = serve::grpc(a.body_timeout, a.grpc_max_age);
-        if let Some(config) = grpc_tls {
-            builder = match builder.tls_config(config) {
-                Ok(b) => b,
-                Err(e) => {
-                    tx.send_replace(true);
-                    return Err(format!("gRPC server: TLS: {e}"));
+        // Our own HTTP/2 connections (D270, `serve::grpc`): a graceful age, and a deadline for the first request.
+        let router = tonic::service::Routes::new(grpc_srv.grpc()).prepare().into_axum_router();
+        let r = match grpc_tls {
+            None => {
+                serve::grpc(serve::Capped::new(grpc, a.max_connections), router, a.header_timeout, a.grpc_max_age, stopped()).await;
+                Ok(())
+            }
+            Some(config) => match TlsListener::capped(grpc, config, a.max_connections) {
+                Ok(l) => {
+                    serve::grpc(l, router, a.header_timeout, a.grpc_max_age, stopped()).await;
+                    Ok(())
                 }
-            };
-        }
-        let r = builder
-            .add_service(grpc_srv.grpc())
-            .serve_with_incoming_shutdown(serve::grpc_incoming(grpc, a.max_connections, a.header_timeout), stopped())
-            .await;
+                Err(e) => Err(e),
+            },
+        };
         tx.send_replace(true);
         r.map_err(|e| format!("gRPC server: {e}"))
     };

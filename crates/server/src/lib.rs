@@ -615,12 +615,21 @@ impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>> f
         std::task::Poll::Ready(Ok(())) // the generated server is always ready
     }
 
+    /// The door, then the export, within `--body-timeout` (D270): else DEADLINE_EXCEEDED, which OTLP clients send
+    /// again. A write that has begun still runs to its end (its place is in its task).
     fn call(&mut self, req: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
         let (srv, mut inner) = (self.srv.clone(), self.inner.clone());
         Box::pin(async move {
-            match srv.grpc_door(req).await {
-                Ok(req) => tonic::codegen::Service::call(&mut inner, req).await,
-                Err(refused) => Ok(refused),
+            let t = srv.body_timeout;
+            let work = async {
+                match srv.grpc_door(req).await {
+                    Ok(req) => tonic::codegen::Service::call(&mut inner, req).await,
+                    Err(refused) => Ok(refused),
+                }
+            };
+            match tokio::time::timeout(t, work).await {
+                Ok(answer) => answer,
+                Err(_) => Ok(tonic::Status::deadline_exceeded(format!("TIMEOUT: the export did not end within {t:?} (--body-timeout)")).into_http()),
             }
         })
     }

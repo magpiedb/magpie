@@ -979,3 +979,37 @@ fn the_allocator_keeps_a_freed_long_list() {
         }
     }
 }
+
+/// The age of a gRPC connection closes it gracefully (item 4 of the second review; D270): an export in progress at
+/// that moment ends, and is written. Here the age is 1 s and the export's message arrives at 2.5 s. Before: tonic
+/// closed the connection by force at the age and 1 s, with no GOAWAY, and the client got UNKNOWN "transport error",
+/// which the OTLP spec says not to send again: the batch was lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_export_in_progress_outlives_the_connection_age() {
+    use prost::Message;
+    let dir = temp("grpc-age");
+    let bin = start(&dir.join("store"), &["--grpc-max-connection-age", "1s", "--durability", "os"]);
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{}", bin.grpc)).unwrap().connect().await.unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    let msg = otlp_proto(1, 1, "").encode_to_vec();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        tx.send(msg).await.unwrap();
+    });
+    let mut grpc_client = tonic::client::Grpc::new(channel.clone());
+    grpc_client.ready().await.unwrap();
+    let r = grpc_client
+        .client_streaming(tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(rx)), axum::http::uri::PathAndQuery::from_static(EXPORT), Raw)
+        .await;
+    assert!(r.is_ok(), "the export in progress at the age: {:?}", r.err());
+    // The channel opens a new connection by itself: the next export is taken too.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    raw_export(channel, None, otlp_proto(2, 1, "").encode_to_vec(), false).await.unwrap();
+    // Both are in the store.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let (code, out) = http1(bin.http, "POST", "/v1/count", &["host: 127.0.0.1", "content-type: application/json"], "{}");
+    assert_eq!(code, 200, "{out}");
+    assert!(out.contains(r#"{"count":2}"#), "{out}");
+    drop(bin);
+    std::fs::remove_dir_all(dir).unwrap();
+}

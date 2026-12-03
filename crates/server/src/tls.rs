@@ -1,5 +1,5 @@
-//! TLS on both ports (ANU-52): rustls with the ring crypto provider. gRPC uses tonic's own TLS; HTTP uses
-//! `TlsListener`, which does the TLS handshakes and hands the connections to `axum::serve`.
+//! TLS on both ports (ANU-52): rustls with the ring crypto provider. Both ports use `TlsListener`, which does the
+//! TLS handshakes (10 s at most) and hands the connections to `serve::http` (ALPN `http/1.1`) or `serve::grpc` (`h2`).
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -13,8 +13,6 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
-use tonic::transport::{Identity, ServerTlsConfig};
-
 use crate::serve::Held;
 
 /// A client that has not finished its TLS handshake in this time is dropped.
@@ -23,7 +21,8 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// The TLS settings of both ports, from one certificate chain and its private key (PEM files).
 pub struct Tls {
     pub http: Arc<ServerConfig>,
-    pub grpc: ServerTlsConfig,
+    /// The gRPC port: the same certificate, ALPN `h2` (served by `serve::grpc` through a `TlsListener`).
+    pub grpc: Arc<ServerConfig>,
 }
 
 /// Reads the certificate chain (`cert`: the server's certificate first) and the private key, both PEM.
@@ -38,10 +37,10 @@ pub fn load(cert: &Path, key: &Path) -> Result<Tls, String> {
     }
     let private = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| format!("{}: no private key: {e}", key.display()))?;
     let mut http = ServerConfig::builder().with_no_client_auth().with_single_cert(chain, private).map_err(|e| format!("TLS: {e}"))?;
+    let mut grpc = http.clone();
     http.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let grpc = ServerTlsConfig::new().identity(Identity::from_pem(cert_pem, key_pem)).timeout(HANDSHAKE);
-    tonic::transport::Server::builder().tls_config(grpc.clone()).map_err(|e| format!("TLS for gRPC: {e}"))?; // fails now, not at serve
-    Ok(Tls { http: Arc::new(http), grpc })
+    grpc.alpn_protocols = vec![b"h2".to_vec()];
+    Ok(Tls { http: Arc::new(http), grpc: Arc::new(grpc) })
 }
 
 /// A TCP listener whose connections are TLS. Handshakes run in their own tasks, so a slow client does not hold up

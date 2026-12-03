@@ -3,8 +3,8 @@
 //! `axum::serve` builds its HTTP connections with no timer, and hyper has no header deadline without one; tonic has
 //! no request deadline unless it is given one. So: HTTP connections are served here, with hyper's header deadline
 //! (`--header-timeout`: the headers of each request, and the wait of an idle keep-alive connection for its next
-//! one); a body has `--body-timeout` (`Server::body`); gRPC has a deadline for the first byte of a connection, a
-//! request deadline, keep-alive pings and a maximum connection age (`grpc_incoming`, `grpc`). Each port holds at most `--max-connections` connections: the next one waits in the
+//! one); a body has `--body-timeout` (`Server::body`); gRPC has a deadline for the first request of a connection,
+//! a request deadline (the door's), keep-alive pings and a graceful maximum connection age (`grpc`). Each port holds at most `--max-connections` connections: the next one waits in the
 //! kernel's queue until one closes. With TLS, a connection counts from its first byte (`tls::TlsListener`).
 
 use std::net::SocketAddr;
@@ -16,7 +16,7 @@ use std::time::Duration;
 use axum::Router;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 /// `--header-timeout`, `--body-timeout`, `--max-connections`, `--grpc-max-connection-age`: the defaults.
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -150,43 +150,69 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, hea
     done_tx.closed().await;
 }
 
-/// The connections of the gRPC port, each holding a place among `max`, for `serve_with_incoming_shutdown`. A
-/// connection that sends no byte in `first_byte` is dropped before tonic sees it: hyper waits for the HTTP/2 preface
-/// with no deadline, and a graceful close does not end that wait. The accept loop ends when tonic drops the stream
-/// (at shutdown), and the port closes with it.
-pub fn grpc_incoming(tcp: TcpListener, max: usize, first_byte: Duration) -> tokio_stream::wrappers::ReceiverStream<std::io::Result<Held<TcpStream>>> {
-    let (tx, rx) = mpsc::channel(1);
-    let places = Arc::new(Semaphore::new(max));
-    tokio::spawn(async move {
-        loop {
-            let conn = tokio::select! {
-                c = accept(&tcp, &places) => c.0,
-                _ = tx.closed() => return,
-            };
-            let tx = tx.clone();
-            tokio::spawn(async move {
-                // `peek`: a byte that is there, left for hyper (`readable` can be ready with no byte).
-                if tokio::time::timeout(first_byte, conn.io.peek(&mut [0u8; 1])).await.is_ok_and(|r| r.is_ok_and(|n| n > 0)) {
-                    let _ = tx.send(Ok(conn)).await;
+/// Serves the gRPC `router` (HTTP/2) on `listener` (`Capped`, or `tls::TlsListener` with ALPN `h2`) until `stop`
+/// (D270). tonic's own server is not used: with a grace time it closes a connection at its age by force, with no
+/// GOAWAY, and a client then gets UNKNOWN, which the OTLP spec says not to send again; without one it asks hyper to
+/// close gracefully, and hyper never ends a connection that sent half of its HTTP/2 preface. Here a connection that
+/// has sent no request in `first_request` is dropped (it has nothing in flight); one that has is closed gracefully
+/// (GOAWAY: the requests in progress end) at its age and at `stop`. A quiet connection is pinged, and closed when it
+/// does not answer. The deadline of a request is the door's (`Grpc`).
+pub async fn grpc<L: axum::serve::Listener>(mut listener: L, router: Router, first_request: Duration, max_age: Duration, stop: impl std::future::Future<Output = ()>) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let (done_tx, done_rx) = watch::channel(());
+    tokio::pin!(stop);
+    loop {
+        let (io, _) = tokio::select! {
+            c = listener.accept() => c,
+            () = &mut stop => break,
+        };
+        let served = Arc::new(AtomicBool::new(false));
+        let svc = {
+            let (inner, served) = (hyper_util::service::TowerToHyperService::new(router.clone()), served.clone());
+            hyper::service::service_fn(move |req| {
+                served.store(true, Relaxed);
+                hyper::service::Service::call(&inner, req)
+            })
+        };
+        let (mut stop_rx, done) = (stop_rx.clone(), done_rx.clone());
+        tokio::spawn(async move {
+            let _done = done;
+            let mut builder = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
+            builder.timer(hyper_util::rt::TokioTimer::new()).keep_alive_interval(PING_EVERY).keep_alive_timeout(PING_TIMEOUT);
+            let conn = builder.serve_connection(hyper_util::rt::TokioIo::new(io), svc);
+            let (first, age) = (tokio::time::sleep(first_request), tokio::time::sleep(max_age));
+            tokio::pin!(conn, first, age);
+            let (mut checked, mut closing) = (false, false);
+            loop {
+                tokio::select! {
+                    _ = conn.as_mut() => break,
+                    () = &mut first, if !checked => {
+                        checked = true;
+                        if !served.load(Relaxed) {
+                            break;
+                        }
+                    }
+                    () = &mut age, if !closing => {
+                        if !served.load(Relaxed) {
+                            break;
+                        }
+                        closing = true;
+                        conn.as_mut().graceful_shutdown();
+                    }
+                    () = async { drop(stop_rx.wait_for(|s| *s).await) }, if !closing => {
+                        if !served.load(Relaxed) {
+                            break;
+                        }
+                        closing = true;
+                        conn.as_mut().graceful_shutdown();
+                    }
                 }
-            });
-        }
-    });
-    tokio_stream::wrappers::ReceiverStream::new(rx)
-}
-
-/// The gRPC server's deadlines: a request (its body, its wait for a place and its write) ends within
-/// `request_timeout` (tonic answers CANCELLED, which OTLP clients send again); a quiet connection is pinged and
-/// closed when it does not answer; and every connection is closed after `max_age` (and 1 s), so none keeps its
-/// place forever, also one that sent half a preface. With a grace time, tonic 0.14.9 closes at `max_age` + grace
-/// and sends no GOAWAY first (`connection_timeout_future`); without one, it asks hyper to close gracefully, and
-/// hyper does not end a connection that never finished its preface. A request in progress at that moment fails with
-/// a transport error, which OTLP clients send again; its write still runs to its end (the place is in the task).
-pub fn grpc(request_timeout: Duration, max_age: Duration) -> tonic::transport::Server {
-    tonic::transport::Server::builder()
-        .timeout(request_timeout)
-        .http2_keepalive_interval(Some(PING_EVERY))
-        .http2_keepalive_timeout(Some(PING_TIMEOUT))
-        .max_connection_age(max_age)
-        .max_connection_age_grace(Duration::from_secs(1))
+            }
+        });
+    }
+    drop(listener);
+    stop_tx.send_replace(true);
+    drop(done_rx);
+    done_tx.closed().await;
 }
