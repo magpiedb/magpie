@@ -3,8 +3,17 @@
 # own config/quickwit.yaml at v0.9.3.
 version: 0.8
 searcher:
+  # Answer and intermediate-result caches off (ANU-70): a warm run must compute its answer again. Both keys are the
+  # aliases of searcher.partial_request_cache and searcher.predicate_cache; a plain size is read as the capacity
+  # (quickwit/quickwit-config/src/node_config/mod.rs at v0.9.3). A capacity of 0 stores nothing: the LRU refuses
+  # every entry larger than the capacity (quickwit/quickwit-storage/src/cache/base_cache.rs).
   # The partial request cache keeps the leaf results of a request per split ("Cache intermediate state for a request,
   # possibly making subsequent requests faster. It can be disabled by setting the size to `0`." default 64M,
-  # https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md). Off: a warm run must
-  # compute its answer again (ANU-70). Fast-field, split-footer and predicate caches stay on (data caches).
+  # https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md).
   partial_request_cache_capacity: "0"
+  # The predicate cache keeps, per split and serialized query AST, the set of documents that matched (a HitSet), and
+  # the next search of the same predicate reads that set instead of the index: an intermediate-result cache, not a
+  # data cache. Default 256 MB (quickwit/quickwit-search/src/leaf_cache.rs PredicateCacheImpl, node_config/mod.rs at
+  # v0.9.3). Every entry holds at least a 32-byte segment id, so capacity 0 admits none.
+  predicate_cache_capacity: "0"
+  # Fast-field and split-footer caches stay on (data caches).

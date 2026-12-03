@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
+import { snapshot, diskFields, namedFiles, filesUnder, variantPaths } from '../fair-disk.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
 const VARIANTS = ['mastra', 'textindex', 'textindex-pos'];
@@ -19,8 +20,8 @@ const dataDir = path.join(ROOT, 'data', profile);
 const ndjson = path.join(dataDir, 'spans.ndjson');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
-const dataRoot = path.join(import.meta.dirname, '.data'); // bind mount of /var/lib/clickhouse (run.sh)
-const stateFile = path.join(dataRoot, `ingest-${variant}-${profile}.json`);
+// The store of this variant (run.sh): lib/ = /var/lib/clickhouse, log/ = /var/log/clickhouse-server. The state file is outside it.
+const { store, state: stateFile } = variantPaths(import.meta.dirname, profile, variant);
 const DB = 'tracestore';
 const url = process.env.CH_URL ?? 'http://localhost:18123';
 
@@ -115,21 +116,51 @@ async function ingest() {
     WHERE active AND database = '${DB}' GROUP BY table`);
   const idx = await rows(`SELECT table, name, sum(data_compressed_bytes) b FROM system.data_skipping_indices
     WHERE database = '${DB}' GROUP BY table, name`);
-  const disk_bytes = parts.reduce((s, p) => s + Number(p.b), 0);
+  const disk_bytes = parts.reduce((s, p) => s + Number(p.b), 0); // the legacy disk_bytes, as before
   const spanRows = Number(parts.find(p => p.table === 'mastra_span_events')?.r ?? 0);
   if (spanRows !== truth.spans) throw new Error(`ingested ${spanRows} spans, truth says ${truth.spans}`);
-  // store: every file of the server's data path (run.sh empties it before the run) minus the parts of the server's own
-  // log tables (database system: query_log, trace_log, ...), which are not part of this store. It keeps the inactive
-  // parts that OPTIMIZE left (removed after old_parts_lifetime), metadata and the store/ directories.
-  const [sys] = await rows(`SELECT sum(bytes_on_disk) b FROM system.parts WHERE database = 'system'`);
-  // data/ is skipped: in an Atomic database (the default) data/<db>/<table> is only a symlink to store/<uuid>, and pathBytes
-  // follows symlinks, so counting it would count every table twice.
-  const store_bytes = fs.readdirSync(dataRoot).filter(e => e !== 'data').reduce((n, e) => n + pathBytes(path.join(dataRoot, e)), 0) - Number(sys?.b ?? 0);
-  const state = { ingest_seconds, ingest_spans_per_sec: Math.round(truth.spans / ingest_seconds), disk_bytes, store_bytes,
-    raw_bytes: fs.statSync(ndjson).size, parts, skip_indexes: idx };
+  // The disk inventory after the load (OPTIMIZE FINAL done), before any query (bench/fair-disk.mjs).
+  const after_load = await settledSnapshot('after-load');
+  const state = { ingest_seconds, ingest_spans_per_sec: Math.round(truth.spans / ingest_seconds), disk_bytes,
+    raw_bytes: fs.statSync(ndjson).size, parts, skip_indexes: idx, after_load };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
-  console.log(JSON.stringify(state));
+  const { folder_file_bytes: W, folder_allocated_bytes: A, published_file_bytes: L } = after_load;
+  console.log(JSON.stringify({ ingest_seconds, disk_bytes, W: W.bytes, A: A.bytes, L: L.bytes, problems: after_load.problems }));
 }
+
+// ---- Disk (bench/fair-disk.mjs): W and A of the store's one root, L from the catalog ----
+// W by kind, paths relative to the store. lib/store/<3>/<uuid>/ holds every table's parts (the server's own system log tables
+// too: they are data of this folder) and the Atomic databases' .sql files; data/<db>/<table> and metadata/<db> are symlinks into
+// store/ (DatabaseAtomic::tryCreateSymlink), counted once there. Inactive parts that OPTIMIZE left stay in W until
+// old_parts_lifetime ends: no regex can tell them, so they count as data.
+const RULES = [[/^log\//, 'logs'], [/^lib\/tmp\//, 'temp'], [/\/(detached|delete_tmp_[^/]*)\//, 'trash'], [/\/tmp_[^/]*\//, 'temp'],
+  [/^lib\/store\/.*\.sql$/, 'metadata'], [/^lib\/store\//, 'data'], [/^lib\//, 'metadata']];
+const LINKS = [['/var/lib/clickhouse', path.join(store, 'lib')]]; // the server writes absolute links (container paths)
+const BOUNDARY = 'one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the ' +
+  "image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.";
+// L: every regular file under the ACTIVE part folders of the tracestore tables (system.parts.path, a container path mapped to the
+// host side of the bind mount; columns in src/Storages/System/StorageSystemParts.cpp at v26.10.3.7-stable), each inode once. sum(bytes_on_disk) of
+// the same parts is the cross-check. The part list is read before and after the walk: a change makes the walk run again.
+const readPublished = async () => {
+  const ps = await rows(`SELECT path, bytes_on_disk b FROM system.parts WHERE active AND database = '${DB}' ORDER BY path`);
+  if (!ps.length) throw new Error('no active parts in system.parts');
+  const dirs = ps.map(p => {
+    if (!p.path.startsWith('/var/lib/clickhouse/')) throw new Error(`part path outside /var/lib/clickhouse: ${p.path}`);
+    return path.join(store, 'lib', p.path.slice('/var/lib/clickhouse/'.length));
+  });
+  const { bytes, files } = namedFiles(filesUnder(dirs));
+  return { key: ps.map(p => p.path).join(), published: { bytes, files, exact: true,
+    method: `st_size of every regular file under the ${ps.length} active part folders of database ${DB} (system.parts.path, mapped to the host), each inode once`,
+    cross_check: { system_parts_bytes_on_disk: ps.reduce((s, p) => s + Number(p.b), 0), parts: ps.length } } };
+};
+const settledSnapshot = async phase => {
+  for (let i = 0; i < 3; i++) {
+    const a = await readPublished();
+    const snap = snapshot({ phase, roots: [store], rules: RULES, linkMap: LINKS, published: a.published, boundary: BOUNDARY });
+    if ((await readPublished()).key === a.key) return snap;
+  }
+  throw new Error('the active parts changed during each of 3 disk inventories');
+};
 
 async function rows(query, query_params) {
   const rs = await ch.query({ query, query_params, format: 'JSONEachRow' });
@@ -236,10 +267,15 @@ const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length
 const r2 = x => Math.round(x * 100) / 100;
 
 async function query() {
-  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  if (!process.env.LANE_FILE) throw new Error('LANE_FILE is not set: run bench/clickhouse/run.sh (bench/lane.sh)');
+  const { after_load, ...state } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   const version = (await rows('SELECT version() v'))[0].v;
-  // Proof of the settings in effect (read with the same client settings as the queries).
-  const eff = Object.fromEntries((await rows(`SELECT name, value FROM system.settings WHERE name IN ('use_query_cache', 'use_query_condition_cache')`)).map(r => [r.name, r.value]));
+  // The answer caches must be off in THIS session before the first timed query: system.settings read with the same client
+  // settings as the queries (a Bool setting reads '0'/'1': SettingFieldNumber<bool>::toString, src/Core/SettingsFields.cpp at
+  // v26.10.3.7-stable). A mismatch throws: the run fails before timing (bench/fair.mjs checkSettings).
+  const eff = checkSettings({ use_query_cache: 0, use_query_condition_cache: 0 },
+    Object.fromEntries((await rows(`SELECT name, value FROM system.settings WHERE name IN ('use_query_cache', 'use_query_condition_cache')`)).map(r => [r.name, r.value])),
+    'clickhouse system.settings in the query session');
   const mt = Object.fromEntries((await rows(`SELECT name, value FROM system.merge_tree_settings WHERE name IN ('fsync_after_insert', 'fsync_part_directory')`)).map(r => [r.name, r.value]));
   const queries = {};
   for (const [id, q] of Object.entries(QUERIES)) {
@@ -269,8 +305,17 @@ async function query() {
     queries[id] = { ok: errs.length === 0 && times.length === 8, cold_ms: r2(times[0] ?? 0), warm_ms: times.slice(1).map(r2), note: notes.join('. ') };
     console.log(id, queries[id].ok ? 'ok' : 'FAIL', 'cold', queries[id].cold_ms, 'warm median', r2(median(times.slice(1)) || 0), errs[0] ?? '');
   }
+  // The cache counters of the server since its restart: with the two settings at 0 none of them moves, not even a miss (the
+  // events are "Only updated for SELECT queries with SETTING use_query_cache = 1" / "use_query_condition_cache = 1":
+  // src/Common/ProfileEvents.cpp at v26.10.3.7-stable). A row that is missing in system.events was never counted: 0.
+  const EVENTS = ['QueryCacheHits', 'QueryCacheMisses', 'QueryConditionCacheHits', 'QueryConditionCacheMisses'];
+  const ev = Object.fromEntries((await rows(`SELECT event, value FROM system.events WHERE event IN (${EVENTS.map(e => `'${e}'`).join(', ')})`)).map(r => [r.event, Number(r.value)]));
+  const events = checkSettings(Object.fromEntries(EVENTS.map(e => [e, 0])), Object.fromEntries(EVENTS.map(e => [e, ev[e] ?? 0])), 'clickhouse system.events after the queries');
+  const after_queries = snapshot({ phase: 'after-queries', roots: [store], rules: RULES, linkMap: LINKS,
+    published: { bytes: null, reason: 'not measured after the queries' }, boundary: BOUNDARY });
   const settings = [
-    `docker clickhouse/clickhouse-server:${version}, --memory 6g (Docker Desktop has 8.3 GB; ClickHouse caps itself at 90% of the cgroup), --ulimit nofile=262144 (ClickHouse docs recommend it).`,
+    `docker ${process.env.IMAGE} (CLICKHOUSE_IMAGE overrides; the doc and source links below are for the pin 26.10.3.7), server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
+      '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; ClickHouse caps itself at 90% of the cgroup memory), --ulimit nofile=262144 (ClickHouse docs recommend it).',
     'Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time).',
     `Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks).`,
     'Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra\'s MV. disk_bytes counts both tables.',
@@ -283,7 +328,7 @@ async function query() {
         'Word = hasAnyTokens(input, w) OR hasAnyTokens(output, w); phrase = hasPhrase(input, p) OR hasPhrase(output, p), exact reads of the positions.'
       : 'mastra: no text index.',
     'Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). use_query_cache=0 and use_query_condition_cache=0 on every query (ANU-70; the condition cache is on by default: results before ANU-70 ran with it). ' +
-      `Effective: ${JSON.stringify(eff)}. HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.`,
+      `Read back in the query session before the first timed query: ${JSON.stringify(eff)}; the four query-cache and condition-cache events stayed 0 (caches_checked). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.`,
   ].join(' ');
   const fair = fairFields({
     durability: 'OS-buffered',
@@ -291,14 +336,13 @@ async function query() {
       'https://clickhouse.com/docs/reference/settings/merge-tree-settings): an INSERT returns after its part files are written to the OS, not fsynced; MergeTree has no write-ahead log (the in-memory-part WAL settings are obsolete). ' +
       'In Docker the files are on a virtiofs bind mount of the Linux VM of Docker Desktop.',
     caches_off: 'use_query_cache=0 (query cache, https://clickhouse.com/docs/operations/query-cache) and use_query_condition_cache=0 (query condition cache, https://clickhouse.com/docs/operations/query-condition-cache), ' +
-      `sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Effective: ${JSON.stringify(eff)}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.`,
-    disk_live_bytes: state.disk_bytes,
-    disk_store_bytes: state.store_bytes ?? null,
-    disk_note: "live = sum of bytes_on_disk of the active parts of both tables in system.parts (every column file, mark file and skip/text index file of a part, the .pos positions too: they are in the part's checksums) after OPTIMIZE FINAL (https://clickhouse.com/docs/reference/system-tables/parts). " +
-      "store = file lengths of the whole data path /var/lib/clickhouse (bind mount, emptied before the run) after the load, minus the parts of the server's log tables (database system); it keeps the inactive parts OPTIMIZE left, metadata and access files. disk_bytes = live, as before.",
+      `sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Read back: ${JSON.stringify(eff)}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.`,
+    caches_checked: { settings_before_queries: eff, events_after_queries: events },
+    disk: diskFields([after_load, after_queries], { bytes: state.disk_bytes,
+      note: 'sum of bytes_on_disk of the active parts of both tracestore tables in system.parts after OPTIMIZE FINAL (the parts only: no inactive parts, metadata, system tables or logs)' }),
   });
   finishQueries(queries); // every Q1..Q8 has a record and a status (bench/fair.mjs)
-  const out = { engine: 'clickhouse', variant, profile, version, settings, ...state, ...fair, queries };
+  const out = { engine: 'clickhouse', variant, profile, version, settings, ...state, ...fair, ...runtimeFields({ laneFile: process.env.LANE_FILE }), queries };
   const file = resultFile(`clickhouse-${variant}-${profile}.json`);
   fs.writeFileSync(file, JSON.stringify(out, null, 1));
   console.log('wrote', file);
