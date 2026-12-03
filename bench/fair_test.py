@@ -93,10 +93,45 @@ with tempfile.TemporaryDirectory() as d:
     snap = fair.disk_snapshot('chdb', 'after-load', pub, [store])
     expect(snap['complete'] and snap['folder_file_bytes']['bytes'] == 5070 and snap['folder_file_bytes']['by_kind']['metadata']['bytes'] == 70,
            f"disk_snapshot: W once per inode, metadata apart (got {snap['folder_file_bytes']})")
-    f = fair.disk_fields([snap], 5000, 'what the old number counted')
-    expect(f['disk_contract'] == 'fair-disk-1' and f['published_file_bytes'] == 5000 and f['disk_bytes_legacy'].startswith('LEGACY'), 'disk_fields: the three sizes and the labelled legacy number')
-    expect(raises(lambda: fair.disk_fields([snap], 5000, '')), 'disk_fields: the legacy number needs its note')
+    after = fair.disk_snapshot('chdb', 'after-queries', {'bytes': None, 'reason': 'test'}, [store])
+    f = fair.disk_fields([snap, after], 5000, 'what the old number counted')
+    expect(f['disk_contract'] == 'fair-disk-2' and f['published_file_bytes'] == 5000 and f['disk_bytes_legacy'].startswith('LEGACY'), 'disk_fields: the three sizes and the labelled legacy number')
+    expect(raises(lambda: fair.disk_fields([snap, after], 5000, '')), 'disk_fields: the legacy number needs its note')
     expect(raises(lambda: fair.disk_snapshot('chdb', 'after-load', pub, [os.path.join(d, 'gone')])), 'disk_snapshot: a missing root raises, never 0 bytes')
+
+# B7: the chDB adapter (fair.active_parts_published) never reports exact bytes with files left out.
+app = getattr(fair, 'active_parts_published', None)
+expect(app is not None, 'B7: bench/fair.py has the strict active-parts adapter')
+if app:
+    with tempfile.TemporaryDirectory() as d:
+        p1, p2 = os.path.join(d, 'all_1_1_0'), os.path.join(d, 'all_2_2_0')
+        for p, n in ((p1, 3000), (p2, 2000)):
+            os.makedirs(p)
+            open(os.path.join(p, 'data.bin'), 'wb').write(b'x' * n)
+        parts = [{'path': p1, 'bytes_on_disk': 3000}, {'path': p2, 'bytes_on_disk': 2000}]
+        nosleep = lambda s: None
+        good = app(lambda: {'parts': parts, 'merges': 0}, sleep=nosleep)
+        expect(good['bytes'] == 5000 and good['exact'] is True, f'B7: stable active parts give their exact file bytes (got {good})')
+        gone = app(lambda: {'parts': parts + [{'path': os.path.join(d, 'all_3_3_0'), 'bytes_on_disk': 10}], 'merges': 0}, sleep=nosleep)
+        expect(gone['bytes'] is None and 'reason' in gone, 'B7: a missing active-part folder gives no number, never a smaller exact one')
+        reads = iter(range(100))
+        moving = app(lambda: {'parts': parts[:1 + next(reads) % 2], 'merges': 0}, sleep=nosleep)
+        expect(moving['bytes'] is None, 'B7: active parts that change between the reads give no number')
+        merging = app(lambda: {'parts': parts, 'merges': 1}, sleep=nosleep)
+        expect(merging['bytes'] is None, 'B7: a merge that keeps running gives no number')
+        short = app(lambda: {'parts': [{'path': p1, 'bytes_on_disk': 9999}], 'merges': 0}, sleep=nosleep)
+        expect(short['bytes'] is None, 'B7: files that add up to less than bytes_on_disk give no number')
+        sub = os.path.join(p2, 'sub')
+        os.makedirs(sub)
+        os.chmod(sub, 0)
+        unreadable = app(lambda: {'parts': parts, 'merges': 0}, sleep=nosleep)
+        os.chmod(sub, 0o755)
+        expect(unreadable['bytes'] is None, 'B7: a folder of a part that cannot be read gives no number (os.walk errors are not skipped)')
+
+# B4: a Python harness writes the run it belongs to.
+os.environ['FAIR_RUN_ID'], os.environ['FAIR_CONFIG_SHA256'] = 'R', 'C'
+rf = getattr(fair, 'run_fields', lambda: {})()
+expect(rf.get('fair_run') == {'run_id': 'R', 'config_sha256': 'C'}, 'B4: run_fields gives the run id and config hash')
 
 print(f'{failed} FAILED' if failed else 'all passed')
 sys.exit(1 if failed else 0)
