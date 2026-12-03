@@ -145,7 +145,7 @@ fn search() {
     let mut toks = Vec::new();
     // (kind, filter) for each query; the texts are read from the store with pieces off.
     let mut queries: Vec<(usize, Filter, usize)> = Vec::new();
-    let mut tries = 0;
+    let mut tries;
     for kind in 0..KINDS.len() {
         let want = if kind == 8 { 2 } else { n };
         let mut made = 0;

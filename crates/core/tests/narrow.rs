@@ -415,7 +415,6 @@ fn one_ask_for_a_call_and_the_leases_go_first() -> Result<()> {
     let p2 = p1.clone();
     let f = Filter { and: vec![p1.clone(), p2.clone()], ..Default::default() };
     same(&stores[0], &stores[1], &f);
-    let used = testing::state_used(&stores[0]);
     let mut one = 16usize;
     loop {
         testing::search_budget(&stores[0], one);
