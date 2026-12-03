@@ -304,7 +304,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'doris', variant, profile, version: Version,
   settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
     `the limits Docker applied and the image digest are in runtime.container), FE_HEAP=${process.env.FE_HEAP} (1/4 of the lane memory) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
-    'BE storage, FE meta and both log folders bind-mounted from bench/doris/.data/<profile>-<variant> (Docker Desktop virtiofs, emptied before each run). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
+    'BE storage, FE meta and both log folders bind-mounted from bench/doris/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs, emptied before each run). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
     'Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. ' +
     'Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; ' +
     'startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). ' +

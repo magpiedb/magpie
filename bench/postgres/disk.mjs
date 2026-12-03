@@ -23,7 +23,8 @@ export const RULES = [
 // the table, its TOAST table and every index (calculate_relation_size, src/backend/utils/adt/dbsize.c at REL_18_7:
 // https://github.com/postgres/postgres/blob/REL_18_7/src/backend/utils/adt/dbsize.c), so it is the file lengths of the
 // relations the catalog names: exact. crossCheck: more parts of L, recorded, never added to it.
-export const pgSnapshot = async (rows, { store, phase, crossCheck = {} }) => {
+//   proxy: a reason why L is NOT exact for this engine (ParadeDB): then exact: false, with the reason in the method.
+export const pgSnapshot = async (rows, { store, phase, crossCheck = {}, proxy = null }) => {
   const [{ data_directory: d }] = await rows('show data_directory');
   if (d !== MOUNT && !d.startsWith(MOUNT + '/')) throw new Error(`data_directory ${d} is outside the bind mount ${MOUNT}: the store root would miss it`);
   if (!fs.existsSync(path.join(store, d.slice(MOUNT.length), 'PG_VERSION'))) throw new Error(`data_directory ${d}: no PG_VERSION at its place under the store root`);
@@ -32,12 +33,21 @@ export const pgSnapshot = async (rows, { store, phase, crossCheck = {} }) => {
   return snapshot({
     phase, roots: [store], rules: RULES, linkMap: [[MOUNT, store]],
     published: {
-      bytes: Number(s.total), exact: true,
-      method: "pg_total_relation_size('spans'): the server stats each file of the table (every fork), its TOAST table and TOAST index and every index (dbsize.c calculate_relation_size at REL_18_7; https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-DBSIZE)",
+      bytes: Number(s.total), exact: !proxy,
+      method: (proxy ? `PROXY (${proxy}): ` : '') + "pg_total_relation_size('spans'): the server stats each file of the table (every fork), its TOAST table and TOAST index and every index (dbsize.c calculate_relation_size at REL_18_7; https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-DBSIZE)",
       cross_check: { pg_table_size: Number(s.tbl), pg_indexes_size: Number(s.idx), ...crossCheck, note: 'parts of L for a check (table + indexes = L), never added to it' },
     },
     boundary: `the root is the bind mount of ${MOUNT} (PGDATA ${d} below it). Server log: logging_collector=${s.lc}` +
       (s.lc === 'on' ? ` (log_directory=${s.ld}; inside the root only when relative to PGDATA)` : ' (the log goes to stderr = docker logs, outside the root)') +
       '. Outside the root and holding no data at rest: the socket folder /var/run/postgresql and /dev/shm (--shm-size).',
   });
+};
+
+// ParadeDB (review M2): that pg_search 0.27.1 keeps all of its bm25 index in the files of its PostgreSQL relation is not
+// checked against the pinned layout (OPEN). Until it is, L is a proxy: exact: false. W and A of the whole PGDATA count
+// every file anyway; the bm25 relation size is a cross-check, never added again.
+export const PARADEDB_PROXY = 'pg_search 0.27.1: that the whole bm25 index is in its relation files is not verified';
+export const paradedbSnapshot = async (rows, { store, phase }) => {
+  const [{ b }] = await rows(`select pg_relation_size('spans_bm25')::bigint b`);
+  return pgSnapshot(rows, { store, phase, crossCheck: { bm25_index_pg_relation_size: Number(b) }, proxy: PARADEDB_PROXY });
 };

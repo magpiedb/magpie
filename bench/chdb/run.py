@@ -23,8 +23,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 data_dir = os.path.join(ROOT, 'data', profile)
 ndjson = os.path.join(data_dir, 'spans.ndjson')
-store = os.path.join(HERE, '.data', f'{profile}-{variant}')  # the chDB path: one folder per variant (bench/fair-disk.mjs)
-ingest_file = store + '.ingest.json'  # next to it, outside the store
+# The chDB path: the store run.sh acquired (bench/fair-store.mjs, FAIR_STORE); the state file is next to it, outside it.
+store = os.environ.get('FAIR_STORE') or sys.exit('FAIR_STORE is not set: run bench/chdb/run.sh (it acquires the store)')
+if os.path.basename(store) != f'{profile}-{variant}' or not os.path.abspath(store).startswith(os.path.join(HERE, '.data') + os.sep):
+    sys.exit(f'FAIR_STORE {store} is not the chdb store of {profile}-{variant}')
+ingest_file = store + '.ingest.json'
 truth = json.load(open(os.path.join(data_dir, 'truth.json')))
 RARE, COMMON, PHRASE = truth['needles']['RARE'], truth['needles']['COMMON'], truth['needles']['PHRASE']
 AGG_FROM, Q5_USER, Q7_MODEL = truth['params']['AGG_FROM'], truth['params']['Q5_USER'], truth['params']['Q7_MODEL']
@@ -96,10 +99,7 @@ SETTINGS = ' '.join([
 ])
 
 if mode == 'ingest':
-    import shutil
-    shutil.rmtree(store, ignore_errors=True)
-    os.makedirs(os.path.dirname(store), exist_ok=True)
-    s = session.Session(store)
+    s = session.Session(store)  # run.sh acquired it empty: nothing to delete here
     s.query('CREATE DATABASE b')
     s.query(DDL)
     t0 = time.perf_counter()
@@ -110,16 +110,16 @@ if mode == 'ingest':
     rows = int(s.query('SELECT count() FROM b.spans', 'CSV').bytes())
     if rows != truth['spans']:
         sys.exit(f'row count {rows} != {truth["spans"]}')
-    parts = s.query("SELECT path, bytes_on_disk FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist()
-    merging = int(s.query("SELECT count() FROM system.merges", 'CSV').bytes())
     syncs = int(s.query("SELECT value FROM system.events WHERE event = 'FileSync'", 'CSV').bytes() or 0)
-    # L (exact): every regular file in the folders of the ACTIVE parts of b.spans (columns, marks, primary index, both text
-    # indexes with their positions), each inode once. sum(bytes_on_disk) of the same parts is the cross-check. The session is
-    # still open: this is the store as the load left it (phase after-load); background merges running now are counted.
-    part_files = [os.path.join(dp, f) for p in parts for dp, _, fs_ in os.walk(p['path']) for f in fs_]
-    pub = {**fair.named_files(part_files), 'exact': True,
-           'method': 'st_size of every regular file under the paths of the active parts of b.spans in system.parts, each inode once',
-           'cross_check': {'sum_bytes_on_disk': sum(int(p['bytes_on_disk']) for p in parts), 'active_parts': len(parts), 'merges_running': merging}}
+
+    def read_parts():
+        return {'parts': s.query("SELECT path, bytes_on_disk FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist(),
+                'merges': int(s.query("SELECT count() FROM system.merges WHERE database = 'b' AND table = 'spans'", 'CSV').bytes())}
+    parts = read_parts()['parts']
+    # L (bench/fair.py active_parts_published): every regular file in the folders of the ACTIVE parts of b.spans (columns,
+    # marks, primary index, both text indexes with their positions), read strictly, the part list equal before and after,
+    # no merge running; else null with the reason. The session is still open: the engine OPEN after the load (after-load).
+    pub = fair.active_parts_published(read_parts)
     snap = fair.disk_snapshot('chdb', 'after-load', pub, [store])
     s.close()
     out = {'seconds': seconds, 'live': sum(int(p['bytes_on_disk']) for p in parts), 'parts': len(parts), 'file_syncs': syncs,
@@ -233,6 +233,7 @@ json.dump({
     'caches_checked': CACHES_CHECKED,
     **fair.disk_fields([ing['snap'], after], ing['live'], 'sum(bytes_on_disk) of the active parts of b.spans in system.parts after the load (as bench/clickhouse)'),
     **fair.runtime_fields(ing['ingest_peak_rss_bytes'], {'chdb': WRAPPER, 'chdb-core': CORE}),
+    **fair.run_fields(),
     'parts': ing['parts'], 'queries': queries,
 }, open(out, 'w'), indent=1)
 print('wrote', out)

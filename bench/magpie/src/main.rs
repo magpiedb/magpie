@@ -192,18 +192,33 @@ fn peak_rss_bytes() -> u64 {
 /// L of the disk contract (bench/fair-disk.mjs), exact: the segment files that the two `meta.json` of the store name
 /// (`CommitPoint::files`: the list an uploader copies), each stat'ed. A named file that is missing is an error, never 0.
 /// Not in L (they are in W, as metadata or wal): store.json, both meta.json, .managed.json, the locks, wal/ and spool/.
+/// Each (device, inode) once, as the shared walk (bench/fair-disk.mjs namedFiles): two named files that are one file
+/// count once (review R1).
 fn published(dir: &Path) -> magpiedb::Result<(u64, usize)> {
+    use std::os::unix::fs::MetadataExt;
     let cp = magpiedb::CommitPoint {
         wal_seq: 0,
         spans_meta: fs::read(dir.join("meta.json"))?,
         traces_meta: fs::read(dir.join("traces").join("meta.json"))?,
     };
-    let files = cp.files()?;
-    let mut bytes = 0;
-    for f in &files {
-        bytes += fs::metadata(dir.join(f))?.len();
+    let (mut bytes, mut seen) = (0, std::collections::HashSet::new());
+    for f in &cp.files()? {
+        let m = fs::metadata(dir.join(f))?;
+        if seen.insert((m.dev(), m.ino())) {
+            bytes += m.len();
+        }
     }
-    Ok((bytes, files.len()))
+    Ok((bytes, seen.len()))
+}
+
+/// The after-load snapshot of the disk contract: the store OPEN (read-only, `ro`) after its writer closed (Magpie's
+/// readiness barrier: `Store::close` waits for the merges; there is no other wait), before any query.
+fn snapshot_after_load(dir: &Path) -> magpiedb::Result<Value> {
+    let (pub_bytes, pub_files) = published(dir)?;
+    Ok(disk_cli(&["snapshot", "magpie", "after-load", &json!({
+        "bytes": pub_bytes, "files": pub_files, "exact": true,
+        "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once",
+    }).to_string(), dir.to_str().unwrap()]))
 }
 
 /// One implementation of the disk walk for every harness: node bench/fair-disk.mjs (snapshot | fields), JSON out.
@@ -302,11 +317,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let one = merge_to_one(dir, variant)?; // not in `ingest_seconds`: its own time
     let ro = Store::open(dir, opts(variant, true))?;
     assert_eq!(ro.span_count(), spans, "stored span count != ingested");
+    let snap = snapshot_after_load(dir)?; // the engine open (ro), no query yet: the same state as every rival's headline
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
-        "writer_counts": counts, "one_segment": one, "durability": durability,
+        "writer_counts": counts, "one_segment": one, "durability": durability, "disk_snapshot": snap,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -648,14 +664,10 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let t_open = Instant::now();
     let store = Store::open(dir, opts(variant, true))?;
     let open_ms = ms(t_open);
-    // The disk inventory (bench/fair-disk.mjs), taken now: the writer process ended, the read-only store writes nothing,
-    // no query has run. W and A of the whole store folder; L = the segment files both meta.json name.
-    let (pub_bytes, pub_files) = published(dir)?;
+    // The disk inventory (bench/fair-disk.mjs): the load process took it with the store open read-only after its writer
+    // closed. A load without one (live, reimport) gets it now: the same state (open read-only, writer gone, no query).
     let dir_s = dir.to_str().unwrap();
-    let snap_load = disk_cli(&["snapshot", "magpie", "after-load-closed", &json!({
-        "bytes": pub_bytes, "files": pub_files, "exact": true,
-        "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes)",
-    }).to_string(), dir_s]);
+    let snap_load = if ing["disk_snapshot"].is_object() { ing["disk_snapshot"].clone() } else { snapshot_after_load(dir)? };
     let is_live = ing["live"] == true;
     let mut checks: Vec<(String, bool, String)> = Vec::new(); // live-only extra checks
     if is_live {
@@ -819,6 +831,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         "writer_counts": ing["writer_counts"],
         // The test switch of ANU-72 build step 2 (CUT=1) is gone: always false, kept for the readers of old files.
         "cut_texts": false,
+        // the run this result belongs to (bench/fair-manifest.mjs checks it: review B4)
+        "fair_run": { "run_id": std::env::var("FAIR_RUN_ID").ok(), "config_sha256": std::env::var("FAIR_CONFIG_SHA256").ok() },
     });
     let mut result = result;
     for (k, v) in disk.as_object().unwrap() {
@@ -1197,7 +1211,25 @@ mod disk_tests {
         assert!(fs::read_dir(dir.join("wal")).unwrap().next().is_some(), "the test needs a write log on disk");
         assert!(bytes < all, "L ({bytes}) must leave out the write log and the metadata of the folder ({all})");
 
-        fs::remove_file(dir.join(&named[0])).unwrap();
+        // Two named files that are one file (a hard link) count once, by (device, inode) (review R1). The expected sum is
+        // computed by inode here, not by path.
+        let mut by_size: Vec<_> = named.iter().map(|f| (fs::metadata(dir.join(f)).unwrap().len(), dir.join(f))).collect();
+        by_size.sort();
+        let (a, b) = (by_size[by_size.len() - 1].1.clone(), by_size[0].1.clone()); // the largest file, linked over another one
+        assert!(fs::metadata(&a).unwrap().len() > 0);
+        fs::remove_file(&b).unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        let mut by_inode = std::collections::HashMap::new();
+        for f in &named {
+            use std::os::unix::fs::MetadataExt;
+            let m = fs::metadata(dir.join(f)).unwrap();
+            by_inode.insert((m.dev(), m.ino()), m.len());
+        }
+        let (bytes, files) = published(&dir).unwrap();
+        assert_eq!((bytes, files), (by_inode.values().sum::<u64>(), by_inode.len()), "a hard-linked named file must count once");
+
+        fs::remove_file(&a).unwrap();
+        fs::remove_file(&b).unwrap();
         assert!(published(&dir).is_err(), "a named file that is gone must be an error, not 0 bytes");
         fs::remove_dir_all(&dir).unwrap();
     }

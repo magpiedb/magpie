@@ -248,7 +248,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'openobserve', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} (OPENOBSERVE_IMAGE overrides; the doc and source links are for the pin v1.2.0), new container per run, server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
     '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), single node, local disk mode (no object storage), ' +
-    'ZO_DATA_DIR bind-mounted from bench/openobserve/.data/<profile>-<variant> (emptied before each run). ' +
+    'ZO_DATA_DIR bind-mounted from bench/openobserve/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (emptied before each run). ' +
     'Non-default env: ZO_INGEST_ALLOWED_UPTO=100000 and ZO_INGEST_ALLOWED_IN_FUTURE=100000 (hours; default accepts only the last 5 h / next 24 h, spans are Oct-Nov 2026); ' +
     'ZO_MAX_FILE_RETENTION_TIME=10 (s; default 600 keeps rows in WAL up to 10 min before parquet + index are written, 10 shortens the flush wait; smaller files may mean more file and index overhead until compaction; kept as before ANU-70: the default is a named variant for later). ' +
     'ZO_WAL_FSYNC_DISABLED=false (default true = no fsync); ZO_RESULT_CACHE_ENABLED=false; ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false (the v1.2.0 default, set explicitly); ZO_FEATURE_QUERY_STREAMING_AGGS=false (default true). ' +

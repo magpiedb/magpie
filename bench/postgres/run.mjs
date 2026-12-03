@@ -169,7 +169,7 @@ const file = resultFile(`postgres-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
   engine: 'postgres', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} image, fresh container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
-    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/postgres/.data/<profile>-<variant> (Docker Desktop virtiofs), emptied before each run. ' +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/postgres/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs), emptied before each run. ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
     '(shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). ' +
     `Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), ` +

@@ -161,19 +161,23 @@ fn peak_rss_bytes() -> u64 {
 /// L of the disk contract (bench/fair-disk.mjs), exact: the files that meta.json names for its segments
 /// (IndexMeta::list_segment_files, tantivy 0.27.0 src/index/index_meta.rs), less the delete file of a segment with no
 /// deletes (it is listed but never written). Every other named file must exist: a missing one is an error, never 0.
-/// Not by the prefix of a file name: a file of a merged-away segment has a segment id too.
+/// Not by the prefix of a file name: a file of a merged-away segment has a segment id too. Each (device, inode) once,
+/// as the shared walk (bench/fair-disk.mjs namedFiles): two named files that are one file count once (review R1).
 fn published(index: &Index, dir: &Path) -> tantivy::Result<(u64, usize)> {
+    use std::os::unix::fs::MetadataExt;
     let metas = index.load_metas()?;
     let none: HashSet<PathBuf> = metas.segments.iter().filter(|s| !s.has_deletes()).map(|s| s.relative_path(SegmentComponent::Delete)).collect();
-    let (mut bytes, mut files) = (0u64, 0usize);
+    let (mut bytes, mut seen) = (0u64, HashSet::new());
     for f in metas.list_segment_files() {
         if none.contains(&f) {
             continue;
         }
-        bytes += fs::metadata(dir.join(&f)).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("meta.json names {}: {e}", f.display())))?.len();
-        files += 1;
+        let m = fs::metadata(dir.join(&f)).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("meta.json names {}: {e}", f.display())))?;
+        if seen.insert((m.dev(), m.ino())) {
+            bytes += m.len();
+        }
     }
-    Ok((bytes, files))
+    Ok((bytes, seen.len()))
 }
 
 /// One implementation of the disk walk for every harness: node bench/fair-disk.mjs (snapshot | fields), JSON out.
@@ -296,12 +300,20 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> tantivy::Result<()> {
         w.wait_merging_threads()?;
     }
     let secs = t0.elapsed().as_secs_f64();
+    // The disk inventory (bench/fair-disk.mjs), the headline as for every engine: after the load (last commit, merges
+    // done) with the engine OPEN in this process, before any query. W and A of the whole index folder; L = the segment
+    // files meta.json names.
+    let (pub_bytes, pub_files) = published(&index, dir)?;
+    let snap_load = disk_cli(&["snapshot", "tantivy", "after-load", &json!({
+        "bytes": pub_bytes, "files": pub_files, "exact": true,
+        "method": "st_size of the segment files meta.json names (IndexMeta::list_segment_files; the delete file only for a segment with deletes), each inode once",
+    }).to_string(), dir.to_str().unwrap()]);
 
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": dir_bytes(dir), "raw_bytes": raw_bytes, "segments": index.searchable_segment_metas()?.len(),
         "threads": threads, "writer_heap_bytes": WRITER_HEAP, "commits": commits, "shuffle_offset_scan_seconds": scan_seconds,
-        "ingest_peak_rss_bytes": peak_rss_bytes(),
+        "ingest_peak_rss_bytes": peak_rss_bytes(), "disk_snapshot": snap_load,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -492,14 +504,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     let open_ms = ms(t_open);
     let sc = index.schema();
     let span_fields = SpanFields::new(&sc, data);
-    // The disk inventory (bench/fair-disk.mjs), taken now: after the ingest process ended, before the queries (opening a
-    // reader writes nothing). W and A of the whole index folder; L = the segment files meta.json names.
-    let (pub_bytes, pub_files) = published(&index, dir)?;
     let dir_s = dir.to_str().unwrap();
-    let snap_load = disk_cli(&["snapshot", "tantivy", "after-load-closed", &json!({
-        "bytes": pub_bytes, "files": pub_files, "exact": true,
-        "method": "st_size of the segment files meta.json names (IndexMeta::list_segment_files; the delete file only for a segment with deletes)",
-    }).to_string(), dir_s]);
+    let snap_load = ing["disk_snapshot"].clone(); // taken by the load process with the index open (fair-disk-2: one state for every engine)
     let f = |n: &str| sc.get_field(n).unwrap();
     let (input, output, trace_id, span_type, user_id, model, started) =
         (f("input"), f("output"), f("traceId"), f("spanType"), f("userId"), f("model"), f("startedAt"));
@@ -701,6 +707,8 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
             "memory": { "ingest_peak_rss_bytes": ing["ingest_peak_rss_bytes"], "query_peak_rss_bytes": peak_rss_bytes(),
                 "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)" } },
         "queries": q,
+        // the run this result belongs to (bench/fair-manifest.mjs checks it: review B4)
+        "fair_run": { "run_id": std::env::var("FAIR_RUN_ID").ok(), "config_sha256": std::env::var("FAIR_CONFIG_SHA256").ok() },
     });
     let mut result = result;
     for (k, v) in disk.as_object().unwrap() {

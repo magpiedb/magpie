@@ -221,7 +221,7 @@ fs.writeFileSync(file, JSON.stringify({
   engine: 'greptimedb', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} (GREPTIMEDB_IMAGE overrides; the doc and source links are for the pin v1.3.1), standalone, fresh container per run, server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
     '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), ' +
-    'storage.data_home bind-mounted from bench/greptimedb/.data/<profile>-<variant> (Docker Desktop virtiofs), emptied before each run, local fs storage (no object store). ' +
+    'storage.data_home bind-mounted from bench/greptimedb/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs) (Docker Desktop virtiofs), emptied before each run, local fs storage (no object store). ' +
     "storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml, a share of the container memory): the default 25% (1 GiB in the old 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". " +
     `[wal] sync_write=${syncWrite} (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE; ${syncWrite ? 'non-default: the disk-synced variant' : 'the default'}). ` +
     'Result caches 0 (standalone.toml): selector_result_cache_size, range_result_cache_size, prefilter_result_cache_size, [region_engine.mito.index] result_cache_size. ' +

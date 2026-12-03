@@ -230,7 +230,7 @@ const info = await es('GET', '/');
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'elasticsearch', variant, profile, version: info.version.number,
   settings: `Docker ${process.env.IMAGE}, new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; the limits Docker applied and the image digest are in runtime.container), single node, ` +
-    'data and logs bind-mounted from bench/elasticsearch/.data/<profile>-<variant>/{data,logs} (emptied before each run). ' +
+    'data and logs bind-mounted from bench/elasticsearch/.data/[<run id>/]<profile>-<variant> (bench/fair-store.mjs)/{data,logs} (emptied before each run). ' +
     `Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = ${process.env.HEAP} (half the lane memory, rest for Lucene OS file cache: https://www.elastic.co/docs/reference/elasticsearch/jvm-settings); ` +
     'cluster.routing.allocation.disk.threshold_enabled=false (Docker disk may be near full watermarks, would block shard allocation). ' +
     'Index: 1 shard, 0 replicas (single node), refresh_interval=-1 during load then restored to 1s, index sort startedAt desc (Q2/Q5/Q7 sort by startedAt desc: early termination on the sorted segment; costs some ingest time). ' +

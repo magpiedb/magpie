@@ -18,8 +18,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readOwner } from './fair-store.mjs';
 
-export const DISK_CONTRACT = 'fair-disk-1';
+// fair-disk-2 (review of 4c96c80): a snapshot is taken only from a folder that did not change while it was measured
+// (B6), and the headline is the after-load snapshot with the engine OPEN, for every engine (B8).
+export const DISK_CONTRACT = 'fair-disk-2';
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const KINDS = ['data', 'wal', 'metadata', 'cache', 'logs', 'temp', 'trash', 'other'];
 export const PHASES = ['after-load', 'after-load-closed', 'after-queries'];
@@ -44,10 +47,12 @@ const rel = p => path.relative(ROOT, p).split(path.sep).join('/');
 const isSafe = n => Number.isSafeInteger(n) && n >= 0;
 
 // One walk of all roots. Throws a coded error for a problem that makes the walk wrong (ENOENT while walking = files
-// changed under it; EACCES = unreadable).
+// changed under it; EACCES = unreadable). `print` is the identity of everything it saw (path, type, device, inode,
+// size, modification time, link target): two walks with the same print saw the same folder.
 const walk = (roots, rules, linkMap) => {
   const seen = new Set();
-  const out = { bytes: 0, files: 0, dirs: 0, symlinks: 0, hard_links_counted_once: 0, special: 0, by_kind: {}, linkProblems: [] };
+  const out = { bytes: 0, files: 0, dirs: 0, symlinks: 0, hard_links_counted_once: 0, special: 0, by_kind: {}, linkProblems: [], print: [] };
+  const note = (p, s, t, extra = '') => out.print.push(`${p}\t${t}\t${s.dev}:${s.ino}\t${s.size}\t${s.mtimeNs}\t${extra}`);
   const kindOf = r => { for (const [re, k] of rules) if (re.test(r)) return k; return 'other'; };
   const inside = p => roots.some(r => p === r || p.startsWith(r + path.sep));
   const visit = (p, root) => {
@@ -56,6 +61,7 @@ const walk = (roots, rules, linkMap) => {
     if (s.isSymbolicLink()) {
       out.symlinks++;
       const t = fs.readlinkSync(p);
+      note(p, s, 'l', t);
       let target = path.isAbsolute(t) ? t : path.resolve(path.dirname(p), t);
       // A link written inside a container names a container path: map it to the host side of the bind mount.
       for (const [from, to] of linkMap) if (target === from || target.startsWith(from + '/')) { target = path.join(to, target.slice(from.length)); break; }
@@ -67,9 +73,11 @@ const walk = (roots, rules, linkMap) => {
       if (seen.has(key)) return;
       seen.add(key);
       out.dirs++;
+      note(p, s, 'd');
       for (const e of fs.readdirSync(p)) visit(path.join(p, e), root);
       return;
     }
+    note(p, s, s.isFile() ? 'f' : 's');
     if (!s.isFile()) { out.special++; return; } // a socket or a fifo has no data
     if (seen.has(key)) { out.hard_links_counted_once++; return; }
     seen.add(key);
@@ -81,6 +89,7 @@ const walk = (roots, rules, linkMap) => {
     b.bytes += n; b.files++;
   };
   for (const r of roots) visit(r, r);
+  out.print = out.print.sort().join('\n');
   return out;
 };
 
@@ -114,7 +123,11 @@ const checkPublished = p => {
 //   linkMap:   [[container path, host path]] to resolve absolute symlink targets written inside a container.
 //   published: L, see checkPublished.
 //   boundary:  what is outside the roots on purpose (a log that goes to stdout, ...).
-export const snapshot = ({ phase, roots, rules = [], linkMap = [], published, boundary = '' }) => {
+//   _between:  tests only: called between the first walk and du of each attempt.
+// Stability (B6): each attempt walks, runs du, and walks again; the two walks must have seen the same folder (every
+// path, inode, size and modification time). A folder that changed is measured again (5 attempts, 1 s apart); one that
+// never holds still is UNSTABLE: incomplete, its W and A null. A walk that did not throw is not proof that nothing changed.
+export const snapshot = ({ phase, roots, rules = [], linkMap = [], published, boundary = '', _between = null }) => {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES}`);
   if (!roots?.length) throw new Error('snapshot: no roots');
   const abs = roots.map(r => path.resolve(r));
@@ -123,18 +136,24 @@ export const snapshot = ({ phase, roots, rules = [], linkMap = [], published, bo
     if (fs.lstatSync(r).isSymbolicLink()) throw new Error(`snapshot: root ${rel(r)} is a symlink: give the real folder`);
   }
   const problems = [];
-  let w = null;
-  for (let attempt = 0; attempt < 5 && !w; attempt++) { // files that vanish during the walk: walk again, at most 5 times
-    try { w = walk(abs, rules, linkMap); } catch (e) {
-      if (e.code === 'ENOENT') { execFileSync('sleep', ['1']); continue; }
+  let w = null, a = null, attempts = 0;
+  for (; attempts < 5 && !w && !problems.length; attempts++) {
+    if (attempts) execFileSync('sleep', ['1']);
+    try {
+      const w1 = walk(abs, rules, linkMap);
+      _between?.(attempts);
+      let a1 = null;
+      try { a1 = allocated(abs); } catch { problems.push('DU_FAILED'); }
+      const w2 = walk(abs, rules, linkMap);
+      if (w1.print === w2.print) [w, a] = [w2, a1];
+    } catch (e) {
+      if (e.code === 'ENOENT') continue; // a path went away during a walk: the folder changed
       if (e.code === 'EACCES' || e.code === 'EPERM') { problems.push('UNREADABLE'); break; }
       throw e;
     }
   }
   if (!w && !problems.length) problems.push('UNSTABLE');
   if (w) for (const c of new Set(w.linkProblems)) problems.push(c);
-  let a = null;
-  try { a = allocated(abs); } catch { problems.push('DU_FAILED'); }
   // The live data is a part of the folder: an L over W means the roots miss some of the engine's files (a mount that
   // is not under the root, a path mapped wrong) or the API figure is not what it says.
   const pub = checkPublished(published);
@@ -144,21 +163,24 @@ export const snapshot = ({ phase, roots, rules = [], linkMap = [], published, bo
   return {
     phase, at: new Date().toISOString(), roots: abs.map(rel), boundary,
     host: `${os.type()} ${os.release()} ${os.arch()}`, filesystem: { statfs_type: st.type, block_size: st.bsize },
-    complete, problems,
+    complete, problems, attempts,
     folder_file_bytes: {
       bytes: complete ? w.bytes : null, files: w?.files ?? null, dirs: w?.dirs ?? null, symlinks: w?.symlinks ?? null,
       hard_links_counted_once: w?.hard_links_counted_once ?? null, special_files: w?.special ?? null, by_kind: w?.by_kind ?? null,
-      method: 'sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots)',
+      method: 'sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)',
     },
     folder_allocated_bytes: { bytes: complete ? a : null, method: `du -sk over all roots in one run (${os.platform()} du; 1024-byte units; hard links once per run; symlinks not followed)` },
     published_file_bytes: pub,
   };
 };
 
-// The fields of a result file: the three sizes of the first snapshot (it must be one after the load) at the top, every
-// snapshot in disk_inventory, and the old disk_bytes only as the labelled legacy field.
+// The fields of a result file: the three sizes of the first snapshot at the top, every snapshot in disk_inventory, and
+// the old disk_bytes only as the labelled legacy field. One state for every engine (B8, bench/FAIR-RUN.md "Disk"): the
+// headline is 'after-load' (readiness reached, the engine OPEN, no query yet); 'after-load-closed' (a native store after
+// its close: a close can delete WAL and shared-memory files) and 'after-queries' are extra, labelled observations.
 export const diskFields = (snapshots, legacy) => {
-  if (!snapshots?.length || !snapshots[0].phase?.startsWith('after-load')) throw new Error('diskFields: the first snapshot must be after the load');
+  if (snapshots?.[0]?.phase !== 'after-load') throw new Error('diskFields: the first snapshot must be the after-load one (engine open): one state for every engine');
+  if (!snapshots.some(s => s.phase === 'after-queries')) throw new Error('diskFields: the after-queries snapshot is missing');
   if (!legacy || !legacy.note) throw new Error('diskFields: the legacy disk_bytes needs its note (what it counted)');
   const [s] = snapshots;
   return {
@@ -197,10 +219,16 @@ export const filesUnder = dirs => {
   return out;
 };
 
-// The per-variant folders of a harness (one convention for all): bench/<harness>/.data/<profile>-<variant> is the store
-// (or holds the store's roots), and its state file is next to it, outside the store.
+// The store of a harness run: the folder its run.sh acquired (bench/fair-store.mjs, exported as FAIR_STORE). No harness
+// computes or wipes a store path of its own: ownership is checked in one place, before any file is changed. The state
+// file and the lane record are next to the store, outside it.
 export const variantPaths = (harnessDir, profile, variant) => {
-  const store = path.join(harnessDir, '.data', `${profile}-${variant}`);
+  const store = process.env.FAIR_STORE;
+  if (!store) throw new Error('FAIR_STORE is not set: run the harness through its run.sh (it acquires the store: bench/fair-store.mjs)');
+  if (path.basename(store) !== `${profile}-${variant}` || !path.resolve(store).startsWith(path.resolve(harnessDir) + path.sep))
+    throw new Error(`FAIR_STORE ${store} is not a store of ${path.basename(harnessDir)} ${profile}-${variant}`);
+  const owner = readOwner(store);
+  if (owner?.run_id !== (process.env.FAIR_RUN_ID || 'solo')) throw new Error(`FAIR_STORE ${store} is not owned by this run (owner: ${owner?.run_id ?? 'none'})`);
   return { store, state: `${store}.ingest.json`, lane: `${store}.lane.json` };
 };
 

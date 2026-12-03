@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { DISK_CONTRACT } from './fair-disk.mjs';
 
 const home = path.resolve(import.meta.dirname, '../results');
 const dir = process.env.RESULTS ?? home; // RESULTS: another folder, for checks
@@ -49,16 +50,20 @@ for (const profile of [...new Set(all.map(r => r.profile))].sort()) {
   //   old live, old store: the two numbers of the first fair harness (before bench/fair-disk.mjs); shown only for files that have them.
   //   files, alloc, published: the three sizes of the disk contract (bench/fair-disk.mjs, bench/FAIR-RUN.md "Disk"):
   //   folder_file_bytes, folder_allocated_bytes, published_file_bytes ('~' = an API figure, not exact file lengths).
+  //   Only for a file of the current contract whose headline is after-load (every engine open after its load, review B8):
+  //   another state shows '-', never a number in the same column.
   const ratio = (n, r) => (n == null ? '-' : (n / r.raw_bytes).toFixed(2));
   const oldPair = rs.some(r => r.disk_live_bytes != null || r.disk_store_bytes != null);
+  const same = r => r.disk_contract === DISK_CONTRACT && r.disk_inventory?.headline_phase === 'after-load';
   const contract = rs.some(r => r.disk_contract);
+  const sized = (n, r) => (same(r) ? ratio(n, r) : '-');
   const heads = ['legacy disk / raw', ...(oldPair ? ['old live / raw', 'old store / raw'] : []), ...(contract ? ['files / raw', 'alloc / raw', 'published / raw'] : [])];
   console.log(`| engine | ingest s | spans/s | ${heads.join(' | ')} | ack | ${QS.join(' | ')} |`);
   console.log(`|---|---|---|${heads.map(() => '---').join('|')}|---|${QS.map(() => '---').join('|')}|`);
   for (const r of rs) {
     const cells = QS.map(q => cell(r, q, 'n/a'));
     const disk = [ratio(r.disk_bytes, r), ...(oldPair ? [ratio(r.disk_live_bytes, r), ratio(r.disk_store_bytes, r)] : []),
-      ...(contract ? [ratio(r.folder_file_bytes, r), ratio(r.folder_allocated_bytes, r), ratio(r.published_file_bytes, r) + (r.published_exact === false ? '~' : '')] : [])];
+      ...(contract ? [sized(r.folder_file_bytes, r), sized(r.folder_allocated_bytes, r), sized(r.published_file_bytes, r) + (same(r) && r.published_exact === false ? '~' : '')] : [])];
     console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${disk.join(' | ')} | ${r.durability ?? '-'} | ${cells.join(' | ')} |`);
   }
   const rx = rs.filter(r => QX.some(q => r.queries?.[q])); // engines that ran the checks Q12..Q23

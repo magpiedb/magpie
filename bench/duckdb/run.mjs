@@ -41,9 +41,7 @@ const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 const FTS_OPTIONS = `stemmer='none', stopwords='none', ignore='[^\\p{L}\\p{N}]+', strip_accents=0, lower=1`;
 
 if (mode === 'ingest') {
-  fs.rmSync(store, { recursive: true, force: true });
-  fs.rmSync(stateFile, { force: true });
-  fs.mkdirSync(store, { recursive: true });
+  // run.sh acquired the store empty (bench/fair-store.mjs): nothing to delete here.
   const db = await DuckDBInstance.create(dbFile, { fsync_mode: fsyncMode });
   const c = await db.connect();
   // INSTALL can download the extension: before the timer (bench/FAIR-RUN.md, preparation is not ingest); LOAD is timed.
@@ -63,16 +61,18 @@ if (mode === 'ingest') {
   const seconds = ms(t0) / 1000;
   // Blocks in use after the checkpoint (table, ART, FTS tables): a diagnostic, NOT a file length (free blocks are in the file).
   const [size] = (await c.runAndReadAll('pragma database_size')).getRowObjectsJson();
+  // A WAL left after the CHECKPOINT would hold state that is not in the file: the load is not done.
+  if (fs.existsSync(`${dbFile}.wal`) && fs.statSync(`${dbFile}.wal`).size > 0) throw new Error('spans.duckdb.wal is not empty after CHECKPOINT');
+  const pub = () => ({ bytes: fs.statSync(dbFile).size, exact: true, files: 1,
+    method: 'st_size of spans.duckdb after CHECKPOINT (empty or no WAL): the whole file, free blocks and the catalog included',
+    cross_check: { used_block_bytes: Number(size.used_blocks) * Number(size.block_size), free_blocks: Number(size.free_blocks), block_size: Number(size.block_size) } });
+  // The headline, as for every engine: after the load with the engine OPEN (this connection), before any query.
+  const snap = snapshot({ phase: 'after-load', roots: [store], rules: RULES.duckdb, published: pub() });
   c.closeSync();
   db.closeSync();
-  const disk = [dbFile, `${dbFile}.wal`].reduce((n, f) => n + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0); // legacy disk_bytes, as before
-  // A WAL left after the CHECKPOINT and the close would hold state that is not in the file: the load is not done.
-  if (fs.existsSync(`${dbFile}.wal`) && fs.statSync(`${dbFile}.wal`).size > 0) throw new Error('spans.duckdb.wal is not empty after CHECKPOINT and close');
-  const snap = snapshot({ phase: 'after-load-closed', roots: [store], rules: RULES.duckdb,
-    published: { bytes: fs.statSync(dbFile).size, exact: true, files: 1,
-      method: 'st_size of spans.duckdb after CHECKPOINT and close (empty or no WAL): the whole file, free blocks and the catalog included',
-      cross_check: { used_block_bytes: Number(size.used_blocks) * Number(size.block_size), free_blocks: Number(size.free_blocks), block_size: Number(size.block_size) } } });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, snap, ingest_peak_rss_bytes: peakRssBytes() }));
+  const disk = [dbFile, `${dbFile}.wal`].reduce((n, f) => n + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0); // legacy disk_bytes, as before (after close)
+  const closed = snapshot({ phase: 'after-load-closed', roots: [store], rules: RULES.duckdb, published: pub() }); // an extra observation
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, snap, closed, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   process.exit(0);
 }
@@ -193,7 +193,7 @@ fs.writeFileSync(resultFile(`duckdb-${variant}-${profile}.json`), JSON.stringify
       ' The load is acknowledged after its final CHECKPOINT. https://duckdb.org/docs/2.0/configuration/overview; src/common/local_file_system.cpp and src/storage/write_ahead_log.cpp at v2.0.1.',
     caches_off: 'DuckDB 2.0 has no answer or intermediate-result cache (none in https://duckdb.org/docs/2.0/configuration/overview; the external file, Parquet metadata and HTTP caches are for external files, not used here). Buffer pool stays on.',
     caches_checked,
-    disk: diskFields([ing.snap, snapshot({ phase: 'after-queries', roots: [store], rules: RULES.duckdb, published: { bytes: null, reason: 'not measured after the queries (READ_ONLY open; the file does not change)' } })],
+    disk: diskFields([ing.snap, ing.closed, snapshot({ phase: 'after-queries', roots: [store], rules: RULES.duckdb, published: { bytes: null, reason: 'not measured after the queries (READ_ONLY open; the file does not change)' } })],
       { bytes: ing.disk, note: 'lengths of the .duckdb and .wal files after close' }),
   }),
   ...runtimeFields({ ingest_peak_rss_bytes: ing.ingest_peak_rss_bytes }),
