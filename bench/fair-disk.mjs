@@ -10,9 +10,10 @@
 // inside the roots (or does not exist), a file that cannot be read, or files that keep changing make the inventory
 // incomplete: its W and A are then null, with the problem codes.
 //
-// One state for every engine (review RB5): the headline snapshot is 'at-rest': the load process has EXITED and a server
-// container is STOPPED (gracefully), and only then is the folder measured, by a separate process (`rest` below) that
-// checks both before it measures. The load writes a rest plan (restPlan) into its state file instead of measuring.
+// One state for every engine (reviews RB5, TB3): the headline snapshot is 'at-rest': the load process has EXITED and a
+// server container is STOPPED by `rest` itself, its shutdown outcome recorded (the gate accepts only a clean one), and
+// only then is the folder measured, by that separate process. The load writes a rest plan (restPlan) into its state file
+// instead of measuring; L is read from the stopped store's own metadata (resolvePublished, review TB2).
 //
 // CLI (one implementation of the walk for the JS, Rust and Python harnesses):
 //   node bench/fair-disk.mjs rest <state file> [--container <id>]          the at-rest snapshot of the plan, into the state file
@@ -24,9 +25,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// fair-disk-3 (review of 3d3475f): the headline is 'at-rest' (RB5), L is resolved in the same stable walk as W and A
-// (RB4), and the sizes live only in the snapshot (no top-level copies that could differ, RB3).
-export const DISK_CONTRACT = 'fair-disk-3';
+// fair-disk-4 (review of 6d0b7a3): fair-disk-3 (the headline 'at-rest', L in the same stable walk as W and A, the sizes
+// only in the snapshot) and: L read from the stopped store (TB2), the server's shutdown outcome in the lifecycle (TB3).
+export const DISK_CONTRACT = 'fair-disk-4';
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const KINDS = ['data', 'wal', 'metadata', 'cache', 'logs', 'temp', 'trash', 'other'];
 export const PHASES = ['at-rest', 'after-queries'];
@@ -106,20 +107,46 @@ const allocated = roots => {
   return lines.reduce((n, l) => n + Number(l.split('\t')[0]), 0) * 1024;
 };
 
-// L in the same state as W and A (review RB4): a plan names the files (named_files: every named file must exist) or the
-// folders (files_under, with the catalog's byte count as a floor), and they are measured inside the stable walk. A file
-// that is missing or a sum below the catalog gives null with the reason, never a smaller exact number.
+// L in the same state as W and A, and from the store as it is at rest (reviews RB4, TB2). A plan gives either
+//   named_files: the files a load named after it had closed its store (nothing else writes it later), or
+//   mergetree:   [table folders] of a ClickHouse / chDB table: the files of its ACTIVE parts (activeParts), or
+//   quickwit:    { metastore, split_dir }: the .split files of the Published splits in the index's metastore.json,
+// and the live set is read here, from the stopped store's own metadata, inside the stable walk. A list read from a
+// running server before its stop is not used: a merge can publish new files during the stop and keep the old ones.
+// A file that is missing or metadata that cannot be read gives null with the reason, never a smaller exact number.
 const resolvePublished = p => {
-  if (!p?.named_files && !p?.files_under) return p;
-  const { named_files, files_under, catalog_bytes, ...rest } = p;
+  if (!p?.named_files && !p?.mergetree && !p?.quickwit) return p;
+  const { named_files, mergetree, quickwit, ...rest } = p;
   try {
-    const got = namedFiles(named_files ?? filesUnder(files_under));
-    if (catalog_bytes != null && got.bytes < catalog_bytes) return { bytes: null, method: rest.method, reason: `the files (${got.bytes} bytes) are less than the catalog says (${catalog_bytes})` };
-    return { ...rest, ...got, exact: true, ...(catalog_bytes != null ? { cross_check: { ...rest.cross_check, catalog_bytes } } : {}) };
+    const names = named_files ?? (mergetree ? filesUnder(mergetree.flatMap(activeParts)) : publishedSplits(quickwit));
+    if (!names.length) return { bytes: null, method: rest.method, reason: 'the stopped store names no live file' };
+    return { ...rest, ...namedFiles(names), exact: true };
   } catch (e) {
-    return { bytes: null, method: rest.method, reason: `a named file or folder is missing or unreadable (${e.code ?? 'error'})` };
+    return { bytes: null, method: rest.method, reason: `a named file, folder or metadata file is missing or unreadable (${e.code ?? e.name})` };
   }
 };
+
+// MergeTree (ClickHouse, chDB): a part folder is active unless another part folder of the table contains it, the rule
+// ClickHouse applies when it loads a table (MergeTreeData::loadDataParts skips tmp*, detached, format_version.txt;
+// the name and `contains` of MergeTreePartInfo, src/Storages/MergeTree/MergeTreePartInfo.{cpp,h} at v26.10.3.7-stable).
+// The parts a merge replaced stay on disk after a clean stop (old_parts_lifetime, 480 s): a part that exists is not live.
+const MAX_LEVEL = 999_999_999, LEGACY_MAX_LEVEL = 2 ** 32 - 1;
+export const activeParts = table => {
+  const parts = fs.readdirSync(table, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('tmp')).flatMap(e => {
+    const m = /^([^_]+)_(\d+)_(\d+)_(\d+)(?:_(\d+))?$/.exec(e.name); // partition_min_max_level[_mutation]
+    return m && +m[2] <= +m[3] ? [{ name: e.name, part: m[1], min: +m[2], max: +m[3], level: +m[4], mutation: +(m[5] ?? 0) }] : [];
+  });
+  const contains = (a, b) => a.part === b.part && a.min <= b.min && a.max >= b.max && a.level >= b.level && a.mutation >= b.mutation
+    && ((a.min === b.min && a.max === b.max) || a.level > b.level || a.level === MAX_LEVEL || a.level === LEGACY_MAX_LEVEL);
+  return parts.filter(b => !parts.some(a => a !== b && contains(a, b))).map(p => path.join(table, p.name));
+};
+
+// Quickwit's file-backed metastore (v0.9.3): <index>/metastore.json lists every split with its split_state, and a split's
+// file is <split dir>/<split_id>.split (quickwit-metastore file_backed/store_operations.rs and
+// test-data/file-backed-index/v0.9.expected.json; quickwit-common split_file). It is written (temp file, fsync, rename)
+// before a publish returns (local_file_storage.rs). Staged and MarkedForDeletion splits keep their files.
+const publishedSplits = ({ metastore, split_dir }) =>
+  JSON.parse(fs.readFileSync(metastore, 'utf8')).splits.filter(s => s.split_state === 'Published').map(s => path.join(split_dir, `${s.split_id}.split`));
 
 // published: { bytes, exact: true|false, method, files? } or { bytes: null, reason }. Checked here: never a coerced 0.
 const checkPublished = p => {
@@ -234,7 +261,7 @@ export const namedFiles = names => {
   return { bytes, files: seen.size };
 };
 
-// Every regular file under some folders (L of an engine whose manifest names folders, as ClickHouse active parts).
+// Every regular file under some folders (the active part folders of a MergeTree table).
 export const filesUnder = dirs => {
   const out = [];
   const go = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) go(p); else if (e.isFile()) out.push(p); } };
@@ -247,7 +274,8 @@ export const filesUnder = dirs => {
 // the store, outside it.
 export const variantPaths = harnessDir => {
   const { FAIR_RUN_ROOT: root, FAIR_STORE: store } = process.env;
-  if (!root || store !== path.join(root, 'store') || path.dirname(path.resolve(root)) !== path.join(path.resolve(harnessDir), '.data'))
+  const real = p => { try { return fs.realpathSync(p); } catch { return null; } }; // a checkout under a symlink (/var -> /private/var)
+  if (!root || store !== path.join(root, 'store') || real(path.dirname(root)) === null || real(path.dirname(root)) !== real(path.join(harnessDir, '.data')))
     throw new Error('FAIR_RUN_ROOT / FAIR_STORE are not a run root of this harness: run it through its run.sh (bench/lane.sh fair_root_start)');
   return { store, state: `${store}.ingest.json`, lane: `${store}.lane.json` };
 };
@@ -257,20 +285,35 @@ export const variantPaths = harnessDir => {
 export const restPlan = ({ roots, rules = [], linkMap = [], published, boundary = '' }) =>
   ({ roots, rules: rules.map(([re, k]) => [re.source, k]), linkMap, published, boundary });
 
-// `rest`: the at-rest snapshot (review RB5). Refuses (exit 3) while the load process (state.load_pid) still runs, or
-// while the given container (an id of this run) is not stopped. Writes the snapshot into the state file as `snap`.
-export const rest = (stateFile, { container = null, inspect = id => execFileSync('docker', ['inspect', '-f', '{{.State.Running}}', id], { encoding: 'utf8' }).trim() } = {}) => {
+// `rest`: the at-rest snapshot (reviews RB5, TB3). Refuses (exit 3) while the load process (state.load_pid) still runs.
+// With a container (an id of this run), `rest` stops it itself: `docker stop -t 300` (the image's stop signal, SIGKILL
+// at the end of the 300 s), then records the real outcome: running before the stop, exit code, OOMKilled, Docker's
+// error, how long the stop took. A container that still runs, or a Docker that cannot be asked, is refused. Whether the
+// outcome is a CLEAN shutdown is decided by the gate (bench/fair-manifest.mjs cleanStop) from this record: a killed,
+// crashed or OOM-killed server is never the common at-rest state. Writes the snapshot into the state file as `snap`.
+export const STOP_SECONDS = 300;
+const dockerCli = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+export const rest = (stateFile, { container = null, docker = dockerCli } = {}) => {
   const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   if (!Number.isInteger(st.load_pid) || !st.rest) throw new Error(`${stateFile}: no load_pid or rest plan`);
   let alive = true;
   try { process.kill(st.load_pid, 0); } catch (e) { alive = e.code !== 'ESRCH'; }
   if (alive) throw Object.assign(new Error(`the load process ${st.load_pid} still runs: not at rest`), { refused: true });
-  if (container && inspect(container) !== 'false') throw Object.assign(new Error(`container ${container} is not stopped: not at rest`), { refused: true });
+  let server = { server: 'none' };
+  if (container) {
+    const state = () => JSON.parse(docker(['inspect', '-f', '{{json .State}}', container]));
+    const before = state(), t0 = Date.now();
+    if (before.Running) docker(['stop', '-t', String(STOP_SECONDS), container]);
+    const stop_ms = Date.now() - t0, after = state();
+    if (after.Running !== false) throw Object.assign(new Error(`container ${container} is not stopped: not at rest`), { refused: true });
+    server = { server: 'stopped', container, shutdown: { running_before_stop: before.Running === true, exit_code: after.ExitCode,
+      oom_killed: after.OOMKilled, error: after.Error ?? '', stop_ms, stop_timeout_s: STOP_SECONDS } };
+  }
   const p = st.rest; // a plan of restPlan (rules as sources), or { engine, roots, published } for the Rust and Python harnesses
   const rules = p.rules ? p.rules.map(([src, k]) => [new RegExp(src), k]) : RULES[p.engine];
   if (!rules) throw new Error(`rest plan: no rules and no known engine (${p.engine})`);
   st.snap = take({ phase: 'at-rest', roots: p.roots, rules, linkMap: p.linkMap ?? [], published: p.published, boundary: p.boundary ?? '',
-    lifecycle: { load_process: 'exited', load_pid: st.load_pid, server: container ? 'stopped' : 'none', ...(container ? { container } : {}) } });
+    lifecycle: { load_process: 'exited', load_pid: st.load_pid, ...server } });
   fs.writeFileSync(stateFile, JSON.stringify(st));
   return st.snap;
 };

@@ -147,19 +147,19 @@ const RULES = [[/^log\//, 'logs'], [/^lib\/tmp\//, 'temp'], [/\/(detached|delete
 const LINKS = [['/var/lib/clickhouse', path.join(store, 'lib')]]; // the server writes absolute links (container paths)
 const BOUNDARY = 'one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the ' +
   "image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.";
-// L: every regular file under the ACTIVE part folders of the tracestore tables (system.parts.path, a container path mapped to the
-// host side of the bind mount; columns in src/Storages/System/StorageSystemParts.cpp at v26.10.3.7-stable), each inode once,
-// measured by `rest` at rest (container stopped) in the same walk as W and A; sum(bytes_on_disk) is the floor.
+// L: every regular file under the ACTIVE part folders of the tables of database DB, read by `rest` from the part folders
+// of the STOPPED store (bench/fair-disk.mjs activeParts, review TB2), in the same walk as W and A. Only the table folders
+// come from the running server (system.tables.data_paths, container paths mapped to the host side of the bind mount):
+// a table folder does not move; which of its parts are live is decided at rest.
 const loadPlan = async () => {
-  const ps = await rows(`SELECT path, bytes_on_disk b FROM system.parts WHERE active AND database = '${DB}' ORDER BY path`);
-  if (!ps.length) throw new Error('no active parts in system.parts');
-  const dirs = ps.map(p => {
-    if (!p.path.startsWith('/var/lib/clickhouse/')) throw new Error(`part path outside /var/lib/clickhouse: ${p.path}`);
-    return path.join(store, 'lib', p.path.slice('/var/lib/clickhouse/'.length));
+  const ts = await rows(`SELECT name, data_paths FROM system.tables WHERE database = '${DB}' ORDER BY name`);
+  const dirs = ts.flatMap(t => t.data_paths).map(p => {
+    if (!p.startsWith('/var/lib/clickhouse/')) throw new Error(`table path outside /var/lib/clickhouse: ${p}`);
+    return path.join(store, 'lib', p.slice('/var/lib/clickhouse/'.length));
   });
-  return restPlan({ roots: [store], rules: RULES, linkMap: LINKS, boundary: BOUNDARY, published: { files_under: dirs, catalog_bytes: ps.reduce((s, p) => s + Number(p.b), 0),
-    method: `st_size of every regular file under the ${ps.length} active part folders of database ${DB} (system.parts.path, mapped to the host), each inode once`,
-    cross_check: { parts: ps.length } } });
+  if (!dirs.length) throw new Error(`no table folder of database ${DB} in system.tables`);
+  return restPlan({ roots: [store], rules: RULES, linkMap: LINKS, boundary: BOUNDARY, published: { mergetree: dirs,
+    method: `st_size of every regular file under the active part folders of the ${ts.length} tables of database ${DB} (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once` } });
 };
 
 async function rows(query, query_params) {

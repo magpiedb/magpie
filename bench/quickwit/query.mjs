@@ -29,25 +29,19 @@ const RULES = [[/^indexes\/[^/]+\/[^/]+\.split$/, 'data'], [/(^|\/)(metastore|in
   [/^(queues|wal)\//, 'wal'], [/^indexing\//, 'temp'], [/cache/, 'cache']];
 const BOUNDARY = 'one root: the store of this variant = the data_dir /quickwit/qwdata (splits, file metastore, queues, indexing scratch). ' +
   'Outside on purpose: Quickwit logs to stdout (docker logs), the read-only node.yaml mount, the image.';
-// L: the .split files of the Published splits of the metastore (GET /api/v1/indexes/spans/splits, paginated; Split is
-// split_state + the flattened SplitMetadata: quickwit-metastore/src/split_metadata.rs, quickwit-serve/src/index_api/split_resource.rs
-// at v0.9.3), each <index_uri>/<split_id>.split on the host side of the bind mount, stat'ed. describe's size_published_splits
-// (the sum of the published splits' footer ends: index_resource.rs) is the cross-check. The files are measured by `rest` at
-// rest (the server stopped by run.sh), in the same walk as W and A.
+// L: the .split files of the Published splits, read by `rest` from the STOPPED store's own file-backed metastore
+// (<data_dir>/indexes/spans/metastore.json, bench/fair-disk.mjs publishedSplits, review TB2), in the same walk as W and
+// A: a merge can publish a split and mark the old ones for deletion while the server stops, and their files stay until
+// the garbage collector runs. Only the folder of the split files comes from the running server (describe's index_uri,
+// mapped to the host side of the bind mount); describe's size_published_splits and num_published_splits before the
+// stop are kept as a cross-check.
 const loadPlan = async () => {
   const d = await getJson('/api/v1/indexes/spans/describe');
   const m = /^file:\/\/\/quickwit\/qwdata(\/.*)?$/.exec(String(d.index_uri));
   if (!m) throw new Error(`index_uri ${d.index_uri} is not under file:///quickwit/qwdata`);
-  const dir = path.join(store, m[1] ?? '');
-  const ids = new Set();
-  for (let offset = 0; ; offset += 1000) {
-    const page = (await getJson(`/api/v1/indexes/spans/splits?split_states=Published&offset=${offset}&limit=1000`)).splits;
-    for (const s of page) if (s.split_state === 'Published') ids.add(s.split_id);
-    if (page.length < 1000) break;
-  }
-  if (ids.size !== d.num_published_splits) throw new Error(`the split list gave ${ids.size} published splits, describe ${d.num_published_splits}`);
-  return restPlan({ roots: [store], rules: RULES, boundary: BOUNDARY, published: { named_files: [...ids].sort().map(id => path.join(dir, `${id}.split`)),
-    method: 'st_size of <index_uri>/<split_id>.split of every Published split (GET /api/v1/indexes/spans/splits), mapped to the host',
+  return restPlan({ roots: [store], rules: RULES, boundary: BOUNDARY, published: {
+    quickwit: { metastore: path.join(store, 'indexes', 'spans', 'metastore.json'), split_dir: path.join(store, m[1] ?? '') },
+    method: 'st_size of <index_uri>/<split_id>.split of every Published split in indexes/spans/metastore.json of the stopped store',
     cross_check: { size_published_splits: d.size_published_splits, num_published_splits: d.num_published_splits } } });
 };
 

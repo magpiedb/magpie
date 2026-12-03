@@ -30,6 +30,9 @@ case "$PART" in all|nodocker|docker) ;; *) echo "part must be all, nodocker or d
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 LANE=${LANE:-pinned}
+# The versions come from the lane only (review TM2): an image or package folder of the calling shell never reaches a
+# step. The gate checks each result's image and LanceDB package against the plan (fair-manifest.mjs plannedVersions).
+unset POSTGRES_IMAGE GREPTIMEDB_IMAGE LANCEDB_LANE_DIR
 case "$LANE" in
   pinned) DEFAULT_RESULTS=$ROOT/results/fair ;;
   latest) DEFAULT_RESULTS=$ROOT/results/fair-latest
@@ -153,6 +156,17 @@ step() { # $1 = harness:variant
   after_step "$1" "$REPORT"
 }
 docker_up() { docker info >/dev/null 2>&1; }
+# One Docker for the whole docker part (review TM1): the endpoint is resolved once into DOCKER_HOST (DOCKER_CONTEXT
+# unset), and the daemon's id into FAIR_DOCKER_ID; the preflight, every step (fair-step.mjs passes both), `rest` and the
+# cleanup after a step use that one, and lane_record / lane_rm refuse another daemon. Both variables set: refused.
+docker_freeze() {
+  if [ -n "${DOCKER_HOST:-}" ] && [ -n "${DOCKER_CONTEXT:-}" ]; then echo "DOCKER_HOST and DOCKER_CONTEXT are both set: give one" >&2; exit 2; fi
+  [ -n "${DOCKER_HOST:-}" ] || DOCKER_HOST=$(docker context inspect -f '{{.Endpoints.docker.Host}}') && [ -n "$DOCKER_HOST" ] || { echo "the Docker endpoint cannot be resolved" >&2; exit 2; }
+  unset DOCKER_CONTEXT
+  export DOCKER_HOST
+  FAIR_DOCKER_ID=$(docker info -f '{{.ID}}') && [ -n "$FAIR_DOCKER_ID" ] || { echo "Docker is not running: start Docker Desktop" >&2; exit 2; }
+  export FAIR_DOCKER_ID
+}
 finish() { # the status of the manifest check itself, not of a pipe (docs/agents/lessons.md)
   node bench/fair-manifest.mjs finish "$P" "$RESULTS" > "$RESULTS/.finish-$$" 2>&1
   r=$?
@@ -174,7 +188,7 @@ nodocker() {
 }
 
 docker_part() {
-  docker_up || { echo "Docker is not running: start Docker Desktop" >&2; exit 2; }
+  docker_freeze
   # The lane must fit the Docker VM (bench/lane.sh): a limit above the VM is refused by Docker, so check it here first.
   vm=$(docker info -f '{{.NCPU}} {{.MemTotal}}')
   set -- $vm

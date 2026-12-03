@@ -43,11 +43,18 @@ lane_rm() {
     [ -e "$f" ] || continue
     id=$(cat "$f") || { echo "lane: cannot read $f" >&2; ok=1; continue; }
     [ -n "$id" ] || continue # docker run failed before it made a container
+    lane_daemon || return 1 # "gone" on another daemon proves nothing (review TM1)
     docker rm -f "$id" >/dev/null 2>&1 || true # "no such container" is fine: the check below decides
     if ! left=$(docker ps -aq --no-trunc --filter "id=$id"); then echo "lane: docker ps failed: container $id not shown gone" >&2; ok=1
     elif [ -n "$left" ]; then echo "lane: container $id is still there" >&2; ok=1; fi
   done
   return $ok
+}
+
+# The Docker daemon must be the run's (bench/run-fair.sh docker_freeze sets FAIR_DOCKER_ID; a run by hand has none).
+lane_daemon() {
+  [ -z "${FAIR_DOCKER_ID:-}" ] || [ "$(docker info -f '{{.ID}}' 2>/dev/null)" = "$FAIR_DOCKER_ID" ] \
+    || { echo "lane: the Docker daemon is not the run's ($FAIR_DOCKER_ID)" >&2; return 1; }
 }
 
 # The EXIT trap: $1 = the harness's own status, passed in (review RM1: never re-made with a failing command under
@@ -73,20 +80,21 @@ lane_mib() {
   esac
 }
 
-# fair_rest <harness dir> [<container id>]: the disk snapshot of the store at rest (review RB5), between the load and
-# the queries. A server's container is stopped first (gracefully: SIGTERM, 300 s), checked stopped, measured, started
-# again (the queries then start on a fresh server process). bench/fair-disk.mjs `rest` refuses while the load process
-# still runs or the container still runs.
+# fair_rest <harness dir> [<container id>]: the disk snapshot of the store at rest (reviews RB5, TB3), between the load
+# and the queries. bench/fair-disk.mjs `rest` waits for nothing: it refuses while the load process still runs; a server's
+# container it stops itself (docker stop -t 300) and records the real shutdown outcome, which the gate checks. Then the
+# container is started again (the queries start on a fresh server process).
 fair_rest() {
-  if [ -n "${2:-}" ]; then docker stop -t 300 "$2" >/dev/null || { echo "fair: docker stop $2 failed" >&2; return 1; }; fi
   node "$1/../fair-disk.mjs" rest "$FAIR_STORE.ingest.json" ${2:+--container "$2"} || return 1
-  if [ -n "${2:-}" ]; then docker start "$2" >/dev/null || { echo "fair: docker start $2 failed" >&2; return 1; }; fi
+  [ -z "${2:-}" ] || docker start "$2" >/dev/null || { echo "fair: docker start $2 failed" >&2; return 1; }
 }
 
 # lane_record <container id> <file>: the image reference, image id, repo digests, platform, and the memory/CPU limits as
-# Docker applied them, plus the Docker VM (CPUs, memory, server version). Fails when the limits are not the lane's.
+# Docker applied them, plus the Docker daemon (its id and endpoint, CPUs, memory, server version). Fails when the limits
+# are not the lane's or the daemon is not the run's.
 lane_record() {
   local img
+  lane_daemon || return 1
   img=$(docker inspect -f '{{.Image}}' "$1") || return 1
   node -e '
     const { execFileSync } = require("node:child_process"); const fs = require("node:fs");
@@ -99,7 +107,7 @@ lane_record() {
       platform: [i.Os, i.Architecture, i.Variant].filter(Boolean).join("/"),
       memory_bytes: c.HostConfig.Memory, memory_swap_bytes: c.HostConfig.MemorySwap, nano_cpus: c.HostConfig.NanoCpus,
       lane: { server_mem: process.env.SERVER_MEM, server_cpus: process.env.SERVER_CPUS, run: process.env.FAIR_RUN_ID },
-      docker_vm: { ncpu: vm.NCPU, mem_total_bytes: vm.MemTotal, server_version: vm.ServerVersion, os: vm.OperatingSystem } };
+      docker_vm: { id: vm.ID, host: process.env.DOCKER_HOST ?? null, ncpu: vm.NCPU, mem_total_bytes: vm.MemTotal, server_version: vm.ServerVersion, os: vm.OperatingSystem } };
     if (rec.memory_bytes !== want.memory_bytes || rec.memory_swap_bytes !== want.memory_bytes || rec.nano_cpus !== want.nano_cpus)
       throw new Error(`container ${rec.id}: limits ${rec.memory_bytes}/${rec.memory_swap_bytes}/${rec.nano_cpus} are not the lane ${JSON.stringify(want)}`);
     fs.writeFileSync(out, JSON.stringify(rec, null, 1));

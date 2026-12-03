@@ -199,20 +199,13 @@ def runtime_fields(ingest_peak_rss, packages):
                                    'method': 'getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)'}}}
 
 
-def active_parts_published(read_parts):
-    """L of a ClickHouse-family store (bench/chdb; review B7, RB4): the folders of its ACTIVE parts, as a plan that
-    bench/fair-disk.mjs measures inside the stable walk of W and A (every file under them, read strictly; less than the
-    catalog's bytes_on_disk or a folder that is gone gives null). read_parts() -> {'parts': [{'path', 'bytes_on_disk'}],
-    'merges': running merges}. A merge still running, or no part, gives null with the reason: never a number that the
-    later walk could not match."""
-    r = read_parts()
-    if r['merges']:
-        return {'bytes': None, 'reason': f"{r['merges']} merge(s) running: the active parts are not settled"}
-    if not r['parts']:
-        return {'bytes': None, 'reason': 'no active part in system.parts'}
-    return {'files_under': [p['path'] for p in r['parts']], 'catalog_bytes': sum(int(p['bytes_on_disk']) for p in r['parts']),
-            'method': 'st_size of every regular file under the paths of the active parts in system.parts, each inode once, measured in the walk of W and A',
-            'cross_check': {'active_parts': len(r['parts'])}}
+def mergetree_published(table_dirs):
+    """L of a ClickHouse-family table (bench/chdb; reviews B7, RB4, TB2): the plan names its table folders, and `rest`
+    (bench/fair-disk.mjs activeParts) reads the ACTIVE parts from the part folders of the STOPPED store, in the same
+    walk as W and A. A part list read from the running engine is not used: a merge can publish a part after it and keep
+    the old ones on disk."""
+    return {'mergetree': list(table_dirs),
+            'method': 'st_size of every regular file under the active part folders of the table (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once'}
 
 
 def run_fields():

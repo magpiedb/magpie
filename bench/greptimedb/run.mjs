@@ -4,7 +4,7 @@
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
@@ -38,37 +38,12 @@ const RULES = [[/^logs\//, 'logs'], [/^wal\//, 'wal'], [/^metadata\//, 'metadata
   [/^index_intermediate\//, 'temp'], [/cache/, 'cache'], [/^data\//, 'data']];
 const BOUNDARY = 'one root: the store of this variant = storage.data_home /greptimedb_data (region data and manifests, WAL, metadata store, the log files in logs/). ' +
   'Outside on purpose: the read-only data set mount /data (copy_root, the input), standalone.toml, the image.';
-// L: the SST and index (.puffin) files of the table's current version, named by information_schema.ssts_manifest (file_path and
-// index_file_path relative to the File storage root = data_home; store-api/src/sst_entry.rs ManifestSstEntry and
-// catalog/src/system_schema/information_schema/ssts.rs and tests/cases/standalone/common/information_schema/ssts.result at v1.3.1),
-// visible files only, stat'ed on the host side of the bind mount. The manifest's own sizes and region_statistics
-// (sst_size + index_size, the number before ANU-70) are the cross-checks. Only when the ssts_manifest query itself fails (an
-// image without the table) is L the region_statistics figure, marked a proxy with the reason; when both fail, this throws.
-// The files are measured by `rest` with the container stopped, in the same walk as W and A.
-const loadPlan = async () => {
-  const [t] = await rows(`select table_id from information_schema.tables where table_name = 'spans' and table_schema = 'public'`);
-  if (!t) throw new Error('table spans not found in information_schema.tables');
-  const id = Number(t.table_id);
-  let region, manifest;
-  try {
-    [region] = await rows(`select sum(sst_size) sst, sum(index_size) idx, sum(manifest_size) man, sum(disk_size) dsk from information_schema.region_statistics where table_id = ${id}`);
-  } catch (e) { region = { error: errorNote(e, 'STATS_ERROR') }; }
-  try {
-    manifest = await rows(`select file_path, file_size, index_file_path, index_file_size, visible from information_schema.ssts_manifest where table_id = ${id}`);
-  } catch (e) {
-    if (region?.sst == null) throw new Error('neither information_schema.ssts_manifest nor region_statistics could be read');
-    return plan({ bytes: Number(region.sst) + Number(region.idx), exact: false,
-      method: 'PROXY, the fallback: information_schema.ssts_manifest failed, so sst_size + index_size of information_schema.region_statistics',
-      cross_check: { ssts_manifest: errorNote(e, 'SSTS_MANIFEST_ERROR'), region_statistics: region } });
-  }
-  const ssts = manifest.filter(f => f.visible === true || f.visible === 't' || f.visible === 'true');
-  if (!ssts.length) throw new Error('information_schema.ssts_manifest has no visible file of the table');
-  const names = ssts.flatMap(f => [f.file_path, Number(f.index_file_size) > 0 ? f.index_file_path : null]).filter(Boolean).sort();
-  return plan({ named_files: names.map(n => path.join(dataRoot, n)),
-    method: `st_size of the ${ssts.length} visible SST files and their index files named by information_schema.ssts_manifest (file_path, index_file_path under data_home), mapped to the host`,
-    cross_check: { manifest_file_plus_index_size: ssts.reduce((n, f) => n + Number(f.file_size) + Number(f.index_file_size ?? 0), 0), region_statistics: region } });
-};
-const plan = published => restPlan({ roots: [dataRoot], rules: RULES, published, boundary: BOUNDARY }); // measured by `rest`, the container stopped
+// L: null, with the reason (review TB2). The live files of a GreptimeDB table are the ones its region manifest names
+// (data/<catalog>/<schema>/<table>/<region>/manifest: delta and checkpoint files), and that is not read from the stopped
+// store yet; a list read from the running server (information_schema.ssts_manifest) can be stale after the stop, when a
+// compaction publishes new files and the old ones wait for the purger. Plan: FAIR-RUN.md "Later steps".
+const loadPlan = () => restPlan({ roots: [dataRoot], rules: RULES, boundary: BOUNDARY, published: { bytes: null, // measured by `rest`, the container stopped
+  reason: 'not measured: the live files of a stopped GreptimeDB (its region manifest) are not read yet; a list read before the stop can be stale (review TB2)' } });
 
 if (mode === 'ingest') {
   await c.query('drop table if exists spans');

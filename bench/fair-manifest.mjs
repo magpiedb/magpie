@@ -15,7 +15,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DISK_CONTRACT, atRest } from './fair-disk.mjs';
+import { DISK_CONTRACT, STOP_SECONDS, atRest } from './fair-disk.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
@@ -67,6 +67,21 @@ export const configHashes = () => {
   return { configs, config_sha256: createHash('sha256').update(JSON.stringify(configs)).digest('hex') };
 };
 
+// The versions of the plan (review TM2), built from the lane only, never from the calling shell: each server harness's
+// image (the pin in its run.sh: IMAGE=${<VAR>:-<pin>}; the latest lane: bench/lanes/latest.env for that VAR) and the
+// LanceDB package (the repo's node_modules; the latest lane: its LANCEDB_LANE_DIR). The gate compares every result with it.
+export const plannedVersions = (lane = 'pinned') => {
+  const env = lane === 'latest' ? Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'bench/lanes/latest.env'), 'utf8').matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]])) : {};
+  const images = {};
+  for (const h of SERVERS) {
+    const m = /^IMAGE=\$\{(\w+):-([^}]+)\}$/m.exec(fs.readFileSync(path.join(ROOT, 'bench', h, 'run.sh'), 'utf8'));
+    if (!m) throw new Error(`bench/${h}/run.sh: no IMAGE=\${<VAR>:-<pin>} line`);
+    images[h] = env[m[1]] ?? m[2];
+  }
+  const lance = path.join(ROOT, env.LANCEDB_LANE_DIR ?? '', 'node_modules/@lancedb/lancedb/package.json');
+  return { lane, images, lancedb: fs.existsSync(lance) ? JSON.parse(fs.readFileSync(lance, 'utf8')).version : null };
+};
+
 export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data', profile) } = {}) => {
   const required = requiredInputs(profile, planned);
   const missing = required.filter(f => !fs.existsSync(path.join(dataDir, f)));
@@ -88,6 +103,7 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     tools: { node: process.versions.node, sqlite_in_node: process.versions.sqlite ?? null, pnpm: tryRun('pnpm', ['-v']), rustc: tryRun('rustc', ['-V']),
       chdb_python: tryRun(path.join(ROOT, 'bench/chdb/.venv/bin/python'), ['-V']), docker: tryRun('docker', ['version', '-f', '{{.Server.Version}}']) },
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh
+    versions: plannedVersions(process.env.LANE ?? 'pinned'),
     keep_stores: process.env.KEEP_STORES === '1',
     required_inputs: required, inputs, config_sha256: configHash, configs, planned,
   };
@@ -135,6 +151,17 @@ export const laneLimits = ({ SERVER_MEM = '6g', SERVER_CPUS = '8' } = {}) => {
   return { memory_bytes: memory, memory_swap_bytes: memory, nano_cpus: Math.round(Number(SERVER_CPUS) * 1e9) };
 };
 
+// A clean shutdown (review TB3), from the record of `rest` (bench/fair-disk.mjs): the server ran until `rest` stopped it,
+// stopped before the SIGKILL at the end of the stop time, was not OOM-killed, Docker gave no error, and the exit code is
+// one its engine gives after a clean stop: 0, and
+//   elasticsearch: 143 too: on SIGTERM the JVM runs its shutdown hooks (Elasticsearch closes the node in one), then exits
+//     128+15 (java.lang.Terminator: Shutdown.exit(sig + 0200)); tini (PID 1 of the 9.5.7 image) passes the code on;
+//   doris: none: the all-in-one image's entry_point.sh (4.1.5) stops BE and FE with stop_be.sh / stop_fe.sh, which send
+//     SIGKILL (signum=9 without --grace): there is no clean stop yet, so no Doris result is publishable (FAIR-RUN.md).
+export const CLEAN_EXIT = { elasticsearch: [0, 143], doris: [] };
+export const cleanStop = (harness, d) => d?.running_before_stop === true && (CLEAN_EXIT[harness] ?? [0]).includes(d.exit_code)
+  && d.oom_killed === false && d.error === '' && time(d.stop_ms) && d.stop_ms < STOP_SECONDS * 1000;
+
 const snapshotOk = x => x?.complete === true && int(x.folder_file_bytes?.bytes) && int(x.folder_allocated_bytes?.bytes)
   && (x.published_file_bytes?.bytes === null ? !!x.published_file_bytes.reason
     : int(x.published_file_bytes?.bytes) && typeof x.published_file_bytes.exact === 'boolean' && !!x.published_file_bytes.method);
@@ -146,9 +173,11 @@ const snapshotOk = x => x?.complete === true && int(x.folder_file_bytes?.bytes) 
 //   the disk (RB3, RB5): the first snapshot at rest (load process exited; a server's container stopped, the container of
 //   this result), every snapshot complete, an after-queries one; the sizes only in the snapshot (top-level copies, if a
 //   file has them, must be equal);
-//   durability, the cache evidence of its engine (exact keys), the runtime record (a server: the lane limits Docker applied);
+//   a server's clean shutdown before the at-rest snapshot (TB3);
+//   durability, the cache evidence of its engine (exact keys), the runtime record (a server: the lane limits Docker applied,
+//   the daemon id, TM1); the image or package version of the plan (TM2);
 //   the run id and config hash of this manifest (B4).
-//   ctx: { profile, variant, needles, run_id, config_sha256, raw_bytes, lane }
+//   ctx: { profile, variant, needles, run_id, config_sha256, raw_bytes, lane, versions }
 export const checkResult = (r, harness, ctx = {}) => {
   const { profile = '', needles = [] } = Array.isArray(ctx) ? { needles: ctx } : ctx;
   const codes = [];
@@ -175,6 +204,7 @@ export const checkResult = (r, harness, ctx = {}) => {
     if (r.disk_inventory?.headline_phase !== 'at-rest' || !atRest(head) || !s.some(x => x.phase === 'after-queries')
       || (server ? head.lifecycle.server !== 'stopped' || head.lifecycle.container !== r.runtime?.container?.id : head.lifecycle.server !== 'none')) codes.push('DISK_PHASES');
     if (!s.length || !s.every(snapshotOk)) codes.push('DISK_INCOMPLETE');
+    if (server && !cleanStop(harness, head?.lifecycle?.shutdown)) codes.push('UNCLEAN_SHUTDOWN');
     // One source: the sizes are those of the snapshot. A file that also has top-level copies must have the same numbers.
     const copies = [['folder_file_bytes', head?.folder_file_bytes?.bytes], ['folder_allocated_bytes', head?.folder_allocated_bytes?.bytes],
       ['published_file_bytes', head?.published_file_bytes?.bytes], ['published_exact', head?.published_file_bytes?.exact]];
@@ -185,9 +215,12 @@ export const checkResult = (r, harness, ctx = {}) => {
   else if (!(CACHE_EVIDENCE[harness]?.(r.caches_checked))) codes.push('NO_CACHE_EVIDENCE');
   if (SERVERS.includes(harness)) {
     const c = r.runtime?.container, want = laneLimits(ctx.lane);
-    if (typeof c?.image_id !== 'string' || typeof c?.id !== 'string' || !Array.isArray(c?.repo_digests)
+    if (typeof c?.image_id !== 'string' || typeof c?.id !== 'string' || !Array.isArray(c?.repo_digests) || !c.docker_vm?.id
       || Object.entries(want).some(([k, v]) => c[k] !== v)) codes.push('NO_RUNTIME');
   } else if (!int(r.runtime?.memory?.query_peak_rss_bytes)) codes.push('NO_RUNTIME');
+  // The image or package version is the plan's (review TM2): never one a calling shell gave.
+  if (ctx.versions && (SERVERS.includes(harness) ? r.runtime?.container?.image_ref !== ctx.versions.images?.[harness]
+    : harness === 'lancedb' && r.packages?.['@lancedb/lancedb'] !== ctx.versions.lancedb)) codes.push('VERSION_NOT_PLANNED');
   if (ctx.run_id !== undefined && (r.fair_run?.run_id !== ctx.run_id || r.fair_run?.config_sha256 !== ctx.config_sha256)) codes.push('STALE_RESULT');
   const text = JSON.stringify(r);
   if (needles.some(n => text.includes(n))) codes.push('PRIVATE_TEXT');
@@ -241,7 +274,7 @@ export const finish = (profile, dir, opts = {}) => {
     out.result_sha256 = sha256File(p).sha256;
     out.statuses = Object.fromEntries(Object.entries(r.queries ?? {}).map(([k, q]) => [k, q.status ?? null]));
     out.codes.push(...checkResult(r, harness, { profile, variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
-      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane }));
+      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {} }));
     return out;
   });
   // The inputs must be the files hashed at the start (a cheap check: size and mtime), and every input the plan needs

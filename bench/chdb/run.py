@@ -26,7 +26,7 @@ ndjson = os.path.join(data_dir, 'spans.ndjson')
 # The chDB path: <run root>/store, the run root made by run.sh (bench/lane.sh fair_root_start); the state file is next
 # to the store, in the run root.
 root, store = os.environ.get('FAIR_RUN_ROOT'), os.environ.get('FAIR_STORE')
-if not root or store != os.path.join(root, 'store') or os.path.dirname(os.path.abspath(root)) != os.path.join(HERE, '.data'):
+if not root or store != os.path.join(root, 'store') or os.path.realpath(os.path.dirname(root)) != os.path.realpath(os.path.join(HERE, '.data')):
     sys.exit('FAIR_RUN_ROOT / FAIR_STORE are not a run root of bench/chdb: run bench/chdb/run.sh')
 ingest_file = store + '.ingest.json'
 truth = json.load(open(os.path.join(data_dir, 'truth.json')))
@@ -122,18 +122,18 @@ if mode == 'ingest':
         sys.exit(f'row count {rows} != {truth["spans"]}')
     syncs = int(s.query("SELECT value FROM system.events WHERE event = 'FileSync'", 'CSV').bytes() or 0)
 
-    def read_parts():
-        return {'parts': s.query("SELECT path, bytes_on_disk FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist(),
-                'merges': merges()}
-    parts = read_parts()['parts']
-    # L (bench/fair.py active_parts_published): the folders of the ACTIVE parts of b.spans, measured at rest by `rest`
-    # once this process (and the engine in it) has closed and exited, inside the same stable walk as W and A.
-    pub = fair.active_parts_published(read_parts)
+    parts = s.query("SELECT count() n, sum(bytes_on_disk) b FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist()[0]
+    # L (bench/fair.py mergetree_published): the table folder from the catalog (it does not move); `rest` reads the active
+    # parts from it once this process (and the engine in it) has closed and exited, in the same walk as W and A.
+    [table_dir] = s.query("SELECT data_paths FROM system.tables WHERE database = 'b' AND name = 'spans'", 'ArrowTable').to_pylist()[0]['data_paths']
+    if not os.path.isdir(table_dir):
+        sys.exit('system.tables.data_paths of b.spans is not a folder of the store')
+    pub = fair.mergetree_published([table_dir])
     s.close()
-    out = {'seconds': seconds, 'live': sum(int(p['bytes_on_disk']) for p in parts), 'parts': len(parts), 'file_syncs': syncs,
+    out = {'seconds': seconds, 'live': int(parts['b']), 'parts': int(parts['n']), 'file_syncs': syncs,
            'rest': {'engine': 'chdb', 'roots': [store], 'published': pub}, 'load_pid': os.getpid(), 'ingest_peak_rss_bytes': fair.peak_rss_bytes()}
     json.dump(out, open(ingest_file, 'w'))
-    print(json.dumps({'variant': variant, 'profile': profile, 'seconds': seconds, 'parts': len(parts), 'live': out['live']}))
+    print(json.dumps({'variant': variant, 'profile': profile, 'seconds': seconds, 'parts': out['parts'], 'live': out['live']}))
     sys.exit(0)
 
 s = session.Session(store)

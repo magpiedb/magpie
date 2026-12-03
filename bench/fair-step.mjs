@@ -20,8 +20,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // A step runs with a CLEAN environment (review RB2): `env -i` plus this list, nothing else. A setting that changes what
 // a harness measures (MAGPIE_MASK, CH_URL, PIECES, MAGPIE_BENCH_RUNS, ...) cannot leak in from the shell that started
-// the run: what a step may see is named here, and the plan's own settings are the only ones.
-export const ENV_ALLOW = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SDKROOT', 'CARGO_TARGET_DIR',
+// the run: what a step may see is named here, and the plan's own settings are the only ones. The tools a step calls
+// (cargo, rustup) see the toolchain the runner built with; Docker is the one bench/run-fair.sh froze (review TM1:
+// DOCKER_HOST and its TLS and config folder, FAIR_DOCKER_ID); the image and package variables are set by the lane only
+// (review TM2: bench/run-fair.sh clears them first).
+export const ENV_ALLOW = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SDKROOT', 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN',
+  'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'FAIR_DOCKER_ID',
   'RESULTS', 'PRIVATE', 'KEEP_STORES', 'LANE', 'SERVER_MEM', 'SERVER_CPUS', 'POSTGRES_IMAGE', 'GREPTIMEDB_IMAGE', 'LANCEDB_LANE_DIR',
   'FAIR_RUN_ID', 'FAIR_CONFIG_SHA256', 'FAIR_RUNNER', 'FAIR_PREBUILT', 'FAIR_ROOT_REPORT', 'FAIR_PART'];
 export const cleanEnv = (env = process.env) => Object.fromEntries(ENV_ALLOW.filter(k => env[k] != null).map(k => [k, env[k]]));
