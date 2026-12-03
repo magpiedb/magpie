@@ -201,6 +201,15 @@ fn search() {
             made += 1;
         }
     }
+    // SEARCH_DUMP=<kind> SEARCH_DUMP_FILE=<file>: write the filters of that kind, one JSON line each, for `profile`.
+    // The file holds texts of the data set: write it outside the repo (/tmp), never into results/.
+    if let (Some(kind), Ok(file)) = (std::env::var("SEARCH_DUMP").ok().and_then(|v| v.parse::<usize>().ok()), std::env::var("SEARCH_DUMP_FILE")) {
+        assert!(!file.contains("results"), "the filters hold texts of the data: not in results/");
+        let lines: Vec<String> = queries.iter().filter(|q| q.0 == kind).map(|q| serde_json::to_string(&q.1).unwrap()).collect();
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        eprintln!("{} filters of kind {kind} written", lines.len());
+        return;
+    }
     // SEARCH_LOOP=<kind>: run the queries of that kind on the store with pieces again and again (for a profiler).
     if let Some(kind) = std::env::var("SEARCH_LOOP").ok().and_then(|v| v.parse::<usize>().ok()) {
         let t = Instant::now();
@@ -269,4 +278,42 @@ fn search() {
         eprintln!("{p}");
     }
     assert!(rows.iter().all(|x| x["same_answer"] == true), "an answer of the store with pieces is not the answer with pieces off");
+}
+
+/// Not a test: ONE store, opened read-only, and the filters of one kind (`SEARCH_DUMP` above), each counted again
+/// and again in one warm process, so that a profiler (`sample <pid> 25`) sees the work of a query and not the
+/// making of the queries. It prints `LOOP START pid=<pid>` when the loop starts, and the mean time of one count.
+///
+/// `PROFILE_STORE=<store> PROFILE_QUERIES=<file> [PROFILE_N=10000] [PROFILE_SECONDS=90] [PROFILE_FUEL=<steps>]
+///  cargo test --release -p magpiedb --test real_search -- --ignored --exact profile --nocapture`
+#[test]
+#[ignore]
+fn profile() {
+    let st = Store::open(std::env::var("PROFILE_STORE").expect("PROFILE_STORE=<store>"), Options { read_only: true, ..Default::default() }).unwrap();
+    let text = std::fs::read_to_string(std::env::var("PROFILE_QUERIES").expect("PROFILE_QUERIES=<file>")).unwrap();
+    let filters: Vec<Filter> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let n: usize = std::env::var("PROFILE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    let seconds: u64 = std::env::var("PROFILE_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(90);
+    if let Some(steps) = std::env::var("PROFILE_FUEL").ok().and_then(|v| v.parse::<u64>().ok()) {
+        testing::narrow_fuel(&st, steps);
+    }
+    for f in &filters {
+        drop(st.count(f));
+    }
+    let before = testing::fast_counts(&st);
+    eprintln!("LOOP START pid={} filters={}", std::process::id(), filters.len());
+    let t = Instant::now();
+    let mut done = 0u64;
+    'outer: for _ in 0..n {
+        for f in &filters {
+            drop(st.count(f));
+            done += 1;
+        }
+        if t.elapsed().as_secs() >= seconds {
+            break 'outer;
+        }
+    }
+    let n_now = testing::fast_counts(&st);
+    let fast: Vec<String> = testing::FAST_NAMES.iter().zip(n_now.iter().zip(before)).filter(|(_, (a, b))| *a > b).map(|(name, (a, b))| format!("{name}: {}", (a - b) / done.max(1))).collect();
+    eprintln!("LOOP END counts={done} mean_us={:.1} per count: {fast:?}", t.elapsed().as_secs_f64() * 1e6 / done.max(1) as f64);
 }
