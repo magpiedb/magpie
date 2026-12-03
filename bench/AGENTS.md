@@ -14,7 +14,10 @@ bench/import/       the proof of `magpie-server import`: shuffle, import, 8 chec
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
-bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches / two disk numbers, exit 1
+bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
+bench/fair-disk.mjs the disk contract: three sizes (W files, A allocated, L published) per store, one implementation (CLI for Rust/Python)
+bench/fair-step.mjs one step in its own process group with a time limit; bench/fair-manifest.mjs the manifest of a run
+bench/lane.sh       the server lane: one container limit, run labels, image digest record; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
@@ -32,6 +35,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 ## Rival harnesses (ANU-70)
 
 - A rival setting goes in only with the link to the engine's own docs or source for the version the harness pins, next to the change and in `settings`. Two documented settings that trade speed for disk are two named variants.
+- Every harness writes the disk contract of `bench/fair-disk.mjs` (FAIR-RUN.md "Disk"): a store folder per variant with nothing of the benchmark inside, the three sizes, `null` with a reason for a size not known (never 0); `disk_bytes` only as the labelled legacy field. Cache settings are read back in the query process (`checkSettings`) before the first timed query.
 - Use `bench/fair.mjs` in every JS harness (`bench/fair.py` for Python; the Rust harnesses copy the rule). Its Q4 check compares every value of every span with `data/<profile>/q4-ref.ndjson` (`bench/q4-ref.mjs`). A byte count is not enough: a changed letter keeps the length. Byte counts of real text are UTF-8 with U+2028/U+2029 as escapes (`bench/real/convert.mjs`), not JS `.length`.
 - ClickHouse and chDB link `data/<db>` to `store/<uuid>`: a size that follows symlinks counts each table twice. `pathBytes` counts a symlink as 0.
 - A query a harness cannot answer in the engine is declared `unsupported` on purpose (`runQueries(Q, { unsupported })`, status `unsupported`; report n/a), not timed: summing rows in the client is not the engine (LanceDB Q6). Never decide by the text of a note: an error message can say "not supported" too. Every other failure, a missing query and an empty Q4 sample exit 1 and show FAIL. Every record of a new result file must have a status (the Rust harnesses set it too): `bench/report.mjs` shows FAIL without one. Only the old files pinned by sha256 in `bench/report-legacy.json` are read by the old rule; never add a file there. `bench/fair-test.mjs` and `bench/fair_test.py` test these rules.
@@ -59,7 +63,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 - `disk::recompress` predicts the doc store of a setting from a store on disk: its try with the store's own setting was within 0.07% of the span `.store` files (F71); the summaries of a real load were up to 1.6% larger than their try. A real load with a block size over 1 MiB can be a little larger: a merge stacks the blocks of its segments and never packs them again (Tantivy 0.27 `store/plugin.rs`).
 - A zstd dictionary SMALLER than about 256 KiB made blocks of 1 MiB larger, not smaller (16 KiB: +5 to +7%), with python-zstandard (zstd 1.5.6) and the zstd CLI 1.5.7 alike (`results/disk-nonrepeat/dict-probe-small-on.json`). A dictionary pays on 1 MiB blocks only from 256 KiB up; on small blocks it pays at every size.
 - `results/dict-levels/dict_levels.py` reads the REAL blocks of the span `.store` files (it walks the zstd frames; they add up to the store's block bytes exactly) with `disk::keys` for the trace-hour of each document (F73). On the real blocks a 1 MiB dictionary saves 11.1% (`small`) and 7.3% (`real-wildchat`) at level 9, and level 6 with it is smaller than level 9 alone; level 3 never is. A precomputed dictionary and one given per block give the same bytes.
-- Three byte counts of a store are not one number: live segment files, every file of the folder (Magpie's `disk_bytes` with no write log), and allocated bytes (`du`). On this Mac (APFS) `du` of a finished Magpie store is 5.8% to 7.4% over its file lengths (F73 note 2); Quickwit's old 477.1 MB on `small` is `du` of its index folder. Compare engines only at the same count.
+- Three byte counts of a store are not one number: live segment files, every file of the folder (Magpie's `disk_bytes` with no write log), and allocated bytes (`du`): the fields `published_file_bytes`, `folder_file_bytes`, `folder_allocated_bytes` of the fair harnesses. On this Mac (APFS) `du` of a finished Magpie store is 5.8% to 7.4% over its file lengths (F73 note 2); Quickwit's old 477.1 MB on `small` is `du` of its index folder. Compare engines only at the same count.
 - `disk::rival` builds Quickwit's mapping in our Tantivy (FST word lists); `results/disk-nonrepeat/sstable-rival` builds the same with sstable word lists, as Quickwit has them: 470.7 MB on `small`, against 477.1 MB measured for Quickwit 0.9.3.
 
 ## Other places
