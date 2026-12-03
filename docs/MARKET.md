@@ -65,7 +65,7 @@ The four research reports with every link are in `docs/market/`:
 
 | feature | products | what the store must do | Magpie today | ticket |
 |---|---|---|---|---|
-| Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | partly: `get_trace` returns full spans only | ANU-57 |
+| Trace tree and timeline | 10 | all spans of a trace by id, small fields only; the full text of one span in a second call | yes (D44, ANU-57): the span list of a trace without text, and one span by id. The read-only viewer of `magpie-server` draws the tree and a timeline from them (D230) | ANU-57 |
 | Word search over inputs and outputs | 5 yes, 3 substring only | words and phrases, newest first, in a time range, with other filters | yes | |
 | Substring search | 4 | a second search mode | yes (D48, F38): `contains` and `prefix`, read from the word list of each segment, no extra index; not byte-exact; a limit of 16,384 matching words for a text of several pieces. Times not measured | ANU-42 |
 | Search in metadata and errors | 3 of 11 (F22) | index those texts too | partly (D52, F39): `errorText` searches error messages (words, phrase, contains, prefix). Attribute values: exact match only | |
@@ -170,7 +170,7 @@ These are store features that most products have, or that the strongest complain
 
 ### Not ours (the screen and the app on top)
 
-- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view.
+- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D230: search, the trace list, one trace, sessions. It stays that: no dashboards, no edits.)
 - Prompt management (the store part exists: a prompt name and version as attributes, with a filter).
 - Judges, evaluator libraries, guardrails, a model gateway.
 - Annotation queues and assignments.

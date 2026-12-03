@@ -248,8 +248,14 @@ fn json_lines(chunks: impl Iterator<Item = Result<String, Error>> + Send + 'stat
 }
 
 /// Where the store is. With `--s3`: the newest manifest, what was uploaded or fetched, and "fenced" (README "S3").
-async fn storage(State(srv): State<Server>) -> Json<Value> {
-    Json(srv.storage())
+/// And the size of the request's store: `spans`, `traces`, `diskBytes` (D231; the viewer shows them).
+async fn storage(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
+    let (spans, traces, disk) = srv.blocking(tenant(&h)?, false, |s| (s.span_count(), s.trace_count(), s.disk_bytes())).await?;
+    let mut out = srv.storage();
+    out["spans"] = spans.into();
+    out["traces"] = traces.into();
+    out["diskBytes"] = disk?.into();
+    Ok(Json(out))
 }
 
 /// What the mask policy (`--mask`) replaced in this store since the store opened: counts per rule, never a value.

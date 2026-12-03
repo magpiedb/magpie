@@ -1,0 +1,16 @@
+# The build needs the workspace's sources only: not the build output, data sets, stores or results.
+.git
+target
+target*
+data
+**/data
+**/node_modules
+**/.venv
+**/__pycache__
+results
+bench/*/index*
+bench/*/.data
+bench/scale/work
+stress/work
+*.log
+.DS_Store
