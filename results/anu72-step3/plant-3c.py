@@ -19,10 +19,11 @@ RUNS = {
     "pointers": BASE + ["--test", "pointers", "--", "--test-threads=4"],
     "model": BASE + ["--test", "model", "--", "model_cut", "model_rebuild"],
     "unit": BASE + ["--lib", "--", "plan::tests"],
+    "pieces": BASE + ["--test", "pieces", "--", "next_piece_survives_a_reopen"],
 }
 STORE = "crates/core/src/store.rs"
 PLAN = "crates/core/src/plan.rs"
-ALL = ["pointers", "model", "unit"]
+ALL = ["pointers", "model", "unit", "pieces"]
 
 CAND = "                                    if *old_hour == hour && parts[w].1 > 0 && cuts[w].is_some() {"
 BUGS = [

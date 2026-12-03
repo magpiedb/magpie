@@ -265,12 +265,21 @@ fn next_piece_survives_a_reopen() -> Result<()> {
     let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     // (A trace that has spans in the index does not share after a reopen: its texts are whole and take no number,
     // docs/DESIGN-PIECES.md 3.4. The pieces go to new traces.)
-    let (a, b) = (numbers(&few("n", 10, 5)), numbers(&few("n", 10, 2)));
+    // the texts of s10 and s11 written again later: the texts of s20 and s21 under their ids
+    let mut changed = few("n", 20, 2);
+    for (s, i) in changed.iter_mut().zip([10i64, 11]) {
+        (s.span_id, s.started_at, s.ended_at) = (format!("s{i}"), i, Some(i + 1));
+    }
+    let (a, b) = (numbers(&few("n", 10, 5)), numbers(&changed));
     assert!(a >= 20 && b >= 8, "each text has 2 pieces or more: {a}, {b}");
     st.write(few("n", 10, 5))?;
     st.commit()?;
     assert_eq!(next_piece(&d), [a, a]);
-    st.upsert(few("n", 10, 2))?; // a replaced span takes new numbers
+    st.upsert(few("n", 10, 2))?; // the same texts again: they keep their parts (gate 3c), no number
+    st.commit()?;
+    assert_eq!(next_piece(&d), [a, a]);
+    // a replaced span with other texts takes new numbers
+    st.upsert(changed)?;
     st.write(vec![sp("t", "short", 50, "a short text", "")])?; // a text that is not cut takes none
     st.close()?;
     assert_eq!(next_piece(&d), [a + b, a + b]);
