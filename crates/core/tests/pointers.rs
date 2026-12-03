@@ -840,11 +840,6 @@ fn a_stored_preview_after_an_own_han_start() -> Result<()> {
     close(stores, dirs)
 }
 
-/// The part of the document of a text that keeps it (gate 3c), and what the index says about it.
-fn part(st: &Store, trace: &str, id: &str, which: usize) -> Result<testing::TextPieces> {
-    Ok(piece_row(st, trace, id)?.texts[which].clone())
-}
-
 /// 3.6 and 4.1: a retry by `upsert` with the same texts keeps both, in a commit of its own and in the batch of the old
 /// version (where the old text is in memory and its bytes are compared); a text of pointers only has no own run: it is
 /// planned again, to the same part. Then an owner whose output repeats its input (a pointer to the span itself) is
