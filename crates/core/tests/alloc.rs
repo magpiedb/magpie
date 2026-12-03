@@ -92,6 +92,7 @@ fn the_temporaries_are_reserved() -> Result<()> {
     let long: Vec<u64> = (1..=n).collect();
     let short: Vec<u64> = (0..64).map(|i| 1 + i * 256).collect();
     let mut peaks = Vec::new(); // the bytes allocated by a search, for each store
+    let mut direct = Vec::new(); // the same with the direct path
     for (tag, to, want) in [("long", &long, 2), ("short", &short, 1)] {
         let (st, d) = store(tag, n, to)?;
         let rows = testing::pieces_of(&st)?;
@@ -107,9 +108,24 @@ fn the_temporaries_are_reserved() -> Result<()> {
         }
         eprintln!("{tag}: {best} bytes allocated by a search, fast counts {:?}", testing::fast_counts(&st));
         peaks.push(best);
+        // The direct path of gate 4b (a trace id next to the phrase, policy Direct): `holds` walks the runs.
+        testing::narrow(&st, testing::Narrow::Direct);
+        // A phrase inside piece 1, which both pointers name: the same work in both stores but the runs they read.
+        let g = Filter { trace_id: Some("t".into()), text: Some(Text::phrase("a1 b1")), ..Default::default() };
+        let before = testing::fast_counts(&st);
+        assert_eq!(st.count(&g)?, 2, "{tag}: the direct path");
+        let mut best = usize::MAX;
+        for _ in 0..3 {
+            best = best.min(allocated_by(|| assert_eq!(st.count(&g).unwrap(), 2)));
+        }
+        let n: Vec<u64> = testing::fast_counts(&st).iter().zip(before).map(|(a, b)| a - b).collect();
+        assert!(n[15] > 0 && n[22] > 0, "{tag}: the direct path answered and holds tested the pointer: {n:?}");
+        eprintln!("{tag}: {best} bytes allocated by the direct path");
+        direct.push(best);
         st.close()?;
         std::fs::remove_dir_all(d)?;
     }
     assert!(peaks[0] < peaks[1] + 32 * 1024, "a search with the long recipe allocated {} bytes more than with the short one: it was expanded ({peaks:?})", peaks[0] - peaks[1]);
+    assert!(direct[0] < direct[1] + 32 * 1024, "the direct path with the long recipe allocated {} bytes more than with the short one: it was expanded ({direct:?})", direct[0].saturating_sub(direct[1]));
     Ok(())
 }

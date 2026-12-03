@@ -344,7 +344,10 @@ fn k_t_and_a_time_range() -> Result<()> {
         same(&stores[0], &stores[1], &g);
         let (n, log) = logged(&stores[0], &g);
         assert!(n[DIRECT] > 0, "{from:?} {to:?}: {n:?}");
-        assert!(log.iter().any(|(p, _)| p == "Value"), "a VALUE of started_at for the candidates: {log:?}");
+        // One VALUE of `started_at` for each candidate more than the same query with no range.
+        let (_, plain) = logged(&stores[0], &Filter { from: None, to: None, ..g.clone() });
+        let values = |l: &[(String, u64)]| l.iter().filter(|(p, _)| p == "Value").count();
+        assert!(values(&log) >= values(&plain) + 8, "{from:?} {to:?}: a VALUE of started_at for each of the 8 candidates: {log:?} {plain:?}");
     }
     close(stores, dirs)
 }
@@ -431,14 +434,19 @@ fn one_ask_for_a_call_and_the_leases_go_first() -> Result<()> {
     let n = since(&stores[0], before);
     assert!(n[4] > 0, "the two parts of one call share its search budget ({} bytes for one): {n:?}", one);
     testing::search_budget(&stores[0], 0);
-    // T16.
-    testing::direct_budget(&stores[0], 1);
+    // T16: a direct budget that the list of candidates fits and the work of `holds` does not: a stop for no room
+    // after the direct path reserved; nothing of it is left in the store's count after the call (the parts of
+    // the segments, made by the first call, stay).
     let g = with(tid("a1"), Text::phrase(&format!("{} {}", run("a1a2", 37, 3), run("a1q3", 0, 3))));
-    let before = testing::fast_counts(&stores[0]);
     same(&stores[0], &stores[1], &g);
-    let n = since(&stores[0], before);
+    let used = testing::state_used(&stores[0]);
+    let _ = used;
+    testing::direct_budget(&stores[0], 512);
+    let before = (testing::fast_counts(&stores[0]), testing::state_used(&stores[0]));
+    same(&stores[0], &stores[1], &g);
+    let n = since(&stores[0], before.0);
     assert!(n[NO_ROOM] > 0 && n[DIRECT] == 0, "no room: the whole answer: {n:?}");
-    assert!(testing::state_used(&stores[0]) <= used.max(testing::state_used(&stores[0])), "nothing of the direct path is left");
+    assert_eq!(testing::state_used(&stores[0]), before.1, "nothing of the direct path is left in the count");
     testing::direct_budget(&stores[0], 0);
     close(stores, dirs)
 }
@@ -467,5 +475,107 @@ fn no_pieces_and_the_joins_of_a_trace_query() -> Result<()> {
     let got = trace(&summary);
     assert_eq!(got[0], got[1]);
     assert_eq!(since(&stores[0], before)[DIRECT], 0, "a summary trace id is not copied to the spans (4c)");
+    close(stores, dirs)
+}
+
+/// T4: two words at one position (a JSON escape), Han and Thai text, a word too long to index inside a phrase, on
+/// the policy `Direct`, with texts that point to an owner's pieces.
+#[test]
+fn escape_variants_han_thai_and_long_words_in_the_direct_test() -> Result<()> {
+    let (stores, dirs) = two("escapes")?;
+    testing::narrow(&stores[0], Narrow::Direct);
+    let bs = char::from(92); // a backslash
+    let long = "x".repeat(300);
+    // Long enough to be cut (a few KB), so that the second span points to the first.
+    let head = words("esc", 700);
+    let texts = [
+        format!("{head}see{bs}nRefund policy here {}", words("tail", 700)),
+        format!("{head}see Refund policy here {}", words("tail", 700)),
+        format!("{head}退款政策在这里 นโยบายการคืนเงิน see {long} refund {}", words("tail", 700)),
+    ];
+    for (i, t) in texts.iter().enumerate() {
+        let tr = format!("e{i}");
+        let spans = vec![sp(&tr, "owner", 1_000, t, ""), sp(&tr, "pointer", 1_100, &format!("{t}{}", words(&format!("own{i}"), 80)), "")];
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    let before = testing::fast_counts(&stores[0]);
+    let mut found = 0;
+    for i in 0..3 {
+        for q in [format!("see{bs}nRefund policy"), format!("see{bs}nRefund"), format!("{} see{bs}nRefund policy here tailw0", run("esc", 690, 10)), "see refund".into(), "退款政策".into(), "นโยบาย".into(), format!("see {long} refund"), "escw699 see".into()] {
+            found += same(&stores[0], &stores[1], &with(tid(&format!("e{i}")), Text::phrase(&q)));
+        }
+    }
+    let n = since(&stores[0], before);
+    assert!(found >= 6 && n[DIRECT] > 0 && n[HOLDS] > 0, "found {found}: {n:?}");
+    close(stores, dirs)
+}
+
+/// T6: a number with no live owner in its trace hour (a store laid out by hand, damaged on purpose): the direct path
+/// gives the error of damage, as the scan does; it is no fallback.
+#[test]
+fn a_number_with_no_live_owner_is_an_error() -> Result<()> {
+    let (stores, dirs) = two_by_hand("damage")?;
+    let p = words("p", 6);
+    let own = words("own", 6);
+    // The owner of number 1 is in ANOTHER trace: in the trace hour of the pointer no live span owns it (the real
+    // writer never does this: a pointer names a piece of its own trace and hour).
+    let mut owner = sp("u", "owner", 1_000, "", "");
+    let (text, l) = lay(1, &[(None, &p)]);
+    owner.input = text;
+    let mut a = sp("t", "a", 1_010, "", "");
+    let (text, la) = lay(100, &[(Some(1), &p), (None, &own)]);
+    a.input = text;
+    put_hand(&stores, &[(owner, [Some(l), None]), (a, [Some(la), None])])?;
+    let f = with(tid("t"), Text::phrase("pw5 ownw0"));
+    let was = testing::scan_search(&stores[0], true);
+    let scan = answer(&stores[0], &f);
+    testing::scan_search(&stores[0], was);
+    testing::narrow(&stores[0], Narrow::Direct);
+    let direct = answer(&stores[0], &f);
+    assert!(scan.contains("Err") && direct.contains("Err") && direct.contains("damaged"), "the scan: {scan}; the direct path: {direct}");
+    testing::narrow(&stores[0], Narrow::Adaptive);
+    close(stores, dirs)
+}
+
+/// T7: two live copies of one span id with different texts: each physical document is tested alone (no look by
+/// span id). A page of one row ends between them; the rows (with their previews) and the cursor continue as the
+/// control's, also after a merge.
+#[test]
+fn two_copies_of_one_span_id_and_a_cursor() -> Result<()> {
+    let (stores, dirs) = two("copies")?;
+    let spans = chat("cc", 1_000, 6, 40);
+    let mut copy = spans[4].clone();
+    copy.input = format!("{}{}", spans[4].input, words("copyextra", 30));
+    // The copy in the same segment as the first (one write, one commit), and once more in a segment of its own.
+    for st in &stores {
+        let mut all = spans.clone();
+        all.push(copy.clone());
+        st.write(all)?;
+        st.commit()?;
+        st.write(vec![copy.clone()])?;
+        st.commit()?;
+    }
+    testing::narrow(&stores[0], Narrow::Direct);
+    let rows = |st: &Store, f: &Filter| -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = st.search_query(&SearchQuery { filter: f.clone(), sort: Sort::Newest, limit: 1, cursor: cursor.clone(), preview_chars: Some(60) })?;
+            out.extend(page.spans.iter().map(|s| format!("{}/{} {:?} {:?}", s.trace_id, s.span_id, s.input_preview, s.output_preview)));
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => return Ok(out),
+            }
+        }
+    };
+    for t in [Text::phrase(&run("ccq2", 3, 4)), Text::phrase(&run("copyextra", 2, 4)), Text::words("ccq4w1")] {
+        let f = with(tid("cc"), t);
+        same(&stores[0], &stores[1], &f);
+        assert_eq!(rows(&stores[0], &f)?, rows(&stores[1], &f)?, "{f:?}");
+    }
+    testing::narrow(&stores[0], Narrow::Adaptive);
     close(stores, dirs)
 }

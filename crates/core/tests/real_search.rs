@@ -33,7 +33,7 @@ impl Rng {
     }
 }
 
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 19] = [
     "word",
     "phrase of 2 to 4 words inside a piece",
     "phrase of 2 to 6 words over a cut",
@@ -47,6 +47,13 @@ const KINDS: [&str; 13] = [
     "phrase of 2 to 6 words over a cut, with the trace id of its span",
     "phrase of 10 to 20 words over a cut, with the trace id of its span",
     "phrase of 2 to 6 words over a cut, with the hour of its span",
+    // Gate 4b (docs/DESIGN-PIECES.md "Gate 4b", points 8 and 10).
+    "phrase of 2 to 6 words over a cut, with the session id of its span",
+    "phrase of 2 to 6 words over a cut, with the user id of its span",
+    "word, with the session id of its span",
+    "phrase of 2 to 6 words over a cut, with the trace id of another span (a miss)",
+    "phrase of 2 to 6 words over a cut with a word that is nowhere, with the trace id of its span (a near miss)",
+    "phrase of 10 to 20 words over a cut, with the session id of its span",
 ];
 
 /// A query of a kind from one text, or None (the text has no place for it).
@@ -76,11 +83,11 @@ fn needle(kind: usize, text: &str, toks: &[Tok], pieces: &[(usize, u32)], r: &mu
         (next >= before && next + after <= toks.len() && next < toks.len()).then(|| Text::phrase(raw(next - before, next + after - 1)))
     };
     match kind {
-        0 | 9 => word(r).map(Text::words),
+        0 | 9 | 15 => word(r).map(Text::words),
         1 => inside(2 + r.below(3) as usize, r),
         3 => inside(10 + r.below(11) as usize, r),
-        2 | 10 | 12 => over(1 + r.below(3) as usize, 1 + r.below(3) as usize, r),
-        4 | 11 => {
+        2 | 10 | 12 | 13 | 14 | 16 | 17 => over(1 + r.below(3) as usize, 1 + r.below(3) as usize, r),
+        4 | 11 | 18 => {
             let b = 1 + r.below(12) as usize;
             over(b, (10 + r.below(11) as usize).saturating_sub(b).max(1), r)
         }
@@ -142,7 +149,9 @@ fn search() {
     for kind in 0..KINDS.len() {
         let want = if kind == 8 { 2 } else { n };
         let mut made = 0;
-        while made < want && tries < 200_000 {
+        // Tries for each kind: a data set with no session or user ids has none of those kinds.
+        tries = 0;
+        while made < want && tries < 20_000 {
             tries += 1;
             let s = &refs[r.below(refs.len() as u64) as usize];
             let Some(span) = off.get_span(&s.trace_id, &s.span_id).unwrap() else { continue };
@@ -163,6 +172,25 @@ fn search() {
             let f = match kind {
                 9..=11 => Filter { trace_id: Some(span.trace_id.clone()), text: Some(t), ..Default::default() },
                 12 => Filter { from: Some(hour), to: Some(hour + 3_600_000), text: Some(t), ..Default::default() },
+                13 | 15 | 18 => match &span.session_id {
+                    Some(s) => Filter { session_id: Some(s.clone()), text: Some(t), ..Default::default() },
+                    None => continue,
+                },
+                14 => match &span.user_id {
+                    Some(u) => Filter { user_id: Some(u.clone()), text: Some(t), ..Default::default() },
+                    None => continue,
+                },
+                16 => {
+                    let other = &refs[r.below(refs.len() as u64) as usize];
+                    if other.trace_id == span.trace_id {
+                        continue;
+                    }
+                    Filter { trace_id: Some(other.trace_id.clone()), text: Some(t), ..Default::default() }
+                }
+                17 => {
+                    let Text::Phrase(x) = t else { continue };
+                    Filter { trace_id: Some(span.trace_id.clone()), text: Some(Text::phrase(&format!("{x} zzqnowherezz"))), ..Default::default() }
+                }
                 _ => Filter { text: Some(t), ..Default::default() },
             };
             queries.push((kind, f, words));
@@ -211,10 +239,19 @@ fn search() {
             "segments answered by the scan (gate 5)": fast(6),
             "spans tested by D": fast(11),
             "of them answers": fast(12),
+            "segments answered by the direct path (gate 4b)": fast(15),
+            "segments where the shortest key chose the whole answer": fast(16),
+            "direct path stopped: no fuel": fast(17),
+            "direct path stopped: no room": fast(18),
+            "candidates tested by the direct path": fast(19),
+            "steps spent by the direct path": fast(27),
+            "steps of the direct path over their charge": fast(23),
+            "the largest count on/off of one query": of.iter().map(|x| x["on_ms"][0].as_f64().unwrap() / x["off_ms"][0].as_f64().unwrap()).fold(0.0, f64::max),
+            "the largest newest 50 on/off of one query": of.iter().map(|x| x["on_ms"][1].as_f64().unwrap() / x["off_ms"][1].as_f64().unwrap()).fold(0.0, f64::max),
         }));
     }
     let report = json!({
-        "what": "ANU-72 gate 4, the fast search on a real store against the same data with pieces off: answers, falls to the scan, and the direction of the time (rough clocks, median of 3 runs, a machine that may be busy: NOT a timed result)",
+        "what": "ANU-72 gate 4 and 4b, the fast search on a real store against the same data with pieces off: answers, falls to the scan, and the direction of the time (rough clocks, median of 3 runs, a machine that may be busy: NOT a timed result)",
         "spans": on.span_count(),
         "segments": on.segments().unwrap().iter().filter(|s| s.index == "spans").count(),
         "reader state bytes after the first query": first,
