@@ -19,9 +19,10 @@ RUNS = {
     "model": BASE + ["--test", "model", "--", "model_cut"],
     "fast": BASE + ["--test", "fast"],
     "alloc": BASE + ["--test", "alloc"],
+    "alloc_cols": BASE + ["--test", "alloc_cols"],
     "prim": BASE + ["--lib", "prim::"],
 }
-ALL = ["narrow", "model", "fast", "alloc", "prim"]
+ALL = ["narrow", "model", "fast", "alloc", "alloc_cols", "prim"]
 NARROW = "crates/core/src/narrow.rs"
 FAST = "crates/core/src/fast.rs"
 QUERY = "crates/core/src/query.rs"
@@ -42,12 +43,12 @@ BUGS = [
     ("N12", "the positions of a word in an owner are not reserved (read with no room asked for them)", ALL, [(FAST, "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, tf * 4) {", "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, 0) {")]),
     ("N13", "the search budget is counted for each part (not for the call)", ALL, [(FAST, "        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: ask.search.clone() };", "        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };")]),
     ("N14", "term infos kept by word only (those of another segment)", ALL, None, NO_CODE),
-    ("N15", "the prune skips while a retired part is held (no mark)", ALL, None, NO_CODE),
+    ("N15", "the prune skips while a retired part is held (no mark)", ALL, None, "no code: the prune runs for each query (D195 version 2: no mark, no skip by generation); its loss is N33"),
     ("N16", "the owners of the map filtered by the keys of the level", ALL, None, "no code: the owner map takes no key (nothing carries a key of the level to it: `owner_map(w, trace, hour)`)"),
     ("N17", "the lease of the direct path is held after a stop (while the whole answer runs, and after)", ALL, [(NARROW, "            Err(s) => Outcome::Stopped(s),", "            Err(s) => {\n                std::mem::forget(std::mem::replace(&mut m.lease, fw.direct_lease()));\n                Outcome::Stopped(s)\n            }")]),
     ("N18", "one pattern for a contains and a prefix of the same word", ALL, None, NO_CODE),
-    ("N19", "the kept columns of another segment (kept by kind only)", ALL, None, NO_CODE),
-    ("N20", "the kept columns no longer counted while a search holds them", ALL, None, NO_CODE),
+    ("N19", "the kept columns of another segment (kept by kind only)", ALL, None, "planted as N32 (the pin of the call by its kind only); the parts of the reader state are kept by (segment id, kind) in the code of gate 4"),
+    ("N20", "the kept columns no longer counted while a search holds them", ALL, None, "the same code as G11 of gate 4 (`ReaderState::take` drops only unheld parts, for every kind): planted there"),
     ("N21", "a gap is added between two pieces of a recipe (the walk of holds)", ALL, [(FAST, "                            rel -= (e - s) as i64;\n                            let Some(after) = next_place(runs, place)", "                            rel -= (e - s) as i64 + 64;\n                            let Some(after) = next_place(runs, place)")]),
     ("N22", "two words at one offset are joined into one requirement (MATCH of the direct path)", ALL, [(NARROW, "        let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();", "        let mut words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();\n        words.dedup_by_key(|w| w.0);")]),
     ("N23", "the fuel of each segment starts full (not the call's)", ALL, [(NARROW, "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0, over: 0 };", "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(std::sync::Arc::new(prim::Fuel::new(match reader.fuel.load(Relaxed) { 0 => FUEL, n => n }, false))), direct: true, done: 0, charged: 0, over: 0 };")]),
@@ -57,6 +58,12 @@ BUGS = [
     ("N27", "a recipe of gate 4's B is expanded into runs of one piece each (one value for each piece), reserved by its count of packed values", ALL, [(FAST, "                                recipe.extend(r.values_for_doc(d));\n                                if names(&recipe, lo, hi) {", "                                recipe.extend(r.values_for_doc(d).flat_map(cut::run_of).map(|n| n << 8));\n                                if names(&recipe, lo, hi) {")]),
     ("N28", "holds steps over every piece of a run while it is charged for each run", ALL, [(FAST, "            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);", "            w.meter.done += run.end - run.start;\n            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);")]),
     ("N29", "the positions are read before their charge (a refusal after the work)", ALL, [(PRIM, "        out.clear();\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }\n        self.list.positions(out);\n        t.read(1);", "        out.clear();\n        self.list.positions(out);\n        t.read(1);\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }")]),
+    ("N30", "the preflight opens the column to learn its counts (the review of D196: an opener in the preflight)", ALL, [(FAST, "    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))", "    let _ = h.open()?;\n    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))")]),
+    ("N31", "the blocks of a blockwise-linear column guessed from its compressed bytes (bytes / 4,000; the review of D196)", ALL, [(FAST, "            let blocks = rows.div_ceil(512);\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))", "            let _ = rows;\n            let blocks = (end - at) as u64 / 4_000;\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))")]),
+    ("N32", "the pinned columns of another segment (the pin of the call looked up by nothing but its kind)", ALL, [(FAST, "    if let Some(c) = lock(&ask.cols).get(&id) {\n        return Ok(Some(c.clone()));\n    }\n    let (mut declined, mut made)", "    if let Some(c) = lock(&ask.cols).values().next() {\n        return Ok(Some(c.clone()));\n    }\n    let (mut declined, mut made)")]),
+    ("N33", "no prune in the direct path (the parts of gone segments stay until pressure)", ALL, [(NARROW, "        if let Some(s) = scoring.searcher() {\n            self.state.reader.prune(s);\n        }", "        let _ = scoring.searcher();")]),
+    ("N34", "a missing positions slice of an unused text field taken as damage", ALL, [(FAST, "    Ok(Some(PosPart { lease, slices: [composite.open_read(fs.input), composite.open_read(fs.output)] }))", "    let need = |f| composite.open_read(f).ok_or_else(|| internal(\"a text field with no positions\")).map(Some);\n    Ok(Some(PosPart { lease, slices: [need(fs.input)?, need(fs.output)?] }))")]),
+    ("N35", "the check of a recipe builds the kept columns (a store with no pieces would make parts)", ALL, [(FAST, "    if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {", "    if let Some(c) = cols_of(&Ask::new(state), state, seg, &mut crate::prim::Tank::free())? {")]),
     ("V3", "MUST PASS: the fuel with no end", ALL, [(NARROW, "pub(crate) const FUEL: u64 = 1_000_000;", "pub(crate) const FUEL: u64 = u64::MAX / 4;")]),
     ("V4", "MUST PASS: the whole answer always (T = 0)", ALL, [(NARROW, "pub(crate) const NARROW: u32 = 1_024;", "pub(crate) const NARROW: u32 = 0;")]),
     ("V5", "MUST PASS: the direct path whatever the length of the shortest key (T = u32::MAX)", ALL, [(NARROW, "pub(crate) const NARROW: u32 = 1_024;", "pub(crate) const NARROW: u32 = u32::MAX;")]),

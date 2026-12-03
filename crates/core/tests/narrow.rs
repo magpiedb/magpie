@@ -642,3 +642,153 @@ fn the_columns_of_a_segment_are_kept() -> Result<()> {
     warm("after a merge");
     close(stores, dirs)
 }
+
+const POS_OPENS: usize = 30;
+
+fn chats(stores: &[Store; 2], names: &[&str], outputs: bool) -> Result<()> {
+    for (t, name) in names.iter().enumerate() {
+        let mut spans = chat(name, t as i64 * 1_000, 8, 40);
+        if !outputs {
+            spans.iter_mut().for_each(|s| s.output.clear());
+        }
+        for st in stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    Ok(())
+}
+
+fn phrase_of(t: &str) -> Filter {
+    with(tid(t), Text::phrase(&format!("{} {}", run(&format!("{t}a2"), 37, 3), run(&format!("{t}q3"), 0, 3))))
+}
+
+/// D195, one builder: four calls at once on cold segments make each kept part ONCE (the opens of four cold calls are
+/// those of one); and the parts of the segments of a store refreshed read-only are found by its next queries.
+#[test]
+fn four_cold_calls_and_a_read_only_refresh() -> Result<()> {
+    let (stores, dirs) = two("cold4")?;
+    chats(&stores, &["t0", "t1", "t2", "t3"], true)?;
+    let g = phrase_of("t1");
+    let want = stores[1].count(&g)?;
+    let opens_of = |calls: usize| -> u64 {
+        testing::state_budget(&stores[0], 0); // drops every part nobody holds: cold again
+        let before = testing::fast_counts(&stores[0]);
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..calls).map(|_| s.spawn(|| stores[0].count(&g).unwrap())).collect();
+            all.into_iter().for_each(|h| assert_eq!(h.join().unwrap(), want));
+        });
+        let n = since(&stores[0], before);
+        n[COL_OPENS] + n[POS_OPENS]
+    };
+    let one = opens_of(1);
+    assert!(one > 0, "a cold call opens");
+    assert_eq!(opens_of(4), one, "four cold calls at once open as one");
+    // A read-only store on the same folder, refreshed after the writer commits a new segment: its unchanged
+    // segments keep their parts; the next query opens only for the new one, the one after it nothing.
+    let follower = Store::open(&dirs[0], Options { read_only: true, ..Default::default() })?;
+    assert_eq!(follower.count(&g)?, want);
+    assert_eq!(follower.count(&g)?, want);
+    for st in &stores {
+        st.write(chat("t4", 4_000, 8, 40))?;
+        st.commit()?;
+    }
+    follower.refresh()?;
+    let before = testing::fast_counts(&follower);
+    assert_eq!(follower.count(&g)?, want);
+    let n = since(&follower, before);
+    assert!(n[COL_HITS] > 0, "the parts of the unchanged segments are found after the refresh: {n:?}");
+    let before = testing::fast_counts(&follower);
+    let h = phrase_of("t4");
+    assert_eq!(follower.count(&h)?, stores[1].count(&h)?);
+    assert_eq!(follower.count(&h)?, stores[1].count(&h)?);
+    let n = since(&follower, before);
+    assert!(n[COL_OPENS] <= 7 * 5, "the new segment is opened once: {n:?}");
+    drop(follower);
+    close(stores, dirs)
+}
+
+/// D195, the snapshot: an old query (held after its first segment) keeps its own segments while a purge replaces
+/// them; a new query answers for the new ones; the old query then makes the part of its second segment LATE (after
+/// the new query's prune), and ends with its own answer; the next query sweeps every part of the gone segments.
+#[test]
+fn an_old_query_across_a_merge_and_a_late_part() -> Result<()> {
+    let (stores, dirs) = two("late")?;
+    // Two segments, each with a chat and a trace that is deleted later (so that the purge rewrites both).
+    for (t, at) in [("x", 0), ("y", 5_000)] {
+        let mut spans = chat(&format!("l{t}"), at, 8, 40);
+        spans.push(sp(&format!("gone{t}"), "g", at + 900, "gone", ""));
+        for st in &stores {
+            st.write(spans.clone())?;
+            st.commit()?;
+        }
+    }
+    // A short phrase of both chats with no key: gate 4's whole answer, which holds at its first segment.
+    let f = Filter { text: Some(Text::words("lxq1w3 lyq1w3")), ..Default::default() };
+    let g = Filter { or: Some(vec![phrase_of("lx"), phrase_of("ly")]), ..Default::default() };
+    // The old query: the same two phrases with no key (gate 4's whole answer, which has the hold).
+    let text_of = |q: &Filter| Filter { text: q.text.clone(), ..Default::default() };
+    let g_old = Filter { or: Some(vec![text_of(&phrase_of("lx")), text_of(&phrase_of("ly"))]), ..Default::default() };
+    let want = (stores[1].count(&f)?, stores[1].count(&g)?, stores[1].count(&g_old)?);
+    testing::state_parts(&stores[0]); // starts the list
+    let hold = std::sync::Arc::new(testing::Hold::default());
+    testing::fast_hold(&stores[0], hold.clone());
+    let wait = |what: &dyn Fn() -> bool| {
+        let t = std::time::Instant::now();
+        while !what() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(60), "waited one minute");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let late = std::thread::scope(|s| -> Result<u64> {
+        let old = s.spawn(|| stores[0].search(&g_old, Sort::Newest, 100).map(|v| v.len()));
+        wait(&|| hold.waiting.load(std::sync::atomic::Ordering::Relaxed));
+        for st in &stores {
+            st.delete_trace("gonex")?;
+            st.delete_trace("goney")?;
+            st.commit()?;
+            st.purge_deleted()?;
+        }
+        assert_eq!(stores[0].count(&g)?, want.1, "a new query on the new segments");
+        let before = testing::fast_counts(&stores[0]);
+        hold.release.store(true, std::sync::atomic::Ordering::Relaxed);
+        let got = old.join().unwrap()?;
+        assert_eq!(got as u64, want.2, "the old query answers for its own commit");
+        Ok(since(&stores[0], before)[COL_OPENS])
+    })?;
+    assert!(late > 0, "the old query made the part of its second segment late (after the new query's prune)");
+    // The next queries, keyed ones only (the direct path, which prunes for each query; the whole answer prunes
+    // too), sweep the parts of the gone segments: nobody holds them now.
+    let _ = &f;
+    same(&stores[0], &stores[1], &g);
+    same(&stores[0], &stores[1], &g);
+    let kept = testing::state_parts(&stores[0]).iter().filter(|p| p.0 == "columns").count();
+    let segments = stores[0].segments()?.iter().filter(|s| s.index == "spans").count();
+    assert!(kept <= segments, "{kept} kept column parts for {segments} segments: the parts of the gone segments were swept");
+    close(stores, dirs)
+}
+
+/// D195, positions: a segment whose texts have an input only, and one whose texts have an output only (a text field
+/// with no postings has no positions file): a phrase next to a trace id, on the policy Direct, in both.
+#[test]
+fn segments_with_input_only_and_output_only() -> Result<()> {
+    let (stores, dirs) = two("one-field")?;
+    chats(&stores, &["i0"], false)?;
+    let mut spans = chat("o0", 9_000, 8, 40);
+    for s in spans.iter_mut() {
+        s.output = std::mem::take(&mut s.input);
+    }
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    testing::narrow(&stores[0], Narrow::Direct);
+    let before = testing::fast_counts(&stores[0]);
+    for t in ["i0", "o0"] {
+        same(&stores[0], &stores[1], &phrase_of(t));
+        same(&stores[0], &stores[1], &with(tid(t), Text::phrase(&run(&format!("{t}q2"), 3, 4))));
+    }
+    assert!(since(&stores[0], before)[DIRECT] > 0, "the direct path answered");
+    testing::narrow(&stores[0], Narrow::Adaptive);
+    close(stores, dirs)
+}
