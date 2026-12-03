@@ -22,9 +22,18 @@ scripts/send-trace.sh                            # one made-up agent run over OT
 - **Your agent:** any OpenTelemetry SDK with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra, from their docs (the Vercel AI SDK and LangChain ones were run here with a fake model; the other two are not tested): [crates/server/README.md, "From an agent framework"](crates/server/README.md#from-an-agent-framework).
 - **A demo on sample data, one command:** `node bench/gen.mjs dev && scripts/demo.sh` (Ctrl-C stops it and deletes its store). The 10-minute demo script for a company: [docs/DEMO.md](docs/DEMO.md).
 - **Docker** (a local build, not published): `docker build -t magpie-server . && docker run --rm -p 127.0.0.1:4318:4318 -v magpie-data:/data magpie-server`.
-- **In your app, no server** (Node; `npm run build` in `bindings/node` first, not on npm yet):
+- **In your app, no server.** Not on npm or PyPI yet: build the package from this repo (needs Rust and Node 24; for Python also `uv`), then use it from your app's folder. From the root of this repo:
+
+```sh
+REPO=$PWD
+(cd bindings/node && npm ci && npm run build)          # the native addon for this machine
+mkdir -p ../my-app && cd ../my-app && npm init -y > /dev/null && npm install "$REPO/bindings/node"
+# write app.mjs (below), then:
+node app.mjs
+```
 
 ```js
+// my-app/app.mjs
 import { Store } from 'magpiedb'
 const store = await Store.open('./traces')
 await store.write([
@@ -36,9 +45,18 @@ console.log(await store.findTraces({ anySpan: [{ text: { words: 'refund' } }], l
 await store.close()
 ```
 
-- **Python** (`maturin develop` in `bindings/python` first, not on PyPI yet):
+  Python, from the root of this repo (`maturin develop` installs the package into the venv `bindings/python/.venv`):
+
+```sh
+REPO=$PWD
+(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv)
+mkdir -p ../my-app-py && cd ../my-app-py
+# write app.py (below), then:
+"$REPO/bindings/python/.venv/bin/python" app.py
+```
 
 ```python
+# my-app-py/app.py
 import time
 from magpiedb import Store
 now = int(time.time() * 1000)
