@@ -9,13 +9,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
+import { diskFields, variantPaths } from '../fair-disk.mjs';
+import { pgSnapshot } from '../postgres/disk.mjs'; // one disk rule for both Postgres harnesses
 
 const [mode, profile = 'dev', variant = 'bm25'] = process.argv.slice(2);
 if (variant !== 'bm25') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const stateFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.ingest.json`);
+// The store root (run.sh mounts it at /var/lib/postgresql); the state and lane files are next to it, outside it.
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
 const resultFile = fairResultFile(`paradedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -40,6 +43,14 @@ const rows = async (sql, params = []) => (await c.query(sql, params)).rows;
 const INDEX = `create index spans_bm25 on spans using bm25 ((spanId::pdb.literal), (traceId::pdb.literal), (userId::pdb.literal),
   (spanType::pdb.literal), (model::pdb.literal), (error::pdb.literal), (input::pdb.simple), (output::pdb.simple),
   startedAt, inputTokens, outputTokens)`;
+
+// L = pg_total_relation_size('spans'): heap, TOAST, the B-trees and the bm25 index (bench/postgres/disk.mjs). The bm25
+// index alone (pg_relation_size, main fork) is recorded as a cross-check, never added again. That pg_search 0.27.1 keeps
+// all of its index in that relation's files is not checked here (OPEN): W of the whole PGDATA counts every file anyway.
+const snapshotAt = async phase => {
+  const [{ b }] = await rows(`select pg_relation_size('spans_bm25')::bigint b`);
+  return pgSnapshot(rows, { store, phase, crossCheck: { bm25_index_pg_relation_size: Number(b) } });
+};
 
 if (mode === 'ingest') {
   await c.query('create extension if not exists pg_search');
@@ -68,14 +79,12 @@ if (mode === 'ingest') {
   await c.query('vacuum analyze spans');
   await c.query('checkpoint'); // everything flushed to the data files, not only to WAL
   const seconds = ms(t0) / 1000;
-  // live: heap + TOAST + B-trees + bm25 index (https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-DBSIZE).
-  // store: the whole database (catalog too) + the WAL files on disk (pg_ls_waldir, superuser).
-  const [{ disk, db, wal }] = await rows(`select pg_total_relation_size('spans')::bigint disk, pg_database_size(current_database())::bigint db,
-    (select coalesce(sum(size), 0) from pg_ls_waldir())::bigint wal`);
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: Number(disk), db: Number(db), wal: Number(wal) }));
-  console.log(JSON.stringify({ engine: 'paradedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
+  // The disk after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT), server still running, before any query.
+  const snap = await snapshotAt('after-load');
+  // disk = the old disk_bytes: pg_total_relation_size('spans') after the CHECKPOINT, the same call as L.
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, snap }));
+  console.log(JSON.stringify({ engine: 'paradedb', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
@@ -126,16 +135,18 @@ const Q = {
     let bytes = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
-      const r = await rows(SQL.Q4[0], [t.traceId]);
-      for (const x of r) bytes += x.input.length + x.output.length;
+      // The answer: the 14 fields under their contract names, inside the timer (Postgres folds the names to lowercase;
+      // bigint stays the driver's text, which the check reads exactly).
+      const spans = (await rows(SQL.Q4[0], [t.traceId])).map(x => Object.fromEntries(cols.map(k => [k, x[k.toLowerCase()]])));
+      for (const x of spans) bytes += x.input.length + x.output.length;
       times.push(ms(t0));
-      got.push([r, t]);
+      got.push([spans, t]);
     }
     times.sort((a, b) => a - b);
     return { ms: times[times.length >> 1], check: () => {
       let ok = true, why = '';
-      for (const [r, t] of got) { // outside the timed part: all 14 fields (Postgres folds the names to lowercase; bigint comes as a string)
-        const [good, w] = checkQ4Trace(r.map(x => Object.fromEntries(cols.map(k => [k, x[k.toLowerCase()]]))), t);
+      for (const [spans, t] of got) { // outside the timed part: only the comparison with the data
+        const [good, w] = checkQ4Trace(spans, t);
         if (!good && ok) why = w;
         ok &&= good;
       }
@@ -162,6 +173,14 @@ const Q = {
   },
 };
 
+// Before the first timed query, in the query connection: Postgres has no answer cache, and no query-result cache was found
+// in the pg_search 0.27.1 settings; the pg_search settings of this session are recorded so a reader sees every switch.
+const settingsOf = async where => Object.fromEntries((await rows(`select name, current_setting(name) v from pg_settings where ${where} order by name`)).map(x => [x.name, x.v]));
+const caches_checked = {
+  statement: 'No query-answer or intermediate-result cache to turn off: PostgreSQL core has none (https://www.postgresql.org/docs/18/runtime-config-resource.html), and none was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration). Read from pg_settings in the query session before the first timed query:',
+  pg_settings: await settingsOf(`name in ('shared_buffers', 'effective_cache_size', 'work_mem', 'maintenance_work_mem', 'max_wal_size')`),
+  paradedb_settings: await settingsOf(`name like 'paradedb.%'`),
+};
 const queries = await runQueries(Q);
 // After the timed runs: which plan each query got (ParadeDB scans and Top K show in EXPLAIN), so a reader can see what ran in the index.
 const plans = {};
@@ -172,26 +191,27 @@ for (const id of Object.keys(SQL)) {
   } catch (e) { plans[id] = `explain failed: ${errorNote(e, 'EXPLAIN_ERROR')}`; }
   console.log('plan', id, plans[id]);
 }
+const afterQueries = await snapshotAt('after-queries');
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ version }] = await rows('select version()');
 const [{ extversion: pgs }] = await rows(`select extversion from pg_extension where extname = 'pg_search'`);
 const conf = await rows(`select name, current_setting(name) v from pg_settings where source not in ('default', 'override', 'client') order by name`);
 const dur = Object.fromEntries((await rows(`select name, setting from pg_settings where name in ('fsync', 'synchronous_commit', 'wal_sync_method', 'full_page_writes', 'wal_level')`)).map(x => [x.name, x.setting]));
-const pdGucs = (await rows(`select name, setting from pg_settings where name like 'paradedb.enable%' order by name`)).map(x => `${x.name}=${x.setting}`).join(', ');
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'paradedb', variant, profile, version: `${version} + pg_search ${pgs}`,
-  settings: `Docker ${process.env.IMAGE ?? 'paradedb/paradedb:0.27.1-pg18'} image (pg_search ${pgs}), new container per run, --memory ${process.env.MEM ?? '4g'}, --shm-size 1g, data bind-mounted from bench/paradedb/.data (Docker Desktop virtiofs, emptied before each run). ` +
+  settings: `Docker ${process.env.IMAGE} image (pg_search ${pgs}), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/paradedb/.data/<profile>-<variant> (Docker Desktop virtiofs, emptied before each run). ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
-    '(same Postgres settings as bench/postgres: shared_buffers 1GB, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). ' +
-    `pg_search switches (defaults, read at run time): ${pdGucs}. ` +
+    '(same Postgres settings as bench/postgres: shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). ' +
+    `pg_search settings (read in the query session): ${Object.entries(caches_checked.paradedb_settings).map(([k, v]) => `${k}=${v}`).join(', ')}. ` +
     `Load: COPY FROM STDIN via pg-copy-streams, then the same B-trees as bench/postgres, then ONE bm25 index: ${INDEX.replace(/\s+/g, ' ')}; then VACUUM ANALYZE, CHECKPOINT. ` +
     'Index columns: ids, spanType, model, userId and error as pdb.literal (exact, columnar by default: https://www.paradedb.com/docs/reference/tokenizers/available-tokenizers/literal); bigint columns columnar by default (https://www.paradedb.com/docs/reference/indexing/columnar); ' +
     'input/output as pdb.simple (split on non-alphanumeric, lowercase, no stemmer or stop words, positions kept; not columnar: https://www.paradedb.com/docs/reference/tokenizers/available-tokenizers/simple). ' +
     "Word = input @@@ pdb.term(w) OR output @@@ pdb.term(w); phrase = pdb.phrase(ARRAY[words]) on input OR output. Equality on literal fields uses === so every query has a ParadeDB operator (needed for filter, Top K, aggregate and join pushdown: https://www.paradedb.com/docs/reference/filtering/indexed); text ORDER BY keys COLLATE \"C\" (Top K needs byte order: https://www.paradedb.com/docs/reference/full-text/top-k). " +
     'Q6 = sum(inputTokens) + sum(outputTokens) per model (same answer as sum(a + b), plain column sums can be pushed down). Q7 = count and newest 50 roots with two IN subqueries (semi joins). The plan of each query is in `plans` (EXPLAIN after the timed runs). ' +
     'No query-result cache was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration); Postgres has none. ' +
-    'disk_bytes = pg_total_relation_size (table + TOAST + B-trees + bm25 index). Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.',
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+    'Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.',
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: dur.fsync === 'on' && dur.synchronous_commit === 'on' ? 'disk-synced' : 'OS-buffered',
     durability_note: `fsync=${dur.fsync}, synchronous_commit=${dur.synchronous_commit}, wal_sync_method=${dur.wal_sync_method}, full_page_writes=${dur.full_page_writes} (read at run time): ` +
@@ -199,11 +219,11 @@ fs.writeFileSync(resultFile, JSON.stringify({
       'The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
     caches_off: 'No answer or intermediate-result cache exists to turn off: Postgres has none, and no query-result cache was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration). ' +
       'Kept on: shared_buffers (page cache) and the OS file cache; pg_search bitmap postings (an index structure, built at index time: https://www.paradedb.com/docs/reference/indexing/bitmap-postings).',
-    disk_live_bytes: ing.disk,
-    disk_store_bytes: ing.db + ing.wal,
-    disk_note: 'Measured after the load (after CHECKPOINT). live = pg_total_relation_size(spans): heap + TOAST + 3 B-trees + bm25 index. ' +
-      `store = pg_database_size (this database: the table, its indexes, the catalog) ${ing.db} + WAL files on disk (pg_ls_waldir) ${ing.wal}; with max_wal_size=8GB, Postgres can keep old WAL segments for reuse, and they count here. Not counted: other databases (template0/1), pg_xact and other small cluster files.`,
+    caches_checked,
+    disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,
+      note: "pg_total_relation_size('spans') after VACUUM ANALYZE and CHECKPOINT: heap, TOAST, 3 B-trees and the bm25 index; the same number as published_file_bytes after the load, no WAL, catalog or other file of the cluster" }),
   }),
+  ...runtimeFields({ laneFile: process.env.LANE_FILE || lane }),
   plans, queries,
 }, null, 1));
 await c.end();

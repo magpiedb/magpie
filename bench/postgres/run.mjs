@@ -12,15 +12,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
+import { diskFields, variantPaths } from '../fair-disk.mjs';
+import { pgSnapshot } from './disk.mjs';
 
 const VARIANTS = ['gin', 'gin-stored'];
 const [mode, profile = 'dev', variant = 'gin'] = process.argv.slice(2);
 if (!VARIANTS.includes(variant)) throw new Error(`unknown variant ${variant}; one of ${VARIANTS}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const pgDataDir = path.join(import.meta.dirname, '.data'); // bind mount of /var/lib/postgresql (run.sh)
-const stateFile = path.join(pgDataDir, `${profile}-${variant}.ingest.json`); // .data root: not in .data/<major>, so not counted as store
+// The store root (run.sh mounts it at /var/lib/postgresql); the state and lane files are next to it, outside it.
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
@@ -72,17 +74,14 @@ if (mode === 'ingest') {
   await c.query('vacuum analyze spans'); // also empties the GIN pending lists (https://www.postgresql.org/docs/18/gin.html#GIN-FAST-UPDATE)
   await c.query('checkpoint'); // everything flushed to the data files, not only to WAL
   const seconds = ms(t0) / 1000;
-  const [{ disk }] = await rows(`select pg_total_relation_size('spans')::bigint disk`);
-  const [{ wal }] = await rows(`select coalesce(sum(size), 0)::bigint wal from pg_ls_waldir()`);
-  const [{ major }] = await rows(`select current_setting('server_version_num')::int / 10000 major`);
-  // PGDATA of the postgres:18 image is /var/lib/postgresql/18/docker = .data/18/docker on this side of the bind mount.
-  const store = pathBytes(path.join(pgDataDir, String(major)));
   if (n !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
   const [{ m }] = await rows('select count(*)::int m from spans');
   if (m !== truth.spans) throw new Error(`table has ${m} spans, truth says ${truth.spans}`);
-  fs.mkdirSync(pgDataDir, { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: Number(disk), wal: Number(wal), store: store || null }));
-  console.log(JSON.stringify({ engine: 'postgres', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), store_GB: +(store / 1e9).toFixed(3) }));
+  // The disk after the readiness barrier (COPY, indexes, VACUUM, CHECKPOINT), server still running, before any query.
+  const snap = await pgSnapshot(rows, { store, phase: 'after-load' });
+  // disk = the old disk_bytes: pg_total_relation_size('spans') after the CHECKPOINT, the same call as L.
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, snap }));
+  console.log(JSON.stringify({ engine: 'postgres', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
@@ -94,7 +93,8 @@ const word = p => `(${V.input} @@ to_tsquery('simple', ${p}) or ${V.output} @@ t
 // a row whose vector was capped (tsv_capped) is checked on its raw text with a word-bounded regex instead.
 const phraseRe = '\\m' + PHRASE.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\W+') + '\\M';
 const phraseIn = col => `(${V[col]} @@ plainto_tsquery('simple', $1) and case when tsv_capped(${V[col]}) then ${col} ~* $2 else ${V[col]} @@ phraseto_tsquery('simple', $1) end)`;
-// pg returns lowercased names and bigint as text: map to the 14 fields of the contract, numbers as numbers (outside the timer).
+// pg returns lowercased names and bigint as text: the answer maps them to the 14 fields of the contract inside the timer
+// (bigint stays the driver's text, which the Q4 check reads exactly).
 const FIELDS = ['traceId', 'userId', 'spanId', 'parentSpanId', 'name', 'spanType', 'model', 'startedAt', 'endedAt', 'inputTokens', 'outputTokens', 'error', 'input', 'output'];
 const toSpan = r => Object.fromEntries(FIELDS.map(f => [f, r[f.toLowerCase()] ?? null]));
 // Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
@@ -115,15 +115,15 @@ const Q = {
     const times = [], got = [];
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
-      const r = await rows(`select ${FIELDS.join(', ')} from spans where traceId = $1`, [t.traceId]);
+      const spans = (await rows(`select ${FIELDS.join(', ')} from spans where traceId = $1`, [t.traceId])).map(toSpan);
       let chars = 0; // the text is read in the client
-      for (const x of r) chars += x.input.length + x.output.length;
+      for (const x of spans) chars += x.input.length + x.output.length;
       times.push(ms(t0));
-      got.push([r, t, chars]);
+      got.push([spans, t, chars]);
     }
     times.sort((a, b) => a - b);
-    return { ms: times[times.length >> 1], check: () => { // outside the timed part
-      const bad = got.map(([r, t]) => checkQ4Trace(r.map(toSpan), t)).find(([ok]) => !ok);
+    return { ms: times[times.length >> 1], check: () => { // outside the timed part: only the comparison with the data
+      const bad = got.map(([s, t]) => checkQ4Trace(s, t)).find(([ok]) => !ok);
       return [!bad, bad ? bad[1] : `payload_chars=${got.reduce((n, g) => n + g[2], 0)}`];
     } };
   },
@@ -150,9 +150,17 @@ const Q = {
   },
 };
 
+// Before the first timed query, in the query connection: PostgreSQL core has no answer or intermediate-result cache, so
+// there is nothing to turn off or check; these are the page-cache and memory budgets this session has.
+const caches_checked = {
+  statement: 'PostgreSQL core has no query-answer or intermediate-result cache (https://www.postgresql.org/docs/18/runtime-config-resource.html: shared_buffers is a page cache): nothing to turn off. pg_settings of the query session, read before the first timed query:',
+  pg_settings: Object.fromEntries((await rows(`select name, current_setting(name) v from pg_settings
+    where name in ('shared_buffers', 'effective_cache_size', 'work_mem', 'maintenance_work_mem', 'max_wal_size') order by name`)).map(x => [x.name, x.v])),
+};
 const queries = await runQueries(Q);
 // How many rows had a cut position list (Q3 checks them on the raw text): a fact of the data, not timed.
 const [capped] = await rows(`select count(*) filter (where tsv_capped(${V.input}))::int input, count(*) filter (where tsv_capped(${V.output}))::int output from spans`);
+const afterQueries = await pgSnapshot(rows, { store, phase: 'after-queries' });
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ version }] = await rows('select version()');
 const conf = await rows(`select name, current_setting(name) v from pg_settings where source not in ('default', 'override', 'client') order by name`);
@@ -160,9 +168,10 @@ const [dur] = await rows(`select current_setting('fsync') fsync, current_setting
 const file = resultFile(`postgres-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
   engine: 'postgres', variant, profile, version,
-  settings: `Docker postgres:18.7 image, fresh container per run, --memory 4g, --shm-size 1g, data bind-mounted from bench/postgres/.data (Docker Desktop virtiofs), emptied before each run. ` +
+  settings: `Docker ${process.env.IMAGE} image, fresh container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from bench/postgres/.data/<profile>-<variant> (Docker Desktop virtiofs), emptied before each run. ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
-    '(shared_buffers 1GB: ~1/4 of the container; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). ' +
+    '(shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). ' +
     `Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), ` +
     (stored
       ? "generated STORED columns tsv_input = to_tsvector('simple', input), tsv_output = to_tsvector('simple', output) (computed during COPY), GIN on each column, "
@@ -179,12 +188,12 @@ fs.writeFileSync(file, JSON.stringify({
       '(https://www.postgresql.org/docs/18/runtime-config-wal.html, https://www.postgresql.org/docs/18/wal-reliability.html). The load is one COPY = one commit. ' +
       'In Docker the fsync is the one of the Linux VM of Docker Desktop on a virtiofs bind mount: whether it reaches the Mac disk as F_FULLFSYNC was not checked.',
     caches_off: 'PostgreSQL core has no answer or intermediate-result cache (https://www.postgresql.org/docs/18/runtime-config-resource.html: shared_buffers is a page cache). Nothing to turn off; shared_buffers and the OS page cache stay warm.',
-    disk_live_bytes: ing.disk,
-    disk_store_bytes: ing.store,
-    disk_note: "live = pg_total_relation_size('spans'): heap, TOAST, every index (and in gin-stored the stored vectors), after VACUUM + CHECKPOINT (https://www.postgresql.org/docs/18/functions-admin.html). " +
-      `store = file lengths of the whole data directory (PGDATA: every database, catalog, WAL ${ing.wal} bytes by pg_ls_waldir(), config), measured from the host side of the bind mount after the CHECKPOINT. disk_bytes = live (as before).`,
+    caches_checked,
+    disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,
+      note: "pg_total_relation_size('spans') after VACUUM ANALYZE and CHECKPOINT: heap, TOAST, every index (in gin-stored the stored vectors too); the same number as published_file_bytes after the load, no WAL, catalog or other file of the cluster" }),
   }),
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes, queries,
+  ...runtimeFields({ laneFile: process.env.LANE_FILE || lane }),
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes, queries,
 }, null, 1));
 console.log('wrote', file);
 await c.end();

@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (!['default', 'best_compression'].includes(variant)) throw new Error(`unknown variant ${variant}`);
@@ -13,7 +14,9 @@ if (!['default', 'best_compression'].includes(variant)) throw new Error(`unknown
 const SMALL = variant === 'best_compression';
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const stateFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.ingest.json`);
+// The store root: run.sh mounts <store>/data at the data path and <store>/logs at the logs path of the image. The state
+// and lane files are next to it, outside it.
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname, profile, variant);
 const resultFile = fairResultFile(`elasticsearch-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -30,6 +33,36 @@ async function es(method, url, body, raw) {
   if (!r.ok) throw new Error(`${method} ${url}: ${JSON.stringify(j).slice(0, 300)}`);
   return j;
 }
+
+// The disk (bench/fair-disk.mjs contract). W by kind: the data path holds the node state (_state/, node.lock) and, per
+// shard, the Lucene files (index/, with the commit point segments_N and write.lock as metadata), translog/ and _state/.
+const MOUNTS = [['/usr/share/elasticsearch/data', path.join(store, 'data')], ['/usr/share/elasticsearch/logs', path.join(store, 'logs')]];
+const RULES = [
+  [/^logs\//, 'logs'],
+  [/\/translog\//, 'wal'],
+  [/(^|\/)(_state\/|(node|write)\.lock$|segments_[0-9a-z]+$)/, 'metadata'],
+  [/^data\/indices\/[^/]+\/\d+\/index\//, 'data'],
+  [/^data\/snapshot_cache\//, 'cache'],
+];
+// L = _stats primaries.store.size_in_bytes: an API figure of the shard store (exact: false). Whether it equals the file
+// lengths of the files the last Lucene commit names is OPEN (it was not reconciled with IndexCommit.getFileNames()).
+const snapshotAt = async phase => {
+  const p = (await es('GET', `/${IDX}/_stats/store,translog,segments,docs`))._all.primaries;
+  const uuid = (await es('GET', `/${IDX}/_settings`))[IDX].settings.index.uuid;
+  if (!fs.existsSync(path.join(store, 'data', 'indices', uuid))) throw new Error(`the index folder data/indices/${uuid} is not under the store root`);
+  return snapshot({
+    phase, roots: [store], rules: RULES, linkMap: MOUNTS,
+    published: {
+      bytes: p.store.size_in_bytes, exact: false,
+      method: '_stats primaries.store.size_in_bytes of the index (one shard, no replica): an API statistic of the shard store, not checked against the files of the last Lucene commit (OPEN) (https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-stats)',
+      cross_check: { translog_bytes: p.translog.size_in_bytes, translog_uncommitted_bytes: p.translog.uncommitted_size_in_bytes, segments: p.segments.count, docs: p.docs.count,
+        note: 'the translog is WAL (counted in W), never added to L' },
+    },
+    boundary: 'the root holds the data path (data/) and the logs path (logs/) of the image. The server log goes to the console (docker logs), outside the root: the Docker image turns the file appenders of log4j2 into console ones ' +
+      '(build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/docker/TransformLog4jConfigFilter.java at v9.5.7). The GC log (jvm.options file=gc.log, "the same default location as the Elasticsearch logs": https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) is in logs/. ' +
+      'config/ (keystore, jvm.options.d) stays in the image layer, outside.',
+  });
+};
 
 if (mode === 'ingest') {
   const t0 = process.hrtime.bigint();
@@ -70,15 +103,16 @@ if (mode === 'ingest') {
   await es('POST', `/${IDX}/_flush`);
   await es('PUT', `/${IDX}/_settings`, { index: { refresh_interval: '1s' } }); // restore default
   const seconds = ms(t0) / 1000;
-  const st = await es('GET', `/${IDX}/_stats/store,translog,docs`); // https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-stats
-  const disk = st._all.primaries.store.size_in_bytes;
-  const translog = st._all.primaries.translog.size_in_bytes;
-  if (n !== truth.spans || st._all.primaries.docs.count !== n) throw new Error(`loaded ${n}, es has ${st._all.primaries.docs.count}, truth ${truth.spans}`);
+  // The disk after the readiness barrier (refresh, force merge, flush), server still running, before any query.
+  const snap = await snapshotAt('after-load');
+  const docs = snap.published_file_bytes.cross_check.docs;
+  if (n !== truth.spans || docs !== n) throw new Error(`loaded ${n}, es has ${docs}, truth ${truth.spans}`);
   const set = (await es('GET', `/${IDX}/_settings?include_defaults=true&flat_settings=true`))[IDX];
   const eff = k => set.settings[k] ?? set.defaults[k];
   const effective = Object.fromEntries(['index.codec', 'index.translog.durability', 'index.queries.cache.enabled', 'index.requests.cache.enable'].map(k => [k, eff(k)]));
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, translog, effective }));
-  console.log(JSON.stringify({ engine: 'elasticsearch', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
+  // disk = the old disk_bytes: _stats primaries.store.size_in_bytes after the merge and flush, the same call as L.
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk: snap.published_file_bytes.bytes, effective, snap }));
+  console.log(JSON.stringify({ engine: 'elasticsearch', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(snap.published_file_bytes.bytes / 1e9).toFixed(3), folder_GB: snap.folder_file_bytes.bytes == null ? null : +(snap.folder_file_bytes.bytes / 1e9).toFixed(3) }));
   process.exit(0);
 }
 
@@ -106,16 +140,18 @@ const Q = {
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
       const r = await search({ query: { term: { traceId: t.traceId } }, size: 10000, track_total_hits: true }); // _source holds full input+output
-      for (const h of r.hits.hits) bytes += h._source.input.length + h._source.output.length;
+      // A trace larger than the result window (10000, index.max_result_window) would come back cut: a FAIL, never a short answer.
+      if (r.hits.total.relation !== 'eq' || r.hits.total.value !== r.hits.hits.length) throw new Error(`trace ${t.traceId}: ${r.hits.hits.length} hits of ${r.hits.total.value} (${r.hits.total.relation}): the result window cut it`);
+      const spans = r.hits.hits.map(h => h._source);
+      for (const x of spans) bytes += x.input.length + x.output.length;
       times.push(ms(t0));
-      got.push([r, t]);
+      got.push([spans, t]);
     }
     times.sort((a, b) => a - b);
     return { ms: times[times.length >> 1], check: () => {
       let ok = true, why = '';
-      for (const [r, t] of got) { // outside the timed part: every span with all 14 fields, as sent
-        let [good, w] = checkQ4Trace(r.hits.hits.map(h => h._source), t);
-        if (good && r.hits.total.value !== t.spans) [good, w] = [false, `trace ${t.traceId}: total ${r.hits.total.value}, truth ${t.spans}`];
+      for (const [spans, t] of got) { // outside the timed part: every span with all 14 fields, as sent
+        const [good, w] = checkQ4Trace(spans, t);
         if (!good && ok) why = w;
         ok &&= good;
       }
@@ -132,6 +168,8 @@ const Q = {
     const r = await search({ size: 0, track_total_hits: false,
       query: { bool: { filter: [{ term: { spanType: 'model_generation' } }, { range: { startedAt: { gte: AGG_FROM } } }] } },
       aggs: { m: { terms: { field: 'model', size: 1000 }, aggs: { i: { sum: { field: 'inputTokens' } }, o: { sum: { field: 'outputTokens' } } } } } });
+    // terms keeps the 1000 largest models: more would be cut (sum_other_doc_count > 0), a FAIL, never a short answer.
+    if (r.aggregations.m.sum_other_doc_count) throw new Error(`terms aggregation cut: sum_other_doc_count=${r.aggregations.m.sum_other_doc_count}`);
     const buckets = r.aggregations.m.buckets;
     const got = Object.fromEntries(buckets.map(b => [b.key, b.i.value + b.o.value]));
     return () => [sameSums(got, buckets.length, truth.q6_tokens_by_model), `groups=${buckets.length}`];
@@ -170,15 +208,30 @@ const Q = {
   },
 };
 
+// Caches, read back in the query process before the first timed query (bench/fair.mjs checkSettings: a mismatch stops the
+// run). The hit counters of both caches are read before and after the queries: a hit means a cached answer, and stops the run.
+const flat = (await es('GET', `/${IDX}/_settings?flat_settings=true&include_defaults=true`))[IDX];
+const cacheSettings = checkSettings({ 'index.requests.cache.enable': 'false', 'index.queries.cache.enabled': 'false' }, { ...flat.defaults, ...flat.settings }, 'elasticsearch index settings');
+const cacheCounters = async () => {
+  const p = (await es('GET', `/${IDX}/_stats/request_cache,query_cache`))._all.primaries;
+  return { request_cache_hits: p.request_cache.hit_count, request_cache_misses: p.request_cache.miss_count, query_cache_hits: p.query_cache.hit_count, query_cache_misses: p.query_cache.miss_count };
+};
+const countersBefore = await cacheCounters();
 const queries = await runQueries(Q, {
   extra: { Q7: { client_side: true, note: 'client_side: the harness keeps the composite buckets (traceId) where both filter counts are > 0, and merges the top 50 of the root-span searches' } },
 });
+const countersAfter = await cacheCounters();
+if (countersAfter.request_cache_hits !== countersBefore.request_cache_hits || countersAfter.query_cache_hits !== countersBefore.query_cache_hits)
+  throw new Error(`a cache answered during the timed queries: before ${JSON.stringify(countersBefore)}, after ${JSON.stringify(countersAfter)}`);
+const caches_checked = { index_settings: cacheSettings, request_cache_param: 'request_cache=false on every _search', counters_before_queries: countersBefore, counters_after_queries: countersAfter };
+const afterQueries = await snapshotAt('after-queries');
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const info = await es('GET', '/');
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'elasticsearch', variant, profile, version: info.version.number,
-  settings: `Docker ${process.env.ES_IMAGE}, new container per run, single node, --memory ${process.env.ES_MEM}, data bind-mounted from bench/elasticsearch/.data (emptied before each run). ` +
-    `Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = ${process.env.ES_HEAP} (half the container, rest for Lucene OS file cache: https://www.elastic.co/docs/reference/elasticsearch/jvm-settings); ` +
+  settings: `Docker ${process.env.IMAGE}, new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; the limits Docker applied and the image digest are in runtime.container), single node, ` +
+    'data and logs bind-mounted from bench/elasticsearch/.data/<profile>-<variant>/{data,logs} (emptied before each run). ' +
+    `Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = ${process.env.HEAP} (half the lane memory, rest for Lucene OS file cache: https://www.elastic.co/docs/reference/elasticsearch/jvm-settings); ` +
     'cluster.routing.allocation.disk.threshold_enabled=false (Docker disk may be near full watermarks, would block shard allocation). ' +
     'Index: 1 shard, 0 replicas (single node), refresh_interval=-1 during load then restored to 1s, index sort startedAt desc (Q2/Q5/Q7 sort by startedAt desc: early termination on the sorted segment; costs some ingest time). ' +
     `Effective index settings (read after the load): ${JSON.stringify(ing.effective ?? {})}. ` +
@@ -187,22 +240,21 @@ fs.writeFileSync(resultFile, JSON.stringify({
       : 'Variant default: default codec (LZ4) and norms on (Elasticsearch defaults). ') +
     '_source stored (default): Q4 reads full input+output from it; it is the only way to return the text. ' +
     'Load: _bulk in ~16 MB requests, streamed, sequential, auto ids, then _refresh, _forcemerge max_num_segments=1, _flush; ingest_seconds includes all of that and index creation. ' +
-    'disk_bytes = _stats primaries store size_in_bytes after merge (Lucene segments only, not translog). ' +
-    'Q1/Q3/Q8 = _count (exact); word = match on input OR output; phrase = match_phrase on input OR output. Q2/Q5 = _search sort startedAt desc + id asc, size 50, track_total_hits false (SPEC asks for the 50 ids only). Q4 = term query on traceId, size 10000, track_total_hits true (proves no span was cut by the size). ' +
-    'Q6 = terms agg on model + sum(inputTokens) + sum(outputTokens). Q7 = 2 steps: composite agg over traceId paged with after_key to the end (pages of 10000) with two filter sub-aggs; bucket_selector is not supported under composite (https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation), so the client keeps the traces with both span kinds (client_side); then roots of those traces sorted newest first via terms query chunks (client merges). Q7 time includes both steps. ' +
+    'Q1/Q3/Q8 = _count (exact); word = match on input OR output; phrase = match_phrase on input OR output. Q2/Q5 = _search sort startedAt desc + id asc, size 50, track_total_hits false (SPEC asks for the 50 ids only). Q4 = term query on traceId, size 10000, track_total_hits true: a trace that the window would cut fails (inside the timed part). ' +
+    'Q6 = terms agg on model (size 1000; sum_other_doc_count > 0 = cut = fail) + sum(inputTokens) + sum(outputTokens). Q7 = 2 steps: composite agg over traceId paged with after_key to the end (pages of 10000) with two filter sub-aggs; bucket_selector is not supported under composite (https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation), so the client keeps the traces with both span kinds (client_side); then roots of those traces sorted newest first via terms query chunks (client merges). Q7 time includes both steps. ' +
     'Queries run after container restart (new server process); cold_ms: OS file cache may be warm.',
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: 'disk-synced',
     durability_note: `index.translog.durability=${ing.effective?.['index.translog.durability']} (set at index creation; request = fsync and commit of the translog after every request, before the ack: https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog). ` +
       'The load ends with refresh, force merge and _flush (a Lucene commit). The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
     caches_off: 'Shard request cache off: index.requests.cache.enable=false at creation (this covers _count too, which has no request_cache parameter) and request_cache=false on every _search (https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache). ' +
       'Query (filter) cache off: index.queries.cache.enabled=false at creation (https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-query-cache-settings). Kept on: OS file cache, fielddata/doc values in memory.',
-    disk_live_bytes: ing.disk,
-    disk_store_bytes: ing.translog == null ? null : ing.disk + ing.translog,
-    disk_note: 'Measured after the load, from the indices stats API (https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-stats). live = _all.primaries.store.size_in_bytes (Lucene files of the one shard: text, _source, doc values, every index). ' +
-      `store = live + _all.primaries.translog.size_in_bytes (${ing.translog}). Not counted: the node and cluster state files under the data path.`,
+    caches_checked,
+    disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,
+      note: '_stats primaries.store.size_in_bytes after the force merge and flush (the Lucene files of the one shard; no translog, no node or shard state); the same number as published_file_bytes after the load' }),
   }),
+  ...runtimeFields({ laneFile: process.env.LANE_FILE || lane }),
   queries,
 }, null, 1));
 exitOnWrong(queries);
