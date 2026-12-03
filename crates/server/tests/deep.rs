@@ -71,16 +71,23 @@ impl Srv {
             .args(["--dir", dir.to_str().unwrap(), "--durability", "none"])
             .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         let mut srv = Srv { child, port, grpc, dir: dir.to_path_buf(), stopped: Vec::new() };
         let end = Instant::now() + Duration::from_secs(60);
         while !http(port, "GET", "/healthz", "text/plain", b"").is_ok_and(|r| r.0 == 200) {
-            assert!(srv.child.try_wait().unwrap().is_none(), "the server ended");
+            if srv.child.try_wait().unwrap().is_some() {
+                // Its reason: a port taken by another process between `free_port` and the bind, or another.
+                let mut err = String::new();
+                let _ = std::io::Read::read_to_string(srv.child.stderr.as_mut().unwrap(), &mut err);
+                panic!("the server ended: {err}");
+            }
             assert!(Instant::now() < end, "the server did not start in 60 s");
             std::thread::sleep(Duration::from_millis(20));
         }
+        let mut err = srv.child.stderr.take().unwrap();
+        std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
         srv
     }
 

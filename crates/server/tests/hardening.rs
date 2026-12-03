@@ -533,7 +533,7 @@ fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
         .args(["--http-addr", &format!("127.0.0.1:{http}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
         .args(extra)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -546,10 +546,16 @@ fn start(dir: &std::path::Path, extra: &[&str]) -> Bin {
                 break;
             }
         }
-        assert!(child.try_wait().unwrap().is_none(), "the server ended: {:?}", child.try_wait());
+        if child.try_wait().unwrap().is_some() {
+            let mut err = String::new();
+            let _ = std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut err);
+            panic!("the server ended: {err}");
+        }
         assert!(std::time::Instant::now() < end, "the server did not start in 60 s");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let mut err = child.stderr.take().unwrap();
+    std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
     Bin { child, http, grpc }
 }
 
