@@ -1450,8 +1450,10 @@ fn pointer_only_refund_policy() -> Result<()> {
     // search answers it (gate 4), but for the 5 queries of `contains` and `prefix` with several words (gate 5),
     // which the scan answers. But `prefix("refunded pol")` reads no output: `refunded` is in no output of the
     // segment (own words or W), so the word limit, asked first, says no output can match (gate 5 step 1, D321): 3
-    // cut outputs with the switch on, the pointer text with it off
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5 - 4);
+    // cut outputs with the switch on, the pointer text with it off. And with the switch off, `prefix("refund pol")`
+    // and `prefix("refund pol <long word>")` (2 positions) are answered by the fast search of a prefix (gate 5 step 2,
+    // D325): they read no text
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5 - 4 - 2);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())

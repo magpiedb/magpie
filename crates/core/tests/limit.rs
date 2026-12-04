@@ -460,7 +460,7 @@ fn a_refused_delete_by_filter_leaves_a_store_that_opens() -> Result<()> {
     Ok(())
 }
 
-/// Not a test: the cost of the word limit on a real store (gate 5 step 1, F81), a DIRECTION (rough clocks of a
+/// Not a test: the cost of the word limit and of the walks on a real store (gate 5 steps 1 and 2, F81), a DIRECTION (rough clocks of a
 /// machine that may be busy). For each query: its count on the store with pieces and on the same data with pieces
 /// off (the same answer or the same error), the median of 7 counts of each, and the median of 7 times of the
 /// limit alone on every segment and text field with a recipe (`testing::limit_cost`). The queries are made-up
@@ -482,6 +482,10 @@ fn validator_cost() -> Result<()> {
         Text::prefix("the s"),
         Text::prefix("in the c"),
         Text::prefix("def get_"),
+        Text::prefix("return self"),
+        Text::prefix("if the value is not"),
+        Text::prefix("of the first and the last of the"),
+        Text::prefix("one of the first and the last of the s"),
     ];
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
@@ -495,10 +499,18 @@ fn validator_cost() -> Result<()> {
         assert_eq!(a, b, "{t:?}: pieces on and off");
         let cost = testing::limit_cost(&on, &t)?;
         let v_ms = median((0..7).map(|_| testing::limit_cost(&on, &t).map_or(f64::NAN, |c| c[4] as f64 / 1e6)).collect());
+        // One count of each store with its walks (gate 5 step 2: `testing::walks`, by `WALK_NAMES`) and the stored
+        // texts the scan read.
+        let (_, _, read) = (testing::walks(&on), testing::walks(&off), testing::scan_read(&on)[0]);
+        let _ = on.count(&f);
+        let (walks_on, read) = (testing::walks(&on), testing::scan_read(&on)[0] - read);
+        let _ = off.count(&f);
+        let walks_off = testing::walks(&off);
         let (on_ms, off_ms) = (ms(&mut || drop(on.count(&f))), ms(&mut || drop(off.count(&f))));
         let row = serde_json::json!({
             "query": format!("{t:?}"), "answer": format!("{a:?}"), "fields_asked": cost[0], "legal": cost[1], "empty": cost[2], "refused": cost[3],
             "limit_ms": v_ms, "count_on_ms": on_ms, "count_off_ms": off_ms,
+            "walks_on": walks_on, "walks_off": walks_off, "texts_read_on": read,
         });
         println!("{row}");
         rows.push(row);
