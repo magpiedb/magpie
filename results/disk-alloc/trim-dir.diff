@@ -1,0 +1,18 @@
+--- /tmp/magpie-disk-alloc/core-src/dir.rs	2026-12-01 21:52:14
++++ /tmp/magpie-disk-alloc/core-trim/dir.rs	2026-12-04 10:57:18
+@@ -85,6 +85,15 @@
+ impl TerminatingWrite for FileWriter {
+     fn terminate_ref(&mut self, _: AntiCallToken) -> io::Result<()> {
+         self.0.flush()?;
++        #[cfg(target_os = "macos")]
++        {
++            // SCRATCH PROTOTYPE: final footer and BufWriter flush have completed;
++            // no meta.json has published this new immutable file yet.
++            let len = self.0.metadata()?.len();
++            let extended = len.checked_add(1).ok_or_else(|| io::Error::other("file length overflow"))?;
++            self.0.set_len(extended)?;
++            self.0.set_len(len)?;
++        }
+         to_disk(&self.0)
+     }
+ }

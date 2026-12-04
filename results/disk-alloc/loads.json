@@ -1,0 +1,34 @@
+[
+  {
+    "dataset": "small",
+    "argv": [
+      "nice",
+      "-n",
+      "15",
+      "/tmp/magpie-disk-alloc/loader",
+      "ingest",
+      "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/small",
+      "/tmp/magpie-disk-alloc/small",
+      "zstd9-b1048576"
+    ],
+    "pid": 88006,
+    "exit_code": 0,
+    "at_unix": 1796362244.0446699
+  },
+  {
+    "dataset": "real-wildchat",
+    "argv": [
+      "nice",
+      "-n",
+      "15",
+      "/tmp/magpie-disk-alloc/loader",
+      "ingest",
+      "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/real-wildchat",
+      "/tmp/magpie-disk-alloc/real-wildchat",
+      "zstd9-b1048576"
+    ],
+    "pid": 93124,
+    "exit_code": 0,
+    "at_unix": 1796362396.641236
+  }
+]

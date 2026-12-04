@@ -1,0 +1,47 @@
+{
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "uname": [
+    "Darwin",
+    "Anurags-MacBook-Pro.local",
+    "25.5.0",
+    "Darwin Kernel Version 25.5.0: Tue Jun  9 22:28:17 PDT 2026; root:xnu-12377.121.10~1/RELEASE_ARM64_T8142",
+    "arm64"
+  ],
+  "free_disk": "Filesystem   1024-blocks      Used Available Capacity  iused      ifree %iused  Mounted on\n/dev/disk3s5   971298980 823245828 108656652    89% 15430530 1086566520    1%   /System/Volumes/Data\n",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n",
+  "inputs": {
+    "small": {
+      "spans.ndjson": {
+        "bytes": 1132541551,
+        "sha256": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9"
+      },
+      "truth.json": {
+        "bytes": 7486,
+        "sha256": "1faf6c103e7785a365831e7639ce90b4af93688d99cb321aa748a0c8bcd15af7"
+      },
+      "q4-ref.ndjson": {
+        "bytes": 198898,
+        "sha256": "13c2c1a6258dca22d613e347773686b40b5f42f5929293816af4b7ef927c1c21"
+      }
+    },
+    "real-wildchat": {
+      "spans.ndjson": {
+        "bytes": 899301207,
+        "sha256": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3"
+      },
+      "truth.json": {
+        "bytes": 7307,
+        "sha256": "20d69d8d3e28cf4b543d9ee4f8ebe67b9e1685304dfc3c1f5471a8560847f07a"
+      },
+      "q4-ref.ndjson": {
+        "bytes": 127191,
+        "sha256": "ef6bd56d8ac3728d1cb71148dbc343a2bfa38265975a3c84a588ebd243812003"
+      }
+    }
+  },
+  "commands": {
+    "build_jobs_limit": 4,
+    "test_threads_limit": 2,
+    "nice_increment": 15
+  }
+}

@@ -5492,3 +5492,28 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One machine; the steps are a layout calculation from measured files, not one combined store; new manifests and sidecar files are not counted (the 1.7 MB real-chat margin is thin for them); D was an offline rewrite that also repacked short blocks, so the product saving can be lower (being measured now); cold reads of T, the extra work of I and S, and the encode cost of C and D are not measured; no query speed is claimed against main or Quickwit.
 
 **Next (2026-12-04).** Stage 2 is being built; D is being measured on the product path (real bytes and the write cost); A (`du`) is being researched; T, I and S wait for the search gates 4, 4c and 5 to merge, because they touch the same reading code.
+
+## F83. Disk: why Magpie uses 34 to 38 MB more disk than its file lengths on macOS, and a fix that gives it back (research, not built)
+
+**Status: MEASURED (bytes only), NOT BUILT. No time is claimed.** Date: 2026-12-04. Base: `main` at `5feeb1e`. Research by an independent model (Codex, gpt-6-astra) in `/tmp`, with no repository edit; its report, the fair-run snapshots and the probes are copied to `results/disk-alloc/` (`report.md`, `small.ingest.json`, `real-wildchat.ingest.json`, `*-prototype.ingest.json`, `*-prototype-queries.json`, `large-write-probe.json`, `apfs-probe.json`, `copy-probe.json`, `trim-dir.diff`, `privacy-audit.json`). Hashes, counts and sizes only.
+
+**In plain words.** The disk gives a file more room than its length when the file grows by many small writes (APFS, this Mac). Our writer writes index files 8 KB at a time, so the room left over is 38 MB on `small` and 35 MB on real chats. A copy of the store does not have it. Growing a finished file by one byte and shrinking it back, before the store publishes it, gives the room back. This only changes what `du` shows (A); file lengths (W, L) stay the same. Alone it does not make us smaller than Quickwit on `du`.
+
+**Measured with `bench/fair-disk.mjs rest` (contract `fair-disk-4`) on fresh loads from main (`results/disk-alloc/report.md` sections 1 and 6):**
+
+| Store | W (file lengths) | A (`du -sk`) | L (live) | A − W |
+|---|---:|---:|---:|---:|
+| small, main | 514,416,088 | 552,656,896 | 514,358,459 | 38,240,808 |
+| real-wildchat, main | 578,914,710 | 613,695,488 | 578,854,224 | 34,780,778 |
+| small, prototype | 514,415,095 | 514,510,848 | 514,357,466 | 95,753 |
+| real-wildchat, prototype | 578,911,965 | 579,121,152 | 578,851,479 | 209,187 |
+
+- Where: live segment files, mostly `.idx` and `.pos`; the write log adds nothing; no preallocation call exists in Magpie (`dir.rs` `IndexDir::open_write` wraps the file in a default `BufWriter`).
+- Without Magpie or Tantivy: a 67,730,162-byte file written in 8 KiB writes had A 84,172,800; in 64 KiB or 1 MiB writes, 67,731,456 (`large-write-probe.json`). The amount varied between trials.
+- Closing, waiting, reopening and later commits did not give the room back. A same-length truncate gave back 0 bytes. `cp -R` gave back 38,137,856 / 34,566,144 bytes with every file hash equal.
+- The prototype (`trim-dir.diff`): in `FileWriter::terminate_ref`, after the buffer flush and before the flush to disk, `set_len(len + 1)` then `set_len(len)`; macOS only. Both prototype stores passed Q1 to Q8 once.
+- Against Quickwit's A (487,120,896 / 504,152,064, F82): main is 65.5 MB / 109.5 MB bigger; with the room given back, 27.4 MB / 75.0 MB bigger. The other disk steps of F82 are still needed.
+
+**Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
+
+**Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
