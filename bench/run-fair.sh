@@ -136,6 +136,9 @@ after_step() { # $1 = harness:variant, $2 = the report file
 }
 step() { # $1 = harness:variant
   h=${1%%:*}; v=${1#*:}
+  # The quiet gate (bench/fair-quiet.mjs): no engine start and no load while the 1-minute load is 12 or more or the
+  # free memory 40% or less; it waits, one line per check in the log, and stops the run after FAIR_QUIET_MAX_WAIT.
+  node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" || stop_run "the machine was not quiet before step $1 (bench/fair-quiet.mjs)"
   echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
   OUT=$(mktemp)
   REPORT=$(mktemp)
@@ -196,6 +199,14 @@ docker_part() {
   memb=$(node -e 'const m=/^(\d+)([gm])$/.exec(process.argv[1]); console.log(Number(m[1]) * (m[2] === "g" ? 1024 : 1) * 1048576)' "$mem")
   node -e 'process.exit(Number(process.argv[1]) >= Number(process.argv[2]) ? 0 : 1)' "$1" "$cpus" || { echo "the Docker VM has $1 CPUs, the lane asks $cpus" >&2; exit 2; }
   node -e 'process.exit(Number(process.argv[1]) > Number(process.argv[2]) ? 0 : 1)' "$2" "$memb" || { echo "the Docker VM has $2 bytes, the lane asks $mem per container" >&2; exit 2; }
+  # Every image of the plan (the lane's pins, bench/fair-manifest.mjs images) is on this Docker before the first step: a
+  # step never pulls. A pull is network time in a step, and on this Mac it once hung on Docker's credential helper
+  # (`docker-credential-desktop get`, 2026-12-04). The pull commands: bench/FAIR-RUN.md "Before the timed window".
+  # shellcheck disable=SC2086
+  imgs=$(node bench/fair-manifest.mjs images $PLANNED) || { echo "the images of the plan cannot be listed" >&2; exit 2; }
+  for i in $imgs; do
+    docker image inspect "$i" >/dev/null 2>&1 || { echo "image $i is not on this Docker: pull it first (bench/FAIR-RUN.md \"Before the timed window\")" | tee -a "$LOG" >&2; exit 2; }
+  done
   for s in $PLANNED; do
     case " $SERVER_W " in *" $s "*) step "$s" ;; esac
   done

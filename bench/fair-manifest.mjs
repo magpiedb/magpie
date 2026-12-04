@@ -27,7 +27,7 @@ const INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', '
 const SKIP = new Set(['.data', 'index', 'target', '.venv', 'node_modules', '__pycache__']);
 const HARNESSES = ['magpie/run.sh', 'magpie/Cargo.toml', 'magpie/src/main.rs', 'sqlite', 'duckdb', 'tantivy', 'lancedb', 'chdb', 'clickhouse', 'quickwit',
   'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve', 'lanes'];
-const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
+const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
   'bench/run-fair.sh', 'bench/q4-ref.mjs', 'bench/report.mjs', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock'];
 
 const sha256File = f => {
@@ -72,6 +72,9 @@ export const configHashes = () => {
 // LanceDB package: the exact version the lane's checked-in package.json pins (the repo's; the latest lane: the one in
 // its LANCEDB_LANE_DIR), never the installed one (review FM1: a stale install must not validate itself); null when that
 // pin is not one exact version (begin then refuses a plan with LanceDB). The gate compares every result with it.
+// The digest of a pin `<repo>:<tag>@sha256:<64 hex>` (every server image of both lanes, 2026-12-04: a tag can be pushed
+// again, a digest cannot), else null. Docker refuses to run an image whose content is not that digest.
+export const digestOf = ref => /@(sha256:[0-9a-f]{64})$/.exec(ref ?? '')?.[1] ?? null;
 export const plannedVersions = (lane = 'pinned') => {
   const env = lane === 'latest' ? Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'bench/lanes/latest.env'), 'utf8').matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]])) : {};
   const images = {};
@@ -222,8 +225,11 @@ export const checkResult = (r, harness, ctx = {}) => {
     if (typeof c?.image_id !== 'string' || typeof c?.id !== 'string' || !Array.isArray(c?.repo_digests) || !c.docker_vm?.id
       || Object.entries(want).some(([k, v]) => c[k] !== v)) codes.push('NO_RUNTIME');
   } else if (!int(r.runtime?.memory?.query_peak_rss_bytes)) codes.push('NO_RUNTIME');
-  // The image or package version is the plan's (review TM2): never one a calling shell gave.
+  // The image or package version is the plan's (review TM2): never one a calling shell gave. A pin with a digest
+  // (2026-12-04) also needs that digest in the repo digests Docker reported for the image that ran.
+  const pinned = digestOf(ctx.versions?.images?.[harness]);
   if (ctx.versions && (SERVERS.includes(harness) ? r.runtime?.container?.image_ref !== ctx.versions.images?.[harness]
+      || (pinned && !(r.runtime?.container?.repo_digests ?? []).some(d => typeof d === 'string' && d.endsWith(`@${pinned}`)))
     : harness === 'lancedb' && r.packages?.['@lancedb/lancedb'] !== ctx.versions.lancedb)) codes.push('VERSION_NOT_PLANNED');
   if (ctx.run_id !== undefined && (r.fair_run?.run_id !== ctx.run_id || r.fair_run?.config_sha256 !== ctx.config_sha256)) codes.push('STALE_RESULT');
   const text = JSON.stringify(r);
@@ -307,7 +313,10 @@ export const finish = (profile, dir, opts = {}) => {
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd, profile, dir, ...rest] = process.argv.slice(2);
-  if (cmd === 'begin') { const m = begin(profile, path.resolve(dir), rest); console.log(m.config_sha256); }
+  // images <step>...: the image of each planned server step, from the lane (LANE), one per line, each once. The runner
+  // checks that every one is on its Docker before the first step (bench/run-fair.sh docker_part).
+  if (cmd === 'images') { const v = plannedVersions(process.env.LANE ?? 'pinned'); console.log([...new Set(process.argv.slice(3).map(s => v.images[s.split(':')[0]]).filter(Boolean))].join('\n')); }
+  else if (cmd === 'begin') { const m = begin(profile, path.resolve(dir), rest); console.log(m.config_sha256); }
   else if (cmd === 'record') record(path.resolve(dir), profile, rest[0], rest[1]);
   else if (cmd === 'finish') {
     const m = finish(profile, path.resolve(dir));
@@ -315,5 +324,5 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
       m.summary.inputs_not_hashed.length && `inputs not hashed at the start: ${m.summary.inputs_not_hashed}`, m.summary.config_changed && 'harness or config files changed during the run'].filter(Boolean).join(', ');
     console.log(`manifest ${manifestFile(dir, profile)}: ${m.summary.ok}/${m.summary.planned} steps ok${m.summary.publishable ? ', publishable' : `, NOT publishable: ${why}`}`);
     process.exitCode = m.summary.publishable ? 0 : 1;
-  } else { console.error('usage: node bench/fair-manifest.mjs begin|finish <profile> <results dir> [planned steps...]'); process.exit(2); }
+  } else { console.error('usage: node bench/fair-manifest.mjs begin|finish <profile> <results dir> [planned steps...] | images <planned steps...>'); process.exit(2); }
 }

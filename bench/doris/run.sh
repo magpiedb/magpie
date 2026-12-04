@@ -7,7 +7,7 @@ case "$VARIANT" in inverted) ;; *) echo "unknown variant $VARIANT" >&2; exit 1 ;
 case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${DORIS_IMAGE:-apache/doris:all-in-one-4.1.5}
+IMAGE=${DORIS_IMAGE:-apache/doris:all-in-one-4.1.5@sha256:7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab}
 MIB=$(lane_mib)
 FE_HEAP=$((MIB / 4))m   # FE JVM heap = 1/4 of the lane; BE mem_limit = 65% (image default 40% is too small: loads failed at 3g)
 export IMAGE FE_HEAP

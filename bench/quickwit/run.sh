@@ -7,7 +7,7 @@ PROFILE=${1:?profile}; VARIANT=${2:-default}
 [ "$VARIANT" = default ] || { echo "unknown variant $VARIANT" >&2; exit 1; }
 DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$DIR/../.." && pwd)
 . "$DIR/../lane.sh"
-IMAGE=${QUICKWIT_IMAGE:-quickwit/quickwit:v0.9.3}
+IMAGE=${QUICKWIT_IMAGE:-quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd}
 # The store = the data_dir /quickwit/qwdata, in the run root made below. State file and lane record are
 # siblings, outside it. Quickwit logs to stdout (docker logs), not into the data_dir.
 export IMAGE

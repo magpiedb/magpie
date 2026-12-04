@@ -17,9 +17,13 @@ const expect = (cond, what) => {
 };
 
 // Review TB1: this suite writes and deletes only inside temp trees it made. A test that runs a real harness script runs
-// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, data/ and node_modules/ linked in), never in this
-// checkout, where other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed
-// before the suite must still be there, the same inode, at its end.
+// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, node_modules/ linked in), never in this checkout, where
+// other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed before the suite
+// must still be there, the same inode, at its end.
+// The data (RB5 gap, 2026-12-04): data/ is not in git, and the sandbox once linked this checkout's data/: on a clean
+// checkout the harness runs had no data/dev and two RB5 checks failed. Each sandbox now makes its OWN data/dev with
+// bench/gen.mjs (75 ms, 3 MB; it needs /usr/share/dict/words, see bench/AGENTS.md "Generated data"): the suite needs no
+// data of the checkout and never writes into it (a harness makes q4-ref.ndjson next to the data it reads).
 const BENCH = import.meta.dirname;
 const realData = () => fs.readdirSync(BENCH).flatMap(h => {
   const d = path.join(BENCH, h, '.data');
@@ -32,7 +36,10 @@ const sandbox = () => {
   fs.mkdirSync(foreign);
   fs.writeFileSync(path.join(foreign, 'sentinel'), 'not this test\'s tree'); // outside the tree: must survive its cleanup
   fs.cpSync(BENCH, path.join(tree, 'bench'), { recursive: true, filter: s => !/\/(\.data|target|\.venv|node_modules)$/.test(s) });
-  for (const n of ['data', 'node_modules']) fs.symlinkSync(path.join(BENCH, '..', n), path.join(tree, n));
+  fs.symlinkSync(path.join(BENCH, '..', 'node_modules'), path.join(tree, 'node_modules'));
+  fs.mkdirSync(path.join(tree, 'data'));
+  const g = spawnSync(process.execPath, [path.join(tree, 'bench', 'gen.mjs'), 'dev', path.join(tree, 'data', 'dev')], { encoding: 'utf8' });
+  if (g.status !== 0) throw new Error(`sandbox: node bench/gen.mjs dev failed (it reads /usr/share/dict/words; on Debian or Ubuntu: apt-get install wamerican): ${g.stderr}`);
   return {
     bench: path.join(tree, 'bench'),
     done(what) {
@@ -341,7 +348,8 @@ const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
     disk_inventory: { contract: disk.DISK_CONTRACT, headline_phase: HEAD, snapshots: [snapFix(HEAD, server), snapFix('after-queries', server)] },
     durability: 'RAM', durability_note: 'the tier and its call', caches_checked: structuredClone(CACHE_FIX[harness]),
     ...(harness === 'lancedb' ? { packages: { '@lancedb/lancedb': PINNED.lancedb } } : {}),
-    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x', repo_digests: ['img@sha256:y'],
+    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x',
+      repo_digests: [`img@${manifest.digestOf(PINNED.images?.[harness]) ?? 'sha256:y'}`],
       memory_bytes: 6442450944, memory_swap_bytes: 6442450944, nano_cpus: 8e9, docker_vm: { id: 'D1' } } }
       : { memory: { ingest_peak_rss_bytes: 1, query_peak_rss_bytes: 1 } },
     fair_run: { run_id: run, config_sha256: config },
@@ -405,6 +413,14 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
   const ver = (h, f) => cut(f, h, ctx({ versions: PINNED })).includes('VERSION_NOT_PLANNED');
   expect(ver('postgres', r => { r.runtime.container.image_ref = 'postgres:17'; }), '[red on 6d0b7a3] TM2: a Postgres result of an image the pinned plan did not choose is refused');
   expect(ver('lancedb', r => { r.packages['@lancedb/lancedb'] = '0.1.0'; }), '[red on 6d0b7a3] TM2: a LanceDB result of a package the pinned plan did not choose is refused');
+  // PIN (2026-12-04): every server image of both lanes is pinned by its tag AND its digest, and a result must show that
+  // digest among the repo digests of the image that ran.
+  const unpinned = ['pinned', 'latest'].flatMap(l => Object.entries(manifest.plannedVersions(l).images)
+    .filter(([, ref]) => !/^[^@\s]+:[^@\s/]+@sha256:[0-9a-f]{64}$/.test(ref)).map(([h, ref]) => `${l}:${h}=${ref}`));
+  expect(unpinned.length === 0, `[red on bd2685c] PIN: every server image of both lanes is pinned by tag and digest (not: ${unpinned.join(', ') || 'none'})`);
+  expect(ver('clickhouse', r => { r.runtime.container.repo_digests = ['clickhouse/clickhouse-server@sha256:' + '0'.repeat(64)]; }),
+    '[red on bd2685c] PIN: a result whose image has another digest than the pin is refused');
+  expect(!ver('clickhouse', () => {}), 'CONTROL PIN: a result with the pinned image and digest passes');
 }
 
 // The report reads the sizes from the snapshot, one source (RB3).
@@ -766,12 +782,16 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 // -shm file), and records that the load process had exited.
 {
   const sb = sandbox();
+  const own = path.join(path.dirname(sb.bench), 'data');
+  expect(!fs.lstatSync(own).isSymbolicLink() && fs.existsSync(path.join(own, 'dev', 'spans.ndjson')),
+    '[red on bd2685c] RB5 gap: the sandbox has its own data/dev made by bench/gen.mjs, not a link to the checkout\'s data/ (a clean checkout has none)');
   const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb5-'));
-  spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  const h = spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
   sb.done('RB5');
   const f = path.join(res, 'sqlite-fts5-os-dev.json');
   const r = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
   const head = r?.disk_inventory?.snapshots?.[0];
+  expect(h.status === 0 && !!r, `[red on bd2685c, clean checkout] RB5: the SQLite harness ran on the sandbox's dev data (exit ${h.status}${h.status ? `, ${(h.stderr ?? '').trim().split('\n').pop()}` : ''})`);
   expect(!!head && !head.folder_file_bytes.by_kind?.wal, `RB5: the SQLite headline is measured with the connection closed (wal kind: ${JSON.stringify(head?.folder_file_bytes.by_kind?.wal ?? null)})`);
   expect(head?.lifecycle?.load_process === 'exited', 'RB5: the headline records that the load process had exited');
   fs.rmSync(res, { recursive: true, force: true });
@@ -842,6 +862,85 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} if (leader > 0) try { process.kill(-leader, 'SIGKILL'); } catch {} }
   try { process.kill(sentinel.pid, 'SIGKILL'); } catch {}
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// QG (2026-12-04, Anurag: "the laptop must never hang"): no step starts an engine or a load while the 1-minute load is
+// 12 or more or the free memory 40% or less (bench/fair-quiet.mjs). The real bench/run-fair.sh runs in a sandbox, with
+// stubs first on PATH: sysctl and memory_pressure (the readings), pmset (AC), docker (off: the nodocker part), cargo
+// and uv (the builds pass at once). The step is the real SQLite harness on the sandbox's dev data.
+{
+  const quiet = await import('./fair-quiet.mjs');
+  expect(quiet.parseLoad('{ 40.36 22.38 19.76 }\n') === 40.36 && quiet.parseLoad('') === null, '[new API] QG: the 1-minute load of `sysctl -n vm.loadavg`');
+  expect(quiet.parseFree('Pageouts: 1\n\nSystem-wide memory free percentage: 72%\n') === 72 && quiet.parseFree('x') === null, '[new API] QG: the free memory of `memory_pressure`');
+  const lim = { maxLoad: 12, minFree: 40, pollMs: 0, maxWaitMs: 1000 };
+  expect(quiet.isQuiet({ load: 11.9, free: 41 }, lim) && !quiet.isQuiet({ load: 12, free: 72 }, lim) && !quiet.isQuiet({ load: 1, free: 40 }, lim)
+    && !quiet.isQuiet({ load: null, free: 72 }, lim) && !quiet.isQuiet({ load: 1, free: null }, lim), '[new API] QG: quiet = load < 12 and free > 40%; a value not read is not quiet');
+  const seq = [{ load: 1, free: 30 }, { load: 1, free: 30 }, { load: 1, free: 70 }];
+  let t = 0, i = 0;
+  const lines = [];
+  const w = await quiet.waitQuiet({ lim: { ...lim, pollMs: 30_000, maxWaitMs: 1_800_000 }, reader: () => seq[Math.min(i++, 2)], sleep: async ms => { t += ms; }, now: () => t, log: l => lines.push(l) });
+  expect(w.quiet && w.checks === 3 && lines.filter(l => l.startsWith('waiting')).length === 2, `[new API] QG: low free memory alone makes the gate wait (checks ${w.checks})`);
+  t = 0;
+  const g = await quiet.waitQuiet({ lim: { ...lim, pollMs: 30_000, maxWaitMs: 1_800_000 }, reader: () => ({ load: 40, free: 70 }), sleep: async ms => { t += ms; }, now: () => t });
+  expect(!g.quiet && g.waited_ms >= 1_800_000, '[new API] QG: the gate gives up after its max wait');
+
+  // The real bench/run-fair.sh in a sandbox, with stub commands first on PATH. Default stubs: AC power, Docker off, the
+  // builds pass, memory 72% free, and the load: <stubs>/busy-loads readings of 40, then 1.0.
+  const runFair = ({ busyLoads = 0, part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {} } = {}) => {
+    const sb = sandbox();
+    // The runner asks for the installed packages (node_modules/@duckdb/node-api); the SQLite harness needs none of them,
+    // so the sandbox gets an empty stand-in, and the test also runs before `pnpm install`.
+    const nm = path.join(path.dirname(sb.bench), 'node_modules');
+    fs.unlinkSync(nm);
+    fs.mkdirSync(path.join(nm, '@duckdb', 'node-api'), { recursive: true });
+    const stubs = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-stubs-'));
+    const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-res-'));
+    fs.writeFileSync(path.join(stubs, 'busy-loads'), String(busyLoads));
+    const all = {
+      sysctl: `if [ "$1 $2" = "-n vm.loadavg" ]; then n=$(cat "${stubs}/busy-loads")
+  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "${stubs}/busy-loads"; echo "{ 40.00 30.00 20.00 }"; else echo "{ 1.00 1.00 1.00 }"; fi
+else exec /usr/sbin/sysctl "$@"; fi`,
+      memory_pressure: 'echo "System-wide memory free percentage: 72%"',
+      pmset: 'echo "Now drawing from \'AC Power\'"',
+      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', ...extra,
+    };
+    for (const [n, body] of Object.entries(all)) { fs.writeFileSync(path.join(stubs, n), `#!/bin/sh\necho "$*" >> "${stubs}/${n}.calls"\n${body}\n`); fs.chmodSync(path.join(stubs, n), 0o755); }
+    const r = spawnSync('sh', [path.join(sb.bench, 'run-fair.sh'), 'dev', part], { encoding: 'utf8', timeout: 180_000,
+      env: { ...process.env, PATH: `${stubs}:${process.env.PATH}`, RESULTS: res, ONLY: only, FAIR_QUIET_POLL: '0.2', FAIR_QUIET_MAX_WAIT: '60', ...env } });
+    const log = fs.existsSync(path.join(res, 'run-dev.log')) ? fs.readFileSync(path.join(res, 'run-dev.log'), 'utf8') : '';
+    const [h, v] = only.split(':');
+    const ran = fs.existsSync(path.join(res, `${h}-${v}-dev.json`));
+    const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
+    const dockerCalls = calls('docker');
+    sb.done('QG');
+    fs.rmSync(stubs, { recursive: true, force: true });
+    fs.rmSync(res, { recursive: true, force: true });
+    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+  };
+  const ctl = runFair();
+  expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
+  // The first load reading is the runner's own "Load now" line; the next two busy ones are the gate's.
+  const busy = runFair({ busyLoads: 3 });
+  expect(busy.waits >= 1 && busy.start > busy.log.lastIndexOf(`waiting before sqlite:fts5-os`) && busy.ran,
+    `[red on bd2685c] QG: a load of 40 makes the runner wait before the step, then the step runs (waits ${busy.waits}, step started ${busy.start >= 0})`);
+  const never = runFair({ busyLoads: 1_000_000, env: { FAIR_QUIET_MAX_WAIT: '1' } });
+  expect(never.status !== 0 && never.start === -1 && !never.ran && /NOT QUIET before sqlite:fts5-os/.test(never.log),
+    `[red on bd2685c] QG: a machine that stays busy past the max wait: the run stops before the step, no engine started (exit ${never.status}, step started ${never.start >= 0})`);
+
+  // IMG (2026-12-04): a step never pulls. Every image of the plan must be on the run's Docker before the first step; a
+  // pull hung on Docker's credential helper that day. A stub Docker: up, one daemon, a VM large enough for the lane, and
+  // `image inspect` as given; every other call fails (a step that starts fails at its `docker run`).
+  const fakeDockerUp = inspect => `case "$1 $2" in
+  "context inspect") echo "unix:///nonexistent/fair-test.sock" ;;
+  "info -f") case "$3" in *NCPU*) echo "10 17179869184" ;; *) echo FAIR-TEST-DAEMON ;; esac ;;
+  "image inspect") exit ${inspect} ;;
+  *) exit 1 ;;
+esac`;
+  const noImg = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(1) } });
+  expect(noImg.status === 2 && noImg.start === -1 && !/^run /m.test(noImg.dockerCalls) && /clickhouse\/clickhouse-server:[^ ]* is not on this Docker/.test(noImg.stderr),
+    `[red on bd2685c] IMG: an image of the plan that is not on Docker stops the run before the first step, nothing pulled or run (exit ${noImg.status}, step started ${noImg.start >= 0})`);
+  const img = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0) } });
+  expect(img.start >= 0 && /^image inspect clickhouse\/clickhouse-server:/m.test(img.dockerCalls), `CONTROL IMG: with the image there, the step starts (step started ${img.start >= 0})`);
 }
 
 // M4 (first round): begin refuses to start when an input the plan reads is not there yet.
