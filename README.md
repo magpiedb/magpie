@@ -8,66 +8,26 @@ A trace store for AI agents. One engine does three jobs:
 
 It runs inside your app like SQLite. Its data is a folder of files that never change after they are written.
 
-## Use it in 2 minutes
+## Use it in 5 minutes
 
-Nothing is published yet: build from this repo (Rust stable; Node 24 for the sample data).
+Nothing is published yet: build it from this repo (Rust stable).
 
 ```sh
 cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces      # OTLP on 127.0.0.1:4318 (HTTP) and :4317 (gRPC), the JSON API on :4318
-open http://127.0.0.1:4318/                      # the read-only viewer: search, trace tree, sessions
-scripts/send-trace.sh                            # one made-up agent run over OTLP; it shows up in the viewer
+scripts/send-trace.sh                            # one made-up agent run over OTLP
+open http://127.0.0.1:4318/                      # a read-only viewer
 ```
 
-- **Your agent:** any OpenTelemetry SDK with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra, from their docs (the Vercel AI SDK and LangChain ones were run here with a fake model; the other two are not tested): [crates/server/README.md, "From an agent framework"](crates/server/README.md#from-an-agent-framework).
-- **A demo on sample data, one command:** `node bench/gen.mjs dev && scripts/demo.sh` (Ctrl-C stops it and deletes its store). The 10-minute demo script for a company: [docs/DEMO.md](docs/DEMO.md).
-- **Docker** (a local build, not published): `docker build -t magpie-server . && docker run --rm -p 127.0.0.1:4318:4318 -v magpie-data:/data magpie-server`.
-- **In your app, no server.** Not on npm or PyPI yet: build the package from this repo (needs Rust and Node 24; for Python also `uv`), then use it from your app's folder. From the root of this repo:
+Your agent needs only `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. **The guide** has the rest, each command run and each answer checked:
 
-```sh
-REPO=$PWD
-(cd bindings/node && npm ci && npm run build)          # the native addon for this machine
-mkdir -p ../my-app && cd ../my-app && npm init -y > /dev/null && npm install "$REPO/bindings/node"
-# write app.mjs (below), then:
-node app.mjs
-```
+- [Quick start](docs/guide/quick-start.md): the server, and the library in Rust, Node and Python.
+- [OpenTelemetry](docs/guide/opentelemetry.md): send traces from any app or framework.
+- [Queries](docs/guide/queries.md): every kind of question, with real answers.
+- [Operations](docs/guide/operations.md): keys, TLS, tenants, retention, deletes, masking, import, backup, S3, upgrades.
+- [Limits](docs/guide/limits.md): what it does not do yet.
 
-```js
-// my-app/app.mjs
-import { Store } from 'magpiedb'
-const store = await Store.open('./traces')
-await store.write([
-  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
-  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
-])
-await store.commit()
-console.log(await store.findTraces({ anySpan: [{ text: { words: 'refund' } }], limit: 10 }))
-await store.close()
-```
-
-  Python, from the root of this repo (`maturin develop` installs the package into the venv `bindings/python/.venv`):
-
-```sh
-REPO=$PWD
-(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv)
-mkdir -p ../my-app-py && cd ../my-app-py
-# write app.py (below), then:
-"$REPO/bindings/python/.venv/bin/python" app.py
-```
-
-```python
-# my-app-py/app.py
-import time
-from magpiedb import Store
-now = int(time.time() * 1000)
-with Store.open("./traces") as store:
-    store.write([
-        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
-        {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
-    ])
-    store.commit()
-    print(store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10}))
-```
+A demo on sample data in one command: `node bench/gen.mjs dev && scripts/demo.sh` (Ctrl-C stops it and deletes its store; needs Node 24). The 10-minute demo script for a company: [docs/DEMO.md](docs/DEMO.md).
 
 ![Magpie system design: four ways to use one engine, and where its files live](docs/img/overview.svg)
 
@@ -75,7 +35,7 @@ Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](
 
 > **Status: in development. Not released.** The Rust core works and is measured. A Node package (`bindings/node`) and a server (`crates/server`, OpenTelemetry in, JSON queries out, a read-only web viewer) are built and tested, but not published. S3 storage is a mode of the server that is tested on a local MinIO only, not on real S3 (`docs/S3.md`). See [docs/PRODUCT.md](docs/PRODUCT.md) for the plan and what is done.
 
-**Try it:** [docs/QUICKSTART.md](docs/QUICKSTART.md) starts the server, sends one trace and asks four questions, in 5 minutes. Security: [SECURITY.md](SECURITY.md).
+**Try it:** [the guide](docs/guide/README.md). Security: [SECURITY.md](SECURITY.md).
 
 ## Why
 
@@ -102,24 +62,7 @@ Known weak spots are listed in F21. They are not hidden: with big spans the mixe
 
 ## Use (Rust, from this repo)
 
-```rust
-use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
-
-let store = Store::open("traces", Options::default())?;
-
-let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
-span.input = "look up the refund policy".into();
-store.upsert(vec![span])?;          // write again when the span ends: it replaces this version
-store.commit()?;                     // or wait: the store commits on a timer
-
-let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
-let failed = store.find_traces(&TraceQuery {
-    any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
-    limit: 50,
-    ..Default::default()
-})?;
-# Ok::<(), magpiedb::Error>(())
-```
+The Rust library, with a tested example: [docs/guide/quick-start.md, "Rust"](docs/guide/quick-start.md#rust).
 
 ## Repo
 
@@ -133,7 +76,7 @@ let failed = store.find_traces(&TraceQuery {
 | `stress/` | crash, concurrency, update and long-run tests |
 | `scripts/` | `demo.sh` (a demo on sample data in one command), `send-trace.sh` (made-up agent runs over OTLP) |
 | `results/` | raw result files; [results/TABLES.md](results/TABLES.md) is the summary |
-| `docs/` | [PRODUCT.md](docs/PRODUCT.md) plan and status · [PLAN.md](docs/PLAN.md) engine decisions · [FINDINGS.md](docs/FINDINGS.md) every measurement |
+| `docs/` | [guide/](docs/guide/README.md) the user guide · [PRODUCT.md](docs/PRODUCT.md) plan and status · [PLAN.md](docs/PLAN.md) engine decisions · [FINDINGS.md](docs/FINDINGS.md) every measurement |
 | `AGENTS.md` | rules for contributors and AI agents |
 
 ## Build and test

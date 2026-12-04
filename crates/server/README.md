@@ -4,18 +4,9 @@ One process that takes OpenTelemetry traces over OTLP and writes them to one Mag
 
 Why: a store has one writer. When many app instances send traces, this server is that one writer.
 
-## Use it in 2 minutes
+## Use it in 5 minutes
 
-Nothing is published yet: build it from this repo (Rust stable).
-
-```sh
-cargo build --release -p magpie-server
-target/release/magpie-server --dir ./traces      # OTLP/HTTP and the API on 127.0.0.1:4318, OTLP/gRPC on :4317
-open http://127.0.0.1:4318/                      # the viewer: search, traces, sessions (section "Viewer")
-scripts/send-trace.sh                            # one made-up agent run over OTLP/HTTP; it shows up in the viewer
-```
-
-Then point your agent at it: `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` (section "From an agent framework" has the setup for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and Mastra). A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: `docker build -t magpie-server .` in the repo root (section "Docker").
+Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". This file is the reference of every flag and route.
 
 ## Run it
 
