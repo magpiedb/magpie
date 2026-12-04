@@ -78,22 +78,25 @@ fn peak_of<R>(call: impl FnOnce() -> R) -> (R, usize) {
 /// The scan workspace that the design proposes for one store.
 const BUDGET: usize = 64 << 20;
 
-struct Rng(u64);
+/// Numbers by a seed. `below` takes `&self`: a call can stand inside the arguments of another one.
+struct Rng(std::cell::Cell<u64>);
 
 impl Rng {
     fn new(seed: u64) -> Rng {
-        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x2545_F491_4F6C_DD1D)
+        Rng(std::cell::Cell::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x2545_F491_4F6C_DD1D))
     }
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as usize % n.max(1)
+    fn below(&self, n: usize) -> usize {
+        let mut s = self.0.get();
+        s ^= s >> 12;
+        s ^= s << 25;
+        s ^= s >> 27;
+        self.0.set(s);
+        (s.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as usize % n.max(1)
     }
-    fn chance(&mut self, percent: usize) -> bool {
+    fn chance(&self, percent: usize) -> bool {
         self.below(100) < percent
     }
-    fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+    fn pick<'a, T>(&self, of: &'a [T]) -> &'a T {
         &of[self.below(of.len())]
     }
 }
@@ -126,7 +129,7 @@ fn backslash() -> char {
 
 /// One part of a made-up text: made-up words (so the cutter of the store finds places to cut), words of every
 /// kind of script of the tokenizer, JSON escapes, words too long to index, signs.
-fn part(rng: &mut Rng, vocab: usize) -> String {
+fn part(rng: &Rng, vocab: usize) -> String {
     let b = backslash();
     match rng.below(40) {
         0 => "The refund policy says: e-mail us, can't wait.".into(),
@@ -150,7 +153,7 @@ fn part(rng: &mut Rng, vocab: usize) -> String {
 }
 
 /// A made-up text of about `bytes` bytes.
-fn material(rng: &mut Rng, bytes: usize, vocab: usize) -> String {
+fn material(rng: &Rng, bytes: usize, vocab: usize) -> String {
     let joins = [" ", " ", " ", " ", "\n", ", ", ". ", " -- ", "", "\u{3000}"];
     let mut text = String::new();
     while text.len() < bytes {
@@ -208,10 +211,10 @@ fn small_texts() -> Vec<String> {
         "，。、！".into(),
         "中，文。字、的！".into(),
     ];
-    let mut rng = Rng::new(11);
+    let rng = Rng::new(11);
     for _ in 0..60 {
         let n = 20 + rng.below(160);
-        texts.push(material(&mut rng, n, 50));
+        texts.push(material(&rng, n, 50));
     }
     texts
 }
@@ -240,10 +243,10 @@ fn the_words_of_a_text_in_parts() {
         assert!(stream::words(&parts, 3).unwrap() == want, "byte by byte: {text:?}");
         words += want.len() as u64;
     }
-    let mut rng = Rng::new(5);
+    let rng = Rng::new(5);
     let (mut long_texts, mut long_words) = (0, 0u64);
     for round in 0..400 {
-        let mut text = material(&mut rng, 200 + rng.below(if round % 10 == 0 { 120_000 } else { 9_000 }), 400);
+        let mut text = material(&rng, 200 + rng.below(if round % 10 == 0 { 120_000 } else { 9_000 }), 400);
         if round % 7 == 0 {
             // words far too long to index: with letters of every length, an escape in front, a mark inside
             let b = backslash();
@@ -295,7 +298,7 @@ fn the_words_of_a_text_in_parts() {
 // The matcher against Tantivy's own queries.
 
 /// Texts of several words taken from a text: (the query text, how it was made).
-fn needles(rng: &mut Rng, text: &str, n: usize) -> Vec<Text> {
+fn needles(rng: &Rng, text: &str, n: usize) -> Vec<Text> {
     let chunks: Vec<&str> = text.split_whitespace().collect();
     let mut out = Vec::new();
     if chunks.is_empty() {
@@ -353,10 +356,10 @@ fn the_matcher_is_todays_query() {
     let store = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, pieces: false, ..Default::default() }).unwrap();
     let schema = internals::store_schema();
     let input = schema.get_field("input").unwrap();
-    let mut rng = Rng::new(21);
+    let rng = Rng::new(21);
     let (mut asked, mut found, mut refused, mut by_kind) = (0, 0, 0, [0u32; 4]);
     for round in 0..160 {
-        let text = material(&mut rng, 100 + rng.below(if round % 8 == 0 { 30_000 } else { 2_500 }), [30, 300, 5_000][round % 3]);
+        let text = material(&rng, 100 + rng.below(if round % 8 == 0 { 30_000 } else { 2_500 }), [30, 300, 5_000][round % 3]);
         let index = tantivy::Index::create_in_ram(schema.clone());
         index.tokenizers().register(internals::TOKENIZER, internals::field_analyzer());
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
@@ -366,7 +369,7 @@ fn the_matcher_is_todays_query() {
         w.commit().unwrap();
         let searcher = index.reader().unwrap().searcher();
         let bytes = text.as_bytes();
-        for q in needles(&mut rng, &text, 30) {
+        for q in needles(&rng, &text, 30) {
             let filter = Filter { text: Some(q.clone()), ..Default::default() };
             let today = match stream::reference(&store, &filter) {
                 Ok(today) => searcher.search(&*today, &tantivy::collector::Count),
@@ -423,22 +426,22 @@ fn open(dir: &Dir, pieces: bool, block: usize) -> Store {
 /// most texts point to pieces of earlier spans; several commits (owners in other segments), spans written again
 /// with another text (hours that are rebuilt whole), a trace deleted, a span an hour later.
 fn written(seed: u64) -> Case {
-    let mut rng = Rng::new(seed);
+    let rng = Rng::new(seed);
     let dir = Dir::new("written");
     let store = open(&dir, true, [4096, 1 << 16, 1 << 20][seed as usize % 3]);
     let (mut texts, vocab) = (Vec::new(), [200, 3_000][seed as usize % 2]);
     let traces = 2 + rng.below(3);
     let mut all: Vec<Vec<Span>> = Vec::new();
     for t in 0..traces {
-        let system = material(&mut rng, 600 + rng.below(3_000), vocab);
+        let system = material(&rng, 600 + rng.below(3_000), vocab);
         let (mut history, mut spans) = (system.clone(), Vec::new());
         for i in 0..3 + rng.below(9) {
             let hour = if rng.chance(8) { 1 } else { 0 };
             let mut s = Span::new(format!("t{t}"), format!("s{i:02}"), ["model_generation", "tool_call"][i % 2], t as i64 * 7_200_000 + hour * 3_600_000 + i as i64);
             s.ended_at = Some(s.started_at + 1);
-            history.push_str(&material(&mut rng, 80 + rng.below(1_500), vocab));
-            s.input = if rng.chance(85) { history.clone() } else { material(&mut rng, 30 + rng.below(700), vocab) };
-            s.output = material(&mut rng, 20 + rng.below(if rng.chance(20) { 6_000 } else { 900 }), vocab);
+            history.push_str(&material(&rng, 80 + rng.below(1_500), vocab));
+            s.input = if rng.chance(85) { history.clone() } else { material(&rng, 30 + rng.below(700), vocab) };
+            s.output = material(&rng, 20 + rng.below(if rng.chance(20) { 6_000 } else { 900 }), vocab);
             if rng.chance(70) {
                 history.push_str(&s.output);
             }
@@ -465,7 +468,7 @@ fn written(seed: u64) -> Case {
         if rng.chance(50) {
             let mut s = rng.pick(spans).clone();
             if rng.chance(60) {
-                s.output = material(&mut rng, 300 + rng.below(2_000), vocab);
+                s.output = material(&rng, 300 + rng.below(2_000), vocab);
                 texts.push(s.output.clone());
             }
             store.upsert([s]).unwrap();
@@ -483,7 +486,7 @@ fn written(seed: u64) -> Case {
 /// or of the other one), have one value of many kilobytes, and end bytes of any kind. What the writer of pointers
 /// never makes, and a reader must still put together as the reference does.
 fn by_hand(seed: u64) -> Case {
-    let mut rng = Rng::new(seed ^ 0xABCD);
+    let rng = Rng::new(seed ^ 0xABCD);
     let dir = Dir::new("by-hand");
     let store = open(&dir, false, [4096, 1 << 15, 1 << 20][seed as usize % 3]);
     let (mut texts, mut next) = (Vec::new(), 1u64);
@@ -498,12 +501,12 @@ fn by_hand(seed: u64) -> Case {
             let mut own: Vec<(u64, String)> = Vec::new();
             // The output can point to a piece of the input of its span, and each text to an earlier piece of its own.
             let counts = [1 + rng.below(9), rng.below(6)];
-            let source = material(&mut rng, 400 + rng.below(if rng.chance(12) { 300_000 } else { 6_000 }), vocab);
+            let source = material(&rng, 400 + rng.below(if rng.chance(12) { 300_000 } else { 6_000 }), vocab);
             let mut at = 0;
             for which in 0..2 {
                 if counts[which] == 0 {
                     if which == 1 && rng.chance(50) {
-                        s.output = material(&mut rng, 10 + rng.below(300), vocab); // a plain text, no layout
+                        s.output = material(&rng, 10 + rng.below(300), vocab); // a plain text, no layout
                         texts.push(s.output.clone());
                     }
                     continue;
@@ -629,7 +632,7 @@ fn same(store: &Store, today: &dyn Query, streaming: &dyn Query, way: Option<Way
 
 /// The filters of one case: text conditions of every mode from the texts of the store, alone and with other
 /// conditions.
-fn filters(rng: &mut Rng, texts: &[String], n: usize) -> Vec<Filter> {
+fn filters(rng: &Rng, texts: &[String], n: usize) -> Vec<Filter> {
     let mut out = Vec::new();
     let long: Vec<&String> = texts.iter().filter(|t| t.len() >= 256).collect();
     for _ in 0..n {
@@ -664,9 +667,9 @@ fn workspace(how: usize) -> Arc<Workspace> {
 /// `for_each_pruning`, `scorer_danger` and `count`. With the candidates of a store (the texts with a pointer) and
 /// with the test switch of the scan (every cut text).
 fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len()]) {
-    let mut rng = Rng::new(seed ^ 0x5EED);
+    let rng = Rng::new(seed ^ 0x5EED);
     let store = &case.store;
-    for (i, filter) in filters(&mut rng, &case.texts, 14).into_iter().enumerate() {
+    for (i, filter) in filters(&rng, &case.texts, 14).into_iter().enumerate() {
         for every in [false, true] {
             let was = testing::scan_search(store, every);
             let ws = workspace(i + usize::from(every));
@@ -984,7 +987,7 @@ fn the_scan_of_today_holds_the_budget() {
 /// A store for the tests of pressure: blocks of 4 kB, two traces, owners in several blocks and segments, one
 /// document of 60 kB (a block alone), texts of pointers to many owners.
 fn pressed() -> (Case, Vec<Filter>) {
-    let mut rng = Rng::new(77);
+    let rng = Rng::new(77);
     let dir = Dir::new("pressed");
     let store = open(&dir, false, 4096);
     let (mut texts, mut next) = (Vec::new(), 1u64);
@@ -1001,7 +1004,7 @@ fn pressed() -> (Case, Vec<Filter>) {
             }
             let mut own: Vec<(u64, String)> = Vec::new();
             for _ in 0..1 + rng.below(3) {
-                let bytes = material(&mut rng, if i == 5 { 60_000 } else { 200 + rng.below(1_500) }, 900);
+                let bytes = material(&rng, if i == 5 { 60_000 } else { 200 + rng.below(1_500) }, 900);
                 s.input.push_str(&bytes);
                 layout.pieces.push(HandPiece::Own(bytes.len()));
                 own.push((next, bytes));
@@ -1024,7 +1027,7 @@ fn pressed() -> (Case, Vec<Filter>) {
     }
     store.commit().unwrap();
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
-    let filters = filters(&mut rng, &texts, 4).into_iter().filter(|f| f.text.is_some() && f.and.is_empty()).take(5).collect();
+    let filters = filters(&rng, &texts, 4).into_iter().filter(|f| f.text.is_some() && f.and.is_empty()).take(5).collect();
     (Case { _dir: dir, store, texts }, filters)
 }
 
@@ -1101,8 +1104,8 @@ fn scans_at_once_take_turns() {
     let _one = alone();
     let case = by_hand(3);
     let store = &case.store;
-    let mut rng = Rng::new(9);
-    let filters: Vec<Filter> = filters(&mut rng, &case.texts, 20).into_iter().filter(|f| f.text.is_some()).collect();
+    let rng = Rng::new(9);
+    let filters: Vec<Filter> = filters(&rng, &case.texts, 20).into_iter().filter(|f| f.text.is_some()).collect();
     let was = testing::scan_search(store, true);
     let today = |f: &Filter| stream::reference(store, f).and_then(|q| stream::count(store, &*q, 1));
     let want: Vec<u64> = filters.iter().map(|f| today(f).unwrap_or(u64::MAX)).collect();

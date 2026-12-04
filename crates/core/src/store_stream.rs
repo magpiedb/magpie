@@ -334,7 +334,9 @@ pub(crate) fn value<B: Bytes>(b: &mut B) -> Result<(u32, Head)> {
 }
 
 /// Where the document `at` of an unpacked block is (`reader.rs`, `block_read_index`): a block ends with the start
-/// of each of its documents (u32) and their count (u32).
+/// of each of its documents (u32) and their count (u32). For the test of this file: the stream reads the documents
+/// of a block one after the other, and the pool gets a document from Tantivy's reader.
+#[cfg(test)]
 pub(crate) fn doc_range(block: &[u8], at: u32) -> Result<Range<usize>> {
     let short = || bad("has a block with no list of its documents");
     let n = u32::from_le_bytes(block.get(block.len().wrapping_sub(4)..).ok_or_else(short)?.try_into().map_err(|_| short())?) as usize;
@@ -633,7 +635,8 @@ mod tests {
             let ip = b.add_ip_addr_field("ip", STORED);
             let mut index = Index::create_in_ram(b.build());
             (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = (packer, 4096);
-            let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+            // room for every document in one segment (the large one is 12 MB)
+            let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 400 << 20).unwrap();
             let mut seed = 7u64;
             let mut next = |n: u64| {
                 seed ^= seed << 13;
