@@ -7,8 +7,8 @@
 # own query before the count (scan.rs); `tests/limit.rs` `a_contains_walks_each_word_list_once` shows its walks are
 # Tantivy's alone (no count, no kept words). This run measures it.
 #
-# Each build loads its own store of `small` (40d2831 and this branch are both schema 13 since the merge of main, but
-# each build loads its own so that nothing else differs), pieces off, then `contains::tests::counts` runs each text as contains, prefix and phrase, 7 times each, and
+# Each build loads its own store of `small` (40d2831 is schema 13; this branch is 14 since the merge of main e2e8c47:
+# a store of one cannot open in the other), pieces off, then `contains::tests::counts` runs each text as contains, prefix and phrase, 7 times each, and
 # prints the median ms of a count and of a list of the 50 newest, with each answer (the answers must be the same in
 # both builds: compare the lines).
 #
