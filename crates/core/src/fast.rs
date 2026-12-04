@@ -870,6 +870,11 @@ impl FastWeight {
         grow_meter(self, m, n)
     }
 
+    /// The reservation of one cursor (`CURSOR_BYTES`) before it is opened.
+    pub(crate) fn grow_cursor(&self, m: &mut Meter) -> bool {
+        grow_meter_as(self, m, CURSOR_BYTES, crate::prim::Prim::RoomCursor)
+    }
+
     /// Room for one more entry of `entry` bytes in a map of `len` entries and room for `cap`: when it is full its
     /// table grows; the new table is reserved before, and its moves paid (GROW).
     pub(crate) fn map_entry(&self, m: &mut Meter, len: usize, cap: usize, entry: usize) -> bool {
@@ -1509,11 +1514,12 @@ impl FastWeight {
                 return Ok(None);
             }
             let Some(info) = inv.terms().get(trace.as_bytes())? else { continue };
-            if !w.meter.pay(Prim::Walk, walk(info.doc_freq)) {
+            // The walk's cursor reserved before it is opened (the re-plant of 2026-12-04: it had no room).
+            if !grow_meter_as(self, &mut w.meter, CURSOR_BYTES, Prim::RoomCursor) || !w.meter.pay(Prim::Walk, walk(info.doc_freq)) {
                 return Ok(None);
             }
             let p = &cols.p;
-            let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
+            let mut list = crate::prim::opening(|| inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic))?;
             while list.doc() != TERMINATED {
                 let doc = list.doc();
                 // A dead document is no owner: I1 gives a live one.
@@ -1595,15 +1601,20 @@ impl FastWeight {
             };
             if reopen {
                 let is_new = !w.cursors.contains_key(&ckey);
-                if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<Cursor>)>()) || !self.work_room(w, CURSOR_BYTES)) {
+                if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<Cursor>)>()) || !grow_meter_as(self, &mut w.meter, CURSOR_BYTES, Prim::RoomCursor)) {
                     return Ok(None);
+                }
+                if !is_new {
+                    // Opened again in its slot: the reservation of the cursor it replaces serves (a test's log only).
+                    w.meter.tank.note_room(Prim::RoomCursor, 0);
                 }
                 let word = &self.part.uniq[u];
                 if !w.meter.pay(Prim::Look, look(word.len())) {
                     return Ok(None);
                 }
                 let inv = reader.inverted_index(field)?;
-                let cursor = match inv.get_term_info(&Term::from_field_text(field, word))? {
+                // Looked up by its bytes, as in `Lists::cursor`: no term (a buffer) is made.
+                let cursor = match inv.terms().get(word.as_bytes())? {
                     None => None,
                     Some(info) => {
                         let blocks = match w.meter.tank.metered() {
@@ -1760,7 +1771,7 @@ impl Measure for Mutex<DWork> {
 /// BEFORE it runs. A layout the preflight does not know is declined before any open.
 pub(crate) const LOOK_BYTES: usize = 8 * 1024;
 /// The reader objects of one open column (its `Arc`s and structs), on top of its blocks.
-const READER_BYTES: usize = 1024;
+pub(crate) const READER_BYTES: usize = 1024;
 /// A block of the blockwise-linear codec in memory, with room (its line, its bit unpacker, its offset).
 const BLOCK_BYTES: usize = 64;
 /// A block meta of an optional index in memory, with room.
@@ -2073,6 +2084,11 @@ pub(crate) fn pos_blocks(ask: &Ask, state: &ReaderState, index: &tantivy::Index,
 /// `n` bytes more for the work of a meter: in the search budget of the call (gate 4's D, `search_grow`) or in its
 /// direct budget (`DIRECT_BUDGET`; nothing is dropped to make room there: no room is a stop of the direct path).
 fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
+    grow_meter_as(fw, m, n, crate::prim::Prim::Room)
+}
+
+/// `grow_meter`, noted in a test's log as `kind` (`Room`, or `RoomCursor` for a cursor).
+fn grow_meter_as(fw: &FastWeight, m: &mut Meter, n: usize, kind: crate::prim::Prim) -> bool {
     if !m.direct {
         return fw.search_grow(&mut m.lease, n);
     }
@@ -2084,7 +2100,7 @@ fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
     let yes = admit(&fw.part.ask.direct, limit, n, hook.as_deref(), || fw.reader().grow(&mut m.lease, n)) == Admit::Yes;
     // The log notes a GRANTED reservation only (a refused one reserves nothing).
     if yes {
-        m.tank.note_room(n);
+        m.tank.note_room(kind, n);
     }
     yes
 }

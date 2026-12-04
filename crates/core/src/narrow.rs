@@ -220,7 +220,7 @@ impl NarrowWeight {
         let (k0, info0) = &keys[0];
         let mut cands: Vec<DocId> = Vec::new();
         // The walk's cursor (its blocks) and the candidates, reserved before.
-        if !fw.grow(m, crate::fast::CURSOR_BYTES) || !fw.room(m, &mut cands, info0.doc_freq as usize) {
+        if !fw.grow_cursor(m) || !fw.room(m, &mut cands, info0.doc_freq as usize) {
             return Ok(Err(stop_of(m)));
         }
         if prim::walk_list(&*seg.inverted_index(k0.field())?, info0, alive, &mut cands, &mut m.tank)?.is_none() {
@@ -230,7 +230,7 @@ impl NarrowWeight {
         for (key, info) in &keys[1..] {
             let inv = seg.inverted_index(key.field())?;
             let mut keep: Vec<bool> = Vec::new();
-            if !fw.grow(m, crate::fast::CURSOR_BYTES) || !fw.room(m, &mut keep, cands.len()) {
+            if !fw.grow_cursor(m) || !fw.room(m, &mut keep, cands.len()) {
                 return Ok(Err(stop_of(m)));
             }
             let Some(mut c) = Cursor::open(&inv, info, false, None, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
@@ -425,6 +425,12 @@ impl Ids {
             if !m.pay(Prim::Directory, prim::directory(f::TRACE_ID.len())) {
                 return Ok(Err(Stop::Fuel));
             }
+            // Its memory reserved before, as a look of the kept columns (`make_cols`): the decoded block of the
+            // directory and its list of ranges (the re-plant of 2026-12-04: 5,866 bytes made with no room), then
+            // the reader objects of the open column.
+            if !fw.grow(m, crate::fast::LOOK_BYTES + crate::fast::READER_BYTES) {
+                return Ok(Err(stop_of(m)));
+            }
             m.tank.read(prim::READ_DIRECTORY);
             let handle = seg.fast_fields().dynamic_column_handles(f::TRACE_ID)?.into_iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str);
             let Some(handle) = handle else { return Err(tantivy::TantivyError::InternalError("a segment with spans has trace ids".into())) };
@@ -517,7 +523,8 @@ impl<'p> Lists<'p> {
                 return Ok(Err(Stop::Fuel));
             }
             let inv = seg.inverted_index(field)?;
-            let c = match inv.get_term_info(&Term::from_field_text(field, word))? {
+            // Looked up by its bytes (what `get_term_info` does with a term): no term is made (a term is a buffer).
+            let c = match inv.terms().get(word.as_bytes())? {
                 None => None,
                 Some(info) => {
                     let blocks = match positions {
@@ -527,7 +534,7 @@ impl<'p> Lists<'p> {
                         },
                         false => None,
                     };
-                    if !fw.grow(m, crate::fast::CURSOR_BYTES) {
+                    if !fw.grow_cursor(m) {
                         return Ok(Err(stop_of(m)));
                     }
                     let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)? else { return Ok(Err(Stop::Fuel)) };
@@ -623,7 +630,7 @@ impl<'p> Lists<'p> {
                 if !m.pay(Prim::Look, prim::look(word.len())) {
                     return Ok(Err(Stop::Fuel));
                 }
-                n += seg.inverted_index(field)?.get_term_info(&Term::from_field_text(field, word))?.map_or(0, |t| t.doc_freq);
+                n += seg.inverted_index(field)?.terms().get(word.as_bytes())?.map_or(0, |t| t.doc_freq);
             }
             freq.push(n);
         }

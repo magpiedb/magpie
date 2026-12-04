@@ -9,6 +9,12 @@
 //! ordinary keyed phrases (a trace key, a user key: the texts of trace ids), so that every buffer is seen at the
 //! moment the budget runs out. The allocator counts the whole process, so this file has one test only.
 //!
+//! The heap of a cursor is kept APART (the re-plant of 2026-12-04: R6 and Q3 to Q6 were not caught). A cursor is
+//! reserved 4,096 bytes (`CURSOR_BYTES`), and on a local store its open allocates about 32 bytes (Tantivy's
+//! `OwnedBytes::empty()` for a list with no skip data): one cursor's room hid every other buffer under 4 KiB. So
+//! what a list's open allocates (`testing::IN_CURSOR`) is counted against the cursors' reservations (`RoomCursor`),
+//! everything else against the other reservations (`Room`), and every open needs a reservation of its own.
+//!
 //! WARM, on purpose: Tantivy's readers of a field (its own cache), the kept columns and positions files (reserved in
 //! the reader state's budget, T22) and the tables of the reader state's cache and of the call's pins are made on a
 //! cold segment, outside the direct grant; they are named in F77, not covered here.
@@ -22,26 +28,48 @@ use magpiedb::*;
 
 struct Counting;
 
-/// The bytes this thread allocated and did not give back while it ran the direct path, their peak, and the largest
-/// one allocation.
+/// The bytes the direct path's threads allocated and did not give back, apart from the heap of cursors, and their
+/// peak; the same for the heap of cursors (`C_LIVE`, `C_PEAK`); the largest one allocation.
 static LIVE: AtomicI64 = AtomicI64::new(0);
 static PEAK: AtomicI64 = AtomicI64::new(0);
+static C_LIVE: AtomicI64 = AtomicI64::new(0);
+static C_PEAK: AtomicI64 = AtomicI64::new(0);
 static LARGEST: AtomicUsize = AtomicUsize::new(0);
+/// The addresses of the cursors' heap that is not given back yet (0: a free place), so that its free is counted
+/// in its own pool.
+static CURSOR_HEAP: [AtomicUsize; 4096] = [const { AtomicUsize::new(0) }; 4096];
 
 fn in_direct() -> bool {
     testing::IN_DIRECT.try_with(|c| c.get()).unwrap_or(false)
 }
 
-fn grew(n: usize) {
-    if in_direct() {
+fn in_cursor() -> bool {
+    testing::IN_CURSOR.try_with(|c| c.get()).unwrap_or(false)
+}
+
+fn grew(p: *mut u8, n: usize) {
+    if !in_direct() {
+        return;
+    }
+    LARGEST.fetch_max(n, Relaxed);
+    if in_cursor() {
+        let slot = CURSOR_HEAP.iter().find(|s| s.compare_exchange(0, p as usize, Relaxed, Relaxed).is_ok());
+        assert!(slot.is_some(), "more than 4,096 blocks of cursor heap at once");
+        let now = C_LIVE.fetch_add(n as i64, Relaxed) + n as i64;
+        C_PEAK.fetch_max(now, Relaxed);
+    } else {
         let now = LIVE.fetch_add(n as i64, Relaxed) + n as i64;
         PEAK.fetch_max(now, Relaxed);
-        LARGEST.fetch_max(n, Relaxed);
     }
 }
 
-fn shrank(n: usize) {
-    if in_direct() {
+fn shrank(p: *mut u8, n: usize) {
+    if !in_direct() {
+        return;
+    }
+    if CURSOR_HEAP.iter().any(|s| s.compare_exchange(p as usize, 0, Relaxed, Relaxed).is_ok()) {
+        C_LIVE.fetch_sub(n as i64, Relaxed);
+    } else {
         LIVE.fetch_sub(n as i64, Relaxed);
     }
 }
@@ -50,26 +78,29 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
-            grew(layout.size());
+            grew(p, layout.size());
         }
         p
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
-            grew(layout.size());
+            grew(p, layout.size());
         }
         p
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        shrank(ptr, layout.size());
         unsafe { System.dealloc(ptr, layout) };
-        shrank(layout.size());
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // Counted as a free of the old block, then a new block (in the pool of the moment).
+        shrank(ptr, layout.size());
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
-            shrank(layout.size());
-            grew(new_size);
+            grew(p, new_size);
+        } else {
+            grew(ptr, layout.size());
         }
         p
     }
@@ -84,20 +115,59 @@ fn dir(tag: &str) -> std::path::PathBuf {
     d
 }
 
-/// One count of `f` on `st`: (its result, the peak bytes the direct path held, the bytes it was granted, the largest
-/// one allocation, the counts of the fast search).
-fn measured(st: &Store, f: &Filter) -> (Result<u64>, i64, u64, usize, [u64; testing::FAST_COUNT]) {
+/// One count of `f` on `st`.
+struct Measure {
+    got: Result<u64>,
+    /// The peak bytes the direct path held apart from the heap of cursors, and the bytes it was granted (`Room`).
+    peak: i64,
+    granted: u64,
+    /// The peak heap of its cursors, and their reservations (`RoomCursor`).
+    c_peak: i64,
+    c_granted: u64,
+    /// The lists it opened (a cursor or a WALK) and the reservations of cursors noted (one for each open).
+    opens: u64,
+    c_notes: u64,
+    largest: usize,
+    /// The counts of the fast search.
+    n: [u64; testing::FAST_COUNT],
+}
+
+impl Measure {
+    /// What is over its reservation, if anything.
+    fn over(&self) -> Option<String> {
+        let mut why = Vec::new();
+        if self.peak > self.granted as i64 {
+            why.push(format!("held {} bytes, granted {}", self.peak, self.granted));
+        }
+        if self.c_peak > self.c_granted as i64 {
+            why.push(format!("the cursors' heap {} bytes, their reservations {}", self.c_peak, self.c_granted));
+        }
+        if self.opens > self.c_notes {
+            why.push(format!("{} lists opened, {} cursors reserved", self.opens, self.c_notes));
+        }
+        (!why.is_empty()).then(|| format!("{} (the largest allocation {}; counts {:?})", why.join("; "), self.largest, self.n))
+    }
+}
+
+fn measured(st: &Store, f: &Filter) -> Measure {
     testing::log_fuel(st, true);
     let before = testing::fast_counts(st);
-    LIVE.store(0, Relaxed);
-    PEAK.store(0, Relaxed);
+    for s in &CURSOR_HEAP {
+        s.store(0, Relaxed);
+    }
+    for x in [&LIVE, &PEAK, &C_LIVE, &C_PEAK] {
+        x.store(0, Relaxed);
+    }
     LARGEST.store(0, Relaxed);
     let got = st.count(f);
-    let (peak, largest) = (PEAK.load(Relaxed), LARGEST.load(Relaxed));
-    let granted: u64 = testing::fuel_log_all(st).iter().filter(|x| x.0 == "Room").map(|x| x.1).sum();
+    let (peak, c_peak, largest) = (PEAK.load(Relaxed), C_PEAK.load(Relaxed), LARGEST.load(Relaxed));
+    let log = testing::fuel_log_all(st);
+    let sum = |what: &str| log.iter().filter(|x| x.0 == what).map(|x| x.1).sum::<u64>();
+    let count = |what: &str| log.iter().filter(|x| x.0 == what).count() as u64;
+    let opens = testing::fuel_reads(st)[0] + count("Walk");
     testing::log_fuel(st, false);
     let now = testing::fast_counts(st);
-    (got, peak, granted, largest, std::array::from_fn(|i| now[i] - before[i]))
+    Measure { got, peak, granted: sum("Room"), c_peak, c_granted: sum("RoomCursor"), opens, c_notes: count("RoomCursor"), largest, n: std::array::from_fn(|i| now[i] - before[i]) }
 }
 
 #[test]
@@ -150,14 +220,14 @@ fn every_buffer_of_the_direct_path_is_reserved_before_it_is_made() -> Result<()>
         for policy in [Narrow::Adaptive, Narrow::Direct] {
             testing::narrow(on, policy);
             testing::direct_budget(on, budget);
-            let (got, peak, granted, largest, n) = measured(on, &f);
+            let m = measured(on, &f);
             testing::direct_budget(on, 0);
             testing::narrow(on, Narrow::Adaptive);
-            if policy == Narrow::Adaptive {
-                assert_eq!(got?, off.count(&f)?, "{words} words: the answer");
+            if let Some(why) = m.over() {
+                bad.push(format!("{words} absent words, budget {budget}, {policy:?}: {why}"));
             }
-            if peak > granted as i64 {
-                bad.push(format!("{words} absent words, budget {budget}, {policy:?}: the direct path held {peak} bytes, it was granted {granted} (the largest allocation {largest}; counts {n:?})"));
+            if policy == Narrow::Adaptive {
+                assert_eq!(m.got?, off.count(&f)?, "{words} words: the answer");
             }
         }
     }
@@ -168,12 +238,12 @@ fn every_buffer_of_the_direct_path_is_reserved_before_it_is_made() -> Result<()>
         let want = off.count(f)?;
         for budget in (1..60_000).step_by(211) {
             testing::direct_budget(on, budget);
-            let (got, peak, granted, largest, n) = measured(on, f);
-            assert_eq!(got?, want, "budget {budget}: the answer");
-            stops += n[18];
-            if peak > granted as i64 {
-                bad.push(format!("{f:?}, budget {budget}: the direct path held {peak} bytes, it was granted {granted} (largest {largest})"));
+            let m = measured(on, f);
+            if let Some(why) = m.over() {
+                bad.push(format!("{f:?}, budget {budget}: {why}"));
             }
+            assert_eq!(m.got?, want, "budget {budget}: the answer");
+            stops += m.n[18];
         }
         testing::direct_budget(on, 0);
     }

@@ -78,6 +78,10 @@ pub(crate) enum Prim {
     /// NOT a charge: a reservation of that many bytes, in the log only (`testing::fuel_log`), so that a test sees
     /// what was reserved before a buffer is made.
     Room,
+    /// NOT a charge: the reservation of a cursor (`fast::CURSOR_BYTES`), in the log only; 0 bytes when a cursor is
+    /// opened again in the slot of the one it replaces (that one's reservation serves). A test keeps the heap of
+    /// a cursor apart from the other buffers (`tests/alloc_direct.rs`).
+    RoomCursor,
 }
 
 /// `⌈log2(n + 1)⌉`: the most compares of a binary search in `n` entries, but one.
@@ -300,10 +304,11 @@ impl Tank {
         self.failed
     }
 
-    /// Notes a reservation of `n` bytes in the log of the fuel (when a test keeps one); spends nothing.
-    pub(crate) fn note_room(&self, n: usize) {
+    /// Notes a reservation of `n` bytes (`Room` or `RoomCursor`) in the log of the fuel (when a test keeps one);
+    /// spends nothing.
+    pub(crate) fn note_room(&self, kind: Prim, n: usize) {
         if let Some(log) = self.fuel.as_ref().and_then(|f| f.log.as_ref()) {
-            log.lock().unwrap_or_else(|e| e.into_inner()).push((Prim::Room, n as u64));
+            log.lock().unwrap_or_else(|e| e.into_inner()).push((kind, n as u64));
         }
     }
 
@@ -356,7 +361,7 @@ impl Cursor {
             (true, false) => IndexRecordOption::WithFreqs,
             (false, false) => IndexRecordOption::Basic,
         };
-        let list = inv.read_postings_from_terminfo(info, option)?;
+        let list = opening(|| inv.read_postings_from_terminfo(info, option))?;
         t.read(0);
         Ok(Some(Cursor { list, freqs }))
     }
@@ -393,12 +398,21 @@ impl Cursor {
     }
 }
 
+/// The open of a list (`f`), marked for a test (`testing::IN_CURSOR`: what the open allocates is the heap of a
+/// cursor, which its own reservation covers).
+pub(crate) fn opening<T>(f: impl FnOnce() -> T) -> T {
+    crate::store::testing::IN_CURSOR.with(|c| c.set(true));
+    let out = f();
+    crate::store::testing::IN_CURSOR.with(|c| c.set(false));
+    out
+}
+
 /// WALK of a list: its live documents, in order. Paid first. Ok(None): no fuel.
 pub(crate) fn walk_list(inv: &InvertedIndexReader, info: &TermInfo, alive: impl Fn(DocId) -> bool, out: &mut Vec<DocId>, t: &mut Tank) -> tantivy::Result<Option<()>> {
     if !t.pay(Prim::Walk, walk(info.doc_freq)) {
         return Ok(None);
     }
-    let mut l = inv.read_postings_from_terminfo(info, IndexRecordOption::Basic)?;
+    let mut l = opening(|| inv.read_postings_from_terminfo(info, IndexRecordOption::Basic))?;
     while l.doc() != TERMINATED {
         if alive(l.doc()) {
             out.push(l.doc());
