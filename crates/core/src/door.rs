@@ -165,7 +165,7 @@ mod tests {
     /// another index format is a new store format. Change both numbers in one change, never one alone.
     #[test]
     fn the_numbers_of_tantivy_and_of_the_store_change_together() {
-        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, 12));
+        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, 13));
     }
 
     #[test]

@@ -88,11 +88,21 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// The release fixture of a later build (`testdata/stores/v12-newer`, D255), copied to `d`: (its number, this
+/// The release fixture of a later build (`testdata/stores/v13-newer`, D255), copied to `d`: (its number, this
 /// build's number).
 fn newer_fixture(d: &Path) -> (u64, u64) {
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v12-newer"), d);
-    (u64::from(u32::MAX), 12)
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v13-newer"), d);
+    (u64::from(u32::MAX), this_build())
+}
+
+/// This build's number, from the record `store.json` of a new store: no copy of `SCHEMA_VERSION` in this file (a
+/// copy here said 12 after schema 13, D282).
+fn this_build() -> u64 {
+    let d = dir("this-build");
+    Store::open(&d, Options { commit_interval: None, ..Options::default() }).unwrap().close().unwrap();
+    let record: Value = serde_json::from_slice(&std::fs::read(d.join("store.json")).unwrap()).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+    record["compat"].as_u64().unwrap()
 }
 
 /// `later_store`: (its number, this build's number).
