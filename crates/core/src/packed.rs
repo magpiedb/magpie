@@ -103,6 +103,18 @@ fn damaged(path: &Path, what: impl fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{}: packed index file: {what}", path.display()))
 }
 
+/// One read of the folder under a packed file: exactly the bytes asked for, or an error that names the file. A folder
+/// can give back fewer bytes than asked with no error: the S3 reader joins the blocks of its disk cache that it
+/// finds, and a cut file of that cache makes a short read (its length comes from the manifest). Every read of a
+/// packed file goes through here before a byte of it is sliced or checked.
+fn read_exact(raw: &dyn FileHandle, path: &Path, r: Range<usize>) -> io::Result<OwnedBytes> {
+    let b = raw.read_bytes(r.clone())?;
+    if b.len() != r.len() {
+        return Err(damaged(path, format!("a read of bytes {}..{} gave {} bytes (a cut file)", r.start, r.end, b.len())));
+    }
+    Ok(b)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Write
 
@@ -507,7 +519,7 @@ impl PackedFile {
             return Err(damaged(path, format!("{n} bytes on disk, but its tail says {data} bytes of blocks and {blocks} blocks")));
         }
         let (table_at, table_len) = (table_at.unwrap_or(0), table_len.unwrap_or(0));
-        let table = raw.read_bytes(table_at..table_at + table_len)?;
+        let table = read_exact(&*raw, path, table_at..table_at + table_len)?;
         if crc32fast::hash(&table) != table_crc {
             return Err(damaged(path, "the checksum of its table is wrong"));
         }
@@ -548,9 +560,9 @@ impl PackedFile {
     fn stored(&self, first: usize, last: usize) -> io::Result<OwnedBytes> {
         let (from, to) = (self.entries[first].off as usize, self.entries[last].off as usize + self.entries[last].stored as usize);
         if first > 0 || self.head_checked.load(Relaxed) {
-            return self.raw.read_bytes(from..to);
+            return read_exact(&*self.raw, &self.path, from..to);
         }
-        let b = self.raw.read_bytes(0..to)?;
+        let b = read_exact(&*self.raw, &self.path, 0..to)?;
         let head = &b[..HEAD];
         if &head[..8] != HEAD_MAGIC || u32_at(head, 8) != VERSION || u32_at(head, 12) as usize != 1 << self.shift {
             return Err(damaged(&self.path, "its head is wrong (magic, version or block size)"));
@@ -715,7 +727,7 @@ impl Directory for Packed {
         let err = |e: io::Error| OpenReadError::IoError { io_error: Arc::new(e), filepath: path.to_path_buf() };
         let raw = self.inner.get_file_handle(path)?;
         let n = raw.len();
-        let tail = if n >= TAIL { raw.read_bytes(n - TAIL..n).map_err(err)? } else { OwnedBytes::empty() };
+        let tail = if n >= TAIL { read_exact(&*raw, path, n - TAIL..n).map_err(err)? } else { OwnedBytes::empty() };
         if let Some(f) = self.opened().get(path).and_then(Weak::upgrade) {
             if f.stored_len == n && f.tail[..] == tail[..] {
                 return Ok(f);
@@ -987,6 +999,115 @@ mod tests {
             Ok(Ok(got)) => panic!("{} bytes read", got.len()),
             Ok(Err(e)) => assert!(e.to_string().contains("unpacks to 1000 bytes, not 1001"), "{e}"),
         }
+    }
+
+    /// A folder whose reads come back SHORT when they cross a chosen byte, with the length of the file unchanged:
+    /// what the S3 reader gives for a file of its disk cache that was cut (its length comes from the manifest, and it
+    /// joins the cached bytes it finds). `usize::MAX`: no read is short.
+    #[derive(Clone, Debug)]
+    struct Short(RamDirectory, Arc<AtomicU64>);
+
+    #[derive(Debug)]
+    struct ShortFile(Arc<dyn FileHandle>, Arc<AtomicU64>);
+
+    impl HasLen for ShortFile {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    impl FileHandle for ShortFile {
+        fn read_bytes(&self, r: Range<usize>) -> io::Result<OwnedBytes> {
+            let cut = self.1.load(Relaxed) as usize;
+            if r.start < cut && cut < r.end {
+                return self.0.read_bytes(r.start..cut);
+            }
+            self.0.read_bytes(r)
+        }
+    }
+
+    impl Directory for Short {
+        fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+            Ok(Arc::new(ShortFile(self.0.get_file_handle(path)?, self.1.clone())))
+        }
+        fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+            self.0.delete(path)
+        }
+        fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+            self.0.exists(path)
+        }
+        fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+            self.0.open_write(path)
+        }
+        fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+            self.0.atomic_read(path)
+        }
+        fn atomic_write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+            self.0.atomic_write(path, data)
+        }
+        fn sync_directory(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
+            self.0.acquire_lock(lock)
+        }
+        fn watch(&self, c: WatchCallback) -> tantivy::Result<WatchHandle> {
+            self.0.watch(c)
+        }
+    }
+
+    /// A read of the folder that gives fewer bytes than asked (a cut file of the S3 disk cache) is an error that
+    /// names the file, never a panic and never other bytes: for a raw block, a range over raw and zstd blocks, a zstd
+    /// block, the first read of block 0 (with the head), and the table at the open.
+    #[test]
+    fn a_short_read_is_an_error_not_a_panic() {
+        let n = 5 * BLOCK + 300;
+        let data = mixed(n); // blocks 0 zstd, 1 raw, 2 zstd, 3 zstd, 4 raw, 5 zstd
+        let ram = RamDirectory::create();
+        write(&Packed::new(ram.clone(), &Cache::new(CACHE_BYTES)), "s.pos", &data, 1000);
+        let b = ram.atomic_read(Path::new("s.pos")).unwrap();
+        let blocks = n.div_ceil(BLOCK);
+        let table_at = b.len() - TAIL - ENTRY * blocks;
+        let mut ends = vec![];
+        let mut off = HEAD;
+        for i in 0..blocks {
+            off += u32_at(&b, table_at + i * ENTRY + 4) as usize;
+            ends.push(off); // the end of block i on disk
+        }
+        assert_eq!((u32_at(&b, table_at), u32_at(&b, table_at + ENTRY), u32_at(&b, table_at + 2 * ENTRY)), (ZSTD, RAW, ZSTD), "the kinds the test needs");
+        let cut = Arc::new(AtomicU64::new(u64::MAX));
+        let open = || Packed::new(Short(ram.clone(), cut.clone()), &Cache::new(CACHE_BYTES)).get_file_handle(Path::new("s.pos"));
+        let expect_error = |what: &str, h: &Arc<dyn FileHandle>, r: Range<usize>| {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.read_bytes(r))) {
+                Err(_) => panic!("{what}: a panic"),
+                Ok(Ok(got)) => panic!("{what}: {} bytes read", got.len()),
+                Ok(Err(e)) => assert!(e.to_string().contains("s.pos"), "{what}: the error names the file: {e}"),
+            }
+        };
+        let h = open().unwrap();
+        assert_eq!(&h.read_bytes(0..BLOCK).unwrap()[..], &data[..BLOCK], "block 0, no cut");
+        // The file cut one byte before the end of block 1 (raw), after the open and the first read.
+        cut.store((ends[1] - 1) as u64, Relaxed);
+        expect_error("block 1 (raw), cut", &h, BLOCK + 5..BLOCK + 9);
+        expect_error("blocks 0 to 2 (raw and zstd), cut in block 1", &h, BLOCK - 3..2 * BLOCK + 3);
+        assert_eq!(&h.read_bytes(0..BLOCK).unwrap()[..], &data[..BLOCK], "block 0 is not cut");
+        // Cut in block 2 (zstd).
+        cut.store((ends[2] - 1) as u64, Relaxed);
+        expect_error("block 2 (zstd), cut", &h, 2 * BLOCK + 5..2 * BLOCK + 9);
+        // The first read of block 0 reads the head with it: cut inside the head.
+        cut.store(u64::MAX, Relaxed);
+        let fresh = open().unwrap();
+        cut.store(10, Relaxed);
+        expect_error("the first read of block 0, cut in the head", &fresh, 0..5);
+        // The table, cut at the open.
+        cut.store((table_at + 7) as u64, Relaxed);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)) {
+            Err(_) => panic!("the open with the table cut: a panic"),
+            Ok(Ok(_)) => panic!("the open with the table cut took the file"),
+            Ok(Err(e)) => assert!(e.to_string().contains("s.pos"), "{e}"),
+        }
+        cut.store(u64::MAX, Relaxed);
+        assert_eq!(&open().unwrap().read_bytes(0..n).unwrap()[..], &data[..], "no cut: the whole file");
     }
 
     /// Other files are not packed: their bytes on disk are the bytes written.
