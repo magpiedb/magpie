@@ -12,7 +12,8 @@ import json, os, re, signal, subprocess, sys
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
 env.pop("MODEL_SEED", None)
-SLOT = [os.path.expanduser("~/magpie-work-notes/slot.sh"), "nice", "-n", "15"]
+# Each run takes a heavy-job slot; with NO_SLOT=1 the whole campaign already holds one (it runs one cargo at a time).
+SLOT = (["nice", "-n", "15"] if os.environ.get("NO_SLOT") else [os.path.expanduser("~/magpie-work-notes/slot.sh"), "nice", "-n", "15"])
 BASE = SLOT + ["cargo", "test", "--release", "-p", "magpiedb"]
 RUNS = {
     "unit": BASE + ["--lib", "--", "plan::", "piece_memory::", "--test-threads=2"],
@@ -132,8 +133,9 @@ only = [x for x in os.environ.get("ONLY", "").split(",") if x]
 # A run stopped in the middle of a bug (a time limit) leaves it planted: the copy goes back to its commit first.
 subprocess.run(["git", "checkout", "--", "."], cwd=repo, check=True)
 code_at = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+base_runs = [x for x in os.environ.get("BASE_RUNS", "").split(",") if x] or list(RUNS)
 if not os.environ.get("SKIP_BASE"):
-    for name in RUNS:
+    for name in base_runs:
         base, err = run(name)
         assert base is None and not isinstance(err, str), f"the unchanged code does not pass {name}: {base} {err}"
     print("unchanged: pass", flush=True)

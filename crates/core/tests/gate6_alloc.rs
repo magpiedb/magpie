@@ -212,12 +212,14 @@ fn racing_admissions_stay_inside_every_limit() {
                     x ^= x << 13;
                     x ^= x >> 7;
                     x ^= x << 17;
-                    let bytes = (x % 50_000) as usize;
+                    let bytes = (x % 100_000) as usize;
                     let got = if x % 3 == 0 { w.lease(bytes, Why::Test) } else { words.lease(bytes, Why::Test) };
                     if let Ok(l) = got {
                         held.push(l);
                     }
-                    if held.len() > 4 || x % 5 == 0 {
+                    // Up to 20 leases a thread: one thread alone passes both limits, so the race reaches them also
+                    // when a busy machine runs the threads one after another.
+                    if held.len() > 20 || x % 11 == 0 {
                         held.pop();
                     }
                     assert!(w.reserved() <= 1_000_000 && words.reserved() <= 400_000);

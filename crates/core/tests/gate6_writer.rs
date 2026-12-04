@@ -562,6 +562,103 @@ fn pressure_at_every_reserve_point() -> Result<()> {
     Ok(())
 }
 
+/// Gate 6 (D-g6w-5): a trial of 3.6 whose words get no room fails, and its text is a changed text (row 1, or a
+/// dirty hour and its rebuild). Chats are written with room; then their calls are sent again, the same texts (each
+/// could keep its part), while the word cache refuses every admission. Every read is the control's, the invariants
+/// hold (W and the stitches of every text with a pointer), after a reopen too.
+#[test]
+fn a_refused_trial_is_a_changed_text() -> Result<()> {
+    let _one = one();
+    let spans: Vec<Span> = (0..3).flat_map(|t| chat(&format!("k{t}"), t as i64 * 100, 6, 40)).collect();
+    let again: Vec<Span> = spans.iter().filter(|s| s.span_id.ends_with('4') || s.span_id.ends_with('5')).cloned().collect();
+    let calls = |st: &Store, before: &dyn Fn()| -> Result<()> {
+        st.write(spans.clone())?;
+        st.commit()?;
+        before();
+        st.upsert(again.clone())?;
+        st.commit()?;
+        Ok(())
+    };
+    let dc = dir("trial-control");
+    let c = Store::open(&dc, manual(false))?;
+    calls(&c, &|| {})?;
+    let want = reads(&c)?;
+    c.close()?;
+    std::fs::remove_dir_all(&dc)?;
+    let d = dir("trial");
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
+    mark();
+    calls(&st, &|| words.refuse_from_now(1, true))?;
+    let s = seen();
+    words.refuse_from_now(0, false);
+    let n = w.notes();
+    eprintln!("refused trials: notes {n:?}, piece counts {:?}", &testing::piece_counts(&st)[15..24]);
+    assert!(n[5] > 0, "trials failed for room: {n:?}");
+    assert!(s.over[WRITER] <= 0, "{} bytes over the reservation", s.over[WRITER]);
+    invariants::check(&st).map_err(Error::InvalidQuery)?;
+    same_reads("a refused trial", &reads(&st)?, &want);
+    st.close()?;
+    assert_eq!(w.reserved(), 0, "every byte of W went back when the store closed");
+    let (st, _) = open(&d, manual(true))?;
+    invariants::check(&st).map_err(Error::InvalidQuery)?;
+    same_reads("a refused trial, reopened", &reads(&st)?, &want);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Gate 6 (D-g6w-4): one refusal of the word cache at each of its admissions in turn, inside one batch of two chats.
+/// A text whose words are refused becomes own text (the first text with a pointer finds the cache empty: no second
+/// try) and the cache forgets the records of its numbers, which move; or the cache is emptied and asked again. The
+/// later calls of the chat point to that text: a stale record of a moved number would give them wrong W and stitches
+/// (I2, I3). Every read is the control's, and the invariants hold.
+#[test]
+fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
+    let _one = one();
+    let batch: Vec<Span> = (0..2).flat_map(|t| chat(&format!("b{t}"), t as i64 * 50, 7, 30)).collect();
+    let dc = dir("words-control");
+    let c = Store::open(&dc, manual(false))?;
+    c.write(batch.clone())?;
+    c.commit()?;
+    let want = reads(&c)?;
+    c.close()?;
+    std::fs::remove_dir_all(&dc)?;
+    // The admissions of the word cache in this batch, with no refusal.
+    let d = dir("words-count");
+    let (st, accounts) = open(&d, manual(true))?;
+    let [_, words] = accounts.expect("accounts");
+    st.write(batch.clone())?;
+    st.commit()?;
+    let total = words.granted() + words.refusals().iter().sum::<u64>();
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    let mut fallbacks = [0u64; 16];
+    for k in 1..=total.min(400) {
+        let d = dir(&format!("words-{k}"));
+        pm::set_test_refusal("words", Some((k, false)));
+        let got = open(&d, manual(true));
+        pm::set_test_refusal("words", None);
+        let (st, accounts) = got?;
+        let [w, _] = accounts.expect("accounts");
+        mark();
+        st.write(batch.clone()).unwrap_or_else(|e| panic!("refusal at {k}: {e}"));
+        st.commit()?;
+        let s = seen();
+        assert!(s.over[WRITER] <= 0, "refusal at {k}: {} bytes over the reservation", s.over[WRITER]);
+        for (f, n) in fallbacks.iter_mut().zip(w.notes()) {
+            *f += n;
+        }
+        invariants::check(&st).unwrap_or_else(|e| panic!("refusal at {k}: {e}"));
+        same_reads(&format!("refusal of the words at {k}"), &reads(&st)?, &want);
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    eprintln!("the word cache is asked {total} times in the batch; the counts over all runs: {fallbacks:?}");
+    assert!(fallbacks[2] > 0 && fallbacks[4] > 0, "texts own and the cache emptied, in some run: {fallbacks:?}");
+    Ok(())
+}
+
 /// A span line of the data sets (`bench/magpie/src/main.rs`, `In`).
 #[derive(serde::Deserialize)]
 struct In {
