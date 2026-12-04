@@ -5378,3 +5378,43 @@ Planted bugs after the re-review (`plant-3d-review.py`, bugs 20 to 22 new, 16 an
 Suites after the re-review (code `30d71c4`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo check --workspace --all-targets` rc 0; `cargo test --release -p magpiedb --no-fail-fast` rc 0, 29 test binaries, 364 passed, 0 failed, 23 ignored (one new test: `copies_on_a_pick_stay_inside_the_count`); the same with `--features pieces-default` rc 0, 364 passed, 0 failed; `cargo test --release -p magpie-server --no-fail-fast` rc 0, 16 binaries, 76 passed, 0 failed; the same with `--features magpiedb/pieces-default` rc 0, 76 passed, 0 failed.
 
 **Known limit (rare, ANU-81).** `Running::add_bound` bounds the picks a span may take by twice its fact. A span id of unusual length (the library takes any length; OpenTelemetry ids are 16 hex characters) on a span that holds the root, user, session, input and output picks is cloned into five of them: the check before that span can count less than it holds. The checks after it then refuse the load, but only after the copies are made. Not fixed here: the inputs that reach it are not sent by a real client.
+
+## F82. Disk: Quickwit's real size measured, and a measured path to 5% under it on both data sets (research, not built)
+
+**Status: MEASURED (bytes only), NOT BUILT. No time is claimed** (a shared machine; Quickwit ran with 1 CPU for a disk-only run). Date: 2026-12-04. Base: `main` at `5feeb1e` (component stores from `cef1f2c`). Research by an independent model (Codex, gpt-6-astra) in `/tmp`, with no repository edit; its report and the files that hold its numbers are copied to `results/disk-stage4/` (`report.md`, `summary.json`, `analysis.json`, `baseline-live.json`, `source.json`, `quickwit/*.json`, and the stage 2 probe `stage2-probe.md`). Hashes, counts and sizes only; no text of a data set.
+
+**In plain words.** We never had Quickwit's real size; the old numbers were an emulation. Now we have it. On the live index files we are still bigger: 514 MB against 473 MB on `small`, 579 MB against 492 MB on real chats. On all files in the folder we are already much smaller (Quickwit keeps 268 MB of write log files), but on the bytes the disk really gives out (`du`) we are bigger too. The research found six changes that, measured one by one on real files, bring us to 417 MB and 465 MB: enough for 5% under Quickwit on both, with a thin margin on real chats (1.7 MB). None of the six is built as one product store yet, and query speed with them is not measured.
+
+**The target (Quickwit 0.9.3, image `quickwit/quickwit@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd`, the harness's `bench/quickwit/index.yaml` and `node.yaml`, measured with `bench/fair-disk.mjs rest`, contract `fair-disk-4`; source `results/disk-stage4/summary.json`, `quickwit/small.json`, `quickwit/real-wildchat.json`):**
+
+| Bytes at rest | Quickwit small | Quickwit real-wildchat | Magpie small (main) | Magpie real-wildchat (main) |
+|---|---:|---:|---:|---:|
+| W, all file lengths | 741,000,989 | 759,982,226 | 514,412,247 | 578,951,388 |
+| A, allocated (`du -sk`) | 487,120,896 | 504,152,064 | 552,792,064 | 613,429,248 |
+| L, live index files | 472,542,441 | 491,523,679 | 514,354,618 | 578,890,902 |
+| 5% under Quickwit L | 448,915,318 | 466,947,495 | | |
+
+- Document counts matched (809,982 / 454,445). Quickwit's W holds two preallocated write logs of 134,217,728 bytes each; they are sparse, so its A is smaller. Magpie's A is about 38 MB / 34 MB over its W: not explained yet (research started 2026-12-04).
+- The old emulation (470,745,646 / 490,762,969) was close for `small` and is now replaced by these numbers.
+
+**The measured path (sums of real, verified component files; `results/disk-stage4/report.md` sections 2, 3, 9; `analysis.json`):**
+
+| Step | small | real-wildchat |
+|---|---:|---:|
+| Main today (W) | 514,404,102 | 578,921,381 |
+| B: stage 2 (`.idx` + `.pos` in 16 KiB zstd 1 blocks) + the three id word lists dropped | 460,543,199 | 520,961,999 |
+| + T: `.term` and `.fast` compressed, read through a cache of whole contiguous ranges | 447,937,853 | 505,350,145 |
+| + I: exact span/trace id lookup through the existing string columns | 433,482,574 | 493,553,956 |
+| + S: one shared word dictionary for `input`, `output`, `w_in`, `w_out` | 431,390,012 | 487,930,057 |
+| + C: index blocks at zstd 19 instead of 1 | 426,359,104 | 483,653,982 |
+| + D: stored documents rewritten at zstd 19 | **416,531,887** | **465,204,553** |
+| Room under the 5% target | 32,383,431 | 1,742,942 |
+
+- Every step kept the bytes it changes: blocks decoded and compared, every key and posting list of the id maps compared with the original index, all 40 rebuilt word dictionaries byte-identical, every stored document rewritten and compared. Q1 to Q8 plus phrase/contains checks gave the same answers on the parts that were tried in queries (66 answer hashes for T; 6 for D).
+- Removing any one of the six families misses the real-chat target (report section 9 table).
+- Rejected: the trace-hour "plain or pointer" choice saves 11,974,330 / 1,782,188 after B, and makes real chats 1,365,807 bytes BIGGER after T. Dropping positions breaks phrase search.
+- B counts all three id word lists as dropped; schema 13 as built keeps `tr_id` (D282), so B is reached only with step I, which serves those lookups another way.
+
+**Limits.** One machine; the steps are a layout calculation from measured files, not one combined store; new manifests and sidecar files are not counted (the 1.7 MB real-chat margin is thin for them); D was an offline rewrite that also repacked short blocks, so the product saving can be lower (being measured now); cold reads of T, the extra work of I and S, and the encode cost of C and D are not measured; no query speed is claimed against main or Quickwit.
+
+**Next (2026-12-04).** Stage 2 is being built; D is being measured on the product path (real bytes and the write cost); A (`du`) is being researched; T, I and S wait for the search gates 4, 4c and 5 to merge, because they touch the same reading code.

@@ -1,0 +1,65 @@
+[
+  {
+    "dataset": "small",
+    "tag": "create",
+    "cid": "3023c825511eb820e2a63457bf3447ae5ef037af652b611e48f2edb82261734e",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/small-create.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "small",
+    "tag": "ingest",
+    "cid": "f7757364554cddf4a04a5049aabb74ae2feef98a81d79e1d3562fd63acf13fa2",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/small-ingest.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "small",
+    "tag": "search",
+    "cid": "72ce8c45e6e5094d2173ef616d21f5089ca32a3764fb78fb16140a7ebcd9fece",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/small-search.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "small",
+    "tag": "search",
+    "cid": "22b3f1650ab6ad133020c95a38c4c018c711e7bfbdb503984e27522ebf120174",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/small-search-1796359495061966000.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "real-wildchat",
+    "tag": "create",
+    "cid": "c58aeb86fb8fdd43ad38e5ac314bfc3148073efc110d9a658e864f0f4d7be510",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/real-wildchat-create-1796359510995507000.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "real-wildchat",
+    "tag": "ingest",
+    "cid": "2077ae3f375595b215697a6c73d61ee1f8fa29508577d5ff610f3796df50f592",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/real-wildchat-ingest-1796359527160902000.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  },
+  {
+    "dataset": "real-wildchat",
+    "tag": "search",
+    "cid": "9111a91b035873b577ed5761c52dc39c9f96d6af632a0968430c5c332c3ece5b",
+    "cidfile": "/tmp/magpie-disk-stage4/quickwit/real-wildchat-search-1796359744357511000.cid",
+    "image": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+    "memory": 6442450944,
+    "nano_cpus": 1000000000
+  }
+]
