@@ -5539,7 +5539,7 @@ A phrase next to a user id is faster than in the first measure (`small` 14.03 ->
 
 Four calls at once are still slower with pieces on (1.91 and 2.83 times); B2 made the admission one step, not the lock of the reader state's cache (D305 of gate 4c is its plan).
 
-## F80. Pieces, build step 3, gate 4c, first part: the word check before `holds` (D301) and a bounded word start (D300). A phrase next to a user id goes from 4.6 and 5.5 times pieces off to 1.5 on `small`; on `real-swe-smith` one query of 220 answers keeps its kind at 4.3 (a busy machine: a direction)
+## F-4c (number at merge). Pieces, build step 3, gate 4c, first part: the word check before `holds` (D301) and a bounded word start (D300). A phrase next to a user id goes from 4.6 and 5.5 times pieces off to 1.5 on `small`; on `real-swe-smith` one query of 220 answers keeps its kind at 4.3 (a busy machine: a direction)
 
 **Status: BUILT, TESTED, COUNTED. Not timed** (rough clocks of a busy machine, load 4 to 17: other sessions and this build's planted-bug campaign ran at the same time; a direction only, never a timed result). Date: 2026-12-04. Branch `t3/gate-4c`, on gate 4's branch `t3/pieces-fast-search` at `66a4ba7` (the code of `3dc98f1`; not on `main` yet). Design: `docs/DESIGN-PIECES.md` "Gate 4c" (the part "Built" says what differs). D300 (bounded) and D301: BUILT. D302 to D305: PROPOSED, not built. One machine (macOS, Apple silicon, AC power).
 

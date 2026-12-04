@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F80: count on / off for each kind, before (gate 4) and after (gate 4c), from search-<before|after>-<set>.json, and
+"""F-4c: count on / off for each kind, before (gate 4) and after (gate 4c), from search-<before|after>-<set>.json, and
 the direct work of one query (candidates tested, to holds, refused by the word check, segments started by the word).
 Usage: table.py <set> ...   (in this folder)"""
 import json, os, sys
