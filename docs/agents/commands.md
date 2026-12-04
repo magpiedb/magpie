@@ -43,7 +43,7 @@ pnpm --dir web/viewer test                          # Vitest: text only (the who
 pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)
 pnpm --dir web/viewer check                         # exit 1 when the stamp does not match the sources and the build
 pnpm --dir web/viewer dev                           # Vite on :5173, the API of a server on 127.0.0.1:4318 (vite.config.ts)
-cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium && node viewer.mjs [--shots <dir>])   # the viewer in Chromium on the demo data, light, dark and --auth keys; --shots writes the screenshots
+cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs [--browsers chromium,firefox,webkit] [--shots <dir>])   # the viewer in Chromium, Firefox and WebKit on the demo data, light, dark and --auth keys, and every compressed copy; --shots writes the screenshots (Chromium). On macOS 26 Playwright's WebKit gets DOM clicks: its mouse input is broken there (viewer.mjs `click`)
 ```
 
 ## Bench data

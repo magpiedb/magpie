@@ -46,9 +46,9 @@ jobs:
       # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build.
       - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
       # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API
-      # (run.mjs). Then the viewer in Chromium against a server with the demo data: the dev data set and live runs
-      # (viewer.mjs).
-      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium && npm test
+      # (run.mjs). Then the viewer in Chromium, Firefox and WebKit against a server with the demo data: the dev data
+      # set and live runs (viewer.mjs).
+      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
       # The Node package: build, its tests, and the same 8 checks through it.
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node

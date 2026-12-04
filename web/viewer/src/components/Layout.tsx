@@ -156,7 +156,10 @@ function KeyDialog() {
     qc.invalidateQueries();
   };
   return (
-    <dialog ref={ref} onClose={closeKeyDialog} className="m-auto w-[min(440px,92vw)] rounded-xl border border-line-2 bg-ground p-6 text-ink" aria-labelledby="key-title">
+    // Only the user's Esc (`cancel`, sent at once) changes the state. Not `close`: the browser queues that event, so the
+    // close() of a submitted key could arrive after a refused key opened the prompt again, and close it (seen in
+    // Chromium, e2e/viewer.mjs; test keys.test.tsx).
+    <dialog ref={ref} onCancel={closeKeyDialog} className="m-auto w-[min(440px,92vw)] rounded-xl border border-line-2 bg-ground p-6 text-ink" aria-labelledby="key-title">
       <form onSubmit={submit} className="flex flex-col gap-3">
         <h2 id="key-title" className="font-display text-[22px] leading-7 font-extrabold tracking-[-0.02em]">
           API key

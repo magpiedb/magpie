@@ -1,11 +1,13 @@
 // End-to-end test of the web viewer (D-ui-1 to D-ui-6): the real magpie-server with the demo data of
 // scripts/demo.sh (the made-up `dev` data set imported, then live agent runs sent with scripts/send-trace.sh), driven
-// in Chromium (Playwright), in light and in dark. Every number it checks on the page is checked against the API.
-// Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the right one. And
-// every compressed copy of the built files (D-ui-8) is fetched with br and with gzip and must decode to the file.
+// in Chromium, Firefox and WebKit (Playwright), in light and in dark. Every number it checks on the page is checked
+// against the API. Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the
+// right one. And every compressed copy of the built files (D-ui-8) is fetched with br and with gzip and must decode to
+// the file as it is.
 //
-//   cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && node viewer.mjs)
-//   node viewer.mjs --shots <dir>     also writes the screenshots (list and trace, light and dark, 2x) to <dir>
+//   cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs)
+//   node viewer.mjs --browsers chromium        only some engines (default: chromium,firefox,webkit)
+//   node viewer.mjs --shots <dir>     also writes the screenshots (list and trace, light and dark, 2x, Chromium) to <dir>
 // MAGPIE_SERVER=<binary>, MAGPIE_DATA=<folder with dev/spans.ndjson> override the defaults.
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,7 +17,7 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '../../..');
@@ -23,6 +25,10 @@ const bin = process.env.MAGPIE_SERVER ?? join(repo, 'target/release/magpie-serve
 const data = join(process.env.MAGPIE_DATA ?? join(repo, 'data'), 'dev/spans.ndjson');
 const shotsAt = process.argv.indexOf('--shots');
 const shots = shotsAt > 0 ? process.argv[shotsAt + 1] : null;
+const browsersAt = process.argv.indexOf('--browsers');
+const engines = (browsersAt > 0 ? process.argv[browsersAt + 1] : 'chromium,firefox,webkit').split(',');
+const ENGINES = { chromium, firefox, webkit };
+let engine = 'chromium';
 const dir = mkdtempSync(join(tmpdir(), 'magpie-viewer-e2e-'));
 const servers = [];
 let browser;
@@ -144,7 +150,7 @@ async function waitFor(what, fn, ms = 20_000) {
 
 /** A page that fails the test on a console error, an uncaught error, a dialog (alert) or a CSP report. */
 async function newPage(scheme) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, deviceScaleFactor: shots ? 2 : 1 });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, deviceScaleFactor: shots && engine === 'chromium' ? 2 : 1 });
   const problems = [];
   page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
@@ -158,12 +164,20 @@ async function newPage(scheme) {
   });
   page.done = async () => {
     const csp = await page.evaluate(() => window.__csp);
-    check(csp.length === 0, `${scheme}: CSP reports: ${csp.join('; ')}`);
-    check(problems.length === 0, `${scheme}: ${problems.join('; ')}`);
+    check(csp.length === 0, `${engine} ${scheme}: CSP reports: ${csp.join('; ')}`);
+    check(problems.length === 0, `${engine} ${scheme}: ${problems.join('; ')}`);
     await page.close();
   };
   return page;
 }
+
+/**
+ * A click. Playwright 1.65's WebKit on macOS 26 delivers mouse events at wrong coordinates, on any page (a page
+ * with one button fails too; 2026-12-04, WebKit 27.2, macOS 26.5.2): there the click is a DOM click event on the
+ * element, so the viewer still runs in WebKit's engine, without a check of pointer hit-testing. Every other engine
+ * and system (CI: Linux) gets a real mouse click.
+ */
+const click = (locator) => (engine === 'webkit' && process.platform === 'darwin' ? locator.dispatchEvent('click') : locator.click());
 
 const text = async (page, testid) => (await page.getByTestId(testid).first().textContent())?.trim();
 
@@ -173,7 +187,8 @@ async function demoChecks(base, scheme) {
   const script = page.waitForResponse((r) => /\/ui\/a\/index-[^/]+\.js$/.test(r.url()));
   const res = await page.goto(base + '/');
   const coding = (await (await script).allHeaders())['content-encoding'];
-  check(coding === 'br' || coding === 'gzip', `the script came with content-encoding ${coding}`);
+  check(coding === 'br' || coding === 'gzip', `${engine}: the script came with content-encoding ${coding}`);
+  if (scheme === 'light') say(`${engine}: the script came as ${coding}`);
   const csp = res.headers()['content-security-policy'];
   check(csp.includes("default-src 'self'") && csp.includes("require-trusted-types-for 'script'") && !csp.includes('unsafe'), `CSP: ${csp}`);
 
@@ -190,7 +205,7 @@ async function demoChecks(base, scheme) {
   check(bg === (scheme === 'dark' ? 'rgb(12, 12, 12)' : 'rgb(255, 255, 255)'), `${scheme}: background ${bg}`);
   check((await page.getByTestId('store-size').textContent()).includes(`${all.count} traces`), 'the store size names the traces');
   // Load more.
-  await page.getByRole('button', { name: /^Load \d+ more$/ }).click();
+  await click(page.getByRole('button', { name: /^Load \d+ more$/ }));
   await waitFor('100 rows', async () => (await page.getByTestId('trace-row').count()) === 100);
 
   // A search: the count of the API, and the word marked in yellow.
@@ -202,13 +217,13 @@ async function demoChecks(base, scheme) {
   check((await text(page, 'search-time')).startsWith(`${found.count} trace`), `search time: ${await text(page, 'search-time')}`);
   const marks = await page.locator('[data-testid=trace-match] mark').allTextContents();
   check(marks.length > 0 && marks.every((m) => m.toLowerCase() === 'refund'), `marks: ${marks}`);
-  if (shots) {
+  if (shots && engine === 'chromium') {
     await page.waitForTimeout(800); // the bars fade in
     await page.screenshot({ path: join(shots, `list-${scheme}.png`) });
   }
 
   // A trace (the failed run "charged twice"): the tree has the spans of the API; the selected span, its find box, the tabs.
-  await page.getByTestId('trace-row').filter({ hasText: 'charged twice' }).click();
+  await click(page.getByTestId('trace-row').filter({ hasText: 'charged twice' }));
   await page.getByTestId('span-detail').waitFor();
   const traceId = decodeURIComponent(page.url().match(/#\/trace\/([^?]+)/)[1]);
   const list = await api(base, `/v1/traces/${encodeURIComponent(traceId)}/spans?limit=2000`);
@@ -216,21 +231,21 @@ async function demoChecks(base, scheme) {
   check((await page.getByTestId('span-hits').count()) > 0, 'the spans that match have their hits');
   // The model call: its messages, with the word marked, and "1 of n" in the find box.
   const model = list.spans.find((s) => s.kind === 'model_generation');
-  await page.locator(`[data-span="${model.spanId}"]`).click();
+  await click(page.locator(`[data-span="${model.spanId}"]`));
   await waitFor('the model call', async () => (await text(page, 'span-name')) === model.name);
   const count = await waitFor('the find count', async () => (await text(page, 'find-count'))?.match(/^1 of (\d+)$/)?.[1]);
   if (Number(count) > 1) {
-    await page.getByTestId('find-next').click();
+    await click(page.getByTestId('find-next'));
     check((await text(page, 'find-count')) === `2 of ${count}`, `after next: ${await text(page, 'find-count')}`);
-    await page.getByTestId('find-prev').click();
+    await click(page.getByTestId('find-prev'));
   }
-  if (shots) {
+  if (shots && engine === 'chromium') {
     await page.waitForTimeout(500);
     await page.screenshot({ path: join(shots, `trace-${scheme}.png`) });
   }
-  await page.getByTestId('tab-raw').click();
+  await click(page.getByTestId('tab-raw'));
   check((await page.getByTestId('panel-raw').textContent()).includes(`"traceId": "${traceId}"`), 'raw JSON');
-  await page.getByTestId('tab-attributes').click();
+  await click(page.getByTestId('tab-attributes'));
   check((await page.getByTestId('span-fields').textContent()).includes(model.spanId), 'span fields');
   // Keyboard: down moves the selection in the tree.
   await page.getByTestId('span-tree').focus();
@@ -241,11 +256,11 @@ async function demoChecks(base, scheme) {
   await page.goto(base + '/#/?q=hostilecheck');
   await waitFor('the hostile run', async () => (await text(page, 'trace-name')) === SCRIPT);
   check((await page.getByTestId('trace-match').first().textContent()).includes(IMG), 'the preview shows the img tag as text');
-  await page.getByTestId('trace-row').first().click();
+  await click(page.getByTestId('trace-row').first());
   await waitFor('its title', async () => (await text(page, 'trace-title')) === SCRIPT);
   await page.getByTestId('span-detail').waitFor();
   check((await page.getByTestId('panel-messages').textContent()).includes(IMG), 'the input shows the img tag as text');
-  await page.getByTestId('tab-attributes').click();
+  await click(page.getByTestId('tab-attributes'));
   check((await page.getByTestId('panel-attributes').textContent()).includes(SCRIPT), 'an attribute key with a script tag');
   const injected = await page.evaluate(() => document.querySelectorAll('img, iframe, object, embed, script:not([src])').length);
   check(injected === 0, `${injected} elements made from values`);
@@ -266,7 +281,8 @@ async function demoChecks(base, scheme) {
   await page.done();
 }
 
-async function keyChecks() {
+/** A second server with --auth keys and one run in it. */
+async function keyedServer() {
   const r = spawnSync(bin, ['keygen', '--tenant', 'default', '--rights', 'read,write'], { encoding: 'utf8' });
   check(r.status === 0, `keygen: ${r.stderr}`);
   const key = r.stderr.trim().split('\n').at(-1);
@@ -274,6 +290,10 @@ async function keyChecks() {
   const base = await start(['--dir', join(dir, 'keyed'), '--auth', 'keys', '--keys-file', join(dir, 'keys.jsonl'), '--durability', 'none']);
   sendTrace(base, '--key', key, '--text', 'A run of the server with keys');
   await waitFor('the keyed run', async () => (await api(base, '/v1/traces/find', { limit: 0 }, key)).count === 1);
+  return { base, key };
+}
+
+async function keyChecks({ base, key }) {
   const page = await newPage('light');
   // The 401s of the first load are expected: the page asks for a key.
   page.removeAllListeners('console');
@@ -287,7 +307,7 @@ async function keyChecks() {
   await waitFor('the list with the key', async () => (await page.getByTestId('trace-row').count()) === 1);
   check(!page.url().includes(key.slice(4)), 'the key is never in the URL');
   check((await page.evaluate(() => sessionStorage.getItem('magpie.apiKey'))) === key, 'the key is in sessionStorage');
-  await page.getByRole('button', { name: 'Forget key' }).click();
+  await click(page.getByRole('button', { name: 'Forget key' }));
   check((await page.evaluate(() => sessionStorage.getItem('magpie.apiKey'))) === null, 'the key is forgotten');
   await page.done();
 }
@@ -317,14 +337,21 @@ try {
   if (shots) mkdirSync(shots, { recursive: true });
   say('the compressed copies');
   await codingChecks(base);
-  browser = await chromium.launch();
-  for (const scheme of ['light', 'dark']) {
-    say(`checks in ${scheme}`);
-    await demoChecks(base, scheme);
+  const keyed = await keyedServer();
+  for (const name of engines) {
+    check(name in ENGINES, `--browsers: no engine ${name}`);
+    engine = name;
+    browser = await ENGINES[name].launch();
+    for (const scheme of ['light', 'dark']) {
+      say(`${engine}: checks in ${scheme}`);
+      await demoChecks(base, scheme);
+    }
+    say(`${engine}: checks with --auth keys`);
+    await keyChecks(keyed);
+    await browser.close();
+    browser = null;
   }
-  say('checks with --auth keys');
-  await keyChecks();
-  say('PASS');
+  say(`PASS (${engines.join(', ')})`);
 } catch (e) {
   failed = true;
   console.error(e.message ?? e);

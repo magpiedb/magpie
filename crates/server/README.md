@@ -382,7 +382,7 @@ Security:
 - With `--auth trusted-header`, the proxy in front sets `x-magpie-tenant`, as for any other client.
 - A page of another site cannot make the browser send a write to the server: see "Query API" (`CROSS_SITE`, D260). The viewer is on the same origin, so its requests pass.
 
-Limits: one span page of the tree is 2,000 spans; a session page draws its first 500 traces; the summary strip reads the newest 100,000 matching traces (it says so when there are more). A client that takes neither Brotli nor gzip gets the 462 KB script as it is. Tested in Chromium (Playwright, headless, on macOS); not tested in Firefox or Safari.
+Limits: one span page of the tree is 2,000 spans; a session page draws its first 500 traces; the summary strip reads the newest 100,000 matching traces (it says so when there are more). A client that takes neither Brotli nor gzip gets the 462 KB script as it is. Tested in Chromium, Firefox and WebKit (Playwright 1.65, headless, on macOS; `e2e/viewer.mjs`). On macOS, Playwright's WebKit build delivers mouse clicks at wrong coordinates on any page, so there the test clicks with DOM events: the pointer hit-testing of WebKit is checked only where CI runs it (Linux). Not tested in Safari itself or on a phone.
 
 ## Docker
 
@@ -758,7 +758,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 
 ```sh
 cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
-cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium && npm test   # the e2e run (run.mjs), then the viewer in Chromium on the demo data (viewer.mjs); needs the openssl command and Node 24
+cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && npm test   # the e2e run (run.mjs), then the viewer in Chromium, Firefox and WebKit on the demo data (viewer.mjs); needs the openssl command and Node 24
 pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
 ```
 
