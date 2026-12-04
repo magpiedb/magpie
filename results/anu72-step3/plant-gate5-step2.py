@@ -121,7 +121,7 @@ BUGS = [
         (S, "        Ok(Box::new(ScanWeight {\n            // The fast search, but",
          "        if let (Some(p), Some(s)) = (&self.pattern, scoring.searcher()) {\n"
          "            for seg in s.segment_readers() {\n"
-         "                crate::expand::walk(p, &seg.inverted_index([self.fields.input, self.fields.output][self.which])?, &seg.inverted_index(self.fields.w[self.which])?, None, false, &self.state.walks)?;\n"
+         "                crate::expand::walk(p, &*seg.inverted_index([self.fields.input, self.fields.output][self.which])?, &*seg.inverted_index(self.fields.w[self.which])?, None, false, &self.state.walks)?;\n"
          "            }\n        }\n        Ok(Box::new(ScanWeight {\n            // The fast search, but")]),
     ("S10", "the input only: the output is not asked", ALL, [
         (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| self.which == 0) {\n            let (inv, w) =")]),
