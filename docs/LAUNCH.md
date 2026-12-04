@@ -29,10 +29,10 @@ Anurag asked if this is a game without an end. So the list below is FROZEN on 20
 | 14a | How users get `magpie-server`: binaries on GitHub Releases (macOS arm64/x64, Linux x64/arm64) and a Docker image (GHCR); no workflow exists yet | decided by default 2026-12-04 (main session): both; not started | builder |
 | 14b | The test-only cargo features (`pieces-default`, `test-record-blocks`, `test-pieces-by-hand`) must not be visible in the published crate | not started (engine change, after items 1 to 3) | builder |
 | 15 | Docs: quick start, the API, OpenTelemetry setup, S3, limits | merged (`docs/guide/`, every example run); update when items 1 to 8 land | builder |
-| 15a | Disk close to Quickwit on both data sets (F82): stage 2 (item 6) + C (index blocks at zstd 19) + D (item 7), then the real size of one store measured on both data sets; only the steps of T, I, S needed to be within the bar are built before the launch, the rest after it | changed 2026-12-04 evening (disk bar above); T, I, S part 1 (standalone files) pushed on their branches and paused | builders, then the main session measures |
+| 15a | Disk close to Quickwit on both data sets (F82): stage 2 (item 6) + C (index blocks at zstd 19) + D (item 7), then the real size of one store measured on both data sets; the launch does not wait for T, I, S unless they are needed to be within the bar; they stay a live track to beat Quickwit (the loss keeps an owner): their part 2 starts as soon as gates 4, 4c and 5 merge (it touches the same reading code) and ships when it is ready, before or after the launch | changed 2026-12-04 evening (disk bar above); T, I, S part 1 (standalone files) pushed on their branches, part 2 waits for the gates | builders, then the main session measures |
 | 16 | Publish, repo public, landing page live | waits for "go, publish" from Anurag | Anurag |
 
 ## Can wait until after the launch
 
 - ANU-81 (rare cases and hardening with no known way to fail).
-- Disk steps T, I, S of F82 that are not needed to be close to Quickwit (item 15a): the full 5% win on both data sets.
+- The full 5% disk win on both data sets (F82 steps T, I, S, item 15a): work continues after the gates merge; the launch does not wait for it.
