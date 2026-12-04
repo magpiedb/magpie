@@ -1,0 +1,690 @@
+//! Gate 6, step 2 (D-g6w-2 to D-g6w-6; the design of gate 6, 2.2): the writer's pieces under a byte budget, W.
+//!
+//! Every test here has the recorder of `gate6_support` (every block of the process, tagged with the phase of its
+//! thread and the kind of thread that made it). The counters are of the process: the tests take one lock and run one
+//! at a time.
+//!
+//! - The F69 cases (the review of D170): one text of 30 MB with five million different words, and many pieces with
+//!   few words. Measured as the bytes that the WRITER THREAD holds at its most, a store with pieces against the same
+//!   calls with pieces off: they need no hook of the code, so they ran on the code before the fix too, and failed
+//!   there (`docs/FINDINGS.md`, F-g6-writer). Heavy: `--ignored`.
+//! - An error inside `apply` keeps no cache of its batch (F69's limits): also through the writer thread alone.
+//! - A tiny W: every allocation of the phase `Writer` was reserved before it was made (`over` at most 0), W never
+//!   passed its limit, the pressure transitions all happened, and every read is the control's (pieces off), after a
+//!   reopen too, with the invariants of pieces holding on what the index says.
+//! - A refusal at every reservation of W, one at a time and from there on: no accepted write fails, every read is the
+//!   control's, after a reopen too.
+//! - Real loads (`small`, `real-lmcache`; `GATE6_REAL`, `--ignored`): the peaks, against W.
+
+mod gate6_support;
+#[path = "shared/invariants.rs"]
+mod invariants;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use gate6_support::{mark, mb, seen, Recorder, Seen};
+use magpiedb::piece_memory::{self as pm, Account, Phase};
+use magpiedb::*;
+
+#[global_allocator]
+static A: Recorder = Recorder;
+
+static ONE: Mutex<()> = Mutex::new(());
+
+/// W and its word cache (`plan::budget::WRITER_BYTES`, `WORD_BYTES`): the test checks them against the accounts of
+/// a store that has them.
+const W_BYTES: usize = 128 << 20;
+const WORD_BYTES: usize = 16 << 20;
+/// What the writer thread may hold more with pieces on than with pieces off, besides W: the references of pending
+/// spans, the piece numbers of the documents, a document of a cut text while it waits for the index.
+const SLACK: isize = 32 << 20;
+const WRITER: usize = Phase::Writer as usize;
+/// The kind of the writer thread in the recorder.
+const WRITER_THREAD: usize = 1;
+
+fn one() -> std::sync::MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("magpie-gate6w-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn manual(pieces: bool) -> Options {
+    Options { pieces, commit_interval: None, durability: Durability::None, ..Default::default() }
+}
+
+/// A store opened on this thread, and the accounts its writer made (none in a build before gate 6).
+fn open(d: &Path, o: Options) -> Result<(Store, Option<[std::sync::Arc<Account>; 2]>)> {
+    pm::capture(true);
+    let st = Store::open(d, o);
+    let got = pm::captured();
+    pm::capture(false);
+    let st = st?;
+    let w = got.iter().find(|a| a.name() == "writer").cloned();
+    let words = got.iter().find(|a| a.name() == "words").cloned();
+    Ok((st, w.zip(words).map(|(w, x)| [w, x])))
+}
+
+fn sp(trace: &str, id: &str, at: i64, input: &str, output: &str) -> Span {
+    let mut s = Span::new(trace, id, "model_generation", at);
+    (s.input, s.output, s.ended_at) = (input.to_string(), output.to_string(), Some(at + 1));
+    s
+}
+
+/// The lines of an export, sorted (copies with one start come in no promised order, D144), as one digest and a
+/// count: the compare of two exports of many MB without holding both.
+fn export_digest(st: &Store) -> Result<(u64, usize, usize)> {
+    let mut hashes: Vec<u64> = Vec::new();
+    let mut bytes = 0;
+    for chunk in st.export(&ExportQuery::default())? {
+        let chunk = chunk?;
+        bytes += chunk.len();
+        hashes.extend(chunk.lines().map(fnv));
+    }
+    hashes.sort_unstable();
+    let digest = hashes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ x).wrapping_mul(0x0000_0100_0000_01b3));
+    Ok((digest, hashes.len(), bytes))
+}
+
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// What one load of a case did: the writer thread's most (from the mark), the process's most, and, in a build with
+/// gate 6, W's high water, the most by which the phase `Writer` passed its reservation, W's late charges and the
+/// counts of the budget.
+#[derive(Debug)]
+struct Load {
+    writer_peak: isize,
+    process_peak: isize,
+    w_high: Option<usize>,
+    words_high: Option<usize>,
+    over: isize,
+    late: u64,
+    notes: Vec<u64>,
+    export: (u64, usize, usize),
+    counts: Vec<usize>,
+}
+
+/// One load of a case in a fresh store: `write` makes its calls, then a commit; then the reads to compare.
+fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[Text]) -> Result<Load> {
+    let d = dir(&format!("{tag}-{}", if pieces { "on" } else { "off" }));
+    let (st, accounts) = open(&d, manual(pieces))?;
+    if let Some([w, _]) = &accounts {
+        assert_eq!(w.limit(), W_BYTES, "the test's W is the writer's");
+    }
+    let base = mark();
+    write(&st)?;
+    st.commit()?;
+    let s = seen();
+    let run = |s: &Seen, base: &Seen| Load {
+        writer_peak: s.th_peak[WRITER_THREAD] - base.th_live[WRITER_THREAD],
+        process_peak: s.peak - base.live,
+        w_high: accounts.as_ref().map(|[w, _]| w.high()),
+        words_high: accounts.as_ref().map(|[_, x]| x.high()),
+        over: s.over[WRITER],
+        late: accounts.as_ref().map_or(0, |[w, x]| w.late() + x.late()),
+        notes: accounts.as_ref().map_or(vec![], |[w, _]| w.notes().to_vec()),
+        export: (0, 0, 0),
+        counts: vec![],
+    };
+    let mut out = run(&s, &base);
+    out.export = export_digest(&st)?;
+    out.counts = finds.iter().map(|t| st.count(&Filter { text: Some(t.clone()), ..Default::default() }).map(|n| n as usize)).collect::<Result<_>>()?;
+    st.close()?;
+    if let Some([w, x]) = &accounts {
+        assert_eq!((w.reserved(), x.reserved()), (0, 0), "{tag}: every byte of W went back when the store closed");
+    }
+    std::fs::remove_dir_all(&d)?;
+    eprintln!(
+        "{tag} pieces {pieces}: writer thread {} MB at its most, process {} MB, W high {:?}, words high {:?}, over {}, late {}, notes {:?}, export {:?}, counts {:?}",
+        mb(out.writer_peak as f64),
+        mb(out.process_peak as f64),
+        out.w_high,
+        out.words_high,
+        out.over,
+        out.late,
+        out.notes,
+        out.export,
+        out.counts
+    );
+    Ok(out)
+}
+
+/// The F69 assertion: with pieces on, the writer thread holds at most W (and the slack) more than with pieces off;
+/// the answers and the export are the same; in a build with gate 6, every allocation of its pieces was reserved
+/// before it was made, and W and its word cache stayed in their limits.
+fn within_w(case: &str, on: &Load, off: &Load) {
+    assert_eq!((on.export, &on.counts), (off.export, &off.counts), "{case}: the export and the answers with pieces on are those with pieces off");
+    let more = on.writer_peak - off.writer_peak;
+    assert!(
+        more <= W_BYTES as isize + SLACK,
+        "{case}: with pieces on the writer thread held {} MB more than with pieces off, over W ({} MB) and the slack ({} MB)",
+        mb(more as f64),
+        mb(W_BYTES as f64),
+        mb(SLACK as f64)
+    );
+    if let (Some(w), Some(x)) = (on.w_high, on.words_high) {
+        assert!(w <= W_BYTES && x <= WORD_BYTES, "{case}: W {w} and the words {x} stay in their limits");
+        assert!(on.over <= 0, "{case}: an allocation of the writer's pieces took them {} bytes over what W reserved", on.over);
+        assert_eq!(on.late, 0, "{case}: no buffer came out larger than its charge");
+    }
+}
+
+/// `n` different words of 5 bytes and a space (base 36 from 36^4 on): 6n bytes.
+fn distinct_words(n: usize) -> String {
+    let mut s = String::with_capacity(6 * n);
+    const D: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    for i in 0..n {
+        let mut x = i + 36usize.pow(4);
+        let mut w = [0u8; 5];
+        for k in (0..5).rev() {
+            w[k] = D[x % 36];
+            x /= 36;
+        }
+        s.push_str(std::str::from_utf8(&w).unwrap());
+        s.push(' ');
+    }
+    s
+}
+
+/// F69, case 1 (the review of D170: 629 MB of live allocations of the word cache): one span whose input is a text of
+/// 30 MB with five million different words, and whose output is the same text: every piece of the output is a
+/// pointer, and the plan of the output reads the words of all of them.
+#[test]
+#[ignore = "heavy: 2 x 60 MB of text with 5 million words; run with --ignored"]
+fn f69_one_text_of_five_million_words() -> Result<()> {
+    let _one = one();
+    let text = distinct_words(5_000_000);
+    assert_eq!(text.len(), 30_000_000);
+    let write = |st: &Store| st.write(vec![sp("big", "s", 1_000, &text, &text)]).map(|_| ());
+    let finds = [Text::words("100000"), Text::phrase("100001 100002 100003"), Text::words("2zzzz"), Text::phrase("no such words")];
+    let off = load("f69-one", false, &write, &finds)?;
+    let on = load("f69-one", true, &write, &finds)?;
+    within_w("one text of five million words", &on, &off);
+    Ok(())
+}
+
+/// A marker of short words whose last 32 bytes the cutter's hash cuts after (its top bits zero): a piece of a text
+/// made of a filler of 230 bytes and this marker ends at the marker. Found by asking the cutter itself.
+fn marker() -> String {
+    let filler = |seed: u64, bytes: usize| {
+        let mut x = seed | 1;
+        let mut s = String::new();
+        while s.len() < bytes {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push_str(&format!("k{} ", x % 24));
+        }
+        s
+    };
+    let before = filler(7, 260);
+    let after = filler(9, 400);
+    for seed in 1..1_000_000u64 {
+        let m = filler(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 36);
+        let probe = format!("{before}{m}{after}");
+        let cut = internals::Cutter::new(internals::TARGET).cut(&probe);
+        if cut.pieces.first().is_some_and(|p| p.0 == before.len() + m.len()) {
+            return m;
+        }
+    }
+    panic!("no marker");
+}
+
+/// A text of about `bytes` bytes of pieces of about 270 bytes, each with few different words (24 in all): a filler
+/// of random words and the marker.
+fn small_pieces(seed: u64, bytes: usize, m: &str) -> String {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut s = String::with_capacity(bytes + 512);
+    while s.len() < bytes {
+        let start = s.len();
+        while s.len() - start < 230 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push_str(&format!("k{} ", x % 24));
+        }
+        s.push_str(m);
+    }
+    s
+}
+
+/// F69, case 2 (the review of D170: 616 MB over 31 texts of few different words: the count of words never reaches
+/// its threshold, and a record for each piece stays): 100 traces in one batch, each a span whose input is 1.2 MB of
+/// small pieces with few words and whose output is the same text (all pointers).
+#[test]
+#[ignore = "heavy: 2 x 240 MB of text; run with --ignored"]
+fn f69_many_pieces_with_few_words() -> Result<()> {
+    let _one = one();
+    let m = marker();
+    let texts: Vec<String> = (0..100).map(|t| small_pieces(t + 1, 1_200_000, &m)).collect();
+    let pieces = internals::Cutter::new(internals::TARGET).cut(&texts[0]).pieces.len();
+    eprintln!("a text of {} bytes has {pieces} pieces", texts[0].len());
+    assert!(pieces > 3_500, "small pieces: {pieces}");
+    let write = |st: &Store| st.write(texts.iter().enumerate().map(|(t, x)| sp(&format!("t{t}"), "s", 1_000 + t as i64, x, x)).collect::<Vec<Span>>()).map(|_| ());
+    let finds = [Text::words("k3"), Text::phrase(m.trim()), Text::phrase("k1 k2 k3"), Text::phrase("no such words")];
+    let off = load("f69-many", false, &write, &finds)?;
+    let on = load("f69-many", true, &write, &finds)?;
+    within_w("many pieces with few words", &on, &off);
+    Ok(())
+}
+
+/// F69's limits: after an error inside `apply` the word cache of that batch stayed until the store was closed. The
+/// first span of the batch is a text of 200,000 different words that points to itself (its output is its input),
+/// then the writer gets an error (`testing::FAIL_APPLY`): what the writer thread holds after the store failed is
+/// compared with what it held before the write. The cache of the batch (about 20 MB on the code before) must be gone;
+/// the table of the trace (a few hundred entries) may stay.
+#[test]
+fn f69_an_error_keeps_no_cache() -> Result<()> {
+    let _one = one();
+    let d = dir("error");
+    testing::FAIL_APPLY.set(true);
+    let got = open(&d, manual(true));
+    testing::FAIL_APPLY.set(false);
+    let (st, accounts) = got?;
+    let text = distinct_words(200_000);
+    let base = mark();
+    st.write(vec![sp("e", "s", 1_000, &text, &text), sp("e", "t", 1_001, "after", "it")])?;
+    let start = std::time::Instant::now();
+    while st.write(vec![sp("probe", "p", 9, "probe", "")]).is_ok() {
+        assert!(start.elapsed().as_secs() < 120, "the store did not fail");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let s = seen();
+    let held = s.th_live[WRITER_THREAD] - base.th_live[WRITER_THREAD];
+    let most = s.th_peak[WRITER_THREAD] - base.th_live[WRITER_THREAD];
+    eprintln!("after the error the writer thread holds {} MB more than before the write (at its most {} MB)", mb(held as f64), mb(most as f64));
+    assert!(most > 4 << 20 || accounts.is_some(), "the case made the cache: {most}");
+    assert!(held < 4 << 20, "after an error the writer thread still holds {} MB of the batch", mb(held as f64));
+    if let Some([w, words]) = &accounts {
+        assert_eq!(words.reserved(), 0, "the word cache gave its bytes back");
+        assert!(w.reserved() < 1 << 20, "W holds the table of the trace only: {}", w.reserved());
+    }
+    drop(st);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Made-up words: `n` words with the tag.
+fn words(tag: &str, n: usize) -> String {
+    (0..n).map(|i| format!("{tag}w{i} ")).collect()
+}
+
+/// A chat: each call sends its whole history and a new message, and answers (as `tests/pointers.rs`).
+fn chat(trace: &str, at: i64, calls: usize, size: usize) -> Vec<Span> {
+    let mut history = String::new();
+    (0..calls)
+        .map(|i| {
+            let ask = words(&format!("{trace}q{i}"), size);
+            let input = format!("{history}{ask}");
+            let answer = words(&format!("{trace}a{i}"), size);
+            history = format!("{input}{answer}");
+            sp(trace, &format!("c{i:02}"), at + i as i64, &input, &answer)
+        })
+        .collect()
+}
+
+/// The calls of the workload of the budget tests, in order, each a batch: chats in two hours and many traces (some
+/// batches with many traces at once), a call that is its own pointer, upserts that send the same texts again (3.6:
+/// they keep their part) and upserts that change them, a delete, and commits between.
+enum Call {
+    Write(Vec<Span>),
+    Upsert(Vec<Span>),
+    Delete(String),
+    Commit,
+}
+
+fn workload() -> Vec<Call> {
+    let mut calls = Vec::new();
+    let mut all: Vec<Span> = Vec::new();
+    for round in 0..3 {
+        let mut batch = Vec::new();
+        for t in 0..6 {
+            let at = (t % 2) as i64 * 3_600_000 + round * 100;
+            let spans = chat(&format!("r{round}t{t}"), at, 6, 40);
+            batch.extend(spans);
+        }
+        all.extend(batch.iter().cloned());
+        calls.push(Call::Write(batch));
+        let big = distinct_words(20_000);
+        calls.push(Call::Write(vec![sp(&format!("self{round}"), "s", 5_000 + round, &big, &big)]));
+        calls.push(Call::Commit);
+    }
+    // The same texts again (kept), then changed ones, in batches of their own.
+    calls.push(Call::Upsert(all.iter().filter(|s| s.span_id.ends_with('3')).cloned().collect()));
+    calls.push(Call::Commit);
+    calls.push(Call::Upsert(
+        all.iter()
+            .filter(|s| s.span_id.ends_with('2'))
+            .map(|s| {
+                let mut s = s.clone();
+                s.output.push_str(" changed now");
+                s
+            })
+            .collect(),
+    ));
+    calls.push(Call::Delete("r1t1".into()));
+    calls.push(Call::Commit);
+    // A trace that left the cache (a reopen comes later in the tests): its chat goes on.
+    calls.push(Call::Write(chat("r0t0", 50, 9, 40).split_off(6)));
+    calls.push(Call::Commit);
+    calls
+}
+
+fn run(st: &Store, calls: &[Call]) -> Result<()> {
+    for c in calls {
+        match c {
+            Call::Write(s) => drop(st.write(s.clone())?),
+            Call::Upsert(s) => drop(st.upsert(s.clone())?),
+            Call::Delete(t) => st.delete_trace(t)?,
+            Call::Commit => drop(st.commit()?),
+        }
+    }
+    Ok(())
+}
+
+fn finds() -> Vec<Text> {
+    vec![
+        Text::words("r0t0q0w3"),
+        Text::phrase("r0t0q0w5 r0t0q0w6 r0t0q0w7"),
+        Text::phrase("r2t3a1w39 r2t3q2w0"), // over a seam: the end of an answer and the next question
+        Text::contains("t4a2w1"),
+        Text::prefix("r1t2q4"),
+        Text::words("changed now"),
+        Text::phrase("100001 100002 100003"),
+        Text::phrase("no such words"),
+    ]
+}
+
+/// Every read that gives a text or answers a text condition (as `tests/pointers.rs`, with fewer page sizes).
+fn reads(st: &Store) -> Result<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let text: String = st.export(&ExportQuery::default())?.collect::<Result<_>>()?;
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort_unstable();
+    let spans: Vec<Span> = lines.iter().map(|l| serde_json::from_str(l).expect("an export line is a span")).collect();
+    out.push(("export".into(), lines.join("\n")));
+    let mut traces: Vec<&str> = spans.iter().map(|s| s.trace_id.as_str()).collect();
+    traces.sort_unstable();
+    traces.dedup();
+    for t in &traces {
+        out.push((format!("get_trace {t}"), format!("{:?}", st.get_trace(t)?)));
+    }
+    for s in spans.iter().step_by(7) {
+        out.push((format!("get_span {} {}", s.trace_id, s.span_id), format!("{:?}", st.get_span(&s.trace_id, &s.span_id)?)));
+    }
+    for n in [150, KEPT_PREVIEW_CHARS + 1] {
+        out.push((format!("search_query {n}"), format!("{:?}", st.search_query(&SearchQuery { limit: 1000, sort: Sort::Newest, preview_chars: Some(n), ..Default::default() })?)));
+    }
+    for t in finds() {
+        let f = Filter { text: Some(t.clone()), ..Default::default() };
+        out.push((format!("count {t:?}"), format!("{:?}", st.count(&f).map_err(|e| e.to_string()))));
+        out.push((format!("page {t:?}"), format!("{:?}", st.search_query(&SearchQuery { filter: f.clone(), limit: 1000, preview_chars: Some(300), ..Default::default() }).map_err(|e| e.to_string()))));
+    }
+    Ok(out)
+}
+
+fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
+    assert_eq!(got.iter().map(|r| &r.0).collect::<Vec<_>>(), want.iter().map(|r| &r.0).collect::<Vec<_>>(), "{when}: the reads");
+    for ((name, a), (_, b)) in got.iter().zip(want) {
+        if a != b {
+            let at = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+            let show = |t: &str| String::from_utf8_lossy(&t.as_bytes()[at.saturating_sub(80)..(at + 80).min(t.len())]).to_string();
+            panic!("{when}: `{name}` differs at byte {at} ({} and {} bytes): {:?} and {:?}", a.len(), b.len(), show(a), show(b));
+        }
+    }
+}
+
+/// The reads of the workload on a control store (pieces off), and again after a reopen.
+fn control(tag: &str) -> Result<[Vec<(String, String)>; 2]> {
+    let d = dir(&format!("{tag}-control"));
+    let st = Store::open(&d, manual(false))?;
+    run(&st, &workload())?;
+    let first = reads(&st)?;
+    st.close()?;
+    let st = Store::open(&d, manual(false))?;
+    let again = reads(&st)?;
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok([first, again])
+}
+
+/// A tiny W (2 MiB, its words 256 KiB): the workload makes every transition under pressure, and still:
+/// - every allocation of the writer's pieces was reserved before it was made, and W never passed its limit;
+/// - every read is the control's, and the invariants of pieces hold, after the workload and after a reopen.
+#[test]
+fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
+    let _one = one();
+    let want = control("tiny")?;
+    let d = dir("tiny");
+    pm::set_test_limit("writer", Some(2 << 20));
+    pm::set_test_limit("words", Some(256 << 10));
+    let got = open(&d, manual(true));
+    pm::set_test_limit("writer", None);
+    pm::set_test_limit("words", None);
+    let (st, accounts) = got?;
+    let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
+    mark();
+    run(&st, &workload())?;
+    let s = seen();
+    eprintln!("tiny: W high {} of {}, words high {}, notes {:?}, refusals {:?}, recorder over {} peak {}", w.high(), w.limit(), words.high(), w.notes(), w.refusals(), s.over[WRITER], s.ph_peak[WRITER]);
+    assert!(s.over[WRITER] <= 0, "an allocation of the writer's pieces took them {} bytes over what W reserved", s.over[WRITER]);
+    assert!(s.ph_peak[WRITER] > 0, "the phase was seen");
+    assert!(w.high() <= w.limit() && words.high() <= words.limit());
+    assert_eq!(w.late() + words.late(), 0);
+    let n = w.notes();
+    assert!(n[2] > 0 && n[3] > 0 && n[4] > 0, "texts own, tables stopped, the cache emptied: {n:?}");
+    let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
+    assert!(seen_inv[1] > 10, "texts with a pointer: {seen_inv:?}");
+    same_reads("a tiny W", &reads(&st)?, &want[0]);
+    st.close()?;
+    assert_eq!((w.reserved(), words.reserved()), (0, 0), "every byte of W went back when the store closed");
+    let (st, _) = open(&d, manual(true))?;
+    invariants::check(&st).map_err(Error::InvalidQuery)?;
+    same_reads("a tiny W, reopened", &reads(&st)?, &want[1]);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The design (2.2): "force pressure at every reserve point". The workload with W refusing its k-th admission
+/// (once; and from there on), for every k up to the admissions of the workload (all of them up to 400, then one in
+/// 7): no accepted write fails, every read is the control's, the invariants hold, after a reopen too, and the bytes
+/// in use never passed the bytes reserved.
+#[test]
+fn pressure_at_every_reserve_point() -> Result<()> {
+    let _one = one();
+    let want = control("every")?;
+    // The admissions of the workload with no refusal.
+    let d = dir("every-count");
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, _] = accounts.expect("a writer with gate 6 has its accounts");
+    run(&st, &workload())?;
+    let total = w.granted() + w.refusals().iter().sum::<u64>();
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    let ks: Vec<u64> = (1..=total.min(400)).chain((401..=total).step_by(7)).collect();
+    eprintln!("the workload asks W {total} times; refusals at {} places, once and from there on", ks.len());
+    let mut fallbacks = [0u64; 16];
+    for (i, k) in ks.iter().enumerate() {
+        for all in [false, true] {
+            if all && i % 4 != 0 {
+                continue;
+            }
+            let d = dir(&format!("every-{k}-{all}"));
+            pm::set_test_refusal("writer", Some((*k, all)));
+            let got = open(&d, manual(true));
+            pm::set_test_refusal("writer", None);
+            let (st, accounts) = got?;
+            let [w, _] = accounts.expect("accounts");
+            mark();
+            run(&st, &workload()).unwrap_or_else(|e| panic!("refusal at {k} (all {all}): an accepted call failed: {e}"));
+            let s = seen();
+            assert!(s.over[WRITER] <= 0, "refusal at {k} (all {all}): {} bytes over the reservation", s.over[WRITER]);
+            for (f, n) in fallbacks.iter_mut().zip(w.notes()) {
+                *f += n;
+            }
+            invariants::check(&st).unwrap_or_else(|e| panic!("refusal at {k} (all {all}): {e}"));
+            same_reads(&format!("refusal at {k} (all {all})"), &reads(&st)?, &want[0]);
+            st.close()?;
+            assert_eq!(w.reserved(), 0, "refusal at {k} (all {all}): every byte of W went back when the store closed");
+            let (st, _) = open(&d, manual(true))?;
+            same_reads(&format!("refusal at {k} (all {all}), reopened"), &reads(&st)?, &want[1]);
+            st.close()?;
+            std::fs::remove_dir_all(&d)?;
+        }
+    }
+    eprintln!("the counts of the budget over all runs: {fallbacks:?}");
+    for i in [0, 1, 2, 3, 5, 6] {
+        assert!(fallbacks[i] > 0, "the transition {i} happened in some run: {fallbacks:?}");
+    }
+    Ok(())
+}
+
+/// A span line of the data sets (`bench/magpie/src/main.rs`, `In`).
+#[derive(serde::Deserialize)]
+struct In {
+    trace_id: String,
+    user_id: String,
+    span_id: String,
+    parent_span_id: Option<String>,
+    name: String,
+    span_type: String,
+    model: Option<String>,
+    started_at: i64,
+    ended_at: i64,
+    input_tokens: u64,
+    output_tokens: u64,
+    error: Option<String>,
+    input: String,
+    output: String,
+}
+
+fn to_span(i: In) -> Span {
+    let mut s = Span::new(i.trace_id, i.span_id, i.span_type, i.started_at);
+    s.parent_span_id = i.parent_span_id;
+    s.name = i.name;
+    s.model = i.model;
+    s.user_id = Some(i.user_id);
+    s.input = i.input;
+    s.ended_at = Some(i.ended_at);
+    s.input_tokens = i.input_tokens;
+    s.output_tokens = i.output_tokens;
+    s.error = i.error;
+    s.output = i.output;
+    s
+}
+
+/// A real load, as `magpie-bench ingest` makes it (batches of 1,000 spans in file order, a commit per 64 MiB of input
+/// and one at the end, `Durability::None`, the default doc store `zstd9-b1048576`), with pieces on or off, in a
+/// process of its own: `GATE6_REAL=<data folder>:<on|off>:<store folder>:<result file>`. The result (JSON, counts and
+/// bytes only: no text of the data set) has the writer thread's most, the process's most (the recorder's blocks, and
+/// `phys_footprint`), W's high water and its counts, the most by which the writer's pieces passed their reservation,
+/// and the digest of the export. The store stays for `real_compare`. CPU seconds only: not a timed run.
+#[test]
+#[ignore = "a real load: GATE6_REAL=<data>:<on|off>:<store>:<result>"]
+fn real_load() -> Result<()> {
+    use std::io::BufRead;
+    let _one = one();
+    let Ok(spec) = std::env::var("GATE6_REAL") else { return Ok(()) };
+    let parts: Vec<&str> = spec.split(':').collect();
+    let (data, pieces, store, result) = (Path::new(parts[0]), parts[1] == "on", Path::new(parts[2]), Path::new(parts[3]));
+    assert!(!store.exists(), "the store folder must not exist: {store:?}");
+    let raw = std::fs::metadata(data.join("spans.ndjson"))?.len();
+    let (st, accounts) = open(store, manual(pieces))?;
+    let base = mark();
+    let mut r = std::io::BufReader::with_capacity(8 << 20, std::fs::File::open(data.join("spans.ndjson"))?);
+    let (mut spans, mut commits, mut uncommitted, mut line, mut batch) = (0u64, 0u64, 0u64, String::new(), Vec::with_capacity(1000));
+    let mut sample: Vec<(u64, String)> = Vec::new(); // (span number, a word of its input), for the compare
+    while r.read_line(&mut line)? > 0 {
+        uncommitted += line.len() as u64;
+        let i: In = serde_json::from_str(&line).expect("a span line");
+        line.clear();
+        if spans % 997 == 0 {
+            if let Some(w) = i.input.split_whitespace().nth(3).filter(|w| w.len() > 3 && w.chars().all(char::is_alphanumeric)) {
+                sample.push((spans, w.to_string()));
+            }
+        }
+        batch.push(to_span(i));
+        spans += 1;
+        if batch.len() == 1000 {
+            st.write(std::mem::take(&mut batch))?;
+            if uncommitted >= 64 << 20 {
+                st.commit()?;
+                (commits, uncommitted) = (commits + 1, 0);
+            }
+        }
+    }
+    st.write(batch)?;
+    st.commit()?;
+    let s = seen();
+    let (fp_now, fp_max, resident) = gate6_support::footprint();
+    let counts = testing::piece_counts(&st);
+    st.close()?;
+    let w = accounts.as_ref().map(|[w, x]| serde_json::json!({
+        "limit": w.limit(), "high": w.high(), "reserved_at_close": w.reserved(), "late": w.late(), "forced": w.forced(),
+        "refusals": w.refusals(), "notes": w.notes(), "words_limit": x.limit(), "words_high": x.high(), "words_refusals": x.refusals(),
+    }));
+    let out = serde_json::json!({
+        "data": data.file_name().map(|f| f.to_string_lossy().to_string()), "raw_bytes": raw, "pieces": pieces, "spans": spans, "commits": commits + 1,
+        "writer_thread_peak_bytes": s.th_peak[WRITER_THREAD] - base.th_live[WRITER_THREAD],
+        "tantivy_threads_peak_bytes": s.th_peak[2] - base.th_live[2],
+        "process_peak_bytes_recorder": s.peak - base.live,
+        "phase_writer_peak_bytes": s.ph_peak[WRITER], "phase_writer_over_reserved_bytes": s.over[WRITER],
+        "phase_load_peak_bytes": s.ph_peak[Phase::Load as usize],
+        "phys_footprint_now": fp_now, "phys_footprint_lifetime_max": fp_max, "resident_now": resident,
+        "w": w, "piece_counts": counts.to_vec(),
+        "note": "recorder blocks have a 16-byte header each; phys_footprint includes it. Not a timed run.",
+    });
+    std::fs::write(result, serde_json::to_string_pretty(&out).unwrap())?;
+    std::fs::write(result.with_extension("sample"), sample.iter().map(|(n, w)| format!("{n}\t{w}\n")).collect::<String>())?;
+    eprintln!("{out}");
+    if pieces {
+        assert!(s.over[WRITER] <= 0, "the writer's pieces passed their reservation by {} bytes", s.over[WRITER]);
+        let w = accounts.expect("accounts");
+        assert!(w[0].high() <= w[0].limit() && w[0].late() == 0);
+    }
+    Ok(())
+}
+
+/// The compare of two real loads (`real_load`): `GATE6_REAL_COMPARE=<store on>:<store off>:<sample file>:<result>`.
+/// The digests of the two exports, and the counts, newest pages and trace lists of a word of every 997th span's
+/// input, of phrases of two of them, and of `contains` of their middles. The result has digests and counts only.
+#[test]
+#[ignore = "GATE6_REAL_COMPARE=<store on>:<store off>:<sample>:<result>"]
+fn real_compare() -> Result<()> {
+    let Ok(spec) = std::env::var("GATE6_REAL_COMPARE") else { return Ok(()) };
+    let parts: Vec<&str> = spec.split(':').collect();
+    let ro = |p: &str| Store::open(p, Options { read_only: true, ..Default::default() });
+    let (on, off) = (ro(parts[0])?, ro(parts[1])?);
+    let words: Vec<String> = std::fs::read_to_string(parts[2])?.lines().filter_map(|l| l.split('\t').nth(1).map(str::to_string)).collect();
+    let mut texts: Vec<Text> = words.iter().map(|w| Text::words(w)).collect();
+    texts.extend(words.windows(2).step_by(5).map(|p| Text::phrase(&format!("{} {}", p[0], p[1]))));
+    texts.extend(words.iter().step_by(9).filter(|w| w.len() > 5).map(|w| Text::contains(&w[1..w.len() - 1])));
+    let (mut same, mut differ) = (0, Vec::new());
+    for (k, t) in texts.iter().enumerate() {
+        let f = Filter { text: Some(t.clone()), ..Default::default() };
+        let page = |st: &Store| st.search_query(&SearchQuery { filter: f.clone(), limit: 50, sort: Sort::Newest, preview_chars: Some(300), ..Default::default() }).map(|p| format!("{p:?}")).map_err(|e| e.to_string());
+        let a = (on.count(&f).map_err(|e| e.to_string()), page(&on));
+        let b = (off.count(&f).map_err(|e| e.to_string()), page(&off));
+        if a == b {
+            same += 1;
+        } else {
+            differ.push(k);
+        }
+    }
+    let (ea, eb) = (export_digest(&on)?, export_digest(&off)?);
+    let out = serde_json::json!({
+        "queries": texts.len(), "same": same, "differ_at": differ, "export_on": [ea.0.to_string(), ea.1, ea.2], "export_off": [eb.0.to_string(), eb.1, eb.2],
+        "export_same": ea == eb,
+    });
+    std::fs::write(parts[3], serde_json::to_string_pretty(&out).unwrap())?;
+    eprintln!("{out}");
+    assert!(differ.is_empty() && ea == eb, "pieces on and off differ: {out}");
+    Ok(())
+}
