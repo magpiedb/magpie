@@ -2,7 +2,11 @@
 
 The Python package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
-Not on PyPI yet. It will be `pip install magpiedb`, and the import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project).
+```sh
+pip install magpiedb
+```
+
+The import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project). There are wheels for macOS arm64 and x64 and for Linux x64 and arm64 (manylinux). On another system pip builds the package from its source package, which needs Rust (stable).
 
 ## Example
 

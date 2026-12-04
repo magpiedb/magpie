@@ -26,7 +26,7 @@ const FORMAT: &str = "magpie-store";
 /// The temporary file of the record while it is written. A name with a dot: a folder that holds only it is empty.
 const RECORD_TMP: &str = ".store.json.tmp";
 
-/// `{"format":"magpie-store","compat":12}`. A field that this build does not know is refused: a later build that
+/// `{"format":"magpie-store","compat":14}`. A field that this build does not know is refused: a later build that
 /// needs one raises the number too.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,7 +165,7 @@ mod tests {
     /// another index format is a new store format. Change both numbers in one change, never one alone.
     #[test]
     fn the_numbers_of_tantivy_and_of_the_store_change_together() {
-        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, 13));
+        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, 14));
     }
 
     #[test]

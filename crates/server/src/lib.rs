@@ -7,6 +7,7 @@ pub mod auth;
 pub mod budget;
 mod redact;
 pub mod serve;
+pub mod stats;
 pub mod genai;
 pub mod otlp_json;
 pub mod import;

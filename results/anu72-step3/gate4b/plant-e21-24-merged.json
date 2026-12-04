@@ -1,0 +1,164 @@
+[
+ {
+  "step": "gate 4",
+  "n": "E21",
+  "bug": "1e-no-stitch-after-a-pointer: a seam after a pointer piece gets no stitch",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "\n        seam[i] = !glued;",
+    "planted": "\n        seam[i] = !glued && own(is[i - 1]);"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "the_fast_search_answers_as_the_scan_and_the_control"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "a_batch_with_a_pointer_another_trace_and_an_owner_update",
+    "a_chat_reads_back_and_holds_the_invariants",
+    "an_own_only_text_in_a_new_order",
+    "crossing_trace_cache_limit",
+    "piece_numbers_above_u32",
+    "two_owners_with_numbers_that_follow_each_other"
+   ]
+  },
+  "failed_at": [
+   "Error: InvalidQuery(\"span \\\"c02\\\" of trace \\\"t1\\\" (start 1002), input: I3: the seam before piece 2 of 3 (25, 28) is glued nowhere and has no stitch (slot 0; slots [])\")",
+   "crates/core/tests/model.rs:3749:9: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:3749:9: seed 5002 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 1600",
+   "crates/core/tests/model.rs:3749:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
+   "crates/core/tests/model.rs:4011:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4801:5: a scoped thread panicked",
+   "Error: InvalidQuery(\"span \\\"c03\\\" of trace \\\"t0\\\" (start 3), input: I3: the seam before piece 2 of 3 (5, 8) is glued nowhere and has no stitch (slot 0; slots [])\")",
+   "Error: InvalidQuery(\"batch-crash-os-one: span \\\"P2\\\" of trace \\\"t\\\" (start 3601100), input: I3: the seam before piece 6 of 7 (13, 15) is glued nowhere and has no stitch (slot 0; slots [])\")",
+   "Error: InvalidQuery(\"a text in a new order: span \\\"C\\\" of trace \\\"t\\\" (start 1200), input: I3: the seam before piece 3 of 4 (6, 10) is glued nowhere and has no stitch (slot 0; slots [2])\")",
+   "Error: InvalidQuery(\"after the trace left the cache: span \\\"P\\\" of trace \\\"t\\\" (start 1100), input: I3: the seam before piece 7 of 8 (6, 8) is glued nowhere and has no stitch (slot 0; slots [])\")",
+   "Error: InvalidQuery(\"numbers above u32: span \\\"c02\\\" of trace \\\"t1\\\" (start 1002), input: I3: the seam before piece 2 of 4 (4294967311, 4294967315) is glued nowhere and has no stitch (slot 1; slots [])\")",
+   "Error: InvalidQuery(\"two owners with numbers that follow each other: span \\\"P\\\" of trace \\\"t\\\" (start 1200), input: I3: the seam before piece 2 of 26 (1, 2) is glued nowhere and has no stitch (slot 23; slots [])\")"
+  ],
+  "code_at": "fe6b497"
+ },
+ {
+  "step": "gate 4",
+  "n": "E22",
+  "bug": "1e-stitches-with-no-gap: the slots of the stitches are 16 positions apart (two stitches touch)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "\n        let slot = (n - 1 - i) as u32 * SLOT_POSITIONS + SLOT_POSITIONS / 2;",
+    "planted": "\n        let slot = (n - 1 - i) as u32 * 16 + 8;"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "the_fast_search_answers_as_the_scan_and_the_control"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "a_chat_reads_back_and_holds_the_invariants",
+    "a_stored_preview_after_an_own_han_start",
+    "an_own_only_text_in_a_new_order",
+    "piece_numbers_above_u32",
+    "two_owners_with_numbers_that_follow_each_other"
+   ]
+  },
+  "failed_at": [
+   "Error: InvalidQuery(\"span \\\"c04\\\" of trace \\\"t1\\\" (start 1004), input: I3: the seam before piece 2 of 4 (25, 32) is glued nowhere and has no stitch (slot 1; slots [0])\")",
+   "crates/core/tests/model.rs:3749:9: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:3749:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
+   "crates/core/tests/model.rs:3749:9: seed 5002 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 1600",
+   "crates/core/tests/model.rs:3749:9: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4801:5: a scoped thread panicked",
+   "Error: InvalidQuery(\"span \\\"c04\\\" of trace \\\"t1\\\" (start 1004), input: I3: the seam before piece 2 of 4 (25, 32) is glued nowhere and has no stitch (slot 1; slots [0])\")",
+   "Error: InvalidQuery(\"a Han start and a pointer: span \\\"P\\\" of trace \\\"t\\\" (start 1100), input: I3: the seam before piece 1 of 5 (5, 1) is glued nowhere and has no stitch (slot 3; slots [1])\")",
+   "Error: InvalidQuery(\"a text in a new order: span \\\"B\\\" of trace \\\"t\\\" (start 1100), input: I3: the seam before piece 1 of 4 (8, 5) is glued nowhere and has no stitch (slot 2; slots [1])\")",
+   "Error: InvalidQuery(\"numbers above u32: span \\\"c04\\\" of trace \\\"t0\\\" (start 4), input: I3: the seam before piece 2 of 4 (4294967297, 4294967302) is glued nowhere and has no stitch (slot 1; slots [0])\")",
+   "Error: InvalidQuery(\"two owners with numbers that follow each other: span \\\"P\\\" of trace \\\"t\\\" (start 1200), input: I3: the seam before piece 2 of 26 (1, 2) is glued nowhere and has no stitch (slot 23; slots [11])\")"
+  ],
+  "code_at": "fe6b497"
+ },
+ {
+  "step": "gate 4",
+  "n": "E23",
+  "bug": "stay-table-without-gaps: the ends of the own pieces (o_in, o_out) leave out the gap",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "\n            base += tokenizer::GAP as u64;",
+    "planted": "\n            base += 0;"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "an_owner_with_a_gap"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"bw296 bw297 bw298 bw299\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, h"
+  ],
+  "code_at": "fe6b497"
+ },
+ {
+  "step": "gate 4",
+  "n": "E24",
+  "bug": "1e-seam-by-the-numbers-only: two pointers whose numbers follow each other are glued, with no look at GLUED",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "\n            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued)",
+    "planted": "\n            !own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pointers": [
+    "two_owners_with_numbers_that_follow_each_other"
+   ]
+  },
+  "failed_at": [
+   "Error: InvalidQuery(\"two owners with numbers that follow each other: span \\\"P\\\" of trace \\\"t\\\" (start 1200), input: I3: the seam before piece 2 of 26 (1, 2) is glued nowhere and has no stitch (slot 23; slots [])\")"
+  ],
+  "code_at": "fe6b497"
+ }
+]

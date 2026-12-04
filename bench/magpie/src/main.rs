@@ -134,7 +134,7 @@ fn merge_to_one(dir: &Path, variant: &str) -> magpiedb::Result<Option<Value>> {
     let t0 = Instant::now();
     let mut before = Vec::new();
     for path in [dir.to_path_buf(), dir.join("traces")] {
-        let index = tantivy::Index::open_in_dir(&path)?;
+        let index = magpiedb::internals::open_index(&path)?;
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;
         w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
         let ids = index.searchable_segment_ids()?;

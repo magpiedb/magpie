@@ -52,7 +52,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 - **Not stored from OTLP:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP. (The server README, "Limits".)
 - **The GenAI conventions are still in development.** When they change, the mapping gets a new version; spans already stored keep the old one. (The server README, "Mapping".)
 - **The memory count of a write is an estimate**, checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. ([`SECURITY.md`](../../SECURITY.md); `docs/FINDINGS.md` F78.)
-- **The viewer is a first look**, not a dashboard: read-only, no charts, no saved views. Tested in Chrome only. A new viewer is being built (`docs/LAUNCH.md`, item 8).
+- **The viewer is a first look**, not a dashboard: read-only, no saved views, no edits. Tested in Chromium, Firefox and WebKit (Playwright, headless), not in Safari itself or on a phone. Its summary strip reads the newest 100,000 matching traces and says so when there are more. Its files are sent compressed when the browser takes Brotli or gzip (a first visit of the trace list: about 269 KB, `docs/FINDINGS.md` F85). (The server README, "Viewer".)
 
 ## S3
 

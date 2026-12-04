@@ -1,0 +1,5073 @@
+{
+  "fast counts of the store": [
+    [
+      "segments answered by the fast search: one word",
+      2080
+    ],
+    [
+      "segments answered by the fast search: a phrase",
+      11144
+    ],
+    [
+      "segments answered by the fast search: contains or prefix of one word",
+      3396
+    ],
+    [
+      "segments that fell back to the scan: one word",
+      0
+    ],
+    [
+      "segments that fell back to the scan: a phrase",
+      0
+    ],
+    [
+      "segments that fell back to the scan: contains or prefix of one word",
+      0
+    ],
+    [
+      "segments answered by the scan: contains or prefix of several words (gate 5)",
+      68
+    ],
+    [
+      "parts of the reader state made",
+      28
+    ],
+    [
+      "parts dropped for room",
+      0
+    ],
+    [
+      "cells made (the matches of a segment Y, for B)",
+      11664
+    ],
+    [
+      "cells dropped for room in their search",
+      0
+    ],
+    [
+      "spans tested against their recipes (D)",
+      24
+    ],
+    [
+      "of them, an answer",
+      24
+    ],
+    [
+      "answers found only in a stitch (C)",
+      80
+    ],
+    [
+      "bytes of the parts dropped for room",
+      0
+    ]
+  ],
+  "kinds": [
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.4211623252366814,
+      "count on/off": 2.4287107969918478,
+      "found a span": 12,
+      "kind": "word",
+      "newest 50 on/off": 1.0292905806346064,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 1792,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.9780721787885969,
+      "count on/off": 2.0320507663860785,
+      "found a span": 12,
+      "kind": "phrase of 2 to 4 words inside a piece",
+      "newest 50 on/off": 1.5482085293715544,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 1984,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 2.2089371624214156,
+      "count on/off": 2.1087595610898244,
+      "found a span": 12,
+      "kind": "phrase of 2 to 6 words over a cut",
+      "newest 50 on/off": 1.616972222222222,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 1984,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 2.7190950932924323,
+      "count on/off": 3.453823756330702,
+      "found a span": 12,
+      "kind": "phrase of 10 to 20 words inside a piece",
+      "newest 50 on/off": 2.0723655454869245,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 2016,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 2.7049199567818523,
+      "count on/off": 2.711124738305784,
+      "found a span": 12,
+      "kind": "phrase of 10 to 20 words over a cut",
+      "newest 50 on/off": 2.061004780567342,
+      "of them answers": 12,
+      "queries": 12,
+      "segments answered by the fast search": 2016,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 12
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.1812485017925907,
+      "count on/off": 1.6832712424792666,
+      "found a span": 12,
+      "kind": "phrase over two cuts (a whole piece and words on both sides)",
+      "newest 50 on/off": 1.149651296266698,
+      "of them answers": 12,
+      "queries": 12,
+      "segments answered by the fast search": 2016,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 12
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 0.9720408847906429,
+      "count on/off": 1.0037558515967882,
+      "found a span": 12,
+      "kind": "contains of one word",
+      "newest 50 on/off": 0.9957961449094964,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 1632,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.7324863579304717,
+      "count on/off": 1.472082124492343,
+      "found a span": 12,
+      "kind": "prefix of one word",
+      "newest 50 on/off": 1.2168957988594742,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 1696,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 36.102140347819805,
+      "count on/off": 17.301752911968563,
+      "found a span": 2,
+      "kind": "contains of several words (gate 5: the scan)",
+      "newest 50 on/off": 21.639268642835688,
+      "of them answers": 0,
+      "queries": 2,
+      "segments answered by the fast search": 68,
+      "segments answered by the scan (gate 5)": 68,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.818894345896941,
+      "count on/off": 3.691754862231314,
+      "found a span": 12,
+      "kind": "word, with the trace id of its span",
+      "newest 50 on/off": 1.1057205638151886,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 288,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 2.472710238489469,
+      "count on/off": 9.578927545235693,
+      "found a span": 12,
+      "kind": "phrase of 2 to 6 words over a cut, with the trace id of its span",
+      "newest 50 on/off": 1.751200179606828,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 288,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.3867711455868175,
+      "count on/off": 3.544511172072153,
+      "found a span": 12,
+      "kind": "phrase of 10 to 20 words over a cut, with the trace id of its span",
+      "newest 50 on/off": 1.3522455260967272,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 288,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    },
+    {
+      "answers not the same": 0,
+      "count on 4 threads on/off": 1.1895980710673069,
+      "count on/off": 1.5229573188506544,
+      "found a span": 12,
+      "kind": "phrase of 2 to 6 words over a cut, with the hour of its span",
+      "newest 50 on/off": 1.1787958763255593,
+      "of them answers": 0,
+      "queries": 12,
+      "segments answered by the fast search": 552,
+      "segments answered by the scan (gate 5)": 0,
+      "segments that fell back to the scan": 0,
+      "spans tested by D": 0
+    }
+  ],
+  "queries": [
+    {
+      "fast": [
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.018000000000000002,
+        0.23208399999999998,
+        0.067667
+      ],
+      "on_ms": [
+        0.030000000000000002,
+        0.247,
+        0.072709
+      ],
+      "same_answer": true,
+      "spans": 8,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.034999999999999996,
+        0.5509999999999999,
+        0.07029099999999999
+      ],
+      "on_ms": [
+        0.105125,
+        0.561584,
+        0.116167
+      ],
+      "same_answer": true,
+      "spans": 12040,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.016458,
+        1.087375,
+        0.204833
+      ],
+      "on_ms": [
+        0.027625,
+        1.133167,
+        0.082625
+      ],
+      "same_answer": true,
+      "spans": 454445,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.031375,
+        0.48966600000000005,
+        0.066
+      ],
+      "on_ms": [
+        0.093541,
+        0.569542,
+        0.109916
+      ],
+      "same_answer": true,
+      "spans": 9324,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.020667,
+        0.5487909999999999,
+        0.076
+      ],
+      "on_ms": [
+        0.040459,
+        0.5519999999999999,
+        0.082625
+      ],
+      "same_answer": true,
+      "spans": 778,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.023375,
+        0.554,
+        0.06904199999999999
+      ],
+      "on_ms": [
+        0.056083,
+        0.57575,
+        0.11075
+      ],
+      "same_answer": true,
+      "spans": 3165,
+      "words": 1
+    },
+    {
+      "fast": [
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.01575,
+        0.25437499999999996,
+        0.060125
+      ],
+      "on_ms": [
+        0.028042,
+        0.26504099999999997,
+        0.075125
+      ],
+      "same_answer": true,
+      "spans": 14,
+      "words": 1
+    },
+    {
+      "fast": [
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.020542,
+        0.626334,
+        0.06966699999999999
+      ],
+      "on_ms": [
+        0.037917000000000006,
+        0.611333,
+        0.080209
+      ],
+      "same_answer": true,
+      "spans": 95,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.024083,
+        0.496417,
+        0.068334
+      ],
+      "on_ms": [
+        0.060708000000000005,
+        0.5155,
+        0.090667
+      ],
+      "same_answer": true,
+      "spans": 2985,
+      "words": 1
+    },
+    {
+      "fast": [
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.018875000000000003,
+        0.562167,
+        0.06075
+      ],
+      "on_ms": [
+        0.028458,
+        0.5737920000000001,
+        0.078166
+      ],
+      "same_answer": true,
+      "spans": 44,
+      "words": 1
+    },
+    {
+      "fast": [
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.046209,
+        0.547667,
+        0.07045799999999999
+      ],
+      "on_ms": [
+        0.160166,
+        0.568708,
+        0.3975
+      ],
+      "same_answer": true,
+      "spans": 21025,
+      "words": 1
+    },
+    {
+      "fast": [
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 0,
+      "off_ms": [
+        0.014624999999999999,
+        0.186875,
+        0.07212500000000001
+      ],
+      "on_ms": [
+        0.023958999999999998,
+        0.14308300000000002,
+        0.061166000000000005
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.056375,
+        0.18637499999999999,
+        0.105709
+      ],
+      "on_ms": [
+        0.17558400000000002,
+        0.270916,
+        0.19387500000000002
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.330042,
+        0.5135,
+        0.223166
+      ],
+      "on_ms": [
+        0.450042,
+        0.6403329999999999,
+        0.268833
+      ],
+      "same_answer": true,
+      "spans": 18,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.036125,
+        0.152208,
+        0.072375
+      ],
+      "on_ms": [
+        0.142584,
+        0.330042,
+        0.227791
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.13674999999999998,
+        0.272,
+        0.123292
+      ],
+      "on_ms": [
+        0.26895800000000003,
+        0.47625,
+        0.371666
+      ],
+      "same_answer": true,
+      "spans": 8,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.067958,
+        0.164542,
+        0.08475
+      ],
+      "on_ms": [
+        0.166667,
+        0.276834,
+        0.18570899999999999
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        144,
+        0,
+        0,
+        0,
+        32,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.368458,
+        0.547709,
+        0.24283400000000002
+      ],
+      "on_ms": [
+        0.8097920000000001,
+        1.24025,
+        0.455667
+      ],
+      "same_answer": true,
+      "spans": 3592,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.0635,
+        0.220958,
+        0.08708300000000001
+      ],
+      "on_ms": [
+        0.179542,
+        0.30945799999999996,
+        0.2105
+      ],
+      "same_answer": true,
+      "spans": 3,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.227875,
+        0.736917,
+        0.18575
+      ],
+      "on_ms": [
+        0.335833,
+        0.8816670000000001,
+        0.252958
+      ],
+      "same_answer": true,
+      "spans": 98,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.041708,
+        0.135291,
+        0.072083
+      ],
+      "on_ms": [
+        0.151083,
+        0.277625,
+        0.177334
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.307,
+        0.754167,
+        0.23374999999999999
+      ],
+      "on_ms": [
+        0.523292,
+        0.95975,
+        0.36341599999999996
+      ],
+      "same_answer": true,
+      "spans": 60,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.038958,
+        0.141875,
+        0.07358300000000001
+      ],
+      "on_ms": [
+        0.14387499999999998,
+        0.28575,
+        0.183709
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 1,
+      "off_ms": [
+        0.053166,
+        0.21937500000000001,
+        0.0785
+      ],
+      "on_ms": [
+        0.163959,
+        0.3135,
+        0.239583
+      ],
+      "same_answer": true,
+      "spans": 5,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        144,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        2.572375,
+        0.768875,
+        1.432125
+      ],
+      "on_ms": [
+        5.114667,
+        1.211292,
+        2.9105
+      ],
+      "same_answer": true,
+      "spans": 11425,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.13741599999999998,
+        0.27087500000000003,
+        0.135291
+      ],
+      "on_ms": [
+        0.19783299999999998,
+        0.3955,
+        0.272916
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 6
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.221542,
+        0.273333,
+        0.16775
+      ],
+      "on_ms": [
+        0.5509170000000001,
+        0.577291,
+        0.396917
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.031041000000000003,
+        0.169125,
+        0.07129100000000001
+      ],
+      "on_ms": [
+        0.136625,
+        0.256917,
+        0.184084
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.144583,
+        0.21725,
+        0.111875
+      ],
+      "on_ms": [
+        0.32725,
+        0.453,
+        0.380666
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        12,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.053916,
+        0.196,
+        0.078208
+      ],
+      "on_ms": [
+        0.156583,
+        0.29066600000000004,
+        0.19775
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.094708,
+        0.205375,
+        0.103166
+      ],
+      "on_ms": [
+        0.275,
+        0.389292,
+        0.237167
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 6
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        12,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.165334,
+        0.561083,
+        0.14191700000000002
+      ],
+      "on_ms": [
+        0.265875,
+        0.682125,
+        0.214833
+      ],
+      "same_answer": true,
+      "spans": 36,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.046167,
+        0.17650000000000002,
+        0.080208
+      ],
+      "on_ms": [
+        0.155625,
+        0.29079099999999997,
+        0.311042
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.078542,
+        0.199625,
+        0.08495899999999999
+      ],
+      "on_ms": [
+        0.20845799999999998,
+        0.31233299999999997,
+        0.21825
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.055958,
+        0.152917,
+        0.09275
+      ],
+      "on_ms": [
+        0.1725,
+        0.271583,
+        0.18825
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 2,
+      "off_ms": [
+        0.051375000000000004,
+        0.15704200000000001,
+        0.075416
+      ],
+      "on_ms": [
+        0.141875,
+        0.282833,
+        0.175541
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.042709000000000004,
+        0.174833,
+        0.083958
+      ],
+      "on_ms": [
+        0.14825,
+        0.29125,
+        0.192292
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 11
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.040791999999999995,
+        0.189917,
+        0.081291
+      ],
+      "on_ms": [
+        0.208167,
+        0.308833,
+        0.210166
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 20
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.15787500000000002,
+        0.177042,
+        0.117041
+      ],
+      "on_ms": [
+        0.380791,
+        0.410292,
+        0.258
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 13
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.036042,
+        0.17666700000000002,
+        0.08241699999999999
+      ],
+      "on_ms": [
+        0.17441700000000002,
+        0.287458,
+        0.564959
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 11
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.104542,
+        0.214792,
+        0.107292
+      ],
+      "on_ms": [
+        0.246209,
+        0.362167,
+        0.233542
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 19
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.037958,
+        0.15537499999999999,
+        0.070958
+      ],
+      "on_ms": [
+        0.173416,
+        0.310583,
+        0.192375
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 10
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.181291,
+        0.297333,
+        0.116583
+      ],
+      "on_ms": [
+        0.290375,
+        0.42779100000000003,
+        0.25341600000000003
+      ],
+      "same_answer": true,
+      "spans": 10,
+      "words": 18
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.149791,
+        0.273084,
+        0.109708
+      ],
+      "on_ms": [
+        0.23308399999999999,
+        0.29604199999999997,
+        0.24479200000000004
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 12
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.271458,
+        0.29550000000000004,
+        0.17033299999999998
+      ],
+      "on_ms": [
+        1.14,
+        0.865583,
+        0.621833
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 17
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.03975,
+        0.169458,
+        0.080542
+      ],
+      "on_ms": [
+        0.205542,
+        0.382584,
+        0.266334
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 14
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.210958,
+        0.349083,
+        0.159667
+      ],
+      "on_ms": [
+        0.8532080000000001,
+        0.711459,
+        0.513875
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 3,
+      "off_ms": [
+        0.29775,
+        0.29525,
+        0.392792
+      ],
+      "on_ms": [
+        1.3722079999999999,
+        1.0829579999999999,
+        0.724416
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.033207999999999994,
+        0.30975,
+        0.080708
+      ],
+      "on_ms": [
+        0.20191699999999999,
+        0.275667,
+        0.20916700000000002
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 13
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.19079200000000002,
+        0.22095900000000002,
+        0.127167
+      ],
+      "on_ms": [
+        0.622875,
+        0.56575,
+        0.972042
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.073,
+        0.217583,
+        0.08483399999999999
+      ],
+      "on_ms": [
+        0.243042,
+        0.306334,
+        0.203542
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 17
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.308709,
+        0.187542,
+        0.081792
+      ],
+      "on_ms": [
+        0.19725,
+        0.283875,
+        0.205125
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 17
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.253,
+        0.232333,
+        0.490542
+      ],
+      "on_ms": [
+        0.373083,
+        0.390708,
+        0.270833
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 19
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        12,
+        12,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.168042,
+        0.24125000000000002,
+        0.13883299999999998
+      ],
+      "on_ms": [
+        0.524584,
+        0.524209,
+        0.764667
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 14
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.255583,
+        0.33512499999999995,
+        0.16837500000000002
+      ],
+      "on_ms": [
+        0.645166,
+        0.579917,
+        0.331334
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.061542,
+        0.29825,
+        0.08270799999999999
+      ],
+      "on_ms": [
+        0.216167,
+        0.36104200000000003,
+        0.25025
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 18
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.062167,
+        0.197625,
+        0.089333
+      ],
+      "on_ms": [
+        0.208041,
+        0.348292,
+        0.208375
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 13
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.06949999999999999,
+        0.227166,
+        0.11429199999999999
+      ],
+      "on_ms": [
+        0.22262500000000002,
+        0.363667,
+        0.224959
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 17
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.052333000000000005,
+        0.195208,
+        0.088375
+      ],
+      "on_ms": [
+        0.190958,
+        1.0347920000000002,
+        0.299416
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 14
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 4,
+      "off_ms": [
+        0.264292,
+        0.239375,
+        0.148625
+      ],
+      "on_ms": [
+        1.213083,
+        0.947125,
+        0.646709
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.179709,
+        0.644084,
+        0.229875
+      ],
+      "on_ms": [
+        0.749667,
+        0.484333,
+        0.36925
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 113
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.917083,
+        1.21725,
+        0.631875
+      ],
+      "on_ms": [
+        1.3072089999999998,
+        1.072125,
+        0.612
+      ],
+      "same_answer": true,
+      "spans": 16,
+      "words": 247
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.1885,
+        0.248584,
+        0.20024999999999998
+      ],
+      "on_ms": [
+        0.503917,
+        0.44129199999999996,
+        0.27425000000000005
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 72
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.36812500000000004,
+        0.45725,
+        0.40037500000000004
+      ],
+      "on_ms": [
+        0.5623330000000001,
+        0.43391700000000005,
+        0.42008399999999996
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 155
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        1.628625,
+        0.947459,
+        0.7659579999999999
+      ],
+      "on_ms": [
+        1.125666,
+        0.8993329999999999,
+        0.5658329999999999
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 10
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.299667,
+        0.352,
+        0.19908299999999998
+      ],
+      "on_ms": [
+        0.4375,
+        0.637209,
+        0.292541
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 55
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.450416,
+        0.562792,
+        0.32937500000000003
+      ],
+      "on_ms": [
+        0.5559999999999999,
+        0.47566600000000003,
+        0.326042
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 85
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.208791,
+        0.328625,
+        0.253625
+      ],
+      "on_ms": [
+        0.6234580000000001,
+        0.681917,
+        0.365958
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 157
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.5361250000000001,
+        0.715666,
+        0.596417
+      ],
+      "on_ms": [
+        1.718917,
+        0.649083,
+        0.5065
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 169
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        12,
+        12,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.179583,
+        0.270917,
+        0.20166699999999999
+      ],
+      "on_ms": [
+        0.5838749999999999,
+        0.609542,
+        0.48579199999999995
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 65
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.166709,
+        0.288292,
+        0.191333
+      ],
+      "on_ms": [
+        0.38041600000000003,
+        0.421375,
+        0.352291
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 54
+    },
+    {
+      "fast": [
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 5,
+      "off_ms": [
+        0.182333,
+        0.3675,
+        0.184334
+      ],
+      "on_ms": [
+        0.381917,
+        0.552458,
+        0.372
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 50
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        14,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        164.325666,
+        22.509542,
+        63.867917
+      ],
+      "on_ms": [
+        163.841666,
+        21.365875,
+        66.054375
+      ],
+      "same_answer": true,
+      "spans": 8426,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        184.48695800000002,
+        22.694125,
+        75.094916
+      ],
+      "on_ms": [
+        194.151084,
+        25.690084,
+        82.96766699999999
+      ],
+      "same_answer": true,
+      "spans": 267855,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        165.6695,
+        24.167208,
+        77.335875
+      ],
+      "on_ms": [
+        173.61254200000002,
+        25.240499999999997,
+        64.855208
+      ],
+      "same_answer": true,
+      "spans": 5908,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        176.616042,
+        24.105792,
+        66.264667
+      ],
+      "on_ms": [
+        183.176583,
+        23.060707999999998,
+        70.87808299999999
+      ],
+      "same_answer": true,
+      "spans": 92644,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        177.527084,
+        24.225958,
+        67.287417
+      ],
+      "on_ms": [
+        167.055417,
+        26.08325,
+        70.863125
+      ],
+      "same_answer": true,
+      "spans": 7312,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        176.79083400000002,
+        24.25,
+        71.314042
+      ],
+      "on_ms": [
+        182.645417,
+        24.931667,
+        73.66716600000001
+      ],
+      "same_answer": true,
+      "spans": 238678,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        168.382458,
+        24.625541000000002,
+        69.533875
+      ],
+      "on_ms": [
+        168.28420799999998,
+        25.455833000000002,
+        66.553875
+      ],
+      "same_answer": true,
+      "spans": 27520,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        167.449959,
+        23.005709,
+        73.619125
+      ],
+      "on_ms": [
+        175.470542,
+        23.614875,
+        72.830041
+      ],
+      "same_answer": true,
+      "spans": 8429,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        167.420791,
+        24.71575,
+        75.13729099999999
+      ],
+      "on_ms": [
+        179.194834,
+        21.829375000000002,
+        67.64983400000001
+      ],
+      "same_answer": true,
+      "spans": 8607,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        168.240375,
+        23.873708,
+        74.246625
+      ],
+      "on_ms": [
+        169.741959,
+        23.142334,
+        62.349583
+      ],
+      "same_answer": true,
+      "spans": 7061,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        179.571542,
+        26.964667000000002,
+        68.551083
+      ],
+      "on_ms": [
+        172.437334,
+        24.916958,
+        72.62787499999999
+      ],
+      "same_answer": true,
+      "spans": 7201,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 6,
+      "off_ms": [
+        193.669,
+        24.090332999999998,
+        83.512833
+      ],
+      "on_ms": [
+        168.388917,
+        22.681,
+        70.262792
+      ],
+      "same_answer": true,
+      "spans": 21615,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.484833,
+        0.820041,
+        0.70875
+      ],
+      "on_ms": [
+        0.768041,
+        1.3322500000000002,
+        0.767542
+      ],
+      "same_answer": true,
+      "spans": 4757,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.444792,
+        0.90625,
+        0.453542
+      ],
+      "on_ms": [
+        1.306375,
+        1.2565,
+        0.754833
+      ],
+      "same_answer": true,
+      "spans": 5491,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.372584,
+        0.9771249999999999,
+        0.38675
+      ],
+      "on_ms": [
+        0.67425,
+        1.2790830000000002,
+        0.792875
+      ],
+      "same_answer": true,
+      "spans": 722,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.594125,
+        0.886541,
+        0.416667
+      ],
+      "on_ms": [
+        0.723375,
+        1.343459,
+        0.920167
+      ],
+      "same_answer": true,
+      "spans": 105,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        1.8225,
+        1.714625,
+        0.8507089999999999
+      ],
+      "on_ms": [
+        1.9741670000000002,
+        1.525291,
+        1.119083
+      ],
+      "same_answer": true,
+      "spans": 74070,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.619416,
+        0.9448329999999999,
+        0.511083
+      ],
+      "on_ms": [
+        0.9285,
+        1.361459,
+        0.977709
+      ],
+      "same_answer": true,
+      "spans": 50097,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.964167,
+        0.877042,
+        0.524083
+      ],
+      "on_ms": [
+        1.0397500000000002,
+        1.358208,
+        0.930666
+      ],
+      "same_answer": true,
+      "spans": 25515,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.6115419999999999,
+        0.826917,
+        0.758959
+      ],
+      "on_ms": [
+        0.826833,
+        1.262083,
+        1.0135
+      ],
+      "same_answer": true,
+      "spans": 16056,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.38545799999999997,
+        0.901917,
+        0.396708
+      ],
+      "on_ms": [
+        0.779917,
+        1.878958,
+        0.916917
+      ],
+      "same_answer": true,
+      "spans": 57,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.658417,
+        2.321333,
+        0.625709
+      ],
+      "on_ms": [
+        1.105042,
+        1.335583,
+        1.282833
+      ],
+      "same_answer": true,
+      "spans": 31660,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.616791,
+        0.852041,
+        0.464792
+      ],
+      "on_ms": [
+        0.927834,
+        1.20325,
+        0.881417
+      ],
+      "same_answer": true,
+      "spans": 17281,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        136,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 7,
+      "off_ms": [
+        0.435458,
+        1.525083,
+        0.409875
+      ],
+      "on_ms": [
+        0.737416,
+        1.357375,
+        0.916833
+      ],
+      "same_answer": true,
+      "spans": 2089,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        68,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 8,
+      "off_ms": [
+        173.25141599999998,
+        26.408833,
+        71.82279199999999
+      ],
+      "on_ms": [
+        188.653375,
+        27.229958,
+        82.503958
+      ],
+      "same_answer": true,
+      "spans": 147906,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        68,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 8,
+      "off_ms": [
+        237.640125,
+        25.606792,
+        111.9365
+      ],
+      "on_ms": [
+        6920.490541,
+        1098.3501250000002,
+        6551.599792
+      ],
+      "same_answer": true,
+      "spans": 3635,
+      "words": 2
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006375,
+        0.109417,
+        0.0535
+      ],
+      "on_ms": [
+        0.009667,
+        0.244209,
+        0.150375
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.00625,
+        0.371583,
+        0.06808399999999999
+      ],
+      "on_ms": [
+        0.010083,
+        0.169208,
+        0.059290999999999996
+      ],
+      "same_answer": true,
+      "spans": 7,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006417,
+        0.12387499999999999,
+        0.047708
+      ],
+      "on_ms": [
+        0.158666,
+        0.253625,
+        0.34045800000000004
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006542,
+        0.207834,
+        0.064708
+      ],
+      "on_ms": [
+        0.010458,
+        0.329708,
+        0.2095
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006834,
+        0.13325,
+        0.051708
+      ],
+      "on_ms": [
+        0.009542,
+        0.15612499999999999,
+        0.058959000000000004
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.007083,
+        0.13783299999999998,
+        0.058875000000000004
+      ],
+      "on_ms": [
+        0.009708999999999999,
+        0.146791,
+        0.056375
+      ],
+      "same_answer": true,
+      "spans": 3,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006209,
+        0.12175000000000001,
+        0.053667
+      ],
+      "on_ms": [
+        0.010958,
+        0.116583,
+        0.052708
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006375,
+        0.138292,
+        0.055875
+      ],
+      "on_ms": [
+        0.0077919999999999994,
+        0.132042,
+        0.055917
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.0065,
+        0.122708,
+        0.050917000000000004
+      ],
+      "on_ms": [
+        0.009333000000000001,
+        0.128166,
+        0.053167
+      ],
+      "same_answer": true,
+      "spans": 3,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.005417,
+        0.255292,
+        0.099208
+      ],
+      "on_ms": [
+        0.008624999999999999,
+        0.140375,
+        0.053875
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.006291000000000001,
+        0.25254200000000004,
+        0.064541
+      ],
+      "on_ms": [
+        0.015625,
+        0.159417,
+        0.056208
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 9,
+      "off_ms": [
+        0.005958000000000001,
+        0.134542,
+        0.06075
+      ],
+      "on_ms": [
+        0.021041999999999998,
+        0.35562499999999997,
+        0.180125
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        12,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.013458000000000001,
+        0.203,
+        0.05575
+      ],
+      "on_ms": [
+        0.073125,
+        0.242917,
+        0.1305
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.012417,
+        0.125375,
+        0.058165999999999995
+      ],
+      "on_ms": [
+        0.180625,
+        0.219917,
+        0.1205
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.029708000000000002,
+        0.230666,
+        0.080667
+      ],
+      "on_ms": [
+        0.130916,
+        0.257542,
+        0.153416
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.011,
+        0.2995,
+        0.2175
+      ],
+      "on_ms": [
+        0.023375,
+        0.206125,
+        0.074167
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.017458,
+        0.150125,
+        0.07375000000000001
+      ],
+      "on_ms": [
+        0.063833,
+        0.22699999999999998,
+        0.136125
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.009791,
+        0.221375,
+        0.118667
+      ],
+      "on_ms": [
+        0.023084,
+        0.111291,
+        0.073375
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.015542000000000002,
+        0.17891700000000002,
+        0.060291000000000004
+      ],
+      "on_ms": [
+        0.058582999999999996,
+        0.2605,
+        0.113375
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 6
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.032125,
+        0.162125,
+        0.08337499999999999
+      ],
+      "on_ms": [
+        1.537458,
+        1.580125,
+        1.275834
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.012416,
+        0.176208,
+        0.066083
+      ],
+      "on_ms": [
+        0.024,
+        0.17391600000000002,
+        0.083041
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 6
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.013458000000000001,
+        0.153333,
+        0.056542
+      ],
+      "on_ms": [
+        0.290083,
+        0.149167,
+        0.096125
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.07583400000000001,
+        0.16458299999999998,
+        0.0555
+      ],
+      "on_ms": [
+        0.022708,
+        0.325208,
+        0.078375
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 10,
+      "off_ms": [
+        0.014333,
+        0.166334,
+        0.059958
+      ],
+      "on_ms": [
+        0.039167,
+        0.154167,
+        0.10387500000000001
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 6
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.017625000000000002,
+        0.159958,
+        0.061084
+      ],
+      "on_ms": [
+        0.029584,
+        0.171416,
+        0.08270799999999999
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 14
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.036625000000000005,
+        0.12316700000000001,
+        0.091833
+      ],
+      "on_ms": [
+        0.104917,
+        0.216666,
+        0.18116700000000002
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.029917,
+        0.154875,
+        0.074334
+      ],
+      "on_ms": [
+        0.065542,
+        0.154083,
+        0.115916
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.016333,
+        0.11775000000000001,
+        0.060958
+      ],
+      "on_ms": [
+        0.042125,
+        0.16816699999999998,
+        0.0975
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 11
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.029541,
+        0.183583,
+        0.08495799999999999
+      ],
+      "on_ms": [
+        0.294875,
+        0.487834,
+        0.382583
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.038167,
+        0.14200000000000002,
+        0.082667
+      ],
+      "on_ms": [
+        0.073458,
+        0.200041,
+        0.104417
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 19
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.03725,
+        0.18837500000000001,
+        0.087333
+      ],
+      "on_ms": [
+        0.145959,
+        0.300959,
+        0.215834
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.02175,
+        0.197125,
+        0.06625
+      ],
+      "on_ms": [
+        0.09945799999999999,
+        0.225417,
+        0.158333
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 8
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.045833,
+        0.182084,
+        0.181208
+      ],
+      "on_ms": [
+        0.08095899999999999,
+        0.312,
+        0.13170900000000002
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 15
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.027917,
+        0.43783299999999997,
+        0.08270899999999999
+      ],
+      "on_ms": [
+        0.227584,
+        0.39058400000000004,
+        0.266459
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 13
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.034625,
+        0.201375,
+        0.47404100000000005
+      ],
+      "on_ms": [
+        0.0785,
+        0.247542,
+        0.13883299999999998
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 18
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 11,
+      "off_ms": [
+        0.028584,
+        0.151083,
+        0.07875
+      ],
+      "on_ms": [
+        0.047833,
+        0.15325000000000003,
+        0.10225000000000001
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 14
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.085833,
+        0.1555,
+        0.108084
+      ],
+      "on_ms": [
+        0.214167,
+        0.373958,
+        0.142083
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 5
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.422583,
+        0.439208,
+        0.435791
+      ],
+      "on_ms": [
+        0.487958,
+        0.42833299999999996,
+        0.356708
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        96,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.17433300000000002,
+        0.32483300000000004,
+        0.11825000000000001
+      ],
+      "on_ms": [
+        0.261916,
+        0.45933399999999996,
+        0.17775000000000002
+      ],
+      "same_answer": true,
+      "spans": 16,
+      "words": 2
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.22725,
+        0.891375,
+        0.132833
+      ],
+      "on_ms": [
+        0.14300000000000002,
+        0.19816699999999998,
+        0.135084
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        12,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.037708,
+        0.204041,
+        0.141708
+      ],
+      "on_ms": [
+        0.048124999999999994,
+        0.267292,
+        0.119125
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.11333399999999999,
+        0.162,
+        0.103
+      ],
+      "on_ms": [
+        0.134167,
+        0.223083,
+        0.104875
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.37645799999999996,
+        0.46791699999999997,
+        0.354458
+      ],
+      "on_ms": [
+        0.885,
+        0.497458,
+        0.382667
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.093542,
+        0.17066699999999999,
+        0.10483300000000001
+      ],
+      "on_ms": [
+        0.132542,
+        0.199125,
+        0.18604099999999998
+      ],
+      "same_answer": true,
+      "spans": 1,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.05725,
+        0.280875,
+        0.112334
+      ],
+      "on_ms": [
+        0.078917,
+        0.230583,
+        0.15133400000000002
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 4
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.318291,
+        0.34212499999999996,
+        0.303834
+      ],
+      "on_ms": [
+        0.6456670000000001,
+        0.6104580000000001,
+        0.5092500000000001
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 3
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        96,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.24841700000000003,
+        0.434042,
+        0.147584
+      ],
+      "on_ms": [
+        0.24179099999999998,
+        0.993542,
+        0.15775
+      ],
+      "same_answer": true,
+      "spans": 2,
+      "words": 1
+    },
+    {
+      "fast": [
+        0,
+        48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        72,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kind": 12,
+      "off_ms": [
+        0.074791,
+        0.15062499999999998,
+        0.095583
+      ],
+      "on_ms": [
+        0.12262500000000001,
+        0.26120800000000005,
+        0.144833
+      ],
+      "same_answer": true,
+      "spans": 4,
+      "words": 2
+    }
+  ],
+  "reader state bytes after the first query": 560,
+  "reader state bytes at the end": 120752,
+  "segments": 7,
+  "spans": 454445,
+  "what": "ANU-72 gate 4, the fast search on a real store against the same data with pieces off: answers, falls to the scan, and the direction of the time (rough clocks, median of 3 runs, a machine that may be busy: NOT a timed result)"
+}

@@ -1,0 +1,26 @@
+24 mismatches:
+positive, Adaptive: the count: 1 != 2
+positive, Adaptive: the newest rows: ["span0"] != ["span1", "span0"]
+positive, Adaptive: pages of one row and their cursors: [["trace/span0 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"]] != [["trace/span1 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"], ["trace/span0 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"]]
+positive, Direct: the count: 1 != 2
+positive, Direct: the newest rows: ["span0"] != ["span1", "span0"]
+positive, Direct: pages of one row and their cursors: [["trace/span0 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"]] != [["trace/span1 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"], ["trace/span0 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"alpha beta zeta outputword0 outputword1 \")"]]
+positive: session key: 1 != 2
+positive: not: 1 != 0
+positive: or: 1 != 2
+positive: find_traces, the pointer span: 0 != 1
+negative, Adaptive: the count: 1 != 0
+negative, Adaptive: the newest rows: ["span1"] != []
+negative, Adaptive: pages of one row and their cursors: [["trace/span1 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"gamma beta beta outputword0 outputword1 \")"]] != [[]]
+negative, Direct: the count: 1 != 0
+negative, Direct: the newest rows: ["span1"] != []
+negative, Direct: pages of one row and their cursors: [["trace/span1 Some(\"alpha delta zeta inputword0 inputword1 i\") Some(\"gamma beta beta outputword0 outputword1 \")"]] != [[]]
+negative: session key: 1 != 0
+negative: not: 1 != 2
+negative: or: 1 != 0
+negative: find_traces, any span: 1 != 0
+negative: find_traces, the pointer span: 1 != 0
+negative: the delete by a trace filter: (1, 2) != (0, 0)
+negative: the spans left after the delete: 0 != 2
+negative: nothing matched, so nothing is deleted: 0 != 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
