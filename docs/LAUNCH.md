@@ -4,6 +4,10 @@ The list of what must be true before Magpie goes public (repo public, packages p
 
 Rule 1 holds for the launch too: the landing page, the README and the comparison table show only numbers with a source in `results/` or a test, and they say where Magpie loses.
 
+## The list is frozen (2026-12-04)
+
+Anurag asked if this is a game without an end. So the list below is FROZEN on 2026-12-04: the launch happens when every row is done (or blocked by something only Anurag can give). A new item gets in ONLY if it is a blocker on a path a normal user takes: an accepted write lost, a wrong answer, a store damaged or not opening, a security hole, or a documented step that fails. Everything else (rare cases, hardening, nice ideas, more speed) goes to ANU-81 or after the launch, with a limit line in `docs/FINDINGS.md`. Each new blocker is added here with its date and the reason.
+
 ## Must be done
 
 | # | Item | Status (2026-12-04) | Owner |
