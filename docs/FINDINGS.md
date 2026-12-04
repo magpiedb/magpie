@@ -5612,7 +5612,7 @@ The bytes to decompress do not change (the same blocks); the work to decompress 
 - The release fixtures (`testdata/stores/v12-*` before the rebase, `v13-*` after it; both made at levels 9 and 3) give every expected answer (`a_later_build_keeps_the_release_fixtures`).
 - No compatibility number (D-ds-2): the door reads `SCHEMA_VERSION` only, and the level is in no place a build checks.
 - A second copy of the old rule was in `tests/previews.rs` (`the_traces_index_keeps_small_blocks` had level 3): it failed in the first core suite and has the new level now.
-- Suites: SUITES
+- Suites. On `5feeb1e` with the change: core 367 passed (26 ignored), core with `--features pieces-default` 367 passed, server 113 passed, all exit 0 (the core suites after the fix of `tests/previews.rs`), the five `dev` checks above exit 0, `python3 docs/agents/check-split.py` exit 0 (five rule lines reworded on purpose are in its `ALLOW`). After the rebase on `bd153b3` (schema 13): `cargo check --workspace --all-targets` exit 0, core 368 passed, 0 failed. NOT RUN on the pushed base `512b16c` (release packaging; no change to the engine code): the shared slot queue gave no slot in 2 hours.
 
 ### The level
 
@@ -5622,5 +5622,5 @@ Level 19 in both indexes, as built (D-ds-1). The measured option with less write
 
 - One machine (Mac, arm64), shared with other work: CPU seconds are noisy (see above); instructions were read for the whole load process. No timed run: no wall time of a load or a query is a result here.
 - Two data sets (`small`: made-up text; `real-wildchat`: real chats). Loads with pieces on, bulk import order of the bench (not time order).
-- The runs were made on `5feeb1e` (schema 12). Schema 13 (D282) took away two word lists, no stored field.
+- The loads were made on `5feeb1e` (schema 12). Schema 13 (D282) took away two word lists, no stored field. A load of `small` on schema 13 to show the same `.store` bytes is OPEN (no slot).
 - The scratch build differs from this branch in one line (the traces level from a variable); the `main` rows are main's own binary.
