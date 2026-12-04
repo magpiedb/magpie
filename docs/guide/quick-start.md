@@ -7,11 +7,49 @@ Magpie stores the traces of AI agents. You can use it in two ways:
 
 Both use the same engine and the same store: one folder of files.
 
-Magpie is not on crates.io, npm or PyPI yet. You build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
+Magpie is not on crates.io, npm or PyPI yet, and release 0.1.0 is not out. Until it is, you build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
 
-Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`).
+Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`), except the download commands: they work only after the release (see below).
 
-## 1. Build
+## 1. Get the server
+
+### Download
+
+From release 0.1.0 on, every release has `magpie-server` ready to run, and a Docker image. **Release 0.1.0 is not out yet: until it is, these links answer 404, so build it (next part).** The same archive and image, built from this repo, were run on 2026-12-04 ([`docs/RELEASE.md`](../RELEASE.md), "What was checked").
+
+| your system | `P` |
+|---|---|
+| macOS, Apple silicon (M1 and newer) | `macos-arm64` |
+| macOS, Intel | `macos-x64` |
+| Linux, x64 (glibc 2.17 or newer: most systems since 2014; not Alpine) | `linux-x64` |
+| Linux, arm64 (glibc 2.17 or newer) | `linux-arm64` |
+
+<!-- check: skip -->
+```sh
+mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
+V=0.1.0 P=macos-arm64                       # the release, and your system from the table
+curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
+curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS"
+grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
+tar -xzf "magpie-server-$V-$P.tar.gz"
+export PATH="$PWD/magpie-server-$V-$P:$PATH"
+```
+
+The check must print `magpie-server-0.1.0-macos-arm64.tar.gz: OK`. The folder holds `magpie-server`, `LICENSE` and a short `README.md`. Then go to step 2.
+
+- macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
+- Every release, with its notes: <https://github.com/intojhanurag/magpie/releases>.
+
+**With Docker** (amd64 and arm64). This command takes the place of step 2:
+
+<!-- check: skip -->
+```sh
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+```
+
+The store is in the volume `magpie-data`; the container runs as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
+
+### Or build it
 
 Set `REPO` to the folder of this repo. Then build the server and put it on your `PATH`:
 

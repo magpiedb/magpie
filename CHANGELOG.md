@@ -30,9 +30,10 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - The engine for Python (pyo3). One abi3 wheel per platform for CPython 3.9 and newer; calls release the GIL. Types in `__init__.pyi`.
 - Wheels for macOS arm64 and x64, and Linux x64 and arm64 (manylinux); a source package for other systems (needs Rust).
 
-### `magpie-server` (from source or the Dockerfile; not on crates.io)
+### `magpie-server` (downloads on GitHub Releases, a Docker image on ghcr.io; not on crates.io)
 
 - Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
+- Ready-to-run archives for macOS arm64 and x64 (macOS 11 or newer) and Linux x64 and arm64 (glibc 2.17 or newer), with `SHA256SUMS`; the image `ghcr.io/intojhanurag/magpie-server` for amd64 and arm64 (Debian 13 slim, a user without rights, a health check).
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
 - S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3.
 

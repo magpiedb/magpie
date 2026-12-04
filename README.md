@@ -10,7 +10,7 @@ It runs inside your app like SQLite. Its data is a folder of files that never ch
 
 ## Use it in 5 minutes
 
-Nothing is published yet: build it from this repo (Rust stable).
+Nothing is published yet: build it from this repo (Rust stable). From release 0.1.0 on, `magpie-server` is also a download for macOS and Linux, and a Docker image: [quick start, "Download"](docs/guide/quick-start.md#download).
 
 ```sh
 cargo build --release -p magpie-server

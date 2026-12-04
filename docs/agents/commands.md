@@ -44,6 +44,10 @@ node bindings/node/scripts/pack.mjs <folder with the 4 built .node files and bin
 <new venv>/bin/python -I bindings/python/scripts/smoke.py   # an installed wheel, sdist or PyPI package: open, write, search; exit 1 on a wrong answer
 node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> [--dry-run]   # ONLY Anurag, at a release: platform packages first, stop at the first failure, main package only when the registry has all four (tests: bindings/node/test/publish.test.mjs, a stub npm)
 .github/release-ref.sh --self-test   # python-release uploads only from refs/tags/v<version of the package>: the cases
+.github/server-release.sh --self-test   # the publish gate of server-release (archives, SHA256SUMS, tag, CPU, glibc 2.17, macOS 11.0, strip, test feature): the cases
+.github/server-release.sh build macos-arm64 | tail -1   # the release binary of one platform (linux-*: cargo zigbuild, glibc 2.17; zig and cargo-zigbuild on the PATH)
+.github/server-release.sh pack macos-arm64 <binary> <out> && .github/server-release.sh test <out>/magpie-server-0.1.0-macos-arm64.tar.gz   # the archive, then unpack it in a new folder and run it (start, write, find, viewer, stop, restart)
+docker build --build-arg BINARY=release -t magpie-server:test . && .github/server-release.sh image-test magpie-server:test   # the image from dist/docker/linux-<arch>/magpie-server; or plain `docker build` from the sources
 ```
 
 ## Bench data

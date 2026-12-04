@@ -379,12 +379,14 @@ Limits: one span page of the tree is 2,000 spans; a session page draws its first
 
 ## Docker
 
-A local image, built from this repo; it is not published.
+From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/intojhanurag/magpie-server:<version>`, and `latest` for the newest release. Release 0.1.0 is not out yet. The `Dockerfile` in the repo root builds the same image from the sources:
 
 ```sh
-docker build -t magpie-server .
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+docker build -t magpie-server .     # or: from the sources of this repo (some minutes), then `docker run ... magpie-server`
 ```
+
+The image is Debian 13 slim with the server and `ca-certificates` (for `--s3` on an https endpoint), nothing else. The server runs as the user `magpie` (uid 10001), not root: a bind mount instead of a volume must be writable by uid 10001. The health check (`magpie-healthcheck`, every 30 s) asks `GET /healthz` on the HTTP port; it reads the server's `--http-addr` and `--tls-cert`, so it follows another port and TLS. The released image takes the binary of the release archive (`--build-arg BINARY=release`, `.github/workflows/server-release.yml`): it runs the same bytes as the download.
 
 The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's). With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
 
@@ -393,7 +395,7 @@ Compose, with no keys (an app in the same file sends to the service name `magpie
 ```yaml
 services:
   magpie:
-    build: .
+    image: ghcr.io/intojhanurag/magpie-server:0.1.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -409,7 +411,7 @@ Kubernetes, with no keys (a Service `magpie` in the namespace `observability`; t
 ```yaml
 containers:
   - name: magpie
-    image: magpie-server            # built from this repo and pushed to your own registry
+    image: ghcr.io/intojhanurag/magpie-server:0.1.0
     args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
            "--allowed-host", "magpie.observability.svc.cluster.local"]
     ports: [{containerPort: 4318}, {containerPort: 4317}]

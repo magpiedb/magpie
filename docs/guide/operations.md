@@ -11,7 +11,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 - **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
-- **Containers:** a `Dockerfile` is in the repo root. The image is not published, and the Docker, Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
+- **Containers:** from release 0.1.0 on, the image is `ghcr.io/intojhanurag/magpie-server` (amd64 and arm64; not published yet); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
 
 ## API keys
 
