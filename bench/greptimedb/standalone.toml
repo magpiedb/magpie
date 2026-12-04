@@ -3,8 +3,8 @@
 # The [wal] sync_write of the variant fulltext-sync is set by run.sh (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE).
 [[region_engine]]
 [region_engine.mito]
-# Default scan_memory_limit is 25% of the container (1 GiB of 4 GB):
-# every text query on heavy data (spans up to 256 KB) failed with "Exceeded memory limit".
+# Default scan_memory_limit is 25% of the container memory: with the old 4 GB container (1 GiB) every text query on heavy
+# data (spans up to 256 KB) failed with "Exceeded memory limit". A share, so it follows the server lane (bench/lane.sh).
 scan_memory_limit = "75%"
 # Result caches off (ANU-70: a repeated query must compute its answer again). The example file says for each:
 # "Setting it to 0 to disable the cache." Page, SST-meta, vector and index content caches stay on (data caches).

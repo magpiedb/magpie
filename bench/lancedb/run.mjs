@@ -1,29 +1,43 @@
 // LanceDB (embedded), one table, one row per span.
 // usage: node bench/lancedb/run.mjs ingest|query <profile> [variant]   variants: default
-import * as lancedb from '@lancedb/lancedb';
-import { Field, Int32, Int64, Schema, Utf8 } from 'apache-arrow';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import readline from 'node:readline';
-import { runQueries, checkQ4Trace, useQ4Ref, fairFields, pathBytes, resultFile as fairResultFile, exitOnWrong } from '../fair.mjs';
+import { runQueries, checkQ4Trace, useQ4Ref, fairFields, resultFile as fairResultFile, exitOnWrong, peakRssBytes, runtimeFields } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths, restPlan, RULES } from '../fair-disk.mjs';
+
+// The packages: the pinned lane takes them from the repo's package.json (pnpm-lock.yaml); a later lane (bench/lanes/latest)
+// gives LANCEDB_LANE_DIR, a folder with its own package.json and node_modules. lancedb and apache-arrow come from the
+// same folder, so the Arrow schema objects are the ones the lancedb package checks.
+const laneDir = process.env.LANCEDB_LANE_DIR ? path.resolve(process.env.LANCEDB_LANE_DIR) : path.resolve(import.meta.dirname, '../..');
+const req = createRequire(path.join(laneDir, 'package.json'));
+const lancedb = await import(pathToFileURL(req.resolve('@lancedb/lancedb')).href);
+const { Field, Int32, Int64, Schema, Utf8 } = await import(pathToFileURL(req.resolve('apache-arrow')).href);
+const pkgVersion = name => {
+  let d = path.dirname(req.resolve(name));
+  while (!fs.existsSync(path.join(d, 'package.json')) || JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).name !== name) d = path.dirname(d);
+  return JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).version;
+};
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
 if (variant !== 'default') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const dbDir = path.join(import.meta.dirname, '.data', `${profile}-${variant}`);
+// The database folder: the store of the run root run.sh made (bench/lane.sh); the state file is next to it, outside it.
+const { store: dbDir, state: ingestFile } = variantPaths(import.meta.dirname);
 const tableDir = path.join(dbDir, 'spans.lance');
-const ingestFile = `${dbDir}.ingest.json`;
 const resultFile = fairResultFile(`lancedb-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
-// No version call in the Node API: read the package.json of the module this process loaded. Its native binary embeds lance 14.0.2
-// (strings of lancedb.darwin-arm64.node; lancedb v0.41.0 Cargo.toml pins lance =14.0.2).
-const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.resolve('@lancedb/lancedb'))), '..', 'package.json'), 'utf8')).version;
+// No version call in the Node API: read the package.json of the module this process loaded. The 0.41.0 native binary embeds
+// lance 14.0.2 (strings of lancedb.darwin-arm64.node; lancedb v0.41.0 Cargo.toml pins lance =14.0.2).
+const VERSION = pkgVersion('@lancedb/lancedb');
+const ARROW = pkgVersion('apache-arrow');
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 
 const str = (n, nullable = false) => new Field(n, new Utf8(), nullable);
@@ -52,11 +66,10 @@ const SETTINGS = `@lancedb/lancedb ${VERSION} (embedded, local disk). One table,
   `SQL contains_tokens() was NOT used: lance-index 14.0.2 (scalar/inverted.rs can_accelerate_queries) uses the FTS index for it only when max_token_length is None, ` +
   `and the Node 0.41 binding cannot set None (nodejs/src/index.rs: a missing value keeps the default Some(40)), so it is a full scan. ` +
   `Q6 not supported (no grouped sum in the OSS Node query API: the only way is to read every span's tokens into JS). Q7 client_side: 3 engine calls, set intersection in JS. ` +
-  `Durability: OS-buffered (see durability_note). disk_bytes = du -sk of the table directory (allocated blocks).`;
+  `Durability: OS-buffered (see durability_note). Disk: the three sizes of bench/fair-disk.mjs over the whole database folder; legacy disk_bytes = du -sk of the table folder (allocated blocks).`;
 
 if (mode === 'ingest') {
-  fs.rmSync(dbDir, { recursive: true, force: true });
-  fs.mkdirSync(dbDir, { recursive: true });
+  // The store is new: run.sh made it in a fresh run root (bench/lane.sh); nothing here deletes a folder.
   const t0 = process.hrtime.bigint();
   const db = await lancedb.connect(dbDir);
   const tbl = await db.createEmptyTable('spans', schema);
@@ -91,8 +104,18 @@ if (mode === 'ingest') {
   }
   // live = stats().totalBytes: data + index files of the current version, read from the manifest (TableStatistics in the 0.41 typings);
   // store = file lengths of the whole table directory (plus manifests, transaction files; old versions were cleaned up above).
-  const live = stats.totalBytes, store = pathBytes(tableDir);
-  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, live, store, adds, fragments: stats.fragmentStats.numFragments, indices }));
+  // L: stats().totalBytes is a figure of the manifest, a PROXY (exact: false): in 0.41 it adds data, overlay and index sizes
+  // but not deletion files or files without a recorded size (rust/lancedb/src/table.rs at v0.41.0). A fresh load with no
+  // delete has no deletion file: that is checked here, not assumed. W and A are the WHOLE database folder.
+  const deletions = path.join(tableDir, '_deletions');
+  const deletionFiles = fs.existsSync(deletions) ? fs.readdirSync(deletions).length : 0;
+  tbl.close();
+  db.close();
+  // The disk is measured at rest, by `rest` once this process has exited (bench/fair-disk.mjs).
+  const rest = restPlan({ roots: [dbDir], rules: RULES.lancedb,
+    published: { bytes: stats.totalBytes, exact: false, method: 'table.stats().totalBytes after the load: the sizes the current manifest records for data, overlay and index files (not deletion files, not files without a recorded size)',
+      cross_check: { deletion_files: deletionFiles, fragments: stats.fragmentStats.numFragments } } });
+  fs.writeFileSync(ingestFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid, adds, fragments: stats.fragmentStats.numFragments, indices, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), adds, fragments: stats.fragmentStats.numFragments, indices }));
   process.exit(0);
 }
@@ -135,7 +158,8 @@ const Q = {
     let chars = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
-      const r = await tbl.query().where(`traceId = ${q(t.traceId)}`).toArray();
+      // toArray() gives lazy Arrow row proxies: toJSON() decodes every field into a plain object inside the timer.
+      const r = (await tbl.query().where(`traceId = ${q(t.traceId)}`).toArray()).map(x => x.toJSON());
       for (const x of r) chars += x.input.length + x.output.length;
       times.push(ms(t0));
       got.push(r);
@@ -182,8 +206,8 @@ const queries = await runQueries(Q, {
 });
 const ing = JSON.parse(fs.readFileSync(ingestFile, 'utf8'));
 fs.writeFileSync(resultFile, JSON.stringify({
-  engine: 'lancedb', variant, profile, version: VERSION, settings: SETTINGS,
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  engine: 'lancedb', variant, profile, version: VERSION, settings: SETTINGS, packages: { '@lancedb/lancedb': VERSION, 'apache-arrow': ARROW },
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: 'OS-buffered',
     durability_note: 'table.add() returns after an atomic commit of a new table version (https://docs.lancedb.com/oss/v0-41-0/basics/guarantees.md); the docs say nothing about fsync. ' +
@@ -192,11 +216,11 @@ fs.writeFileSync(resultFile, JSON.stringify({
       'So an acknowledged write survives a crash of the process, not of the machine. No setting to turn fsync on was found in the 0.41 Node API.',
     caches_off: 'nothing to turn off: no answer or intermediate-result cache in LanceDB OSS 0.41 Embedded (none in the docs or in the Node typings; connect() has only the deprecated indexCacheSize). ' +
       'The session index and metadata caches stay on (warm runs), as for every engine.',
-    disk_live_bytes: ing.live, disk_store_bytes: ing.store,
-    disk_note: 'live = table.stats().totalBytes after the load: data and index files of the current version, read from the manifest (file lengths). ' +
-      'store = file lengths of the whole table directory (live + manifests, transaction files); old versions were removed by optimize({cleanupOlderThan: now}) in the load, so no history is kept. ' +
-      'disk_bytes (old number) = du -sk of the table directory, allocated blocks.',
+    caches_checked: 'nothing to read back: LanceDB OSS embedded has no answer or intermediate-result cache setting (connect() options and the Node typings checked for the version in packages)',
+    disk: diskFields([ing.snap, snapshot({ phase: 'after-queries', roots: [dbDir], rules: RULES.lancedb, published: { bytes: null, reason: 'not measured after the queries' } })],
+      { bytes: ing.disk, note: 'du -sk of the table folder spans.lance only (allocated blocks), after the load' }),
   }),
+  ...runtimeFields({ ingest_peak_rss_bytes: ing.ingest_peak_rss_bytes }),
   adds: ing.adds, fragments: ing.fragments, indices: ing.indices, queries,
 }, null, 1));
 console.log('wrote', resultFile);

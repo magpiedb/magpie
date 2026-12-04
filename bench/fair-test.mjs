@@ -3,13 +3,44 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import * as fair from './fair.mjs';
+import * as disk from './fair-disk.mjs';
+import * as step from './fair-step.mjs';
+import * as manifest from './fair-manifest.mjs';
 
 let failed = 0;
 const expect = (cond, what) => {
   console.log(cond ? 'pass' : 'FAIL', what);
   if (!cond) failed++;
+};
+
+// Review TB1: this suite writes and deletes only inside temp trees it made. A test that runs a real harness script runs
+// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, data/ and node_modules/ linked in), never in this
+// checkout, where other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed
+// before the suite must still be there, the same inode, at its end.
+const BENCH = import.meta.dirname;
+const realData = () => fs.readdirSync(BENCH).flatMap(h => {
+  const d = path.join(BENCH, h, '.data');
+  return fs.existsSync(d) ? fs.readdirSync(d).map(n => `${path.join(d, n)}@${fs.lstatSync(path.join(d, n)).ino}`) : [];
+});
+const realBefore = realData();
+const sandbox = () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb1-'));
+  const tree = path.join(base, 'tree'), foreign = path.join(base, 'foreign');
+  fs.mkdirSync(foreign);
+  fs.writeFileSync(path.join(foreign, 'sentinel'), 'not this test\'s tree'); // outside the tree: must survive its cleanup
+  fs.cpSync(BENCH, path.join(tree, 'bench'), { recursive: true, filter: s => !/\/(\.data|target|\.venv|node_modules)$/.test(s) });
+  for (const n of ['data', 'node_modules']) fs.symlinkSync(path.join(BENCH, '..', n), path.join(tree, n));
+  return {
+    bench: path.join(tree, 'bench'),
+    done(what) {
+      fs.rmSync(tree, { recursive: true, force: true });
+      expect(fs.existsSync(path.join(foreign, 'sentinel')), `TB1: ${what}: the test's cleanup removed its own tree and nothing outside it`);
+      fs.rmSync(base, { recursive: true, force: true });
+    },
+  };
 };
 
 // A data dir with one Q4 trace of one span.
@@ -152,6 +183,682 @@ expect(exitWith(noQ5) === 1, 'exitOnWrong: a missing query exits 1');
   expect(!n.includes('PRIVTEXT') && n.includes('CONFIG_ERROR'), 'errorNote: a fixed code, no raw text');
 }
 
+// An at-rest snapshot made the only way there is: `rest` on a state file whose load process has exited (a short child).
+const deadPid = () => spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout.trim() | 0;
+const restOf = (store, published, rules = []) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rest-')), st = path.join(d, 'state.json');
+  fs.writeFileSync(st, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], rules, published }) }));
+  try { return disk.rest(st); } finally { fs.rmSync(d, { recursive: true, force: true }); }
+};
+
+// ---- The disk contract (bench/fair-disk.mjs): three sizes, never a coerced 0, every inode once, links checked. ----
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-disk-'));
+  const store = path.join(root, 'store');
+  fs.mkdirSync(path.join(store, 'wal'), { recursive: true });
+  fs.writeFileSync(path.join(store, 'seg.store'), Buffer.alloc(10_000));
+  fs.writeFileSync(path.join(store, 'meta.json'), Buffer.alloc(100));
+  fs.writeFileSync(path.join(store, 'wal', '1.log'), Buffer.alloc(3_000));
+  fs.linkSync(path.join(store, 'seg.store'), path.join(store, 'seg.hardlink')); // the same inode twice
+  fs.symlinkSync('seg.store', path.join(store, 'inside.link')); // a link to a file inside the root
+  const rules = [[/^wal\//, 'wal'], [/meta\.json$/, 'metadata'], [/./, 'data']];
+  const pub = { bytes: 10_000, exact: true, method: 'the named segment file' };
+  const snap = disk.snapshot({ phase: 'after-queries', roots: [store], rules, published: pub });
+  expect(snap.complete && snap.folder_file_bytes.bytes === 13_100, `disk: W counts every file once by inode, symlinks not followed (got ${snap.folder_file_bytes.bytes}, want 13100)`);
+  expect(snap.folder_file_bytes.hard_links_counted_once === 1 && snap.folder_file_bytes.symlinks === 1, 'disk: the hard link and the symlink are counted, not added');
+  expect(snap.folder_file_bytes.by_kind.wal?.bytes === 3_000 && snap.folder_file_bytes.by_kind.metadata?.bytes === 100 && snap.folder_file_bytes.by_kind.data?.bytes === 10_000,
+    `disk: the breakdown by kind (got ${JSON.stringify(snap.folder_file_bytes.by_kind)})`);
+  expect(Number.isInteger(snap.folder_allocated_bytes.bytes) && snap.folder_allocated_bytes.bytes > 0, 'disk: A is du of the same roots');
+  expect(snap.published_file_bytes.bytes === 10_000 && snap.published_file_bytes.exact === true, 'disk: L is the given published size with its exact flag');
+  // The old helper counted the hard link twice: the contract must not.
+  expect(fair.pathBytes(store) !== snap.folder_file_bytes.bytes, 'disk: the legacy pathBytes differs (it counts a hard link twice): it is no longer a fair size');
+
+  const throws = f => { try { f(); return false; } catch { return true; } };
+  expect(throws(() => disk.snapshot({ phase: 'after-queries', roots: [path.join(root, 'gone')], published: pub })), 'disk: a missing root is an error, never 0 bytes');
+  expect(throws(() => disk.snapshot({ phase: 'after-queries', roots: [store], published: { bytes: null } })), 'disk: a null published size needs its reason');
+  expect(throws(() => disk.snapshot({ phase: 'after-queries', roots: [store], published: { bytes: 5, method: 'x' } })), 'disk: a published size needs its exact flag');
+  expect(throws(() => disk.snapshot({ phase: 'after-queries', roots: [store], published: { bytes: -1, exact: true, method: 'x' } })), 'disk: a negative size is refused');
+  expect(throws(() => disk.snapshot({ phase: 'before', roots: [store], published: pub })), 'disk: an unknown phase is refused');
+  const over = disk.snapshot({ phase: 'after-queries', roots: [store], published: { bytes: 1e9, exact: false, method: 'an API figure' } });
+  expect(!over.complete && over.problems.includes('PUBLISHED_OVER_FOLDER'), 'disk: a live size over the folder size means the roots miss files: incomplete');
+
+  // A link out of the roots, or to nothing: the inventory is incomplete and W and A are null, not a smaller number.
+  const outside = path.join(root, 'outside.bin');
+  fs.writeFileSync(outside, Buffer.alloc(50_000));
+  fs.symlinkSync(outside, path.join(store, 'out.link'));
+  const ext = disk.snapshot({ phase: 'after-queries', roots: [store], rules, published: pub });
+  expect(!ext.complete && ext.problems.includes('EXTERNAL_LINK') && ext.folder_file_bytes.bytes === null && ext.folder_allocated_bytes.bytes === null,
+    `disk: a link to storage outside the roots makes the inventory incomplete (got ${JSON.stringify(ext.problems)}, W ${ext.folder_file_bytes.bytes})`);
+  expect(fair.pathBytes(store) > 0, 'disk: the legacy pathBytes would have counted that store silently (the link as 0)');
+  fs.unlinkSync(path.join(store, 'out.link')); // rmSync of Node 24 leaves a dangling symlink in place
+  fs.symlinkSync(path.join(store, 'no-such-file'), path.join(store, 'dangling.link'));
+  expect(disk.snapshot({ phase: 'after-queries', roots: [store], published: pub }).problems.includes('DANGLING_LINK'), 'disk: a dangling link makes the inventory incomplete');
+  fs.unlinkSync(path.join(store, 'dangling.link'));
+  // A link written inside a container names a container path: with the map it resolves inside the roots.
+  fs.symlinkSync('/var/lib/engine/seg.store', path.join(store, 'container.link'));
+  expect(!disk.snapshot({ phase: 'after-queries', roots: [store], published: pub }).complete, 'disk: a container path without its map does not resolve');
+  expect(disk.snapshot({ phase: 'after-queries', roots: [store], published: pub, linkMap: [['/var/lib/engine', store]] }).complete, 'disk: a container path with its map resolves inside the roots');
+  fs.unlinkSync(path.join(store, 'container.link'));
+
+  // namedFiles: a file the manifest names that is missing is an error; each inode once.
+  expect(disk.namedFiles([path.join(store, 'seg.store'), path.join(store, 'seg.hardlink')]).bytes === 10_000, 'disk: namedFiles counts an inode once');
+  expect(throws(() => disk.namedFiles([path.join(store, 'missing.seg')])), 'disk: namedFiles refuses a missing named file');
+
+  // diskFields and fairFields: the at-rest snapshot first (made only by `rest`), the sizes only in the snapshots, the
+  // legacy number labelled, the old mixed fields refused.
+  const after = disk.snapshot({ phase: 'after-queries', roots: [store], published: { bytes: null, reason: 'not measured' } });
+  const atRestSnap = restOf(store, pub);
+  const f = atRestSnap && disk.diskFields([atRestSnap, after], { bytes: 123, note: 'what it counted' });
+  expect(f?.disk_contract === disk.DISK_CONTRACT && f.disk_inventory.snapshots[0].folder_file_bytes.bytes === 13_100 && f.disk_bytes === 123 && f.disk_bytes_legacy.startsWith('LEGACY'),
+    '[new API] diskFields: the headline is the at-rest snapshot; disk_bytes is labelled legacy');
+  expect(f && !('folder_file_bytes' in f) && !('published_file_bytes' in f), '[new API] diskFields: the sizes are only in the snapshot (one source)');
+  expect(throws(() => disk.diskFields([after, atRestSnap], { bytes: 1, note: 'x' })), 'diskFields: the first snapshot must be the at-rest one');
+  expect(throws(() => disk.diskFields([atRestSnap], { bytes: 1, note: 'x' })), 'diskFields: the after-queries snapshot is required');
+  expect(throws(() => disk.diskFields([atRestSnap, after], { bytes: 1 })), 'diskFields: the legacy number needs its note');
+  const base = { durability: 'RAM', durability_note: '', caches_off: '', caches_checked: 'none' };
+  expect(throws(() => fair.fairFields({ ...base, disk: f, disk_live_bytes: 1 })), 'fairFields: the old disk_live_bytes is refused');
+  expect(throws(() => fair.fairFields({ ...base, disk_store_bytes: 1, disk_note: 'x' })), 'fairFields: the old disk_store_bytes / disk_note are refused');
+  expect(throws(() => fair.fairFields({ ...base, disk: { disk_bytes: 1 } })), 'fairFields: disk must come from diskFields');
+  expect(throws(() => fair.fairFields({ ...base, caches_checked: undefined, disk: f })), 'fairFields: caches_checked is required');
+  expect(f && fair.fairFields({ ...base, disk: f }).disk_inventory?.snapshots.length === 2, '[new API] fairFields: the disk fields are in the result');
+
+  // The CLI the Rust and Python harnesses call gives the same snapshot.
+  const cli = spawnSync(process.execPath, [path.join(import.meta.dirname, 'fair-disk.mjs'), 'snapshot', 'tantivy', 'after-queries', JSON.stringify(pub), store], { encoding: 'utf8' });
+  const cs = cli.status === 0 ? JSON.parse(cli.stdout) : null;
+  expect(cs?.folder_file_bytes.bytes === 13_100 && cs.folder_file_bytes.by_kind.metadata?.bytes === 100, `disk CLI: the same walk (status ${cli.status})`);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+// checkSettings: the query process stops before any timed query when a cache setting is not the one asked for.
+{
+  let threw = false;
+  try { fair.checkSettings({ use_query_cache: 0 }, { use_query_cache: '1' }, 'test'); } catch { threw = true; }
+  expect(threw, 'checkSettings: a cache still on stops the harness');
+  threw = false;
+  try { fair.checkSettings({ use_query_cache: 0 }, {}, 'test'); } catch { threw = true; }
+  expect(threw, 'checkSettings: a setting that was not read back stops the harness');
+  expect(JSON.stringify(fair.checkSettings({ a: 0 }, { a: '0', b: 2 }, 't')) === '{"a":"0"}', 'checkSettings: returns the values read back');
+}
+
+// ---- One step in its own process group (bench/fair-step.mjs): nothing it started may outlive it. ----
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-step-'));
+  const out = path.join(tmp, 'out.log');
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const pidOf = f => Number(fs.readFileSync(path.join(tmp, f), 'utf8'));
+  // A harness shell starts a child that ignores SIGTERM and waits for it past the limit.
+  let r = await step.runStep({ seconds: 1, out, graceMs: 1000, cmd: 'sh', args: ['-c', `sh -c 'trap "" TERM; echo $$ > ${tmp}/c1; sleep 60' & wait`] });
+  expect(r.exit === 124 && r.code === 'TIMEOUT' && !alive(pidOf('c1')), `fair-step: at the time limit the whole group is stopped, a child that ignores SIGTERM too (exit ${r.exit}, child alive ${alive(pidOf('c1'))})`);
+  r = await step.runStep({ seconds: 30, out, graceMs: 1000, cmd: 'sh', args: ['-c', `sleep 60 & echo $! > ${tmp}/c2; exit 0`] });
+  expect(r.exit === 125 && r.code === 'LEFTOVER_PROCESSES' && r.left_behind === 1 && !alive(pidOf('c2')), `fair-step: a child left behind is a failure and is stopped (exit ${r.exit})`);
+  r = await step.runStep({ seconds: 30, out, cmd: 'sh', args: ['-c', 'echo hello; exit 3'] });
+  expect(r.exit === 3 && r.code === 'EXIT_3' && fs.readFileSync(out, 'utf8').includes('hello'), 'fair-step: the exit status and the output of the command are kept');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// ---- The manifest (bench/fair-manifest.mjs): fail-closed, fixed codes, no text. ----
+// The tests below run on this tree and on 6d0b7a3 (the commit the third review read): a CONTROL passes on both; a test
+// marked [red on 6d0b7a3] fails there because of the defect it names, through the same public call, never because a
+// symbol is missing. Tests marked [new API] check a new mechanism and are not claimed as failing-first evidence. Labels
+// [red on 3d3475f] are the second review's: they failed on 3d3475f (that comparison is in the commit that added them).
+const HEAD = 'at-rest';
+const EXTRA = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23'];
+const LANE = { SERVER_MEM: '6g', SERVER_CPUS: '8' };
+const SERVER_H = ['clickhouse', 'quickwit', 'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve'];
+// The cache evidence each harness writes (the shapes of its code), complete.
+const CACHE_FIX = {
+  magpie: 'nothing to read back: no answer cache exists in magpiedb', tantivy: 'nothing to read back: no answer cache', lancedb: 'nothing to read back: no answer cache',
+  sqlite: { note: 'n', cache_size: -262144, mmap_size: 0 }, duckdb: { note: 'n', access_mode: 'read_only' }, chdb: { use_query_cache: 0, use_query_condition_cache: 0 },
+  clickhouse: { settings_before_queries: { use_query_cache: '0', use_query_condition_cache: '0' }, events_after_queries: { QueryCacheHits: 0, QueryCacheMisses: 0, QueryConditionCacheHits: 0, QueryConditionCacheMisses: 0 } },
+  quickwit: { config_before_queries: { partial_request_cache_capacity: 0, predicate_cache_capacity: 0 }, cache_hits_after_queries: 0, counters_after_queries: [] },
+  greptimedb: { 'region_engine.mito.selector_result_cache_size': 0, 'region_engine.mito.range_result_cache_size': 0, 'region_engine.mito.prefilter_result_cache_size': 0, 'region_engine.mito.index.result_cache_size': 0 },
+  postgres: { statement: 's', pg_settings: { shared_buffers: '1536MB', effective_cache_size: '4608MB', work_mem: '64MB', maintenance_work_mem: '1GB', max_wal_size: '8GB' } },
+  paradedb: { statement: 's', pg_settings: { shared_buffers: '1536MB', effective_cache_size: '4608MB', work_mem: '64MB', maintenance_work_mem: '1GB', max_wal_size: '8GB' }, paradedb_settings: { 'paradedb.enable_custom_scan': 'on' } },
+  elasticsearch: { index_settings: { 'index.requests.cache.enable': 'false', 'index.queries.cache.enabled': 'false' }, counters_before_queries: { request_cache_hits: 0, query_cache_hits: 0 }, counters_after_queries: { request_cache_hits: 0, query_cache_hits: 0 } },
+  doris: { enable_sql_cache: 'false', enable_query_cache: 'false', enable_condition_cache: 'false', enable_inverted_index_query_cache: 'false' },
+  openobserve: { server: { streaming_aggregation_enabled: false }, counters_before_queries: { result_cache_items: 0, aggregation_cache_items: 0, inverted_index_result_cache_files: 0 },
+    counters_after_queries: { result_cache_items: 0, aggregation_cache_items: 0, inverted_index_result_cache_files: 0 },
+    container_env: { ZO_RESULT_CACHE_ENABLED: 'false', ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED: 'false', ZO_FEATURE_QUERY_STREAMING_AGGS: 'false' } },
+};
+// What `rest` records for a server that it stopped cleanly (review TB3).
+const CLEAN_STOP = { running_before_stop: true, exit_code: 0, oom_killed: false, error: '', stop_ms: 1200, stop_timeout_s: 300 };
+const snapFix = (phase, server) => ({ phase, complete: true, problems: [], folder_file_bytes: { bytes: 10 }, folder_allocated_bytes: { bytes: 12 },
+  published_file_bytes: { bytes: 8, exact: true, method: 'named files' },
+  ...(phase === HEAD ? { lifecycle: { load_process: 'exited', load_pid: 1, server: server ? 'stopped' : 'none', ...(server ? { container: 'cid1', shutdown: { ...CLEAN_STOP } } : {}) } } : {}) });
+// The versions of the pinned plan (review TM2); 6d0b7a3 has no plannedVersions, so the same object is written here.
+const PINNED = manifest.plannedVersions?.('pinned') ?? { images: { postgres: 'postgres:18.7' } };
+// A COMPLETE valid result of a harness, as this tree's contract asks (6d0b7a3's needs a subset, plus its top-level sizes,
+// which are given equal to the snapshot).
+const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
+  const server = SERVER_H.includes(harness);
+  return {
+    engine: harness, profile: 'p', variant: 'v',
+    queries: Object.fromEntries([...fair.QUERY_IDS, ...(harness === 'magpie' ? EXTRA : [])].map(id => [id, { ok: true, status: 'ok', cold_ms: 1, warm_ms: [1, 1, 1, 1, 1, 1, 1] }])),
+    ...(harness === 'magpie' ? { runs_per_query: 8, runs_per_query_extra: 8 } : {}),
+    ingest_seconds: 1.5, ingest_spans_per_sec: 1, raw_bytes: 100,
+    disk_contract: disk.DISK_CONTRACT, folder_file_bytes: 10, folder_allocated_bytes: 12, published_file_bytes: 8, published_exact: true,
+    disk_inventory: { contract: disk.DISK_CONTRACT, headline_phase: HEAD, snapshots: [snapFix(HEAD, server), snapFix('after-queries', server)] },
+    durability: 'RAM', durability_note: 'the tier and its call', caches_checked: structuredClone(CACHE_FIX[harness]),
+    ...(harness === 'lancedb' ? { packages: { '@lancedb/lancedb': PINNED.lancedb } } : {}),
+    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x', repo_digests: ['img@sha256:y'],
+      memory_bytes: 6442450944, memory_swap_bytes: 6442450944, nano_cpus: 8e9, docker_vm: { id: 'D1' } } }
+      : { memory: { ingest_peak_rss_bytes: 1, query_peak_rss_bytes: 1 } },
+    fair_run: { run_id: run, config_sha256: config },
+  };
+};
+const ctx = (extra = {}) => ({ profile: 'p', variant: 'v', needles: [], run_id: 'R', config_sha256: 'C', raw_bytes: 100, lane: LANE, ...extra });
+const codesOf = (r, h, c = ctx()) => { try { return manifest.checkResult(r, h, c); } catch (e) { return [`THREW ${e.message}`]; } };
+const throwsAny = f => { try { f(); return false; } catch { return true; } };
+{
+  for (const h of Object.keys(CACHE_FIX).filter(x => x !== 'doris')) // Doris: no clean stop exists (TB3), see below
+    expect(codesOf(valid(h), h, ctx({ versions: PINNED })).length === 0, `CONTROL manifest: a complete ${h} result passes (got ${codesOf(valid(h), h, ctx({ versions: PINNED }))})`);
+  const r1 = valid(); delete r1.queries.Q5;
+  expect(codesOf(r1, 'sqlite').includes('QUERY_Q5_MISSING'), 'CONTROL manifest: a missing query is a code');
+  const r2 = valid('lancedb'); r2.queries.Q6 = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [] };
+  expect(codesOf(r2, 'lancedb').length === 0, 'CONTROL manifest: LanceDB Q6 is the one declared unsupported query');
+  const r2b = valid(); r2b.queries.Q6 = { ok: false, status: 'unsupported' };
+  expect(codesOf(r2b, 'sqlite').includes('UNSUPPORTED_NOT_ALLOWED_Q6'), 'CONTROL manifest: any other unsupported query fails');
+  const r3 = valid('magpie'); r3.queries.Q12 = { ok: false, status: 'fail' };
+  expect(codesOf(r3, 'magpie').includes('QUERY_Q12_FAIL'), 'CONTROL manifest: a failed extra query fails');
+  const r4 = valid(); delete r4.disk_contract;
+  expect(codesOf(r4, 'sqlite').includes('NO_DISK_CONTRACT'), 'CONTROL manifest: a result without the disk contract is refused');
+  const r7 = valid(); r7.queries.Q2.note = 'got PRIVNEEDLE';
+  expect(codesOf(r7, 'sqlite', ctx({ needles: ['PRIVNEEDLE'] })).includes('PRIVATE_TEXT'), 'CONTROL manifest: a needle of a private data set in a result file is a code');
+  const cut = (f, h = 'sqlite') => { const r = valid(h); f(r); return codesOf(r, h); };
+  expect(cut(r => { delete r.queries.Q3.cold_ms; }).includes('QUERY_Q3_TIMES'), 'CONTROL B5: a query with no cold time is refused');
+  expect(cut(r => { r.runs_per_query = 2; r.runs_per_query_extra = 2; }, 'magpie').includes('REDUCED_RUNS'), 'CONTROL B5: a Magpie run with 2 repetitions is refused');
+  expect(cut(r => { r.fair_run.run_id = 'OLD'; }).includes('STALE_RESULT'), 'CONTROL B4: a result of another run is refused');
+}
+
+// RB3: a gate that accepts no evidence is no gate.
+{
+  const cut = (f, h = 'sqlite', c = ctx()) => { const r = valid(h); f(r); return codesOf(r, h, c); };
+  expect(cut(r => { r.caches_checked.counters_before_queries = {}; r.caches_checked.counters_after_queries = {}; delete r.caches_checked.container_env; }, 'openobserve').includes('NO_CACHE_EVIDENCE'),
+    '[red on 3d3475f] RB3: OpenObserve cache evidence of EMPTY counter objects and no container env is refused');
+  expect(cut(r => { delete r.caches_checked.events_after_queries.QueryCacheHits; }, 'clickhouse').includes('NO_CACHE_EVIDENCE'), 'CONTROL RB3: ClickHouse evidence without one of its four cache events is refused');
+  expect(cut(r => { r.caches_checked = { pg_settings: {} }; }, 'postgres').includes('NO_CACHE_EVIDENCE'), 'CONTROL RB3: Postgres evidence of an empty pg_settings object is refused');
+  expect(cut(r => { delete r.ingest_seconds; }).includes('NO_INGEST_TIME'), '[red on 3d3475f] RB3: a result without its ingest time is refused');
+  expect(cut(r => { r.raw_bytes = 99; }).includes('RAW_BYTES'), '[red on 3d3475f] RB3: raw bytes that are not those of the hashed input are refused');
+  expect(cut(r => { delete r.runtime.container.memory_bytes; }, 'clickhouse').includes('NO_RUNTIME'), '[red on 3d3475f] RB3: a server result without the memory limit Docker applied is refused');
+  expect(cut(r => { r.runtime.container.nano_cpus = 4e9; }, 'clickhouse').includes('NO_RUNTIME'), '[red on 3d3475f] RB3: a server result whose CPU limit is not the lane\'s is refused');
+  expect(cut(r => { r.folder_file_bytes = 999; r.published_file_bytes = 999; }).includes('HEADLINE_MISMATCH'), '[red on 3d3475f] RB3: top-level sizes that differ from the snapshot are refused');
+  // RB2 (identity): a result for another variant (MAGPIE_MASK makes "<variant>+mask") or engine or profile is refused.
+  expect(cut(r => { r.variant = 'v+mask'; }, 'magpie').includes('IDENTITY'), '[red on 3d3475f] RB2: a result whose variant is not the planned one (+mask) is refused');
+  expect(cut(r => { r.engine = 'duckdb'; }).includes('IDENTITY'), '[red on 3d3475f] RB2: a result of another engine under the step is refused');
+  expect(cut(r => { r.profile = 'other'; }).includes('IDENTITY'), '[red on 3d3475f] RB2: a result of another profile is refused');
+  // RB5 (lifecycle): the headline needs the at-rest record (load process exited, server stopped), not only a phase name.
+  expect(cut(r => { delete r.disk_inventory.snapshots[0].lifecycle; }).includes('DISK_PHASES'), '[red on 3d3475f] RB5: a headline snapshot without its lifecycle record is refused');
+  expect(cut(r => { r.disk_inventory.snapshots[0].lifecycle.server = 'running'; }, 'clickhouse').includes('DISK_PHASES'), '[red on 3d3475f] RB5: a server measured while it runs is refused');
+  // TB3: only a clean shutdown is the common at-rest state.
+  const stop = (h, d) => cut(r => { Object.assign(r.disk_inventory.snapshots[0].lifecycle.shutdown, d); }, h).includes('UNCLEAN_SHUTDOWN');
+  expect(stop('clickhouse', { exit_code: 137 }), '[red on 6d0b7a3] TB3: a server killed at the end of the stop time (exit 137) is refused');
+  expect(stop('clickhouse', { oom_killed: true }), '[red on 6d0b7a3] TB3: an OOM-killed server is refused');
+  expect(stop('clickhouse', { running_before_stop: false, exit_code: 0 }), '[red on 6d0b7a3] TB3: a server that had already exited before the stop is refused');
+  expect(stop('clickhouse', { stop_ms: 300_000 }), '[red on 6d0b7a3] TB3: a stop that took the whole stop time is refused');
+  expect(cut(r => { delete r.disk_inventory.snapshots[0].lifecycle.shutdown; }, 'clickhouse').includes('UNCLEAN_SHUTDOWN'), '[red on 6d0b7a3] TB3: a server result without its shutdown record is refused');
+  expect(!stop('elasticsearch', { exit_code: 143 }) && stop('postgres', { exit_code: 143 }), '[new API] TB3: 143 is clean only for the JVM of Elasticsearch');
+  expect(stop('doris', {}), '[new API] TB3: no Doris stop is clean (its image stops FE and BE with SIGKILL)');
+  // TM1: the container record names the Docker daemon.
+  expect(cut(r => { delete r.runtime.container.docker_vm; }, 'clickhouse').includes('NO_RUNTIME'), '[red on 6d0b7a3] TM1: a server result without the id of its Docker daemon is refused');
+  // TM2: the image or package version is the plan's.
+  const ver = (h, f) => cut(f, h, ctx({ versions: PINNED })).includes('VERSION_NOT_PLANNED');
+  expect(ver('postgres', r => { r.runtime.container.image_ref = 'postgres:17'; }), '[red on 6d0b7a3] TM2: a Postgres result of an image the pinned plan did not choose is refused');
+  expect(ver('lancedb', r => { r.packages['@lancedb/lancedb'] = '0.1.0'; }), '[red on 6d0b7a3] TM2: a LanceDB result of a package the pinned plan did not choose is refused');
+}
+
+// The report reads the sizes from the snapshot, one source (RB3).
+{
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-report-rb3-'));
+  const r = { ...valid(), engine: 'x', variant: 'one', profile: 'p', raw_bytes: 10, disk_bytes: 1 };
+  r.folder_file_bytes = 999; // a top-level copy that differs from the snapshot (W = 10)
+  fs.writeFileSync(path.join(rdir, 'a.json'), JSON.stringify(r));
+  const out = spawnSync(process.execPath, [path.join(import.meta.dirname, 'report.mjs'), 'p'], { env: { ...process.env, RESULTS: rdir }, encoding: 'utf8' }).stdout;
+  const head = out.split('\n').find(l => l.startsWith('| engine'))?.split('|').map(c => c.trim()) ?? [];
+  const row = out.split('\n').find(l => l.startsWith('| x/one |'))?.split('|').map(c => c.trim()) ?? [];
+  expect(row[head.indexOf('files / raw')] === '1.00', `[red on 3d3475f] RB3: report.mjs prints W from the snapshot (10/10), not a top-level copy (got ${row[head.indexOf('files / raw')]})`);
+  fs.rmSync(rdir, { recursive: true, force: true });
+}
+
+// finish: every planned step must have run, exited 0 and written a passing result file OF THIS RUN, and every runner
+// check the plan needs must be recorded and passed (RB3).
+const checksOf = (steps, code = 'OK') => steps.flatMap(st => [{ step: `containers:${st}`, run_id: 'R', code }, { step: `root:${st}`, run_id: 'R', code }]);
+const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts = { checkConfig: false } }) => {
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-manifest-'));
+  fs.writeFileSync(path.join(rdir, 'manifest-p.json'), JSON.stringify({ contract: 'fair-manifest-1', profile: 'p', private: false, run_id: 'R', config_sha256: 'C',
+    inputs: { 'spans.ndjson': { bytes: 100 } }, required_inputs: [], server_lane: LANE, versions: PINNED, planned, ...manifestExtra }));
+  fs.writeFileSync(path.join(rdir, 'steps-p.ndjson'), records.map(x => JSON.stringify(x)).join('\n') + '\n');
+  for (const [f, r] of Object.entries(results)) fs.writeFileSync(path.join(rdir, f), JSON.stringify(r));
+  const env = process.env.FAIR_PART;
+  delete process.env.FAIR_PART;
+  let m = null;
+  try { m = manifest.finish('p', rdir, { checkConfig: false, dataDir: rdir, ...opts }); } catch (e) { m = { error: e.message }; }
+  if (env != null) process.env.FAIR_PART = env;
+  fs.rmSync(rdir, { recursive: true, force: true });
+  return m;
+};
+{
+  const ok = { step: 'sqlite:v', run_id: 'R', exit: 0, code: 'OK' };
+  const res = { 'sqlite-v-p.json': valid('sqlite') };
+  const noInput = { inputs: {} };
+  const clean = finishWith({ planned: ['sqlite:v'], records: [ok, ...checksOf(['sqlite:v'])], results: res, manifestExtra: noInput });
+  expect(clean?.summary?.publishable === true, `CONTROL manifest: a complete run with its runner checks is publishable (got ${JSON.stringify(clean?.summary ?? clean)})`);
+  const none = finishWith({ planned: ['sqlite:v'], records: [ok], results: res, manifestExtra: noInput });
+  expect(none?.summary?.publishable === false, '[red on 3d3475f] RB3: a run with NO runner-check records is not publishable');
+  const failedCheck = finishWith({ planned: ['sqlite:v'], records: [ok, ...checksOf(['sqlite:v'], 'CLEANUP_FAILED')], results: res, manifestExtra: noInput });
+  expect(failedCheck?.summary?.publishable === false, 'CONTROL B3: a failed runner check makes the run not publishable');
+  const m = finishWith({ planned: ['sqlite:v', 'duckdb:b', 'tantivy:c'],
+    records: [ok, { step: 'duckdb:b', run_id: 'R', exit: 124, code: 'TIMEOUT' }, { step: 'tantivy:c', run_id: 'OLD', exit: 0, code: 'OK' }, ...checksOf(['sqlite:v', 'duckdb:b', 'tantivy:c'])],
+    results: res, manifestExtra: noInput });
+  const codes = Object.fromEntries((m?.steps ?? []).map(st => [st.step, st.codes]));
+  expect(codes['duckdb:b']?.includes('TIMEOUT') && codes['duckdb:b']?.includes('MISSING_RESULT') && codes['tantivy:c']?.includes('NOT_RUN') && m?.summary.publishable === false,
+    `CONTROL manifest: a time-out and a record of another run are failures (got ${JSON.stringify(codes)})`);
+  const stale = finishWith({ planned: ['sqlite:v'], records: [ok, ...checksOf(['sqlite:v'])], results: { 'sqlite-v-p.json': valid('sqlite', { run: 'OLD' }) }, manifestExtra: noInput });
+  expect(stale?.summary?.publishable === false, 'CONTROL B4: an old result under a new, successful step record is refused');
+}
+
+// ---- Shell code, with a fake docker on PATH (no Docker is started). ----
+const fakeDocker = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-fakedocker-'));
+fs.writeFileSync(path.join(fakeDocker, 'docker'), `#!/usr/bin/env node
+const fs = require('fs');
+const S = process.env.FAKE_DOCKER_STATE, st = JSON.parse(fs.readFileSync(S, 'utf8'));
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_DOCKER_LOG, JSON.stringify(args) + '\\n');
+const save = () => fs.writeFileSync(S, JSON.stringify(st));
+const find = ref => st.containers.find(c => c.id === ref || c.name === ref);
+const fmt = (f, c) => f.replace(/\\{\\{\\.Id\\}\\}/g, c.id).replace(/\\{\\{\\.State\\.Running\\}\\}/g, String(c.running))
+  .replace(/\\{\\{index \\.Config\\.Labels "([^"]+)"\\}\\}/g, (_, k) => c.labels[k] ?? '<no value>');
+const cmd = args[0];
+const opt = n => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
+if (cmd === 'run') { // creates the container (writes its id into --cidfile like docker), then fails or not
+  if (st.runFailsEarly) process.exit(125);
+  const labels = {}; args.forEach((a, i) => { if (a === '--label') { const [k, v] = args[i + 1].split('='); labels[k] = v; } });
+  const id = 'c' + String(st.containers.length + 1).padStart(63, '0');
+  st.containers.push({ id, name: opt('--name') ?? id.slice(0, 12), running: true, labels }); save();
+  if (opt('--cidfile')) fs.writeFileSync(opt('--cidfile'), id);
+  if (st.runFails) process.exit(1);
+  console.log(id); process.exit(0);
+}
+if (cmd === 'inspect') {
+  const fi = args.findIndex(a => a === '--format' || a === '-f');
+  const ref = args[args.length - 1], c = find(ref);
+  if (st.fail?.inspect || !c || fi < 0) { console.error('Error: No such object: ' + ref); process.exit(1); }
+  if (args[fi + 1] === '{{json .State}}') console.log(JSON.stringify({ Running: c.running, ExitCode: c.exitCode ?? 0, OOMKilled: !!c.oom, Error: '' }));
+  else console.log(fmt(args[fi + 1], c));
+  process.exit(0);
+}
+if (cmd === 'stop' || cmd === 'start') { // stop: the exit code of the server's own end (st.stopExit: 0 clean, 137 killed)
+  const c = find(args[args.length - 1]);
+  if (!c) process.exit(1);
+  if (cmd === 'stop' && c.running) Object.assign(c, { running: false, exitCode: st.stopExit ?? 0 });
+  if (cmd === 'start') c.running = true;
+  save(); console.log(c.id); process.exit(0);
+}
+if (cmd === 'context') { console.log(st.endpoint ?? 'unix:///fake/docker.sock'); process.exit(0); }
+if (cmd === 'info') { if (!st.daemonId) process.exit(1); console.log(st.daemonId); process.exit(0); }
+if (cmd === 'ps') {
+  if (st.fail?.ps) process.exit(1);
+  const f = opt('--filter') ?? '';
+  let cs = st.containers;
+  if (f.startsWith('label=')) { const kv = f.slice(6), i = kv.indexOf('='); cs = cs.filter(c => c.labels[kv.slice(0, i)] === kv.slice(i + 1)); }
+  if (f.startsWith('id=')) cs = cs.filter(c => c.id === f.slice(3));
+  for (const c of cs) console.log(c.id);
+  process.exit(0);
+}
+if (cmd === 'rm') {
+  let rc = 0;
+  for (const ref of args.slice(1).filter(a => !a.startsWith('-'))) {
+    const c = find(ref);
+    if (!c) { rc = 1; continue; }
+    if (!st.rmKeeps) st.containers = st.containers.filter(x => x !== c);
+  }
+  save(); process.exit(rc);
+}
+if (cmd === 'logs') process.exit(0);
+process.exit(1);
+`, { mode: 0o755 });
+const withDocker = (state, cmd, args, { env = {}, cwd } = {}) => {
+  const sf = path.join(fakeDocker, 'state.json'), lf = path.join(fakeDocker, 'calls.ndjson');
+  fs.writeFileSync(sf, JSON.stringify({ containers: [], ...state })); fs.writeFileSync(lf, '');
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: `${fakeDocker}:${process.env.PATH}`, FAKE_DOCKER_STATE: sf, FAKE_DOCKER_LOG: lf, ...env } });
+  return { status: r.status, stdout: r.stdout, state: JSON.parse(fs.readFileSync(sf, 'utf8')), calls: fs.readFileSync(lf, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) };
+};
+const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs.readdirSync(path.join(bench, h, '.data')).filter(n => n.startsWith('run-')) : []);
+
+// RM1: Quickwit's EXIT trap: cleanup runs whatever the harness's status. The real run.sh (in a sandbox copy), a docker
+// whose `run` makes the container and then fails (status 1).
+{
+  const sb = sandbox();
+  const qw = path.join(sb.bench, 'quickwit', 'run.sh');
+  const r = withDocker({ runFails: true }, 'bash', [qw, 'dev', 'default'], { env: { FAIR_RUN_ID: 'RM1TEST' } });
+  expect(r.status !== 0 && r.state.containers.length === 0,
+    `RM1: quickwit/run.sh that fails after docker made its container removes that container (status ${r.status}, left ${r.state.containers.length})`);
+  expect(runRoots(sb.bench, 'quickwit').length === 0, 'RM1: the failed quickwit run leaves no run root behind');
+  const ctl = withDocker({ runFailsEarly: true }, 'bash', [qw, 'dev', 'default'], { env: { FAIR_RUN_ID: 'RM1CTL' } });
+  expect(ctl.status !== 0 && ctl.state.containers.length === 0, 'CONTROL RM1: a docker run that makes nothing leaves nothing and fails');
+  sb.done('RM1');
+  for (const code of [0, 1]) { // the trap with status 0 and 1, in the shared lane.sh
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-trap-'));
+    const t = withDocker({}, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit ${code}`, '_', path.join(BENCH, 'lane.sh'), base]);
+    expect(t.status === code && t.state.containers.length === 0 && fs.readdirSync(path.join(base, '.data')).length === 0,
+      `RM1: fair_exit with status ${code}: the container removed by its cidfile id, the root removed, the status kept (got ${t.status}, ${t.state.containers.length} left)`);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-trap-'));
+  const t = withDocker({ rmKeeps: true }, 'bash', ['-c', `set -euo pipefail; . "$1"; fair_root_start "$2"; docker run -d --cidfile "$(lane_cidfile)" x >/dev/null; exit 0`, '_', path.join(BENCH, 'lane.sh'), base]);
+  expect(t.status === 97 && fs.readdirSync(path.join(base, '.data')).length === 1, 'RM1: a container that cannot be shown gone gives exit 97 and the root is kept (a container may still use it)');
+  fs.rmSync(base, { recursive: true, force: true });
+}
+
+// TB3: the real shutdown outcome, through the shared shell path (bench/lane.sh fair_rest, then bench/fair-disk.mjs rest)
+// with a fake docker: a clean stop; a server the stop had to kill (exit 137, as at the end of the 300 s); a server that
+// had crashed (OOM-killed) before the stop; a docker inspect that fails. The gate decides on what `rest` recorded.
+{
+  const run = (state, container) => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb3-'));
+    const store = path.join(base, 'store');
+    fs.mkdirSync(store);
+    fs.writeFileSync(path.join(store, 'f'), 'x');
+    fs.writeFileSync(`${store}.ingest.json`, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
+    const r = withDocker({ containers: [{ id: 'cidTB3', name: 'x', labels: {}, ...container }], ...state }, 'bash',
+      ['-c', '. "$1"; FAIR_STORE=$2; fair_rest "$3" cidTB3', '_', path.join(BENCH, 'lane.sh'), store, path.join(BENCH, 'sqlite')], { env: { FAIR_DOCKER_ID: '' } });
+    const snap = JSON.parse(fs.readFileSync(`${store}.ingest.json`, 'utf8')).snap;
+    fs.rmSync(base, { recursive: true, force: true });
+    const res = valid('clickhouse');
+    res.runtime.container.id = 'cidTB3';
+    if (snap) res.disk_inventory.snapshots[0].lifecycle = snap.lifecycle;
+    return { status: r.status, calls: r.calls.map(c => c[0]), codes: snap ? codesOf(res, 'clickhouse') : null };
+  };
+  const clean = run({}, { running: true });
+  expect(clean.status === 0 && clean.codes?.length === 0, `CONTROL TB3: a clean stop passes fair_rest and the gate (status ${clean.status}, codes ${clean.codes})`);
+  const killed = run({ stopExit: 137 }, { running: true });
+  expect(killed.status === 0 && killed.codes?.includes('UNCLEAN_SHUTDOWN'), `[red on 6d0b7a3] TB3: a server the stop had to kill (exit 137) is refused by the gate (codes ${killed.codes})`);
+  const crashed = run({}, { running: false, exitCode: 137, oom: true });
+  expect(crashed.codes?.includes('UNCLEAN_SHUTDOWN'), `[red on 6d0b7a3] TB3: a server that crashed (OOM) before the stop is refused by the gate (codes ${crashed.codes})`);
+  const blind = run({ fail: { inspect: true } }, { running: true });
+  expect(blind.status !== 0 && !blind.calls.includes('start'), `CONTROL TB3: a docker inspect that fails stops fair_rest before any restart (status ${blind.status})`);
+}
+
+// TM1: one Docker for the whole run. A step gets the frozen endpoint and daemon id (and the toolchain the runner built
+// with); a cleanup on another daemon is not a cleanup; bench/run-fair.sh docker_freeze resolves the endpoint once.
+{
+  const env = step.cleanEnv({ PATH: '/bin', DOCKER_HOST: 'unix:///x.sock', DOCKER_CONTEXT: 'other', FAIR_DOCKER_ID: 'D1', CARGO_HOME: '/c', RUSTUP_HOME: '/r', RUSTUP_TOOLCHAIN: 'stable' });
+  expect(env.DOCKER_HOST === 'unix:///x.sock' && env.FAIR_DOCKER_ID === 'D1', '[red on 6d0b7a3] TM1: a step gets the frozen Docker endpoint and the daemon id');
+  expect(!('DOCKER_CONTEXT' in env), 'CONTROL TM1: DOCKER_CONTEXT never reaches a step (the runner resolves it into DOCKER_HOST)');
+  expect(env.CARGO_HOME === '/c' && env.RUSTUP_HOME === '/r' && env.RUSTUP_TOOLCHAIN === 'stable', '[red on 6d0b7a3] TM1: a step gets the toolchain variables (CARGO_HOME, RUSTUP_HOME, RUSTUP_TOOLCHAIN)');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tm1-'));
+  fs.writeFileSync(path.join(root, 'cid.1'), 'cSTEP'); // the step's container, made on the run's daemon D1
+  const rm = daemonId => withDocker({ daemonId }, 'bash', ['-c', '. "$1"; lane_rm "$2"', '_', path.join(BENCH, 'lane.sh'), root], { env: { FAIR_DOCKER_ID: 'D1' } }).status;
+  expect(rm('D2') !== 0, '[red on 6d0b7a3] TM1: lane_rm on a daemon that is not the run\'s fails (an id that is not there proves nothing)');
+  expect(rm('D1') === 0, 'CONTROL TM1: lane_rm on the run\'s daemon, the container gone: OK');
+  fs.rmSync(root, { recursive: true, force: true });
+  const fn = /^docker_freeze\(\) \{[\s\S]*?^\}$/m.exec(fs.readFileSync(path.join(BENCH, 'run-fair.sh'), 'utf8'))?.[0];
+  if (fn) { // [new API]
+    const freeze = (state, env) => withDocker(state, 'sh', ['-c', `${fn}\ndocker_freeze; echo "$DOCKER_HOST|\${DOCKER_CONTEXT:-}|$FAIR_DOCKER_ID"`], { env });
+    expect(freeze({ daemonId: 'D1' }, { DOCKER_HOST: 'unix:///a', DOCKER_CONTEXT: 'b' }).status === 2, '[new API] TM1: DOCKER_HOST and DOCKER_CONTEXT both set: the run is refused');
+    const f = freeze({ daemonId: 'D1', endpoint: 'unix:///frozen.sock' }, { DOCKER_HOST: '', DOCKER_CONTEXT: 'desktop' });
+    expect(f.status === 0 && f.stdout.trim() === 'unix:///frozen.sock||D1', `[new API] TM1: the context is resolved once into DOCKER_HOST, DOCKER_CONTEXT unset, the daemon id kept (got ${f.stdout.trim()})`);
+    expect(freeze({}, { DOCKER_HOST: '', DOCKER_CONTEXT: '' }).status === 2, '[new API] TM1: no daemon to name: the run is refused');
+  }
+}
+
+// TM2: the plan's versions come from the lane, never from the calling shell.
+if (manifest.plannedVersions) { // [new API]
+  const saved = process.env.POSTGRES_IMAGE;
+  process.env.POSTGRES_IMAGE = 'postgres:17';
+  expect(manifest.plannedVersions('pinned').images.postgres === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
+  expect(manifest.plannedVersions('latest').images.postgres === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
+  if (saved === undefined) delete process.env.POSTGRES_IMAGE; else process.env.POSTGRES_IMAGE = saved;
+}
+
+// FM1: the planned LanceDB version is the lane's checked-in pin (its package.json), never the installed package: a stale
+// install must not validate itself. A sandbox copy of bench/ with its own package.json and node_modules; the pins are
+// the repo's (pinned 0.41.0, latest bench/lanes/latest 0.42.1), the installs are written by the test.
+{
+  const sb = sandbox(), tree = path.dirname(sb.bench), latest = path.join(sb.bench, 'lanes', 'latest');
+  fs.unlinkSync(path.join(tree, 'node_modules'));
+  fs.copyFileSync(path.join(BENCH, '..', 'package.json'), path.join(tree, 'package.json'));
+  const pinOf = d => JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')).dependencies['@lancedb/lancedb'];
+  const [pin, latestPin] = [pinOf(tree), pinOf(latest)];
+  const install = (d, v) => {
+    const m = path.join(d, 'node_modules', '@lancedb', 'lancedb');
+    fs.mkdirSync(m, { recursive: true });
+    fs.writeFileSync(path.join(m, 'package.json'), JSON.stringify({ name: '@lancedb/lancedb', version: v }));
+  };
+  const sm = await import(pathToFileURL(path.join(sb.bench, 'fair-manifest.mjs')).href);
+  const refused = (lane, reported) => {
+    const r = valid('lancedb');
+    r.packages['@lancedb/lancedb'] = reported;
+    return codesOf(r, 'lancedb', ctx({ versions: sm.plannedVersions(lane) })).includes('VERSION_NOT_PLANNED');
+  };
+  install(tree, latestPin); // a stale install under the pinned lane: the harness loads and reports it
+  expect(refused('pinned', latestPin), `[red on 5e288ca] FM1: pinned lane pins ${pin}, ${latestPin} installed and reported: refused`);
+  install(tree, pin);
+  expect(!refused('pinned', pin), `CONTROL FM1: pinned lane, ${pin} installed and reported: accepted`);
+  install(latest, pin);
+  expect(refused('latest', pin), `[red on 5e288ca] FM1: latest lane pins ${latestPin}, ${pin} installed and reported: refused`);
+  install(latest, latestPin);
+  expect(!refused('latest', latestPin), `CONTROL FM1: latest lane, ${latestPin} installed and reported: accepted`);
+  // A pin that is not one exact version (a range) plans no version: a plan with LanceDB is refused at begin.
+  const pkg = JSON.parse(fs.readFileSync(path.join(tree, 'package.json'), 'utf8'));
+  pkg.dependencies['@lancedb/lancedb'] = `^${pin}`;
+  fs.writeFileSync(path.join(tree, 'package.json'), JSON.stringify(pkg));
+  const data = path.join(tree, 'in');
+  fs.mkdirSync(data);
+  for (const f of ['spans.ndjson', 'truth.json', 'q4-ref.ndjson']) fs.writeFileSync(path.join(data, f), '{}\n');
+  const lane = process.env.LANE;
+  delete process.env.LANE;
+  expect(throwsAny(() => sm.begin('p-fm1', path.join(tree, 'res'), ['lancedb:default'], { dataDir: data })), '[red on 5e288ca] FM1: a lane whose LanceDB pin is a range plans no version: begin refuses a plan with LanceDB');
+  expect(!throwsAny(() => sm.begin('p-fm1', path.join(tree, 'res'), ['sqlite:fts5-os'], { dataDir: data })), 'CONTROL FM1: the same lane without LanceDB in the plan begins');
+  if (lane !== undefined) process.env.LANE = lane;
+  sb.done('FM1');
+}
+
+// RB1: a run never reuses, takes over or deletes a store that existed before it. The real sqlite/run.sh, run by hand in
+// a sandbox copy of bench/, next to old-layout stores planted in THAT copy (TB1: mkdirSync without `recursive` refuses
+// a path that is already there, before any write).
+{
+  const sb = sandbox();
+  const data = path.join(sb.bench, 'sqlite', '.data');
+  fs.mkdirSync(data);
+  const plant = (name, owner) => {
+    const st = path.join(data, name);
+    fs.mkdirSync(st);
+    fs.writeFileSync(path.join(st, 'sentinel'), 'kept by an earlier run');
+    if (owner) fs.writeFileSync(`${st}.owner.json`, JSON.stringify(owner));
+    return st;
+  };
+  const kept = plant('dev-fts5c0-os', { run_id: 'solo-OLD', pid: deadPid(), pid_start: 'gone' }); // a finished earlier hand run
+  const ownerless = plant('dev-fts5-os', null);
+  const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb1-'));
+  const run = v => spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', v], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  run('fts5c0-os');
+  expect(fs.existsSync(path.join(kept, 'sentinel')), 'RB1: a hand run leaves the kept store of a finished earlier run alone (no takeover)');
+  run('fts5-os');
+  expect(fs.existsSync(path.join(ownerless, 'sentinel')), 'CONTROL RB1: a store with no owner record is left alone');
+  expect(runRoots(sb.bench, 'sqlite').length === 0, 'RB1: each hand run deleted its own run root, and only it');
+  fs.rmSync(res, { recursive: true, force: true });
+  sb.done('RB1');
+}
+
+// A checkout under a symlinked folder (macOS: /var -> /private/var, where os.tmpdir() is): the run root's path and the
+// harness's path differ only by the link, and the run root is still the harness's (found in a sandbox of the RB5 test).
+{
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-link-')), real = fs.realpathSync(base);
+  fs.mkdirSync(path.join(real, 'h', '.data', 'run-x'), { recursive: true });
+  const saved = { root: process.env.FAIR_RUN_ROOT, store: process.env.FAIR_STORE };
+  process.env.FAIR_RUN_ROOT = path.join(base, 'h', '.data', 'run-x');
+  process.env.FAIR_STORE = path.join(base, 'h', '.data', 'run-x', 'store');
+  expect(!throwsAny(() => disk.variantPaths(path.join(real, 'h'))), `${base === real ? 'CONTROL (no link here)' : '[red on 6d0b7a3]'} variantPaths: a run root given through a symlinked path is the harness's`);
+  process.env.FAIR_RUN_ROOT = path.join(real, 'other', '.data', 'run-x');
+  expect(throwsAny(() => disk.variantPaths(path.join(real, 'h'))), 'CONTROL variantPaths: the run root of another harness is refused');
+  for (const [k, v] of [['FAIR_RUN_ROOT', saved.root], ['FAIR_STORE', saved.store]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  fs.rmSync(base, { recursive: true, force: true });
+}
+
+// RB2: a step sees only the allowed environment: a setting of the shell that started the run cannot reach a harness.
+{
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fair-env-')), 'out');
+  const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'fair-step.mjs'), '--seconds', '30', '--out', out, '--',
+    'sh', '-c', 'echo "mask=[${MAGPIE_MASK:-}] ch=[${CH_URL:-}] pieces=[${PIECES:-}] home=[${HOME:+set}] path=[${PATH:+set}]"'],
+    { encoding: 'utf8', env: { ...process.env, MAGPIE_MASK: '/x/policy.json', CH_URL: 'http://elsewhere:8123', PIECES: '1' } });
+  const text = fs.readFileSync(out, 'utf8');
+  expect(r.status === 0 && /home=\[set\] path=\[set\]/.test(text), 'CONTROL RB2: PATH and HOME reach a step');
+  expect(/mask=\[\] ch=\[\] pieces=\[\]/.test(text), `[red on 3d3475f] RB2: MAGPIE_MASK, CH_URL and PIECES of the starting shell do not reach a step (got ${text.trim()})`);
+  fs.rmSync(path.dirname(out), { recursive: true, force: true });
+}
+
+// RB2: the ClickHouse harness sends no statement to an endpoint from the environment (CH_URL). A fake HTTP server stands
+// for another session's ClickHouse; it records every request.
+{
+  const http = await import('node:http');
+  const seen = [];
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', d => (b += d)); req.on('end', () => { seen.push(decodeURIComponent(req.url) + ' ' + b); res.end(''); }); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const sb = sandbox(); // TB1: the run root is made in a sandbox copy of bench/, never in this checkout
+  const h = path.join(sb.bench, 'clickhouse');
+  fs.mkdirSync(path.join(h, '.data'));
+  const root = fs.mkdtempSync(path.join(h, '.data', 'run-'));
+  const storeEnv = { FAIR_RUN_ROOT: root, FAIR_STORE: path.join(root, 'store') };
+  const child = spawn(process.execPath, [path.join(h, 'bench.mjs'), 'ingest', 'dev', 'textindex-pos'], { stdio: 'ignore',
+    env: { ...process.env, ...storeEnv, CH_URL: `http://127.0.0.1:${port}`, LANE_FILE: '' } });
+  await Promise.race([new Promise(r => child.on('exit', r)), new Promise(r => setTimeout(r, 20_000))]);
+  try { process.kill(child.pid, 'SIGKILL'); } catch {}
+  srv.close();
+  expect(!seen.some(q => /DROP|CREATE|INSERT/i.test(q)), `RB2: no DDL reaches an endpoint given by CH_URL (got ${seen.filter(q => /DROP|CREATE/i.test(q)).length} statements)`);
+  sb.done('RB2 ClickHouse');
+}
+
+// TB2: L comes from the STOPPED store's own metadata, read by `rest`, never from a list made before the stop. The
+// "retained A, published B" case: parts A (all_1_1_0, all_2_2_0) were active when the load read its catalog; a merge then
+// published B (all_1_2_1) and kept A on disk (old_parts_lifetime). Each tree's own plan: 6d0b7a3's chDB / ClickHouse plan
+// names A's folders with the catalog's bytes; this tree's names the table folder.
+{
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb2-'));
+  const store = path.join(base, 'store'), table = path.join(store, 'store', 'abc', 'uuid');
+  const file = (rel, bytes) => { fs.mkdirSync(path.dirname(path.join(table, rel)), { recursive: true }); fs.writeFileSync(path.join(table, rel), Buffer.alloc(bytes)); };
+  file('all_1_1_0/data.bin', 60); file('all_2_2_0/data.bin', 40);
+  const plan = disk.activeParts ? { mergetree: [table], method: 'parts at rest' }
+    : { files_under: [path.join(table, 'all_1_1_0'), path.join(table, 'all_2_2_0')], catalog_bytes: 100, method: 'parts before the stop' };
+  file('all_1_2_1/data.bin', 210);
+  const L = restOf(store, plan).published_file_bytes;
+  expect(L.bytes === 210 && L.exact === true, `[red on 6d0b7a3] TB2: retained A, published B: L is B's files only (L ${L.bytes}, want 210)`);
+  if (disk.activeParts) { // [new API] the rule of MergeTreePartInfo::contains, and what loadDataParts skips
+    file('all_3_3_0/data.bin', 5); file('tmp_merge_all_1_3_2/data.bin', 7); file('detached/all_4_4_0/data.bin', 9); file('format_version.txt', 1);
+    const names = t => disk.activeParts(t).map(p => path.basename(p)).sort().join(' ');
+    expect(names(table) === 'all_1_2_1 all_3_3_0', `[new API] TB2: active = not contained by another part; tmp*, detached and files skipped (got ${names(table)})`);
+    const t2 = path.join(base, 't2');
+    for (const n of ['all_1_2_1', 'all_1_2_1_7', 'all_0_5_2', 'all_0_4_2', 'p2_1_1_0']) fs.mkdirSync(path.join(t2, n), { recursive: true });
+    expect(names(t2) === 'all_0_4_2 all_0_5_2 all_1_2_1_7 p2_1_1_0', `[new API] TB2: a mutation contains its source; equal level with other blocks does not; partitions apart (got ${names(t2)})`);
+    // Quickwit: the Published splits of the stopped metastore.json; a split marked for deletion keeps its file.
+    const qw = path.join(base, 'qw', 'indexes', 'spans');
+    fs.mkdirSync(qw, { recursive: true });
+    fs.writeFileSync(path.join(qw, 'metastore.json'), JSON.stringify({ version: '0.9', splits: [{ split_id: 'a', split_state: 'MarkedForDeletion' }, { split_id: 'b', split_state: 'Published' }, { split_id: 'c', split_state: 'Staged' }] }));
+    for (const [id, n] of [['a', 100], ['b', 210], ['c', 5]]) fs.writeFileSync(path.join(qw, `${id}.split`), Buffer.alloc(n));
+    const q = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+    expect(q.bytes === 210, `[new API] TB2: Quickwit L = the Published splits of the stopped metastore.json (got ${q.bytes})`);
+    fs.unlinkSync(path.join(qw, 'metastore.json'));
+    const gone = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+    expect(gone.bytes === null && !!gone.reason, '[new API] TB2: no metastore at rest: L is null with its reason');
+  }
+  fs.rmSync(base, { recursive: true, force: true });
+}
+
+// RB5: one state for every engine: the real SQLite harness measures its store at rest (the connection closed, no -wal or
+// -shm file), and records that the load process had exited.
+{
+  const sb = sandbox();
+  const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb5-'));
+  spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  sb.done('RB5');
+  const f = path.join(res, 'sqlite-fts5-os-dev.json');
+  const r = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+  const head = r?.disk_inventory?.snapshots?.[0];
+  expect(!!head && !head.folder_file_bytes.by_kind?.wal, `RB5: the SQLite headline is measured with the connection closed (wal kind: ${JSON.stringify(head?.folder_file_bytes.by_kind?.wal ?? null)})`);
+  expect(head?.lifecycle?.load_process === 'exited', 'RB5: the headline records that the load process had exited');
+  fs.rmSync(res, { recursive: true, force: true });
+  { // `rest` refuses while the load runs or the container runs; a harness cannot write 'at-rest' itself
+    const st = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rest-')), 'state.json');
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-reststore-'));
+    fs.writeFileSync(st, JSON.stringify({ load_pid: process.pid, rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
+    expect(throwsAny(() => disk.rest(st)), '[new API] RB5: `rest` refuses while the load process still runs');
+    fs.writeFileSync(st, JSON.stringify({ load_pid: deadPid(), rest: disk.restPlan({ roots: [store], published: { bytes: null, reason: 't' } }) }));
+    const dk = running => args => (args[0] === 'inspect' ? JSON.stringify({ Running: running, ExitCode: 0, OOMKilled: false, Error: '' }) : '');
+    expect(throwsAny(() => disk.rest(st, { container: 'cid', docker: dk(true) })), '[new API] RB5: `rest` refuses while the container still runs after its stop');
+    expect((() => { try { return disk.rest(st, { container: 'cid', docker: dk(false) }).lifecycle?.server === 'stopped'; } catch { return false; } })(), '[new API] RB5: `rest` measures a stopped container and records it');
+    expect(throwsAny(() => disk.snapshot({ phase: 'at-rest', roots: [store], published: { bytes: null, reason: 't' } })), '[new API] RB5: a harness cannot write an at-rest snapshot itself');
+    fs.rmSync(path.dirname(st), { recursive: true, force: true });
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+}
+
+// B6 (first round): a folder that changes while it is measured is never "complete" (CONTROL on both trees). The writer
+// ends by itself after 20 s: a suite killed before its cleanup must not leave it writing (it once wrote 850,000 files).
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-b6-'));
+  fs.writeFileSync(path.join(root, 'wal.log'), 'x');
+  fs.mkdirSync(path.join(root, 'seg'));
+  const writer = spawn(process.execPath, ['-e', `const fs=require('fs');let i=0;setTimeout(()=>process.exit(0),20000);setInterval(()=>{fs.appendFileSync(${JSON.stringify(path.join(root, 'wal.log'))},'y'.repeat(100));fs.writeFileSync(${JSON.stringify(path.join(root, 'seg'))}+'/f'+(i++),'z')},1)`], { stdio: 'ignore' });
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(root, 'seg', 'f1')); i++) await new Promise(r => setTimeout(r, 50)); // the writer runs
+  const busy = disk.snapshot({ phase: 'after-queries', roots: [root], published: { bytes: null, reason: 'test' } });
+  process.kill(writer.pid, 'SIGKILL');
+  expect(!busy.complete && busy.problems.includes('UNSTABLE'), `CONTROL B6: a folder written to during the inventory is incomplete (problems ${busy.problems})`);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+// M1, M2, M3 (first round, kept): Quickwit counters, ParadeDB's proxy L, the interrupted supervisor.
+{
+  const qm = await import('./quickwit/metrics.mjs').catch(() => null);
+  const line = (c, v) => `quickwit_cache_cache_hits_total{component_name="${c}"} ${v}`;
+  expect(qm?.cacheHits(200, `${line('partial_request', 0)}\n${line('predicate', 0)}\n`).hits === 0, 'CONTROL M1: both counters at 0 are 0 hits');
+  expect(qm?.cacheHits(200, `${line('partial_request', 0)}\n`).hits === 'unknown', 'CONTROL M1: a missing predicate counter is unknown');
+  expect(qm?.cacheHits(500, '').hits === 'unknown', 'CONTROL M1: a failed /metrics answer is unknown');
+  const r = valid('quickwit'); r.caches_checked.cache_hits_after_queries = 'unknown';
+  expect(codesOf(r, 'quickwit').includes('NO_CACHE_EVIDENCE'), 'CONTROL M1: the manifest refuses unknown Quickwit cache hits');
+  const pg = await import('./postgres/disk.mjs');
+  if (pg.paradedbPlan) { // [new API] the ParadeDB plan marks L a proxy
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-m2-'));
+    fs.mkdirSync(path.join(store, '18', 'docker'), { recursive: true });
+    fs.writeFileSync(path.join(store, '18', 'docker', 'PG_VERSION'), '18\n');
+    const rows = async sql => (/data_directory/.test(sql) ? [{ data_directory: '/var/lib/postgresql/18/docker' }]
+      : /spans_bm25/.test(sql) ? [{ b: 1000 }] : [{ total: 4000, tbl: 3000, idx: 1000, lc: 'off', ld: 'log' }]);
+    const plan = await pg.paradedbPlan(rows, { store });
+    expect(plan.published.exact === false && plan.published.bytes === 4000, '[new API] M2: ParadeDB\'s published size is a proxy');
+    expect((await pg.pgPlan(rows, { store })).published.exact === true, '[new API] M2: plain Postgres keeps its exact L');
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-m3-'));
+  const sentinel = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+  const sup = spawn(process.execPath, [path.join(import.meta.dirname, 'fair-step.mjs'), '--seconds', '120', '--grace-ms', '1000', '--out', path.join(tmp, 'out'),
+    '--', 'sh', '-c', `trap "" INT TERM; echo $$ > ${tmp}/leader; sleep 120`], { stdio: 'ignore' });
+  // The leader's pid once its line is complete: the file exists before the shell writes it, and a pid read as 0 would
+  // be this process's own group (always "alive", and the cleanup below would kill it).
+  const readLeader = () => { try { return Number(/^(\d+)\n$/.exec(fs.readFileSync(path.join(tmp, 'leader'), 'utf8'))?.[1] ?? 0); } catch { return 0; } };
+  let leader = 0;
+  for (let i = 0; i < 200 && !(leader = readLeader()); i++) await new Promise(r => setTimeout(r, 50));
+  sup.kill('SIGTERM');
+  const code = await Promise.race([new Promise(r => sup.on('exit', c => r(c))), new Promise(r => setTimeout(() => r('still running'), 15_000))]);
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let i = 0; i < 40 && alive(leader); i++) await new Promise(r => setTimeout(r, 50)); // a killed leader is reaped by init a moment later
+  expect(leader > 0 && code !== 'still running' && !alive(leader) && alive(sentinel.pid), `CONTROL M3: an interrupted step ends in the grace time, its stubborn leader gone (leader ${leader}, exit ${code})`);
+  if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} if (leader > 0) try { process.kill(-leader, 'SIGKILL'); } catch {} }
+  try { process.kill(sentinel.pid, 'SIGKILL'); } catch {}
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// M4 (first round): begin refuses to start when an input the plan reads is not there yet.
+{
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-inputs-'));
+  const data = path.join(d, 'data'); fs.mkdirSync(data);
+  for (const f of ['spans.ndjson', 'truth.json', 'q4-ref.ndjson']) fs.writeFileSync(path.join(data, f), '{}\n');
+  expect(throwsAny(() => manifest.begin('p-test', path.join(d, 'res'), ['magpie:zstd9-b1048576'], { dataDir: data })), 'CONTROL M4: begin with a Magpie step and no extra inputs is refused');
+  fs.rmSync(d, { recursive: true, force: true });
+}
+fs.rmSync(fakeDocker, { recursive: true, force: true });
+
 fs.rmSync(dir, { recursive: true, force: true });
+const realAfter = new Set(realData());
+const lost = realBefore.filter(e => !realAfter.has(e));
+expect(lost.length === 0, `[red on 6d0b7a3's own suite] TB1: the suite deleted nothing of this checkout: every entry of bench/*/.data from before it is still there (gone: ${lost.length ? lost.map(e => path.relative(BENCH, e.split('@')[0])).join(', ') : 'none'})`);
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exitCode = failed ? 1 : 0;

@@ -12,7 +12,8 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong, checkSettings, peakRssBytes, runtimeFields } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths, restPlan, RULES } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'scan'] = process.argv.slice(2);
 const vm = /^(scan|mastratext|fts)(-art)?(-full)?$/.exec(variant);
@@ -21,12 +22,14 @@ const [, text, art, full] = vm;
 const fsyncMode = full ? 'FULL' : 'STANDARD';
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const dbFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.duckdb`);
+// Every variant has its own folder (bench/fair-disk.mjs): spans.duckdb, its .wal and its spill folder spans.duckdb.tmp
+// (DuckDB's default temp_directory is <db>.tmp next to the file); the state file is next to the folder, outside it.
+const { store, state: stateFile } = variantPaths(import.meta.dirname);
+const dbFile = path.join(store, 'spans.duckdb');
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
-fs.mkdirSync(path.dirname(dbFile), { recursive: true });
 
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 
@@ -38,9 +41,11 @@ const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 const FTS_OPTIONS = `stemmer='none', stopwords='none', ignore='[^\\p{L}\\p{N}]+', strip_accents=0, lower=1`;
 
 if (mode === 'ingest') {
-  for (const f of [dbFile, `${dbFile}.wal`]) fs.rmSync(f, { force: true });
+  // The store is new: run.sh made it in a fresh run root (bench/lane.sh); nothing here deletes a folder.
   const db = await DuckDBInstance.create(dbFile, { fsync_mode: fsyncMode });
   const c = await db.connect();
+  // INSTALL can download the extension: before the timer (bench/FAIR-RUN.md, preparation is not ingest); LOAD is timed.
+  if (text === 'fts') await c.run('install fts');
   const t0 = process.hrtime.bigint();
   await c.run(`create table spans as select * from read_json('${path.join(dataDir, 'spans.ndjson')}', format='newline_delimited',
     maximum_object_size=16777216,
@@ -49,16 +54,23 @@ if (mode === 'ingest') {
       input:'VARCHAR', output:'VARCHAR'})`);
   if (art) await c.run('create index spans_trace on spans(traceId)');
   if (text === 'fts') {
-    await c.run('install fts; load fts');
+    await c.run('load fts');
     await c.run(`pragma create_fts_index('spans', 'spanId', 'input', 'output', ${FTS_OPTIONS})`);
   }
   await c.run('checkpoint');
   const seconds = ms(t0) / 1000;
-  // live = blocks in use after the checkpoint (table, ART, FTS tables); free blocks of the file are not counted.
+  // Blocks in use after the checkpoint (table, ART, FTS tables): a diagnostic, NOT a file length (free blocks are in the file).
   const [size] = (await c.runAndReadAll('pragma database_size')).getRowObjectsJson();
+  // A WAL left after the CHECKPOINT would hold state that is not in the file: the load is not done.
+  if (fs.existsSync(`${dbFile}.wal`) && fs.statSync(`${dbFile}.wal`).size > 0) throw new Error('spans.duckdb.wal is not empty after CHECKPOINT');
   c.closeSync();
-  const disk = [dbFile, `${dbFile}.wal`].reduce((n, f) => n + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0);
-  fs.writeFileSync(`${dbFile}.ingest.json`, JSON.stringify({ seconds, disk, live: Number(size.used_blocks) * Number(size.block_size) }));
+  db.closeSync();
+  const disk = [dbFile, `${dbFile}.wal`].reduce((n, f) => n + (fs.existsSync(f) ? fs.statSync(f).size : 0), 0); // legacy disk_bytes, as before (after close)
+  // The disk is measured at rest, by `rest` once this process has exited (bench/fair-disk.mjs).
+  const rest = restPlan({ roots: [store], rules: RULES.duckdb, published: { named_files: [dbFile],
+    method: 'st_size of spans.duckdb after CHECKPOINT (empty or no WAL) and close: the whole file, free blocks and the catalog included',
+    cross_check: { used_block_bytes: Number(size.used_blocks) * Number(size.block_size), free_blocks: Number(size.free_blocks), block_size: Number(size.block_size) } } });
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid, ingest_peak_rss_bytes: peakRssBytes() }));
   console.log(JSON.stringify({ variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   process.exit(0);
 }
@@ -147,8 +159,13 @@ const Q = {
   },
 };
 
+// No answer cache exists in DuckDB 2.0; read back what this connection runs with (memory and threads are host-relative
+// defaults: recorded, not capped) and that no external-file cache applies (no external files are read here).
+const cfg = Object.fromEntries((await rows(`select name, value from duckdb_settings() where name in ('memory_limit', 'threads', 'enable_external_file_cache', 'access_mode', 'temp_directory')`)).map(r => [r.name, r.value]));
+cfg.temp_directory = path.relative(root, cfg.temp_directory); // inside the store folder; no home path in a result file
+const caches_checked = { note: 'DuckDB 2.0 has no answer or intermediate-result cache (enable_external_file_cache is for external files; none is read here); settings of the query connection read back', ...checkSettings({ access_mode: 'read_only' }, cfg, 'duckdb query connection'), ...cfg };
 const queries = await runQueries(Q);
-const ing = JSON.parse(fs.readFileSync(`${dbFile}.ingest.json`, 'utf8'));
+const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ v, src }] = await rows('select version() v, (select source_id from pragma_version()) src');
 const [ext] = await rows(`select extension_version from duckdb_extensions() where extension_name = 'fts' and loaded`);
 const nodeApi = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@duckdb/node-api/package.json'), 'utf8')).version;
@@ -160,23 +177,24 @@ const settings = [
   }[text],
   art ? 'ART index on traceId after the load (https://duckdb.org/docs/2.0/guides/performance/indexing: selective equality lookups)' : 'no ART index',
   `fsync_mode=${fsyncMode} (https://duckdb.org/docs/2.0/configuration/overview)`,
-  'load: create table as select from read_json (one transaction), then indexes, then CHECKPOINT; other settings default (threads = cores, memory_limit = 80% of RAM)',
+  'load: create table as select from read_json (one transaction), then indexes, then CHECKPOINT; INSTALL fts before the timer, LOAD fts timed; other settings default (threads = cores, memory_limit = 80% of RAM: the values in caches_checked)',
   'query process: READ_ONLY open; cold_ms = first run in a new process, OS file cache may be warm',
 ].join('; ');
 fs.writeFileSync(resultFile(`duckdb-${variant}-${profile}.json`), JSON.stringify({
   engine: 'duckdb', variant, profile, version: `DuckDB ${v} (source ${src})${ext ? `, fts extension ${ext.extension_version}` : ''}, @duckdb/node-api ${nodeApi}`,
   settings,
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: 'disk-synced',
     durability_note: `fsync_mode=${fsyncMode}: each commit syncs the WAL (WriteAheadLog::Flush -> Sync) and CHECKPOINT syncs the database file; ` +
       (full ? 'FULL uses fcntl(F_FULLFSYNC) on macOS (falls back to fsync if the file system refuses it).' : 'STANDARD uses fsync()/fdatasync(): on macOS that does not flush the drive cache (FULL does).') +
       ' The load is acknowledged after its final CHECKPOINT. https://duckdb.org/docs/2.0/configuration/overview; src/common/local_file_system.cpp and src/storage/write_ahead_log.cpp at v2.0.1.',
     caches_off: 'DuckDB 2.0 has no answer or intermediate-result cache (none in https://duckdb.org/docs/2.0/configuration/overview; the external file, Parquet metadata and HTTP caches are for external files, not used here). Buffer pool stays on.',
-    disk_live_bytes: ing.live,
-    disk_store_bytes: ing.disk,
-    disk_note: 'live = used_blocks x block_size of pragma database_size after the final CHECKPOINT (the spans table' + (art ? ', the ART index' : '') + (text === 'fts' ? ', the fts_main_spans tables' : '') + '; free blocks not counted). store = the lengths of the .duckdb and .wal files after close (= disk_bytes).',
+    caches_checked,
+    disk: diskFields([ing.snap, snapshot({ phase: 'after-queries', roots: [store], rules: RULES.duckdb, published: { bytes: null, reason: 'not measured after the queries (READ_ONLY open; the file does not change)' } })],
+      { bytes: ing.disk, note: 'lengths of the .duckdb and .wal files after close' }),
   }),
+  ...runtimeFields({ ingest_peak_rss_bytes: ing.ingest_peak_rss_bytes }),
   queries,
 }, null, 1));
 exitOnWrong(queries);

@@ -19,3 +19,8 @@ ring = "0.17"
 # pieces/join.rs (`Inside`, step 1f) walks a word list with the regex automaton that Tantivy's RegexQuery uses.
 # Already in the tree (tantivy uses it).
 tantivy-fst = "0.5"
+
+[dev-dependencies]
+# The tests' own folders: made at once with a random name, removed when the test ends (review FB1). Already in the
+# tree (tantivy uses it).
+tempfile = "3"
