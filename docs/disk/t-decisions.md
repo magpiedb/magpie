@@ -45,8 +45,8 @@ allocates it: `Sink::reserve` (a decoder context, the stored bytes of a block wh
 from a temporary buffer into the range. The bookkeeping that `ENTRY_COST` covers was measured at 111 bytes per
 range (8,000 ranges, `the_cost_of_an_entry_covers_its_bookkeeping`). Tested with an allocator that compares, at
 EVERY allocation, the bytes allocated since the start with the bytes charged
-(`every_allocation_is_charged_before_it_is_made`: at most 925 bytes above the charge over 3,000 mixed reads, the
-uncharged handles of the test); planted M4 (a lease not charged) fails it with 26,239,752 bytes above the charge.
+(`every_allocation_is_charged_before_it_is_made`: at most 487 bytes above the charge over 3,000 mixed reads, the
+uncharged handles of the test); planted M4 (a lease not charged) fails it with 26,229,868 bytes above the charge.
 
 **D-T-5. A lease is the cache's own reference plus its charge; the charge goes only with the memory.** The cache
 keeps one `Arc<[u8]>` per range; every read gets an `OwnedBytes` made from a clone of it, so `Arc::strong_count >
@@ -109,22 +109,64 @@ This part (the cache) changes no file.
 
 ## Proof
 
-All runs on this Mac, 2026-12-04, Rust 1.99.1, Tantivy 0.27.0, a busy shared machine (other agents' builds): no
-time below is a timing result.
+All runs on this Mac, 2026-12-04, Rust 1.99.1, Tantivy 0.27.0, AC power, a busy shared machine (other agents'
+builds): no time below is a timing result.
 
-### Contract tests and planted bugs
+### Contract tests (all 9 rules)
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
-cargo test --release -p magpiedb --test disk_ranges -- --test-threads=2
+cargo test --release -p magpiedb --test disk_ranges -- --test-threads=2 --nocapture
 ```
 
-OPEN until the cargo run below is recorded.
+17 passed, 1 ignored (`real_store_reads`, below): `results/disk-t/contract-real-build.txt`. The allocator of the test
+binary counts every allocation (`Counting`); the numbers of that run:
 
-Planted bugs: `/tmp/t-ranges/plant.py` (copied into `results/disk-t/plant.py`) applies each mutation to the module in
-one scratch worktree, runs the tests that must fail, then restores the module and runs all of them. Results:
-`results/disk-t/planted.json`.
+| Test | Measured |
+|---|---|
+| `every_allocation_is_charged_before_it_is_made` (3,000 mixed reads, budget 2 MiB, 3 files, held ranges, scratch, forget) | at most 487 bytes allocated above the charge at any allocation (the test's own handles); allocator peak 2,089,625 bytes above the start, budget 2,097,152 |
+| `the_cost_of_an_entry_covers_its_bookkeeping` (8,000 ranges of 3 bytes) | 111 bytes of bookkeeping per range; 256 charged (`ENTRY_COST`) |
+| `concurrent_readers_of_nested_and_overlapping_ranges` (8 threads x 2,000 reads, budget 3 MiB) | every byte right; 6,334 fills, 6,703 hits, 264 waits for a builder, 2,963 refusals (all `OutOfMemory`), at most 4,105 bytes above the charge; every charge back at the end |
 
-### The real `.term` and `.fast` reads of a store built from `small`
+### Planted bugs (failing first)
 
-OPEN until the run below is recorded.
+The module is new, so each rule was shown to fail through a mutation of the module, never a missing symbol:
+`results/disk-t/plant.py` applies each mutation to the module in ONE scratch worktree (`/tmp/t-ranges/plant`, a
+detached copy of this branch), runs the tests that must fail, then restores the module and runs them all. Run twice:
+on a stand-in build (rustc, a copy of `OwnedBytes` with the same sharing rule) and on the real cargo build. Both:
+**12 of 12 caught, 17 of 17 pass after the restore** (`results/disk-t/planted-cargo.json`,
+`results/disk-t/planted-stub.json`; each record has the failing tests and their messages).
+
+| Mutation | Rule | Caught by (a specific failure) |
+|---|---|---|
+| M1 every open gets the same `FileId` (a name-only key) | 1 | `files_are_told_apart_by_their_id` |
+| **M2 an overlap served from the wrong range** | 2 | `overlapping_ranges_are_charged_alone_and_served_right`: "59990..60010: byte 59990 is 185 where the file has 201" |
+| M3 no displacement | 3 | `a_larger_range_displaces_the_ranges_inside_it`: (entries, displaced) (3, 0), want (1, 3) |
+| **M4 a lease not charged** (range bytes given back when the read returns) | 4 | `every_allocation_is_charged_before_it_is_made`: 26,229,868 bytes above the charge; `a_read_that_does_not_fit_is_refused`; `overlapping_ranges_are_charged_alone_and_served_right` |
+| **M5 eviction of a leased range** | 5, 6 | `pressure_evicts_only_ranges_that_no_reader_holds`, `every_allocation_is_charged_before_it_is_made` (2,460,937 bytes above the charge), `a_read_that_does_not_fit_is_refused` |
+| M6 a charge given back on forget/clear/displace while a reader holds the range | 5 | `a_lease_outlives_eviction_forget_clear_and_the_cache`: charged 0, want 200,256 |
+| M7 newest evicted first | 6 | `pressure_evicts_only_ranges_that_no_reader_holds`, `a_large_read_evicts_many_small_ranges_oldest_first` |
+| M8 a read that does not fit is made anyway, uncharged | 7 | `a_read_that_does_not_fit_is_refused` |
+| M9 a read larger than the budget evicts first | 7 | `a_read_that_does_not_fit_is_refused`: "a hopeless read evicted ranges" |
+| M10 no wait for a builder of the same range | 8 | `concurrent_misses_of_one_range_build_it_once` |
+| M11 the charge of a failed fill never given back | 8 | `a_failed_or_panicking_filler_leaves_nothing` |
+| M12 a short fill shown | 9 | `a_short_or_long_fill_is_an_error` |
+
+### The real `.term` and `.fast` reads of a store built from `small`: NOT DONE
+
+The store: `MAGPIE_BENCH_PIECES=1 target/release/magpie-bench ingest data/small /tmp/t-ranges/small-store
+zstd9-b1048576` (input `spans.ndjson` SHA-256 `52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9`, the
+same input as the stage-2 probe). The test that reads it through the cache (`real_store_reads`, ignored; its doc
+has the command) was started once and stopped by hand after about 8 minutes: it compared EVERY read in full with
+the file, and Tantivy re-reads a few large `.fast` ranges hundreds of thousands of times (in that partial run:
+about 1.0 million reads of 132 distinct ranges, one 2.9 MB range read 100,812 times; the log of that run was not
+kept, so these counts have no file behind them and are not a result). The test now compares a range in full the
+first time it comes from a given address and at three places of 64 bytes on a repeat (the memory is immutable).
+That version compiles and its contract tests pass; it was NOT run on the store: the plan changed on 2026-12-04
+(docs/LAUNCH.md 15a: T is built before the launch only if the store after stage 2 + C + D needs it). OPEN:
+byte-for-byte on the real reads, answers of Q1–Q8 through the cache, the charged peak at 128/32/16 MiB, reads per
+query.
+
+### The integration patch
+
+See `docs/disk/t-integration.md`, "Checked".

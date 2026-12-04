@@ -1,0 +1,237 @@
+[
+ {
+  "mutation": "M1 key: every open gets the same FileId (a name-only key)",
+  "rule": "rule 1",
+  "expected_to_fail": [
+   "files_are_told_apart_by_their_id"
+  ],
+  "failed": [
+   "files_are_told_apart_by_their_id"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'files_are_told_apart_by_their_id' (4625953) panicked at crates/core/tests/disk_ranges.rs:170:5:",
+   "assertion `left != right` failed",
+   "  left: FileId(7)",
+   " right: FileId(7)"
+  ]
+ },
+ {
+  "mutation": "M2 PLANTED overlap served from the wrong range: the range that reaches the read's end, sliced from its own start",
+  "rule": "rule 2",
+  "expected_to_fail": [
+   "overlapping_ranges_are_charged_alone_and_served_right"
+  ],
+  "failed": [
+   "overlapping_ranges_are_charged_alone_and_served_right"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'overlapping_ranges_are_charged_alone_and_served_right' (4626905) panicked at crates/core/tests/disk_ranges.rs:236:9:",
+   "59990..60010: byte 59990 is 185 where the file has 201"
+  ]
+ },
+ {
+  "mutation": "M3 one copy: a larger range does not displace the ranges inside it",
+  "rule": "rule 3",
+  "expected_to_fail": [
+   "a_larger_range_displaces_the_ranges_inside_it"
+  ],
+  "failed": [
+   "a_larger_range_displaces_the_ranges_inside_it"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_larger_range_displaces_the_ranges_inside_it' (4627882) panicked at crates/core/tests/disk_ranges.rs:271:5:",
+   "assertion `left == right` failed: Counts { hits_exact: 0, hits_inside: 0, fills: 4, fill_bytes: 110015, fill_errors: 0, waits: 0, evicted: 0, displaced: 0, not_kept: 0, refused: 0, entries: 3, kept: 111039, held_entries: 2, held_bytes: 110512 }",
+   "  left: (3, 0)",
+   " right: (1, 3)"
+  ]
+ },
+ {
+  "mutation": "M4 PLANTED a lease not charged: the range's bytes are given back when the read returns (only the entry cost stays)",
+  "rule": "rule 4",
+  "expected_to_fail": [
+   "every_allocation_is_charged_before_it_is_made",
+   "overlapping_ranges_are_charged_alone_and_served_right",
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "failed": [
+   "every_allocation_is_charged_before_it_is_made",
+   "a_read_that_does_not_fit_is_refused",
+   "overlapping_ranges_are_charged_alone_and_served_right"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "every_allocation_is_charged_before_it_is_made: most bytes above the charge 26229868, peak 26383316 of a budget of 2097152, Counts { hits_exact: 0, hits_inside: 1460, fills: 1540, fill_bytes: 56220714, fill_errors: 0, waits: 0, evicted: 0, displaced: 796, not_kept: 0, refused: 0, entries: 155, kept: 39680, held_entries: 18, held_bytes: 4608 }",
+   "thread 'every_allocation_is_charged_before_it_is_made' (4628971) panicked at crates/core/tests/disk_ranges.rs:388:5:",
+   "26229868 bytes allocated above the charge (slack 8192)",
+   "thread 'a_read_that_does_not_fit_is_refused' (4628970) panicked at crates/core/tests/disk_ranges.rs:578:5:",
+   "assertion `left == right` failed",
+   "  left: 1792"
+  ]
+ },
+ {
+  "mutation": "M5 PLANTED eviction of a leased range: eviction does not ask whether a reader holds the range",
+  "rule": "rule 5/6",
+  "expected_to_fail": [
+   "pressure_evicts_only_ranges_that_no_reader_holds",
+   "every_allocation_is_charged_before_it_is_made",
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "failed": [
+   "a_read_that_does_not_fit_is_refused",
+   "every_allocation_is_charged_before_it_is_made",
+   "pressure_evicts_only_ranges_that_no_reader_holds"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_read_that_does_not_fit_is_refused' (4629782) panicked at crates/core/tests/disk_ranges.rs:579:63:",
+   "every_allocation_is_charged_before_it_is_made: most bytes above the charge 2460937, peak 3902048 of a budget of 2097152, Counts { hits_exact: 0, hits_inside: 148, fills: 2852, fill_bytes: 72662847, fill_errors: 0, waits: 0, evicted: 2599, displaced: 140, not_kept: 0, refused: 0, entries: 23, kept: 854057, held_entries: 1, held_bytes: 8701 }",
+   "thread 'every_allocation_is_charged_before_it_is_made' (4629783) panicked at crates/core/tests/disk_ranges.rs:388:5:",
+   "2460937 bytes allocated above the charge (slack 8192)",
+   "thread 'pressure_evicts_only_ranges_that_no_reader_holds' (4629784) panicked at crates/core/tests/disk_ranges.rs:479:5:",
+   "assertion `left == right` failed: Counts { hits_exact: 0, hits_inside: 0, fills: 50, fill_bytes: 5000000, fill_errors: 0, waits: 0, evicted: 40, displaced: 0, not_kept: 0, refused: 0, entries: 10, kept: 1002560, held_entries: 0, held_bytes: 0 }"
+  ]
+ },
+ {
+  "mutation": "M6 lease: a range taken out of the index (forget, clear, displaced, cache dropped) gives its charge back while a reader holds it",
+  "rule": "rule 5",
+  "expected_to_fail": [
+   "a_lease_outlives_eviction_forget_clear_and_the_cache",
+   "a_larger_range_displaces_the_ranges_inside_it"
+  ],
+  "failed": [
+   "a_lease_outlives_eviction_forget_clear_and_the_cache",
+   "a_larger_range_displaces_the_ranges_inside_it"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_lease_outlives_eviction_forget_clear_and_the_cache' (4630720) panicked at crates/core/tests/disk_ranges.rs:536:9:",
+   "assertion `left == right` failed: a slice is held: charged after the file closed",
+   "  left: 0",
+   " right: 200256",
+   "thread 'a_larger_range_displaces_the_ranges_inside_it' (4630719) panicked at crates/core/tests/disk_ranges.rs:273:5:",
+   "assertion `left == right` failed: the held small range stays charged"
+  ]
+ },
+ {
+  "mutation": "M7 eviction order: the most recently used range is evicted first",
+  "rule": "rule 6",
+  "expected_to_fail": [
+   "pressure_evicts_only_ranges_that_no_reader_holds",
+   "a_large_read_evicts_many_small_ranges_oldest_first"
+  ],
+  "failed": [
+   "a_large_read_evicts_many_small_ranges_oldest_first",
+   "pressure_evicts_only_ranges_that_no_reader_holds"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_large_read_evicts_many_small_ranges_oldest_first' (4631798) panicked at crates/core/tests/disk_ranges.rs:516:5:",
+   "assertion `left == right` failed: the newer ranges stay",
+   "  left: 1298",
+   " right: 1001",
+   "thread 'pressure_evicts_only_ranges_that_no_reader_holds' (4631799) panicked at crates/core/tests/disk_ranges.rs:488:5:",
+   "assertion `left == right` failed: range 45 was used last: kept"
+  ]
+ },
+ {
+  "mutation": "M8 refusal: a read that does not fit is made anyway, with no charge",
+  "rule": "rule 7",
+  "expected_to_fail": [
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "failed": [
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_read_that_does_not_fit_is_refused' (4632587) panicked at crates/core/tests/disk_ranges.rs:579:63:"
+  ]
+ },
+ {
+  "mutation": "M9 refusal: a read larger than the whole budget evicts before it is refused",
+  "rule": "rule 7",
+  "expected_to_fail": [
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "failed": [
+   "a_read_that_does_not_fit_is_refused"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_read_that_does_not_fit_is_refused' (4633448) panicked at crates/core/tests/disk_ranges.rs:595:5:",
+   "assertion `left == right` failed: a hopeless read evicted ranges",
+   "  left: (0, 6)",
+   " right: (5, 1)"
+  ]
+ },
+ {
+  "mutation": "M10 one builder: a read does not wait for a builder of the same range",
+  "rule": "rule 8",
+  "expected_to_fail": [
+   "concurrent_misses_of_one_range_build_it_once"
+  ],
+  "failed": [
+   "concurrent_misses_of_one_range_build_it_once"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'concurrent_misses_of_one_range_build_it_once' (4634198) panicked at crates/core/tests/disk_ranges.rs:648:9:",
+   "assertion `left == right` failed: 400000..400100: the one built range",
+   "  left: 4349746320",
+   " right: 52732205712"
+  ]
+ },
+ {
+  "mutation": "M11 failed filler: its range charge is never given back",
+  "rule": "rule 8",
+  "expected_to_fail": [
+   "a_failed_or_panicking_filler_leaves_nothing"
+  ],
+  "failed": [
+   "a_failed_or_panicking_filler_leaves_nothing"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_failed_or_panicking_filler_leaves_nothing' (4647792) panicked at crates/core/tests/disk_ranges.rs:706:5:",
+   "assertion `left == right` failed: the failed range's charges went back",
+   "  left: 100934",
+   " right: 778"
+  ]
+ },
+ {
+  "mutation": "M12 whole or nothing: a short fill is shown (its unwritten bytes as they are)",
+  "rule": "rule 9",
+  "expected_to_fail": [
+   "a_short_or_long_fill_is_an_error"
+  ],
+  "failed": [
+   "a_short_or_long_fill_is_an_error"
+  ],
+  "caught": true,
+  "rc": "101",
+  "why": [
+   "thread 'a_short_or_long_fill_is_an_error' (4649251) panicked at crates/core/tests/disk_ranges.rs:830:56:"
+  ]
+ },
+ {
+  "restored": true,
+  "rc": "0",
+  "summary": [
+   "test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s"
+  ]
+ }
+]

@@ -877,6 +877,13 @@ mod real {
         pub reads: AtomicU64,
         pub bytes: AtomicU64,
         pub mismatches: AtomicU64,
+        /// Reads compared in full with the file (the first read of a (file, range, address)), their bytes, and the
+        /// repeats compared at three places of 64 bytes (the cache's memory is immutable: a repeat of the same
+        /// range at the same address holds the bytes already compared).
+        pub full_checks: AtomicU64,
+        pub full_check_bytes: AtomicU64,
+        pub sampled_checks: AtomicU64,
+        pub verified: Mutex<std::collections::HashSet<(String, usize, usize, usize)>>,
         pub refusals: AtomicU64,
         /// Reads that asked the allocator for more than they charged (+ their handle).
         pub over: AtomicU64,
@@ -892,7 +899,7 @@ mod real {
         inner: MmapDirectory,
         cache: Arc<RangeCache>,
         open: Arc<Mutex<HashMap<PathBuf, Weak<CachedFile>>>>,
-        log: Option<Arc<Mutex<std::io::BufWriter<std::fs::File>>>>,
+        log: Option<Arc<Log>>,
         stats: Arc<Stats>,
     }
 
@@ -907,7 +914,7 @@ mod real {
         raw: Arc<dyn FileHandle>,
         id: FileId,
         cache: Arc<RangeCache>,
-        log: Option<Arc<Mutex<std::io::BufWriter<std::fs::File>>>>,
+        log: Option<Arc<Log>>,
         stats: Arc<Stats>,
     }
 
@@ -968,16 +975,71 @@ mod real {
                 self.stats.most_over.fetch_max(asked - allowed, Ordering::Relaxed);
             }
             let want = self.raw.read_bytes(r.clone())?;
-            if got.as_slice() != want.as_slice() {
+            let key = (self.name.clone(), r.start, r.end, at(&got));
+            let first = !self.stats.verified.lock().unwrap().contains(&key);
+            let same = if first || got.len() != want.len() {
+                self.stats.full_checks.fetch_add(1, Ordering::Relaxed);
+                self.stats.full_check_bytes.fetch_add(r.len() as u64, Ordering::Relaxed);
+                got.as_slice() == want.as_slice()
+            } else {
+                self.stats.sampled_checks.fetch_add(1, Ordering::Relaxed);
+                let n = got.len();
+                let mid = n / 2;
+                [0..n.min(64), n.saturating_sub(64)..n, mid.saturating_sub(32)..(mid + 32).min(n)].into_iter().all(|x| got[x.clone()] == want[x])
+            };
+            if !same {
                 self.stats.mismatches.fetch_add(1, Ordering::Relaxed);
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {r:?}: the cache gave other bytes than the file", self.name)));
+            }
+            if first {
+                self.stats.verified.lock().unwrap().insert(key);
             }
             self.stats.reads.fetch_add(1, Ordering::Relaxed);
             self.stats.bytes.fetch_add(r.len() as u64, Ordering::Relaxed);
             if let Some(log) = &self.log {
-                let _ = writeln!(log.lock().unwrap(), "{} {} {}", self.name, r.start, r.end);
+                log.put(&self.name, r.start, r.end);
             }
             Ok(got)
+        }
+    }
+
+    /// The ordered reads of a run: a u32 per read (little endian) in `<log>`, the id of its (file, start, end),
+    /// and the list of the ranges by id in `<log>.ranges`.
+    pub struct Log {
+        inner: Mutex<(std::io::BufWriter<std::fs::File>, HashMap<(String, usize, usize), u32>, Vec<(String, usize, usize)>)>,
+    }
+
+    impl Log {
+        pub fn create(p: &Path) -> Log {
+            Log { inner: Mutex::new((std::io::BufWriter::new(std::fs::File::create(p).unwrap()), HashMap::new(), Vec::new())) }
+        }
+
+        fn put(&self, name: &str, a: usize, b: usize) {
+            let mut l = self.inner.lock().unwrap();
+            let (w, ids, list) = &mut *l;
+            let key = (name.to_string(), a, b);
+            let id = match ids.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let id = list.len() as u32;
+                    ids.insert(key.clone(), id);
+                    list.push(key);
+                    id
+                }
+            };
+            let _ = w.write_all(&id.to_le_bytes());
+        }
+
+        /// Flushes the log, writes the list of ranges, and gives (reads, the list).
+        fn finish(&self, p: &Path) -> (u64, Vec<(String, usize, usize)>) {
+            let mut l = self.inner.lock().unwrap();
+            l.0.flush().unwrap();
+            let mut text = String::new();
+            for (id, (n, a, b)) in l.2.iter().enumerate() {
+                let _ = writeln!(text, "{id} {n} {a} {b}");
+            }
+            std::fs::write(p.with_extension("ranges"), text).unwrap();
+            (std::fs::metadata(p).unwrap().len() / 4, l.2.clone())
         }
     }
 
@@ -986,7 +1048,7 @@ mod real {
     }
 
     impl CachedDir {
-        pub fn new(path: &Path, cache: &Arc<RangeCache>, log: Option<Arc<Mutex<std::io::BufWriter<std::fs::File>>>>, stats: &Arc<Stats>) -> CachedDir {
+        pub fn new(path: &Path, cache: &Arc<RangeCache>, log: Option<Arc<Log>>, stats: &Arc<Stats>) -> CachedDir {
             CachedDir { inner: MmapDirectory::open(path).unwrap(), cache: cache.clone(), open: Arc::default(), log, stats: stats.clone() }
         }
     }
@@ -1119,7 +1181,7 @@ mod real {
         drop(plain);
         let mut report = serde_json::Map::new();
         report.insert("answers_plain_sha256".into(), sha(&format!("{want:?}")).into());
-        let log_file = log.map(|p| Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(p).unwrap()))));
+        let log_file = log.map(|p| Arc::new(Log::create(p)));
         // (budget, keep, threads, reps): the planned pool (128 MiB, 64 MiB of findable ranges), the same on 4
         // threads at once, then 32 and 16 MiB to see eviction and refusal on the real reads.
         for (name, cap, keep, threads, reps, logged) in [
@@ -1198,6 +1260,7 @@ mod real {
                 "budget": cap, "keep": keep, "threads": threads, "reps": reps,
                 "queries": answers.len() * 8, "same_answers": same_answers, "refused_answers": refused_answers,
                 "reads": l(&stats.reads), "read_bytes": l(&stats.bytes), "byte_mismatches": l(&stats.mismatches), "refused_reads": l(&stats.refusals),
+                "reads_compared_in_full": l(&stats.full_checks), "bytes_compared_in_full": l(&stats.full_check_bytes), "repeats_compared_at_3_places": l(&stats.sampled_checks),
                 "fills": c.fills, "fill_bytes": c.fill_bytes, "hits_exact": c.hits_exact, "hits_inside": c.hits_inside,
                 "waits": c.waits, "evicted": c.evicted, "displaced": c.displaced, "not_kept": c.not_kept,
                 "entries_at_end": c.entries, "kept_bytes_at_end": c.kept, "held_bytes_at_end": c.held_bytes,
@@ -1214,25 +1277,34 @@ mod real {
             assert_eq!(after_close, 0, "{name}: every charge back after the store closed");
         }
         if let (Some(p), Some(lf)) = (log, log_file) {
-            lf.lock().unwrap().flush().unwrap();
-            let text = std::fs::read(p).unwrap();
-            let lines = text.iter().filter(|&&b| b == b'\n').count();
-            let mut distinct = std::collections::HashSet::new();
-            let mut by_ext: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
-            for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-                let s = std::str::from_utf8(line).unwrap();
-                distinct.insert(s.to_string());
-                let mut it = s.split(' ');
-                let (n, a, b) = (it.next().unwrap(), it.next().unwrap().parse::<u64>().unwrap(), it.next().unwrap().parse::<u64>().unwrap());
-                let e = by_ext.entry(n.rsplit('.').next().unwrap().to_string()).or_default();
-                e.0 += 1;
-                e.1 += b - a;
+            let (reads, list) = lf.finish(p);
+            let ids = std::fs::read(p).unwrap();
+            let mut count = vec![0u64; list.len()];
+            for c in ids.chunks_exact(4) {
+                count[u32::from_le_bytes(c.try_into().unwrap()) as usize] += 1;
             }
+            let mut by_ext: std::collections::BTreeMap<String, (u64, u64, u64)> = Default::default();
+            let mut by_size: std::collections::BTreeMap<&str, (u64, u64)> = Default::default();
+            for ((n, a, b), k) in list.iter().zip(&count) {
+                let e = by_ext.entry(n.rsplit('.').next().unwrap().to_string()).or_default();
+                e.0 += k;
+                e.1 += k * (b - a) as u64;
+                e.2 += 1;
+                let len = b - a;
+                let bucket = if len < 64 { "a: <64 B" } else if len < 4096 { "b: 64 B-4 KiB" } else if len < 65536 { "c: 4-64 KiB" } else if len < 1 << 20 { "d: 64 KiB-1 MiB" } else { "e: >=1 MiB" };
+                let z = by_size.entry(bucket).or_default();
+                z.0 += k;
+                z.1 += 1;
+            }
+            let mut top: Vec<(u64, usize)> = count.iter().zip(&list).map(|(&k, (_, a, b))| (k, b - a)).collect();
+            top.sort_by(|x, y| y.cmp(x));
             report.insert("pattern".into(), serde_json::json!({
-                "reads": lines, "distinct_ranges": distinct.len(),
-                "sha256_of_log": ring::digest::digest(&ring::digest::SHA256, &text).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>(),
-                "by_extension_reads_bytes": by_ext,
-                "what": "the ordered (file, start, end) reads of the run b128-k64-seq (3 repetitions of Q1..Q8); the log is in /tmp, not committed",
+                "reads": reads, "distinct_ranges": list.len(),
+                "sha256_of_log": ring::digest::digest(&ring::digest::SHA256, &ids).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                "by_extension_reads_logicalbytes_distinct": by_ext,
+                "by_range_length_reads_distinct": by_size,
+                "most_read_ranges_count_length": top.into_iter().take(10).collect::<Vec<_>>(),
+                "what": "the ordered (file, start, end) reads of the run b128-k64-seq (3 repetitions of Q1..Q8): ids in the log, the ranges in <log>.ranges; in /tmp, not committed (file names are segment ids, no text)",
             }));
         }
         if let Some(out) = out {
@@ -1241,8 +1313,9 @@ mod real {
     }
 }
 
-/// The real `.term`/`.fast` reads of a store built from `small`, through the cache: every read checked byte for
-/// byte against the plain file, every answer of Q1..Q8 against the plain open (and the plain open against the
+/// The real `.term`/`.fast` reads of a store built from `small`, through the cache: every read checked against the
+/// plain file (in full the first time a range comes from a given address, at three places of 64 bytes on a repeat:
+/// one 2.9 MB column range is read about 100,000 times per run), every answer of Q1..Q8 against the plain open (and the plain open against the
 /// truth), at the planned budget, on 4 threads, and at budgets that evict and refuse. Needs:
 /// `MAGPIE_T_STORE=<store folder> MAGPIE_T_DATA=<data/small>`; optional `MAGPIE_T_OUT=<result json>`,
 /// `MAGPIE_T_LOG=<log of the reads>`. The store: `MAGPIE_BENCH_PIECES=1 magpie-bench ingest data/small <store>

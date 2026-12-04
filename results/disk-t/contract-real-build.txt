@@ -1,0 +1,23 @@
+running 18 tests
+test a_failed_or_panicking_filler_leaves_nothing ... ok
+test a_fillers_scratch_is_charged_while_it_lives ... ok
+test a_large_read_evicts_many_small_ranges_oldest_first ... ok
+test a_larger_range_displaces_the_ranges_inside_it ... ok
+test a_lease_outlives_eviction_forget_clear_and_the_cache ... ok
+test a_range_built_inside_a_newer_kept_range_is_not_kept ... ok
+test a_read_that_does_not_fit_is_refused ... ok
+test a_repeat_and_a_read_inside_share_one_allocation ... ok
+test a_short_or_long_fill_is_an_error ... ok
+test concurrent_misses_of_one_range_build_it_once ... ok
+concurrent_readers: Counts { hits_exact: 1938, hits_inside: 4765, fills: 6334, fill_bytes: 225451043, fill_errors: 0, waits: 264, evicted: 6068, displaced: 244, not_kept: 3, refused: 2963, entries: 19, kept: 1992237, held_entries: 0, held_bytes: 0 }, refused 2963, most bytes above the charge 4105, peak 3148213 of 3145728
+test concurrent_readers_of_nested_and_overlapping_ranges ... ok
+every_allocation_is_charged_before_it_is_made: most bytes above the charge 487, peak 2089625 of a budget of 2097152, Counts { hits_exact: 0, hits_inside: 149, fills: 2846, fill_bytes: 69508554, fill_errors: 2, waits: 0, evicted: 2611, displaced: 129, not_kept: 0, refused: 5, entries: 31, kept: 914461, held_entries: 21, held_bytes: 656058 }
+test every_allocation_is_charged_before_it_is_made ... ok
+test files_are_told_apart_by_their_id ... ok
+test no_lock_is_held_while_a_filler_runs ... ok
+test overlapping_ranges_are_charged_alone_and_served_right ... ok
+test real_store_reads ... ignored
+test pressure_evicts_only_ranges_that_no_reader_holds ... ok
+the_cost_of_an_entry_covers_its_bookkeeping: 8000 entries, 1175799 bytes allocated (111 per entry beyond its 3 bytes); after forget: 357495; charged 1036000
+test the_cost_of_an_entry_covers_its_bookkeeping ... ok
+test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.58s

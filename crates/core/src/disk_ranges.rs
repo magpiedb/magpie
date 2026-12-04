@@ -106,6 +106,7 @@ impl fmt::Debug for Charge {
 }
 
 impl Charge {
+    #[allow(dead_code)] // for tests and reports; the lib does not call it
     pub fn bytes(&self) -> usize {
         self.n
     }
@@ -152,6 +153,7 @@ impl Budget {
 
     /// The counter of the charged bytes, for a counting allocator of a test (it reads it at every allocation).
     #[doc(hidden)]
+    #[allow(dead_code)] // for tests and reports; the lib does not call it
     pub fn charged_cell(&self) -> &AtomicUsize {
         &self.charged
     }
@@ -218,11 +220,13 @@ impl Sink<'_> {
         self.out.len()
     }
 
+    #[allow(dead_code)] // for tests and reports; the lib does not call it
     pub fn is_empty(&self) -> bool {
         self.out.is_empty()
     }
 
     /// Bytes written so far.
+    #[allow(dead_code)] // for tests and reports; the lib does not call it
     pub fn filled(&self) -> usize {
         self.at
     }
@@ -686,6 +690,7 @@ impl RangeCache {
     }
 
     /// Takes every range out of the index (a cold-cache measurement, a test). Ranges that readers hold stay charged.
+    #[allow(dead_code)] // for tests and reports; the lib does not call it
     pub fn clear(&self) {
         let mut st = self.state();
         let st = &mut *st;
