@@ -175,6 +175,11 @@ fn each_live(s: &Searcher, fs: &Fields, ord: u32, trace_id: &str, mut f: impl Fn
 /// Loads the trace `trace_id` from the searcher of the last commit. Err: an error of a read (the caller refuses the
 /// load as a doubt). Ok(Err): refused.
 pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
+    let _in = probe::Loading::start(lim.bytes as usize);
+    load_in(s, fs, hasher, trace_id, lim, work)
+}
+
+fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
     let mut segs = Vec::new();
     for (ord, seg) in s.segment_readers().iter().enumerate() {
         if seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_some() {
@@ -183,6 +188,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
             segs.push(Seg { ord: ord as u32, facts: FactColumns::open(seg)?, p: [col(0)?, col(1)?], o: [col(2)?, col(3)?], r: [col(4)?, col(5)?] });
         }
     }
+    probe::set_phase(2);
     // A, the first pass: counts, and nothing kept but the counts of each hour. `need`: the bytes of the facts (the
     // list and each fact), of the lists of phases B and C, of the tables, and of the places of a big trace.
     let (mut spans, mut own, mut recipe, mut docs, mut ends, mut heap, mut need) = (0usize, 0u64, 0u64, 0usize, 0usize, 0usize, BIG_BYTES);
@@ -235,6 +241,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
             return Ok(Err(r));
         }
     }
+    probe::set_phase(3);
     // A, the second pass: the facts and their running summary.
     let fixed = need + table_bytes(hours.capacity(), COUNT_ITEM);
     let mut slots: Vec<Option<SpanFact>> = Vec::with_capacity(spans);
@@ -281,6 +288,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
         tables.reserve(hour, e, t);
     }
     drop(hours);
+    probe::set_phase(4);
     // B. Identities.
     let kept = fixed + sum.heap_bytes();
     let mut with_ends: Vec<End> = Vec::with_capacity(ends);
@@ -330,6 +338,7 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
             return Ok(Err(Refused::Doubt)); // the test hook: a refusal after entries were made
         }
     }
+    probe::set_phase(5);
     // C. Recipes: POINTED, then the hashes of the texts with a recipe and own pieces.
     for d in &list {
         let sg = &segs[d.seg as usize];
@@ -362,6 +371,94 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
     }
     let peak = most.max(publish);
     Ok(Ok(Loaded { slots, sum, tables, peak, publish }))
+}
+
+/// Gate 6 step 3: what a test binary with an allocator of its own (`tests/gate6_load.rs`) needs to see of a load. Not
+/// an API (`magpiedb::load_probe`, hidden). The thread that runs a load says so (`current`: the number of the load
+/// and its phase), and how many bytes the load has reserved at this moment (`reserved`): the allocator of the test
+/// tags every allocation made inside a load and checks, at each one, that the load holds no more than it reserved.
+/// Two thread-local cells, set at the start and the end of a load: nothing else changes.
+#[doc(hidden)]
+pub mod probe {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    /// Loads started in this process (the number of the next one).
+    static LOADS: AtomicU64 = AtomicU64::new(1);
+
+    thread_local! {
+        /// The number of the load this thread runs << 8 | its phase; 0: no load.
+        static NOW: Cell<u64> = const { Cell::new(0) };
+        /// The bytes the load of this thread has reserved now.
+        static RESERVED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The load this thread runs (its number << 8 | its phase), or 0. Allocates nothing (an allocator calls it).
+    pub fn current() -> u64 {
+        NOW.try_with(Cell::get).unwrap_or(0)
+    }
+
+    /// The bytes that the load of this thread has reserved now. Allocates nothing.
+    pub fn reserved() -> usize {
+        RESERVED.try_with(Cell::get).unwrap_or(0)
+    }
+
+    pub(crate) fn set_reserved(bytes: usize) {
+        let _ = RESERVED.try_with(|c| c.set(bytes));
+    }
+
+    pub(crate) fn set_phase(phase: u8) {
+        let _ = NOW.try_with(|c| c.set(c.get() & !0xff | phase as u64));
+    }
+
+    /// The marks of one load on this thread: set at its start, cleared when dropped (any return).
+    pub(crate) struct Loading(());
+
+    impl Loading {
+        pub(crate) fn start(reserved: usize) -> Loading {
+            let n = LOADS.fetch_add(1, Relaxed);
+            let _ = NOW.try_with(|c| c.set(n << 8 | 1));
+            set_reserved(reserved);
+            Loading(())
+        }
+    }
+
+    impl Drop for Loading {
+        fn drop(&mut self) {
+            let _ = NOW.try_with(|c| c.set(0));
+            set_reserved(0);
+        }
+    }
+
+    /// What `reload` saw.
+    #[derive(Debug, Clone)]
+    pub struct Report {
+        /// "loaded", "limit", "doubt" or "error".
+        pub outcome: &'static str,
+        /// Stored documents read, and live documents a first pass looked at.
+        pub docs: u64,
+        pub visited: u64,
+        /// The budget it was given, and the most it reserved.
+        pub budget: usize,
+        pub reserved_peak: usize,
+    }
+
+    /// A load of `trace_id` (with the byte budget `budget`, the other limits open) on THIS thread, against the last
+    /// commit that `store` reads. The store should be read-only: a writer could change what it reads. The loaded
+    /// tables are dropped (nothing is published).
+    pub fn reload(store: &crate::Store, trace_id: &str, budget: usize) -> Report {
+        let lim = super::Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: budget as u64, text: u64::MAX, fail_after: 0 };
+        let mut work = super::Work::default();
+        let got = super::load(&store.searcher(), &store.fields, &crate::cut::PieceHasher::default(), trace_id, &lim, &mut work);
+        let outcome = match &got {
+            Ok(Ok(_)) => "loaded",
+            Ok(Err(super::Refused::Limit)) => "limit",
+            Ok(Err(super::Refused::Doubt)) => "doubt",
+            Err(_) => "error",
+        };
+        drop(got);
+        Report { outcome, docs: work.docs, visited: work.visited, budget, reserved_peak: budget }
+    }
 }
 
 /// The allocator of the unit tests: it counts the bytes that each thread holds, and the most it held since a mark
