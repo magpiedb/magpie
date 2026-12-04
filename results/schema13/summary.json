@@ -1,0 +1,301 @@
+{
+ "what": "F80: schema 13 against main at b001f2a (schema 12), fresh loads with magpie-bench ingest (zstd9-b1048576), disk::parts right after the load. Bytes are file lengths (disk_bytes). The two fields: word list + span list + positions + fieldnorms of parent_span_id (span index) and tr_root_span_id (traces index).",
+ "rows": [
+  {
+   "set": "small",
+   "pieces": "off",
+   "base_bytes": 517879516,
+   "s13_bytes": 513268817,
+   "saved": 4610699,
+   "saved_pct": 0.89,
+   "two_fields_in_base": {
+    "parent_span_id": 2689450,
+    "tr_root_span_id": 1931124
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 4620574,
+   "saved_minus_two_fields": -9875,
+   "segments_base": [
+    3,
+    3
+   ],
+   "segments_s13": [
+    3,
+    3
+   ],
+   "docs_base": [
+    809982,
+    94321
+   ],
+   "docs_s13": [
+    809982,
+    94321
+   ],
+   "raw_bytes": 1132541551,
+   "store_per_raw_base": 0.4573,
+   "store_per_raw_s13": 0.4532
+  },
+  {
+   "set": "small",
+   "pieces": "on",
+   "base_bytes": 514417132,
+   "s13_bytes": 509786590,
+   "saved": 4630542,
+   "saved_pct": 0.9,
+   "two_fields_in_base": {
+    "parent_span_id": 2689450,
+    "tr_root_span_id": 1931124
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 4620574,
+   "saved_minus_two_fields": 9968,
+   "segments_base": [
+    3,
+    3
+   ],
+   "segments_s13": [
+    3,
+    3
+   ],
+   "docs_base": [
+    809982,
+    94321
+   ],
+   "docs_s13": [
+    809982,
+    94321
+   ],
+   "raw_bytes": 1132541551,
+   "store_per_raw_base": 0.4542,
+   "store_per_raw_s13": 0.4501
+  },
+  {
+   "set": "heavy",
+   "pieces": "off",
+   "base_bytes": 1988072010,
+   "s13_bytes": 2031447864,
+   "saved": -43375854,
+   "saved_pct": -2.182,
+   "two_fields_in_base": {
+    "parent_span_id": 316928,
+    "tr_root_span_id": 195594
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 512522,
+   "saved_minus_two_fields": -43888376,
+   "segments_base": [
+    8,
+    1
+   ],
+   "segments_s13": [
+    15,
+    1
+   ],
+   "docs_base": [
+    126502,
+    13195
+   ],
+   "docs_s13": [
+    126502,
+    13195
+   ],
+   "raw_bytes": 4757883053,
+   "store_per_raw_base": 0.4178,
+   "store_per_raw_s13": 0.427
+  },
+  {
+   "set": "heavy",
+   "pieces": "on",
+   "base_bytes": 1232606430,
+   "s13_bytes": 1202995374,
+   "saved": 29611056,
+   "saved_pct": 2.402,
+   "two_fields_in_base": {
+    "parent_span_id": 318729,
+    "tr_root_span_id": 195562
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 514291,
+   "saved_minus_two_fields": 29096765,
+   "segments_base": [
+    15,
+    1
+   ],
+   "segments_s13": [
+    8,
+    1
+   ],
+   "docs_base": [
+    126502,
+    13195
+   ],
+   "docs_s13": [
+    126502,
+    13195
+   ],
+   "raw_bytes": 4757883053,
+   "store_per_raw_base": 0.2591,
+   "store_per_raw_s13": 0.2528
+  },
+  {
+   "set": "heavy",
+   "pieces": "off-one",
+   "base_bytes": 1939046690,
+   "s13_bytes": 1938536421,
+   "saved": 510269,
+   "saved_pct": 0.026,
+   "two_fields_in_base": {
+    "parent_span_id": 319953,
+    "tr_root_span_id": 195562
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 515515,
+   "saved_minus_two_fields": -5246,
+   "segments_base": [
+    1,
+    1
+   ],
+   "segments_s13": [
+    1,
+    1
+   ],
+   "docs_base": [
+    126502,
+    13195
+   ],
+   "docs_s13": [
+    126502,
+    13195
+   ],
+   "raw_bytes": 4757883053,
+   "store_per_raw_base": 0.4075,
+   "store_per_raw_s13": 0.4074
+  },
+  {
+   "set": "heavy",
+   "pieces": "on-one",
+   "base_bytes": 1150775555,
+   "s13_bytes": 1150232338,
+   "saved": 543217,
+   "saved_pct": 0.047,
+   "two_fields_in_base": {
+    "parent_span_id": 319935,
+    "tr_root_span_id": 195562
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 515497,
+   "saved_minus_two_fields": 27720,
+   "segments_base": [
+    1,
+    1
+   ],
+   "segments_s13": [
+    1,
+    1
+   ],
+   "docs_base": [
+    126502,
+    13195
+   ],
+   "docs_s13": [
+    126502,
+    13195
+   ],
+   "raw_bytes": 4757883053,
+   "store_per_raw_base": 0.2419,
+   "store_per_raw_s13": 0.2418
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "off",
+   "base_bytes": 588201266,
+   "s13_bytes": 582684955,
+   "saved": 5516311,
+   "saved_pct": 0.938,
+   "two_fields_in_base": {
+    "parent_span_id": 2936278,
+    "tr_root_span_id": 2576642
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 5512920,
+   "saved_minus_two_fields": 3391,
+   "segments_base": [
+    7,
+    6
+   ],
+   "segments_s13": [
+    7,
+    6
+   ],
+   "docs_base": [
+    454445,
+    122805
+   ],
+   "docs_s13": [
+    454445,
+    122805
+   ],
+   "raw_bytes": 899301207,
+   "store_per_raw_base": 0.6541,
+   "store_per_raw_s13": 0.6479
+  },
+  {
+   "set": "real-wildchat",
+   "pieces": "on",
+   "base_bytes": 578924423,
+   "s13_bytes": 573431902,
+   "saved": 5492521,
+   "saved_pct": 0.949,
+   "two_fields_in_base": {
+    "parent_span_id": 2936278,
+    "tr_root_span_id": 2576770
+   },
+   "two_fields_in_s13": {
+    "parent_span_id": 0,
+    "tr_root_span_id": 0
+   },
+   "two_fields_sum_base": 5513048,
+   "saved_minus_two_fields": -20527,
+   "segments_base": [
+    7,
+    6
+   ],
+   "segments_s13": [
+    7,
+    6
+   ],
+   "docs_base": [
+    454445,
+    122805
+   ],
+   "docs_s13": [
+    454445,
+    122805
+   ],
+   "raw_bytes": 899301207,
+   "store_per_raw_base": 0.6437,
+   "store_per_raw_s13": 0.6376
+  }
+ ]
+}

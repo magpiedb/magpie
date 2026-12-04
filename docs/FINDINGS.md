@@ -5378,3 +5378,74 @@ Planted bugs after the re-review (`plant-3d-review.py`, bugs 20 to 22 new, 16 an
 Suites after the re-review (code `30d71c4`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo check --workspace --all-targets` rc 0; `cargo test --release -p magpiedb --no-fail-fast` rc 0, 29 test binaries, 364 passed, 0 failed, 23 ignored (one new test: `copies_on_a_pick_stay_inside_the_count`); the same with `--features pieces-default` rc 0, 364 passed, 0 failed; `cargo test --release -p magpie-server --no-fail-fast` rc 0, 16 binaries, 76 passed, 0 failed; the same with `--features magpiedb/pieces-default` rc 0, 76 passed, 0 failed.
 
 **Known limit (rare, ANU-81).** `Running::add_bound` bounds the picks a span may take by twice its fact. A span id of unusual length (the library takes any length; OpenTelemetry ids are 16 hex characters) on a span that holds the root, user, session, input and output picks is cloned into five of them: the check before that span can count less than it holds. The checks after it then refuse the load, but only after the copies are made. Not fixed here: the inputs that reach it are not sent by a real client.
+
+## F80. Schema 13: no word list for `parent_span_id` and `tr_root_span_id` (no query read them). The store is 0.9% smaller on `small` and on `real-wildchat`; every checked answer is the same
+
+**Status: BUILT, TESTED, MEASURED for bytes** (`results/schema13/`: `run.sh`, `table.py` -> `TABLES.md`, `summary.json`; `ledger.py` -> `query-checks.json`; `plant.py` -> `planted-bugs.jsonl`; `door.sh` -> `door.txt`). **No times**: other builders used this machine. Bytes are file lengths: they do not need a quiet machine, but the merges in the background can give another number of segments (`heavy`, below). Date: 2026-12-04. Ticket ANU-72. Base: `main` at `b001f2a` (schema 12); the branch `t3/remove-unused-id-indexes` was then rebased on `5feeb1e` (gate 3d; no conflict in code). Decision D282. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** A word list is an index that finds the documents with a given value. Two id fields had one that no query ever used: `parent_span_id` (the parent of a span) and `tr_root_span_id` (the root span of a trace). Schema 13 does not write these two lists. `parent_span_id` is still kept with the span, and `tr_root_span_id` is still kept as a column, so every answer stays the same. The store is 4.6 MB (0.89%) smaller on `small` and 5.5 MB (0.94%) smaller on `real-wildchat`. A store of schema 12 is refused by a schema-13 build, and the other way round. The third free item of F74, `tr_id`, stays: seven places read it.
+
+### 1. No query reads the two word lists
+
+Searched on the rebased tree (`grep -rnE "PARENT_SPAN_ID|TR_ROOT_SPAN_ID|tr_root_span_id|fs\.parent_span_id|f\.parent_span_id|self\.parent_span_id" crates stress bench bindings`, test files left out):
+
+| field | written by | read by | read as |
+|---|---|---|---|
+| `parent_span_id` (span index) | `span.rs` `to_doc` | `span.rs` `from_doc` (the stored document: `get_trace`, `get_span`, `trace_spans`, the export); `disk.rs` `idlists` (a tool, the stored value) | the stored value only |
+| `tr_root_span_id` (traces index) | `trace.rs` (the summary) | `query.rs`: the long preview, the trace list, the `root` join; `score_agg.rs`: sums of scores by the root | the column only (`fast_fields().str`) |
+
+- A root is found by `is_root` (a bool field: the `root` counts and the join in `query.rs`), not by the parent's terms.
+- No code finds a field by a name from outside: `get_field` by name is used only by the schema check of an open (`span.rs`) and for a fixed list of number and flag columns (`store.rs`, the copy of a rebuild).
+- `bindings`, `bench` and `stress` do not use either field. The server maps OTLP `parentSpanId` to the span's value (`genai.rs`). `testdata/query-examples.json` has no parent or root id.
+- `tr_id` is read as a term by seven call sites (D282): it keeps its word list. To drop it is a later schema (OPEN).
+
+### 2. Tests, failing first
+
+- `tests/pieces.rs` `schema13_keeps_no_terms_of_parent_and_root_ids`: first every answer that reads the two fields (`get_trace`, `trace_spans`, the export, `get_span`, the trace list, the `root` join; traces with one root, with two spans with no parent, and with no span with no parent), then the segment files of both indexes: no terms for the two, the stored values and the column are there, `tr_id` still has one term per trace. **On schema 12 it failed**: `parent_span_id: (terms, column, stored)` was `(true, false, true)`. It passes on schema 13.
+- `tests/pieces.rs` `schema12_rejected_per_index_and_open_api` (before: `schema11_...`) and `tests/scores.rs` `old_scores_stay_valid`: a payload of schema 12 in one index is refused by a writer, a read-only store and `open_on`.
+- The door between two real builds (`results/schema13/door.sh` -> `door.txt`): the schema-13 build refuses the store `v12-clean`, and the schema-12 build (`b001f2a`) refuses `v13-clean`, each as a writer and read-only; no byte of either store changed (68 files each).
+
+### 3. Bytes of fresh loads
+
+Each data set loaded with `magpie-bench ingest` (doc store `zstd9-b1048576`), pieces off and on, by the schema-12 build (`b001f2a`) and the schema-13 build; `disk::parts` right after the load. Bytes are the file lengths of the whole store (both indexes and the write log). The rows `-one` are the same loads with the variant `zstd9-b1048576-one`: both indexes merged into one segment after the load, so the two builds have the same segments.
+
+| set | pieces | schema 12 (main b001f2a) | schema 13 | saved | % | parent_span_id terms in 12 | tr_root_span_id terms in 12 | saved minus the two | the two in 13 | segments (spans, traces) | same docs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| small | off | 517,879,516 | 513,268,817 | 4,610,699 | 0.89% | 2,689,450 | 1,931,124 | -9,875 | 0 | [3, 3] -> [3, 3] | True |
+| small | on | 514,417,132 | 509,786,590 | 4,630,542 | 0.9% | 2,689,450 | 1,931,124 | 9,968 | 0 | [3, 3] -> [3, 3] | True |
+| heavy | off | 1,988,072,010 | 2,031,447,864 | -43,375,854 | -2.182% | 316,928 | 195,594 | -43,888,376 | 0 | [8, 1] -> [15, 1] | True |
+| heavy | on | 1,232,606,430 | 1,202,995,374 | 29,611,056 | 2.402% | 318,729 | 195,562 | 29,096,765 | 0 | [15, 1] -> [8, 1] | True |
+| heavy | off-one | 1,939,046,690 | 1,938,536,421 | 510,269 | 0.026% | 319,953 | 195,562 | -5,246 | 0 | [1, 1] -> [1, 1] | True |
+| heavy | on-one | 1,150,775,555 | 1,150,232,338 | 543,217 | 0.047% | 319,935 | 195,562 | 27,720 | 0 | [1, 1] -> [1, 1] | True |
+| real-wildchat | off | 588,201,266 | 582,684,955 | 5,516,311 | 0.938% | 2,936,278 | 2,576,642 | 3,391 | 0 | [7, 6] -> [7, 6] | True |
+| real-wildchat | on | 578,924,423 | 573,431,902 | 5,492,521 | 0.949% | 2,936,278 | 2,576,770 | -20,527 | 0 | [7, 6] -> [7, 6] | True |
+
+- **The bytes saved are the bytes of the two word lists**: "saved minus the two" is between -20,527 and +27,720 bytes in every row with the same segments in both builds (at most 0.004% of the store). The two fields' bytes in schema 12 are those F74 measured offline (2,689,450 and 1,931,124 on `small`).
+- **`heavy` in plain loads is not a comparison**: the span index had 8 and 15 segments (pieces off) and 15 and 8 (pieces on), because of when the merges in the background ran. The totals then move by -2.2% and +2.4%, with opposite signs, and the moves are in the word lists, span lists and positions of the span index. The traces index had one segment in both builds: it is 196,034 bytes smaller (pieces off), against 195,594 bytes of `tr_root_span_id`. With one segment in each index (`-one`) `heavy` is 510,269 bytes (0.026%) smaller with pieces off and 543,217 bytes (0.047%) with pieces on: the bytes of the two fields, within 28 KB. On `heavy` the two word lists were small (0.5 MB): its ids are few against its long texts.
+- **Against Quickwit on `small`** (F74's way: Quickwit's `du` of 477,106,176 bytes; its own file lengths are not measured, so the gap at file lengths is a floor): with pieces on, Magpie's file lengths are 509,786,590 bytes, 32,680,414 bytes over (37,310,956 before). Still a loss. The next steps (the span id's terms, W; F74) are the work of the disk plan of ANU-72, not of this change.
+
+### 4. Answers
+
+`query-checks.json` (`ledger.py`; ids, counts and hashes only): 12 loads (3 data sets, pieces off and on, two builds), **152 checks, all correct**: Q1 to Q8 on each load, and on `small` the extra load and Q12 to Q23, each query once. The 76 checks of schema 13 give the same counts as the 76 of schema 12. The `-one` loads were not asked (`NOQUERY=1`): the plain loads of the same data were.
+
+### 5. Planted bugs: 7 of 7 caught
+
+`plant.py` -> `planted-bugs.jsonl`: one bug at a time, the runs `door_unit`, `pieces`, `fixtures`, `previews`, `smoke`, `model_small` (the commands are in the file); the code without a bug passed all of them before the first bug and after the last.
+
+| # | bug | caught by |
+|---|---|---|
+| 1 | the writer keeps the word list of `parent_span_id` (schema 12's option) | `pieces` (`schema13_keeps_no_terms_of_parent_and_root_ids`), `fixtures` (`a_later_build_keeps_the_release_fixtures`) |
+| 2 | the writer keeps the word list of `tr_root_span_id` | `pieces` (the same test), `fixtures` |
+| 3 | a query reads the dropped word list: the long preview finds the root span id in the terms of `tr_root_span_id`, not in its column | `pieces` (2 tests), `fixtures` (2), `previews` (7), `model_small` |
+| 4 | the wrong field: `tr_id` loses its word list (it has readers) | `pieces` (6), `fixtures` (2), `previews` (8), `smoke` (11), `model_small` |
+| 5 | the wrong part: `tr_root_span_id` keeps its terms and loses its column | `pieces` (6), `fixtures` (2), `previews` (9), `smoke` (12), `model_small` |
+| 6 | the wrong part: `parent_span_id` keeps its terms and is not stored | `pieces` (2), `fixtures` (2), `smoke`, `model_small` |
+| 7 | the schema changes and the number stays 12 | `door_unit` (`the_numbers_of_tantivy_and_of_the_store_change_together`), `pieces` (2), `fixtures` |
+
+In the plant run `model_small` also failed with bug 1. Bug 1 changes nothing that `model_small` reads, so the same bug was run again with `model_small` alone: it passed (rc 0). That first failure is not a catch; its message was not kept (`plant.py` keeps only the names of failed tests). A failure of `model_small` that comes and goes on a busy machine is OPEN.
+
+### 6. The release fixtures (D255)
+
+A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on purpose. By D255 (before release 1): `testdata/stores/v12-*` are removed, and `v13-clean`, `v13-damaged`, `v13-newer` are made by `make_the_fixtures` (the ignored test of `crates/core/tests/fixtures.rs`), 204 files with `SHA256SUMS`. No expected file was edited by hand. The expected answers of `clean` and `damaged` (`expected.jsonl`, `expected-traces.jsonl`) are the same bytes as those of `v12-*`; `seed.json` differs only in `"format": "v13"`. File lengths: `v13-clean` 141,343 bytes (`v12-clean` 142,820), `v13-damaged` 137,395 (138,742), `v13-newer` 98,883 (100,140).
+
+**Limits.** One machine. One load per data set, build and mode; the loads have no upserts, deletes or big traces (the model test and the suites check those for answers, not for bytes). `real-swe-smith` was not loaded (F74 offline: 0.20% for the two). No time was measured. Quickwit's own file lengths are not measured.
