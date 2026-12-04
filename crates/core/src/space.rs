@@ -8,8 +8,8 @@
 //! The rule. A write is taken only when the volume has, free: the reserve `min`, the room that the store still
 //! needs for what it has taken (`pending`: the commit of the accepted writes that no commit holds yet, and the new
 //! segments of the merges that run), and the room of the write itself (its record in the write log, and its
-//! commit). The numbers of that room are the store's (store.rs `COMMIT_ROOM`, `MERGE_ROOM`, measured in F-FULL):
-//! the commit of one byte of accepted text can need nearly 2 bytes of disk. So after every accepted write the
+//! commit). The numbers of that room are `COMMIT_ROOM` and `MERGE_ROOM` (measured, F-FULL): the commit of one
+//! byte of accepted text can need more than 1.4 bytes of disk. So after every accepted write the
 //! volume still has the reserve and room for every commit that waits, whenever it comes, and for the open that
 //! applies the write log again after a stop.
 
@@ -27,10 +27,12 @@ const SHARE: u64 = 20;
 const LEAST: u64 = 16 << 20;
 const MOST: u64 = 1 << 30;
 
-/// The room on disk that the commit of one byte of accepted text can need (F-FULL). Measured: the segment files of a
-/// text of words that are all different (the worst case of the word list) are 1.2 to 1.3 times the text (real text:
-/// about half of it), and APFS gave those files about 1.5 times their length in blocks while they were written
-/// (they grow by small writes, F83). Together nearly 2: 3 with a margin.
+/// The room on disk that the commit of one byte of accepted text can need (F-FULL). Measured on a text of words
+/// that are all different (the worst case of the word list; real text needs about half of its bytes): 16.0 MB of
+/// accepted text had 19.7 MB of segment files (1.23 times) when its commit ran out of room, and the free space of
+/// the volume (APFS) had gone down by 1.15 times the bytes that the files had grown (a file that grows by small
+/// writes gets more blocks than its length, F83). So more than 1.4, for a commit that had not ended: 3, with a
+/// margin of two.
 pub(crate) const COMMIT_ROOM: u64 = 3;
 
 /// The room that a merge can need for each byte of the segments it joins: its new segment is at most as large as
