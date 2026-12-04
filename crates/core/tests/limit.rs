@@ -508,3 +508,187 @@ fn validator_cost() -> Result<()> {
     }
     Ok(())
 }
+
+/// Each reached segment and text field walks its own word list ONCE for each pattern of a `contains` or `prefix` of
+/// several pieces (gate 5 step 2, D323): where the field has a recipe the count walks it (with W) and keeps the own
+/// words it meets, and today's answer of the own text comes from them; elsewhere today's query walks it. Never both.
+/// A store with pieces off never counts: Tantivy alone walks, as on main (`testing::walks`: [own walks of the count,
+/// W walks of the count, own walks of today's query, patterns that came again, kept words that did not fit, own
+/// answers from the kept words, ..]).
+#[test]
+fn a_contains_walks_each_word_list_once() -> Result<()> {
+    let (stores, dirs, _) = fixture("walks", 0)?;
+    // 4 segments, 2 text fields: 8 fields reached by a text with no other condition; segment 4's input has a
+    // recipe (the targets). Two patterns, each a requirement.
+    for (t, want) in [(Text::contains("x stopab"), 2), (Text::prefix("stopab k1a"), 0), (Text::contains("k1a5x k1a6"), 3)] {
+        let f = text(t.clone());
+        for (i, st) in stores.iter().enumerate() {
+            testing::walks(st);
+            assert_eq!(st.count(&f)?, want, "{t:?} store {i}");
+            let w = testing::walks(st);
+            match i {
+                // the store with pointers: segment 4's input by the count (2 own walks, 2 of W), the 7 others by
+                // today's query (2 each), the own text of segment 4 from the kept words
+                0 => assert_eq!(w[..6], [2, 2, 14, 0, 0, 1], "{t:?}: every own word list walked once for each pattern"),
+                // pieces off: no count, today's query walks the 8 fields
+                _ => assert_eq!(w[..6], [0, 0, 16, 0, 0, 0], "{t:?}: the control"),
+            }
+        }
+    }
+    // A key that segment 4 lacks: its text is not reached there, and nothing is counted.
+    let f = Filter { user_id: Some("owner".into()), text: Some(Text::contains("x stopab")), ..Default::default() };
+    testing::walks(&stores[0]);
+    assert_eq!(stores[0].count(&f)?, 1, "owner 1");
+    assert_eq!(testing::walks(&stores[0])[..6], [0, 0, 12, 0, 0, 0], "three segments reached, by today's query");
+    // The scan switch: every field is counted, none walked by today's query. The count stops at a pattern with no
+    // word: `.*x` has none in the 4 fields of `hello`, `bye` and `plain` (1 walk each), `stopab.*` none in owners 2
+    // and 3 (2 walks each); owner 1's output and segment 4's input are legal (2 each) and answered from the words.
+    testing::scan_search(&stores[0], true);
+    testing::walks(&stores[0]);
+    assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
+    assert_eq!(testing::walks(&stores[0])[..6], [12, 12, 0, 0, 0, 2]);
+    testing::scan_search(&stores[0], false);
+    // No room for the kept words: the count goes on, and today's query answers the own text (it walks again,
+    // counted). The answer is the same.
+    let was = testing::search_budget(&stores[0], 64);
+    testing::walks(&stores[0]);
+    assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
+    let w = testing::walks(&stores[0]);
+    assert_eq!((w[0], w[2], w[4], w[5]), (2, 16, 1, 0), "{w:?}");
+    testing::search_budget(&stores[0], was);
+    close(stores, dirs)
+}
+
+/// D320 (as revised after the review of 733a698): where an earlier condition of an AND is matched in a segment by
+/// DELETED documents only (not merged away yet), the store with pieces off still asks the later conditions there
+/// (Tantivy's lists keep deleted documents), and a store with pieces may not (it answers a text with a pointer from
+/// the live texts: the owners of a deleted text may be gone). So the two may differ on a refusal, in ONE direction
+/// only. The policy, checked for each case: a refusal by the store with pieces is a refusal by the control (the same
+/// public message); an answer of the store with pieces is the answer over the live documents (`live`); where both
+/// answer, they are equal. The problems, as lines.
+fn policy(name: &str, on: &std::result::Result<u64, String>, off: &std::result::Result<u64, String>, live: u64) -> Vec<String> {
+    let limit = Err(format!("invalid query: {LIMIT}"));
+    let mut bad = Vec::new();
+    match on {
+        Err(_) if *on != limit => bad.push(format!("{name}: pieces on gives another error: {on:?}")),
+        Err(_) if *off != limit => bad.push(format!("{name}: pieces on refuses where pieces off gives {off:?}")),
+        Ok(n) if *n != live => bad.push(format!("{name}: pieces on answers {n}, the live documents {live}")),
+        Ok(_) if off.is_ok() && off != on => bad.push(format!("{name}: both answer, {on:?} and {off:?}")),
+        _ => {}
+    }
+    if off.is_err() && *off != limit {
+        bad.push(format!("{name}: pieces off gives another error: {off:?}"));
+    }
+    bad
+}
+
+/// The review of 733a698 (finding 1, its hand layout): the owners and the targets deleted, the plain span alive.
+/// A (`k2a5459x stopa`) is matched by the deleted target 2 only, through its pointer; B (`x stop`) is over the limit
+/// in segment 4. Pieces off reaches B through A's deleted match and refuses; the store with pieces does not reach
+/// it, and its answer is the live one (the plain span). A deleted match in an OWN text (the plain span deleted, A2
+/// `lain k1a0`) keeps the control's way: both refuse.
+#[test]
+fn deleted_matches_and_the_refusal() -> Result<()> {
+    let (stores, dirs, _) = fixture("deleted", 0)?;
+    for st in &stores {
+        st.delete_trace("t")?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let (a, b) = (text(Text::contains("k2a5459x stopa")), text(Text::contains("x stop")));
+    let and = Filter { and: vec![a.clone(), b.clone()], ..Default::default() };
+    let cases = [
+        ("alone", a.clone(), Ok(0), Ok(0), 0),
+        ("and", and.clone(), Ok(0), Err(()), 0),
+        ("or", Filter { or: Some(vec![a.clone(), b.clone()]), ..Default::default() }, Err(()), Err(()), 0),
+        ("not-and", Filter { not: Some(Box::new(and.clone())), ..Default::default() }, Ok(1), Err(()), 1),
+    ];
+    let mut bad = Vec::new();
+    let run = |f: &Filter| -> [std::result::Result<u64, String>; 2] { std::array::from_fn(|i| stores[i].count(f).map_err(|e| e.to_string())) };
+    for (name, f, want_on, want_off, live) in cases {
+        let [on, off] = run(&f);
+        bad.extend(policy(name, &on, &off, live));
+        if on.as_ref().map_err(|_| ()) != want_on.as_ref().map_err(|_: &()| ()).map(|n: &u64| n) || off.is_ok() != want_off.is_ok() {
+            bad.push(format!("{name}: {on:?} {off:?}, want {want_on:?} {want_off:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    close(stores, dirs)?;
+    // A deleted match in an OWN text (the plain span deleted, the targets alive): the own answer keeps deleted
+    // documents, as Tantivy's lists do, so both reach B and refuse.
+    let (stores, dirs, _) = fixture("deleted-own", 0)?;
+    for st in &stores {
+        st.delete_trace("p")?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let own_and = Filter { and: vec![text(Text::contains("lain k1a0")), b.clone()], ..Default::default() };
+    let [on, off]: [std::result::Result<u64, String>; 2] = std::array::from_fn(|i| stores[i].count(&own_and).map_err(|e| e.to_string()));
+    let mut bad = policy("own-and", &on, &off, 0);
+    if on.is_ok() || off.is_ok() {
+        bad.push(format!("own-and: both must refuse: {on:?} {off:?}"));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    close(stores, dirs)
+}
+
+/// The review of 733a698 (finding 1, the real writer): three owners in three commits, then three targets that
+/// repeat their outputs (pointers) and a survivor in one commit; trace `t` deleted. `NOT(A AND B)` with A of two
+/// pointer-only words of target 1 and B over the limit: by count, sums and a delete by filter, pieces off refuses
+/// and the store with pieces answers the live answer (the survivor), as D320 says.
+#[test]
+fn deleted_pointer_matches_by_the_real_writer() -> Result<()> {
+    let dirs = [dir("deleted-real-on"), dir("deleted-real-off")];
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+    let outs: Vec<String> = (0..3).map(|k| family(&format!("k{k}a"), 6_000, "x")).collect();
+    for (k, o) in outs.iter().enumerate() {
+        for st in &stores {
+            st.write(vec![sp("t", &format!("owner{k}"), 1_000 + k as i64, "owner", "hello", o)])?;
+            st.commit()?;
+        }
+    }
+    let mut targets: Vec<Span> = outs.iter().enumerate().map(|(k, o)| sp("t", &format!("target{k}"), 2_000 + k as i64, "target", &format!("{o}stop"), "bye")).collect();
+    targets.push(sp("survivor", "plain", 2_010, "plain", "unrelated", "bye"));
+    for st in &stores {
+        st.write(targets.clone())?;
+        st.commit()?;
+    }
+    let rows = testing::pieces_of(&stores[0])?;
+    let w = &rows.iter().find(|s| s.span_id == "target1").expect("target 1").texts[0].words;
+    let k = (0..5_999).find(|k| w.contains(&format!("k1a{k}x")) && w.contains(&format!("k1a{}x", k + 1))).expect("two pointer-only words that follow each other");
+    let needle = format!("k1a{k}x k1a{}x", k + 1);
+    for st in &stores {
+        st.delete_trace("t")?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, vec![[1, 3]]);
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let f = Filter { not: Some(Box::new(Filter { and: vec![text(Text::contains(&needle)), text(Text::contains("x stop"))], ..Default::default() })), ..Default::default() };
+    let count: Vec<_> = stores.iter().map(|st| st.count(&f).map_err(|e| e.to_string())).collect();
+    let sums: Vec<_> = stores
+        .iter()
+        .map(|st| st.aggregate_query(&AggregateQuery { filter: f.clone(), group_by: GroupBy::Field(StrField::Kind), metrics: vec![Metric::TotalTokens], ..Default::default() }).map(|r| r.len() as u64).map_err(|e| e.to_string()))
+        .collect();
+    let del = DeleteTraces::Filter(TraceFilter { any_span: vec![f.clone()], ..Default::default() });
+    // The control's refused delete fails its writer (D322, OPEN): it is the last call on that store.
+    let deleted: Vec<_> = stores.iter().map(|st| st.delete_traces(&del).map(|r| r.traces_deleted as u64).map_err(|e| e.to_string())).collect();
+    let left = stores[0].count(&Filter::default());
+    let mut bad = Vec::new();
+    bad.extend(policy("count", &count[0], &count[1], 1));
+    bad.extend(policy("sums (groups)", &sums[0], &sums[1], 1));
+    bad.extend(policy("delete (traces)", &deleted[0], &deleted[1], 1));
+    if count[1].is_ok() || sums[1].is_ok() || deleted[1].is_ok() {
+        bad.push(format!("pieces off must refuse all three: {count:?} {sums:?} {deleted:?}"));
+    }
+    if left.as_ref().ok() != Some(&0) {
+        bad.push(format!("the survivor deleted, nothing live is left: {left:?}"));
+    }
+    for st in stores {
+        let _ = st.close();
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    Ok(())
+}

@@ -662,6 +662,21 @@ fn room<T>(state: &ReaderState, lease: &mut Lease, v: &mut Vec<T>, more: usize) 
     extra == 0 || state.grow(lease, extra)
 }
 
+/// Gate 5 (expand.rs): a lease in the store budget and in the search budget of the call.
+pub(crate) fn call_lease(state: &ReaderState, ask: &Ask) -> Lease {
+    Lease { bytes: 0, used: state.used.clone(), search: Some(ask.search.clone()) }
+}
+
+/// Gate 5 (expand.rs): `n` bytes more for a lease of `call_lease`. No cell is dropped for them. False: no room.
+pub(crate) fn call_grow(state: &ReaderState, ask: &Ask, lease: &mut Lease, n: usize) -> bool {
+    let limit = match state.search_budget.load(Relaxed) {
+        0 => SEARCH_BUDGET,
+        n => n,
+    };
+    let hook = admission(state, 1);
+    admit(&ask.search, limit, n, hook.as_deref(), || state.grow(lease, n)) == Admit::Yes
+}
+
 fn words_only(state: &ReaderState, seg: &SegmentReader, fs: &Fields, which: usize) -> tantivy::Result<Option<Words>> {
     let Some(lease) = state.reserve(std::mem::size_of::<Words>()) else { return Ok(None) };
     let mut w = Words { lease, bytes: Vec::new(), ends: Vec::new() };

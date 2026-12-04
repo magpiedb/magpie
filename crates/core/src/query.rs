@@ -1467,7 +1467,16 @@ impl Store {
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
                     let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone() }),
+                        Some(which) => {
+                            let today = today(*fld)?;
+                            // A `contains` or `prefix` of several pieces: its requirements, for the word limit and
+                            // the kept words (gate 5, expand.rs).
+                            let pattern = match (today.downcast_ref::<tantivy::query::RegexPhraseQuery>(), inside) {
+                                (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
+                                _ => None,
+                            };
+                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone() })
+                        }
                         None => today(*fld)?,
                     })
                 };

@@ -846,6 +846,7 @@ pub mod testing {
         false
     }
     pub use crate::scan::{documents, limit_cost, pieces_of, IndexedSpan, SpanPieces, TextPieces};
+    pub use crate::expand::{letters, walk_cap, walks, WALK_COUNT, WALK_NAMES};
     /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
@@ -3462,6 +3463,8 @@ pub(crate) struct ScanState {
     pub hold: Mutex<Option<Arc<testing::Hold>>>,
     /// The reader state of the fast search and its budget (fast.rs; docs/DESIGN-PIECES.md 6.7).
     pub reader: crate::fast::ReaderState,
+    /// The walks of the word lists by a `contains` or `prefix` of several pieces (expand.rs, `testing::walks`).
+    pub walks: crate::expand::Walks,
 }
 
 impl ScanState {

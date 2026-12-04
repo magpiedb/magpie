@@ -21,6 +21,7 @@ mod dir;
 mod door;
 #[cfg(test)]
 mod disk;
+mod expand;
 mod export;
 mod fast;
 #[cfg(any(test, feature = "test-pieces-by-hand"))]
