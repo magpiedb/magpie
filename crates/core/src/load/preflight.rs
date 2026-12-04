@@ -28,8 +28,9 @@ pub(crate) const MAX_TERM: usize = 16 << 10;
 /// `column/dictionary_encoded.rs` `ord_to_str`, tantivy-sstable `dictionary.rs` `ord_to_term`, `block_reader.rs`
 /// `read_block`): a new buffer for the block of the dictionary that holds it (a writer closes a block after 4,000
 /// bytes of keys: `delta.rs` 14, 183; so at most 4,000 bytes and one key), the context of zstd when the block is
-/// packed, and the output string (it grows to the longest key before the one asked for, doubling). With keys of at
-/// most `MAX_TERM` bytes.
+/// packed, and the output strings: the first pass's (`MAX_TERM` from its start) and the one `FactColumns::fact` makes
+/// for each fact of the second pass (it grows by doubling: twice the old and the new). With keys of at most
+/// `MAX_TERM` bytes.
 pub(crate) const STR_LOOKUP: usize = DCTX + (4_096 + MAX_TERM + 1_024) + 2 * 2 * MAX_TERM + 1_024;
 
 /// A VInt of tantivy-common (`vint.rs`): 7 bits a byte, the low ones first, the LAST byte has bit 7 set.

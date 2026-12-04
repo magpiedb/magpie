@@ -185,7 +185,7 @@ fn each_live(s: &Searcher, fs: &Fields, ord: u32, trace_id: &str, mut f: impl Fn
 }
 
 /// Loads the trace `trace_id` from the searcher of the last commit, under an account of `lim.bytes` of its own (the
-/// unit tests, `probe::reload`). Err: an error of a read (the caller refuses the load as a doubt). Ok(Err): refused.
+/// unit tests). Err: an error of a read (the caller refuses the load as a doubt). Ok(Err): refused.
 #[cfg(test)]
 pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
     let room = Account::new("reload", usize::try_from(lim.bytes).unwrap_or(usize::MAX));
@@ -359,7 +359,8 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     // The most that any check below asked for (`Loaded::peak`).
     let mut most = 0usize;
     let mut hours: HashMap<i64, (usize, usize)> = HashMap::new();
-    let mut buf = String::new();
+    // Room for one string of `MAX_TERM` bytes, reserved in `look`: a longer one grows it, and the load is refused.
+    let mut buf = String::with_capacity(preflight::MAX_TERM);
     if !st.room(look) {
         return Ok(Err(Refused::Limit));
     }
@@ -377,8 +378,8 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
                 }
             }
             let fact = sg.facts.fact_bytes(doc, &mut buf)? + size_of::<[(u64, u32); 2]>();
-            // A string over `MAX_TERM` (a rare input, ANU-81): its look-up took more than `look` allowed.
-            if buf.capacity() > 2 * preflight::MAX_TERM {
+            // A string over `MAX_TERM` (a rare input, ANU-81, D-g6l-7): its look-up took more than `look` allowed.
+            if buf.capacity() > preflight::MAX_TERM {
                 return Ok(Some(Refused::Limit));
             }
             let hour = sg.facts.started_at(doc).div_euclid(HOUR_MS);
