@@ -3435,13 +3435,18 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
     // T1 asks for ANSWERS: on Direct the direct path has room enough (64 MiB) not to stop for its budget, which has
     // tests of its own (tests/budget.rs). With the 4 MiB of the code some phrases over two cuts stop for room once
     // each text field keeps its own anchor index (review A1; F77), and Adaptive then gives the whole answer.
+    // And fuel enough not to stop (the fuel has tests of its own: tests/fuel.rs): the seed commits on a timer, so the
+    // layout of its store, and the fuel a query needs, change with the load of the machine (the re-check of
+    // `a0d253e`: `model_rebuild` seed 7022 stopped for no fuel under load, its answers right on Adaptive).
     for policy in [testing::Narrow::Direct, testing::Narrow::Whole] {
         let was = testing::narrow(st, policy);
         let budget = testing::direct_budget(st, if policy == testing::Narrow::Direct { 64 << 20 } else { 0 });
+        let fuel = testing::narrow_fuel(st, if policy == testing::Narrow::Direct { 1 << 40 } else { 0 });
         COUNTING.set(false);
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(st, m, q)));
         COUNTING.set(true);
         testing::direct_budget(st, budget);
+        testing::narrow_fuel(st, fuel);
         testing::narrow(st, was);
         match res {
             Ok(res) => res.map_err(|e| format!("THE POLICY {policy:?} OF GATE 4B gives another answer than the reference\n{e}"))?,
