@@ -143,7 +143,11 @@ step() { # $1 = harness:variant
   OUT=$(mktemp)
   REPORT=$(mktemp)
   # A clean environment for the step (bench/fair-step.mjs ENV_ALLOW, review RB2): nothing else from this shell reaches it.
-  FAIR_ROOT_REPORT=$REPORT node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
+  # FAIR_HEAVY_WRAP (optional, recorded in the manifest): a command every heavy job of the runner (each build, each
+  # step's supervisor) runs under, e.g. a shared heavy-job slot of this Mac ($HOME/magpie-work-notes/slot.sh,
+  # 2026-12-04); it must run its arguments and pass their exit code on. Unset in a timed window: nothing else runs then.
+  # shellcheck disable=SC2086
+  FAIR_ROOT_REPORT=$REPORT ${FAIR_HEAVY_WRAP:-} node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
   s=$?
   if [ "$PRIVATE" = 1 ]; then
     { echo "=== $1"; cat "$OUT"; } >> "$RAW"
@@ -182,9 +186,12 @@ nodocker() {
   if docker_up; then echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
   # Builds and installs first, so no build runs between two timed steps (the harnesses skip theirs: FAIR_PREBUILT=1).
   echo "=== builds | $(date +%T)" | tee -a "$LOG"
-  (CARGO_BUILD_JOBS=4 cargo build --release -p magpie-bench) >> "$RAW" 2>&1 || { echo "build of bench/magpie failed, see $RAW" >&2; exit 2; }
-  (cd bench/tantivy && cargo build --release) >> "$RAW" 2>&1 || { echo "build of bench/tantivy failed, see $RAW" >&2; exit 2; }
-  (cd bench/chdb && { [ -x .venv/bin/python ] || { uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt; }; }) >> "$RAW" 2>&1 || { echo "chdb venv failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (CARGO_BUILD_JOBS=4 ${FAIR_HEAVY_WRAP:-} cargo build --release -p magpie-bench) >> "$RAW" 2>&1 || { echo "build of bench/magpie failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (cd bench/tantivy && ${FAIR_HEAVY_WRAP:-} cargo build --release) >> "$RAW" 2>&1 || { echo "build of bench/tantivy failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (cd bench/chdb && { [ -x .venv/bin/python ] || { uv venv .venv && ${FAIR_HEAVY_WRAP:-} uv pip install --python .venv/bin/python -r requirements.txt; }; }) >> "$RAW" 2>&1 || { echo "chdb venv failed, see $RAW" >&2; exit 2; }
   [ -d node_modules/@duckdb/node-api ] || { echo "pnpm install --frozen-lockfile first (root package.json, pnpm-lock.yaml)" >&2; exit 2; }
   export FAIR_PREBUILT=1
   for s in $PLANNED; do case " $NATIVE_W " in *" $s "*) step "$s" ;; esac; done

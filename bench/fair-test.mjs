@@ -902,23 +902,27 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 else exec /usr/sbin/sysctl "$@"; fi`,
       memory_pressure: 'echo "System-wide memory free percentage: 72%"',
       pmset: 'echo "Now drawing from \'AC Power\'"',
-      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', ...extra,
+      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', wrap: '"$@"', ...extra,
     };
     for (const [n, body] of Object.entries(all)) { fs.writeFileSync(path.join(stubs, n), `#!/bin/sh\necho "$*" >> "${stubs}/${n}.calls"\n${body}\n`); fs.chmodSync(path.join(stubs, n), 0o755); }
     const r = spawnSync('sh', [path.join(sb.bench, 'run-fair.sh'), 'dev', part], { encoding: 'utf8', timeout: 180_000,
-      env: { ...process.env, PATH: `${stubs}:${process.env.PATH}`, RESULTS: res, ONLY: only, FAIR_QUIET_POLL: '0.2', FAIR_QUIET_MAX_WAIT: '60', ...env } });
+      env: { ...process.env, PATH: `${stubs}:${process.env.PATH}`, RESULTS: res, ONLY: only, FAIR_QUIET_POLL: '0.2', FAIR_QUIET_MAX_WAIT: '60', FAIR_HEAVY_WRAP: '',
+        ...(env.FAIR_HEAVY_WRAP === 'stub' ? { ...env, FAIR_HEAVY_WRAP: path.join(stubs, 'wrap') } : env) } });
     const log = fs.existsSync(path.join(res, 'run-dev.log')) ? fs.readFileSync(path.join(res, 'run-dev.log'), 'utf8') : '';
     const [h, v] = only.split(':');
     const ran = fs.existsSync(path.join(res, `${h}-${v}-dev.json`));
     const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
     const dockerCalls = calls('docker');
+    const wrapped = calls('wrap');
     sb.done('QG');
     fs.rmSync(stubs, { recursive: true, force: true });
     fs.rmSync(res, { recursive: true, force: true });
-    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, wrapped, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
   };
-  const ctl = runFair();
+  const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
+  expect(/fair-step\.mjs .*--step sqlite:fts5-os/.test(ctl.wrapped) && /^cargo build --release -p magpie-bench$/m.test(ctl.wrapped),
+    '[new API] FAIR_HEAVY_WRAP: each build and the step\'s supervisor run under the given command (a heavy-job slot), and the step still runs');
   // The first load reading is the runner's own "Load now" line; the next two busy ones are the gate's.
   const busy = runFair({ busyLoads: 3 });
   expect(busy.waits >= 1 && busy.start > busy.log.lastIndexOf(`waiting before sqlite:fts5-os`) && busy.ran,
