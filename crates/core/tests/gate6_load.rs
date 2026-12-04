@@ -519,10 +519,10 @@ fn real_data_reopen_and_second_import() -> Result<()> {
             })
             .collect()
     };
-    // Words to count, taken from the data at run time (never printed): the 3rd word of the input of every
-    // 50,000th span in time order.
+    // Words to count, taken from the data at run time (never printed): the 3rd word of the input of a span in each
+    // seventeenth of the spans in time order.
     let mut finds = Vec::new();
-    for k in (0..order.len()).step_by(50_000) {
+    for k in (0..order.len()).step_by((order.len() / 17).max(1)) {
         if let Some(w) = batch(k)?[0].input.split_whitespace().nth(2).filter(|w| w.chars().all(char::is_alphanumeric)) {
             finds.push(Text::words(w));
         }
