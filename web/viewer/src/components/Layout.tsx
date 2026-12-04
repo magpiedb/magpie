@@ -5,23 +5,26 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { domAnimation, LazyMotion, MotionConfig } from 'motion/react';
-import { api, askKey, closeKeyDialog, forgetKey, hasKey, setKey, useKeyState, validKey } from '../lib/api';
+import { api, askKey, closeKeyDialog, forgetKey, hasKey, resetAnswers, setKey, useKeyState, validKey } from '../lib/api';
 import { bytes, compact } from '../lib/format';
 import { setTheme, shown, useTheme, type Theme } from '../lib/theme';
 import type { Storage } from '../lib/types';
 import { Logo } from './ui';
 
 export function Layout() {
+  // A new or forgotten key makes the top bar and the page again from nothing (`key`): no component keeps an answer
+  // that came with the old key. The key prompt stays.
+  const { generation } = useKeyState();
   return (
     // LazyMotion with `m` components: only the animation features of Motion (domAnimation), not the whole library
     // (52 kB less script, F85); `strict` refuses a `motion.*` component that would bring it all back.
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
-        <div className="flex min-h-dvh flex-col bg-ground text-ink">
+        <div key={generation} className="flex min-h-dvh flex-col bg-ground text-ink">
           <TopBar />
           <Outlet />
-          <KeyDialog />
         </div>
+        <KeyDialog />
       </MotionConfig>
     </LazyMotion>
   );
@@ -85,9 +88,8 @@ function KeyButton() {
       className="rounded-full border border-line-2 px-2.5 py-1 text-[12px] leading-4 font-medium hover:bg-press"
       onClick={() => {
         if (has) {
+          resetAnswers(qc);
           forgetKey();
-          qc.removeQueries();
-          qc.invalidateQueries();
         } else askKey('');
       }}
     >
@@ -151,9 +153,9 @@ function KeyDialog() {
       setProblem('A key is one word of visible ASCII characters (mgp_ and 64 hex characters).');
       return;
     }
+    resetAnswers(qc);
     setKey(key);
     setValue('');
-    qc.invalidateQueries();
   };
   return (
     // Only the user's Esc (`cancel`, sent at once) changes the state. Not `close`: the browser queues that event, so the

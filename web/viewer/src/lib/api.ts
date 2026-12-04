@@ -23,9 +23,11 @@ interface KeyState {
   message: string;
   /** The server asked for a key once: the top bar shows the key button. */
   needed: boolean;
+  /** Goes up when the key changes (given or forgotten): the pages are made again from nothing (Layout). */
+  generation: number;
 }
 
-let state: KeyState = { asking: false, message: '', needed: hasKey() };
+let state: KeyState = { asking: false, message: '', needed: hasKey(), generation: 0 };
 const listeners = new Set<() => void>();
 const emit = (next: Partial<KeyState>) => {
   state = { ...state, ...next };
@@ -59,14 +61,25 @@ export function validKey(key: string): boolean {
   return /^[\x21-\x7e]+$/.test(key);
 }
 
+/**
+ * A new key. The caller first cancels and clears every cached answer (`resetAnswers`): the pages are made again
+ * from nothing with the new key.
+ */
 export function setKey(key: string): void {
   storage()?.setItem(KEY, key);
-  emit({ asking: false, message: '', needed: true });
+  emit({ asking: false, message: '', needed: true, generation: state.generation + 1 });
 }
 
+/** Forgets the key, and asks for one. The caller first cancels and clears every cached answer (`resetAnswers`). */
 export function forgetKey(): void {
   storage()?.removeItem(KEY);
-  emit({ needed: true });
+  emit({ asking: true, message: '', needed: true, generation: state.generation + 1 });
+}
+
+/** Every request stops and every answer of the cache goes: nothing that came with the old key stays on a page. */
+export function resetAnswers(qc: { cancelQueries: () => Promise<void>; clear: () => void }): void {
+  void qc.cancelQueries();
+  qc.clear();
 }
 
 export function askKey(message = ''): void {
@@ -93,7 +106,9 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     signal,
   });
   const data = await res.json().catch(() => null);
-  if (res.status === 401) {
+  // A 401 of a request sent with a key that is no longer the key (it was forgotten or replaced meanwhile) changes
+  // nothing: it must not remove the new key.
+  if (res.status === 401 && (storage()?.getItem(KEY) ?? null) === (key ?? null)) {
     if (key) storage()?.removeItem(KEY);
     askKey(key ? 'The server did not take this key.' : '');
   }

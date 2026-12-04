@@ -72,6 +72,30 @@ const giveKey = (key: string) => {
 const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));
 
 describe('the API key', () => {
+  it('Forget key clears every answer that came with the key, and asks for a key (review of 4159e69, item 2)', async () => {
+    await show('/trace/t1');
+    await waitFor(() => expect(dialog().hasAttribute('open')).toBe(true));
+    giveKey(KEY);
+    await waitFor(() => expect(screen.getByTestId('span-name').textContent).toBe('secret-span-name'));
+    await settle();
+    expect(screen.getByTestId('trace-title').textContent).toBe('secret-trace-name');
+    const before = sent.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Forget key' }));
+    await settle();
+    const body = document.body.textContent ?? '';
+    expect(body).not.toContain('secret-trace-name');
+    expect(body).not.toContain('secret-span-name');
+    expect(body).not.toContain('secret input');
+    expect(sessionStorage.getItem('magpie.apiKey')).toBeNull();
+    expect(dialog().hasAttribute('open')).toBe(true);
+    expect(sent.slice(before).every((r) => r.auth === null)).toBe(true);
+    // The key again: the page comes back with it.
+    giveKey(KEY);
+    await waitFor(() => expect(screen.getByTestId('trace-title').textContent).toBe('secret-trace-name'));
+    expect(sent.at(-1)?.auth).toBe(`Bearer ${KEY}`);
+  });
+
+
   it('a refused key opens the prompt again, with the reason, and it stays open', async () => {
     await show('/');
     await waitFor(() => expect(dialog().hasAttribute('open')).toBe(true));
