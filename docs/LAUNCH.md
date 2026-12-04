@@ -12,14 +12,14 @@ Anurag asked if this is a game without an end. So the list below is FROZEN on 20
 
 | # | Item | Status (2026-12-04) | Owner |
 |---|---|---|---|
-| 1 | Gate 4: the fast search with pieces | in the last fixes (review: 2 memory gaps) | builder, then a review |
+| 1 | Gate 4: the fast search with pieces | DONE (merged 2026-12-04, `8a3bd10`): the fast search with pieces; the trace-id column reservation limit is written in D198/F77, its fix goes with gate 6 | builder, then a review |
 | 2 | Gate 4c: fast phrase with a long key list | part 1 reviewed; part 2 in progress | builder, then a review |
 | 3 | Gate 5: `contains` and `prefix` with pieces | step 1 reviewed (DO NOT MERGE: one refusal case); step 2 in progress | builder, then a review |
 | 4 | D322: a refused delete by filter must not stop a store from opening | being fixed | builder (Fable), then a review |
 | 5 | Gate 6: memory budgets, timed pieces on vs off, then the default of `pieces` | design running (Codex) | design, then builders |
 | 6 | Disk stage 2 (compressed `.idx`/`.pos`) and the allocation fix (F83) | being built | builder, then a review |
 | 7 | Stored documents at a higher zstd level | being measured | builder, then a review |
-| 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | built on branch `t3/viewer-v2-dashboard` (D-ui-1 to D-ui-7, F84); the landing page in its own repo; waits for a review | builder, then a review |
+| 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | DONE (merged 2026-12-04): viewer v2 in the server, v1 deleted; the landing page repo shows the real viewer | builder, then a review |
 | 9 | Stale and dead code deleted | round 1 merged (`67bb968`); round 2 (engine, bindings, bench programs) after items 1 to 3 merge | audit (Codex), then a builder |
 | 10 | The fair race: Magpie against the other engines on the same data, quiet machine, every answer checked (`bench/run-fair.sh`) | the harness is on main; the race is not run | main session, on a quiet machine |
 | 11 | The comparison table on the landing page and in the README, from item 10 | not started | main session |
