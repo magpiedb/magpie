@@ -12,7 +12,7 @@ env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX2
 NICE = ["nice", "-n", "15"]
 RUNS = {
     "core": ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--test", "disk_space", "--", "--test-threads=2", "space::", "a_merge_with_no_room", "under_the", "a_store_opens", "an_accepted", "the_reserve", "a_write_on"],
-    "server": ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "disk_full", "--", "--test-threads=1"],
+    "server": ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "disk_full", "--", "--test-threads=2"],
 }
 STORE, SPACE, DELETE, MERGE = "crates/core/src/store.rs", "crates/core/src/space.rs", "crates/core/src/store/delete.rs", "crates/core/src/merge.rs"
 LIB, LOCAL, TENANTS = "crates/server/src/lib.rs", "crates/server/src/local.rs", "crates/server/src/tenants.rs"
@@ -77,6 +77,9 @@ def run(names, keep=None, first=False):
 
 
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
+# A run of this script that was ended in the middle leaves its bug in the files: never go on from that.
+dirty = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout.strip()
+assert not dirty, f"the scratch worktree is not clean:\n{dirty}"
 base, err = run(list(RUNS), "before")
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
 rows = [{"what": "Bugs planted one at a time in the fix of the full disk (F-FULL) by results/disk-full/plant.py: it replaces `code` with `planted` in `file`, runs the runs of the bug, and puts the file back. The runs: "

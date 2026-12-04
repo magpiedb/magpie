@@ -5707,4 +5707,30 @@ On the same steps as section 1 (`crates/server/tests/disk_full.rs`, the real bin
 - `crates/server/src/local.rs` and `tenants.rs` (1 unit test each, every system): a store that cannot write is NOT closed for an open that has no room (it still answers queries), and with room the same look, or the next request of the tenant, opens it again.
 - A disk image goes when its test ends (also when the test fails); if the test process is ended first, a helper detaches the image after 15 minutes and ends.
 
-FILL_REST
+### 5. A kill at the bad moment
+
+- With the real binary on disk images (`crates/server/tests/disk_full.rs`). (1) With the reserve: the server is killed (`SIGKILL`) while it refuses writes on a disk that is nearly full; the next start, on the disk as the kill left it, is a start for writing, and a count gives every span that was answered `200`. (2) With no reserve: a kill right after the writer failed on the full disk (a part of a record can be in the log; files of a commit that did not end are on the disk); the server starts on the full disk and answers queries; then there is room, and a second kill comes at some moment in the next 2.5 s, while the server opens the store for writing by itself; the start after it has every span that was answered `200`, and takes a write.
+- Why a recovery has no new crash state: a refused write is in no file; a recovery is `Store::close` and `Store::open` and writes nothing of its own; the open removes the segment files that no commit names by the rule it had (only earlier); the repair alone is the repair of every open, with nothing applied after it.
+- The crash test of the store, with the reserve on by default (`cargo run --release -p magpie-stress -- crash --pieces --n 20`; the stores are on the volume of this laptop, far from full, so this run shows only that the normal path did not change): `--durability disk` 20 kills, 260 acknowledged writes, 0 lost (`results/stress-crash-diskfull-pieces-disk.json`); `--durability os` 20 kills, 476 acknowledged writes, 0 lost (`results/stress-crash-diskfull-pieces-os.json`). Exit 0 both.
+
+### 6. Planted bugs
+
+FILL_PLANTED
+
+### 7. The suites
+
+FILL_SUITES
+
+### 8. Limits
+
+- One machine, macOS, APFS disk images of 40 to 96 MB. Not run: Linux (ext4, a tmpfs, a container volume), a quota (`EDQUOT`), a network file system. The factors of the rule (3 for a commit, 2 for a merge, 2 for an open) come from one measured case (16 MB of text of words that are all different) with a margin; a store with other data can need another factor. When the rule is too small, the writer fails for room and the second line holds (the server opens the store again); when it is too large, new data is refused earlier than needed.
+- No times. The cost of the look at the free space in a write was not measured (one `statvfs` at most every 50 ms while the volume has two times the reserve, else one for each write call).
+- The reserve is free space, not a file: another program on the volume can take it. A store on a volume of its own is the way to hold it.
+- A running merge counts 2 times its bytes until it ends. When the free space at the start of a merge is between the reserve + 2 times and the reserve + about 3 times the bytes of that merge, new data is refused for the later part of the merge and passes when it ends. Not changed here; on the list (ANU-81): count a running merge one time.
+- A purge writes segments again and can need more than the reserve: it then fails with its own error and changes nothing.
+- A store that stopped between its two commits, on a volume with not one block free, opens in no way: the server starts with no store, every request is a `503` that says why, and it opens the store when there is room. Not tested with a disk image (the tests leave the volume as the store filled it).
+- The read-only fall-back after a reopen that failed while the server runs (`Local::open_any`) has no test of its own; the same function (`local::open_read_only`) is tested at the start of a server.
+- A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
+- No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
+- The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
+

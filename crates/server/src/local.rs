@@ -372,4 +372,45 @@ mod tests {
         room.close().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A reopen that fails while the server runs (`open_any`): the store is then open READ-ONLY, so queries go on,
+    /// writes say why, and the next try that works puts a writer in its place, with the write log applied. Here
+    /// the open for writing fails because the folders of the store take no new file (their permissions), and it
+    /// works when they do again.
+    #[cfg(unix)]
+    #[test]
+    fn a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, local) = local("fallback", 0);
+        let folders = |mode: u32| {
+            for d in [dir.clone(), dir.join("wal"), dir.join("traces")] {
+                std::fs::set_permissions(&d, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        fail(&local);
+        folders(0o555);
+        if std::fs::write(dir.join("probe"), b"x").is_ok() {
+            // A user that no permission stops (root): this test cannot make the open fail.
+            folders(0o755);
+            let _ = local.close();
+            std::fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        local.look();
+        let store = local.get().expect("the store must be open read-only");
+        assert_eq!((store.health(), store.span_count()), (Health::ReadOnly, 1), "after a reopen that failed");
+        assert_eq!(local.health(), (StatusCode::SERVICE_UNAVAILABLE, CANNOT_WRITE));
+        let refused = local.no_writes().expect_err("a write on a store that is held read-only");
+        assert!(refused.0 == StatusCode::SERVICE_UNAVAILABLE && refused.1.contains("the store cannot write"), "{refused:?}");
+        drop(store);
+        folders(0o755);
+        local.state.lock().unwrap().next = Instant::now(); // the wait before the next try is over
+        local.look();
+        let store = local.get().unwrap();
+        // The open applied the log: the delete that the failed writer had accepted in its log is done.
+        assert_eq!((store.health(), store.span_count()), (Health::Ok, 0), "the next try, with folders that take files");
+        drop(store);
+        local.close().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
