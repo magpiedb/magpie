@@ -15,7 +15,9 @@ import json, os, re, signal, subprocess, sys
 
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
-BASE = ["nice", "-n", "15", "cargo", "test", "--release", "-p", "magpiedb"]
+# Every step through the shared slot wrapper of the Mac (at most 4 heavy jobs, and only under a load of 24).
+SLOT = os.path.expanduser("~/magpie-work-notes/slot.sh")
+BASE = ([SLOT] if os.path.exists(SLOT) else []) + ["nice", "-n", "15", "cargo", "test", "--release", "-p", "magpiedb"]
 RUNS = {
     "limit": BASE + ["--test", "limit", "--", "--test-threads=2"],
     "pieces": BASE + ["--test", "pieces", "--", "--test-threads=2"],
