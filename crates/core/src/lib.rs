@@ -35,6 +35,7 @@ mod prices;
 mod query;
 mod rollup;
 mod scan;
+#[doc(hidden)] pub mod scan_stream; // gate 6 step 4: the streaming scan; its test hooks are `scan_stream::testing`
 mod score;
 mod score_agg;
 mod session;
