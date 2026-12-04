@@ -661,6 +661,7 @@ fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
 
 /// A span line of the data sets (`bench/magpie/src/main.rs`, `In`).
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct In {
     trace_id: String,
     user_id: String,
