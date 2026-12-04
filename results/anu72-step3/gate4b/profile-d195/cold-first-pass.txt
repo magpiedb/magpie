@@ -1,0 +1,12 @@
+real-swe-smith off: COLD first pass mean_us=3145.9 column opens=0 positions opens=0 direct segments=0 no fuel=0
+real-swe-smith off: COLD first pass mean_us=175.2 column opens=0 positions opens=0 direct segments=0 no fuel=0
+real-swe-smith off: COLD first pass mean_us=170.1 column opens=0 positions opens=0 direct segments=0 no fuel=0
+real-swe-smith on: COLD first pass mean_us=3544.8 column opens=28 positions opens=1 direct segments=12 no fuel=0
+real-swe-smith on: COLD first pass mean_us=159.9 column opens=28 positions opens=1 direct segments=12 no fuel=0
+real-swe-smith on: COLD first pass mean_us=159.5 column opens=28 positions opens=1 direct segments=12 no fuel=0
+small off: COLD first pass mean_us=2641.3 column opens=0 positions opens=0 direct segments=0 no fuel=0
+small off: COLD first pass mean_us=55.9 column opens=0 positions opens=0 direct segments=0 no fuel=0
+small off: COLD first pass mean_us=56.1 column opens=0 positions opens=0 direct segments=0 no fuel=0
+small on: COLD first pass mean_us=85.0 column opens=21 positions opens=3 direct segments=12 no fuel=0
+small on: COLD first pass mean_us=77.0 column opens=21 positions opens=3 direct segments=12 no fuel=0
+small on: COLD first pass mean_us=72.9 column opens=21 positions opens=3 direct segments=12 no fuel=0

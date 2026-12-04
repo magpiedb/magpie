@@ -1,0 +1,33 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N12",
+  "bug": "the positions of a word in an owner are not reserved (read with no room asked for them)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, tf * 4) {",
+    "planted": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "the_places_of_a_word_in_an_owner_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:817:5: a part allocated more than it reserved while D held its work: [(\"segment\", 80, 80), (\"cell\", 8, 8), (\"bits\", 8, 8), (\"segment\", 80, 80), (\"cell\", 8, 8), (\"work of D\", 794994, 876954)]"
+  ],
+  "code_at": "3b71904"
+ }
+]

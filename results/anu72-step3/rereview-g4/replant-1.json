@@ -1,0 +1,394 @@
+[
+ {
+  "step": "re-review g4",
+  "n": "R2",
+  "bug": "B2: an admission reads the request count, then adds to it in a second step (check, then add)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        match count.compare_exchange_weak(now, next, Relaxed, Relaxed) {",
+    "planted": "        match {\n            count.fetch_add(n, Relaxed);\n            Ok::<usize, usize>(now)\n        } {"
+   }
+  ],
+  "runs": [
+   "lib",
+   "admission",
+   "narrow",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "lib": [
+    "fast::admission_tests::two_admissions_never_pass_the_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/fast.rs:2324:13: count 128 0: [Yes, Yes]"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "R3",
+  "bug": "B1: the positions of a word in a text with no pointer read with no room asked (the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            if !self.fw.room(m, &mut self.places[u], c.term_freq() as usize) {",
+    "planted": "            if !self.fw.room(m, &mut self.places[u], 0) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "budget": [
+    "every_buffer_of_the_direct_path_and_the_matcher_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/budget.rs:189:5: 1 failures:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "R6",
+  "bug": "B1: a cursor of the direct path opened with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.grow(m, crate::fast::CURSOR_BYTES) {\n                        return Ok(Err(stop_of(m)));\n                    }\n                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?",
+    "planted": "                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "R12",
+  "bug": "B1: the text of a trace id made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !fw.grow(m, content) || !fw.map_entry(",
+    "planted": "        if !fw.grow(m, 0) || !fw.map_entry("
+   }
+  ],
+  "runs": [
+   "budget",
+   "fuel",
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "the_dictionary_of_trace_ids_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:136:5: after Text (entry 57) the next entry is Some((\"Room\", 0)), not a reservation of at least the largest block (4002 bytes)"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q1",
+  "bug": "MAJOR 1: the slots, places and requirements of Lists made with no reservation",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !bytes.is_some_and(|b| fw.grow(m, b)) {",
+    "planted": "        if !bytes.is_some_and(|b| fw.grow(m, 0 * b)) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:181:5: 99 cases over their grant, the first:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q2",
+  "bug": "MAJOR 1 audit: the list of keys made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !fw.room(&mut m, &mut keys, self.n.keys.len()) {",
+    "planted": "        if !{\n            keys.reserve_exact(self.n.keys.len());\n            true\n        } {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:181:5: 62 cases over their grant, the first:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q3",
+  "bug": "MAJOR 1 audit: the text of the trace key copied with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                if !fw.grow(m, t.len()) {",
+    "planted": "                if !fw.grow(m, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q4",
+  "bug": "MAJOR 1 audit: the requirements of the phrase left out of the reservation of Lists",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            .and_then(|b| b.checked_add(part.words.len().checked_mul(std::mem::size_of::<(u32, usize)>())?));",
+    "planted": "            .and_then(|b| b.checked_add(0));"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q5",
+  "bug": "MAJOR 1 audit: the frequencies of the anchor made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !self.fw.room(m, &mut freq, self.part.uniq.len()) {",
+    "planted": "        if !{\n            freq.reserve_exact(self.part.uniq.len());\n            true\n        } {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q6",
+  "bug": "MAJOR 1 audit: the key buffer of holds grown with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            if !self.work_room(w, id.len() - w.key.capacity()) {",
+    "planted": "            if !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "fast",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q7",
+  "bug": "MAJOR 1 audit: the walk's cursor made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !fw.grow(m, crate::fast::CURSOR_BYTES) || !fw.room(m, &mut cands, info0.doc_freq as usize) {",
+    "planted": "        if !fw.room(m, &mut cands, info0.doc_freq as usize) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:181:5: 208 cases over their grant, the first:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q8",
+  "bug": "MAJOR 2: the cold check of the recipes reads the column's directory and header before its charge",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let name = f::PIECE_COLUMNS[4 + which];\n    if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {\n        return Ok(None);\n    }\n    tank.read(crate::prim::READ_DIRECTORY);",
+    "planted": "    let name = f::PIECE_COLUMNS[4 + which];\n    tank.read(crate::prim::READ_DIRECTORY);"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "cold_reads"
+  ],
+  "caught": true,
+  "caught_by": {
+   "cold_reads": [
+    "a_cold_recipe_check_reads_nothing_before_its_charge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/cold_reads.rs:171:5: 53 cases, the first:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "Q9",
+  "bug": "MAJOR 2: the cold check reads, THEN pays (the charge after the read)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let name = f::PIECE_COLUMNS[4 + which];\n    if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {\n        return Ok(None);\n    }\n    tank.read(crate::prim::READ_DIRECTORY);\n    Ok(match look_column(seg.fast_fields(), name)? {",
+    "planted": "    let name = f::PIECE_COLUMNS[4 + which];\n    let look = look_column(seg.fast_fields(), name)?;\n    if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {\n        return Ok(None);\n    }\n    tank.read(crate::prim::READ_DIRECTORY);\n    Ok(match look {"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "cold_reads"
+  ],
+  "caught": true,
+  "caught_by": {
+   "cold_reads": [
+    "a_cold_recipe_check_reads_nothing_before_its_charge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/cold_reads.rs:171:5: 53 cases, the first:"
+  ],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "V6",
+  "bug": "MUST PASS: a cursor reserves 8 KiB (more than it needs: the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "pub(crate) const CURSOR_BYTES: usize = 4096;",
+    "planted": "pub(crate) const CURSOR_BYTES: usize = 8192;"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "anchors",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ },
+ {
+  "step": "re-review g4",
+  "n": "V7",
+  "bug": "MUST PASS: Lists reserves twice what it makes (the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !bytes.is_some_and(|b| fw.grow(m, b)) {",
+    "planted": "        if !bytes.is_some_and(|b| b.checked_mul(2).is_some_and(|b2| fw.grow(m, b2))) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct",
+   "cold_reads"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "7cdfd92"
+ }
+]

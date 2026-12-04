@@ -1,0 +1,13 @@
+samples of work: 21266 (left out, waiting threads: 233566)
+   0.0%       0.1 us  allowance bookkeeping (Tank, Meter, Fuel)
+   8.9%     193.9 us  column opens (finding a column by name in the columnar, its codec, its dictionary)
+   4.6%      99.3 us  word-list lookups (term infos, FST)
+  43.4%     946.7 us  cursors: postings and positions decode, seek, walk
+   0.8%      16.8 us  column value reads (values_for_doc, term_ords, first)
+   0.1%       1.5 us  the direct path, other (narrow.rs)
+  41.3%     900.0 us  gate 4's whole answer (ScanWeight, FastWeight, cells, B, D)
+   0.6%      13.4 us  Tantivy's query machinery (weights, scorers, collectors)
+   0.1%       2.6 us  magpie: building the query (Store::build, Part::new)
+   0.1%       2.7 us  the search threads and the loop (count, executor)
+   0.2%       4.2 us  other (allocation, the thread start, ...)
+# LOOP END counts=27516 mean_us=2181.2 per count: ["segments answered by the fast search: a phrase: 2", "cells made (the matches of a segment Y, for B): 4", "answers found only in a stitch (C): 5", "direct path stopped: no fuel: 1", "segments with no try: the fuel of the call was out: 3", "steps spent by the direct path: 676"]

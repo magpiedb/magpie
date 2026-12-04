@@ -1,0 +1,259 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N11",
+  "bug": "the candidates are made unique by their start (two copies of one span id collapse)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        // The trace id of a candidate: the text of a trace key,",
+    "planted": "        cands.dedup_by_key(|d| cols.time.first(*d));\n        // The trace id of a candidate: the text of a trace key,"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:3764:9: seed 5023 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexing_",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N12",
+  "bug": "the positions of a word in an owner are not reserved (read with no room asked for them)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, tf * 4) {",
+    "planted": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N13",
+  "bug": "the search budget is counted for each part (not for the call)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: ask.search.clone() };",
+    "planted": "        let cells = Cells { map: Mutex::default(), made: Condvar::new(), bytes: Arc::default() };"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "one_ask_for_a_call_and_the_leases_go_first"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:434:5: the two parts of one call share its search budget (656 bytes for one): [0, 6, 0, 0, 0, 0, 0, 0, 0, 12, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N17",
+  "bug": "the lease of the direct path is held after a stop (while the whole answer runs, and after)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            Err(s) => Outcome::Stopped(s),",
+    "planted": "            Err(s) => {\n                std::mem::forget(std::mem::replace(&mut m.lease, fw.direct_lease()));\n                Outcome::Stopped(s)\n            }"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "one_ask_for_a_call_and_the_leases_go_first"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:448:5: assertion `left == right` failed: nothing of the direct path is left in the count"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N21",
+  "bug": "a gap is added between two pieces of a recipe (the walk of holds)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                            rel -= (e - s) as i64;\n                            let Some(after) = next_place(runs, place)",
+    "planted": "                            rel -= (e - s) as i64 + 64;\n                            let Some(after) = next_place(runs, place)"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "the_direct_test_of_a_phrase_with_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_pointer_text_with_an_empty_w",
+    "an_owner_text_of_two_runs",
+    "d_tests_every_word_of_the_phrase",
+    "dead_owners_and_dead_pointers"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"p1w5 p2w0\")), error_text: None, trace_id: Some(\"t\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error:",
+   "crates/core/tests/model.rs:4026:13: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew30 ew31 ew32 ew33 ew34 ew35 ew36 ew37 ew38 ew39 ew39 ew38 ew37 ew36 ew35 ew34\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, na",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw14 r290xw15 r290xw16 r290xw17 r290xw18 r290xw19 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, sess",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw34 dbw35 dbw36 dbw37 dbw38 dbw39 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N22",
+  "bug": "two words at one offset are joined into one requirement (MATCH of the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();",
+    "planted": "        let mut words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();\n        words.dedup_by_key(|w| w.0);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N23",
+  "bug": "the fuel of each segment starts full (not the call's)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0 };",
+    "planted": "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(std::sync::Arc::new(prim::Fuel::new(match reader.fuel.load(Relaxed) { 0 => FUEL, n => n }, false))), direct: true, done: 0, charged: 0 };"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "k_t_and_a_time_range",
+    "the_fuel"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:350:9: Some(1002) Some(1005): a VALUE of started_at for each of the 8 candidates: [] []",
+   "crates/core/tests/narrow.rs:388:9: 0: every cursor was paid before it was opened: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 5, 3, 5, 0, 31, 18, 0, 36653] [(\"Look\", 66), (\"Walk\", 272), (\"Value\", 64), (\"Values\", 129), (\"Grow\", 16), (\"Values\", 129), (\"Value\","
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N24",
+  "bug": "a SEEK is charged one step (the rule of version 2)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/prim.rs",
+    "code": "    if freqs {\n        3 * BLOCK\n    } else {\n        2 * BLOCK\n    }",
+    "planted": "    let _ = freqs;\n    1"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "prim": [
+    "prim::tests::every_primitive_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/prim.rs:534:21: every: SEEK to 39 charged 1 for work 128"
+  ],
+  "code_at": "b5579c9"
+ }
+]

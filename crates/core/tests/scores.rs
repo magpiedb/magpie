@@ -100,6 +100,7 @@ fn evals(st: &Store) -> Result<()> {
 
 #[test]
 fn sums_by_hand() -> Result<()> {
+    let _together = together();
     let d = dir("sums");
     let st = Store::open(&d, manual())?;
     evals(&st)?;
@@ -238,6 +239,7 @@ fn sums_by_hand() -> Result<()> {
 /// in each group.
 #[test]
 fn a_root_span_stored_twice_counts_once() -> Result<()> {
+    let _together = together();
     let d = dir("twice");
     let st = Store::open(&d, manual())?;
     let r = root("t", 1, "prod", "u", None, json!({"version": "v1", "kinds": ["a", "a", "b"]}));
@@ -267,6 +269,7 @@ fn in_session(trace: &str, at: i64, session: &str, user: &str) -> Span {
 
 #[test]
 fn scores_on_a_session() -> Result<()> {
+    let _together = together();
     let d = dir("session");
     let st = Store::open(&d, manual())?;
     // A score can come before the session has a trace.
@@ -370,6 +373,7 @@ fn check_retention(st: &Store, what: &str) {
 
 #[test]
 fn a_drop_takes_the_scores_of_a_session_with_no_trace_left() -> Result<()> {
+    let _together = together();
     let d = dir("drop");
     let st = Store::open(&d, manual())?;
     retention_data(&st)?;
@@ -396,7 +400,20 @@ fn child_store(var: &str) -> Result<Option<Store>> {
     Ok(Some(Store::open(&dir, Options { commit_interval: None, durability, ..Default::default() })?))
 }
 
+/// A child process gets, from its start to its `exec`, a copy of every open file of this process: also of the writer
+/// lock of a store that another test of this file has open, and the lock stays held while the copy lives. A test that
+/// drops its store and opens it again in that moment is refused ("another writer has this store open"):
+/// `old_scores_stay_valid` failed that way once in a run with `pieces-default` (2026-12-03). So, as in
+/// `tests/references.rs`: a child starts while no other test of this file runs (`run_child` takes `CHILDREN` alone),
+/// and every other test holds `together` from its first line to its end.
+static CHILDREN: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn together() -> std::sync::RwLockReadGuard<'static, ()> {
+    CHILDREN.read().unwrap_or_else(|e| e.into_inner())
+}
+
 fn run_child(test: &str, var: &str, dir: &PathBuf, durability: &str) -> Result<()> {
+    let _alone = CHILDREN.write().unwrap_or_else(|e| e.into_inner());
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([test, "--exact", "--test-threads=1", "--nocapture"])
         .env(var, dir)
@@ -430,6 +447,7 @@ fn second_scores() -> Vec<Score> {
 /// The child half of `crash_between_the_two_commits_with_scores`. Does nothing unless that test started it.
 #[test]
 fn crash_between_the_two_commits_with_scores_child() -> Result<()> {
+    let _together = together();
     let Some(st) = child_store("MAGPIE_SCORES_CHILD_DIR")? else { return Ok(()) };
     st.write(vec![in_session("a", 1, "s1", "u1")])?;
     st.write_scores(first_scores())?;
@@ -478,6 +496,7 @@ fn crash_between_the_two_commits_with_scores() -> Result<()> {
 /// The child half of `crash_between_the_two_commits_of_a_drop_with_session_scores`.
 #[test]
 fn crash_in_a_drop_with_session_scores_child() -> Result<()> {
+    let _together = together();
     let Some(st) = child_store("MAGPIE_SCORES_DROP_CHILD_DIR")? else { return Ok(()) };
     retention_data(&st)?; // not committed: the drop commits it first, then stops between its own two commits
     testing::ABORT_IN_DROP.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -506,6 +525,7 @@ fn crash_between_the_two_commits_of_a_drop_with_session_scores() -> Result<()> {
 /// The child half of `crash_between_the_two_commits_of_a_delete_with_session_scores`.
 #[test]
 fn crash_in_a_delete_with_session_scores_child() -> Result<()> {
+    let _together = together();
     let Some(st) = child_store("MAGPIE_SCORES_DELETE_CHILD_DIR")? else { return Ok(()) };
     retention_data(&st)?;
     testing::ABORT_IN_DELETE.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -538,6 +558,7 @@ fn crash_between_the_two_commits_of_a_delete_with_session_scores() -> Result<()>
 /// still has that key: written again, it replaces. And a store of another schema version is refused.
 #[test]
 fn old_scores_stay_valid() -> Result<()> {
+    let _together = together();
     let d = dir("old");
     let st = Store::open(&d, manual())?;
     // the JSON of a score as it was before: these fields only
