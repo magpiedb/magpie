@@ -1,0 +1,26 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.81s
+     Running tests/review_probe.rs (target/release/deps/review_probe-083591a31a811494)
+running 1 test
+SegmentPostings inline bytes=1864
+policy=Direct words=20 budget=0 (0=default4MiB) answer=Ok(0) expected=0 direct=1 no_room=0 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=1228761 reserved_direct=152213
+policy=Direct words=20 budget=8192 (0=default4MiB) answer=Err(Index(InternalError("the direct path stopped (no room), and the test policy Direct has no fallback"))) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=1076077 reserved_direct=853
+policy=Adaptive words=20 budget=0 (0=default4MiB) answer=Ok(0) expected=0 direct=1 no_room=0 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=1228697 reserved_direct=152213
+policy=Adaptive words=20 budget=8192 (0=default4MiB) answer=Ok(0) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=1157182 reserved_direct=853
+policy=Direct words=3000 budget=0 (0=default4MiB) answer=Err(Index(InternalError("the direct path stopped (no room), and the test policy Direct has no fallback"))) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=3631885 reserved_direct=853
+policy=Direct words=3000 budget=1048576 (0=default4MiB) answer=Err(Index(InternalError("the direct path stopped (no room), and the test policy Direct has no fallback"))) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=1048576 allocations_over_1MiB=0 total_alloc=3631885 reserved_direct=853
+policy=Adaptive words=3000 budget=0 (0=default4MiB) answer=Ok(0) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=5592000 allocations_over_1MiB=1 total_alloc=10171614 reserved_direct=853
+policy=Adaptive words=3000 budget=1048576 (0=default4MiB) answer=Ok(0) expected=0 direct=0 no_room=1 no_fuel=0 max_alloc=5592000 allocations_over_1MiB=1 total_alloc=10171614 reserved_direct=853
+cold fuel=1 answer=Err(Index(InternalError("the direct path stopped (no fuel), and the test policy Direct has no fallback"))) actual_fast_file_reads=0 actual_fast_bytes=0 charged=[] reported_reads=[0, 0, 0, 0, 0]
+test resource_limits_hold_on_gate4c ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s

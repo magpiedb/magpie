@@ -1,0 +1,80 @@
+[
+ {
+  "step": "re-review g4, a long trace id in the test",
+  "n": "Q6",
+  "bug": "MAJOR 1 audit: the key buffer of holds grown with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            if !self.work_room(w, id.len() - w.key.capacity()) {",
+    "planted": "            if !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "fast",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:260:5: 108 cases over their grant, the first:"
+  ],
+  "code_at": "52d946f"
+ },
+ {
+  "step": "re-review g4, a long trace id in the test",
+  "n": "V6",
+  "bug": "MUST PASS: a cursor reserves 8 KiB (more than it needs: the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "pub(crate) const CURSOR_BYTES: usize = 4096;",
+    "planted": "pub(crate) const CURSOR_BYTES: usize = 8192;"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "anchors",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "52d946f"
+ },
+ {
+  "step": "re-review g4, a long trace id in the test",
+  "n": "V7",
+  "bug": "MUST PASS: Lists reserves twice what it makes (the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !bytes.is_some_and(|b| fw.grow(m, b)) {",
+    "planted": "        if !bytes.is_some_and(|b| b.checked_mul(2).is_some_and(|b2| fw.grow(m, b2))) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct",
+   "cold_reads"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "52d946f"
+ }
+]

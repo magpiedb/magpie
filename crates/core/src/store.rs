@@ -933,6 +933,177 @@ pub mod testing {
         let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
         Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
     }
+    /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
+    /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
+    pub use crate::fast::{FAST_COUNT, FAST_DONE, FAST_NAMES};
+    pub fn fast_counts(store: &super::Store) -> [u64; FAST_COUNT] {
+        std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The reader budget of one store (fast.rs `BUDGET`, 64 MiB, when 0). The parts that no search holds are
+    /// dropped, so that the budget acts at once. Returns what it was.
+    pub fn state_budget(store: &super::Store, bytes: usize) -> usize {
+        let was = store.scan.reader.budget.swap(bytes, std::sync::atomic::Ordering::Relaxed);
+        store.scan.reader.forget();
+        was
+    }
+    /// What one search of one store may keep for itself (fast.rs `SEARCH_BUDGET`, 16 MiB, when 0). Returns what it
+    /// was.
+    pub fn search_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.search_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The bytes reserved now in the reader budget of one store: every part, cell and work of the fast search that
+    /// is alive (in the cache, or held by a running search).
+    pub fn state_used(store: &super::Store) -> usize {
+        store.scan.reader.used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The parts, cells and works of the fast search of one store that are alive now and were made since the first
+    /// call of this: (what, bytes reserved, bytes allocated: the capacities of its containers). The first call
+    /// starts the list (and gives nothing): a store keeps none until a test asks.
+    pub fn state_parts(store: &super::Store) -> Vec<(&'static str, usize, usize)> {
+        let mut live = store.scan.reader.live.lock().unwrap_or_else(|e| e.into_inner());
+        match live.as_mut() {
+            None => {
+                *live = Some(Vec::new());
+                Vec::new()
+            }
+            Some(l) => {
+                l.retain(|w| w.strong_count() > 0);
+                l.iter().filter_map(|w| w.upgrade()).map(|p| p.measure()).collect()
+            }
+        }
+    }
+    /// The search inside a filter (narrow.rs, gate 4b): how a store chooses for a segment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Narrow {
+        /// By the length of the shortest key's list (`narrow_threshold`), with the fallback to the whole answer.
+        Adaptive,
+        /// The direct path on every segment it can take, whatever the length, and NO fallback: a stop for no fuel or
+        /// no room is an error (so that a wrong direct test cannot hide behind a right whole answer).
+        Direct,
+        /// The whole answer always (gate 4 as built).
+        Whole,
+    }
+    /// Sets the policy of one store. Returns what it was.
+    pub fn narrow(store: &super::Store, policy: Narrow) -> Narrow {
+        let code = match policy {
+            Narrow::Adaptive => crate::narrow::ADAPTIVE,
+            Narrow::Direct => crate::narrow::DIRECT,
+            Narrow::Whole => crate::narrow::WHOLE,
+        };
+        match store.scan.reader.narrow.swap(code, std::sync::atomic::Ordering::Relaxed) {
+            crate::narrow::DIRECT => Narrow::Direct,
+            crate::narrow::WHOLE => Narrow::Whole,
+            _ => Narrow::Adaptive,
+        }
+    }
+    /// `T` of one store (narrow.rs `NARROW` when 0). Returns what it was.
+    pub fn narrow_threshold(store: &super::Store, t: u32) -> u32 {
+        store.scan.reader.narrow_t.swap(t, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// `F`, the steps of the direct path of one call of one store (narrow.rs `FUEL` when 0). Returns what it was.
+    pub fn narrow_fuel(store: &super::Store, steps: u64) -> u64 {
+        store.scan.reader.fuel.swap(steps, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// What the direct path of one call of one store may hold (fast.rs `DIRECT_BUDGET`, 4 MiB, when 0).
+    pub fn direct_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.direct_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// A hook between the read of a request count of a call and its change (B2 of the review of 2026-12-03):
+    /// `which` 0 the direct count, 1 the search count. The first `parties` admissions to that count wait there for
+    /// each other (5 s at most). The probe tells if they met, and the largest value the count reached.
+    pub fn admission(store: &super::Store, which: u8, parties: usize) -> AdmissionProbe {
+        let a = std::sync::Arc::new(crate::fast::Admission::new(which, parties));
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
+        store.scan.reader.admit_on.store(true, std::sync::atomic::Ordering::Relaxed);
+        AdmissionProbe(a)
+    }
+    /// Takes the hook of `admission` away.
+    pub fn admission_off(store: &super::Store) {
+        store.scan.reader.admit_on.store(false, std::sync::atomic::Ordering::Relaxed);
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    pub struct AdmissionProbe(std::sync::Arc<crate::fast::Admission>);
+    impl AdmissionProbe {
+        /// The parties met (each waited for the others, not for the time out).
+        pub fn met(&self) -> bool {
+            self.0.met.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        /// The largest value of the count after an admission.
+        pub fn peak(&self) -> usize {
+            self.0.peak.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    /// With `on`, the fuel of each call of one store keeps a log of its charges; `fuel_log` gives the log of the
+    /// last call: (the primitive, the steps charged), in order.
+    pub fn log_fuel(store: &super::Store, on: bool) {
+        store.scan.reader.fuel_log.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The preflight of the kept columns of the pieces (D196) of every segment of the store's searcher: (segment
+    /// number, column, bytes its open may allocate, work, codec (255: no values), cardinality). None: declined.
+    pub fn preflight(store: &super::Store) -> crate::Result<Vec<(usize, &'static str, Option<(usize, u64, u8, u8)>)>> {
+        let s = store.searcher();
+        let mut out = Vec::new();
+        for (i, seg) in s.segment_readers().iter().enumerate() {
+            for name in crate::fast::kept_names() {
+                let look = crate::fast::look_column(seg.fast_fields(), name)?;
+                out.push((i, name, look.map(|l| (l.bytes, l.work, l.codec, l.cardinality))));
+            }
+        }
+        Ok(out)
+    }
+    /// What the preflight of one column may allocate (its reservation, fast.rs `LOOK_BYTES`).
+    pub const LOOK_BYTES: usize = crate::fast::LOOK_BYTES;
+    /// One numeric column of segment `seg`, for a test that measures its preflight alone (`look`) and then its open
+    /// alone (`open`, from the handle the preflight kept). The reader is cloned here, outside both measures.
+    pub struct Probe {
+        reader: tantivy::SegmentReader,
+        name: String,
+        look: Option<crate::fast::Look>,
+    }
+    impl Probe {
+        /// The preflight: the bytes its estimate gives the open (an error: declined).
+        pub fn look(&mut self) -> crate::Result<usize> {
+            let look = crate::fast::look_column(self.reader.fast_fields(), &self.name)?.ok_or_else(|| crate::Error::InvalidQuery("declined".into()))?;
+            let bytes = look.bytes;
+            self.look = Some(look);
+            Ok(bytes)
+        }
+        pub fn open(&self) -> crate::Result<()> {
+            Ok(crate::fast::open_looked(&self.reader, &self.name, self.look.as_ref().expect("look first"))?)
+        }
+    }
+    pub fn probe(store: &super::Store, seg: usize, name: &str) -> Probe {
+        Probe { reader: store.searcher().segment_readers()[seg].clone(), name: name.to_string(), look: None }
+    }
+    /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
+    /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
+    pub fn fuel_reads(store: &super::Store) -> [u64; 5] {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.reads()).unwrap_or_default()
+    }
+    pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
+        fuel_log_all(store).into_iter().filter(|(p, _)| p != "Room" && p != "RoomCursor").collect()
+    }
+    thread_local! {
+        /// True while this thread runs the direct path of a segment (narrow.rs `choose_and_test`): a counting
+        /// allocator of a test reads it to see what the direct path allocates (B1 of the reviews of 2026-12-03).
+        pub static IN_DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread opens a list (prim.rs `opening`): what it allocates then is the heap of a cursor.
+        pub static IN_CURSOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread runs gate 4's fast search of a segment (`FastWeight::answer`; not the scan that
+        /// answers when it has no room, which runs today's queries).
+        pub static IN_FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    /// The log of the last call with its reservations too (`Room` and `RoomCursor`, bytes, not a charge), in order.
+    pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.log().into_iter().map(|(p, n)| (format!("{p:?}"), n)).collect()).unwrap_or_default()
+    }
+    /// The next segment that the fast search of one store answers waits on this hold once it holds its parts and
+    /// cells (before it gives its answer).
+    pub fn fast_hold(store: &super::Store, hold: std::sync::Arc<Hold>) {
+        *store.scan.reader.hold.lock().unwrap_or_else(|e| e.into_inner()) = Some(hold);
+    }
     /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
     /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
     /// too many, which no answer shows (the end bytes of a text hold no word).
@@ -3379,6 +3550,8 @@ pub(crate) struct ScanState {
     pub log: Mutex<Option<Vec<String>>>,
     /// `testing::scan_hold`: the next turn waits here once it has the lock.
     pub hold: Mutex<Option<Arc<testing::Hold>>>,
+    /// The reader state of the fast search and its budget (fast.rs; docs/DESIGN-PIECES.md 6.7).
+    pub reader: crate::fast::ReaderState,
 }
 
 impl ScanState {

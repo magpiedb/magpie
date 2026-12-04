@@ -1,0 +1,99 @@
+use magpiedb::*;
+use std::alloc::{GlobalAlloc,Layout,System};
+use std::sync::atomic::{AtomicBool,AtomicUsize,Ordering::Relaxed};
+struct Counting;
+static ON: AtomicBool=AtomicBool::new(false);
+static MAX: AtomicUsize=AtomicUsize::new(0);
+static BIG: AtomicUsize=AtomicUsize::new(0);
+static SUM: AtomicUsize=AtomicUsize::new(0);
+fn note(n:usize) { if ON.load(Relaxed) { MAX.fetch_max(n,Relaxed); SUM.fetch_add(n,Relaxed); if n>1<<20 {BIG.fetch_add(1,Relaxed);} } }
+unsafe impl GlobalAlloc for Counting {
+ unsafe fn alloc(&self,l:Layout)->*mut u8 { let p=System.alloc(l); if !p.is_null(){note(l.size());} p }
+ unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8 { let p=System.alloc_zeroed(l); if !p.is_null(){note(l.size());} p }
+ unsafe fn dealloc(&self,p:*mut u8,l:Layout){System.dealloc(p,l)}
+ unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8 { let p=System.realloc(p,l,n); if !p.is_null(){note(n);} p }
+}
+#[global_allocator] static A:Counting=Counting;
+#[test]
+fn resource_limits_hold_on_gate4c()->Result<()> {
+ let root=std::path::PathBuf::from(format!("/tmp/magpie-review-gate4c-probe-store-{}",std::process::id()));
+ let dirs=[root.join("on"),root.join("off")];
+ let opts=Options{pieces:false,commit_interval:None,durability:Durability::None,..Default::default()};
+ for d in &dirs { let st=Store::open(d,opts.clone())?;st.write(vec![Span::new("plain","seed","gen",0)])?;st.commit()?;st.close()?; }
+ let stores=[Store::open(&dirs[0],Options{pieces:true,..opts.clone()})?,Store::open(&dirs[1],opts)?];
+ let history=(0..600).map(|i|format!("chatword{i} ")).collect::<String>();
+ let mut a=Span::new("chat","c0","gen",1000);a.input=history.clone();
+ let mut b=Span::new("chat","c1","gen",1001);b.input=format!("{history}new words");
+ let mut c=Span::new("plain","long","gen",1002);c.input="alpha beta".into();
+ for st in &stores {st.write(vec![a.clone(),b.clone(),c.clone()])?;st.commit()?;}
+ assert!(testing::pieces_of(&stores[0])?.iter().any(|p|p.span_id=="c1"&&p.texts[0].has_recipe));
+ let small=Filter{trace_id:Some("plain".into()),text:Some(Text::phrase("alpha beta")),..Default::default()};
+ assert_eq!(stores[0].count(&small)?,1);
+ println!("SegmentPostings inline bytes={}",std::mem::size_of::<tantivy::postings::SegmentPostings>());
+ for words in [20,3000] {
+ let q=Filter{trace_id:Some("plain".into()),text:Some(Text::phrase(&(0..words).map(|i|format!("missingword{i} ")).collect::<String>())),..Default::default()};
+ let expected=stores[1].count(&q)?;
+ for policy in [testing::Narrow::Direct, testing::Narrow::Adaptive] {
+ for budget in [0,if words==20 {8192} else {1024*1024}] {
+ testing::direct_budget(&stores[0],budget); testing::narrow(&stores[0],policy);
+ testing::log_fuel(&stores[0],true);
+ let before=testing::fast_counts(&stores[0]);
+ MAX.store(0,Relaxed);BIG.store(0,Relaxed);SUM.store(0,Relaxed);ON.store(true,Relaxed);
+ let got=stores[0].count(&q);
+ ON.store(false,Relaxed);
+ let after=testing::fast_counts(&stores[0]);let log=testing::fuel_log_all(&stores[0]);
+ println!("policy={policy:?} words={words} budget={budget} (0=default4MiB) answer={got:?} expected={expected} direct={} no_room={} no_fuel={} max_alloc={} allocations_over_1MiB={} total_alloc={} reserved_direct={}",after[15]-before[15],after[18]-before[18],after[17]-before[17],MAX.load(Relaxed),BIG.load(Relaxed),SUM.load(Relaxed),log.iter().filter(|x|x.0=="Room").map(|x|x.1).sum::<u64>());
+ match (&got, policy) {
+   (Ok(n), _) => assert_eq!(*n, expected),
+   (Err(e), testing::Narrow::Direct) => assert!(e.to_string().contains("no room"), "{e}"),
+   (Err(e), _) => panic!("{e}"),
+ }
+ // Direct: the direct path only; its largest allocation is the test's fuel log (65,536 x 16 bytes = 1 MiB).
+ // Adaptive: after a stop, the whole answer, reserved in the search budget of the call (16 MiB).
+ let most = if policy == testing::Narrow::Direct { 1 << 20 } else { 16 << 20 };
+ assert!(MAX.load(Relaxed) <= most, "an allocation over {most}: {}", MAX.load(Relaxed));
+ }
+ }
+ }
+ cold_reads(&dirs[0])?;
+ for st in stores {st.close()?;}std::fs::remove_dir_all(root)?;
+ assert_eq!(FAST_READS.load(Relaxed), 0, "cold has_recipe read before the first payable primitive");
+ Ok(())
+}
+
+#[derive(Clone,Debug)] struct LoggedDir(tantivy::directory::MmapDirectory);
+#[derive(Debug)] struct LoggedFile { inner: std::sync::Arc<dyn tantivy::directory::FileHandle>, fast: bool }
+static READ_ON: AtomicBool=AtomicBool::new(false);
+static FAST_READS: AtomicUsize=AtomicUsize::new(0);
+static FAST_BYTES: AtomicUsize=AtomicUsize::new(0);
+impl tantivy::HasLen for LoggedFile { fn len(&self)->usize {self.inner.len()} }
+impl tantivy::directory::FileHandle for LoggedFile {
+ fn read_bytes(&self,r:std::ops::Range<usize>)->std::io::Result<tantivy::directory::OwnedBytes>{
+  if self.fast&&READ_ON.load(Relaxed){FAST_READS.fetch_add(1,Relaxed);FAST_BYTES.fetch_add(r.len(),Relaxed);eprintln!("FAST_READ {} bytes\n{}",r.len(),std::backtrace::Backtrace::force_capture());}
+  self.inner.read_bytes(r)
+ }
+}
+impl tantivy::Directory for LoggedDir {
+ fn get_file_handle(&self,p:&std::path::Path)->std::result::Result<std::sync::Arc<dyn tantivy::directory::FileHandle>,tantivy::directory::error::OpenReadError>{
+  Ok(std::sync::Arc::new(LoggedFile{inner:self.0.get_file_handle(p)?,fast:p.extension().is_some_and(|x|x=="fast")}))
+ }
+ fn acquire_lock(&self,l:&tantivy::directory::Lock)->std::result::Result<tantivy::directory::DirectoryLock,tantivy::directory::error::LockError>{self.0.acquire_lock(l)}
+ fn delete(&self,p:&std::path::Path)->std::result::Result<(),tantivy::directory::error::DeleteError>{self.0.delete(p)}
+ fn exists(&self,p:&std::path::Path)->std::result::Result<bool,tantivy::directory::error::OpenReadError>{self.0.exists(p)}
+ fn open_write(&self,p:&std::path::Path)->std::result::Result<tantivy::directory::WritePtr,tantivy::directory::error::OpenWriteError>{self.0.open_write(p)}
+ fn atomic_read(&self,p:&std::path::Path)->std::result::Result<Vec<u8>,tantivy::directory::error::OpenReadError>{self.0.atomic_read(p)}
+ fn atomic_write(&self,p:&std::path::Path,b:&[u8])->std::io::Result<()>{self.0.atomic_write(p,b)}
+ fn sync_directory(&self)->std::io::Result<()>{self.0.sync_directory()}
+ fn watch(&self,c:tantivy::directory::WatchCallback)->tantivy::Result<tantivy::directory::WatchHandle>{self.0.watch(c)}
+}
+fn cold_reads(d:&std::path::Path)->Result<()> {
+ let st=Store::open_on(LoggedDir(tantivy::directory::MmapDirectory::open(d).unwrap()),LoggedDir(tantivy::directory::MmapDirectory::open(d.join("traces")).unwrap()))?;
+ let f=Filter{trace_id:Some("plain".into()),text:Some(Text::phrase("alpha beta")),..Default::default()};
+ testing::narrow(&st,testing::Narrow::Direct);
+ testing::narrow_fuel(&st,1);
+ testing::log_fuel(&st,true);
+ READ_ON.store(true,Relaxed);let got=st.count(&f);READ_ON.store(false,Relaxed);
+ println!("cold fuel=1 answer={got:?} actual_fast_file_reads={} actual_fast_bytes={} charged={:?} reported_reads={:?}",FAST_READS.load(Relaxed),FAST_BYTES.load(Relaxed),testing::fuel_log(&st),testing::fuel_reads(&st));
+ assert!(got.is_err());
+ st.close()?;Ok(())
+}

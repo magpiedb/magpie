@@ -1529,9 +1529,10 @@ fn pointer_only_refund_policy() -> Result<()> {
     assert_eq!(count(Text::phrase(format!("refund policy {}", long_word()))), 3);
     assert_eq!(count(Text::prefix(format!("refund pol {}", long_word()))), 3);
     // 7 cut texts: each query with one part read each once, the one with two parts twice, with the switch on; the
-    // output of "out" is the input of "in" (a text of pointers since change 3b-2): the scan reads it with the switch
-    // off too
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 14);
+    // output of "out" is the input of "in" (a text of pointers since change 3b-2): with the switch off the fast
+    // search answers it (gate 4), but for the 5 queries of `contains` and `prefix` with several words (gate 5),
+    // which the scan answers
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
@@ -1628,7 +1629,10 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
         Ok(std::array::from_fn(|i| after[i].wrapping_sub(before[i])))
     };
     testing::scan_search(&st, false); // (a test may have left the switch of this thread on)
-    assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the switch is off: the texts with a pointer");
+    assert_eq!(read(&text(Text::words("w1")))?, [0; 3], "the switch is off: the fast search answers (gate 4)");
+    let budget = testing::state_budget(&st, 1);
+    assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the fast search has no room: the scan reads the texts with a pointer");
+    testing::state_budget(&st, budget);
     testing::scan_search(&st, true);
     for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {
         assert_eq!(read(&text(t.clone()))?, once, "{t:?}: one part reads each live cut text once, whole");

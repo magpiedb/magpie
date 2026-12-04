@@ -1,0 +1,29 @@
+    Finished `release` profile [optimized] target(s) in 1.36s
+     Running tests/cold_reads.rs (target/release/deps/cold_reads-bea31232971ea0f1)
+
+running 1 test
+test a_cold_recipe_check_reads_nothing_before_its_charge ... FAILED
+
+failures:
+
+---- a_cold_recipe_check_reads_nothing_before_its_charge stdout ----
+
+thread 'a_cold_recipe_check_reads_nothing_before_its_charge' (87603523) panicked at crates/core/tests/cold_reads.rs:171:5:
+53 cases, the first:
+fuel 1, Direct: 2 reads of .fast files (1308 bytes) with the charges []
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 1, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: []
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 158, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 315, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 472, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 629, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 786, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, fuel 943, Direct: 2 reads of .fast files (1308 bytes) and no charge of the directory: [("Grow"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cold_recipe_check_reads_nothing_before_its_charge
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p magpiedb --test cold_reads`

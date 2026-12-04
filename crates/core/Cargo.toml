@@ -39,6 +39,9 @@ libc = "0.2"
 regex = "1"
 # The table behind std's HashMap, already in the tree (tantivy uses it): `store::Big` keeps places by hash in it.
 hashbrown = { version = "0.17", default-features = false }
+# The automaton of a pattern for the fast search of `contains` and `prefix` (fast.rs `Within`): the crate that
+# Tantivy's `RegexQuery` uses, already in the tree at this version (tantivy 0.27 asks for "0.5").
+tantivy-fst = "0.5"
 
 [dev-dependencies]
 # The TESTS of this crate build `serde_json` with `raw_value` on, on purpose. Cargo turns a feature on for every
