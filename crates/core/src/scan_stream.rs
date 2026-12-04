@@ -125,6 +125,15 @@ pub struct Workspace {
     window: AtomicUsize,
 }
 
+/// The scan workspace of a store (the design's proposal, D157's start value). Not a measured default.
+pub const WORKSPACE: usize = 64 << 20;
+
+impl Default for Workspace {
+    fn default() -> Workspace {
+        Arc::into_inner(Workspace::new(WORKSPACE)).expect("made here")
+    }
+}
+
 impl Workspace {
     pub fn new(limit: usize) -> Arc<Workspace> {
         Arc::new(Workspace {
@@ -637,7 +646,7 @@ impl Matcher {
 /// The candidates of a segment (scan.rs `candidates`): the live spans with a pointer in the field; with the test
 /// switch of the scan, with a cut text in the field. Asked from the two columns, a document at a time: no list.
 #[derive(Clone)]
-struct Cands {
+pub(crate) struct Cands {
     r: Column<u64>,
     p: Column<u64>,
     every: bool,
@@ -852,26 +861,28 @@ impl Query for StreamScan {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
         Ok(Box::new(StreamWeight {
             today: self.today.weight(scoring)?,
-            needs: self.needs.clone(),
-            which: self.which,
-            fields: self.fields,
-            searcher: scoring.searcher().cloned(),
-            state: self.state.clone(),
-            every: self.every,
-            ws: self.ws.clone(),
+            // The owners of a text are looked for in the segments of the searcher that the query runs on.
+            part: Part { needs: self.needs.clone(), which: self.which, fields: self.fields, searcher: scoring.searcher().cloned(), state: self.state.clone(), every: self.every, ws: self.ws.clone() },
         }))
     }
 }
 
 struct StreamWeight {
     today: Box<dyn Weight>,
-    needs: Arc<Needs>,
-    which: usize,
-    fields: Fields,
-    searcher: Option<Searcher>,
-    state: Arc<ScanState>,
-    every: bool,
-    ws: Arc<Workspace>,
+    part: Part,
+}
+
+/// The streaming scan of one query part on one text field of the segments of one searcher: what a weight needs of
+/// it. `StreamWeight` is such a weight; after gates 4 and 5 the weight of scan.rs is (it asks the word limit and the
+/// fast search first, and gives the scorer of today's answer that it chose: `scorer`, `stream`).
+pub(crate) struct Part {
+    pub needs: Arc<Needs>,
+    pub which: usize,
+    pub fields: Fields,
+    pub searcher: Option<Searcher>,
+    pub state: Arc<ScanState>,
+    pub every: bool,
+    pub ws: Arc<Workspace>,
 }
 
 /// What one scan in work holds, all of it from the workspace: made when it takes the scan lock, dropped before the
@@ -883,10 +894,10 @@ struct Scanner<'a> {
     texts: owner_stream::Resolver<'a>,
 }
 
-impl StreamWeight {
+impl Part {
     /// The candidates of the segment and the first of them. None: today's query answers the segment, in every way
     /// Tantivy asks a weight (a store with no pieces searches as before).
-    fn first(&self, seg: &SegmentReader) -> tantivy::Result<Option<(Cands, DocId)>> {
+    pub(crate) fn first(&self, seg: &SegmentReader) -> tantivy::Result<Option<(Cands, DocId)>> {
         let Some(cands) = Cands::open(seg, self.which, self.every)? else { return Ok(None) };
         Ok(cands.next(0).map(|first| (cands, first)))
     }
@@ -952,10 +963,9 @@ impl StreamWeight {
     }
 
     /// The answer of a segment with candidates, in the order of the documents, with no list of it: today's answer
-    /// for the spans that are no candidates (today's query is asked first: what it refuses is refused here), and
-    /// each candidate that matches.
-    fn stream(&self, seg: &SegmentReader, cands: &Cands, first: DocId, emit: &mut dyn FnMut(DocId) -> tantivy::Result<()>) -> tantivy::Result<()> {
-        let mut today = self.today.scorer(seg, 1.0)?;
+    /// (`today`: its scorer, made BEFORE this call, so what today's query refuses is refused before a text is read)
+    /// for the spans that are no candidates, and each candidate that matches.
+    pub(crate) fn stream(&self, seg: &SegmentReader, cands: &Cands, first: DocId, mut today: Box<dyn Scorer>, emit: &mut dyn FnMut(DocId) -> tantivy::Result<()>) -> tantivy::Result<()> {
         let mut t = today.doc();
         self.candidates(seg, cands, first, &mut |c, hit| {
             while t < c {
@@ -977,10 +987,9 @@ impl StreamWeight {
         Ok(())
     }
 
-    /// The answer of a segment with candidates as a scorer. A scorer cannot fail while it is walked, so the scan
-    /// runs here, and the scorer keeps the candidates that matched (`Found`).
-    fn scan(&self, seg: &SegmentReader, cands: Cands, first: DocId, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        let today = self.today.scorer(seg, boost)?;
+    /// The answer of a segment with candidates as a scorer (`today`: as in `stream`). A scorer cannot fail while it
+    /// is walked, so the scan runs here, and the scorer keeps the candidates that matched (`Found`).
+    pub(crate) fn scorer(&self, seg: &SegmentReader, cands: Cands, first: DocId, today: Box<dyn Scorer>, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
         let mut found = Found::new(&self.ws, seg.max_doc());
         self.candidates(seg, &cands, first, &mut |c, hit| match hit {
             true => found.push(c).map_err(error),
@@ -995,16 +1004,19 @@ impl StreamWeight {
 const RUN_BYTES: u64 = 4 << 20;
 
 impl Weight for StreamWeight {
+    // Today's query is asked first for a segment with candidates, as in scan.rs: a query that today's search refuses
+    // for the segment is refused here too, before a text is read.
+
     fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        match self.first(seg)? {
+        match self.part.first(seg)? {
             None => self.today.scorer(seg, boost),
-            Some((cands, first)) => self.scan(seg, cands, first, boost),
+            Some((cands, first)) => self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost),
         }
     }
 
     fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
-        let Some((cands, first)) = self.first(seg)? else { return self.today.scorer_danger(seg, target, boost) };
-        let mut scorer = self.scan(seg, cands, first, boost)?;
+        let Some((cands, first)) = self.part.first(seg)? else { return self.today.scorer_danger(seg, target, boost) };
+        let mut scorer = self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost)?;
         let doc = scorer.doc();
         let found = match doc.cmp(&target) {
             std::cmp::Ordering::Less => scorer.seek_danger(target),
@@ -1015,9 +1027,9 @@ impl Weight for StreamWeight {
     }
 
     fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
-        let Some((cands, first)) = self.first(seg)? else { return self.today.count(seg) };
+        let Some((cands, first)) = self.part.first(seg)? else { return self.today.count(seg) };
         let (alive, mut n) = (seg.alive_bitset(), 0u32);
-        self.stream(seg, &cands, first, &mut |doc| {
+        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
             n += u32::from(alive.is_none_or(|a| a.is_alive(doc)));
             Ok(())
         })?;
@@ -1025,17 +1037,17 @@ impl Weight for StreamWeight {
     }
 
     fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.first(seg)? else { return self.today.for_each(seg, callback) };
-        self.stream(seg, &cands, first, &mut |doc| {
+        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each(seg, callback) };
+        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
             callback(doc, 1.0);
             Ok(())
         })
     }
 
     fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.first(seg)? else { return self.today.for_each_no_score(seg, callback) };
+        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_no_score(seg, callback) };
         let (mut block, mut n) = ([0 as DocId; tantivy::COLLECT_BLOCK_BUFFER_LEN], 0);
-        self.stream(seg, &cands, first, &mut |doc| {
+        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
             block[n] = doc;
             n += 1;
             if n == block.len() {
@@ -1051,9 +1063,9 @@ impl Weight for StreamWeight {
     }
 
     fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.first(seg)? else { return self.today.for_each_pruning(threshold, seg, callback) };
+        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_pruning(threshold, seg, callback) };
         let mut threshold = threshold;
-        self.stream(seg, &cands, first, &mut |doc| {
+        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
             if 1.0 > threshold {
                 threshold = callback(doc, 1.0);
             }

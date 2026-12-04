@@ -930,7 +930,9 @@ const OUTSIDE: usize = 4 << 20;
 fn the_streaming_scan_holds_the_budget() {
     let _one = alone();
     let mut rows = Vec::new();
-    for i in 0..KINDS {
+    // `GATE6_KINDS=4,7`: only these kinds (the planted bugs run one or two).
+    let only: Option<Vec<usize>> = std::env::var("GATE6_KINDS").ok().map(|k| k.split(',').filter_map(|n| n.parse().ok()).collect());
+    for i in (0..KINDS).filter(|i| only.as_ref().is_none_or(|o| o.contains(i))) {
         let m = measure(make(i));
         assert!(m.cold <= BUDGET && m.warm <= BUDGET, "{}: {} bytes at the peak, over the budget of {BUDGET}", m.name, m.cold.max(m.warm));
         assert!(m.warm <= m.reserved + OUTSIDE && m.cold <= m.reserved + OUTSIDE, "{}: {} bytes in use at the peak (first count {}), {} reserved: more than {OUTSIDE} outside the workspace", m.name, m.warm, m.cold, m.reserved);
@@ -943,7 +945,7 @@ fn the_streaming_scan_holds_the_budget() {
         }
         rows.push(m);
     }
-    assert!(rows.iter().any(|m| m.counts[17] > 0), "a result was kept as a bit set");
+    assert!(only.is_some() || rows.iter().any(|m| m.counts[17] > 0), "a result was kept as a bit set");
     if let Ok(path) = std::env::var("GATE6_SCAN_OUT") {
         let named = |c: &[u64; NAMES.len()]| NAMES.iter().zip(c).map(|(n, v)| (n.to_string(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>();
         let kinds: Vec<serde_json::Value> = rows
@@ -997,13 +999,19 @@ fn pressed() -> (Case, Vec<Filter>) {
                 s.input.push_str(&bytes);
                 layout.pieces.push(HandPiece::Pointer(n, bytes.len()));
             }
-            let mut own = Vec::new();
+            let mut own: Vec<(u64, String)> = Vec::new();
             for _ in 0..1 + rng.below(3) {
                 let bytes = material(&mut rng, if i == 5 { 60_000 } else { 200 + rng.below(1_500) }, 900);
                 s.input.push_str(&bytes);
                 layout.pieces.push(HandPiece::Own(bytes.len()));
                 own.push((next, bytes));
                 next += 1;
+                // A pointer to an own piece that came before: a reader that goes forward only must start again.
+                if rng.chance(40) {
+                    let (n, bytes) = rng.pick(&own).clone();
+                    s.input.push_str(&bytes);
+                    layout.pieces.push(HandPiece::Pointer(n, bytes.len()));
+                }
             }
             texts.push(s.input.clone());
             testing::BY_HAND.with_borrow_mut(|m| m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(layout), None]));
