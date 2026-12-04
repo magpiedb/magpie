@@ -33,6 +33,7 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 - Schema 13 (D282, F80): `parent_span_id` is stored only and `tr_root_span_id` a column only: neither has a word list, so the rule above holds (a term query of `parent_span_id` is an error; one of `tr_root_span_id` with scores off scans its column and finds). `tr_id` keeps its terms (seven readers).
 - Zstd for column dictionaries is on already (Tantivy default feature `columnar-zstd-compression`).
 - The doc store's compressor and a `SegmentPlugin` of our own (F73): `docs/agent-storage.md`, "Doc store".
+- The test features (`pieces-default`, `test-record-blocks`, `test-pieces-by-hand`) build only in the repository (D340): `build.rs` sets the cfg `magpiedb_repo` and is kept out of the package (`exclude`), and `src/lib.rs` has a `compile_error!` for each feature without it, so a user of crates.io who turns one on gets a compile error. A new test feature needs its mark, its name in `.github/release-check.sh`, its `compile_error!` line and its name in `.github/package-check.sh`. Never put `build.rs` into the package, and never set `all-features` for docs.rs (its build would fail).
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves. (also in the root file)
 
 ## Tests

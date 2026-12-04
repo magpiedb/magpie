@@ -1,0 +1,100 @@
+#!/bin/sh
+# The published crate `magpiedb` must refuse its test features (`pieces-default`, `test-record-blocks`,
+# `test-pieces-by-hand`; docs/PLAN.md D309, docs/LAUNCH.md item 14b). This script builds against the package that
+# `cargo publish` would upload, as a user of crates.io would: it makes the package (`cargo package -p magpiedb`),
+# unpacks it in a new folder, and builds a small program that depends on it.
+#   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_DEFAULT`,
+#     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `Options::default().pieces`).
+#   - With each test feature in the dependency line (`magpiedb = { version = "...", features = ["<feature>"] }`),
+#     the build must fail at the guard of `crates/core/src/lib.rs`, and at nothing else.
+# Exit 1 when one of them does not hold; exit 2 when the package cannot be made.
+#
+#   .github/package-check.sh     uncommitted changes are in the package too (`--allow-dirty`). The program and the
+#                                dependencies are built in `target/package-check` (PACKAGE_CHECK_TARGET=<folder> for
+#                                another one), so a second run builds the crate only.
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+TEST="pieces-default test-record-blocks test-pieces-by-hand"
+GUARD="is for the tests of the magpie repository only"
+work="$(mktemp -d "${TMPDIR:-/tmp}/magpiedb-package-check.XXXXXX")"
+trap 'rm -rf "$work"' EXIT INT TERM HUP
+target="${PACKAGE_CHECK_TARGET:-$root/target/package-check}"
+
+cd "$root"
+if ! cargo package -p magpiedb --no-verify --allow-dirty --target-dir "$work/package" >"$work/package.log" 2>&1; then
+  cat "$work/package.log"
+  echo "package-check: cargo package -p magpiedb failed"
+  exit 2
+fi
+crate="$(ls "$work"/package/package/magpiedb-*.crate)"
+tar xzf "$crate" -C "$work"
+pkg="${crate##*/}"
+pkg="$work/${pkg%.crate}"
+bad=0
+if tar tzf "$crate" | grep -q '^[^/]*/build\.rs$'; then
+  echo "package-check: FAILED: the package has build.rs: it must stay out of the package (exclude in crates/core/Cargo.toml)"
+  bad=1
+fi
+
+user="$work/user"
+mkdir -p "$user/src"
+# The versions of the repo: the build needs no new download.
+cp "$root/Cargo.lock" "$user/Cargo.lock"
+cat >"$user/src/main.rs" <<'EOF'
+fn main() {
+    let switches = [
+        ("testing::PIECES_DEFAULT", magpiedb::testing::PIECES_DEFAULT),
+        ("testing::RECORD_BLOCK_SWITCH", magpiedb::testing::RECORD_BLOCK_SWITCH),
+        ("testing::BY_HAND_SWITCH", magpiedb::testing::BY_HAND_SWITCH),
+        ("Options::default().pieces", magpiedb::Options::default().pieces),
+    ];
+    let on: Vec<&str> = switches.iter().filter(|s| s.1).map(|s| s.0).collect();
+    if on.is_empty() {
+        println!("no test switch");
+    } else {
+        println!("test switches on: {}", on.join(", "));
+        std::process::exit(1);
+    }
+}
+EOF
+manifest() {
+  cat >"$user/Cargo.toml" <<EOF
+[package]
+name = "magpiedb-package-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+magpiedb = { path = "$pkg"$1 }
+
+[workspace]
+EOF
+}
+run() {
+  cargo run --manifest-path "$user/Cargo.toml" --target-dir "$target" >"$work/run.log" 2>&1
+}
+
+manifest ""
+if run; then
+  echo "package-check: no feature: $(tail -1 "$work/run.log")"
+else
+  cat "$work/run.log"
+  echo "package-check: FAILED: the published crate with no feature does not build or sees a test switch"
+  bad=1
+fi
+for feature in $TEST; do
+  manifest ", features = [\"$feature\"]"
+  if run; then
+    echo "package-check: FAILED: a user of the published crate who turns $feature on gets a build: $(tail -1 "$work/run.log")"
+    bad=1
+  elif grep -q "$GUARD" "$work/run.log" && [ -z "$(grep '^error' "$work/run.log" | grep -v -e "$GUARD" -e '^error: could not compile')" ]; then
+    echo "package-check: $feature: refused ($(grep -o "the feature \`$feature\` of magpiedb $GUARD" "$work/run.log" | head -1))"
+  else
+    cat "$work/run.log"
+    echo "package-check: FAILED: the build with $feature failed, but not (only) at the guard"
+    bad=1
+  fi
+done
+[ $bad = 0 ] && echo "package-check: passed: the published crate builds with no feature and refuses each test feature"
+exit $bad

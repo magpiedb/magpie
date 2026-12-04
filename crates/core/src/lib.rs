@@ -15,6 +15,16 @@
 //! # Ok::<(), magpiedb::Error>(())
 //! ```
 
+// The test features build only in the repository (D340): `build.rs`, which is not in the published package, sets
+// `magpiedb_repo`. A user of crates.io who turns one on gets this error, never test behaviour
+// (`.github/package-check.sh`).
+#[cfg(all(feature = "pieces-default", not(magpiedb_repo)))]
+compile_error!("the feature `pieces-default` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-record-blocks", not(magpiedb_repo)))]
+compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
+compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+
 mod contains;
 mod cut;
 mod dir;

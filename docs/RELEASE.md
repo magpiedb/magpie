@@ -70,7 +70,7 @@ cargo publish --dry-run -p magpiedb     # ends with "warning: aborting upload du
 cargo publish -p magpiedb
 ```
 
-The 27 lines "ignoring test ... is not included in the published package" are expected: the tests are not in the package (they need `testdata/` of the repo).
+The 27 lines "ignoring test ... is not included in the published package" are expected: the tests are not in the package (they need `testdata/` of the repo). So is the build script `build.rs`: out of the package on purpose, the published crate refuses its test features `pieces-default`, `test-record-blocks` and `test-pieces-by-hand` (D340). Before the publish, `.github/package-check.sh` must end with `package-check: passed` (it builds against the package as a user of crates.io would; CI job `packages_pack` runs it too).
 
 Check:
 - <https://crates.io/crates/magpiedb> shows 0.1.0; <https://docs.rs/magpiedb/0.1.0> builds (some minutes).
