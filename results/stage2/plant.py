@@ -79,8 +79,8 @@ BUGS = [
      "                l.retain(|(k, _)| k.0 != key.0);", "                l.clear();", 1),
     ("level-not-stored", "the writer stores level 0 in the tail, not its level", PK,
      "        tail.extend_from_slice(&self.level.to_le_bytes());", "        tail.extend_from_slice(&0i32.to_le_bytes());", 1),
-    ("schema-not-bumped", "the compatibility number stays 12: the door takes a store of schema 12 (plain files)", "crates/core/src/span.rs",
-     "pub(crate) const SCHEMA_VERSION: u32 = 13;", "pub(crate) const SCHEMA_VERSION: u32 = 12;", 1),
+    ("schema-not-bumped", "the compatibility number stays 13: the door takes a store of schema 13 (plain files)", "crates/core/src/span.rs",
+     "pub(crate) const SCHEMA_VERSION: u32 = 14;", "pub(crate) const SCHEMA_VERSION: u32 = 13;", 1),
     ("unpack-length-unchecked", "the length of an unpacked zstd block is not checked (the block checksum still is)", PK,
      "            Ok(n) if n == len && out.len() == len => {}", "            Ok(_) => {}", 1),
 ]
@@ -93,7 +93,7 @@ if os.environ.get("PLANT_ONLY"):
 
 ENV = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4",
            CARGO_TARGET_DIR=os.path.join(SCRATCH, "target"))
-TESTS = ["nice", "-n", "15", "cargo", "test", "--release", "-p", "magpiedb", "--lib", "--test", "packed", "--", "--test-threads=2"]
+TESTS = ["nice", "-n", "15", "cargo", "test", "--release", "--no-fail-fast", "-p", "magpiedb", "--lib", "--test", "packed", "--", "--test-threads=2"]
 
 
 LIMIT = 1800  # seconds for one build and run; a planted bug that makes a loop never ends by itself
