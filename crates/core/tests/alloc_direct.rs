@@ -190,8 +190,15 @@ fn every_buffer_of_the_direct_path_is_reserved_before_it_is_made() -> Result<()>
     (b.input, b.user_id) = (format!("{history}new words"), Some("u".into()));
     let mut c = Span::new("plain", "long", "gen", 1_002);
     (c.input, c.user_id) = ("alpha beta chatword10 chatword11 chatword12".into(), Some("u".into()));
+    // A chat in a trace with a long id (2,000 bytes; ids have no limit of their own): a buffer of the size of a
+    // trace id that is not reserved is then larger than what the work's map reservations leave spare (Q6 of the
+    // re-plant: the key of `holds`, 4 bytes for `chat`, was not caught).
+    let long_id = "t".repeat(2_000);
+    let long_history: String = (0..600).map(|i| format!("longword{i} ")).collect();
+    let d = Span { input: long_history.clone(), ..Span::new(&long_id, "d0", "gen", 1_003) };
+    let e = Span { input: format!("{long_history}new words"), ..Span::new(&long_id, "d1", "gen", 1_004) };
     for st in &stores {
-        st.write(vec![a.clone(), b.clone(), c.clone()])?;
+        st.write(vec![a.clone(), b.clone(), c.clone(), d.clone(), e.clone()])?;
         st.commit()?;
     }
     // Closed and opened again read-only: no merge moves a segment while the test measures (a new segment would be
@@ -202,11 +209,13 @@ fn every_buffer_of_the_direct_path_is_reserved_before_it_is_made() -> Result<()>
     let stores = [Store::open(&dirs[0], Options { read_only: true, ..Default::default() })?, Store::open(&dirs[1], Options { read_only: true, ..Default::default() })?];
     let [on, off] = &stores;
     assert!(testing::pieces_of(on)?.iter().any(|p| p.span_id == "c1" && p.texts[0].has_recipe), "the chat points");
+    assert!(testing::pieces_of(on)?.iter().any(|p| p.span_id == "d1" && p.texts[0].has_recipe), "the chat of the long trace id points");
     let absent = |n: usize| Filter { trace_id: Some("plain".into()), text: Some(Text::phrase(&(0..n).map(|i| format!("missingword{i} ")).collect::<String>())), ..Default::default() };
     let keyed = [
         Filter { trace_id: Some("plain".into()), text: Some(Text::phrase("alpha beta")), ..Default::default() },
         Filter { trace_id: Some("chat".into()), text: Some(Text::phrase("chatword10 chatword11 chatword12")), ..Default::default() },
         Filter { user_id: Some("u".into()), text: Some(Text::phrase("chatword10 chatword11 chatword12")), ..Default::default() },
+        Filter { trace_id: Some(long_id.clone()), text: Some(Text::phrase("longword10 longword11 longword12")), ..Default::default() },
     ];
     // Warm: the kept columns and the readers of the fields are made outside the measures.
     for f in keyed.iter().chain([&absent(20), &absent(3_000)]) {
