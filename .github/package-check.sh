@@ -71,27 +71,32 @@ magpiedb = { path = "$pkg"$1 }
 [workspace]
 EOF
 }
-run() {
-  cargo run --manifest-path "$user/Cargo.toml" --target-dir "$target" >"$work/run.log" 2>&1
+build() {
+  cargo build --manifest-path "$user/Cargo.toml" --target-dir "$target" >"$work/build.log" 2>&1
 }
+program="$target/debug/magpiedb-package-check"
 
 manifest ""
-if run; then
-  echo "package-check: no feature: $(tail -1 "$work/run.log")"
+if ! build; then
+  cat "$work/build.log"
+  echo "package-check: FAILED: the published crate with no feature does not build"
+  bad=1
+elif "$program" >"$work/run.out" 2>&1; then
+  echo "package-check: no feature: $(cat "$work/run.out")"
 else
-  cat "$work/run.log"
-  echo "package-check: FAILED: the published crate with no feature does not build or sees a test switch"
+  echo "package-check: FAILED: the published crate with no feature sees a test switch: $(cat "$work/run.out")"
   bad=1
 fi
 for feature in $TEST; do
   manifest ", features = [\"$feature\"]"
-  if run; then
-    echo "package-check: FAILED: a user of the published crate who turns $feature on gets a build: $(tail -1 "$work/run.log")"
+  if build; then
+    "$program" >"$work/run.out" 2>&1 || true
+    echo "package-check: FAILED: a user of the published crate who turns $feature on gets a build, and its program says: $(cat "$work/run.out")"
     bad=1
-  elif grep -q "$GUARD" "$work/run.log" && [ -z "$(grep '^error' "$work/run.log" | grep -v -e "$GUARD" -e '^error: could not compile')" ]; then
-    echo "package-check: $feature: refused ($(grep -o "the feature \`$feature\` of magpiedb $GUARD" "$work/run.log" | head -1))"
+  elif grep -q "$GUARD" "$work/build.log" && [ -z "$(grep '^error' "$work/build.log" | grep -v -e "$GUARD" -e '^error: could not compile')" ]; then
+    echo "package-check: $feature: refused ($(grep -o "the feature \`$feature\` of magpiedb $GUARD" "$work/build.log" | head -1))"
   else
-    cat "$work/run.log"
+    cat "$work/build.log"
     echo "package-check: FAILED: the build with $feature failed, but not (only) at the guard"
     bad=1
   fi
