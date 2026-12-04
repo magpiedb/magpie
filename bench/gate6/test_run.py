@@ -230,7 +230,7 @@ class Steps(unittest.TestCase):
 
 def plan_cfg(**kw):
     c = {'bin_dir': '/bin-dir', 'data_root': '/data', 'variant': 'zstd9-b1048576', 'profiles': list(g6.PROFILES), 'load_rounds': 3, 'query_rounds': 5,
-         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'stress_secs': 120,
+         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'step_cap_seconds': 14400, 'dry': False, 'slot': None}
     c.update(kw)
     return c

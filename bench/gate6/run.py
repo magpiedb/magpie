@@ -500,7 +500,8 @@ class Planner:
         # operations on clones; the eight-thread default, the four-thread case and an interleaved stress shape once.
         hp = []
         sc = ['--spans', str(c['scale_spans']), '--span-bytes', '1000', '--seed', '1', '--durability', 'none', '--zstd-level', '9',
-              '--block-bytes', '1048576', '--heap-mb', '1024', '--commit-mb', '256', '--max-rss-gb', '6', '--min-free-disk-gb', str(c['scale_min_free_gb'])]
+              '--block-bytes', '1048576', '--heap-mb', '1024', '--commit-mb', '256', '--max-rss-gb', '6', '--min-free-disk-gb', str(c['scale_min_free_gb']),
+              '--conc-secs', str(c['scale_conc_secs'])]
         pieces_flag = lambda s: ['--pieces'] if s == 'on' else []
         scale = lambda sid, s, *a, timed=True: {'id': sid, 'argv': [self.bin['magpie-scale'], *a, *pieces_flag(s)], 'env': {}, 'timed': timed}
         for r in range(1, LR + 1):
@@ -633,7 +634,7 @@ def cmd_prepare(a):
     dry = a.dry
     cfg = {'bin_dir': str(Path(a.bin_dir).resolve()), 'data_root': str(Path(a.data_root).resolve()), 'variant': a.variant, 'profiles': profiles,
            'load_rounds': a.load_rounds, 'query_rounds': a.query_rounds, 'query_repeats': a.query_repeats, 'seed': a.seed, 'spans': spans,
-           'scale_spans': a.scale_spans, 'scale_min_free_gb': 1 if dry else 25, 'stress_secs': a.stress_secs,
+           'scale_spans': a.scale_spans, 'scale_min_free_gb': 1 if dry else 25, 'scale_conc_secs': 2 if dry else 20, 'stress_secs': a.stress_secs,
            'bigtrace_args': ['--sizes', '300,1000', '--span-mb', '1'] if dry else [],
            'upserts_args': ['--traces', '64', '--children', '3', '--stream', '64'] if dry else ['--traces', '2000', '--children', '6', '--stream', '2000'],
            'per_kind': a.per_kind, 'max_load': a.max_load, 'step_cap_seconds': a.step_cap_seconds, 'dry': dry,

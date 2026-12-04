@@ -18,7 +18,7 @@
     "config": {
       "type": "object",
       "required": ["bin_dir", "data_root", "variant", "profiles", "load_rounds", "query_rounds", "query_repeats", "seed", "spans", "scale_spans",
-                   "scale_min_free_gb", "stress_secs", "bigtrace_args", "upserts_args", "per_kind", "max_load", "step_cap_seconds", "dry", "slot"]
+                   "scale_min_free_gb", "scale_conc_secs", "stress_secs", "bigtrace_args", "upserts_args", "per_kind", "max_load", "step_cap_seconds", "dry", "slot"]
     },
     "binaries": {
       "type": "object",

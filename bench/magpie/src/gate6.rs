@@ -129,7 +129,9 @@ fn cases(data: &Path, out: &Path, seed: u64, per_kind: usize) -> R<()> {
         if e.1.len() < 3 {
             e.1.push(l.span_id.clone());
         }
-        if l.input.len() + l.output.len() >= 1024 && words_of(&l.input).len() + words_of(&l.output).len() >= 40 {
+        // at least 40 words: counted lazily (the big data sets have texts of megabytes)
+        let some_words = |t: &str| t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(40).count();
+        if l.input.len() + l.output.len() >= 1024 && some_words(&l.input) + some_words(&l.output) >= 40 {
             seen_long += 1;
             if sample.len() < want {
                 sample.push(l);
