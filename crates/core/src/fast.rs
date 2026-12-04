@@ -1987,6 +1987,13 @@ fn layout(fs: &tantivy::directory::FileSlice) -> std::io::Result<Option<(usize, 
     Ok(Some((READER_BYTES + ib + vb, 64 + iw + vw, codec, card, rows)))
 }
 
+/// The zstd decompression context that `read_block` of tantivy-sstable 0.27 makes in C (`Decompressor::new()`) for
+/// each compressed block of a dictionary it decodes, and frees after it (D302 version 2, point 2 (c)): one at a time
+/// for a worker, reserved with the block it decompresses into. 95,984 bytes after a decode with zstd 1.6.0
+/// (`ZSTD_sizeof_DCtx`, `tests/ids.rs` T32, which fails when this is too small); a Rust counting allocator does not
+/// see it.
+pub(crate) const ZSTD_DCTX_BYTES: usize = 128 * 1024;
+
 /// The reader objects of an open dictionary of sstable version 3 (D302): its `Arc`s and structs, the FST's head and
 /// the block store's two slices. A constant: the index of version 3 is slices of the file (tantivy-sstable 0.27
 /// `index/v3.rs`, `load`, `BlockAddrStore::open`; version 2 made an entry for each block). T22 checks it.

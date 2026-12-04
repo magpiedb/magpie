@@ -16,10 +16,21 @@ use magpiedb::*;
 struct Counting;
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// On while `allocated_by` measures on this thread: only this thread's allocations count. The store's other
+    /// threads (its writer, merges, the reader's reload) allocate at any moment, and a count of the whole process
+    /// varied by up to 4 KB between three opens of one column after the merge with gate 4 (2026-12-04).
+    static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn counted() -> bool {
+    ON.try_with(|c| c.get()).unwrap_or(false)
+}
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
-        if !p.is_null() {
+        if !p.is_null() && counted() {
             TOTAL.fetch_add(layout.size(), Relaxed);
         }
         p
@@ -29,7 +40,7 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let p = unsafe { System.realloc(ptr, layout, new_size) };
-        if !p.is_null() && new_size > layout.size() {
+        if !p.is_null() && new_size > layout.size() && counted() {
             TOTAL.fetch_add(new_size - layout.size(), Relaxed);
         }
         p
@@ -39,10 +50,13 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// Every byte allocated while `f` runs (a conservative bound of the peak).
+/// Every byte that THIS thread allocates while `f` runs (a conservative bound of the peak; the preflight and the open
+/// run on the calling thread).
 fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let start = TOTAL.load(Relaxed);
+    ON.with(|c| c.set(true));
     let out = f();
+    ON.with(|c| c.set(false));
     (out, TOTAL.load(Relaxed) - start)
 }
 
@@ -113,10 +127,16 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
             let (res, pre) = allocated_by(|| probe.look());
             let Ok(bytes) = res else { panic!("segment {seg} {name}: the preflight declined a column of this build") };
             assert!(pre <= testing::LOOK_BYTES, "segment {seg} {name}: the preflight allocated {pre} bytes, over its reservation {} (it must not open the column)", testing::LOOK_BYTES);
-            let (res, used) = allocated_by(|| probe.open());
-            res?;
+            // Three opens of one handle, each counted on this thread only: each must fit its estimate.
+            let mut opens = Vec::new();
+            for _ in 0..3 {
+                let (res, used) = allocated_by(|| probe.open());
+                res?;
+                opens.push(used);
+            }
+            let used = *opens.iter().max().expect("three opens");
             if std::env::var("T22_PRINT").is_ok() {
-                eprintln!("segment {seg} {name}: preflight {pre}, open {used}, estimate {bytes}");
+                eprintln!("segment {seg} {name}: preflight {pre}, open {used} (three opens: {opens:?}), estimate {bytes}");
             }
             assert!(used <= bytes, "segment {seg} {name}: the open allocated {used} bytes, over its estimate {bytes}");
             checked += 1;
@@ -130,16 +150,14 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
         let (res, pre) = allocated_by(|| probe.look());
         let Ok(bytes) = res else { panic!("segment {seg}: the preflight declined the column of trace ids") };
         assert!(pre <= testing::LOOK_BYTES, "segment {seg} trace_id: the preflight allocated {pre} bytes, over its reservation {}", testing::LOOK_BYTES);
-        // The allocator counts the whole process: a merge thread of the store can add bytes while an open runs (seen
-        // once in three runs: 5,808 bytes for an open that allocates 368). The open of the same handle does the same
-        // work each time (the first of three is the least in the other runs: no one-time setup), so the least of
-        // three is the open's own; a background thread can only add.
+        // Three opens of one handle, each counted on this thread only (a count of the whole process once saw 5,808
+        // bytes for an open of 368: a merge thread): each must fit the estimate.
         let mut opens = Vec::new();
         for _ in 0..3 {
             let (res, used) = allocated_by(|| probe.open());
             opens.push((used, res?.1));
         }
-        let (used, blocks) = *opens.iter().min().expect("three opens");
+        let (used, blocks) = *opens.iter().max().expect("three opens");
         if std::env::var("T22_PRINT").is_ok() {
             eprintln!("segment {seg} trace_id: {terms} ids, {blocks} blocks: preflight {pre}, open {used} (three opens: {:?}), estimate {bytes}", opens.iter().map(|x| x.0).collect::<Vec<_>>());
         }

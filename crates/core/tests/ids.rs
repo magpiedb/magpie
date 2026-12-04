@@ -249,3 +249,39 @@ fn the_kept_ids_are_reserved_and_follow_a_merge() -> Result<()> {
     assert_eq!(same(st, control, &user("u", Text::phrase("cw1199 own1"))), 1);
     close(stores, dirs)
 }
+
+/// The bytes of a zstd decompression context once it has decoded a block (`ZSTD_sizeof_DCtx`, zstd 1.6): what
+/// `read_block` of tantivy-sstable 0.27 makes in C (`Decompressor::new()`) for each compressed block of a dictionary
+/// it decodes, and frees after it.
+fn dctx_bytes() -> usize {
+    let text: String = (0..20_000u64).map(|i| format!("{:016x}", i.wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect();
+    let packed = zstd::bulk::compress(text.as_bytes(), 3).unwrap();
+    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    let mut d = zstd::zstd_safe::DCtx::create();
+    d.decompress(&mut out, &packed).unwrap();
+    assert_eq!(out.len(), text.len());
+    d.sizeof()
+}
+
+/// T32 (D302 version 2, point 2 (c)). A call that decodes the text of an ordinal reserves, before its first TEXT, the
+/// block it decompresses into AND the zstd context that the decode makes (B3 reserved the block only).
+#[test]
+fn the_decode_of_a_trace_id_is_reserved_with_its_context() -> Result<()> {
+    let (stores, dirs) = two("dctx", &[commit_spans(0..3, 200, "a")])?;
+    let [st, control] = &stores;
+    let found = user("u", Text::phrase("cw5 cw6"));
+    assert_eq!(same(st, control, &found), 15);
+    let mut p = testing::probe_ids(st, 0);
+    p.look()?;
+    let largest = p.open()?.0 as usize;
+    let dctx = dctx_bytes();
+    eprintln!("the largest block of the dictionary: {largest} bytes; a zstd context: {dctx} bytes");
+    testing::log_fuel(st, true);
+    assert_eq!(st.count(&found)?, 15);
+    let log = testing::fuel_log_all(st);
+    testing::log_fuel(st, false);
+    let first = log.iter().position(|x| x.0 == "Text").expect("a TEXT: the trace ids were decoded");
+    let room = log[..first].iter().filter(|x| x.0 == "Room").map(|x| x.1 as usize).max().unwrap_or(0);
+    assert!(room >= largest + dctx, "before the first TEXT the largest reservation is {room} bytes: not the block ({largest}) and the zstd context ({dctx})");
+    close(stores, dirs)
+}

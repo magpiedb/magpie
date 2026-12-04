@@ -546,9 +546,10 @@ impl Ids {
             let mut declined = false;
             match fw.ids_metered(seg, &mut m.tank, &mut declined)? {
                 Some(k) => {
-                    // The buffer that each text decompresses its block into (Tantivy's, one at a time, made in each
-                    // call): reserved once for the call, as when the column was opened for the call.
-                    if !fw.grow(m, k.blocks.0 as usize) {
+                    // The buffer that each text decompresses its block into and the zstd context of the decode
+                    // (Tantivy's, one at a time, made in each call; D302 version 2 (c)): reserved once for the call,
+                    // as when the column was opened for the call.
+                    if !fw.grow(m, k.blocks.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {
                         return Ok(Err(stop_of(m)));
                     }
                     self.blocks = Some(k.blocks);
@@ -601,8 +602,9 @@ impl Ids {
                     return Ok(Err(Stop::Fuel));
                 }
                 let b = prim::dict_blocks(dict.sstable_slice.read_bytes()?.as_slice());
-                // The buffer that each text decompresses its block into (Tantivy's, one at a time): reserved once.
-                if !fw.grow(m, b.0 as usize) {
+                // The buffer that each text decompresses its block into and the zstd context of the decode
+                // (Tantivy's, one at a time; D302 version 2 (c)): reserved once.
+                if !fw.grow(m, b.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {
                     return Ok(Err(stop_of(m)));
                 }
                 *self.blocks.insert(b)
