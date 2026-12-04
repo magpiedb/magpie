@@ -898,13 +898,14 @@ fn make(i: usize) -> Kind {
             large
         }
         _ => {
-            // A span of 30 MB whose text is 30,000 own pieces of 1 kB, every word another one, and a span that
-            // points to all of them (F35's large span, F69's first shape).
-            let pieces: Vec<String> = (0..30_000).map(|p| fill(1_000, |k| format!("p{p}w{k} "))).collect();
+            // A span of 30 MB whose text is 600 own pieces of 50 kB, every word another one, and a span that points
+            // to all of them (F35's large span, F69's first shape). Not more pieces: the writer by hand looks at every
+            // word of the text for each piece (30,000 pieces took it 50 minutes).
+            let pieces: Vec<String> = (0..600).map(|p| fill(50_000, |k| format!("p{p}w{k} "))).collect();
             let owner: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
             let mut pointer: Vec<(Option<u64>, &str)> = pieces.iter().enumerate().map(|(i, p)| (Some(1 + i as u64), p.as_str())).collect();
             pointer.push((None, "and one piece of its own at the end "));
-            Kind { name: "a span of 30 MB in 30,000 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p29999w3 p29999w4"), finds: 2, today: false, over: false, stream: true }
+            Kind { name: "a span of 30 MB in 600 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p599w3 p599w4"), finds: 2, today: false, over: false, stream: true }
         }
     }
 }
