@@ -5665,7 +5665,16 @@ Not run: the Node and the Python suites (no public call and no JSON shape change
 - F3. After the stop, with the rest of the disk taken by another file (1.3 MB free by `statvfs`): `magpie-server: cannot open store .../store: io: No space left on device (os error 28)`, exit 1. The open must apply the 13.4 MB of the log again and commit them: that needs room.
 - A fact of the volume, measured on the way: a full APFS image still reports free space that no larger write gets (1.3 MB of 40 MB, 2.7 MB of 64 MB), while a new empty file, a rename and a write of 4 KB still work there.
 
-The two tests of the review's steps (`crates/server/tests/disk_full.rs`, default flags) on the code before the fix: FILL_FAIL_FIRST.
+The four tests of `crates/server/tests/disk_full.rs` that use no new flag, on the code before the fix (`results/disk-full/fail-first.sh`: `crates/core/src`, `crates/server/src` and `bindings` of `22e20b3` in a scratch worktree; `results/disk-full/before-the-fix.txt`): 4 of 4 FAIL, exit 101, each for the reason of the review.
+
+| test | how it failed on the code before the fix |
+|---|---|
+| `a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room` (F2) | `/healthz says "ok\n" while every write is refused` |
+| `a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room` (F3) | `the server did not start on the full disk: ... cannot open store <mnt>/store: index: An error occurred in a thread: 'An index writer was killed..` |
+| `a_delete_and_a_purge_make_room_on_a_full_disk` | `a delete on the full disk: 503 {"error":"io: the store's writer failed earlier: index: Internal error: 'No space left on device (os error 28)'"}` |
+| `a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span` | the first refused write is not `DISK_FULL`: `io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file` |
+
+On the code of this branch the same four pass (section 7).
 
 ### 2. The design, and the three things that the first runs on a real disk changed
 

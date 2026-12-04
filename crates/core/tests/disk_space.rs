@@ -370,17 +370,22 @@ mod real_disk {
             assert_eq!(st.count(&needle(n))?, 1, "span {n} of {accepted} accepted");
         }
         // Make room on the full disk: delete the first half, purge.
+        let store_bytes = || files(&disk.mnt.join("store")).iter().map(|(_, bytes)| bytes.as_ref().map_or(0, |b| b.len() as u64)).sum::<u64>();
+        let (bytes_before, free_before) = (store_bytes(), disk.free());
         let gone: Vec<String> = (1..=accepted / 2).map(|n| format!("t{n}")).collect();
         let report = st.delete_traces(&DeleteTraces::TraceIds(gone)).unwrap_or_else(|e| panic!("the delete on the full disk failed: {e} (free {})", disk.free()));
         assert_eq!(report.traces_deleted, u64::from(accepted / 2));
         let purge = st.purge_deleted().unwrap_or_else(|e| panic!("the purge on the full disk failed: {e} (free {}; segments: {})", disk.free(), segments(&st)));
         println!("after the delete and the purge: free {}; segments: {}", disk.free(), segments(&st));
         assert_eq!(purge.segments_with_deleted, 0, "{purge:?}");
-        assert!(purge.bytes_after < purge.bytes_before, "{purge:?}");
-        // Room again (a merge can still hold old files for a moment).
+        // Room again: the files of the store are smaller and the store takes writes (a merge can still hold old
+        // files for a moment). Which of the two gave the bytes back is not the same in every run: a segment whose
+        // spans all go is dropped by the delete as whole files, and then the purge has little to write again (a
+        // run with 16 of 32 spans in one segment: the purge wrote 17 summaries again and its own count of bytes
+        // went up by 10 KB, while the volume had 11 MB more free).
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while st.health() != Health::Ok {
-            assert!(std::time::Instant::now() < until, "after the purge the store is still {:?} (free: {})", st.health(), disk.free());
+        while st.health() != Health::Ok || store_bytes() >= bytes_before {
+            assert!(std::time::Instant::now() < until, "after the delete and the purge the store is {:?} with {} bytes of files ({bytes_before} before) and {} bytes free ({free_before} before); {purge:?}", st.health(), store_bytes(), disk.free());
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         st.write(vec![big(10_000, 256 << 10)])?;
