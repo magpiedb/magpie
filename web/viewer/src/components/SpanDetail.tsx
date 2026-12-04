@@ -306,7 +306,18 @@ function BlockView({ b, rs, first, current, folded, onOpen, last, bare }: { b: B
       {folded ? '…' : null}
     </div>
   );
-  if (bare) return <div className="pt-5 pb-7">{content}</div>;
+  // Raw: no label column, but the same fold and the same way to open it (review of 4159e69, item 4).
+  if (bare)
+    return (
+      <div className="flex flex-col gap-2.5 pt-5 pb-7">
+        {content}
+        {folded ? (
+          <button type="button" onClick={onOpen} className="self-start text-[13px] leading-[23px] font-semibold underline decoration-1 underline-offset-2">
+            Show all {int(b.text.length)} characters
+          </button>
+        ) : null}
+      </div>
+    );
   return (
     <section className={`flex gap-6 ${last ? 'pt-5 pb-7' : 'border-b border-line py-5'}`}>
       <div className="flex w-[84px] shrink-0 flex-col gap-1 pt-[3px]">

@@ -38,6 +38,7 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 
 ```sh
 pnpm --dir web/viewer install                       # once (pnpm 10): its own package and lockfile (web/viewer/pnpm-lock.yaml); the root package.json is the benchmark's and is not installed
+PATH=$HOME/.nvm/versions/node/v24.11.0/bin:$PATH pnpm --dir web/viewer build   # with Node 24 (CI's; package.json engines): the .gz copies come from Node's own zlib, whose bytes change between Node versions (25 gave other bytes)
 pnpm --dir web/viewer build                         # THE command after any change in web/viewer/: types, Vite build into crates/server/viewer/, and the stamp crates/server/viewer.stamp. Commit all three; `cargo test -p magpie-server` fails on an old build (tests/ui.rs, D-ui-2)
 pnpm --dir web/viewer test                          # Vitest: text only (the whole app against HTML values), the search syntax, the marks, the tree, the timeline, the formats
 pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)

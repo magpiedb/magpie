@@ -39,7 +39,7 @@ const trace = createRoute({
 const sessions = createRoute({
   getParentRoute: () => root,
   path: '/sessions',
-  validateSearch: (s: Record<string, unknown>): SessionsSearch => ({ user: str(s.user), range: range(s.range) }),
+  validateSearch: (s: Record<string, unknown>): SessionsSearch => ({ user: str(s.user), range: range(s.range), from: str(s.from), to: str(s.to) }),
   component: SessionsPage,
 });
 

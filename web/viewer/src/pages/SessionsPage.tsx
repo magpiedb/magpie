@@ -21,6 +21,9 @@ const SESSION_ROWS = 500;
 export interface SessionsSearch {
   user?: string;
   range?: Range;
+  /** datetime-local, for range=custom (as v1). */
+  from?: string;
+  to?: string;
 }
 
 const COLS = 'grid-cols-[10px_104px_minmax(0,1fr)_160px_64px_72px_72px_80px]';
@@ -29,11 +32,13 @@ export function SessionsPage() {
   const search = list.useSearch();
   const navigate = useNavigate({ from: '/sessions' });
   const [user, setUser] = useState(search.user ?? '');
-  const range = search.range ?? 'all';
+  const [range, setRange] = useState<Range>(search.range ?? 'all');
+  const [from, setFrom] = useState(search.from ?? '');
+  const [to, setTo] = useState(search.to ?? '');
   const sessions = useInfiniteQuery({
     queryKey: ['sessions', search],
     queryFn: ({ pageParam, signal }) => {
-      const filter: Record<string, unknown> = { ...timeRange({ range }, Date.now()) };
+      const filter: Record<string, unknown> = { ...timeRange({ range: search.range, from: search.from, to: search.to }, Date.now()) };
       if (search.user) filter.userId = search.user;
       return api<SessionList>('/v1/sessions/find', { filter, limit: PAGE, cursor: pageParam }, signal);
     },
@@ -43,7 +48,8 @@ export function SessionsPage() {
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    navigate({ search: (s) => ({ ...s, user: user.trim() || undefined }) });
+    const custom = range === 'custom';
+    navigate({ search: { user: user.trim() || undefined, range: range === 'all' ? undefined : range, from: custom ? from || undefined : undefined, to: custom ? to || undefined : undefined } });
   };
   const pages = sessions.data?.pages ?? [];
   const rows = pages.flatMap((p) => p.sessions);
@@ -69,16 +75,27 @@ export function SessionsPage() {
         />
         <select
           value={range}
-          onChange={(e) => navigate({ search: (s) => ({ ...s, range: e.target.value === 'all' ? undefined : (e.target.value as Range) }) })}
+          onChange={(e) => {
+            const r = e.target.value as Range;
+            setRange(r);
+            // A range is used at once; "From … to …" waits for its two times and "Find sessions" (as v1).
+            if (r !== 'custom') navigate({ search: (s) => ({ ...s, range: r === 'all' ? undefined : r, from: undefined, to: undefined }) });
+          }}
           aria-label="Time range"
           className="h-[34px] rounded-lg border border-line-2 bg-ground px-2 text-[13px]"
         >
-          {(['all', '15m', '1h', '24h', '7d', '30d'] as Range[]).map((r) => (
+          {(['all', '15m', '1h', '24h', '7d', '30d', 'custom'] as Range[]).map((r) => (
             <option key={r} value={r}>
               {RANGE_LABELS[r]}
             </option>
           ))}
         </select>
+        {range === 'custom' ? (
+          <>
+            <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" className="h-[34px] rounded-lg border border-line-2 bg-ground px-2 font-mono text-[12px]" />
+            <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" className="h-[34px] rounded-lg border border-line-2 bg-ground px-2 font-mono text-[12px]" />
+          </>
+        ) : null}
         <button type="submit" className="h-[34px] rounded-lg bg-chip px-3.5 text-[13px] font-medium text-chip-ink">
           Find sessions
         </button>
