@@ -1221,7 +1221,11 @@ impl FastWeight {
         if !tables.is_some_and(|b| self.search_grow(&mut tmp, b)) {
             return Ok(None);
         }
-        let infos: Vec<[Option<TermInfo>; 2]> = self.part.uniq.iter().map(|w| lists_of(w)).collect::<tantivy::Result<_>>()?;
+        // Made with the capacity reserved above: a `collect` of results does not know its length, and grows past it.
+        let mut infos: Vec<[Option<TermInfo>; 2]> = Vec::with_capacity(n);
+        for w in &self.part.uniq {
+            infos.push(lists_of(w)?);
+        }
         let freq: Vec<u32> = infos.iter().map(|i| i.iter().flatten().map(|t| t.doc_freq).sum()).collect();
         let open = |u: usize| -> tantivy::Result<Vec<SegmentPostings>> {
             let mut out = Vec::with_capacity(2);
