@@ -5555,10 +5555,22 @@ On main, a server with a certificate that had expired (or was not valid yet) sta
 
 ### 4. When a new span is found (review F9)
 
-The README said "about 0.5 s after they arrive". The code: the writer commits 0.5 s after the first write that waits for a commit (`Options::commit_interval`), then the commit takes its own time (with `--durability disk`, a full flush of the disk), then a query sees the span. The README and `docs/guide/limits.md` now say that rule, with no number for the machine. `tests/searchable.rs` (ignored: a timed run) counts it: 40 sends, each after 1 s with no write, with the binary's defaults; it checks the lower bound (no span is found before the timer) and prints the counts per bucket. MEASUREMENT.
+The README said "about 0.5 s after they arrive". The code: the writer commits 0.5 s after the first write that waits for a commit (`Options::commit_interval`), then the commit takes its own time (with `--durability disk`, a full flush of the disk), then a query sees the span. The README and `docs/guide/limits.md` now say that rule, with no number for the machine. `tests/searchable.rs` (ignored: a timed run) counts it: 40 sends, each after 1 s with no write, with the binary's defaults; it checks the lower bound (no span is found before the timer) and prints the counts per bucket. One run (`results/user-review/searchable-delay.json`), on this Mac while other builders ran (load average 15.7 at the start, 20.4 at the end: a remark, not a benchmark): of 40 sends, 0 were found before 750 ms, 3 in 750 to 1,000 ms, 26 in 1,000 to 1,250 ms, 10 in 1,250 to 1,500 ms and 1 in 1,500 to 2,000 ms; the least 978 ms, the middle 1,207 ms, the most 1,650 ms. So "about 0.5 s" was not true here: the commit with its disk flush and the new reader take about as long again as the timer, or longer. Not measured: a quiet machine, Linux, `--durability os` or `none`.
 
 ### 5. Suites
 
-SUITES.
+All on this Mac, 2026-12-04, with other builders' jobs running (each run through the shared slot wrapper); logs not kept in the repo:
+
+| suite | command | result |
+|---|---|---|
+| core | `cargo test --release -p magpiedb -- --test-threads=2` | exit 0, every file passed |
+| server | `cargo test --release -p magpie-server --no-fail-fast -- --test-threads=2` | every file passed but `tls.rs` 3 of 4: `a_certificate_that_ends_soon_is_a_warning` sent SIGTERM right after the start line and the server ended by the signal (the handler is in place only after that line: on `main` too, OPEN below). The test now kills the server; it passed in the next run. S3 skipped (no MinIO) |
+| server, pieces | `cargo test --release -p magpie-server --features magpiedb/pieces-default --no-fail-fast -- --test-threads=2` | exit 0, every file passed (S3 skipped) |
+| `testdata/query-examples.json` | `tests/examples.rs`, the Node and the Python example tests | passed in all three |
+| Node | `cd bindings/node && npm ci && npm run build && npm test` | 282 of 282 (one run first failed: a typo in the new test, `\{1F600}`, cut no emoji; fixed) |
+| Python | `uv venv`, `maturin develop --release`, `python -m unittest discover -s tests` | 28 tests, OK |
+| real OTel JS SDK | `crates/server/e2e`: `npm ci && node run.mjs` | ok |
+| bench answers | `node bench/gen.mjs dev`, `RESULTS=<tmp> bench/magpie/run.sh dev zstd9-b1048576` | exit 0: Q1 to Q8 and Q12 to Q23 `ok=true` (times not used: a busy machine; not `live`: the write path did not change) |
+| instruction files | `python3 docs/agents/check-split.py` | exit 0 |
 
 **Limits.** One Mac. The real JS SDK was run; the Python SDK has no OTLP/JSON exporter (its protobuf and gRPC exporters were fine in the review); a Collector binary was not run: its `"NaN"` form is the proto3 JSON mapping, sent by hand. The TLS end-date check reads the certificate's DER with a reader of its own (RFC 5280 4.1), tested with certificates made by OpenSSL 4.0.3 (UTCTime and GeneralizedTime); a date it cannot read gives a warning and the server starts. The log of failed handshakes was tested within one minute only (the count after a minute: a unit test).
