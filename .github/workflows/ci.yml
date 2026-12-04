@@ -16,18 +16,36 @@ jobs:
   a_release_refuses_the_test_feature:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - run: .github/release-check.sh --self-test
+  # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
+  # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
+  # Nothing is published: `--dry-run` stops before the upload.
+  packages_pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - run: cargo publish --dry-run -p magpiedb
+      # python-release uploads to PyPI only from the tag v<version> of the package (.github/release-ref.sh).
+      - run: .github/release-ref.sh --self-test
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv venv /tmp/tools && uv pip install --python /tmp/tools/bin/python "maturin>=1.9.4,<2" twine && /tmp/tools/bin/maturin sdist --out /tmp/sdist && /tmp/tools/bin/twine check --strict /tmp/sdist/*
+        working-directory: bindings/python
+      - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
+        working-directory: bindings/node
   test:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - run: cargo test --release -p magpiedb -- --test-threads=4
@@ -46,7 +64,7 @@ jobs:
       - run: node bench/node/run.mjs dev
       # The Python package on the oldest Python of its abi3 wheel (3.9; setup-python has no 3.9 for macOS arm64, uv
       # has): build with maturin, its tests (with the shared examples), and the same 8 checks through it.
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
       - run: uv venv .venv --python 3.9 && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests -v

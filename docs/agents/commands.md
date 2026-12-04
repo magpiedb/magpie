@@ -34,6 +34,18 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 ```
 
+## Release (docs/RELEASE.md; never publish: only Anurag does)
+
+```sh
+cargo publish --dry-run -p magpiedb   # the crate as crates.io gets it: builds from its own package, stops before the upload
+node bindings/node/scripts/pack.mjs <folder with the 4 built .node files and binding.js> <out>   # the 5 npm tarballs; exit 1 when a binary is missing or has a test feature
+(cd <new folder> && npm init -y && npm install <out>/magpiedb-0.1.0.tgz <out>/magpiedb-<platform>-0.1.0.tgz && node <repo>/bindings/node/scripts/smoke.mjs)   # a packed or published package, installed as a user does
+(cd bindings/python && maturin sdist -o <out> && maturin build --release -o <out>) && twine check --strict <out>/*   # the PyPI files (maturin and twine in a temp venv)
+<new venv>/bin/python -I bindings/python/scripts/smoke.py   # an installed wheel, sdist or PyPI package: open, write, search; exit 1 on a wrong answer
+node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> [--dry-run]   # ONLY Anurag, at a release: platform packages first, stop at the first failure, main package only when the registry has all four (tests: bindings/node/test/publish.test.mjs, a stub npm)
+.github/release-ref.sh --self-test   # python-release uploads only from refs/tags/v<version of the package>: the cases
+```
+
 ## Bench data
 
 ```sh
