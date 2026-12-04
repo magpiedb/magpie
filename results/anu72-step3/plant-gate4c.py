@@ -35,6 +35,9 @@ PRIM = "crates/core/src/prim.rs"
 WALK4 = "                for slot in 0..4 {\n                    let info = match term_info(&mut infos[pi], self, seg, &self.n.parts[pi], u, slot, m)? {"
 CHECK = "                            match lists.words_in(self, seg, which, d, known, m)? {"
 LOOKS = "        if forced == START_WORD || (forced != START_KEY && (4 * words as u64) < k) {"
+FUEL = "pub(crate) const FUEL: u64 = 1_000_000;"
+FUEL_BIG = "pub(crate) const FUEL: u64 = 1 << 32;"
+MODEL = "crates/core/tests/model.rs"
 BUGS = [
     ("F1", "THE RULE OFF (gate 4's code): the start is always the key (T23, T24 must fail)", ["start"], [(NARROW, LOOKS, "        if false {")]),
     ("F2", "THE RULE OFF (gate 4's code): no word check before holds (T25 must fail)", ["start"], [(NARROW, CHECK, "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {")]),
@@ -57,6 +60,15 @@ BUGS = [
     ("V7", "MUST PASS: the start always the word (when the lists are looked up)", SEMANTIC, [(NARROW, LOOKS, "        if forced != START_KEY {"), (NARROW, "            Some(w) if forced == START_WORD || w.2 < k => Some(w),", "            Some(w) => Some(w),")]),
     ("V8", "MUST PASS: the word check off (the answers the same, slower)", SEMANTIC, [(NARROW, CHECK, "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {")]),
     ("V9", "MUST PASS: the word check asks every word of the part (no bound)", SEMANTIC, [(NARROW, "pub(crate) const CHECK_WORDS: usize = 4;", "pub(crate) const CHECK_WORDS: usize = usize::MAX;")]),
+    # The first campaign (2026-12-04, at 6d38ef4): V7 and V9 failed model_cut ONCE, on the policy Direct of T1 (no
+    # fallback, the fuel F of the code): the store gave no answer (None, a stop for no fuel), the reference 5. They do
+    # more work than the rule, which is what F bounds; on the default policy the stop falls back. V7 also failed
+    # tests/narrow.rs k_t_and_a_time_range, which pins the choice (the counts of each start for T = 8). V8 failed only
+    # the floor of the count of candidates refused by the word check (the check is off, so the count is 0). The rows
+    # below ask the ANSWERS of the same variants: F raised (V7b, V9b), the floor of that count taken out (V8b).
+    ("V7b", "MUST PASS: the start always the word, with F = 2^32 (answers only: the pin of the choice not run)", ["anchors", "model"], [(NARROW, LOOKS, "        if forced != START_KEY {"), (NARROW, "            Some(w) if forced == START_WORD || w.2 < k => Some(w),", "            Some(w) => Some(w),"), (NARROW, FUEL, FUEL_BIG)]),
+    ("V8b", "MUST PASS: the word check off, with no floor on the count of its refusals", SEMANTIC, [(NARROW, CHECK, "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {"), (MODEL, "(31, 1600)", "(31, 0)")]),
+    ("V9b", "MUST PASS: the word check asks every word of the part, with F = 2^32", SEMANTIC, [(NARROW, "pub(crate) const CHECK_WORDS: usize = 4;", "pub(crate) const CHECK_WORDS: usize = usize::MAX;"), (NARROW, FUEL, FUEL_BIG)]),
 ]
 
 
