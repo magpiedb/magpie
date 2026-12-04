@@ -5517,3 +5517,110 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F-D322 (number at merge). A delete whose query is refused: the store goes on and opens again, and a later open gives what the first run gave
+
+**Status: BUILT, TESTED** (`results/d322/`: `fail-first.sh` and its five outputs, `plant.py`; `results/planted-bugs-d322.jsonl`; `results/stress-crash-d322-pieces-disk.json`, `-os.json`). **No times**: nothing here is a time, and the machine was busy with other builders. Date: 2026-12-04. Base: `main` at `40d2831`. Branch `t3/deterministic-delete-replay`. Decisions D-322a to D-322e. The design, written before the code: `crates/core/docs/agent-storage.md`, "A delete whose query is refused".
+
+**In plain words.** A delete by filter can name its traces by a text, for example "every trace with `x stop` in it". A text of two short pieces can match too many different words; the store then refuses the query (the word limit, 16,384 words in one segment). Before this change the store wrote the delete into its write log first and ran the query after. When the query was refused, the writer stopped for good, and every later start of the store read the same record, ran the same query, got the same refusal, and did not open. A normal call (a privacy delete on a large store) left a store that could not be opened. Now a refused delete is only an answer: the caller gets the error, nothing is deleted, the store goes on, and it opens. And a delete that a caller was told is refused is never run by a later start, even when the query would pass there.
+
+### 1. The bug, seen to fail on `main`
+
+The cause, on `main` at `40d2831`:
+
+- `crates/core/src/store/delete.rs:136`: `self.plan_filter(tf, &mut Vec::new())?; // builds every query, runs none`. Line 140 then makes the record, and line 147 appends it.
+- `crates/core/src/store/delete.rs:279`: the writer thread runs the query, `self.view.matching(what)?`, inside `Writer::delete_inner`. The word limit comes from Tantivy while the query runs (`regex_phrase_weight.rs:80`, "Phrase query exceeded max expansions") and is made an `Error::InvalidQuery` (`contains.rs` `limit_error`, `lib.rs` `From<TantivyError>`).
+- `crates/core/src/store.rs:2690`: `self.delete_traces(&what, seq).inspect_err(|e| fail(&shared, e))`: the error fails the writer (D68), so every later write is refused.
+- `crates/core/src/store.rs:3751`: `w.delete_traces(&what, seq)?` in the replay of `Store::open`: the record is applied again, the query is refused again, the open returns the error.
+
+The reproduction is `a_refused_delete_by_filter_leaves_a_store_that_opens`, ported from `tests/limit.rs` of the branch `t3/gate-5` (ignored there) to `crates/core/tests/refused_delete.rs`. Its first run, on `main` (`results/d322/fail-first-main.txt`, exit 101):
+
+```
+a write after the refused delete: Err(Io(Custom { kind: Other, error: "the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. ..." }));
+the open after it: Err(InvalidQuery("text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. ..."))
+```
+
+Then every test of the file that uses the real limit and the public calls only, on the engine of `main` (`results/d322/fail-first.sh`: a scratch worktree with `crates/core/src` of `40d2831` and the test file cut at the line "the test switch"; `on-main-the-tests.txt`, exit 101):
+
+| test | on `main` at `40d2831` | on this branch |
+|---|---|---|
+| `a_refused_delete_by_filter_leaves_a_store_that_opens` | FAILED | ok |
+| `a_filter_refused_at_the_call_puts_nothing_in_the_log` | FAILED | ok |
+| `a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit` | FAILED | ok |
+| `a_delete_in_the_log_that_is_refused_when_it_is_applied_again` | FAILED | ok |
+| `a_process_killed_between_the_log_and_the_turn_opens_again` | FAILED | ok |
+| `no_value_of_a_filter_fails_the_writer` (the control: it must pass on both) | ok | ok |
+
+**A store that `main` wrote and could not open.** The build of `40d2831` made the store (`on-main-leave-the-store.txt`): one span of 17,000 different words committed, then the delete: it answered the `InvalidQuery`, the close answered "the store's writer failed earlier", and the record of the delete (number 2) stayed in the tail of the log behind commit 1. The build of `40d2831` does not open that folder (`on-main-open-the-store.txt`: `Error: InvalidQuery(..)`, exit 101). The build of this branch opens a copy of it (`this-branch-open-the-store.txt`, exit 0): `commits before the open (1, 1), records in the log [2]; after the open: 1 spans, traces ["t"], commits (2, 2)`. It then takes a write, commits, closes and opens again. The form of the write log did not change, so the record needs no conversion.
+
+### 2. The design
+
+The full text, with the four options that were weighed, is in `crates/core/docs/agent-storage.md`. In short:
+
+- A delete has two parts on the writer thread. Part 1 finds the traces and only reads (`Writer::find`). Part 2 changes both indexes and commits (`Writer::delete_inner`). Only part 1 runs a query of the caller.
+- An `Error::InvalidQuery` from part 1 is an outcome, `Deleted::Refused`: no document changed. The writer makes a commit that holds the number of the record, and only then is the caller answered with the error. The writer does not fail.
+- `Store::open` calls the same function for a record of the log. A refused record changes nothing, is committed past, and the replay goes on.
+- The call also runs the joins of the filter on the last commit before it makes the record: what is refused there is refused with nothing in the log. This is a first door only: the delete finds its traces at its turn, after the writes before it are committed, in other segments.
+- Every other error of part 1 (a read that fails) and every error of part 2 fails the writer as before; the next open applies the record again.
+
+Why a later open gives what the first run gave: the answer that a caller got is durable before the caller has it.
+
+| the caller got | on disk when the call returns | a later open |
+|---|---|---|
+| `Ok`, something went | the delete, in a commit of both indexes (D253) | never applies the record |
+| `Err(InvalidQuery)`, refused at the call | nothing: no record | has no record |
+| `Err(InvalidQuery)`, refused at its turn | a commit with the number of the record; no document changed | never applies the record |
+| `Ok`, nothing matched | the record, in the tail (D253) | applies it again: the records before it are applied and committed first, so the documents are those of the first run; a query that passes finds nothing again, a query that is refused changes nothing |
+| no answer (the process stopped in the call) | the record, or nothing | applies it once, as a first run: the delete is done whole, or it is refused and changes nothing; the commit of that outcome holds the number of the record |
+
+The case that the commit before the answer closes: the word limit depends on the segments (D320). A segment can lose words between the first run and an open (a merge takes the words of dead documents out). A record of a refused delete that an open applied again could then pass, and delete traces that the caller was told are still there.
+
+### 3. Every write path that was checked
+
+The question for each record of the log: can a value of a caller make its apply fail with an error that comes again at every replay?
+
+| record (`wal::Op`) | made by | checked before the record | what its apply runs | found |
+|---|---|---|---|---|
+| `Spans` | `Store::add` (`write`, `upsert`) | `Span::check_depth`, then `prepare_spans` (`Fields::to_doc`, `Span::rules`) on the values as the record holds them (after `normalize`, `settle_cost` and the mask); the append comes after (`submit`) | `Writer::apply` (`add_document`); at the commit the summaries and the saved sums | nothing: the replay runs the same `prepare_spans` on the same values. The sums of a summary saturate at 64 bits (`trace.rs`), the saved sums have 128 bits; `Totals::apply` ("would go below zero") is a bug of the writer, not a value of a caller |
+| `Scores` | `Store::write_scores` | `Score::normalized` and `Fields::score_to_doc`, before `submit` | `delete_term`, `add_document` | nothing: the replay runs `score_to_doc` on the normalized score |
+| `DeleteTrace` | `Store::delete_trace` | nothing to check | two `delete_term` | nothing: no query |
+| `DropBefore` | `Store::drop_before`, the retention timer | the cutoff is made a whole hour (`whole_hour`: no overflow) | `Writer::drop_inner`: range queries on columns | nothing: no query of a caller. The model test drops at `i64::MIN`, `i64::MIN + 1`, `-1` and `i64::MAX` (`Gen::cutoff`) |
+| `Delete` by user, session, id list | `Store::delete_traces` | the id is not empty | `Writer::find`: term queries | nothing today: a term query has no limit. The rule of D-322a holds for them all the same (the tests with `testing::refuse_deletes` run every kind) |
+| `Delete` by filter | `Store::delete_traces` | the depth, "not empty", every query built; NEW: the joins run on the last commit | `Writer::find`: the joins, then a query on the traces index | **THE BUG**: the word limit refuses a join. Fixed (D-322a to D-322d) |
+| (no record) | `Store::purge_deleted` | | merges | no record: an open has nothing to apply |
+
+`no_value_of_a_filter_fails_the_writer` looks for another error of that kind: 38 filters with values at the ends of their types (a score range of NaN and of infinity, times and totals at the ends of 64 bits, ranges the wrong way round, empty ids, a text of signs, a word too long to index, attribute values of every JSON type, `or` of nothing). Each answer is `Ok` or an `InvalidQuery`, and the store takes a write after each. On `main` too.
+
+Not covered (D-322e, for the list of ANU-81): an error of a query that is not an `InvalidQuery` (Tantivy's `InternalError`, `SchemaError`) still fails the writer, and when it comes again at every replay the store does not open. No value of a caller is known to make one. The place to map such an error is `From<TantivyError>` (`lib.rs`). And a record that a LATER build refuses by a new rule of `Span::rules` or `Score::normalized` stops the open of that build (the upgrade design opens the tail with the new build before it publishes). A FILTER that a later build refuses is covered now: its record in a tail is a refused delete, and it changes nothing.
+
+### 4. The tests
+
+`crates/core/tests/refused_delete.rs` (9 tests, the child halves of two of them, and 2 tools that are ignored), one at a time (two of them start a child process):
+
+- The real limit, public calls only (the six of the table above). A refusal at the call: the bytes of every file of `wal/` and the commit numbers of both indexes are the same before and after the call. A refusal at its turn: the span that puts a segment over the limit is accepted and not yet committed at the call; after the call a copy of the folder has both indexes at the number of the record and no record beyond it; with a log on disk, a log in the page cache and no log, and with pieces on. A refusal at a replay: the writer thread is held before the turn of the delete (`testing::HOLD`), and a copy of the folder at that moment holds the wide span, the delete and one more span in its tail; the copy opens, twice, with both spans; the same with a child process that is ended at that moment (an abort).
+- With the test switch `testing::refuse_deletes` (the writer refuses a delete at its turn whose query passes whenever it runs): `a_delete_refused_at_its_turn_is_never_applied_by_a_later_open` (a copy of the folder made when the call returns is opened with no switch: the trace is there; then the same call, not refused, deletes it; every kind of delete), `a_stop_inside_the_commit_past_a_refused_delete` (a child aborts between the two commits of the commit past the record; `repair` takes the empty commit back, the record is applied as a first run, the trace goes whole; with no log the store is as before the call).
+- With `testing::fail_deletes`: `a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete` (the other side of the rule: the writer fails, and the next open does the delete).
+
+`tests/model.rs`: `Cfg::refuse_pct` and the case `model_refused_deletes` (16 seeds; three operations in ten are a delete, half of those that reach the writer are refused there; the crash copies, torn logs and reopens after them have no switch, so a record of a refused delete that an open applied again would delete there). One run: 76 deletes refused at their turn (31 by user, 18 by session, 7 by id list, 20 by filter), 38 of them with a trace or a score to delete. Every other case has `refuse_pct: 0` and takes the same random numbers as before.
+
+`stress/src/main.rs`: the crash test writes a trace of 17,000 different words in every ninth group (`wide_span`) and calls a delete that the real limit refuses in every third group (`Op::Refused`): the child must get an `InvalidQuery`, the model keeps every trace, and after each kill the store must open and hold the model.
+
+### 5. Planted bugs: 10 of 10 caught
+
+`results/d322/plant.py` in a scratch worktree of the branch (code `fc67ff4`; deleted after, with its build folder), one bug at a time; the unchanged code passed every run before the first bug and after the last. Rows: `results/planted-bugs-d322.jsonl`. The runs: `refused_delete` (the test file), `model_refused_deletes` (the model case), `compat` (`tests/compat.rs`, D253: a control, it has no refused delete and passed with every bug), and for bug 1 the crash test (6 kills).
+
+| n | the planted bug | caught by |
+|---|---|---|
+| 1 | the rule of `main`: a query that is refused at its turn is a failure of the writer | `refused_delete` (5 tests), the model case, the crash test ("child exited by itself before the kill": its first refused delete ended the writer) |
+| 2 | no commit past the record: the error is given, the record waits for a later commit | `refused_delete` (`..._is_behind_a_commit`, `..._is_never_applied_by_a_later_open`), the model case |
+| 3 | a commit, but with the number of the record before | `refused_delete` (3 tests), the model case |
+| 4 | the refusal is swallowed: the caller gets `Ok` with nothing deleted | `refused_delete` (3 tests), the model case |
+| 5 | a refused delete goes on as a delete of no trace (a no-op that the caller is not told of) | `refused_delete` (3 tests), the model case |
+| 6 | the check at the call is skipped (the line of `main`) | `refused_delete` (`a_filter_refused_at_the_call_puts_nothing_in_the_log`) |
+| 7 | an open stops by a refused record, as on `main` | `refused_delete` (the copy of the folder, and the child that is ended) |
+| 8 | an open ends its replay at a refused record: the records after it are not applied | `refused_delete` (the same two: the span behind the delete is missing) |
+| 9 | the rule is for a filter only: a refused delete by user, session or id list fails the writer | `refused_delete` (2 tests), the model case |
+| 10 | every error of the search is a refusal, also a read that failed | `refused_delete` (`a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete`) |
+
+What each net can see, said plainly. The model case catches the six bugs of the first run (1 to 5, 9). It cannot see bug 6 (it has no word limit), bugs 7 and 8 (no copy of the model has a refused record in its tail: the first run commits past it) and bug 10 (no read fails there). The crash test was run for bug 1 only; it cannot see a missing commit past the record (bug 2), because at the open the same segment refuses the record again. The test `a_stop_before_the_commit_past_a_refused_delete` was added after this run.
+

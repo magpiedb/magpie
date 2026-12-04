@@ -44,8 +44,9 @@ BUGS = [
 ]
 
 
-def run(names):
-    """-> ({run name: [failed tests] or None when the run passed}, compile error)."""
+def run(names, keep=None):
+    """-> ({run name: [failed tests] or None when the run passed}, compile error). `keep`: the output of a run that
+    failed goes to the file `<out>.<keep>.<run name>.txt` (a failure of the unchanged code must be read)."""
     res = {}
     for name in names:
         try:
@@ -62,13 +63,15 @@ def run(names):
             res[name] = None if result["pass"] else [f[:300] for f in result["failures"][:3]]
             continue
         failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
+        if keep and r.returncode != 0:
+            open(f"{out}.{keep}.{name}.txt", "w").write(text)
         assert (r.returncode == 0) == (not failed), f"{name}: exit {r.returncode} with failed tests {failed}:\n{text[-2000:]}"
         res[name] = failed or None
     return res, ""
 
 
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
-base, err = run(list(RUNS))
+base, err = run(list(RUNS), "before")
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
 rows = [{"what": "Bugs planted one at a time in the fix of D322 (F-D322) by results/d322/plant.py: it replaces `code` with `planted` in `file`, runs the runs of the bug, and puts the file back. The runs: "
          + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS.items()) + ". The unchanged code passed all of them before the first bug and after the last."}]
@@ -94,6 +97,6 @@ for n, (bug, edits, names) in enumerate(BUGS, 1):
     print(n, bug, "caught by " + ", ".join(caught_by) if caught_by else "NOT CAUGHT", flush=True)
     with open(out, "w") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-again, _ = run(list(RUNS))
+again, _ = run(list(RUNS), "after")
 assert again is not None and not any(again.values()), "the code put back does not pass"
 print("put back: pass")

@@ -553,6 +553,48 @@ fn a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delet
     Ok(())
 }
 
+/// A stop after the writer refused the delete and BEFORE the commit past its record: no caller has an answer yet, so
+/// nothing is promised yet. The writer thread is held at that commit, and a copy of the folder at that moment holds
+/// the record in its tail. An open of the copy applies the record as a first run: nothing refuses it there, and the
+/// trace goes whole. The first run goes on: its caller gets the error, and its store keeps the trace. The two
+/// stores differ and both are right: the answer is durable before the caller has it, and not before.
+#[test]
+fn a_stop_before_the_commit_past_a_refused_delete() -> Result<()> {
+    let _one = one();
+    let (d, copy) = (dir("before-past"), dir("before-past-copy"));
+    let opts = Options { durability: Durability::Disk, ..manual() };
+    two_traces(&d, &opts)?;
+    let hold = Arc::new(testing::Hold::default());
+    let _let_go = LetGo(hold.clone());
+    testing::HOLD.set(Some((1, hold.clone())));
+    let st = Store::open(&d, opts.clone())?;
+    assert_eq!(testing::refuse_deletes(&st, 1), 0);
+    let what = DeleteTraces::UserId("ann".into());
+    let got = std::thread::scope(|s| {
+        let _let_go = LetGo(hold.clone()); // before the scope waits for the call
+        let call = s.spawn(|| st.delete_traces(&what));
+        // The only commit of the call is the commit past the record: the writer has refused the delete.
+        wait_for(&hold, "the commit past the record");
+        copy_dir(&d, &copy);
+        hold.release.store(true, Relaxed);
+        call.join().expect("the call")
+    });
+    assert!(matches!(got, Err(Error::InvalidQuery(_))), "the first run: {got:?}");
+    assert_eq!((ids(&st)?, st.get_scores("a")?.len()), (vec!["a".to_string(), "b".to_string()], 1), "the first run");
+    st.close()?;
+    let _ = std::fs::remove_file(copy.join(".magpie-writer.lock"));
+    let records = log_records(&copy);
+    assert!(records.len() == 1 && records[0] > commit_seqs(&copy).0, "the copy must hold the record of the delete in its tail: {records:?}, commit {:?}", commit_seqs(&copy));
+    for open in 0..2 {
+        let c = Store::open(&copy, opts.clone())?;
+        assert_eq!((ids(&c)?, c.get_trace("a")?.len(), c.get_scores("a")?.len()), (vec!["b".to_string()], 0, 0), "the copy, open {open}");
+        c.close()?;
+    }
+    std::fs::remove_dir_all(&copy)?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The child half of `a_stop_inside_the_commit_past_a_refused_delete`. Does nothing unless that test started it.
 #[test]
 fn stopped_inside_the_commit_past_child() -> Result<()> {
