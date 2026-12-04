@@ -438,7 +438,7 @@ fn the_limit_depends_on_the_segments() -> Result<()> {
     Ok(())
 }
 
-/// OPEN, NOT FIXED (F80): a delete by filter is put in the write log BEFORE the writer runs its query. A query that
+/// OPEN, NOT FIXED (F81): a delete by filter is put in the write log BEFORE the writer runs its query. A query that
 /// is refused for the word limit then fails the writer (no write is taken after it), and the next open replays the
 /// record and is refused by the same error: the store does not open. Pieces off too (the main branch has it). Run
 /// with `--ignored`: it fails today.
@@ -457,5 +457,54 @@ fn a_refused_delete_by_filter_leaves_a_store_that_opens() -> Result<()> {
     let reopened = Store::open(&d, opts).map(|st| st.span_count());
     std::fs::remove_dir_all(&d)?;
     assert!(after.is_ok() && reopened.is_ok(), "a write after the refused delete: {after:?}; the open after it: {reopened:?}");
+    Ok(())
+}
+
+/// Not a test: the cost of the word limit on a real store (gate 5 step 1, F81), a DIRECTION (rough clocks of a
+/// machine that may be busy). For each query: its count on the store with pieces and on the same data with pieces
+/// off (the same answer or the same error), the median of 7 counts of each, and the median of 7 times of the
+/// limit alone on every segment and text field with a recipe (`testing::limit_cost`). The queries are made-up
+/// pieces of English, not texts of the data.
+///
+/// `LIMIT_ON=<store, pieces on> LIMIT_OFF=<store of the same data, pieces off> [LIMIT_OUT=<file>] cargo test --release
+///  -p magpiedb --test limit validator_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn validator_cost() -> Result<()> {
+    let open = |v: &str| Store::open(std::env::var(v).unwrap_or_else(|_| panic!("{v}=<store>")), Options { read_only: true, ..Default::default() });
+    let (on, off) = (open("LIMIT_ON")?, open("LIMIT_OFF")?);
+    let queries = [
+        Text::contains("ion of"),
+        Text::contains("ing to"),
+        Text::contains("tion of the"),
+        Text::contains("e a"),
+        Text::contains("rror: no"),
+        Text::prefix("the s"),
+        Text::prefix("in the c"),
+        Text::prefix("def get_"),
+    ];
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let ms = |f: &mut dyn FnMut()| median((0..7).map(|_| (std::time::Instant::now(), f()).0.elapsed().as_secs_f64() * 1e3).collect());
+    let mut rows = Vec::new();
+    for t in queries {
+        let f = text(t.clone());
+        let (a, b) = (on.count(&f).map_err(|e| e.to_string()), off.count(&f).map_err(|e| e.to_string()));
+        assert_eq!(a, b, "{t:?}: pieces on and off");
+        let cost = testing::limit_cost(&on, &t)?;
+        let v_ms = median((0..7).map(|_| testing::limit_cost(&on, &t).map_or(f64::NAN, |c| c[4] as f64 / 1e6)).collect());
+        let (on_ms, off_ms) = (ms(&mut || drop(on.count(&f))), ms(&mut || drop(off.count(&f))));
+        let row = serde_json::json!({
+            "query": format!("{t:?}"), "answer": format!("{a:?}"), "fields_asked": cost[0], "legal": cost[1], "empty": cost[2], "refused": cost[3],
+            "limit_ms": v_ms, "count_on_ms": on_ms, "count_off_ms": off_ms,
+        });
+        println!("{row}");
+        rows.push(row);
+    }
+    if let Ok(out) = std::env::var("LIMIT_OUT") {
+        std::fs::write(out, serde_json::to_string_pretty(&rows).unwrap())?;
+    }
     Ok(())
 }

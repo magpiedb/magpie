@@ -392,6 +392,40 @@ impl Weight for ScanWeight {
     }
 }
 
+/// The cost of the word limit of a `contains` or `prefix` of several pieces on a store (gate 5 step 1, F81; for
+/// `tests/limit.rs` `validator_cost`, never for an answer): `contains::expansions` for every segment and text field of
+/// the store's searcher that has a recipe in the field (where a query that reaches the field asks it). [fields
+/// asked, legal, empty, refused, the nanoseconds of the calls of `expansions` alone].
+pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
+    let (t, inside) = match text {
+        crate::Text::Contains(t) => (t, true),
+        crate::Text::Prefix(t) => (t, false),
+        _ => return Err(crate::Error::InvalidQuery("limit_cost: a `contains` or a `prefix`".into())),
+    };
+    let q = crate::contains::query(store.fields.input, &crate::query::tokenize(t), inside)?;
+    let Some(q) = q.downcast_ref::<RegexPhraseQuery>() else { return Ok([0; 5]) };
+    let regexes = q.regexes()?;
+    let mut out = [0u64; 5];
+    for seg in store.searcher().segment_readers() {
+        for which in 0..2 {
+            if !crate::fast::has_recipe(&store.scan.reader, seg, which)? {
+                continue;
+            }
+            let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
+            let started = std::time::Instant::now();
+            let got = crate::contains::expansions(regexes, own.terms(), w.terms());
+            out[4] += started.elapsed().as_nanos() as u64;
+            out[0] += 1;
+            out[match got {
+                Ok(Some(_)) => 1,
+                Ok(None) => 2,
+                Err(_) => 3,
+            }] += 1;
+        }
+    }
+    Ok(out)
+}
+
 /// What the span index says about one text (the input or the output) of a live span.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextPieces {

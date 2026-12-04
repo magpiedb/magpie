@@ -1580,7 +1580,7 @@ pub(crate) const MAX_PHRASE_POSITIONS: usize = 1 << 12;
 /// The words of a query text with their positions, in the order of the positions. The plain analyzer, never the
 /// analyzer of the field (`tokenizer::field_analyzer`): a query that ends with a word too long to index would get
 /// the end mark as its last word, and find only texts that end with such a word too.
-fn tokenize(text: &str) -> Vec<(usize, String)> {
+pub(crate) fn tokenize(text: &str) -> Vec<(usize, String)> {
     let mut a = crate::tokenizer::analyzer();
     let mut out = Vec::new();
     let mut ts = a.token_stream(text);
