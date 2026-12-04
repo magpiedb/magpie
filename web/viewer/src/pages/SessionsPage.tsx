@@ -48,11 +48,15 @@ export function SessionsPage() {
   const pages = sessions.data?.pages ?? [];
   const rows = pages.flatMap((p) => p.sessions);
   const count = pages[0]?.count;
+  // While a new filter runs, the rows of the previous one are marked as such (as on the trace list).
+  const old = sessions.isPlaceholderData;
   return (
     <main className="flex flex-col px-8 pt-11 pb-8">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pb-6">
         <h1 className="font-display text-[44px] leading-[48px] font-extrabold tracking-[-0.03em]">Sessions</h1>
-        <p className="text-[15px] leading-[18px] text-muted">{count === undefined ? '' : `${int(count)} session${count === 1 ? '' : 's'}, newest first`}</p>
+        <p className="text-[15px] leading-[18px] text-muted" data-testid="sessions-subtitle">
+          {old ? 'Searching…' : count === undefined ? '' : `${int(count)} session${count === 1 ? '' : 's'}, newest first`}
+        </p>
       </div>
       <form onSubmit={submit} className="flex flex-wrap items-center gap-2 pb-8">
         <input
@@ -86,7 +90,12 @@ export function SessionsPage() {
       ) : rows.length === 0 ? (
         <p className="border-t-[1.5px] border-rule py-6 text-[13px] text-muted">No sessions. A trace is in a session when a span has session.id (OpenTelemetry) or sessionId.</p>
       ) : (
-        <div className="border-t-[1.5px] border-rule" role="table" aria-label="Sessions">
+        <div className={`border-t-[1.5px] border-rule ${old ? 'opacity-40' : ''}`} role="table" aria-label="Sessions" data-stale={old || undefined} aria-busy={old || undefined}>
+          {old ? (
+            <p className="border-b border-line px-1 py-2 text-[13px] text-ink" role="status">
+              Searching… the rows below are of the previous filter.
+            </p>
+          ) : null}
           <div className={`grid h-10 items-center gap-5 border-b border-line px-1 text-[12px] leading-4 font-medium text-muted ${COLS}`} role="row">
             <span />
             <span>Started</span>
@@ -122,7 +131,7 @@ export function SessionsPage() {
           ))}
         </div>
       )}
-      {pages.length && rows.length ? (
+      {pages.length && rows.length && !old ? (
         <div className="flex items-center justify-between pt-5">
           <p className="text-[13px] text-muted">
             Showing {int(rows.length)} of {int(count)} · newest first

@@ -73,9 +73,12 @@ export function TracesPage() {
     placeholderData: keepPreviousData,
     refetchInterval,
   });
+  // While a new search runs, the list still holds the answer of the previous one (`keepPreviousData`, so the page
+  // does not jump): it is marked as old below and gives no count to the new words (review of 4159e69, item 3).
+  const old = list.isPlaceholderData;
   // The strip can read up to 100,000 traces (D-ui-4): live, it is asked again when the count of the list changes,
-  // and at most once a minute for the moving time window; not every 5 s.
-  const listCount = list.data?.pages[0]?.count;
+  // and at most once a minute for the moving time window; not every 5 s. A new search asks after its list came.
+  const listCount = old ? undefined : list.data?.pages[0]?.count;
   const stats = useQuery({
     queryKey: ['stats', search, listCount],
     queryFn: ({ signal }) => api<TraceStats>('/v1/traces/stats', { query: traceQuery(search, Date.now()), bars: 49 }, signal),
@@ -100,10 +103,12 @@ export function TracesPage() {
   const scale = stats.data?.durationP95Ms ?? Math.max(1, ...traces.map((t) => (t.endedAt ?? t.startedAt) - t.startedAt));
 
   let subtitle: ReactNode = null;
-  if (count !== undefined) {
+  if (old) {
+    subtitle = 'Searching…';
+  } else if (count !== undefined) {
     subtitle = narrowed ? (
       <>
-        {int(count)} match your search{inRange.data ? `, of ${int(inRange.data.count)}${rangeWords(search)}` : ''}
+        {int(count)} match your search{inRange.data && !inRange.isPlaceholderData ? `, of ${int(inRange.data.count)}${rangeWords(search)}` : ''}
       </>
     ) : (
       <>
@@ -113,7 +118,15 @@ export function TracesPage() {
     );
   }
   const st = stats.data;
+  // Numbers of an earlier search (or of an earlier count of this one) are shown dimmed, under a title that says so.
+  const oldStats = old || stats.isPlaceholderData;
   const summaryTitle = !st
+    ? ''
+    : oldStats
+      ? 'Searching… these numbers are of the previous search'
+      : summaryTitleOf(st);
+  function summaryTitleOf(st: TraceStats): string {
+    return !st
     ? ''
     : !st.complete || st.count === null
       ? // The server read the newest traces up to its cap and did not count the rest (D-ui-9): the count of the list.
@@ -121,6 +134,7 @@ export function TracesPage() {
       : narrowed
         ? `For the ${int(st.count)} matching trace${st.count === 1 ? '' : 's'}`
         : `For ${st.count === 1 ? 'the' : `all ${int(st.count)}`} trace${st.count === 1 ? '' : 's'}${rangeWords(search)}`;
+  }
   const emptyStore = count === 0 && !narrows(search);
 
   return (
@@ -134,14 +148,16 @@ export function TracesPage() {
         </div>
         <LiveSwitch live={live} onChange={setLive} disabled={search.range === 'custom'} />
       </div>
-      <SearchBox value={search.q ?? ''} onSubmit={(q) => set({ q: q || undefined })} count={count} ms={first?.ms} />
+      <SearchBox value={search.q ?? ''} onSubmit={(q) => set({ q: q || undefined })} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
       <Chips search={search} set={set} />
       {stats.isError ? (
         <div className="pt-6">
           <Problem error={stats.error} />
         </div>
       ) : st && st.scanned > 0 ? (
-        <Summary stats={st} title={summaryTitle} endsNow={!!search.range && search.range !== 'all' && search.range !== 'custom'} />
+        <div className={oldStats ? 'opacity-40' : undefined} data-stale={oldStats || undefined} aria-busy={oldStats || undefined}>
+          <Summary stats={st} title={summaryTitle} endsNow={!!search.range && search.range !== 'all' && search.range !== 'custom'} />
+        </div>
       ) : (
         <div className="h-9" />
       )}
@@ -152,7 +168,12 @@ export function TracesPage() {
       ) : emptyStore ? (
         <EmptyStore />
       ) : (
-        <div className="border-t-[1.5px] border-rule" role="table" aria-label="Traces">
+        <div className={`border-t-[1.5px] border-rule ${old ? 'opacity-40' : ''}`} role="table" aria-label="Traces" data-stale={old || undefined} aria-busy={old || undefined}>
+          {old ? (
+            <p className="border-b border-line px-1 py-2 text-[13px] text-ink" role="status">
+              Searching… the rows below are of the previous search.
+            </p>
+          ) : null}
           <TraceHead />
           {traces.length ? (
             traces.map((t, i) => <TraceRow key={t.traceId} t={t} re={re} scale={scale} search={search.q} index={i % PAGE} />)
@@ -161,7 +182,7 @@ export function TracesPage() {
           )}
         </div>
       )}
-      {first && !emptyStore ? (
+      {first && !emptyStore && !old ? (
         <div className="flex items-center justify-between pt-5">
           <p className="text-[13px] leading-4 text-muted" data-testid="showing">
             Showing {int(traces.length)} of {int(count)} · newest first
