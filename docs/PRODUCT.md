@@ -2,10 +2,10 @@
 
 This is the top document. It says what the product is, who uses it, what parts it has, and in what order we build them.
 
-- [FINDINGS.md](FINDINGS.md): what we measured (F1 to F20). Every claim here points to it.
-- [PLAN.md](PLAN.md): the engine decisions (D1 to D21) and the stop conditions. This file uses them. It does not repeat them.
+- [FINDINGS.md](FINDINGS.md): what we measured (the F sections). Every claim here points to it.
+- [PLAN.md](PLAN.md): the engine decisions (the D rows) and the stop conditions. This file uses them. It does not repeat them.
 
-Status: **2026-11-29. M1, M1.5, M2 and M2.5 are built and measured (FINDINGS F15 to F19). First parts of M3 (Node), M4 (server) and M5 (S3 prototype) are built (section 15, end).** Section 12 lists the decisions that are still open.
+Status: **2026-12-04. M1, M1.5, M2 and M2.5 are built and measured (sections 11 and 15). M3 (the Node and Python packages), M4 (`magpie-server`), M5 (S3 in the core, checked on a localhost MinIO) and the features of M7 are built. Nothing is published yet, and real S3 is not run (ANU-24).** The status item by item: the end of section 15 ("Next, in this order"); what must be true before the launch: [LAUNCH.md](LAUNCH.md). The decisions of section 12 are made.
 
 ---
 
@@ -196,7 +196,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | 1.1 | Cargo workspace, CI | Done. `.github/workflows/ci.yml` runs the tests and the 8 dev checks on Linux and macOS. Not run on GitHub yet (not pushed). |
 | 1.2 | Span schema, `sstable` dictionary, derived fields | Done. The schema must grow: section 15. |
 | 1.3 | `Store::open`, `write`, `commit`, one writer thread | Done. A second writer is refused. Read-only processes work. |
-| 1.4 | Manifest and file interface | Partly. Tantivy's `meta.json` is the list of live segments. The format version is still a separate file; it moves into the commit payload in M1.5. Since 2026-12-03 (gate D of the upgrade design, F76): the format version is in both commit payloads and in the record `store.json`, and every open (also of S3) refuses another number before it changes a byte; three fixture stores of the current format are in `testdata/stores/` (format 13 since D282, F80: made again, with the same expected answers). The `object_store` interface is dropped from M1: the review showed that local reads must stay on mmap (F2 speed depends on it); S3 goes behind a cache in M5. |
+| 1.4 | Manifest and file interface | Partly. Tantivy's `meta.json` is the list of live segments. Since 2026-12-03 (gate D of the upgrade design, F76): the format version is in both commit payloads and in the record `store.json`, and every open (also of S3) refuses another number before it changes a byte; three fixture stores of the current format are in `testdata/stores/` (format 13 since D282, F80: made again, with the same expected answers). The `object_store` interface is dropped from M1: the review showed that local reads must stay on mmap (F2 speed depends on it); S3 goes behind a cache in M5. |
 | 1.5 | Queries: search, count, get_trace, find_traces, aggregate | Done. Each of Q1 to Q8 is one call. |
 | 1.6 | Benchmark on `magpiedb` | Done. 8 of 8 correct on dev, small and heavy. Within 10% of raw Tantivy except text queries, which pay for the `sstable` dictionary (F15). |
 | 1.7 | Zstd | Done. 17 to 29% less disk, same speed. Now the default. |

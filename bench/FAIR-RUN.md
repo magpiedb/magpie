@@ -119,7 +119,7 @@ One runner for the 8 runs of each query (`runQueries` in `bench/fair.mjs`, `run_
 - Postgres and ParadeDB Q4: the mapping of the lowercased column names to the 14 fields ran in the check; now inside the timer.
 - Elasticsearch: a Q4 trace larger than the result window, or a Q6 terms aggregation that would cut models, fails inside the timer (before: the window was checked in the check).
 - Tantivy: the diagnostic run of Q4 with a 1-block doc store cache ran between Q4 and Q5 and could change the warmth of Q5; it now runs after Q8 (`q4_doc_cache_1_block`).
-- Probe: `node --import ./bench/fair-slow-truth.mjs bench/<engine>/run.mjs query ...` makes every read of a truth answer wait 200 ms; no query time may show it.
+- Probe: `node --import ./bench/fair-slow-truth.mjs bench/<engine>/run.mjs query ...` makes every read of a truth answer wait 200 ms; no query time may show it. Its Python twin for the chDB harness: `(cd bench/chdb && .venv/bin/python ../fair_slow_truth.py run.py query <profile> <variant>)`.
 
 ## What every harness does (`bench/fair.mjs`)
 
