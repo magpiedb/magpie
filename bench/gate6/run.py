@@ -22,6 +22,10 @@ What it guarantees (docs/gate6/acceptance.md section 4):
 - Pairs alternate their order by round (off,on / on,off / off,on ...). A pair checkpoint is written atomically only
   when both sides completed; a half pair is run again from the start on resume.
 - Every path the runner deletes is inside the work folder, under a folder it made that holds its run token.
+- Outside the quiet window (prepare, verify, every step of a dry run) each heavy step starts through the shared slot
+  wrapper of this Mac (`--slot`, default ~/magpie-work-notes/slot.sh when it exists: at most 4 heavy jobs, load under
+  24). The wrapper is outside /usr/bin/time: a wait for a slot is never in a time. In the window (sentinel, measure,
+  not dry) no wrapper: the pre-flight has proved that nothing else runs.
 - Result files hold hashes, counts and times only. Case texts (cases-*.json, private/) stay in the work folder.
 """
 import argparse
@@ -307,10 +311,16 @@ def clean_env(extra):
     return env
 
 
-def run_step(step, trial_dir, cap_seconds):
-    """Runs one step. Returns its record: exit code, a fixed code, wall/peak numbers of /usr/bin/time."""
+def default_slot():
+    p = Path.home() / 'magpie-work-notes' / 'slot.sh'
+    return str(p) if p.is_file() else None
+
+
+def run_step(step, trial_dir, cap_seconds, slot=None):
+    """Runs one step. Returns its record: exit code, a fixed code, wall/peak numbers of /usr/bin/time. `slot`: the
+    heavy-job wrapper, put before /usr/bin/time (the wait for a slot is not timed; the wrapper keeps the exit code)."""
     out_p, err_p = Path(trial_dir) / f"{step['id']}.out", Path(trial_dir) / f"{step['id']}.err"
-    argv = (['/usr/bin/time', '-l'] if step.get('measure', True) else []) + step['argv']
+    argv = ([slot] if slot else []) + (['/usr/bin/time', '-l'] if step.get('measure', True) else []) + step['argv']
     t0 = time.time()
     with open(out_p, 'wb') as out, open(err_p, 'wb') as err:
         p = subprocess.Popen(argv, stdout=out, stderr=err, env=clean_env(step.get('env', {})), cwd=step.get('cwd', str(REPO)),
@@ -329,7 +339,7 @@ def run_step(step, trial_dir, cap_seconds):
     rc = p.returncode
     if code is None:
         code = 'OK' if rc == 0 else (f'SIGNAL_{-rc}' if rc < 0 else f'EXIT_{rc}')
-    rec = {'id': step['id'], 'exit': rc, 'code': code, 'wall_seconds_outer': round(time.time() - t0, 3), 'started_at': datetime.datetime.fromtimestamp(t0, datetime.timezone.utc).isoformat(timespec='seconds'),
+    rec = {'id': step['id'], 'exit': rc, 'code': code, 'slot': bool(slot), 'wall_seconds_outer': round(time.time() - t0, 3), 'started_at': datetime.datetime.fromtimestamp(t0, datetime.timezone.utc).isoformat(timespec='seconds'),
            'timed': step.get('timed', False), 'stdout_sha256': sha256_file(out_p), 'stderr_bytes': err_p.stat().st_size}
     if step.get('measure', True):
         rec.update(parse_time(err_p.read_text(errors='replace')[-20000:]))
@@ -626,13 +636,14 @@ def cmd_prepare(a):
            'scale_spans': a.scale_spans, 'scale_min_free_gb': 1 if dry else 25, 'stress_secs': a.stress_secs,
            'bigtrace_args': ['--sizes', '300,1000', '--span-mb', '1'] if dry else [],
            'upserts_args': ['--traces', '64', '--children', '3', '--stream', '64'] if dry else ['--traces', '2000', '--children', '6', '--stream', '2000'],
-           'per_kind': a.per_kind, 'max_load': a.max_load, 'step_cap_seconds': a.step_cap_seconds, 'dry': dry}
+           'per_kind': a.per_kind, 'max_load': a.max_load, 'step_cap_seconds': a.step_cap_seconds, 'dry': dry,
+           'slot': None if a.slot == 'none' else (a.slot or default_slot())}
     # The case files: made here, outside quiet time, from the hashed inputs (private: words and ids of the data).
     cases = {}
     for p in profiles:
         out = work / 'private' / f'cases-{p}.json'
         rec = run_step({'id': f'cases-{p}', 'argv': [bins['magpie-bench']['path'], 'g6-cases', str(Path(a.data_root) / p), str(out), '--seed', str(a.seed), '--per-kind', str(a.per_kind)],
-                        'env': {}, 'measure': False}, work / 'logs', 7200)
+                        'env': {}, 'measure': False}, work / 'logs', 7200, cfg['slot'])
         if rec['code'] != 'OK':
             die(f'g6-cases {p} failed ({rec["code"]}): {work}/logs/cases-{p}.err')
         cases[p] = {'path': str(out), 'sha256': sha256_file(out), 'per_kind': read_json(out)['cases_per_kind']}
@@ -691,6 +702,7 @@ def expect_check(m, pair, side, recs):
             need(s.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
             need(s.get('pieces_default_build') is False, 'TEST_FEATURE_BUILD')
             need(isinstance(s.get('snap'), dict), 'NO_AT_REST_SNAPSHOT')
+            need((s.get('snap') or {}).get('complete') is True, 'DISK_SNAPSHOT_INCOMPLETE')
             if kind in ('load', 'sentinel'):
                 need(s.get('spans') == m['config']['spans'].get(pair['profile']), 'SPAN_COUNT')
     for name, key in [('kinds.json', None), ('reads.json', None), ('readers.json', None), ('upserts.json', None)]:
@@ -752,7 +764,8 @@ def run_pair(m, pair, cap, log):
         for step in t['steps']:
             if step.get('ports'):
                 step = {**step, 'env': {**step['env'], 'GATE6_HTTP_PORT': str(free_port()), 'GATE6_GRPC_PORT': str(free_port())}}
-            rec = run_step(step, td, cap)
+            # the slot wrapper only outside the quiet window: in a dry run (the window itself has nothing else running)
+            rec = run_step(step, td, cap, m['config'].get('slot') if m['dry'] else None)
             recs.append(rec)
             log(f"{pair['pair_id']} {side} {step['id']}: {rec['code']} {rec.get('real_seconds') or rec['wall_seconds_outer']} s")
             if rec['code'] != 'OK':
@@ -890,7 +903,7 @@ def cmd_verify(a):
                      pl.bench('kinds', side, 'g6-kinds', store, V, cases, orc('kinds') if side == 'off' else str(sd / 'kinds.json'), '--repeats', '0', *(o + [orc('kinds')] if o else [])),
                      pl.bench('reads', side, 'g6-reads', store, V, cases, orc('reads') if side == 'off' else str(sd / 'reads.json'), '--repeats', '0', *(o + [orc('reads')] if o else []))]
             for st in steps:
-                rec = run_step(st, sd, m['config']['step_cap_seconds'])
+                rec = run_step(st, sd, m['config']['step_cap_seconds'], m['config'].get('slot'))
                 res['steps'].append({'side': side, **rec})
                 print(f"verify {p} {side} {st['id']}: {rec['code']}", flush=True)
                 if rec['code'] != 'OK':
@@ -916,7 +929,7 @@ def cmd_verify(a):
             if j.get('reason') == 'compiler-artifact' and j.get('executable') and j.get('profile', {}).get('test'):
                 tests.append(j['executable'])
         for exe in tests:
-            rec = run_step({'id': 'test-' + Path(exe).name, 'argv': [exe, '--test-threads=2'], 'env': {}, 'measure': False}, work / 'logs', m['config']['step_cap_seconds'])
+            rec = run_step({'id': 'test-' + Path(exe).name, 'argv': [exe, '--test-threads=2'], 'env': {}, 'measure': False}, work / 'logs', m['config']['step_cap_seconds'], m['config'].get('slot'))
             done.setdefault('tests', []).append({'exe': Path(exe).name, 'sha256': sha256_file(exe), 'code': rec['code']})
             print(f"verify test {Path(exe).name}: {rec['code']}", flush=True)
     else:
@@ -1007,14 +1020,14 @@ class Report:
             pre = f'B-{prof}-'
             secs = self.rounds(pre, lambda p, cp, s: sidecar()(p, cp, s).get('ingest_seconds'))
             peak = self.rounds(pre, lambda p, cp, s: (steps_of(cp, s, 'ingest') or {}).get('peak_memory_footprint_bytes'))
-            snapv = lambda key: self.rounds(pre, lambda p, cp, s: ((sidecar()(p, cp, s).get('snap') or {}).get(key)))
+            snapv = lambda key: self.rounds(pre, lambda p, cp, s: (((sidecar()(p, cp, s).get('snap') or {}).get(key)) or {}).get('bytes'))
             if prof == 'real-wildchat':
                 self.rule('G6-WILDCHAT-LOAD', f'B {prof}', secs, 1.2, unit='s')
             else:
                 self.rows.append({'row': f'B load {prof}', 'rounds': [r[2] for r in secs], 'median_ratio': med([r[2] for r in secs]), 'off': med([r[0] for r in secs]), 'on': med([r[1] for r in secs]), 'unit': 's', 'rule': 'none (reported)'})
             self.rule('G6-LOAD-PEAK', f'B {prof}', peak, 1.25, unit='bytes')
             self.rule('G6-BYTES', f'B {prof} W (folder_file_bytes)', snapv('folder_file_bytes'), 1.0, below=True, unit='bytes')
-            self.rule('G6-BYTES', f'B {prof} L (published_file_bytes)', self.rounds(pre, lambda p, cp, s: ((sidecar()(p, cp, s).get('snap') or {}).get('published') or {}).get('bytes')), 1.0, below=True, unit='bytes')
+            self.rule('G6-BYTES', f'B {prof} L (published_file_bytes)', snapv('published_file_bytes'), 1.0, below=True, unit='bytes')
             # C: kinds
             kinds = sorted({k for g in m['cases'][prof]['per_kind'] for k in [g]})
             for kind in kinds:
@@ -1076,8 +1089,16 @@ class Report:
             pk = self.rounds(pre, lambda p, cp, s: (steps_of(cp, s, 'live') or steps_of(cp, s, 'ingest') or {}).get('peak_memory_footprint_bytes'))
             self.rows.append({'row': name + ' peak footprint', 'rounds': [r[2] for r in pk], 'median_ratio': med([r[2] for r in pk]), 'off': med([r[0] for r in pk]), 'on': med([r[1] for r in pk]), 'unit': 'bytes', 'rule': 'none (reported)'})
         for pre, name in [('F1-', 'restart in the live load'), ('F2-', 'restart in the bulk load')]:
-            bpr = self.rounds(pre, lambda p, cp, s: ratio((sidecar()(p, cp, s).get('snap') or {}).get('folder_file_bytes'), sidecar()(p, cp, s).get('raw_bytes')))
+            bpr = self.rounds(pre, lambda p, cp, s: ratio(((sidecar()(p, cp, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes'), sidecar()(p, cp, s).get('raw_bytes')))
             self.rows.append({'row': f'G6-LOST-SHARING {name}: store bytes per raw byte', 'off': med([r[0] for r in bpr]), 'on': med([r[1] for r in bpr]), 'rounds': [r[2] for r in bpr], 'median_ratio': med([r[2] for r in bpr]), 'unit': 'bytes/byte', 'rule': 'G6-LOST-SHARING (measured, no line)'})
+            def hours(p, cp, s):
+                f = Path(m['work']) / 'trials' / p['pair_id'] / s / 'hours.out'
+                try:
+                    return json.loads(f.read_text().strip().splitlines()[-1]).get('whole_share')
+                except (OSError, ValueError, IndexError):
+                    return None
+            hw = self.rounds(pre, hours)
+            self.rows.append({'row': f'G6-LOST-SHARING {name}: share of trace hours that end whole', 'off': med([r[0] for r in hw]), 'on': med([r[1] for r in hw]), 'rounds': [r[1] for r in hw], 'unit': 'share (on side per round)', 'rule': 'G6-LOST-SHARING (measured, no line)'})
         up = self.rounds('E2-', lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'upserts.json') or {}).get('seconds') or {}).get('total_open_to_close'))
         self.rows.append({'row': 'E upserts workload (open to close)', 'rounds': [r[2] for r in up], 'median_ratio': med([r[2] for r in up]), 'off': med([r[0] for r in up]), 'on': med([r[1] for r in up]), 'unit': 's', 'rule': 'none (reported)'})
         for prof in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
@@ -1189,6 +1210,7 @@ def main(argv=None):
     p.add_argument('--stress-secs', type=int, default=120)
     p.add_argument('--max-load', type=float, default=2.0)
     p.add_argument('--step-cap-seconds', type=int, default=4 * 3600)
+    p.add_argument('--slot', default=None, help='the heavy-job wrapper for prepare, verify and dry runs (default ~/magpie-work-notes/slot.sh if it exists; "none": no wrapper)')
     p.add_argument('--dry', action='store_true', help='tiny settings for a check of the harness; pre-flight problems are recorded, not enforced; nothing is a result')
     for name in ['verify', 'preflight', 'sentinel', 'measure']:
         q = sub.add_parser(name)

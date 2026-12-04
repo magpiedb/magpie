@@ -15,6 +15,8 @@ python3 -I bench/gate6/run.py prepare --bin-dir "$CARGO_TARGET_DIR/release" --da
 python3 -I bench/gate6/run.py verify --manifest "$G6_RUN/manifest.json" --test-build-json /tmp/magpie-gate6-test-build.jsonl
 ```
 
+Heavy jobs on this Mac start through `~/magpie-work-notes/slot.sh` (at most 4 at once, load under 24): wrap the two cargo lines above in it. The runner wraps its own heavy steps of `prepare`, `verify` and dry runs (`--slot`, default that file); never the window's.
+
 `prepare` hashes the binaries (and refuses a `pieces-default` build), every input file, `run.py` and `rules.json`, makes the private case files, and writes the read-only manifest with every exact command. `verify` loads each data set once per side (untimed), checks Q1-Q8 against the truth, makes the oracles from the off store and checks the on store against them; with `--test-build-json` it also runs the prepared test executables (`--test-threads=2`).
 
 ## 2. The window (quiet machine: nothing else runs)

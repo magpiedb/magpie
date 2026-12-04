@@ -101,6 +101,7 @@ Not yet in the case set, to add before the window if the gate owners name them: 
 7. **Paths.** The work folder is outside the checkout, new or empty. The runner deletes only folders below it that it made and that hold its run token (never a symlink, never the work folder). The stress tool's `--work-dir` and the import script's `GATE6_WORK` must be new folders: they never take over or delete one they did not make.
 8. **Private text.** Case files, oracles and step outputs stay in the work folder. The report holds ids, kinds, counts, hashes and times. Before a result is copied into `results/`, check it by hand for text of a real data set (root `AGENTS.md`).
 9. **Dry runs** (`prepare --dry`): tiny settings, pre-flight problems recorded but not enforced. The report says DRY on top and its overall verdict is never PASS.
+10. **Shared Mac outside the window.** Every heavy step of `prepare`, `verify` and a dry run starts through the shared slot wrapper (`~/magpie-work-notes/slot.sh`: at most 4 heavy jobs, load under 24; `prepare --slot`). The wrapper stands before `/usr/bin/time`, so a wait for a slot is never inside a time. In the window itself (`sentinel`, `measure`, not dry) there is no wrapper: the pre-flight proved that nothing else runs.
 
 ## 5. Decisions (to move to `docs/PLAN.md` at integration)
 

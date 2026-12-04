@@ -14,7 +14,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location('gate6run', HERE / 'run.py')
+# G6_PLANTED_RUN_PY: a copy of run.py with a planted bug (bench/gate6/planted.py): the tests must fail on it.
+spec = importlib.util.spec_from_file_location('gate6run', os.environ.get('G6_PLANTED_RUN_PY') or HERE / 'run.py')
 g6 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g6)
 
@@ -213,6 +214,15 @@ class Steps(unittest.TestCase):
             del os.environ['PIECES'], os.environ['MAGPIE_BENCH_RUNS']
         self.assertEqual((self.tmp / 's.out').read_text().strip(), 'unset unset 0')
 
+    def test_the_slot_wrapper_is_outside_the_clock_and_keeps_the_exit_code(self):
+        slot = self.tmp / 'slot.sh'
+        slot.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/slot-args"; sleep 1; "$@"\n')
+        slot.chmod(0o755)
+        r = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'exit 5'], 'env': {}}, self.tmp, 30, str(slot))
+        self.assertEqual((r['exit'], r['code'], r['slot']), (5, 'EXIT_5', True))
+        self.assertTrue((self.tmp / 'slot-args').read_text().startswith('/usr/bin/time -l /bin/sh'))
+        self.assertLess(r['real_seconds'], 0.9)  # the wrapper's own wait (1 s) is not in the time
+
     def test_parse_time(self):
         t = g6.parse_time('        1.25 real         0.50 user         0.10 sys\n  123456  maximum resident set size\n  98765  peak memory footprint\n')
         self.assertEqual(t, {'real_seconds': 1.25, 'max_rss_bytes': 123456, 'peak_memory_footprint_bytes': 98765})
@@ -221,7 +231,7 @@ class Steps(unittest.TestCase):
 def plan_cfg(**kw):
     c = {'bin_dir': '/bin-dir', 'data_root': '/data', 'variant': 'zstd9-b1048576', 'profiles': list(g6.PROFILES), 'load_rounds': 3, 'query_rounds': 5,
          'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'stress_secs': 120,
-         'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'step_cap_seconds': 14400, 'dry': False}
+         'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'step_cap_seconds': 14400, 'dry': False, 'slot': None}
     c.update(kw)
     return c
 

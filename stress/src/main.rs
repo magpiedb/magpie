@@ -195,7 +195,9 @@ fn workload() -> Workload {
         let a: Vec<String> = std::env::args().collect();
         match sflag(&a, "--workload") {
             Some(v) => Workload::parse(v).unwrap_or_else(|| panic!("--workload {v}: unknown (plain, long-texts, repeated-history)")),
-            None if pieces() && matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "updates" | "soak")) => Workload::LongTexts,
+            // child-bigrebuild: the child of `bigtrace-work --rebuild` that opens its store with pieces (its `work_span`
+            // keeps the long input of `gen_span`, so its pointer cases have something to point to).
+            None if pieces() && matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")) => Workload::LongTexts,
             None => Workload::Plain,
         }
     })
