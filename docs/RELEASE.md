@@ -16,7 +16,7 @@ A version can never be published twice on any of the three registries. A bad rel
 
 ## 0. One time: accounts
 
-- crates.io: sign in with GitHub, make an API token with the scope `publish-new` and `publish-update`, then `cargo login`.
+- crates.io: sign in with GitHub, verify your email address (crates.io refuses a publish without it), make an API token with the scopes `publish-new` and `publish-update`, then `cargo login`.
 - npm: an account with two-factor auth on, then `npm login`. Check: `npm whoami` prints your name.
 - PyPI: an account with two-factor auth on. Under "Your account" > "Publishing", add a pending publisher: PyPI project `magpiedb`, owner `intojhanurag`, repository `magpie`, workflow `python-release.yml`, environment `pypi`. A pending publisher does not hold the name: publish soon after (the name was free on 2026-12-04).
 - GitHub: repository settings > Environments > New environment `pypi`, with yourself as a required reviewer. Then the publish job of `python-release` waits for your click, after the wheels are built and tested.
@@ -42,6 +42,7 @@ git push origin v0.1.0
 ## 2. The crate `magpiedb`
 
 ```sh
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only (AGENTS.md)
 cargo publish --dry-run -p magpiedb     # ends with "warning: aborting upload due to dry run"
 cargo publish -p magpiedb
 ```
@@ -128,10 +129,10 @@ Nothing was published, no tag was pushed, no workflow was run on GitHub. The two
 | package | check | result |
 |---|---|---|
 | names | `npm view`, the PyPI and crates.io APIs | `magpiedb` free on npm, PyPI and crates.io; the 4 `magpiedb-<platform>` names free on npm |
-| crate `magpiedb` | `cargo publish --dry-run -p magpiedb` | CRATE_RESULT |
+| crate `magpiedb` | `cargo publish --dry-run -p magpiedb` | passes: "Packaged 34 files, 1.2MiB (356.6KiB compressed)" (`.crate` 365,196 bytes): `src/` (28 files), `LICENSE`, `README.md`, and what cargo adds (`Cargo.toml`, `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`); no test, test store, result file or data set. The verify build of the unpacked package passes; "aborting upload due to dry run". The core suite on the branch: 365 passed, 0 failed, 23 ignored |
 | crate `magpiedb` | the example of `crates/core/README.md` in a new project on the unpacked `.crate` (dependencies resolved fresh from crates.io) | prints `1 spans with the phrase, 0 traces with a failed tool call` |
 | npm | `npm test` on the release build (`napi build --release --strip`, aarch64-apple-darwin) | 281 of 281 pass |
-| npm | `scripts/pack.mjs` with the real macOS arm64 and x64 binaries (cross-built here) and stand-in files for the 2 Linux ones | NPM_RESULT |
+| npm | `scripts/pack.mjs` with the real macOS arm64 and x64 binaries (cross-built here) and stand-in files for the 2 Linux ones | 5 tarballs. `magpiedb`: 33,742 bytes, 6 files (`LICENSE`, `README.md`, `binding.js`, `index.d.ts`, `index.js`, `package.json` with the 4 platform packages at 0.1.0 as optionalDependencies). `magpiedb-darwin-arm64`: 4,110,156 bytes; `magpiedb-darwin-x64`: 4,388,549 bytes; 4 files each (`LICENSE`, `README.md`, `package.json`, the binary of 10,198,416 and 10,928,472 bytes) |
 | npm | install the main tarball and the platform tarball in a new folder, `scripts/smoke.mjs` | ok with arm64 (Node 24.11.0, npm 11.21.1); ok with x64 (the official Node 24.11.0 x64 under Rosetta, sha256 checked); the main tarball alone fails to load (no binary), as it must |
 | npm | `pack.mjs` with a binary missing / with the mark of a test feature | exit 1, nothing packed |
 | npm | `npm publish --dry-run` in `bindings/node` | stopped by `prepublishOnly` |
