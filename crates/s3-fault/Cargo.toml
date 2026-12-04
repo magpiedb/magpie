@@ -1,0 +1,12 @@
+[package]
+name = "magpie-s3-fault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Test helper, not part of the product: an HTTP proxy between Magpie and an S3 service that makes faults on purpose (an error answer, a delay, an answer that is lost after the write happened)."
+
+[dependencies]
+# SO_LINGER 0: a connection that ends with a reset, as a broken network does. Already in Cargo.lock (tokio).
+socket2 = "0.6"

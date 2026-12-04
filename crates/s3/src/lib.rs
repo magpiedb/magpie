@@ -71,6 +71,14 @@ pub mod testing {
         }
     }
 
+    /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
+    /// before. Returns how many objects it deleted.
+    pub fn delete_all_under(b: &crate::Bucket) -> crate::Res<usize> {
+        let keys: Vec<String> = b.list("")?.into_iter().map(|o| o.key).collect();
+        b.delete(&keys)?;
+        Ok(keys.len())
+    }
+
     pub(crate) fn before_claim() {
         let f = BEFORE_CLAIM.lock().unwrap().take();
         if let Some(f) = f {

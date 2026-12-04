@@ -1311,6 +1311,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "magpie-s3-fault"
+version = "0.1.0"
+dependencies = [
+ "socket2",
+]
+
+[[package]]
 name = "magpie-scale"
 version = "0.1.0"
 dependencies = [
@@ -1329,6 +1336,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "magpie-s3",
+ "magpie-s3-fault",
  "magpiedb",
  "opentelemetry-proto",
  "prost",

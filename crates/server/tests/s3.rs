@@ -8,6 +8,16 @@
 //! Without a MinIO binary (`MINIO_BIN`, or `minio` on the PATH) every test prints SKIPPED: that is not a pass.
 //! `S3_TESTS=require` makes that an error. How to get the binary: README "S3", "The tests".
 //!
+//! **Another S3 service (Amazon S3 too)**: `S3_TEST_BUCKET=<bucket>` runs the same tests against a bucket that is
+//! there already, and starts no MinIO. Keys and region: the usual AWS variables, as the server reads them (this
+//! file sets none then, and prints none). `S3_TEST_ENDPOINT=<url>`: a service that is not AWS. Every store of the
+//! run is under one new prefix (`S3_TEST_PREFIX`, or `magpie-s3-tests-<time>-<pid>`), and the run deletes what is
+//! under it at its end. `S3_TEST_TIME_SCALE=<n>` (default 4 there, 1 on the local MinIO): every lease, grace time
+//! and wait of the tests is n times longer, for a service that is far away. The fault tests (the last group of
+//! `TESTS`) put a proxy between the server and the service: they need a plain `http://` endpoint, and print
+//! NOT RUN without one (that is not a pass either). The script of a whole run on a real bucket:
+//! `scripts/s3-real-run.sh`.
+//!
 //! `S3_CRASH_KILLS=<n>` (default 20): how often `crash_loop` kills the writer. `S3_CRASH_RESULT=<file>`: where it
 //! writes its counts; `S3_COLD_RESULT=<file>`: where `cold_queries_count_requests` writes its counts (the files in
 //! `results/` are made this way).
@@ -26,6 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use magpie_s3::Bucket;
+use magpie_s3_fault::{Fault, Proxy, Rule, RuleId};
 use serde_json::{json, Value};
 
 /// Fixed test values, clearly not real keys. The MinIO of the tests is on 127.0.0.1 and lives for one run.
@@ -53,7 +64,33 @@ fn minio_port(line: &str) -> Option<u16> {
     url.strip_prefix("http://")?.parse::<std::net::SocketAddr>().ok().map(|a| a.port()).filter(|&p| p != 0)
 }
 
+/// How many times longer every lease, grace time and wait of the tests is (`S3_TEST_TIME_SCALE`): 1 on the local
+/// MinIO, more for a service that is far away.
+static SCALE: AtomicU64 = AtomicU64::new(1);
+
+fn scale() -> u64 {
+    SCALE.load(Relaxed)
+}
+
+/// A wait of the tests, in the time of the service they run against.
+fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms * scale()));
+}
+
+/// A time span of a flag (`100ms`, `4s`, `1h`), `scale()` times longer.
+fn scaled(flag_value: &str) -> String {
+    let digits = flag_value.chars().take_while(char::is_ascii_digit).count();
+    match flag_value[..digits].parse::<u64>() {
+        Ok(n) if scale() != 1 => format!("{}{}", n * scale(), &flag_value[digits..]),
+        _ => flag_value.to_string(),
+    }
+}
+
+/// The flags of the server whose value is a time span that the tests choose.
+const TIME_FLAGS: [&str; 5] = ["--s3-upload-interval", "--s3-lease", "--s3-gc-grace", "--s3-gc-interval", "--s3-refresh"];
+
 fn wait_for(what: &str, secs: u64, mut ok: impl FnMut() -> Res<bool>) -> Res<()> {
+    let secs = secs * scale();
     let end = Instant::now() + Duration::from_secs(secs);
     loop {
         if ok()? {
@@ -65,9 +102,15 @@ fn wait_for(what: &str, secs: u64, mut ok: impl FnMut() -> Res<bool>) -> Res<()>
 }
 
 struct Env {
-    endpoint: String,
+    /// The S3 service. None: AWS, by the region of the environment.
+    endpoint: Option<String>,
+    bucket: String,
+    /// Every store of the run is under this: empty on the MinIO of the tests, `<a new prefix>/` on a bucket that
+    /// was there before.
+    root: String,
     work: PathBuf,
-    minio: Child,
+    /// The MinIO that this run started. None: a bucket that was there before (`S3_TEST_BUCKET`).
+    minio: Option<Child>,
     /// A bug planted in the servers (`tests/s3-planted.sh`, a build with the feature `planted-bugs`). The servers
     /// get it; this process, which reads the bucket to check them, does not.
     planted: Option<String>,
@@ -75,10 +118,22 @@ struct Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        let _ = self.minio.kill();
-        let _ = self.minio.wait();
+        if let Some(minio) = &mut self.minio {
+            let _ = minio.kill();
+            let _ = minio.wait();
+        }
         let _ = std::fs::remove_dir_all(&self.work);
     }
+}
+
+/// A new folder for the stores, caches and logs of this run. Its name is random: a folder that an earlier run
+/// left is never taken, and never deleted.
+fn work_dir() -> Res<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    let work = std::env::temp_dir().join(format!("magpie-s3-tests-{}-{random:016x}", std::process::id()));
+    std::fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    Ok(work)
 }
 
 fn find_minio() -> Option<PathBuf> {
@@ -90,8 +145,7 @@ fn find_minio() -> Option<PathBuf> {
 
 impl Env {
     fn start(minio: &Path, planted: Option<String>) -> Res<Env> {
-        let work = std::env::temp_dir().join(format!("magpie-s3-tests-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&work);
+        let work = work_dir()?;
         // A folder in the data folder is a bucket: no request needed to make one.
         std::fs::create_dir_all(work.join("minio").join(BUCKET)).map_err(|e| e.to_string())?;
         let log = std::fs::File::create(work.join("minio.log")).map_err(|e| e.to_string())?;
@@ -104,7 +158,7 @@ impl Env {
             .stderr(log)
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", minio.display()))?;
-        let mut env = Env { endpoint: String::new(), work, minio: child, planted };
+        let mut env = Env { endpoint: None, bucket: BUCKET.into(), root: String::new(), work, minio: Some(child), planted };
         let mut port = 0;
         wait_for("MinIO to name its port", 30, || {
             let log = std::fs::read_to_string(env.work.join("minio.log")).unwrap_or_default();
@@ -112,13 +166,13 @@ impl Env {
                 port = p;
                 return Ok(true);
             }
-            match env.minio.try_wait() {
-                Ok(Some(status)) => Err(format!("MinIO ended ({status}): {log}")),
+            match env.minio.as_mut().map(Child::try_wait) {
+                Some(Ok(Some(status))) => Err(format!("MinIO ended ({status}): {log}")),
                 _ => Ok(false),
             }
         })
         .map_err(|e| format!("{e}: {}", std::fs::read_to_string(env.work.join("minio.log")).unwrap_or_default()))?;
-        env.endpoint = format!("http://127.0.0.1:{port}");
+        env.endpoint = Some(format!("http://127.0.0.1:{port}"));
         wait_for("MinIO to be ready", 30, || Ok(http(port, "GET", "/minio/health/ready", None).is_ok_and(|r| r.0 == 200)))?;
         // The health check can say ready before requests work: wait for a real one.
         let probe = env.bucket("probe")?;
@@ -126,18 +180,68 @@ impl Env {
         Ok(env)
     }
 
+    /// A bucket that is there already (`S3_TEST_BUCKET`), on AWS or on the service at `S3_TEST_ENDPOINT`. No
+    /// process is started, and no key is set: the servers and this process read the AWS variables of the caller.
+    fn external(bucket: String, planted: Option<String>) -> Res<Env> {
+        let endpoint = std::env::var("S3_TEST_ENDPOINT").ok().filter(|e| !e.is_empty());
+        let root = std::env::var("S3_TEST_PREFIX").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| format!("magpie-s3-tests-{}-{}", magpie_s3::now_ms(), std::process::id()));
+        let env = Env { endpoint, bucket, root: format!("{}/", root.trim_matches('/')), work: work_dir()?, minio: None, planted };
+        // One real request before the first test: a wrong key, region or bucket shows here, with the error of
+        // the service, and not as 13 tests that fail.
+        let probe = env.bucket("first-look")?;
+        probe.manifests().map_err(|e| format!("the bucket of S3_TEST_BUCKET cannot be listed: {e}"))?;
+        Ok(env)
+    }
+
     fn url(&self, prefix: &str) -> String {
-        format!("s3://{BUCKET}/{prefix}")
+        format!("s3://{}/{}{prefix}", self.bucket, self.root)
     }
 
     /// The test's own view of a store in the bucket.
     fn bucket(&self, prefix: &str) -> Res<Arc<Bucket>> {
         // The keys of this process: set once, before any thread of a test runs.
-        Bucket::open(&self.url(prefix), Some(&self.endpoint)).map_err(|e| e.to_string())
+        self.bucket_at(prefix, self.endpoint.as_deref())
+    }
+
+    /// The same store through another endpoint: the fault proxy.
+    fn bucket_at(&self, prefix: &str, endpoint: Option<&str>) -> Res<Arc<Bucket>> {
+        Bucket::open(&self.url(prefix), endpoint).map_err(|e| e.to_string())
+    }
+
+    /// A fault proxy in front of the S3 service of the run. Err: the service is not on plain HTTP.
+    fn proxy(&self) -> Res<Proxy> {
+        let plain = self.endpoint.as_deref().filter(|e| e.starts_with("http://")).ok_or("the fault proxy needs a plain http:// endpoint")?;
+        Proxy::start(plain).map_err(|e| format!("cannot start the fault proxy: {e}"))
+    }
+
+    /// Deletes every object under the prefix of the run. Only for a bucket that was there before: the MinIO of
+    /// the tests goes with its folder. Returns how many objects it deleted.
+    fn sweep(&self) -> Res<usize> {
+        let mut deleted = 0;
+        for round in 0..20 {
+            // What a server that was killed had sent can still arrive: look again until nothing is left.
+            let all = self.bucket("")?;
+            let n = magpie_s3::testing::delete_all_under(&all).map_err(|e| format!("the prefix of the run could not be emptied: {e}"))?;
+            deleted += n;
+            if n == 0 && round > 0 {
+                return Ok(deleted);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Err(format!("objects kept arriving under {} for 10 s", self.url("")))
     }
 
     fn dir(&self, name: &str) -> PathBuf {
         self.work.join(name)
+    }
+
+    /// For a result file: what the run was against. Never a key, and no bucket name.
+    fn service(&self) -> String {
+        match (&self.minio, &self.endpoint) {
+            (Some(_), _) => "MinIO on localhost, started by the test; says nothing about real S3".into(),
+            (None, Some(_)) => "a bucket that was there before, on the service of S3_TEST_ENDPOINT".into(),
+            (None, None) => format!("a bucket that was there before, on AWS (region {})", std::env::var("AWS_REGION").or_else(|_| std::env::var("AWS_DEFAULT_REGION")).unwrap_or_else(|_| "us-east-1, the default".into())),
+        }
     }
 }
 
@@ -158,20 +262,31 @@ impl Drop for Srv {
 impl Srv {
     /// Starts a server with `--s3 <prefix>` and `args`, and waits until it serves. Err: it ended; its output.
     fn start(env: &Env, name: &str, prefix: &str, args: &[&str]) -> Res<Srv> {
+        Srv::start_at(env, env.endpoint.as_deref(), name, prefix, args)
+    }
+
+    /// The same, with the S3 service at `endpoint` (the fault proxy). None: AWS, by the region of the environment.
+    fn start_at(env: &Env, endpoint: Option<&str>, name: &str, prefix: &str, args: &[&str]) -> Res<Srv> {
         let log = env.dir(&format!("{name}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+        // The time spans of the test, in the time of the service (`scale`).
+        let args: Vec<String> = args.iter().enumerate().map(|(i, a)| if i > 0 && TIME_FLAGS.contains(&args[i - 1]) { scaled(a) } else { a.to_string() }).collect();
+        // The keys of the MinIO that this run started. For a bucket that was there before: the variables of the
+        // caller, as they are.
+        let keys = env.minio.is_some().then_some([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")]);
         let child = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
-            .args(["--s3", &env.url(prefix), "--s3-endpoint", &env.endpoint])
+            .args(["--s3", &env.url(prefix)])
+            .args(endpoint.iter().flat_map(|e| ["--s3-endpoint", *e]))
             .args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]) // its own ports: `common`
-            .args(args)
-            .envs([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")])
+            .args(&args)
+            .envs(keys.into_iter().flatten())
             .envs(env.planted.as_ref().map(|bug| ("MAGPIE_S3_PLANT", bug)))
             .stdout(Stdio::null())
             .stderr(out)
             .spawn()
             .map_err(|e| e.to_string())?;
         let mut srv = Srv { child, port: 0, log };
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_secs(60 * scale());
         loop {
             // The start line names the ports the server bound.
             if let Some((port, _)) = srv.output().lines().find_map(common::ports) {
@@ -181,15 +296,20 @@ impl Srv {
             if let Some(status) = srv.child.try_wait().map_err(|e| e.to_string())? {
                 return Err(format!("{name} ended ({status}): {}", srv.output()));
             }
-            ensure!(Instant::now() < end, "{name} did not start in 60 s: {}", srv.output());
+            ensure!(Instant::now() < end, "{name} did not start in {} s: {}", 60 * scale(), srv.output());
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
     /// A writer on `dir`: the write log goes to the OS only (the tests kill processes, not the machine).
     fn writer(env: &Env, name: &str, prefix: &str, dir: &Path, args: &[&str]) -> Res<Srv> {
+        Srv::writer_at(env, env.endpoint.as_deref(), name, prefix, dir, args)
+    }
+
+    /// A writer that reaches the S3 service through `endpoint` (the fault proxy).
+    fn writer_at(env: &Env, endpoint: Option<&str>, name: &str, prefix: &str, dir: &Path, args: &[&str]) -> Res<Srv> {
         let dir = dir.to_string_lossy().into_owned();
-        Srv::start(env, name, prefix, &[&["--dir", &dir, "--durability", "os"], args].concat())
+        Srv::start_at(env, endpoint, name, prefix, &[&["--dir", &dir, "--durability", "os"], args].concat())
     }
 
     fn reader(env: &Env, name: &str, prefix: &str, cache: &Path, args: &[&str]) -> Res<Srv> {
@@ -534,6 +654,11 @@ fn writer_and_reader_agree(env: &Env) -> Res<Value> {
         std::thread::spawn(move || -> Res<()> {
             let mut last = 0;
             while !stop.load(Relaxed) {
+                // A list request per look: on a service that is far away (and bills each list), a look every
+                // quarter second. On the local MinIO as fast as it goes, as before.
+                if scale() > 1 {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
                 let Some(&(n, _)) = bucket.manifests().map_err(|e| e.to_string())?.last() else { continue };
                 if n > last {
                     last = n;
@@ -703,7 +828,7 @@ fn second_writer_is_refused_then_takes_over(env: &Env) -> Res<Value> {
     let refused = Srv::writer(env, "two-w2", p, &env.dir("two-2"), &lease).err().ok_or("a second writer started on the prefix of a live writer")?;
     ensure!(refused.contains("another writer may hold") && refused.contains("--s3-take-over"), "the refusal does not say why: {refused}");
     // Idle for longer than the lease: the first writer keeps its lease fresh.
-    std::thread::sleep(Duration::from_millis(4500));
+    pause(4500);
     let renewals = w1.storage()?["leaseRenewals"].as_u64().unwrap_or(0);
     let refused = Srv::writer(env, "two-w2", p, &env.dir("two-2"), &lease).err().ok_or("a second writer started when the first was idle for longer than the lease")?;
     ensure!(refused.contains("another writer may hold"), "the refusal does not say why: {refused}");
@@ -738,7 +863,7 @@ fn second_writer_is_refused_then_takes_over(env: &Env) -> Res<Value> {
     let (m, _) = bucket.newest().map_err(|e| e.to_string())?.ok_or("no manifest")?;
     ensure!(m.writer_epoch == e2 && m.wal_seq == ops.len() as u64, "the newest manifest is of epoch {} with write {}; expected epoch {e2} and write {}", m.writer_epoch, m.wal_seq, ops.len());
     let manifest_of_fenced = w1.storage()?["manifest"].as_u64().unwrap_or(0);
-    std::thread::sleep(Duration::from_millis(2000));
+    pause(2000);
     ensure!(w1.storage()?["manifest"].as_u64() == Some(manifest_of_fenced), "the fenced writer made another manifest");
     bucket_is_whole(&bucket, true)?;
     // The fenced writer's folder: it may not come back as the writer (its store and the bucket differ now).
@@ -925,7 +1050,7 @@ fn cold_queries_count_requests(env: &Env) -> Res<Value> {
     let s = r.storage()?;
     let out = json!({
         "test": "cold_queries_count_requests", "what": "a new read-only magpie-server on a bucket, empty cache dir; requests (GET and LIST) and bytes per query, first and second run. Counts, no times",
-        "minio": "localhost; says nothing about real S3", "limits": "one small store: with 256 KB blocks the open fetches a large share of it",
+        "service": env.service(), "limits": "one small store: with 256 KB blocks the open fetches a large share of it",
         "store": {"spans": st.values().map(|t| t.spans.len()).sum::<usize>(), "traces": st.len(), "files": m.files.len(), "bytes": m.bytes()},
         "blockBytes": s["cache"]["blockBytes"], "open": {"requests": open.0, "bytes": open.1},
         "queries": rows, "atTheEnd": {"requests": s["requests"], "fetchedBytes": s["fetchedBytes"], "cacheBytes": s["cache"]["bytes"], "cacheBlocks": s["cache"]["blocks"]},
@@ -1089,9 +1214,9 @@ fn crash_loop(env: &Env) -> Res<Value> {
         };
         // The kill comes at a random time; until then, note what the writer says it has uploaded.
         // Not before some writes are accepted (10 to 70), however slow the machine is; not later than 10 s.
-        let (life, at_least) = (Duration::from_millis(150 + rng.below(1400)), 10 + rng.below(60) as usize);
+        let (life, at_least) = (Duration::from_millis((150 + rng.below(1400)) * scale()), 10 + rng.below(60) as usize);
         let (born, mut reported) = (Instant::now(), ops.len() as u64);
-        while (born.elapsed() < life || acked.lock().unwrap().0.len() < at_least) && born.elapsed() < Duration::from_secs(10) {
+        while (born.elapsed() < life || acked.lock().unwrap().0.len() < at_least) && born.elapsed() < Duration::from_secs(10 * scale()) {
             if let Ok(s) = w.storage() {
                 reported = reported.max(s["walSeq"].as_u64().unwrap_or(0));
             }
@@ -1106,7 +1231,7 @@ fn crash_loop(env: &Env) -> Res<Value> {
     ensure!(moved >= kills / 2, "the store grew in only {moved} of {kills} rounds: the kills came too early to test uploads");
     let out = json!({
         "test": "crash_loop", "what": "kill -9 of the writer server at a random moment, then a new writer on an empty folder from the bucket; its store is compared with the first S accepted writes (S: the write number of the manifest it started from)",
-        "minio": "localhost; says nothing about real S3", "kills": kills, "writesInTheStoreAtTheEnd": ops.len(),
+        "service": env.service(), "kills": kills, "writesInTheStoreAtTheEnd": ops.len(),
         "acceptedWritesLostWithTheDisk": lost_total, "roundsWhereTheStoreGrew": moved, "writesWithNoAnswerThatWereInTheStore": in_flight_kept,
         "wrongStores": 0, "kills_detail": rounds,
     });
@@ -1409,54 +1534,515 @@ fn a_restore_keeps_its_mark_until_the_store_is_whole(env: &Env) -> Res<Value> {
     Ok(json!({"steps": steps.len()}))
 }
 
-const TESTS: &[(&str, Test)] = &[
-    ("prepare_changes_nothing_for_a_store_it_refuses", prepare_changes_nothing_for_a_store_it_refuses),
-    ("restore_refuses_before_the_first_byte", restore_refuses_before_the_first_byte),
-    ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why),
-    ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole),
-    ("a_download_needs_the_folder", a_download_needs_the_folder),
-    ("writer_and_reader_agree", writer_and_reader_agree),
-    ("killed_writer_restarts_from_bucket", killed_writer_restarts_from_bucket),
-    ("second_writer_is_refused_then_takes_over", second_writer_is_refused_then_takes_over),
-    ("a_folder_and_its_bucket", a_folder_and_its_bucket),
-    ("gc_and_a_slow_reader", gc_and_a_slow_reader),
-    ("cache_stays_under_its_limit", cache_stays_under_its_limit),
-    ("cold_queries_count_requests", cold_queries_count_requests),
-    ("crash_loop", crash_loop),
+// ---------- faults of the S3 service (docs/S3.md section 6, F88) ----------
+//
+// MinIO on localhost never loses an answer and never says SlowDown. Real S3 does. These tests put the fault proxy
+// (`crates/s3-fault`) between Magpie and the service and make each fault on purpose.
+
+/// The top-level `wal_seq` of a manifest, as it is in the body of its PUT. (The two `meta.json` inside a manifest
+/// hold the same words, but as text in a string: with a backslash before each quote.)
+fn seq(n: u64) -> String {
+    format!("\"wal_seq\":{n},")
+}
+
+const MANIFEST: &str = "/manifest/";
+
+/// How many PUTs of a manifest with write `n` the proxy saw that `f` says yes to.
+fn manifest_puts(proxy: &Proxy, n: u64, f: impl Fn(&magpie_s3_fault::Seen) -> bool) -> usize {
+    let mark = seq(n);
+    proxy.count(|s| s.method == "PUT" && s.target.contains(MANIFEST) && s.body.windows(mark.len()).any(|w| w == mark.as_bytes()) && f(s))
+}
+
+fn fired(proxy: &Proxy, rule: RuleId, what: &str) -> Res<()> {
+    wait_for(what, 60, || Ok(proxy.fired(rule) >= 1))
+}
+
+/// The write number of the newest manifest in the bucket, read by the test itself (not through the proxy), and
+/// the number of that manifest.
+fn in_bucket(b: &Bucket) -> Res<(u64, u64)> {
+    let (m, _) = b.newest().map_err(s)?.ok_or("the bucket has no manifest")?;
+    Ok((m.wal_seq, m.n))
+}
+
+/// The control of the tests below: the answer to a manifest is lost, and NO newer commit comes. The writer sends
+/// the same manifest again, finds its own one under that number, and goes on. Nothing is reported that is not in
+/// the bucket, and no number is used twice. (Right before the fix of S01 too.) Twice: the connection breaks after
+/// the service made the manifest; and the service answers 500 after it made it.
+fn a_lost_answer_of_the_same_manifest_is_found(env: &Env) -> Res<Value> {
+    let p = "lost-same";
+    let proxy = env.proxy()?;
+    let w = Srv::writer_at(env, Some(&proxy.endpoint()), "lost-same-w", p, &env.dir("lost-same"), &["--s3-upload-interval", "100ms", "--s3-lease", "10m"])?;
+    let direct = env.bucket(p)?;
+    let mut writes = Writes::new(83, 200);
+    let mut ops = Vec::new();
+    let mut sent = 0;
+    for fault in [Fault::Lose, Fault::done_then_internal_error()] {
+        for _ in 0..10 {
+            let op = writes.next();
+            send(w.port, &op)?;
+            ops.push(op);
+        }
+        sent += 10;
+        w.uploaded(sent)?;
+        let before = direct.manifests().map_err(s)?.len();
+        // The first manifest with the next write: made by the service, and its answer is lost.
+        let rule = proxy.add(Rule::on("PUT", MANIFEST, fault).body_has(&seq(sent + 1)).times(1));
+        let op = writes.next();
+        send(w.port, &op)?;
+        ops.push(op);
+        sent += 1;
+        fired(&proxy, rule, "the manifest whose answer is lost")?;
+        w.uploaded(sent)?;
+        let (stored, n) = in_bucket(&direct)?;
+        ensure!(stored == sent, "the writer reports write {sent} as uploaded, the newest manifest ({n}) holds write {stored}");
+        // The manifest of the lost answer is the one that counts: the second try made no second manifest of it.
+        let with_it = direct.manifests().map_err(s)?.iter().filter(|(k, _)| direct.manifest(*k).is_ok_and(|m| m.wal_seq == sent)).count();
+        ensure!(with_it >= 1 && direct.manifests().map_err(s)?.len() > before, "write {sent} is in {with_it} manifests");
+        ensure!(w.storage()?["fenced"].is_null(), "the writer took its own manifest for another writer's: {}", w.storage()?["fenced"]);
+        proxy.clear();
+    }
+    check(&w, &state(&ops), usize::MAX, "the writer after two lost answers")?;
+    w.stop()?;
+    Ok(json!({"writes": ops.len(), "lostAnswers": 2}))
+}
+
+/// S01, as a user meets it (the seven steps of the review). The answer to manifest n with commit A is lost; a
+/// newer commit B comes before A is tried again; B's manifest gets "that number is taken". The writer must not
+/// take that as "B is uploaded": what the bucket holds under n is A. Whatever the writer reports as uploaded
+/// (`GET /v1/storage`) must be in the newest manifest of the bucket, at every moment: a new writer that starts
+/// from the bucket then has every reported write.
+fn a_lost_answer_is_not_an_upload(env: &Env) -> Res<Value> {
+    let p = "lost";
+    let proxy = env.proxy()?;
+    // A long lease: no renewal comes in between (that path: `a_lost_renewal_is_not_an_upload`).
+    let args = ["--s3-upload-interval", "100ms", "--s3-lease", "10m"];
+    let w = Srv::writer_at(env, Some(&proxy.endpoint()), "lost-w", p, &env.dir("lost-1"), &args)?;
+    let direct = env.bucket(p)?;
+    let mut writes = Writes::new(89, 200);
+    let mut ops = Vec::new();
+    for _ in 0..30 {
+        let op = writes.next();
+        send(w.port, &op)?;
+        ops.push(op);
+    }
+    w.uploaded(30)?;
+    let (a, b) = (31, 32);
+    // 1, 2: the manifest with commit A (write 31) is made by the service, and its answer is lost.
+    let lost = proxy.add(Rule::on("PUT", MANIFEST, Fault::Lose).body_has(&seq(a)).times(1));
+    // Until commit B is on its way, no other manifest gets through: not A again (the writer would find its own
+    // manifest: the control above), and no merge of an older commit.
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_lacks(&seq(b)));
+    // 4: the first manifest with commit B reaches the service (which says "taken"). Every later one is cut: no
+    // later manifest can put B into the bucket and hide a wrong report.
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_has(&seq(b)).skip(1));
+    let op = writes.next();
+    send(w.port, &op)?;
+    ops.push(op);
+    fired(&proxy, lost, "manifest n with commit A, whose answer is lost")?;
+    let n = in_bucket(&direct)?.1;
+    ensure!(in_bucket(&direct)?.0 == a, "the manifest with commit A is not in the bucket");
+    ensure!(w.storage()?["walSeq"] == json!(30), "the writer reports write {} as uploaded; it has no answer for commit A yet", w.storage()?["walSeq"]);
+    // 3: commit B.
+    let op = writes.next();
+    send(w.port, &op)?;
+    ops.push(op);
+    // 5, 6: the writer learns that number n is taken, and says what it holds for uploaded.
+    wait_for("the writer to find out what manifest n holds", 60, || Ok(w.storage()?["walSeq"].as_u64() >= Some(a)))?;
+    ensure!(manifest_puts(&proxy, b, |s| s.passed_on) == 1, "the test needs exactly one manifest with commit B at the service");
+    let reported = w.storage()?["walSeq"].as_u64().unwrap_or(0);
+    let (stored, newest) = in_bucket(&direct)?;
+    // 7: a new writer on an empty folder starts from the newest manifest.
+    ensure!(
+        reported <= stored,
+        "the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}: a writer that starts from the bucket now has lost {} reported write(s)",
+        reported - stored
+    );
+    ensure!(reported == a && newest == n && w.storage()?["manifest"] == json!(n), "the writer must hold manifest {n} with write {a} for its own: {}", w.storage()?);
+    // The network is whole again: B goes into the NEXT manifest.
+    proxy.clear();
+    w.uploaded(b)?;
+    let (stored, newest) = in_bucket(&direct)?;
+    ensure!(stored == b && newest == n + 1, "after the fault: the newest manifest is {newest} with write {stored}; expected {} with write {b}", n + 1);
+    ensure!(direct.manifest(n).map_err(s)?.wal_seq == a, "manifest {n} changed");
+    ensure!(w.storage()?["fenced"].is_null() && w.storage()?["manifest"] == json!(n + 1), "the writer: {}", w.storage()?);
+    // The disk of the writer is lost: a new writer starts from the bucket and has every reported write.
+    let reported = w.storage()?["walSeq"].as_u64().unwrap_or(0);
+    w.kill();
+    let w2 = Srv::writer(env, "lost-w2", p, &env.dir("lost-2"), &["--s3-take-over", "--s3-lease", "10m"])?;
+    let from = w2.storage()?["walSeq"].as_u64().unwrap_or(0);
+    ensure!(from >= reported && from == b, "the new writer starts at write {from}; {reported} was reported as uploaded");
+    let checked = check(&w2, &state(&ops), usize::MAX, "the writer that started from the bucket")?;
+    w2.stop()?;
+    Ok(json!({"writes": ops.len(), "manifestOfTheLostAnswer": n, "store": checked}))
+}
+
+/// A writer of this process on `dir`, through `endpoint`: commits only when the test says so.
+struct Lib {
+    store: magpiedb::Store,
+    up: magpie_s3::Uploader,
+    status: Arc<magpie_s3::Status>,
+    writes: u64,
+}
+
+impl Lib {
+    fn start(env: &Env, endpoint: Option<&str>, prefix: &str, dir: &Path, opts: magpie_s3::WriterOptions) -> Res<Lib> {
+        let b = env.bucket_at(prefix, endpoint)?;
+        let prepared = magpie_s3::prepare(&b, dir, opts).map_err(s)?;
+        let store = magpiedb::Store::open(dir, store_opts()).map_err(s)?;
+        let up = prepared.attach(&store).map_err(s)?;
+        let status = up.status();
+        Ok(Lib { store, up, status, writes: 0 })
+    }
+
+    /// One more write (log record `self.writes`), not committed.
+    fn write(&mut self) -> Res<u64> {
+        self.writes += 1;
+        self.store.write(vec![magpiedb::Span::new(&format!("lib-{}", self.writes), "r", "agent_run", self.writes as i64)]).map_err(s)?;
+        Ok(self.writes)
+    }
+
+    fn commit(&mut self) -> Res<u64> {
+        let n = self.write()?;
+        self.store.commit().map_err(s)?;
+        Ok(n)
+    }
+
+    fn seq(&self) -> u64 {
+        self.status.wal_seq.load(Relaxed)
+    }
+
+    fn manifest(&self) -> u64 {
+        self.status.manifest.load(Relaxed)
+    }
+
+    fn uploaded(&self, seq: u64) -> Res<()> {
+        wait_for(&format!("the upload of write {seq}"), 60, || Ok(self.seq() >= seq))
+    }
+}
+
+fn quick() -> magpie_s3::WriterOptions {
+    magpie_s3::WriterOptions { upload_interval: Duration::from_millis(50), lease: Duration::from_secs(600), take_over: true, gc_interval: Duration::from_secs(3600), ..Default::default() }
+}
+
+/// S01 on the path of an idle writer: the answer to a manifest that only renews the lease is lost, then a commit
+/// comes. Its manifest gets "that number is taken", and under that number is the renewal, with the commit before.
+fn a_lost_renewal_is_not_an_upload(env: &Env) -> Res<Value> {
+    let p = "lost-renewal";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    // A lease of one second: an idle writer makes a manifest every half second.
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir("lost-renewal"), magpie_s3::WriterOptions { lease: Duration::from_millis(1000 * scale()), ..quick() })?;
+    let a = w.commit()?;
+    w.uploaded(a)?;
+    let b = a + 1;
+    // The next manifest holds write `a` again (a renewal, or a merge of it): made by the service, answer lost.
+    let lost = proxy.add(Rule::on("PUT", MANIFEST, Fault::Lose).body_has(&seq(a)).times(1));
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_lacks(&seq(b)));
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_has(&seq(b)).skip(1));
+    fired(&proxy, lost, "a renewal whose answer is lost")?;
+    let n = in_bucket(&direct)?.1;
+    ensure!(w.manifest() == n - 1 && w.seq() == a, "the writer holds manifest {} for its newest; the lost renewal is {n}", w.manifest());
+    ensure!(w.commit()? == b, "the test counts its writes wrong");
+    wait_for("the writer to find out what manifest n holds", 60, || Ok(w.manifest() >= n))?;
+    let (stored, newest) = in_bucket(&direct)?;
+    ensure!(w.seq() <= stored, "the writer reports write {} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}", w.seq());
+    ensure!(w.seq() == a && w.manifest() == n, "the writer must hold manifest {n} with write {a} for its own: it says manifest {} with write {}", w.manifest(), w.seq());
+    proxy.clear();
+    w.uploaded(b)?;
+    let (stored, newest) = in_bucket(&direct)?;
+    ensure!(stored == b && newest > n, "after the fault: the newest manifest is {newest} with write {stored}");
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    ensure!(in_bucket(&direct)?.0 == b, "the last commit is not in the bucket after a stop with no error");
+    Ok(json!({"manifestOfTheLostRenewal": n}))
+}
+
+/// S01 on the path of a stop. The answer to the manifest with commit A is lost; the server stops with one more
+/// write, B, which its last commit holds. The last upload gets "that number is taken". `finish` may say "the last
+/// commit is in the bucket" only when it is. `gate`: after the first manifest with B, no other one gets through,
+/// so no later manifest can make a wrong report right again.
+fn a_stop_after_a_lost_answer(env: &Env, gate: bool) -> Res<Value> {
+    let p = if gate { "lost-stop-gate" } else { "lost-stop" };
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let first = w.commit()?;
+    w.uploaded(first)?;
+    let (a, b) = (first + 1, first + 2);
+    let lost = proxy.add(Rule::on("PUT", MANIFEST, Fault::Lose).body_has(&seq(a)).times(1));
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_lacks(&seq(b)));
+    if gate {
+        proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_has(&seq(b)).skip(1));
+    }
+    ensure!(w.commit()? == a, "the test counts its writes wrong");
+    fired(&proxy, lost, "the manifest with commit A, whose answer is lost")?;
+    let n = in_bucket(&direct)?.1;
+    // One more write; the close of the store commits it. Then the last upload.
+    ensure!(w.write()? == b, "the test counts its writes wrong");
+    let Lib { store, up, status, .. } = w;
+    store.close().map_err(s)?;
+    let finished = up.finish();
+    let (stored, newest) = in_bucket(&direct)?;
+    let reported = status.wal_seq.load(Relaxed);
+    ensure!(reported <= stored, "after the stop the writer reports write {reported} as uploaded, but the newest manifest in the bucket ({newest}) holds write {stored}");
+    match (&finished, gate) {
+        // With the gate, B cannot get into the bucket: the stop must say so.
+        (Ok(()), true) => return Err(format!("the stop said that the last commit is in the bucket; the newest manifest ({newest}) holds write {stored}, the last commit is write {b}")),
+        (Err(e), false) => return Err(format!("the last upload failed with the network whole again: {e}")),
+        _ => {}
+    }
+    if !gate {
+        ensure!(stored == b && newest == n + 1 && direct.manifest(n).map_err(s)?.wal_seq == a, "the stop said that the last commit is in the bucket; the newest manifest ({newest}) holds write {stored}, the last commit is write {b}");
+    }
+    Ok(json!({"gate": gate, "finish": finished.is_ok(), "reported": reported, "inTheBucket": stored}))
+}
+
+fn a_stop_after_a_lost_answer_says_what_is_in_the_bucket(env: &Env) -> Res<Value> {
+    Ok(json!([a_stop_after_a_lost_answer(env, true)?, a_stop_after_a_lost_answer(env, false)?]))
+}
+
+/// S08: the answer to the start-up check is lost after the service made the test object. The writer must find out
+/// what the service holds and start; before the fix it did not start at all. Four cases, each with a writer that
+/// must start: the answer to the first create is lost (a broken connection; a 500 after the service made it), the
+/// answer to the second create is lost, and the delete of the test object fails. The test object is gone at the
+/// end, but for the case where its delete was the fault.
+fn a_lost_answer_of_the_start_check(env: &Env) -> Res<Value> {
+    let proxy = env.proxy()?;
+    let probe = "/probe/";
+    let cases: [(&str, Rule, bool); 4] = [
+        ("first-lost", Rule::on("PUT", probe, Fault::Lose).times(1), true),
+        ("first-500", Rule::on("PUT", probe, Fault::done_then_internal_error()).times(1), true),
+        ("second-lost", Rule::on("PUT", probe, Fault::Lose).skip(1).times(1), true),
+        ("delete-cut", Rule::on("DELETE", probe, Fault::Cut), false),
+    ];
+    let mut out = Vec::new();
+    for (i, (name, rule, cleaned)) in cases.into_iter().enumerate() {
+        let p = format!("probe-{name}");
+        let rule = proxy.add(rule);
+        let dir = env.dir(&p);
+        // The first case as a user meets it: the server itself. The others: its start code, in this process.
+        let spans = if i == 0 {
+            let w = Srv::writer_at(env, Some(&proxy.endpoint()), &p, &p, &dir, &["--s3-upload-interval", "100ms", "--s3-lease", "10m"]).map_err(|e| format!("{name}: the writer did not start after a lost answer of its start-up check: {e}"))?;
+            send(w.port, &Op::Put { trace: 1, spans: vec![(0, "after the start".into())] })?;
+            w.uploaded(1)?;
+            w.stop()?;
+            1
+        } else {
+            let mut w = Lib::start(env, Some(&proxy.endpoint()), &p, &dir, quick()).map_err(|e| format!("{name}: the writer did not start: {e}"))?;
+            let n = w.commit()?;
+            w.uploaded(n)?;
+            w.store.close().map_err(s)?;
+            w.up.finish().map_err(s)?;
+            n
+        };
+        ensure!(proxy.fired(rule) >= 1, "{name}: the fault was not made: the test tested nothing");
+        proxy.clear();
+        let direct = env.bucket(&p)?;
+        ensure!(in_bucket(&direct)?.0 == spans, "{name}: the store is not in the bucket");
+        let left = direct.list("probe").map_err(s)?.len();
+        ensure!(left == usize::from(!cleaned), "{name}: {left} test objects are left under probe/");
+        out.push(json!({"case": name, "testObjectsLeft": left}));
+    }
+    // A service that DOES take a second create is still refused, also when an answer is lost on the way: the
+    // check must never say "refused" from a lost answer alone. (The proxy cannot make MinIO take a second
+    // create; what it can show: with every answer to the second create lost, the writer does not start.)
+    let rule = proxy.add(Rule::on("PUT", probe, Fault::Lose).skip(1));
+    let refused = Lib::start(env, Some(&proxy.endpoint()), "probe-never", &env.dir("probe-never"), quick()).err().ok_or("a writer started although no answer to the second create ever came")?;
+    ensure!(proxy.fired(rule) >= 2, "the second create was not tried again: {refused}");
+    proxy.clear();
+    ensure!(env.bucket("probe-never")?.manifests().map_err(s)?.is_empty(), "the refused writer made a manifest");
+    Ok(json!(out))
+}
+
+/// S02: a prefix with characters that `object_store` would write in another way (`%`, a letter that is not
+/// ASCII, `#`, `?`, a space ...). The store must work as with any prefix: a writer uploads, stops, and starts
+/// again on its folder; a read-only server answers from the bucket; a new writer on an empty folder downloads the
+/// store. Before the fix the manifests of such a prefix could not be seen: a reader said "no manifest", and the
+/// writer did not start again. And the objects are under exactly the prefix that was given (looked at in the data
+/// folder of the MinIO of the tests).
+fn a_prefix_with_special_characters(env: &Env) -> Res<Value> {
+    // As a user meets it: the servers, on a prefix with a percent sign.
+    let p = "s02/team%prod";
+    let lease = ["--s3-upload-interval", "100ms", "--s3-lease", "10m"];
+    let dir = env.dir("s02-w");
+    let w = Srv::writer(env, "s02-w", p, &dir, &lease)?;
+    let mut writes = Writes::new(97, 200);
+    let mut ops = Vec::new();
+    for _ in 0..40 {
+        let op = writes.next();
+        send(w.port, &op)?;
+        ops.push(op);
+    }
+    w.uploaded(40)?;
+    let r = Srv::reader(env, "s02-r", p, &env.dir("s02-cache"), &["--s3-refresh", "50ms"]).map_err(|e| format!("a read-only server on {p:?}: {e}"))?;
+    check(&r, &state(&ops), usize::MAX, "the read-only server on a prefix with a percent sign")?;
+    drop(r);
+    w.stop()?;
+    let w = Srv::writer(env, "s02-w-again", p, &dir, &lease).map_err(|e| format!("the writer did not start again on its own folder: {e}"))?;
+    for _ in 0..10 {
+        let op = writes.next();
+        send(w.port, &op)?;
+        ops.push(op);
+    }
+    w.uploaded(50)?;
+    w.stop()?;
+    let w2 = Srv::writer(env, "s02-w2", p, &env.dir("s02-w2"), &[&lease[..], &["--s3-take-over"]].concat())?;
+    ensure!(w2.output().contains("was empty: the store is downloaded"), "a new writer on an empty folder did not download the store of {p:?}: {}", w2.output());
+    check(&w2, &state(&ops), usize::MAX, "a new writer from the bucket on a prefix with a percent sign")?;
+    w2.stop()?;
+    let b = env.bucket(p)?;
+    let manifests = b.manifests().map_err(s)?.len();
+    ensure!(manifests >= 3, "{manifests} manifests can be seen under {p:?}");
+    bucket_is_whole(&b, false)?;
+    if env.minio.is_some() {
+        // MinIO keeps an object in a folder with the name of its key.
+        let at = env.work.join("minio").join(BUCKET).join(p).join("manifest");
+        ensure!(at.is_dir(), "the manifests are not under the prefix that was given: {} is no folder", at.display());
+    }
+    // Other characters, with the start code in this process: upload, list, read, download.
+    let mut seen = vec![json!(p)];
+    for (i, prefix) in ["s02/with space", "s02/caf\u{e9}-\u{4e16}\u{754c}", "s02/a#b?c&d=e+f", "s02/q[1]{2}~^`|\"<>*\\x", "s02/100%25", "s02/..x/.y"].into_iter().enumerate() {
+        let m = bucket_store(env, prefix, &env.dir(&format!("s02-{i}"))).map_err(|e| format!("{prefix:?}: {e}"))?;
+        let b = env.bucket(prefix)?;
+        ensure!(b.manifests().map_err(s)?.last().map(|x| x.0) == Some(m.n), "{prefix:?}: the newest manifest cannot be seen");
+        ensure!(b.list("seg").map_err(s)?.len() == m.files.len() && b.list("seg").map_err(s)?.iter().all(|o| m.files.values().any(|at| at.key == o.key)), "{prefix:?}: the listed files are not those of the manifest");
+        let reader = magpie_s3::Reader::open(&b, &env.dir(&format!("s02-{i}-cache")), magpie_s3::ReaderOptions::default()).map_err(|e| format!("{prefix:?}: {e}"))?;
+        ensure!(reader.store().map_err(s)?.span_count() == 3, "{prefix:?}: the reader does not have the 3 spans");
+        let copy = env.dir(&format!("s02-{i}-copy"));
+        magpie_s3::restore(&b, &copy, &m).map_err(|e| format!("{prefix:?}: {e}"))?;
+        let st = magpiedb::Store::open(&copy, store_opts()).map_err(s)?;
+        ensure!(st.span_count() == 3, "{prefix:?}: the download has {} spans", st.span_count());
+        st.close().map_err(s)?;
+        if env.minio.is_some() {
+            let at = env.work.join("minio").join(BUCKET).join(prefix).join("manifest");
+            ensure!(at.is_dir(), "{prefix:?}: the manifests are not under the prefix that was given: {} is no folder", at.display());
+        }
+        seen.push(json!(prefix));
+    }
+    // A store under a prefix never sees the objects of a prefix that only starts with the same letters.
+    let near = bucket_store(env, "s02/team", &env.dir("s02-near"))?;
+    ensure!(env.bucket("s02/team")?.manifests().map_err(s)?.last().map(|x| x.0) == Some(near.n), "the store under s02/team sees other manifests than its own");
+    Ok(json!({"prefixes": seen, "manifestsOfTheFirst": manifests}))
+}
+
+/// How many files this process has open.
+fn open_files() -> usize {
+    std::fs::read_dir("/dev/fd").map_or(0, |d| d.count())
+}
+
+/// S06: the S3 service is slow (every upload of a file waits ten seconds in the proxy), and the store goes on
+/// committing. The commits that wait for the uploader must not pile up: only the newest one waits, and the files
+/// of the ones before it are closed. Before the fix every commit stayed in a queue with every file it had opened.
+fn a_slow_bucket_does_not_pile_up_open_files(env: &Env) -> Res<Value> {
+    let p = "slow-bucket";
+    let proxy = env.proxy()?;
+    let dir = env.dir(p);
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &dir, quick())?;
+    let first = w.commit()?;
+    w.uploaded(first)?;
+    let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(10))));
+    let before = open_files();
+    let commits = 40;
+    let mut last = first;
+    for _ in 0..commits {
+        last = w.commit()?;
+    }
+    ensure!(proxy.fired(slow) >= 1 && w.seq() == first, "the uploads were not slow: the test tested nothing (write {} is uploaded)", w.seq());
+    let after = open_files();
+    // The files of the store now: a commit that waits holds at most these open.
+    let files = [dir.clone(), dir.join("traces")].iter().map(|d| std::fs::read_dir(d).map_or(0, |d| d.count())).sum::<usize>();
+    let grew = after.saturating_sub(before);
+    ensure!(grew <= 2 * files + 32, "{commits} commits while the bucket was slow left {grew} more files open; the store has {files} files (two commits that wait may hold them: {})", 2 * files + 32);
+    proxy.clear();
+    w.uploaded(last)?;
+    let direct = env.bucket(p)?;
+    ensure!(in_bucket(&direct)?.0 == last, "the newest commit is not in the bucket");
+    bucket_is_whole(&direct, true)?;
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"commitsWhileSlow": commits, "moreOpenFiles": grew, "filesOfTheStore": files}))
+}
+
+/// Where a test can run.
+#[derive(Clone, Copy, PartialEq)]
+enum Needs {
+    /// Any S3 service.
+    Bucket,
+    /// A plain `http://` endpoint: the fault proxy stands in front of it.
+    Proxy,
+}
+
+const TESTS: &[(&str, Test, Needs)] = &[
+    ("prepare_changes_nothing_for_a_store_it_refuses", prepare_changes_nothing_for_a_store_it_refuses, Needs::Bucket),
+    ("restore_refuses_before_the_first_byte", restore_refuses_before_the_first_byte, Needs::Bucket),
+    ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why, Needs::Bucket),
+    ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole, Needs::Bucket),
+    ("a_download_needs_the_folder", a_download_needs_the_folder, Needs::Bucket),
+    ("writer_and_reader_agree", writer_and_reader_agree, Needs::Bucket),
+    ("killed_writer_restarts_from_bucket", killed_writer_restarts_from_bucket, Needs::Bucket),
+    ("second_writer_is_refused_then_takes_over", second_writer_is_refused_then_takes_over, Needs::Bucket),
+    ("a_folder_and_its_bucket", a_folder_and_its_bucket, Needs::Bucket),
+    ("gc_and_a_slow_reader", gc_and_a_slow_reader, Needs::Bucket),
+    ("cache_stays_under_its_limit", cache_stays_under_its_limit, Needs::Bucket),
+    ("cold_queries_count_requests", cold_queries_count_requests, Needs::Bucket),
+    ("crash_loop", crash_loop, Needs::Bucket),
+    ("a_prefix_with_special_characters", a_prefix_with_special_characters, Needs::Bucket),
+    ("a_lost_answer_of_the_same_manifest_is_found", a_lost_answer_of_the_same_manifest_is_found, Needs::Proxy),
+    ("a_lost_answer_is_not_an_upload", a_lost_answer_is_not_an_upload, Needs::Proxy),
+    ("a_lost_renewal_is_not_an_upload", a_lost_renewal_is_not_an_upload, Needs::Proxy),
+    ("a_stop_after_a_lost_answer_says_what_is_in_the_bucket", a_stop_after_a_lost_answer_says_what_is_in_the_bucket, Needs::Proxy),
+    ("a_lost_answer_of_the_start_check", a_lost_answer_of_the_start_check, Needs::Proxy),
+    ("a_slow_bucket_does_not_pile_up_open_files", a_slow_bucket_does_not_pile_up_open_files, Needs::Proxy),
 ];
 
 fn main() {
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
-    let tests: Vec<&(&str, Test)> = TESTS.iter().filter(|(name, _)| name.contains(&filter)).collect();
-    println!("\nrunning {} tests (magpie-server --s3 against a local MinIO)", tests.len());
-    let Some(minio) = find_minio() else {
-        for (name, _) in &tests {
-            println!("test {name} ... SKIPPED");
-        }
-        println!("\ntest result: SKIPPED. 0 passed; 0 failed; {} skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/README.md, \"S3\").\n", tests.len());
-        std::process::exit(i32::from(std::env::var("S3_TESTS").is_ok_and(|v| v == "require")));
-    };
-    // For the test's own view of the bucket. No thread runs yet.
+    let tests: Vec<&(&str, Test, Needs)> = TESTS.iter().filter(|(name, _, _)| name.contains(&filter)).collect();
+    let external = std::env::var("S3_TEST_BUCKET").ok().filter(|b| !b.is_empty());
+    println!("\nrunning {} tests (magpie-server --s3 against {})", tests.len(), if external.is_some() { "the bucket of S3_TEST_BUCKET" } else { "a local MinIO" });
     let planted = std::env::var("MAGPIE_S3_PLANT").ok().filter(|b| !b.is_empty());
     // SAFETY: before any other thread of this process starts.
-    unsafe {
-        std::env::remove_var("MAGPIE_S3_PLANT");
-        for (k, v) in [("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")] {
-            std::env::set_var(k, v);
+    unsafe { std::env::remove_var("MAGPIE_S3_PLANT") };
+    let env = if let Some(bucket) = external {
+        // A service that is far away: longer leases, grace times and waits. No key is set, and none is printed.
+        SCALE.store(std::env::var("S3_TEST_TIME_SCALE").ok().and_then(|v| v.parse().ok()).filter(|n| *n >= 1).unwrap_or(4), Relaxed);
+        Env::external(bucket, planted.clone())
+    } else {
+        let Some(minio) = find_minio() else {
+            for (name, _, _) in &tests {
+                println!("test {name} ... SKIPPED");
+            }
+            println!("\ntest result: SKIPPED. 0 passed; 0 failed; {} skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/README.md, \"S3\").\n", tests.len());
+            std::process::exit(i32::from(std::env::var("S3_TESTS").is_ok_and(|v| v == "require")));
+        };
+        SCALE.store(std::env::var("S3_TEST_TIME_SCALE").ok().and_then(|v| v.parse().ok()).filter(|n| *n >= 1).unwrap_or(1), Relaxed);
+        // For the test's own view of the bucket. No thread runs yet.
+        // SAFETY: before any other thread of this process starts.
+        unsafe {
+            for (k, v) in [("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")] {
+                std::env::set_var(k, v);
+            }
         }
-    }
+        Env::start(&minio, planted.clone()).map_err(|e| format!("cannot start MinIO ({}): {e}", minio.display()))
+    };
     if let Some(bug) = &planted {
         println!("PLANTED BUG in the servers: {bug}. The tests must fail.");
     }
-    let env = match Env::start(&minio, planted) {
+    let env = match env {
         Ok(e) => e,
         Err(e) => {
-            println!("cannot start MinIO ({}): {e}", minio.display());
+            println!("{e}");
             std::process::exit(1);
         }
     };
-    let mut failed = Vec::new();
-    for (name, test) in &tests {
+    let can_proxy = env.endpoint.as_deref().is_some_and(|e| e.starts_with("http://"));
+    let (mut failed, mut not_run) = (Vec::new(), Vec::new());
+    for (name, test, needs) in &tests {
+        if *needs == Needs::Proxy && !can_proxy {
+            println!("test {name} ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)");
+            not_run.push(*name);
+            continue;
+        }
         match test(&env) {
             Ok(counts) => println!("test {name} ... ok {counts}"),
             Err(e) => {
@@ -1465,7 +2051,26 @@ fn main() {
             }
         }
     }
+    // A bucket that was there before: what this run made goes.
+    let mut swept = true;
+    if env.minio.is_none() {
+        match env.sweep() {
+            Ok(n) => println!("\ncleanup: {n} objects deleted under the prefix of the run"),
+            Err(e) => {
+                println!("\ncleanup FAILED: {e}");
+                swept = false;
+            }
+        }
+    }
     drop(env);
-    println!("\ntest result: {}. {} passed; {} failed{}\n", if failed.is_empty() { "ok" } else { "FAILED" }, tests.len() - failed.len(), failed.len(), if failed.is_empty() { String::new() } else { format!(": {}", failed.join(", ")) });
-    std::process::exit(i32::from(!failed.is_empty()));
+    let ok = failed.is_empty() && swept;
+    println!(
+        "\ntest result: {}. {} passed; {} failed{}{}\n",
+        if ok { "ok" } else { "FAILED" },
+        tests.len() - failed.len() - not_run.len(),
+        failed.len(),
+        if failed.is_empty() { String::new() } else { format!(": {}", failed.join(", ")) },
+        if not_run.is_empty() { String::new() } else { format!("; {} not run on this service (fault tests): {}", not_run.len(), not_run.join(", ")) }
+    );
+    std::process::exit(i32::from(!ok));
 }
