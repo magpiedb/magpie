@@ -1090,6 +1090,9 @@ pub mod testing {
         pub static IN_DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// True while this thread opens a list (prim.rs `opening`): what it allocates then is the heap of a cursor.
         pub static IN_CURSOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread runs gate 4's fast search of a segment (`FastWeight::answer`; not the scan that
+        /// answers when it has no room, which runs today's queries).
+        pub static IN_FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     /// The log of the last call with its reservations too (`Room` and `RoomCursor`, bytes, not a charge), in order.
     pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {

@@ -508,6 +508,10 @@ impl<'p> Lists<'p> {
         if !bytes.is_some_and(|b| fw.grow(m, b)) {
             return Err(stop_of(m));
         }
+        // Their setup paid before it runs (the gate 4c review, finding 1): one GROW step for each slot made.
+        if !m.pay(Prim::Grow, prim::grow(3 * n + part.words.len())) {
+            return Err(Stop::Fuel);
+        }
         let (mut own, mut w, mut places, mut reqs) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(part.words.len()));
         own.resize_with(n, || None);
         w.resize_with(n, || None);

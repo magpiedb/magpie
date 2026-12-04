@@ -501,8 +501,13 @@ fn big_hour(stores: &[Store; 2], trace: &str, base: u64, at: i64, spans: usize) 
     put_hand(stores, &all, false)
 }
 
+/// A search budget with room for the cells of a phrase of 15 words (the matcher reserves a list and its places for
+/// each word, 15 x 1,888 bytes, before it makes them: the gate 4c review) and not for the work of D on top of them.
+/// It was 1,000 bytes when the matcher's lists were not reserved.
+const FILL: usize = 40_000;
+
 /// 6.7 points 4 and 5 (V5 in its form of gate 4): a query fills cells and the parts of its segments, then the work
-/// of D does not fit its budget (the map of a trace hour of 200 spans): the segment falls back to the scan, which
+/// of D does not fit its budget (its lists, or the map of a trace hour of 200 spans): the segment falls back to the scan, which
 /// takes the scan lock at once (nothing waits) while the query holds its cells, and ends with the control's answer.
 /// Then a query on an old searcher over a commit: an export with a text condition made before a commit and read
 /// after it gives the lines of the commit it was made on.
@@ -511,7 +516,7 @@ fn a_query_that_falls_back_after_it_filled_cells() -> Result<()> {
     let (stores, dirs) = two_by_hand("fills")?;
     big_hour(&stores, "g", 1, 1_000, 200)?;
     let f = text(Text::phrase(&format!("{} {}", run("gh", 50, 10), run("gp2", 0, 5))));
-    testing::search_budget(&stores[0], 1_000);
+    testing::search_budget(&stores[0], FILL);
     let before = testing::fast_counts(&stores[0]);
     let got = std::thread::scope(|s| {
         let h = s.spawn(|| stores[0].count(&f).unwrap());
@@ -589,7 +594,7 @@ fn parallel_segment_fallback_releases_query_leases() -> Result<()> {
     }
     let segments = stores[0].segments()?.iter().filter(|s| s.index == "spans").count();
     assert!(segments >= 4, "{segments} segments");
-    testing::search_budget(&stores[0], 1_000);
+    testing::search_budget(&stores[0], FILL);
     let before = testing::fast_counts(&stores[0]);
     let parts: Vec<String> = (0..5).map(|p| format!("{} {}", run(&format!("q{p}h"), 50, 10), run(&format!("q{p}p1"), 0, 5))).collect();
     for p in &parts {

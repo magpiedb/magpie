@@ -901,11 +901,14 @@ impl FastWeight {
     /// answers X (the worker has let go of every part that only it held: they were held here).
     pub(crate) fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         let kind = self.part.kind_index();
+        crate::store::testing::IN_FAST.with(|c| c.set(true));
         let out = match self.part.kind {
-            Kind::Word => self.word_scorer(seg, boost)?,
-            Kind::Within(_) => self.within(seg)?.map(|d| docs(d, boost)),
-            Kind::Phrase => self.phrase(seg)?.map(|d| docs(d, boost)),
+            Kind::Word => self.word_scorer(seg, boost),
+            Kind::Within(_) => self.within(seg).map(|d| d.map(|d| docs(d, boost))),
+            Kind::Phrase => self.phrase(seg).map(|d| d.map(|d| docs(d, boost))),
         };
+        crate::store::testing::IN_FAST.with(|c| c.set(false));
+        let out = out?;
         self.reader().count(if out.is_some() { FAST_WORD + kind } else { FALLBACK + kind }, 1);
         Ok(out)
     }
@@ -1152,8 +1155,14 @@ impl FastWeight {
         // The own runs of a span (packed, reserved) and the ends of its own pieces.
         let (mut own, mut ends): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
         let mut fits = true;
-        // The matcher's own buffers, in the search budget of the call until the cell is made.
+        // The matcher's own buffers, in the search budget of the call until the cell is made: first its list and
+        // its places for each different word, made before the first look-up (the probe of the gate 4c review:
+        // 5,592,000 bytes for a phrase of 3,000 absent words, with no reservation).
         let mut tmp = self.search_lease();
+        let lists = self.part.uniq.len().checked_mul(size_of::<SegmentPostings>() + size_of::<Vec<u32>>());
+        if !lists.is_some_and(|b| self.search_grow(&mut tmp, b)) {
+            return Ok(None);
+        }
         let room = &mut |v: &mut Vec<u32>, more: usize| room_search(self, &mut tmp, v, more);
         let all = matches_in(yseg, [self.fs.input, self.fs.output][which], &self.part, |d| !yseg.is_deleted(d), room, |d, starts| {
             cell.docs.insert(d);
@@ -1204,6 +1213,14 @@ impl FastWeight {
         let lists_of = |word: &str| -> tantivy::Result<[Option<TermInfo>; 2]> {
             Ok([inv.get_term_info(&Term::from_field_text(field, word))?, if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }])
         };
+        // The tables of each different word (its lists' infos, its count, its place in the order) and the two lists
+        // of one word open at a time, reserved before they are made (as the matcher's lists).
+        let mut tmp = self.search_lease();
+        let n = self.part.uniq.len();
+        let tables = n.checked_mul(size_of::<[Option<TermInfo>; 2]>() + size_of::<u32>() + size_of::<usize>()).and_then(|b| b.checked_add(2 * size_of::<SegmentPostings>()));
+        if !tables.is_some_and(|b| self.search_grow(&mut tmp, b)) {
+            return Ok(None);
+        }
         let infos: Vec<[Option<TermInfo>; 2]> = self.part.uniq.iter().map(|w| lists_of(w)).collect::<tantivy::Result<_>>()?;
         let freq: Vec<u32> = infos.iter().map(|i| i.iter().flatten().map(|t| t.doc_freq).sum()).collect();
         let open = |u: usize| -> tantivy::Result<Vec<SegmentPostings>> {
@@ -1221,7 +1238,6 @@ impl FastWeight {
         order.sort_by_key(|u| (freq[*u], *u));
         // The candidates and the places of the stitches: reserved before they grow, in the search budget of the call
         // until the work of D is made (B1 of the review of 2026-12-03).
-        let mut tmp = self.search_lease();
         let mut cands: Vec<DocId> = Vec::new();
         if !room_search(self, &mut tmp, &mut cands, freq[order[0]] as usize) {
             return Ok(None);
@@ -1247,6 +1263,11 @@ impl FastWeight {
         // of the phrase in its stitches has no answer of D (the test below would read its owners for nothing).
         if !cands.is_empty() {
             let xinv = seg.inverted_index(self.fs.x[which])?;
+            // A list of the stitches and its places for each different word, reserved before they are made.
+            let x = n.checked_mul(size_of::<Option<SegmentPostings>>() + size_of::<Vec<u32>>());
+            if !x.is_some_and(|b| self.search_grow(&mut tmp, b)) {
+                return Ok(None);
+            }
             let mut lists = Vec::with_capacity(self.part.uniq.len());
             for word in &self.part.uniq {
                 lists.push(xinv.read_postings(&Term::from_field_text(self.fs.x[which], word), IndexRecordOption::WithFreqsAndPositions)?);
