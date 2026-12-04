@@ -1,10 +1,18 @@
 [package]
 name = "magpiedb"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Embedded store for AI-agent traces: full-text search, whole-trace queries and sums in one engine."
-exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package
+readme = "README.md"
+keywords = ["tracing", "observability", "llm", "agents", "full-text-search"]
+categories = ["database-implementations", "development-tools::debugging"]
+# Not in the package: the instruction files for coding agents, and the tests. The tests need the files of the
+# repo (`testdata/stores`) and a dev-dependency of the crate on itself with a test feature, which `cargo publish`
+# takes out: from the package they could not run. `cargo package --list -p magpiedb` shows what goes in.
+exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/"]
 
 [features]
 # For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with

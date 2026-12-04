@@ -1,8 +1,12 @@
 # Launch checklist
 
-The list of what must be true before Magpie goes public (repo public, packages published, landing page live). Started 2026-12-04, when Anurag asked to launch as soon as possible. **Decision (Anurag, 2026-12-04): launch only when Magpie wins, disk on both data sets included; no compromise on quality.** More parallel agents make it faster; no step is cut. The launch bar and the comparison table are ticket ANU-54. Update a row in the same change that moves it.
+The list of what must be true before Magpie goes public (repo public, packages published, landing page live). Started 2026-12-04, when Anurag asked to launch as soon as possible. **Decision (Anurag, 2026-12-04): launch only when Magpie wins; no compromise on quality.** **Disk bar (Anurag, 2026-12-04 evening): close to Quickwit is enough, a small gap is OK** ("a little bit diff is cool ... we will fix that for sure, but our launch is necessary"); the main session uses "within about 5% on both data sets, measured on a real store". More parallel agents make it faster; no step is cut. The launch bar and the comparison table are ticket ANU-54. Update a row in the same change that moves it.
 
 Rule 1 holds for the launch too: the landing page, the README and the comparison table show only numbers with a source in `results/` or a test, and they say where Magpie loses.
+
+## The list is frozen (2026-12-04)
+
+Anurag asked if this is a game without an end. So the list below is FROZEN on 2026-12-04: the launch happens when every row is done (or blocked by something only Anurag can give). A new item gets in ONLY if it is a blocker on a path a normal user takes: an accepted write lost, a wrong answer, a store damaged or not opening, a security hole, or a documented step that fails. Everything else (rare cases, hardening, nice ideas, more speed) goes to ANU-81 or after the launch, with a limit line in `docs/FINDINGS.md`. Each new blocker is added here with its date and the reason.
 
 ## Must be done
 
@@ -21,11 +25,14 @@ Rule 1 holds for the launch too: the landing page, the README and the comparison
 | 11 | The comparison table on the landing page and in the README, from item 10 | not started | main session |
 | 12 | Real Amazon S3 run (ANU-24) | BLOCKED: needs an AWS (or other S3) account; none is available today | main session, when an account exists |
 | 13 | A review "as a user" of what breaks, security included (server, bindings, inputs) | running | Claude Fable (security wording: Codex refuses it) |
-| 14 | Release dry runs: crate `magpiedb`, npm `magpiedb` + platform packages, PyPI `magpiedb`; CI green | running | builder |
+| 14 | Release dry runs: crate `magpiedb`, npm `magpiedb` + platform packages, PyPI `magpiedb`; CI green | DONE (merged 2026-12-04): all pack and install on macOS arm64 (`docs/RELEASE.md`); npm publish stops at the first failure; PyPI publishes only from `v<version>` tags and only after the repo is public with a required reviewer; every Action pinned to a commit. The two release workflows have never run on GitHub (Linux builds unproven): first run with `publish=false` before release day | builder |
+| 14a | How users get `magpie-server`: binaries on GitHub Releases (macOS arm64/x64, Linux x64/arm64) and a Docker image (GHCR); no workflow exists yet | decided by default 2026-12-04 (main session): both; not started | builder |
+| 14b | The test-only cargo features (`pieces-default`, `test-record-blocks`, `test-pieces-by-hand`) must not be visible in the published crate | not started (engine change, after items 1 to 3) | builder |
 | 15 | Docs: quick start, the API, OpenTelemetry setup, S3, limits | merged (`docs/guide/`, every example run); update when items 1 to 8 land | builder |
-| 15a | Disk steps T, I, S, C of F82 (the disk win on both data sets) | design running (Codex); builds start as the gates merge | design, then builders |
+| 15a | Disk close to Quickwit on both data sets (F82): stage 2 (item 6) + C (index blocks at zstd 19) + D (item 7), then the real size of one store measured on both data sets; only the steps of T, I, S needed to be within the bar are built before the launch, the rest after it | changed 2026-12-04 evening (disk bar above); T, I, S part 1 (standalone files) pushed on their branches and paused | builders, then the main session measures |
 | 16 | Publish, repo public, landing page live | waits for "go, publish" from Anurag | Anurag |
 
 ## Can wait until after the launch
 
 - ANU-81 (rare cases and hardening with no known way to fail).
+- Disk steps T, I, S of F82 that are not needed to be close to Quickwit (item 15a): the full 5% win on both data sets.
