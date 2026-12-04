@@ -239,7 +239,15 @@ pub(crate) struct Fuel {
 
 impl Fuel {
     pub(crate) fn new(steps: u64, log: bool) -> Fuel {
-        Fuel { left: AtomicU64::new(steps), spent: AtomicU64::new(0), reads: Default::default(), log: log.then(Mutex::default) }
+        // A test's log has its room from the start (65,536 charges), and it is locked once here: on macOS the
+        // standard Mutex makes its system lock (64 bytes) at its first lock. So the log does not allocate while the
+        // direct path runs (tests/alloc_direct.rs counts what that path allocates).
+        let log = log.then(|| {
+            let l = Mutex::new(Vec::with_capacity(1 << 16));
+            drop(l.lock());
+            l
+        });
+        Fuel { left: AtomicU64::new(steps), spent: AtomicU64::new(0), reads: Default::default(), log }
     }
 
     pub(crate) fn spent(&self) -> u64 {
@@ -292,8 +300,6 @@ impl Tank {
         self.failed
     }
 
-    /// Pays `n` steps of `p` before it runs. False: the fuel cannot pay, nothing is spent, and the primitive must
-    /// not start.
     /// Notes a reservation of `n` bytes in the log of the fuel (when a test keeps one); spends nothing.
     pub(crate) fn note_room(&self, n: usize) {
         if let Some(log) = self.fuel.as_ref().and_then(|f| f.log.as_ref()) {
@@ -301,6 +307,8 @@ impl Tank {
         }
     }
 
+    /// Pays `n` steps of `p` before it runs. False: the fuel cannot pay, nothing is spent, and the primitive must
+    /// not start.
     pub(crate) fn pay(&mut self, p: Prim, n: u64) -> bool {
         let Some(fuel) = &self.fuel else { return true };
         if self.have < n {

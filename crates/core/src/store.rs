@@ -1055,6 +1055,11 @@ pub mod testing {
     pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
         fuel_log_all(store).into_iter().filter(|(p, _)| p != "Room").collect()
     }
+    thread_local! {
+        /// True while this thread runs the direct path of a segment (narrow.rs `choose_and_test`): a counting
+        /// allocator of a test reads it to see what the direct path allocates (B1 of the reviews of 2026-12-03).
+        pub static IN_DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
     /// The log of the last call with its reservations too (`Room`, bytes, not a charge), in order.
     pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {
         let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();

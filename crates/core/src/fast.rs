@@ -1312,13 +1312,25 @@ impl FastWeight {
     /// it runs (RUN, STEP, the binary searches). None: no room, or no fuel.
     pub(crate) fn holds(&self, w: &mut DWork, id: &str, hour: i64, runs: &[u64], anchor: usize) -> tantivy::Result<Option<bool>> {
         use crate::prim::{search, Prim};
-        let key = (id.to_string(), hour);
-        if !w.maps.contains_key(&key) {
-            let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
-            if !self.map_room(w, |w| (w.maps.len(), w.maps.capacity()), size_of::<((String, i64), Arc<Vec<OwnRun>>)>()) || !self.work_room(w, key.0.capacity()) {
+        // The key of the trace hour in the work's own buffer, which grows only after its room is reserved (the
+        // re-review of 2026-12-03: a copy of the id was made for each call before any reservation); each map keeps
+        // its own copy, reserved before it is made.
+        if w.key.capacity() < id.len() {
+            if !self.work_room(w, id.len() - w.key.capacity()) {
                 return Ok(None);
             }
-            w.maps.insert(key.clone(), Arc::new(map));
+            let more = id.len() - w.key.len();
+            w.key.reserve_exact(more);
+        }
+        w.key.clear();
+        w.key.push_str(id);
+        let key = (std::mem::take(&mut w.key), hour);
+        if !w.maps.contains_key(&key) {
+            let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
+            if !self.map_room(w, |w| (w.maps.len(), w.maps.capacity()), size_of::<((String, i64), Arc<Vec<OwnRun>>)>()) || !self.work_room(w, id.len()) {
+                return Ok(None);
+            }
+            w.maps.insert((id.to_string(), hour), Arc::new(map));
         }
         let map = w.maps[&key].clone();
         // The index holds the places of ONE word: its key is the trace hour AND that word (A1 of the review of
@@ -1326,12 +1338,13 @@ impl FastWeight {
         let akey = (key.0, key.1, self.part.of[anchor] as u16);
         if !w.anchors.contains_key(&akey) {
             let Some(index) = self.anchor_index(w, &map, self.part.of[anchor])? else { return Ok(None) };
-            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64, u16), Arc<Vec<(u64, u32)>>)>()) || !self.work_room(w, akey.0.capacity()) {
+            if !self.map_room(w, |w| (w.anchors.len(), w.anchors.capacity()), size_of::<((String, i64, u16), Arc<Vec<(u64, u32)>>)>()) || !self.work_room(w, id.len()) {
                 return Ok(None);
             }
-            w.anchors.insert(akey.clone(), Arc::new(index));
+            w.anchors.insert((id.to_string(), hour, akey.2), Arc::new(index));
         }
         let index = w.anchors[&akey].clone();
+        w.key = akey.0;
         let o_star = self.part.words[anchor].0 as i64;
         for (ri, v) in runs.iter().enumerate() {
             let run = cut::run_of(*v);
@@ -1709,11 +1722,13 @@ pub(crate) struct DWork {
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
     cursors: HashMap<(u32, u8, u16), Option<crate::prim::Cursor>>,
+    /// The key of the trace hour being looked up (reused; it grows only after its room is reserved).
+    key: String,
 }
 
 impl DWork {
     pub(crate) fn new(meter: Meter) -> DWork {
-        DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new() }
+        DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new(), key: String::new() }
     }
 
     /// What its containers allocated: the tables of the maps and the lists in them.
@@ -1728,6 +1743,7 @@ impl DWork {
             + self.places.values().map(|v| v.capacity() * 4).sum::<usize>()
             + table(self.cursors.capacity(), size_of::<((u32, u8, u16), Option<crate::prim::Cursor>)>())
             + self.cursors.len() * CURSOR_BYTES
+            + self.key.capacity()
     }
 }
 
@@ -1763,6 +1779,8 @@ pub(crate) struct Look {
     /// For a test: the codec of the values (0 bit-packed, 1 linear, 2 blockwise-linear) and the cardinality.
     pub(crate) codec: u8,
     pub(crate) cardinality: u8,
+    /// The number of values (`ColumnStats::num_rows` of the values, what `values.num_vals()` gives once open).
+    pub(crate) rows: u64,
 }
 
 fn vint(b: &[u8], at: &mut usize) -> Option<u64> {
@@ -1782,8 +1800,8 @@ fn vint(b: &[u8], at: &mut usize) -> Option<u64> {
 }
 
 /// u64 values at `at..end` of a column: a codec byte, then `ColumnStats` (min, gcd, amplitude, rows). The bytes and
-/// the work of their open, and the codec. None: a codec this does not know.
-fn values_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> std::io::Result<Option<(usize, u64, u8)>> {
+/// the work of their open, the codec and the number of values. None: a codec this does not know.
+fn values_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> std::io::Result<Option<(usize, u64, u8, u64)>> {
     if at >= end {
         return Ok(None);
     }
@@ -1792,12 +1810,12 @@ fn values_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> std
     let mut i = 1;
     let (Some(_), Some(_), Some(_), Some(rows)) = (vint(b, &mut i), vint(b, &mut i), vint(b, &mut i), vint(b, &mut i)) else { return Ok(None) };
     Ok(match b[0] {
-        0 | 1 => Some((0, 16, b[0])),
+        0 | 1 => Some((0, 16, b[0], rows)),
         // The open of a blockwise-linear column decodes for each block a line (two VInts) and a bit width, then walks
         // the blocks again (`blockwise_linear.rs`, `load`): 4 steps a block (B3 of the review of 2026-12-03: 1 before).
         2 => {
             let blocks = rows.div_ceil(512);
-            Some((2 * blocks as usize * BLOCK_BYTES, 16 + 4 * blocks, 2))
+            Some((2 * blocks as usize * BLOCK_BYTES, 16 + 4 * blocks, 2, rows))
         }
         _ => None,
     })
@@ -1820,7 +1838,7 @@ fn optional_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> s
 pub(crate) fn look_column(ff: &tantivy::fastfield::FastFieldReaders, name: &str) -> tantivy::Result<Option<Look>> {
     use tantivy::columnar::ColumnType;
     let Some(h) = ff.dynamic_column_handles(name)?.into_iter().find(|h| matches!(h.column_type(), ColumnType::U64 | ColumnType::I64)) else {
-        return Ok(Some(Look { handle: None, bytes: READER_BYTES, work: 1, codec: 255, cardinality: 255 }));
+        return Ok(Some(Look { handle: None, bytes: READER_BYTES, work: 1, codec: 255, cardinality: 255, rows: 0 }));
     };
     // The format version is not public: only format 2 (every store of schema 12, D211) is accepted.
     if !format!("{h:?}").contains("format_version: V2") {
@@ -1851,14 +1869,14 @@ pub(crate) fn look_column(ff: &tantivy::fastfield::FastFieldReaders, name: &str)
                 return Ok(None);
             }
             match (optional_cost(fs, 1, 1 + ol)?, values_cost(fs, 1 + ol, idx - 4)?) {
-                (Some((ob, ow)), Some((sb, sw, _))) => Some((ob + sb, ow + sw)),
+                (Some((ob, ow)), Some((sb, sw, ..))) => Some((ob + sb, ow + sw)),
                 _ => None,
             }
         }
         _ => None,
     };
-    let (Some((ib, iw)), Some((vb, vw, codec))) = (index, values_cost(fs, idx, n - 4)?) else { return Ok(None) };
-    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))
+    let (Some((ib, iw)), Some((vb, vw, codec, rows))) = (index, values_cost(fs, idx, n - 4)?) else { return Ok(None) };
+    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card, rows }))
 }
 
 /// The open of a looked-at column, from its kept handle.
@@ -1955,7 +1973,7 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
             state.count(N_COL_OPENS, 7);
             let ff = seg.fast_fields();
             let names = kept_names();
-            let looks: Vec<Look> = names.iter().map(|_| Look { handle: None, bytes: 0, work: 0, codec: 255, cardinality: 255 }).collect();
+            let looks: Vec<Look> = names.iter().map(|_| Look { handle: None, bytes: 0, work: 0, codec: 255, cardinality: 255, rows: 0 }).collect();
             Arc::new(open_cols(ff, &looks, &names, None, 0)?)
         }
         None => return Ok(None),
@@ -1964,13 +1982,43 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
     Ok(Some(c))
 }
 
-/// "A text of the segment has a recipe in field `which`": from the kept columns when they are there (a PEEK: nothing
-/// is made, so a store with no pieces never makes a part), else from the column for this check only, as gate 4 did.
-pub(crate) fn has_recipe(state: &ReaderState, seg: &SegmentReader, which: usize) -> tantivy::Result<bool> {
-    if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {
-        return Ok(c.r[which].values.num_vals() > 0);
+/// The call's pins of kept columns and positions files get room for every segment of its searcher once, before the
+/// direct path of a segment runs (bookkeeping of the call: a few words for each segment, not in a budget).
+pub(crate) fn pin_room(ask: &Ask, segments: usize) {
+    let mut cols = lock(&ask.cols);
+    if cols.capacity() < segments {
+        let more = segments - cols.len();
+        cols.reserve(more);
     }
-    Ok(seg.fast_fields().u64(f::PIECE_COLUMNS[4 + which])?.values.num_vals() > 0)
+    drop(cols);
+    let mut pos = lock(&ask.pos);
+    if pos.capacity() < segments {
+        let more = segments - pos.len();
+        pos.reserve(more);
+    }
+}
+
+/// "A text of the segment has a recipe in field `which`": from the kept columns when they are there (a PEEK: nothing
+/// is made, so a store with no pieces never makes a part). Else (a COLD segment) from the HEADER of the recipe
+/// column, paid from `tank` before it is read (the re-review of 2026-12-03, MAJOR 2: the column was found and opened
+/// before any charge): a DIRECTORY charge for its name, then the preflight's reads of its headers (as `look_all`);
+/// the column is not opened (its count of values is in the header). A layout the preflight declines: a free tank
+/// (the whole answer) opens the column for this check only, as gate 4 did; a metered one does not know.
+/// Ok(None): no fuel (the tank failed), or a declined layout on a metered tank.
+pub(crate) fn has_recipe(state: &ReaderState, seg: &SegmentReader, which: usize, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<bool>> {
+    if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {
+        return Ok(Some(c.r[which].values.num_vals() > 0));
+    }
+    let name = f::PIECE_COLUMNS[4 + which];
+    if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {
+        return Ok(None);
+    }
+    tank.read(crate::prim::READ_DIRECTORY);
+    Ok(match look_column(seg.fast_fields(), name)? {
+        Some(l) => Some(l.handle.is_some() && l.rows > 0),
+        None if !tank.metered() => Some(seg.fast_fields().u64(name)?.values.num_vals() > 0),
+        None => None,
+    })
 }
 
 /// The positions files of the two text fields of a segment, kept (D195): an OPTIONAL slice for each field (a segment
@@ -2032,9 +2080,13 @@ fn grow_meter(fw: &FastWeight, m: &mut Meter, n: usize) -> bool {
         0 => DIRECT_BUDGET,
         n => n,
     };
-    m.tank.note_room(n);
     let hook = admission(fw.reader(), 0);
-    admit(&fw.part.ask.direct, limit, n, hook.as_deref(), || fw.reader().grow(&mut m.lease, n)) == Admit::Yes
+    let yes = admit(&fw.part.ask.direct, limit, n, hook.as_deref(), || fw.reader().grow(&mut m.lease, n)) == Admit::Yes;
+    // The log notes a GRANTED reservation only (a refused one reserves nothing).
+    if yes {
+        m.tank.note_room(n);
+    }
+    yes
 }
 
 /// Room for `more` entries in `v` for a meter: its new capacity reserved before it grows, and the moves paid (GROW).
