@@ -9,7 +9,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 - **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)).
 - **One writer per folder.** Only one process may write to a store at a time. A second one is refused. With many app instances, they all send to one server: that server is the writer.
 - **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
-- **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. A `kill -9` loses no accepted write either ([Durability](#durability)).
+- **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
 - **Containers:** a `Dockerfile` is in the repo root. The image is not published, and the Docker, Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
 

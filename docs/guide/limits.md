@@ -65,7 +65,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 ## Libraries (Rust, Node, Python)
 
 - **Not published** on crates.io, npm or PyPI yet: build from the repo. (`docs/LAUNCH.md`, item 14.)
-- **Platforms.** CI runs on Linux (Ubuntu) on every push, and on macOS when it is started by hand (`.github/workflows/ci.yml`). Windows is not tested.
+- **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`); every change is tested on a Mac before it is merged (`AGENTS.md`). Windows is not tested.
 - **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
 - **The Mastra adapter** (`bindings/mastra`) is private and will not be published. Use OpenTelemetry from Mastra instead ([opentelemetry.md](opentelemetry.md)).
 

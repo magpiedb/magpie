@@ -9,7 +9,7 @@ Both use the same engine and the same store: one folder of files.
 
 Magpie is not on crates.io, npm or PyPI yet. You build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
 
-Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`). The log of that run is in the commit that added this page.
+Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`).
 
 ## 1. Build
 
@@ -38,7 +38,7 @@ magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask pol
 
 - `./traces` is the store: one folder that holds all the data. The server makes it.
 - Port 4318 takes OTLP over HTTP and the query API. Port 4317 takes OTLP over gRPC.
-- With no API keys, the server listens on `127.0.0.1` only. To open it to other machines, read [operations.md](operations.md).
+- By default the server listens on `127.0.0.1` only, and has no API keys. Before you open it to other machines, read [operations.md](operations.md).
 - The server also serves a read-only viewer at `http://127.0.0.1:4318/`.
 - Ctrl-C stops the server. It closes the store. The data stays in `./traces`.
 
@@ -244,7 +244,7 @@ cd ..
 1 span with the phrase; failed tool calls in 1 trace: trace-1
 ```
 
-The first build of the app compiles the engine (some minutes). The Rust API has docs on every public item: `cargo doc -p magpiedb --open` in this repo.
+The first build of the app compiles the engine (some minutes). The docs of the Rust API: `cargo doc -p magpiedb --open` in this repo.
 
 ## Next
 
