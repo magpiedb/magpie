@@ -197,8 +197,12 @@ fn shapes() -> Vec<Shape> {
     let one_big = vec![vec![sp("t", "big", 1_000, &big, ""), sp("t", "p", 1_100, &format!("{big}{}", words("p", 20)), "")]];
     // The same trace written in 12 commits: 12 segments (or fewer after merges) hold it, each with its columns.
     let spread: Vec<Vec<Span>> = chat("t", 1_000, 24, 120).chunks(2).map(<[Span]>::to_vec).collect();
+    // 40 texts of 200 KB of words that do not repeat (own pieces, stored): 8 MB, blocks of 1 MiB one after another
+    // in one segment (a read unpacks a new block while the reader's cached one is still held).
+    let own: Vec<Span> = (0..40).map(|i| sp("t", &format!("o{i:02}"), 1_000 + i, &words(&format!("o{i}x"), 20_000), "")).collect();
     vec![
         Shape { name: "chat of 40 calls", commits: vec![chat40] },
+        Shape { name: "40 texts of 200 KB", commits: vec![own] },
         Shape { name: "one big text", commits: one_big },
         Shape { name: "12 commits", commits: spread },
     ]
@@ -261,7 +265,7 @@ fn a_load_never_holds_more_than_it_reserved() -> Result<()> {
     Ok(())
 }
 
-/// Every budget from 192 KiB up, in steps of 2 KiB, until a load is admitted, then the budget it reserved, one byte
+/// Budgets from 192 KiB up, in steps of 2 KiB or 1/32 of the budget, until a load is admitted, then the budget it reserved, one byte
 /// less, and one byte more: a load is refused at the step that would pass its budget (the open, the first pass, the
 /// second pass, the identities), in that order as the budget grows; a refusal before the identities reads no
 /// document; some budget is refused in the first pass; the budget a load reserved admits it again, one byte less
@@ -272,7 +276,8 @@ fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
     for (k, shape) in shapes().iter().enumerate() {
         let d = make(&format!("sweep-{k}"), shape)?;
         let (mut last_phase, mut first_pass, mut admitted) = (0u64, false, None);
-        for budget in (192usize << 10..8 << 20).step_by(2 << 10) {
+        let mut budget = 192usize << 10;
+        while budget < 32 << 20 {
             let (r, seen, _) = measured(&d, budget)?;
             assert!(seen.over <= 0 && r.reserved_peak <= budget, "{} under {budget}: {r:?} {seen:?}", shape.name);
             if r.outcome == "loaded" {
@@ -284,8 +289,9 @@ fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
             assert!(r.phase >= 4 || r.docs == 0, "{} under {budget}: a refusal before the identities read {} documents", shape.name, r.docs);
             first_pass |= r.phase == 2;
             last_phase = r.phase;
+            budget += (2 << 10).max(budget / 32);
         }
-        let reserved = admitted.unwrap_or_else(|| panic!("{}: no budget under 8 MiB admits it", shape.name));
+        let reserved = admitted.unwrap_or_else(|| panic!("{}: no budget under 32 MiB admits it", shape.name));
         for (budget, want) in [(reserved - 1, "limit"), (reserved, "loaded"), (reserved + 1, "loaded")] {
             let (r, seen, _) = measured(&d, budget)?;
             assert_eq!(r.outcome, want, "{} under {budget} (it reserved {reserved})", shape.name);

@@ -54,9 +54,15 @@ fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
 
-/// An `Arc` (or `Box`) of a reader struct of the columnar crate: the largest of them is 144 bytes with its header
-/// (`Dictionary`); every other is under 128.
-const ARC: usize = 160;
+/// The one `Arc` of the values of a column: the codec's reader inside its monotonic mapping (tantivy-columnar
+/// `column_values/u64_based/mod.rs` 124-136, `bitpacked.rs` 170-190, `monotonic_column.rs` 43-49): 96 bytes
+/// (bitpacked, blockwise linear) or 112 (linear) with its header, rounded up.
+const VALUES_ARC: usize = 128;
+
+/// The `Arc`s of a column of strings (tantivy-columnar `column/serialize.rs` 130-144, tantivy-sstable `dictionary.rs`
+/// 312-313, `index/v3.rs` `load`): of its bytes (48), of the FST of its index (80; none when it has one block), of the
+/// `Dictionary` (136, or 144 with no niche in its index's enum).
+const STR_ARCS: usize = 48 + 80 + 144;
 
 /// The optional index of a column (tantivy-columnar `column_index/optional_index/mod.rs` `open_optional_index`,
 /// `deserialize_optional_index_block_metadatas`): the last 2 bytes are the count `n` of blocks with a value, a VInt
@@ -82,7 +88,8 @@ fn optional(o: &[u8]) -> Option<usize> {
 /// byte for the codec, then `ColumnStats` (`stats.rs`: VInts min, gcd, amplitude / gcd, rows). Bitpacked (0) and
 /// linear (1): one `Arc` of their reader. Blockwise linear (2, `blockwise_linear.rs` `load`): the `Block`s (40 bytes)
 /// of 512 rows each, read from the footer (its length: the last 4 bytes; at least 3 bytes a block), collected into a
-/// list that grows from 4 by doubling, made a box, then an `Arc<[Block]>`: at most 40 * (cap + 2 * blocks) bytes.
+/// list that grows from 4 by doubling, made a box, then an `Arc<[Block]>`: at most 40 * (cap + 2 * blocks) bytes. And
+/// the `Arc` of the reader (`VALUES_ARC`).
 fn values(v: &[u8]) -> Option<usize> {
     let (&codec, mut rest) = v.split_first()?;
     let _min = vint(&mut rest)?;
@@ -90,12 +97,12 @@ fn values(v: &[u8]) -> Option<usize> {
     let _amplitude = vint(&mut rest)?;
     let rows = vint(&mut rest)? as u32 as usize;
     match codec {
-        0 | 1 => Some(2 * ARC),
+        0 | 1 => Some(VALUES_ARC),
         2 => {
             let footer = u32_at(v, v.len().checked_sub(4)?)? as usize;
             let blocks = rows.div_ceil(512).min(footer / 3);
             let cap = blocks.next_power_of_two().max(4);
-            Some(2 * ARC + 40 * (cap + 2 * blocks) + 32)
+            Some(VALUES_ARC + 40 * (cap + 2 * blocks) + 32)
         }
         _ => None,
     }
@@ -120,7 +127,7 @@ fn numbers(b: &[u8]) -> Option<usize> {
         }
         _ => return None,
     };
-    Some(index + values(vals)? + ARC)
+    Some(index + values(vals)?)
 }
 
 /// A column of strings (`column/serialize.rs` `open_column_bytes`): the length of its dictionary (an sstable) in the
@@ -128,7 +135,7 @@ fn numbers(b: &[u8]) -> Option<usize> {
 /// (tantivy-sstable `dictionary.rs` `open`, `sstable_index_format` / `index/mod.rs`): its last 20 bytes are the
 /// offset of its index, the count of terms and the version; version 3 only (`v3.rs`: an `Arc` of the FST of the
 /// blocks, none when it has one block; version 2 decodes its whole index: refused). An `Arc` of the bytes, of the FST
-/// and of the `Dictionary`.
+/// and of the `Dictionary` (`STR_ARCS`).
 fn strings(b: &[u8]) -> Option<usize> {
     let end = b.len().checked_sub(4)?;
     let dl = u32_at(b, end)? as usize;
@@ -137,7 +144,7 @@ fn strings(b: &[u8]) -> Option<usize> {
     if version != 3 {
         return None;
     }
-    Some(3 * ARC + numbers(b.get(dl..end)?)?)
+    Some(STR_ARCS + numbers(b.get(dl..end)?)?)
 }
 
 /// The bytes that opening the column of `handle` allocates (and holds while it is open), or `None` for a layout this
