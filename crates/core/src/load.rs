@@ -359,11 +359,12 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     // The most that any check below asked for (`Loaded::peak`).
     let mut most = 0usize;
     let mut hours: HashMap<i64, (usize, usize)> = HashMap::new();
-    // Room for one string of `MAX_TERM` bytes, reserved in `look`: a longer one grows it, and the load is refused.
-    let mut buf = String::with_capacity(preflight::MAX_TERM);
     if !st.room(look) {
         return Ok(Err(Refused::Limit));
     }
+    // Room for one string of `MAX_TERM` bytes (reserved in `look`, above): a longer one grows it, and the load is
+    // refused.
+    let mut buf = String::with_capacity(preflight::MAX_TERM);
     for sg in &segs {
         let refused = each_live(s, fs, sg.ord, trace_id, |doc| {
             work.visited += 1;
