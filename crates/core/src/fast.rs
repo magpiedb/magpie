@@ -223,7 +223,15 @@ pub(crate) struct ReaderState {
     /// 2026-12-03). `admit_on` is read first, so a store with no hook pays one relaxed load.
     pub admit_on: std::sync::atomic::AtomicBool,
     pub admit: Mutex<Option<Arc<Admission>>>,
+    /// The answers of the check "a segment has a recipe in field w" (`has_recipe`), kept: a segment never changes,
+    /// and the cold check (a DIRECTORY charge for each field) paid on every call for each segment with no recipe
+    /// used up the fuel of a call on a store of many segments (the suites of 2026-12-04, `model_rebuild` seed
+    /// 7022). Bookkeeping, not in the budget: pruned with the parts (`prune`), and emptied at `RECIPE_MEMO` entries.
+    recipes: Mutex<HashMap<(SegmentId, u8), bool>>,
 }
+
+/// The most answers of the check of the recipes that the reader state keeps (2 for each segment).
+const RECIPE_MEMO: usize = 4_096;
 
 /// The hook of `testing::admission` for one request count (`which`: 0 the direct count, 1 the search count): the
 /// first `parties` admissions wait for each other (at most 5 s) between the read of the count and its change, and
@@ -461,6 +469,8 @@ impl ReaderState {
         let ids: Vec<SegmentId> = searcher.segment_readers().iter().map(|s| s.segment_id()).collect();
         let mut c = lock(&self.cache);
         c.map.retain(|(seg, _), slot| ids.contains(seg) || !matches!(slot, Slot::Ready(p, ..) if Arc::strong_count(p) == 1));
+        drop(c);
+        lock(&self.recipes).retain(|(seg, _), _| ids.contains(seg));
     }
 }
 
@@ -2015,21 +2025,34 @@ pub(crate) fn pin_room(ask: &Ask, segments: usize) {
 /// before any charge): a DIRECTORY charge for its name, then the preflight's reads of its headers (as `look_all`);
 /// the column is not opened (its count of values is in the header). A layout the preflight declines: a free tank
 /// (the whole answer) opens the column for this check only, as gate 4 did; a metered one does not know.
-/// Ok(None): no fuel (the tank failed), or a declined layout on a metered tank.
+/// Ok(None): no fuel (the tank failed), or a declined layout on a metered tank. An answer is kept in the reader
+/// state (`recipes`): the check is paid once for a segment and field, not on every call.
 pub(crate) fn has_recipe(state: &ReaderState, seg: &SegmentReader, which: usize, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<bool>> {
     if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {
         return Ok(Some(c.r[which].values.num_vals() > 0));
+    }
+    let key = (seg.segment_id(), which as u8);
+    if let Some(known) = lock(&state.recipes).get(&key) {
+        return Ok(Some(*known));
     }
     let name = f::PIECE_COLUMNS[4 + which];
     if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {
         return Ok(None);
     }
     tank.read(crate::prim::READ_DIRECTORY);
-    Ok(match look_column(seg.fast_fields(), name)? {
+    let known = match look_column(seg.fast_fields(), name)? {
         Some(l) => Some(l.handle.is_some() && l.rows > 0),
         None if !tank.metered() => Some(seg.fast_fields().u64(name)?.values.num_vals() > 0),
         None => None,
-    })
+    };
+    if let Some(k) = known {
+        let mut memo = lock(&state.recipes);
+        if memo.len() >= RECIPE_MEMO {
+            memo.clear();
+        }
+        memo.insert(key, k);
+    }
+    Ok(known)
 }
 
 /// The positions files of the two text fields of a segment, kept (D195): an OPTIONAL slice for each field (a segment

@@ -14,7 +14,8 @@ use magpiedb::*;
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 
-/// The reads of the span folder's `.fast` files while `ON`, and their bytes. The counters are of the process: this file has one test.
+/// The reads of the span folder's `.fast` files while `ON`, and their bytes (only the stores of the first test are
+/// opened through the counting Directory).
 static ON: AtomicBool = AtomicBool::new(false);
 static READS: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -170,6 +171,59 @@ fn a_cold_recipe_check_reads_nothing_before_its_charge() -> Result<()> {
     assert!(charged > 0 && stopped > 0, "the sweep paid for the directory at some fuel ({charged}) and stopped at some ({stopped})");
     assert!(bad.is_empty(), "{} cases, the first:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
     off.close()?;
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}
+
+/// The check of the recipes is paid ONCE for a segment, not on every call (the suites after the fix above:
+/// `model_rebuild` seed 7022, a store of many small segments, ran out of fuel on Direct: the check costs a DIRECTORY
+/// charge, 16,352 steps, for each field of each segment with no recipe, on every call). A segment never changes, so
+/// the reader state keeps its answer. Three segments with no recipe (written with pieces off) and one with a
+/// pointer; with a trace key nothing else of a warm call looks a column up: the second call pays no DIRECTORY.
+#[test]
+fn the_check_of_the_recipes_is_paid_once_for_a_segment() -> Result<()> {
+    let dirs = [dir("once-on"), dir("once-off")];
+    let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+    let mut stores = Vec::new();
+    for (d, pieces) in dirs.iter().zip([true, false]) {
+        let st = Store::open(d, Options { pieces: false, ..opts.clone() })?;
+        for i in 0..3 {
+            st.write(vec![Span::new("plain", &format!("seed{i}"), "gen", i)])?;
+            st.commit()?;
+        }
+        st.close()?;
+        let st = Store::open(d, Options { pieces, ..opts.clone() })?;
+        let history: String = (0..600).map(|i| format!("chatword{i} ")).collect();
+        let mut a = Span::new("chat", "c0", "gen", 1_000);
+        a.input = history.clone();
+        let mut b = Span::new("chat", "c1", "gen", 1_001);
+        b.input = format!("{history}new words");
+        let mut c = Span::new("plain", "long", "gen", 1_002);
+        c.input = "alpha beta".into();
+        st.write(vec![a, b, c])?;
+        st.commit()?;
+        stores.push(st);
+    }
+    let (on, off) = (&stores[0], &stores[1]);
+    let n = on.segments()?.iter().filter(|s| s.index == "spans").count();
+    assert_eq!(n, 4, "three segments with no recipe and one with");
+    assert!(testing::pieces_of(on)?.iter().any(|p| p.span_id == "c1" && p.texts[0].has_recipe), "the chat points");
+    let f = Filter { trace_id: Some("plain".into()), text: Some(Text::phrase("alpha beta")), ..Default::default() };
+    let want = off.count(&f)?;
+    let mut looks = Vec::new();
+    for call in 0..3 {
+        testing::log_fuel(on, true);
+        assert_eq!(on.count(&f)?, want, "call {call}");
+        looks.push(testing::fuel_log(on).iter().filter(|(p, _)| p == "Directory").count());
+        testing::log_fuel(on, false);
+    }
+    assert!(looks[0] >= 6, "the first call checks the three segments with no recipe, both fields: {looks:?}");
+    assert_eq!(&looks[1..], &[0, 0], "a later call looks no column up: {looks:?}");
+    for st in stores {
+        st.close()?;
+    }
     for d in dirs {
         std::fs::remove_dir_all(d)?;
     }
