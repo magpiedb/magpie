@@ -29,6 +29,7 @@ mod load;
 mod mask;
 mod merge;
 mod owners;
+mod packed;
 mod plan;
 mod percentile;
 mod prices;
@@ -147,6 +148,18 @@ pub mod internals {
     /// value is dropped; `Store::open` takes it by itself.
     pub fn writer_lock(dir: &std::path::Path) -> crate::Result<impl Sized> {
         crate::store::WriterLock::acquire(dir)
+    }
+
+    /// One index folder of a store (the store folder, or its `traces/`) as a Tantivy index, through the folder that
+    /// reads and writes its packed `.idx` and `.pos` files (packed.rs, D-s2-1), with the store's tokenizer. For tests
+    /// and tools of this repo that look into the files: `tantivy::Index::open_in_dir` on a store folder reads the
+    /// packed bytes as Tantivy's and fails. It does not take the writer lock and asks no door: a caller that writes
+    /// (a merge) holds `writer_lock` first and opens only a store of this build.
+    pub fn open_index(dir: impl AsRef<std::path::Path>) -> crate::Result<tantivy::Index> {
+        let folder = tantivy::directory::MmapDirectory::open(dir.as_ref()).map_err(tantivy::TantivyError::from)?;
+        let index = tantivy::Index::open(crate::packed::Packed::new(folder, &crate::packed::Cache::new(crate::packed::CACHE_BYTES)))?;
+        index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
+        Ok(index)
     }
 
     /// The schema of both indexes of a store, with every field. The bench puts its own fields after these (and

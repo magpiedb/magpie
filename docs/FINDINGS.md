@@ -5517,3 +5517,96 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F-stage2 (number at merge). Schema 14: the postings and positions files are packed in blocks of 16 KiB; `small` 9.1% and `real-wildchat` 8.3% smaller, every checked answer the same, the speed NOT measured
+
+**Status: BUILT, the speed OPEN.** Date: 2026-12-04. Base: `main` at `5feeb1e`. Decisions D-s2-1 to D-s2-9. The disk plan's stage 2 (`/tmp/magpie-disk-beat-plan.md`), after the offline probe (`/tmp/magpie-disk-research/magpie-disk-stage2-probe.md`, verdict GO WITH LIMITS). No timed benchmark was run (a shared machine, load 7 to 24): the speed gate of D-s2-8 is for the main session on a quiet machine, with the commands below.
+
+**In plain words.** Tantivy's word lists (`.idx`: which spans have a word) and word places (`.pos`) are now kept on disk in blocks of 16 KiB, each packed with zstd level 1, with a checksum for each block and a table at the end of the file. Tantivy still sees its own bytes: a folder type of ours (`packed::Packed`) packs when Tantivy writes and unpacks when it reads. Every other file is as before. A store of the format before (12) is refused at the door, as every format change is (no release yet).
+
+### 1. The layout (version 1, little endian)
+
+| part | bytes | what |
+|---|---|---|
+| head | 16 | `MAGPIEPK`, version 1, block size 16,384 |
+| blocks | the stored lengths | one after another from byte 16; every block but the last holds 16,384 logical bytes |
+| table | 12 per block | kind (0 raw, 1 zstd), stored length, CRC-32 of the logical block |
+| tail | 52 | logical length, blocks, block bytes, CRC-32 of the table, block size, zstd level of the writer, version, CRC-32 of the tail, `MAGPIEPE` |
+
+A block is zstd only when that saves more than 24 bytes. The open of a file reads the tail and the table (one request on S3); the head is checked with the first read of block 0. A cache of 16 MiB per store keeps unpacked blocks (least recently used out first, counted in bytes); a read longer than 4 MiB and every read of a merge thread keep nothing (a merge thread keeps its last block only). Details: `crates/core/docs/agent-storage.md`, "Packed index files".
+
+### 2. Bytes (file lengths, pieces on, `zstd9-b1048576`)
+
+Loaded by `magpie-bench ingest` with `MAGPIE_BENCH_PIECES=1`, the build of `main` (`5feeb1e`) and the build of this change, one after another; measured by `results/stage2/bytes.py`. Raw file: `results/stage2/bytes-small-real-wildchat.json`. Both loads of a data set have the same segments (3 + 3 on `small`, 7 + 6 on `real-wildchat`) and the same span count (809,982; 454,445).
+
+| data set | `main` (schema 12) | schema 13 | saved | |
+|---|---:|---:|---:|---:|
+| `small`, both indexes | 514,415,640 | 467,835,336 | 46,580,304 | 9.05% |
+| `real-wildchat`, both indexes | 578,932,804 | 530,601,850 | 48,330,954 | 8.35% |
+
+Per kind of file (both indexes; `.term`, `.fast`, `.store`, `.fieldnorm`, `.del` and the meta files are not changed by this format: their small differences are of the two loads, see below):
+
+| data set | kind | `main` | schema 13 on disk | schema 13 logical | raw / zstd blocks | head, table and tail |
+|---|---|---:|---:|---:|---:|---:|
+| `small` | `.idx` | 178,882,455 | 137,003,079 | 178,883,023 | 4 / 10,917 | 131,436 |
+| `small` | `.pos` | 76,405,926 | 71,715,064 | 76,405,926 | 0 / 4,667 | 56,388 |
+| `real-wildchat` | `.idx` | 127,924,231 | 92,486,243 | 127,923,281 | 2 / 7,811 | 94,588 |
+| `real-wildchat` | `.pos` | 133,158,772 | 120,265,835 | 133,158,772 | 0 / 8,136 | 98,464 |
+
+The probe projected 46,380,788 and 48,134,847 bytes; measured 46,580,304 and 48,330,954 (its table had 24 bytes per block, this one 12). Inside the stores of schema 13 the exact saving of the packed files (logical minus on disk) is 46,570,806 on `small` and 48,329,975 on `real-wildchat`.
+
+**The logical bytes are Tantivy's bytes.** A third reader of the layout, in Python (`results/stage2/logical.py`: `compression.zstd`, every check of the layout), unpacked every `.idx` and `.pos` file of the two schema-13 stores and hashed them: every file of the SPAN index is byte for byte a file of the `main` store (`small` 3 of 3 `.idx` and 3 of 3 `.pos`; `real-wildchat` 7 of 7 and 7 of 7), and so are the traces `.pos` files. The traces `.idx` files are not; neither are the traces `.term`, `.fast` and `.store`, which this format does not change: two loads of the same data give other traces files (the same segment sizes and deletes), not a fault of the packing.
+
+### 3. Same answers
+
+- Q1 to Q8 of the bench on both schema-13 stores above (`magpie-bench query`, `MAGPIE_BENCH_RUNS=1`): 8 of 8 right on `small` and on `real-wildchat`.
+- The release fixtures made again (D-s2-7): `expected.jsonl` and `expected-traces.jsonl` of `v13-clean` and `v13-damaged` are byte for byte those of `v12-*`.
+- The suites, `bench/magpie/run.sh dev zstd9-b1048576` (also `PIECES=1` and `live`) and the crash tests: section 6.
+
+### 4. Tests, each seen to fail first
+
+`crates/core/tests/packed.rs` was run on `main` (`5feeb1e`, the new test file copied in, `zstd` added to its dev-dependencies for its reader; the two tests that call new functions left out; logs `/tmp/magpie-s2/red-on-main*.log`, not results):
+
+| Test | On `main` | Now |
+|---|---|---|
+| `every_postings_file_is_packed_and_reads_back` (every `.idx`/`.pos` of a store after 12 commits and merges, read by the test's own reader of the layout, the logical bytes a whole Tantivy file with its own checksum; answers through a writer, a read-only open and `open_on`; `disk_bytes` of `open_on` counts bytes on disk; the merges ran on Tantivy's merge threads) | FAILED: `...idx: not a packed file of the layout: head` (the answers before it were right) | passes |
+| `a_replay_writes_packed_files` (a crash copy with 600 spans only in the log; the open applies them again) | FAILED: the same | passes |
+| `damage_is_an_error_never_another_answer` (one bit at 9 places of the largest `.idx`, and a cut of one byte; 1,205 queries each: every word alone, every word with a partner word, 5 phrases; writer and read-only) | FAILED: `byte 108166 of 216333, read_only true: another answer` (and 3 more): main gives a WRONG ANSWER with no error | passes: every damage is an error that names the file, or the answer of the data |
+| `a_store_of_schema_12_is_refused_and_not_changed` | not a test of `main` (its own format) | passes: every way to open refuses a store of plain files with 12 in its record and payloads, names both numbers, changes no byte; a store with 13 and plain files is refused at its first read |
+| `a_merge_through_open_index_writes_packed_files`, `the_cache_of_a_store_keeps_its_budget` | use new functions (not built on `main`); shown red by planted bugs | pass |
+
+`src/packed.rs` has 7 unit tests of the layout alone: every range (empty, first and last byte, both sides of every block edge, across several blocks, the last short block, the whole file) of files of 0 to 7 blocks + 4,095 bytes, written in chunks of 1 byte to 1 MiB with a flush after each; only `.idx` and `.pos` packed; 103 damages (head, table, tail, every block raw and zstd at three places, cuts, a byte more, kinds swapped and lengths moved with the checksums made again), each an error and never other bytes or a panic, the table and tail damages refused by the open; a file made again with the same name; a write after the end; the cache budget, its refusal of long reads, the blocks of a closed file; a merge thread keeps nothing and unpacks each block once.
+
+### 5. Planted bugs
+
+PLANTED (filled at the end of the run).
+
+### 6. Suites
+
+SUITES (filled at the end of the run).
+
+### 7. Speed: NOT measured (the commands for the main session)
+
+The probe's estimate (added CPU work, not a time): the worst cold query +5.3 ms (small Q3), repeats about 0. Not measured here: open, cold and warm per query, cache locks, assembly copies, ingest and merge time (every block of a new segment is packed at level 1). Run on a quiet machine, AC power, nothing else running, one at a time:
+
+```sh
+# zsh, from the repo root of this branch; data/small and data/real-wildchat as in bench/AGENTS.md
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk CARGO_BUILD_JOBS=4
+git worktree add /tmp/s2-main 5feeb1e && (cd /tmp/s2-main && cargo build --release -p magpie-bench)
+cargo build --release -p magpie-bench                     # this branch
+mkdir /tmp/s2; A=/tmp/s2-main/target/release/magpie-bench B=$PWD/target/release/magpie-bench
+for P in small real-wildchat; do for X in A B; do       # loads: same data, pieces on (ingest_seconds is the write cost)
+  MAGPIE_BENCH_PIECES=1 ${(P)X} ingest data/$P /tmp/s2/$X-$P zstd9-b1048576 && node bench/fair-disk.mjs rest /tmp/s2/$X-$P.ingest.json
+done; done
+n=0; for r in 1 2 3 4 5; do for P in small real-wildchat; do for X in A B B A; do   # rotated rounds, a new process each
+  n=$((n+1)); sudo purge                                  # cold = the first run after the OS file cache is cleared
+  MAGPIE_BENCH_PIECES=1 ${(P)X} query data/$P /tmp/s2/$X-$P zstd9-b1048576 $P /tmp/s2/q-$X-$P-$n.json
+done; done; done
+# per query: cold_ms (first run) and warm_ms (runs 2..8), and "Store open" in the note; compare A with B per query
+# (median and spread over the 10 files of each arm). Also `query-extra` (Q12..Q23) on small after `extra`, and the
+# phrase and contains queries of the probe (P1, C1, C2).
+```
+
+### 8. Limits
+
+One machine (Apple M5, macOS), busy. Two data sets (`small` is made-up text; `real-wildchat` real chats). The cache budget counts the blocks it holds, not slices that Tantivy still holds nor the copies of reads over several blocks. Two threads that miss the same block at once both unpack it. A merge reads through the blocks with no cache (one block kept per thread). A raw block is checked once and then trusted. Windows not built. The traces `.idx` cannot be compared across two loads (section 2). Stage 3 (`.term`, `.fast`) is not done: the probe found it NO-GO with a block cache only.

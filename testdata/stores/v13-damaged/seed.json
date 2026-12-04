@@ -1,6 +1,0 @@
-{
-  "case": "damaged",
-  "format": "v13",
-  "maker": "crates/core/tests/fixtures.rs make_the_fixtures",
-  "what": "stopped between the two commits of its last commit, with a tail in the log and a cut record at its end"
-}

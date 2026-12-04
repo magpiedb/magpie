@@ -1022,7 +1022,7 @@ fn page() {
 fn merge_one() {
     let dir = env("DISK_STORE");
     for path in [Path::new(&dir).to_path_buf(), Path::new(&dir).join("traces")] {
-        let index = tantivy::Index::open_in_dir(&path).unwrap();
+        let index = crate::internals::open_index(&path).unwrap();
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();
         w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
         let ids = index.searchable_segment_ids().unwrap();

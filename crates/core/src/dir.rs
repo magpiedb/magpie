@@ -26,6 +26,7 @@ use tantivy::directory::{
     AntiCallToken, Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, TerminatingWrite, WatchCallback, WatchHandle, WritePtr,
 };
 
+use crate::packed::Packed;
 use crate::store::Commits;
 
 const META: &str = "meta.json";
@@ -176,15 +177,16 @@ impl Directory for IndexDir {
 }
 
 /// A read-only view of an index folder that shows a chosen `meta.json`. A reader on it opens exactly that commit,
-/// whatever the folder holds by then: how a read-only store takes both indexes at one commit (ANU-27).
+/// whatever the folder holds by then: how a read-only store takes both indexes at one commit (ANU-27). Over the
+/// folder that reads the packed `.idx` and `.pos` files (packed.rs).
 #[derive(Clone, Debug)]
 pub(crate) struct Pinned {
-    pub inner: Box<dyn Directory>,
+    pub inner: Packed,
     meta: Arc<Mutex<Option<Arc<Vec<u8>>>>>,
 }
 
 impl Pinned {
-    pub fn new(inner: Box<dyn Directory>) -> Pinned {
+    pub fn new(inner: Packed) -> Pinned {
         Pinned { inner, meta: Arc::default() }
     }
 

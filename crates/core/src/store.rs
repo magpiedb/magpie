@@ -36,6 +36,7 @@ use tantivy::{
 use crate::cut::Cutter;
 use crate::plan::{adopt, keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
 use crate::dir::{IndexDir, Pinned};
+use crate::packed::{Cache as PackedCache, Packed};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
@@ -658,6 +659,15 @@ const SCORE_DELETE_IDS: usize = 50_000;
 /// For tests only.
 #[doc(hidden)]
 pub mod testing {
+    /// What the cache of the packed `.idx` and `.pos` files of a store did (packed.rs).
+    pub use crate::packed::Counts as PackedCounts;
+    /// The cache of one store, in bytes.
+    pub use crate::packed::CACHE_BYTES as PACKED_CACHE_BYTES;
+
+    pub fn packed_counts(st: &super::Store) -> PackedCounts {
+        st.packed.counts()
+    }
+
     /// Abort the process between the two commits of a store commit.
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The same, but only in the commit of a drop (`Store::drop_before`), not in the commit of the writes before it.
@@ -2950,8 +2960,8 @@ fn check_schema(index: &Index, what: &str) -> Result<()> {
 
 /// Opens one of the two indexes of a store for its writer (`i`: 0 spans, 1 traces). Returns it and the
 /// write-log number of its last commit (None: no commit of ours yet).
-fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize) -> Result<(Index, Option<u64>)> {
-    let mut index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
+fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, packed: &Arc<PackedCache>) -> Result<(Index, Option<u64>)> {
+    let mut index = Index::open(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i), packed))?;
     // The doc store settings are not part of the file format: each doc store file names its decompressor and the
     // places of its blocks. So this writer's options hold for the files it writes, whatever the store had before.
     (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = doc_store(opts, i);
@@ -3004,7 +3014,7 @@ fn doc_store(opts: &Options, i: usize) -> (Compressor, usize) {
 }
 
 /// Called only when the folder has no index yet (no meta.json).
-fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize) -> Result<Index> {
+fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize, packed: &Arc<PackedCache>) -> Result<Index> {
     fs::create_dir_all(dir)?;
     let (docstore_compression, docstore_blocksize) = doc_store(opts, i);
     let settings = IndexSettings {
@@ -3013,7 +3023,7 @@ fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<C
         sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
         ..IndexSettings::default()
     };
-    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?)
+    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i), packed))?)
 }
 
 /// The files of a commit's segments. A segment's delete file only if it has deletes (Tantivy lists one always).
@@ -3205,7 +3215,7 @@ impl Follow {
     }
 
     /// Opens both indexes at the newest commit that both hold. Waits up to `read_wait()` for one.
-    fn open(spans: Box<dyn Directory>, traces: Box<dyn Directory>, what: String, prefetch: bool) -> Result<Follow> {
+    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
         let deadline = Instant::now() + read_wait();
         let mut indexes: Option<[Index; 2]> = None;
@@ -3297,11 +3307,12 @@ impl Follow {
         Ok(files)
     }
 
-    /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest).
+    /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
+    /// packed file its length on disk, not its logical length.
     fn bytes(&self) -> u64 {
         let at = self.at.lock().unwrap();
         let metas: u64 = at.0.iter().map(|m| m.len() as u64).sum();
-        metas + (0..2).flat_map(|i| at.1[i].iter().map(move |f| (i, f))).filter_map(|(i, f)| self.dirs[i].get_file_handle(f).ok()).map(|h| h.len() as u64).sum::<u64>()
+        metas + (0..2).flat_map(|i| at.1[i].iter().map(move |f| (i, f))).filter_map(|(i, f)| self.dirs[i].inner.stored_len(f).ok()).map(|n| n as u64).sum::<u64>()
     }
 }
 
@@ -3354,6 +3365,8 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
+    /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
+    packed: Arc<PackedCache>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3571,17 +3584,19 @@ impl Store {
         let commits = Arc::new(Commits::default());
         // From here on, however this open or this store ends: the fence is closed before the folder is free.
         lock.fence = Some(commits.clone());
+        // The unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs, D-s2-4).
+        let packed = PackedCache::new(crate::packed::CACHE_BYTES);
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
         let (index, span_seq) = if path.join("meta.json").exists() {
-            open_index(&path, &opts, &commits, 0)?
+            open_index(&path, &opts, &commits, 0, &packed)?
         } else {
-            (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0)?, None)
+            (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0, &packed)?, None)
         };
         let (tindex, trace_seq) = if tpath.join("meta.json").exists() {
-            open_index(&tpath, &opts, &commits, 1)?
+            open_index(&tpath, &opts, &commits, 1, &packed)?
         } else if span_seq.is_none() {
-            (create_index(&tpath, &opts, false, &commits, 1)?, None)
+            (create_index(&tpath, &opts, false, &commits, 1, &packed)?, None)
         } else {
             return Err(refuse(format!("{}: the traces index is missing", path.display())));
         };
@@ -3688,6 +3703,7 @@ impl Store {
                     rebuilt: rebuilt.clone(),
                     owner_counts: owner_counts.clone(),
                     planned: planned.clone(),
+                    packed: packed.clone(),
                 },
                 opts: opts.clone(),
                 back,
@@ -3801,6 +3817,7 @@ impl Store {
             rebuilt,
             owner_counts,
             planned,
+            packed,
         })
     }
 
@@ -3828,7 +3845,10 @@ impl Store {
         if spans.exists(record).unwrap_or(false) {
             crate::door::check_record(&spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, &format!("{what}: {}", crate::door::RECORD))?;
         }
-        let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
+        // Every read of the two folders goes through the folder of the packed `.idx` and `.pos` files (packed.rs),
+        // also on S3: the bucket holds the files as the writer made them.
+        let packed = PackedCache::new(crate::packed::CACHE_BYTES);
+        let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none())?);
         let mut watches = vec![];
         if path.is_some() {
             for d in &follow.dirs {
@@ -3863,6 +3883,7 @@ impl Store {
             rebuilt: Arc::default(),
             owner_counts: crate::owners::counts(),
             planned: Arc::default(),
+            packed,
         })
     }
 
