@@ -885,8 +885,10 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   expect(!g.quiet && g.waited_ms >= 1_800_000, '[new API] QG: the gate gives up after its max wait');
 
   // The real bench/run-fair.sh in a sandbox, with stub commands first on PATH. Default stubs: AC power, Docker off, the
-  // builds pass, memory 72% free, and the load: <stubs>/busy-loads readings of 40, then 1.0.
-  const runFair = ({ busyLoads = 0, part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {} } = {}) => {
+  // builds pass, memory 72% free, and the load: the n-th reading of `sysctl -n vm.loadavg` is loads[n-1], the last one
+  // again after the list. The runner reads it: 1 its "Load now" line, 2 the gate before the slot, 3 the step's start
+  // line, 4 the gate inside the slot, then again for the next step.
+  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {} } = {}) => {
     const sb = sandbox();
     // The runner asks for the installed packages (node_modules/@duckdb/node-api); the SQLite harness needs none of them,
     // so the sandbox gets an empty stand-in, and the test also runs before `pnpm install`.
@@ -895,10 +897,10 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
     fs.mkdirSync(path.join(nm, '@duckdb', 'node-api'), { recursive: true });
     const stubs = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-stubs-'));
     const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-res-'));
-    fs.writeFileSync(path.join(stubs, 'busy-loads'), String(busyLoads));
+    fs.writeFileSync(path.join(stubs, 'loads'), loads.join('\n') + '\n');
     const all = {
-      sysctl: `if [ "$1 $2" = "-n vm.loadavg" ]; then n=$(cat "${stubs}/busy-loads")
-  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "${stubs}/busy-loads"; echo "{ 40.00 30.00 20.00 }"; else echo "{ 1.00 1.00 1.00 }"; fi
+      sysctl: `if [ "$1 $2" = "-n vm.loadavg" ]; then echo x >> "${stubs}/load-reads"; n=$(wc -l < "${stubs}/load-reads")
+  v=$(sed -n "\${n}p" "${stubs}/loads"); [ -n "$v" ] || v=$(tail -1 "${stubs}/loads"); echo "{ $v $v $v }"
 else exec /usr/sbin/sysctl "$@"; fi`,
       memory_pressure: 'echo "System-wide memory free percentage: 72%"',
       pmset: 'echo "Now drawing from \'AC Power\'"',
@@ -923,13 +925,19 @@ else exec /usr/sbin/sysctl "$@"; fi`,
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
   expect(/fair-step\.mjs .*--step sqlite:fts5-os/.test(ctl.wrapped) && /^cargo build --release -p magpie-bench$/m.test(ctl.wrapped),
     '[new API] FAIR_HEAVY_WRAP: each build and the step\'s supervisor run under the given command (a heavy-job slot), and the step still runs');
-  // The first load reading is the runner's own "Load now" line; the next two busy ones are the gate's.
-  const busy = runFair({ busyLoads: 3 });
+  // Readings 1 to 3 busy: the "Load now" line and two checks of the first gate; then quiet.
+  const busy = runFair({ loads: [40, 40, 40, 1] });
   expect(busy.waits >= 1 && busy.start > busy.log.lastIndexOf(`waiting before sqlite:fts5-os`) && busy.ran,
     `[red on bd2685c] QG: a load of 40 makes the runner wait before the step, then the step runs (waits ${busy.waits}, step started ${busy.start >= 0})`);
-  const never = runFair({ busyLoads: 1_000_000, env: { FAIR_QUIET_MAX_WAIT: '1' } });
+  const never = runFair({ loads: [40], env: { FAIR_QUIET_MAX_WAIT: '1' } });
   expect(never.status !== 0 && never.start === -1 && !never.ran && /NOT QUIET before sqlite:fts5-os/.test(never.log),
     `[red on bd2685c] QG: a machine that stays busy past the max wait: the run stops before the step, no engine started (exit ${never.status}, step started ${never.start >= 0})`);
+
+  // QG2: quiet at the first check, busy inside the heavy-job slot (a slot came free minutes later, under another load):
+  // the gate inside the slot waits, gives up, and the step never starts.
+  const late = runFair({ loads: [1, 1, 1, 40], env: { FAIR_QUIET_MAX_WAIT: '1', FAIR_HEAVY_WRAP: 'stub' } });
+  expect(late.status !== 0 && !late.ran && /NOT QUIET before sqlite:fts5-os/.test(late.log) && /sqlite:fts5-os did not start/.test(late.log),
+    `[red on a0fe871] QG2: a load of 40 read again inside the slot, just before the step: the step never starts and the run stops (exit ${late.status}, result written ${late.ran})`);
 
   // IMG (2026-12-04): a step never pulls. Every image of the plan must be on the run's Docker before the first step; a
   // pull hung on Docker's credential helper that day. A stub Docker: up, one daemon, a VM large enough for the lane, and

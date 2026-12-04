@@ -6,9 +6,14 @@
 // A value that cannot be read is NOT quiet (fail closed). The wait is between steps, outside every timer.
 // It is a safety gate, not Rule 2: a load under 12 is not a quiet machine for a timed run (bench/FAIR-RUN.md).
 //   node bench/fair-quiet.mjs wait [--log <file>] [--step <name>]   exit 0 = quiet; 3 = not quiet after the max wait
+//   node bench/fair-quiet.mjs wait [...] -- <command> [args...]      waits, then runs the command (stdio inherited) and
+//       exits with its code; not quiet after the max wait: exit 3 and the command never starts. bench/run-fair.sh runs
+//       the gate this way INSIDE a heavy-job slot (FAIR_HEAVY_WRAP), so the load is read again after the slot is taken:
+//       a slot can come free minutes after the first check said quiet.
 //   node bench/fair-quiet.mjs check                                 prints the reading; exit 0 = quiet now, 1 = not
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // `sysctl -n vm.loadavg` prints "{ 1.23 4.56 7.89 }": the first number is the 1-minute load.
@@ -53,7 +58,9 @@ export const waitQuiet = async ({ lim = limits(), reader = read, sleep = ms => n
 };
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
-  const [cmd, ...rest] = process.argv.slice(2);
+  const [cmd, ...all] = process.argv.slice(2);
+  const sep = all.indexOf('--');
+  const rest = sep < 0 ? all : all.slice(0, sep), then = sep < 0 ? [] : all.slice(sep + 1);
   const opt = k => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : undefined; };
   const logFile = opt('--log');
   const log = line => {
@@ -63,7 +70,13 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   };
   if (cmd === 'wait') {
     const r = await waitQuiet({ log, step: opt('--step') ?? '' });
-    process.exitCode = r.quiet ? 0 : 3;
+    if (!r.quiet) process.exit(3);
+    if (then.length) {
+      // The command replaces nothing: it runs as a child with this process's stdio, and its signals and code pass on.
+      const child = spawn(then[0], then.slice(1), { stdio: 'inherit' });
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => child.kill(sig));
+      child.on('exit', (code, sig) => process.exit(code ?? 128 + (sig ? (os.constants.signals[sig] ?? 0) : 0)));
+    }
   } else if (cmd === 'check') {
     const r = read();
     const q = isQuiet(r, limits());

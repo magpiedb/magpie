@@ -138,6 +138,8 @@ step() { # $1 = harness:variant
   h=${1%%:*}; v=${1#*:}
   # The quiet gate (bench/fair-quiet.mjs): no engine start and no load while the 1-minute load is 12 or more or the
   # free memory 40% or less; it waits, one line per check in the log, and stops the run after FAIR_QUIET_MAX_WAIT.
+  # It reads the load twice: here, before a heavy-job slot is asked for (no slot is held while it waits), and again
+  # inside the slot, just before the step (below): a slot can come free minutes after this check.
   node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" || stop_run "the machine was not quiet before step $1 (bench/fair-quiet.mjs)"
   echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
   OUT=$(mktemp)
@@ -147,8 +149,14 @@ step() { # $1 = harness:variant
   # step's supervisor) runs under, e.g. a shared heavy-job slot of this Mac ($HOME/magpie-work-notes/slot.sh,
   # 2026-12-04); it must run its arguments and pass their exit code on. Unset in a timed window: nothing else runs then.
   # shellcheck disable=SC2086
-  FAIR_ROOT_REPORT=$REPORT ${FAIR_HEAVY_WRAP:-} node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
+  FAIR_ROOT_REPORT=$REPORT ${FAIR_HEAVY_WRAP:-} node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" -- \
+    node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
   s=$?
+  # No record of the step: it never started (the second gate gave up, or the wrapper failed). Stop before the next.
+  if ! grep -q "\"step\":\"$1\"" "$STEPS" 2>/dev/null; then
+    rm -f "$OUT" "$REPORT"
+    stop_run "step $1 did not start (exit $s: the machine was not quiet inside the heavy-job slot, or FAIR_HEAVY_WRAP failed)"
+  fi
   if [ "$PRIVATE" = 1 ]; then
     { echo "=== $1"; cat "$OUT"; } >> "$RAW"
     echo "=== output: sha256 $(shasum -a 256 < "$OUT" | cut -c1-16), $(wc -c < "$OUT" | tr -d ' ') bytes; the text is in $RAW, not in results/" | tee -a "$LOG"
