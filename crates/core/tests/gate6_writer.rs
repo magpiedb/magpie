@@ -460,8 +460,9 @@ fn control(tag: &str) -> Result<[Vec<(String, String)>; 2]> {
     Ok([first, again])
 }
 
-/// A tiny W (384 KiB, its words 64 KiB; the default cache of facts): the workload makes the transitions under
-/// pressure (texts own, tables stopped, the cache emptied, traces evicted for room and loaded again), and still:
+/// A tiny W (224 KiB, its words 48 KiB; the default cache of facts): the workload makes the transitions under
+/// pressure (texts own, tables stopped, the cache emptied, traces evicted for room; their next write cannot load,
+/// the window of a load (32 MiB) is more than W: refused for room), and still:
 /// - every allocation of the writer's pieces was reserved before it was made, and W never passed its limit;
 /// - every read is the control's, and the invariants of pieces hold, after the workload and after a reopen.
 #[test]
@@ -469,8 +470,8 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     let _one = one();
     let want = control("tiny")?;
     let d = dir("tiny");
-    pm::set_test_limit("writer", Some(384 << 10));
-    pm::set_test_limit("words", Some(64 << 10));
+    pm::set_test_limit("writer", Some(224 << 10));
+    pm::set_test_limit("words", Some(48 << 10));
     let got = open(&d, manual(true));
     pm::set_test_limit("writer", None);
     pm::set_test_limit("words", None);
@@ -485,9 +486,7 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     assert!(w.high() <= w.limit() && words.high() <= words.limit());
     assert_eq!(w.late() + words.late(), 0);
     let n = w.notes();
-    assert!(n[2] > 0 && n[3] > 0 && n[4] > 0 && n[7] > 0, "texts own, tables stopped, the cache emptied, traces evicted for room: {n:?}");
-    let loads = testing::piece_counts(&st)[24];
-    assert!(loads > 0, "traces evicted for room loaded their tables at their next write: {loads}");
+    assert!(n[2] > 0 && n[3] > 0 && n[4] > 0 && n[7] > 0 && n[6] > 0, "texts own, tables stopped, the cache emptied, traces evicted for room, loads refused for room: {n:?}");
     let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
     assert!(seen_inv[1] > 10, "texts with a pointer: {seen_inv:?}");
     same_reads("a tiny W", &reads(&st)?, &want[0]);
