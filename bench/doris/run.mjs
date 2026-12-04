@@ -5,13 +5,15 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'inverted'] = process.argv.slice(2);
 if (variant !== 'inverted') throw new Error(`unknown variant ${variant}`);
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const stateFile = path.join(import.meta.dirname, '.data', `${profile}-${variant}.ingest.json`);
+// The store root: run.sh mounts be/, fe/, be-log/ and fe-log/ under it. The state and lane files are next to it, outside it.
+const { store, state: stateFile, lane } = variantPaths(import.meta.dirname);
 const resultFile = fairResultFile(`doris-${variant}-${profile}.json`);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
@@ -19,7 +21,7 @@ const { RARE, COMMON, PHRASE } = truth.needles;
 const { AGG_FROM, Q5_USER, Q7_MODEL } = truth.params;
 const ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
 const q = s => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-const du = p => Number(execSync(`du -sk ${JSON.stringify(p)}`).toString().split('\t')[0]) * 1024;
+const du = p => Number(execSync(`du -sk ${JSON.stringify(p)}`).toString().split('\t')[0]) * 1024; // only for the legacy disk_bytes
 const BE = 'http://127.0.0.1:18040';
 const BE_AUTH = { Authorization: 'Basic ' + Buffer.from('root:').toString('base64') };
 const sleep = t => new Promise(r => setTimeout(r, t));
@@ -85,6 +87,47 @@ const c = new My();
 await c.connect('127.0.0.1', 19030);
 const rows = sql => c.query(sql);
 
+// The disk (bench/fair-disk.mjs contract). W by kind: the folders of a BE storage root as be/src/storage/olap_define.h at
+// 4.1.5-release names them (https://github.com/apache/doris/blob/4.1.5-release/be/src/storage/olap_define.h); meta/ =
+// the tablet meta (RocksDB), wal/ = group commit WAL (not used by Stream Load here); fe/ = the FE catalog and edit log.
+const MOUNTS = [['/opt/apache-doris/be/storage', 'be'], ['/opt/apache-doris/fe/doris-meta', 'fe'], ['/opt/apache-doris/be/log', 'be-log'],
+  ['/opt/apache-doris/fe/log', 'fe-log']].map(([c, h]) => [c, path.join(store, h)]);
+const RULES = [
+  [/^(be-log|fe-log)\//, 'logs'],
+  [/^be\/error_log\//, 'logs'],
+  [/^be\/(trash|unused|spill_gc)\//, 'trash'],
+  [/^be\/(tmp|spill|clone|mini_download|dpp_download|pending_delta|incremental_delta)\//, 'temp'],
+  [/^be\/wal\//, 'wal'],
+  [/^be\/data\//, 'data'],
+  [/^be\/(meta\/|cluster_id$|deploy_mode$)/, 'metadata'],
+  [/^fe\//, 'metadata'],
+];
+// The tablets of the table as the BE reports them (information_schema.backend_tablets).
+const tabletStats = async ids => {
+  const st = await rows(`select TABLET_ID, TABLET_LOCAL_SIZE, VERSION_COUNT from information_schema.backend_tablets where TABLET_ID in (${ids.join(',')})`);
+  if (st.length !== ids.length) throw new Error(`backend_tablets has ${st.length} of ${ids.length} tablets`);
+  return st;
+};
+const tabletIdsOf = async () => (await rows('show tablets from bench.spans')).map(t => t.TabletId);
+// L = sum of TABLET_LOCAL_SIZE of the table's tablets: the BE sums total_disk_size (data + inverted index) of each current
+// rowset (be/src/information_schema/schema_tablets_scanner.cpp at 4.1.5-release). An API figure (exact: false): the
+// files of those rowsets were not listed and statted.
+// L is read from the running server after the load; W and A are measured at rest by `rest` (run.sh stops the container).
+const boundary = () => `the root holds the BE storage root (be/), the FE meta dir (fe/), and the BE and FE log folders (be-log/, fe-log/; ${['fe-log', 'be-log'].map(d => `${d}/ ${fs.readdirSync(path.join(store, d)).length} entries`).join(', ')} when this was written: an empty one means the image wrote its logs elsewhere and W misses them). ` +
+  'Outside the root: the console stream of the FE (docker logs), the FE temp_dir and conf edits of the entrypoint (the image layer).';
+const loadPlan = async () => {
+  const st = await tabletStats(await tabletIdsOf());
+  return restPlan({
+    roots: [store], rules: RULES, linkMap: MOUNTS,
+    published: {
+      bytes: st.reduce((a, t) => a + Number(t.TABLET_LOCAL_SIZE), 0), exact: false,
+      method: 'sum of TABLET_LOCAL_SIZE of the tablets of bench.spans from information_schema.backend_tablets: the BE sums total_disk_size (data + inverted index) of each current rowset (schema_tablets_scanner.cpp at 4.1.5-release; https://doris.apache.org/docs/4.x/admin-manual/system-tables/information_schema/backend_tablets/)',
+      cross_check: { tablets: st.length, max_version_count: Math.max(...st.map(t => Number(t.VERSION_COUNT))) },
+    },
+    boundary: boundary(),
+  });
+};
+
 if (mode === 'ingest') {
   await rows('create database if not exists bench');
   await rows('use bench');
@@ -133,13 +176,12 @@ if (mode === 'ingest') {
   // (GET /api/compaction/run_status) and each tablet is down to a few rowsets (VERSION_COUNT from the BE itself, via
   // information_schema.backend_tablets). https://doris.apache.org/docs/4.x/admin-manual/open-api/be-http/compaction-run
   // A timeout fails the run: the size and time of an unfinished compaction are not a result.
-  const tabletIds = (await rows('show tablets from bench.spans')).map(t => t.TabletId);
+  const tabletIds = await tabletIdsOf();
   const triggerFailed = [];
   for (const id of tabletIds) {
     const j = await (await fetch(`${BE}/api/compaction/run?tablet_id=${id}&compact_type=full`, { method: 'POST', headers: BE_AUTH })).json().catch(e => ({ status: String(e) }));
     if (j.status !== 'Success') triggerFailed.push(`${id}: ${errorNote(JSON.stringify(j), 'COMPACTION_TRIGGER')}`); // e.g. a compaction already runs; the wait below decides. The BE text goes to stderr only.
   }
-  const tabletStats = async () => rows(`select TABLET_ID, TABLET_LOCAL_SIZE, VERSION_COUNT from information_schema.backend_tablets where TABLET_ID in (${tabletIds.join(',')})`);
   for (let i = 0; ; i++) {
     const running = [];
     for (const id of tabletIds) {
@@ -147,8 +189,7 @@ if (mode === 'ingest') {
       if (j.status !== 'Success') throw new Error(`compaction run_status ${id}: ${JSON.stringify(j).slice(0, 300)}`);
       if (j.run_status) running.push(id);
     }
-    const st = await tabletStats();
-    if (st.length !== tabletIds.length) throw new Error(`backend_tablets has ${st.length} of ${tabletIds.length} tablets`);
+    const st = await tabletStats(tabletIds);
     const maxVersions = Math.max(...st.map(t => Number(t.VERSION_COUNT)));
     if (!running.length && maxVersions <= 2) break;
     if (i >= 1800) throw new Error(`compaction not finished after 1800 s: running=${running} max VERSION_COUNT=${maxVersions} trigger failures=${triggerFailed}`);
@@ -157,15 +198,12 @@ if (mode === 'ingest') {
   const [{ k }] = await rows('select count(*) k from bench.spans');
   const seconds = ms(t0) / 1000;
   if (Number(k) !== truth.spans || n !== truth.spans) throw new Error(`loaded ${n}, table has ${k}, truth says ${truth.spans}`);
-  // disk = real size of the BE storage dir (segments + inverted index files), FE metadata excluded (kept as before).
-  const disk = du(path.join(import.meta.dirname, '.data/be'));
-  // live = the rowsets of the table's tablets as the BE counts them now: data + index files (TABLET_LOCAL_SIZE, sum of each rowset's
-  // total_disk_size; be/src/information_schema/schema_tablets_scanner.cpp at 4.1.5-release). store = du of the BE storage dir + the FE meta dir.
-  const live = (await tabletStats()).reduce((a, t) => a + Number(t.TABLET_LOCAL_SIZE), 0);
-  const store = disk + du(path.join(import.meta.dirname, '.data/fe'));
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, live, store, retries, triggerFailed }));
-  console.log(JSON.stringify({ engine: 'doris', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
+  // L after the readiness barrier (load, full compaction done); W and A at rest, by `rest`.
+  const rest = await loadPlan();
+  // disk = the old disk_bytes, as before: du of the BE storage dir (allocated blocks; FE metadata not counted).
+  const disk = du(path.join(store, 'be'));
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, retries, triggerFailed, rest, load_pid: process.pid }));
+  console.log(JSON.stringify({ engine: 'doris', variant, profile, ingest_seconds: +seconds.toFixed(2), published_GB: +(rest.published.bytes / 1e9).toFixed(3) }));
   c.s.destroy();
   process.exit(0);
 }
@@ -178,11 +216,13 @@ await rows('use bench');
 // - enable_inverted_index_query_cache (default true: "cache the results of inverted index queries", the match bitmaps).
 // The partition cache has no switch in 4.1.5: it was removed (fe CacheAnalyzer.java: "already remove the entrance of partition cache").
 // Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open readers, not answers).
-const CACHE_VARS = ['enable_sql_cache', 'enable_query_cache', 'enable_condition_cache', 'enable_inverted_index_query_cache'];
-for (const v of CACHE_VARS) await rows(`set ${v} = false`);
+// Read back with SHOW VARIABLES in this connection before the first timed query (bench/fair.mjs checkSettings: a mismatch
+// stops the run). Doris prints a boolean variable as true/false (VariableMgr.getValue, fe-core at 4.1.5-release).
+const CACHE_OFF = { enable_sql_cache: 'false', enable_query_cache: 'false', enable_condition_cache: 'false', enable_inverted_index_query_cache: 'false' };
+for (const v of Object.keys(CACHE_OFF)) await rows(`set ${v} = false`);
 const cacheState = {};
-for (const v of CACHE_VARS) cacheState[v] = (await rows(`show variables like '${v}'`))[0]?.Value ?? null; // one connection: one query at a time
-if (Object.values(cacheState).some(x => x !== 'false' && x !== '0')) throw new Error(`a cache is still on: ${JSON.stringify(cacheState)}`);
+for (const v of Object.keys(CACHE_OFF)) cacheState[v] = (await rows(`show variables like '${v}'`))[0]?.Value ?? null; // one connection: one query at a time
+const caches_checked = checkSettings(CACHE_OFF, cacheState, 'doris session variables');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const word = (w, f = 'MATCH_ANY') => `(input ${f} ${q(w)} or output ${f} ${q(w)})`;
 // Each query builds its answer inside the timed part and returns its check (bench/fair.mjs runQueries).
@@ -248,6 +288,7 @@ const Q = {
 };
 
 const queries = await runQueries(Q);
+const afterQueries = snapshot({ phase: 'after-queries', roots: [store], rules: RULES, linkMap: MOUNTS, published: { bytes: null, reason: 'not measured after the queries' }, boundary: boundary() });
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const [{ Version }] = await rows('show backends');
 // Persistence policy, read at run time. BE: sync_file_on_close (fsync of segment/index files when a writer closes) and sync_tablet_meta
@@ -262,8 +303,9 @@ try { feSync = (await rows(`admin show frontend config like 'master_sync_policy'
 const synced = beConf.sync_file_on_close === 'true' && beConf.sync_tablet_meta === 'true' && feSync === 'SYNC';
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'doris', variant, profile, version: Version,
-  settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), new container per run, --memory ${process.env.MEM}, FE_HEAP=${process.env.FE_HEAP} (1/4 of container) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
-    'data bind-mounted from bench/doris/.data (Docker Desktop virtiofs, emptied before each run). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
+  settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
+    `the limits Docker applied and the image digest are in runtime.container), FE_HEAP=${process.env.FE_HEAP} (1/4 of the lane memory) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
+    'BE storage, FE meta and both log folders bind-mounted from a fresh run root bench/doris/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
     'Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. ' +
     'Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; ' +
     'startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). ' +
@@ -271,9 +313,9 @@ fs.writeFileSync(resultFile, JSON.stringify({
     '(https://doris.apache.org/docs/4.x/table-design/index/inverted-index/overview/); spanType, model, userId, error unparsed. ' +
     'Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output, no slop = adjacent and in order (a phrase across the input/output boundary would not match; the data has none). ' +
     `Load: Stream Load (format=json, read_json_by_line=true), ~32 MB chunks PUT (128 MB failed on heavy with MEM_LIMIT_EXCEEDED); a chunk that fails with MEM_LIMIT_EXCEEDED is retried after 5 s, up to 20 times (${ing.retries ?? 0} retries in this run, wait time is inside ingest_seconds) to the BE HTTP port directly, one label each; indexes are built at load. ` +
-    `Ingest time includes a full compaction of every tablet (POST /api/compaction/run compact_type=full, then wait until /api/compaction/run_status says not running for every tablet AND VERSION_COUNT <= 2; a wait over 1800 s fails the run; trigger answers that were not Success: ${ing.triggerFailed?.length ? ing.triggerFailed.join('; ') : 'none'}). disk_bytes = du of the BE storage dir (FE metadata not counted). ` +
+    `Ingest time includes a full compaction of every tablet (POST /api/compaction/run compact_type=full, then wait until /api/compaction/run_status says not running for every tablet AND VERSION_COUNT <= 2; a wait over 1800 s fails the run; trigger answers that were not Success: ${ing.triggerFailed?.length ? ing.triggerFailed.join('; ') : 'none'}). ` +
     `Session caches (read back after SET): ${JSON.stringify(cacheState)}. SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.`,
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes,
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes,
   ...fairFields({
     durability: synced ? 'disk-synced' : 'OS-buffered',
     durability_note: `Read at run time: BE sync_file_on_close=${beConf.sync_file_on_close ?? beConf.error}, sync_tablet_meta=${beConf.sync_tablet_meta ?? beConf.error}; FE master_sync_policy=${feSync}. ` +
@@ -284,12 +326,12 @@ fs.writeFileSync(resultFile, JSON.stringify({
     caches_off: 'Session variables set to false and read back: enable_sql_cache (https://doris.apache.org/docs/4.x/query-acceleration/sql-cache-manual/), enable_query_cache (https://doris.apache.org/docs/4.x/query-acceleration/query-cache/), ' +
       'enable_condition_cache (https://doris.apache.org/docs/4.x/query-acceleration/condition-cache/), enable_inverted_index_query_cache (match bitmaps; SessionVariable.java at 4.1.5-release). ' +
       'Partition cache: removed in 4.1.5, nothing to turn off. Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open index readers). ' +
-      'Known gap: the BE reads the NULL bitmap of an inverted index through the same query cache without checking the session switch (inverted_index_reader.cpp read_null_bitmap); that can matter for "error is not null" in Q7.',
-    disk_live_bytes: ing.live ?? null,
-    disk_store_bytes: ing.store ?? null,
-    disk_note: 'Measured after the load and the full compaction. live = sum of TABLET_LOCAL_SIZE of the table\'s tablets from information_schema.backend_tablets (the BE sums total_disk_size = data + inverted index of each current rowset). ' +
-      'store = du of the BE storage dir (tablet files, tablet meta, any old rowsets not yet removed, trash) + du of the FE meta dir (catalog, edit log). du counts allocated blocks on the macOS host.',
+      'Known gap, not verified (bench/FAIR-RUN.md limits): the BE reads the NULL bitmap of an inverted index through the same query cache without checking the session switch (inverted_index_reader.cpp read_null_bitmap at 4.1.5-release); that can matter for "error is not null" in Q7.',
+    caches_checked,
+    disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,
+      note: 'du -sk of the BE storage dir after the full compaction: allocated blocks on the macOS host of tablet files, tablet meta, old rowsets not yet removed and trash; no FE metadata, no logs' }),
   }),
+  ...runtimeFields({ laneFile: process.env.LANE_FILE || lane }),
   queries,
 }, null, 1));
 c.s.destroy();

@@ -5,7 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{FromRequest, Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -47,11 +47,14 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/mask", get(mask_counts))
 }
 
-pub(crate) struct ApiError(StatusCode, String);
+pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
+    /// A 4xx answer never quotes the request: its message comes from `redact` or is the server's own (D262, D267).
     fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+        let mut resp = (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response();
+        crate::retry_after(&mut resp);
+        resp
     }
 }
 
@@ -61,13 +64,31 @@ impl From<Error> for ApiError {
             Error::InvalidQuery(_) | Error::InvalidSpan(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        ApiError(code, e.to_string())
+        ApiError(code, crate::redact::error(&e))
     }
 }
 
 impl From<Failure> for ApiError {
     fn from((code, m): Failure) -> ApiError {
         ApiError(code, m)
+    }
+}
+
+/// The body of a request, read with the body limit and the body timeout (`Server::body`, D264).
+struct Text(Bytes);
+
+impl FromRequest<Server> for Text {
+    type Rejection = ApiError;
+
+    async fn from_request(req: axum::extract::Request, srv: &Server) -> Result<Text, ApiError> {
+        let (parts, body) = req.into_parts();
+        let body = srv.body(&parts.headers, body).await?;
+        // A long list costs memory once read: refused before (D271), as for OTLP.
+        let items = crate::budget::json(&body, 0).items;
+        if items > srv.caps.items {
+            return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(items, srv.caps.items)));
+        }
+        Ok(Text(body))
     }
 }
 
@@ -83,7 +104,17 @@ fn bad(m: String) -> ApiError {
 /// the tokio thread that has the request (F65).
 fn parse<T: DeserializeOwned + Send>(body: &[u8]) -> Result<T, ApiError> {
     let body: &[u8] = if body.iter().all(u8::is_ascii_whitespace) { b"{}" } else { body };
-    magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {e}")))
+    magpiedb::internals::read_json(body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))
+}
+
+/// A route that writes takes `Content-Type: application/json` only: a form of a page of another site can send only
+/// `text/plain`, `application/x-www-form-urlencoded` and `multipart/form-data` without a CORS preflight (D260).
+fn json_only(h: &HeaderMap) -> Result<(), ApiError> {
+    let ct = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if ct.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
+        return Ok(());
+    }
+    Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE, "NOT_JSON: a write needs Content-Type: application/json".into()))
 }
 
 fn check_limit(l: usize) -> Result<(), ApiError> {
@@ -122,7 +153,7 @@ fn score_objects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<serde_jso
         .enumerate()
         .map(|(i, v)| match v {
             Value::Object(m) => Ok(m),
-            other => Err(D::Error::custom(format!("score {i}: expected an object, got {other}"))),
+            _ => Err(D::Error::custom(format!("score {i}: expected an object"))),
         })
         .collect()
 }
@@ -136,25 +167,25 @@ struct Spans<T> {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn search(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SpanList> {
+async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<SpanList> {
     let q: SearchQuery = parse(&body)?;
     check_limit(q.limit)?;
     Ok(Json(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??))
 }
 
-async fn count(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+async fn count(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
     let filter = parse::<CountIn>(&body)?.filter.unwrap_or_default();
     let n = srv.query(tenant(&h)?, move |s| s.count(&filter)).await??;
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
-async fn find_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<TraceList> {
+async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<TraceList> {
     let q: TraceQuery = parse(&body)?;
     check_limit(q.limit)?;
     Ok(Json(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??))
 }
 
-async fn find_sessions(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<SessionList> {
+async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<SessionList> {
     let q: SessionQuery = parse(&body)?;
     check_limit(q.limit)?;
     Ok(Json(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??))
@@ -165,7 +196,7 @@ async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
     v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))
 }
 
-async fn aggregate(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+async fn aggregate(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
     let q: AggregateQuery = parse(&body)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_query(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
@@ -191,7 +222,7 @@ async fn get_session_scores(State(srv): State<Server>, h: HeaderMap, Path(id): P
 }
 
 /// Sums of the scores with one name: count, average, percentiles and counts per label, per group.
-async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
     let q: ScoreAggregateQuery = parse(&body)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_scores(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
@@ -202,9 +233,9 @@ async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
     let mut q = TraceSpansQuery { trace_id: id, limit: DEFAULT_LIMIT, cursor: None };
     for pair in query.as_deref().unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         match pair.split_once('=') {
-            Some(("limit", v)) => q.limit = v.parse().map_err(|_| bad(format!("limit must be a whole number, got {v:?}")))?,
+            Some(("limit", v)) => q.limit = v.parse().map_err(|_| bad("limit must be a whole number".into()))?,
             Some(("cursor", v)) => q.cursor = Some(v.to_string()),
-            _ => return Err(bad(format!("unknown query parameter {pair:?}: the parameters are limit and cursor"))),
+            _ => return Err(bad("unknown query parameter: the parameters are limit and cursor".into())),
         }
     }
     check_limit(q.limit)?;
@@ -216,12 +247,12 @@ async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): 
     v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no span with this trace id and span id".into()))
 }
 
-async fn export(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+async fn export(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
     let q: ExportQuery = parse(&body)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export(&q)).await??))
 }
 
-async fn export_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+async fn export_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
     let q: ScoreExportQuery = parse(&body)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export_scores(&q)).await??))
 }
@@ -268,8 +299,18 @@ async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
     Ok(Json(out))
 }
 
-async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<Value> {
+/// Scores are writes: they take a place before their body is read, as OTLP exports do (D263).
+async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Reply<Value> {
+    json_only(&h)?;
     srv.no_writes()?;
+    let place = srv.admission.enter().await?;
+    let body = srv.body(&h, body).await?;
+    // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
+    let cost = crate::budget::json(&body, 1024);
+    if cost.items > srv.caps.items {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(cost.items, srv.caps.items)));
+    }
+    let place = srv.admission.memory(place, cost.bytes).await?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let scores = parse::<ScoresIn>(&body)?
         .scores
@@ -279,25 +320,32 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> R
             if m.get("at").is_none_or(Value::is_null) {
                 m.insert("at".into(), now.into());
             }
-            serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {e}")))
+            serde_json::from_value::<Score>(Value::Object(m)).map_err(|e| bad(format!("bad request body: score {i}: {}", crate::redact::json(&e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let n = srv.blocking(tenant(&h)?, true, move |s| s.write_scores(scores)).await??;
+    let n = srv
+        .blocking(tenant(&h)?, true, move |s| {
+            let _place = place;
+            s.write_scores(scores)
+        })
+        .await??;
     Ok(Json(serde_json::json!({ "written": n })))
 }
 
 /// Deletes whole traces for privacy (`Store::delete_traces`). The body is which traces: `{"userId": ..}`,
 /// `{"sessionId": ..}`, `{"traceIds": [..]}` or `{"filter": traceFilter}`. The answer comes after the commit: from
 /// then on no query gives the data. A tenant with no store has nothing to delete: `404`, and no folder is made.
-async fn delete_traces(State(srv): State<Server>, h: HeaderMap, body: Bytes) -> Reply<DeleteReport> {
+async fn delete_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<DeleteReport> {
+    json_only(&h)?;
     srv.no_writes()?;
-    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {e}")))?;
+    let what: DeleteTraces = magpiedb::internals::read_json(&body).map_err(|e| bad(format!("bad request body: {}", crate::redact::json(&e))))?;
     Ok(Json(srv.blocking(tenant(&h)?, false, move |s| s.delete_traces(&what)).await?.map_err(write_failure)?))
 }
 
 /// Takes the bytes of deleted data off the disk (`Store::purge_deleted`). Answers when it is done: on a large
 /// store that can take minutes, so give the client a long timeout.
 async fn purge_deleted(State(srv): State<Server>, h: HeaderMap) -> Reply<PurgeReport> {
+    json_only(&h)?;
     srv.no_writes()?;
     Ok(Json(srv.blocking(tenant(&h)?, false, |s| s.purge_deleted()).await?.map_err(write_failure)?))
 }

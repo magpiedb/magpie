@@ -458,8 +458,13 @@ fn nothing_private_with_pointers(durability: Durability) -> Result<()> {
     st.close()?;
     none_anywhere(&d, "after the close");
 
-    // Again with the policy: an upsert of r, which p points to. Its hour is rebuilt, r is read back from the log.
-    let st = Store::open(&d, with(Some(policy())))?;
+    // Again with the policy: an upsert of r, which p points to. Its hour is rebuilt, r is read back from the log. The
+    // load of gate 3d is refused at this open (`testing::LOAD_LIMITS`: a projection of 1 byte), so the trace does not
+    // share and row 2 rebuilds the hour (with the load r's unchanged input would keep its part: no rebuild to look at).
+    testing::LOAD_LIMITS.set([0, 1, 0, 0]);
+    let opened = Store::open(&d, with(Some(policy())));
+    testing::LOAD_LIMITS.set([0; 4]);
+    let st = opened?;
     st.upsert(vec![Span { input: owned.clone(), output: "a new output".into(), ..span("t1", "r", None, 1_000, "s1") }])?;
     st.commit()?;
     assert!(testing::rebuild_counts(&st)[1] >= 1, "{}", ctx("the upsert of an owner that is pointed to rebuilt no hour"));

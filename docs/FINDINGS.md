@@ -5547,3 +5547,284 @@ A phrase next to a user id is faster than in the first measure (`small` 14.03 ->
 `real-swe-smith`: span segments before the merge, after it, and new: 5, 5, 1; answers the same in all 3 runs
 
 Four calls at once are still slower with pieces on (1.91 and 2.83 times); B2 made the admission one step, not the lock of the reader state's cache (D305 of gate 4c is its plan).
+
+## F78. The server before its first release (ANU-84): five gaps of the audit seen to fail, then fixed; the decode of a request is still not bounded
+
+The audit of 2026-12-03 (a review by another model of commit 68ae631; item 2, the modes of new files, is another builder's) named six gaps; the cross-site write came from ANU-83's builder. Each fix here came after a test that failed on the code before it (`crates/server/tests/hardening.rs`), or, where a test needs a new flag, after a probe of the old binary; two gRPC parts were also checked by taking the fix out again ("planted").
+
+| gap | seen before the fix | now (D) |
+|---|---|---|
+| A page of another site writes | `POST /v1/traces/delete` with `Origin: https://evil.example`, no keys: `200`; a form content type: `200` | `403 CROSS_SITE` on every write route and OTLP; `415` without JSON; same origin and no browser header: `200` (D260) |
+| A small OTLP request maps to much | 100 spans and one 8 KiB resource value, 30 KB under a 64 KiB body limit: `200` (about 800 KiB of spans); 11 spans over a cap of 10: `200`; the same request in an import file: 102 spans imported | `413 MAPPED_TOO_LARGE` / `TOO_MANY_SPANS`, gRPC `RESOURCE_EXHAUSTED`, nothing written; the import skips the line (D261) |
+| Errors quote the request | a marker email came back in a score error, a tenant header error and the import report (stdout and stderr, with `--mask`) | no marker in 16 kinds of bad request, OTLP partial success (HTTP, gRPC), the tenant header, three import formats and the import command (D262) |
+| Admission after the body | the 81st HTTP export with a body that never ends: no answer in 5 s; gRPC with no key and a body that is not protobuf: `INTERNAL` "invalid varint" | the 81st gets `429` (scores too), gRPC `UNAVAILABLE`; no key: `UNAUTHENTICATED` before the decode, also for a body that never ends (D263) |
+| No deadline for slow clients | old binary, default flags, each held 6 s: slow headers open, idle keep-alive open, slow body open (`results/anu84-hardening/slow-clients-2f8d1e4-defaults.txt`); SIGTERM waited for an idle gRPC connection (the probe had to be killed) | with 2 s deadlines: all closed, the slow body got `408`, the idle gRPC connection closed, SIGTERM ended at once (`slow-clients-5b98166-2s.txt`); a fourth connection over a cap of 3 waits until one closes (D264) |
+
+**Planted.** gRPC without the first-byte deadline: a connection that sends nothing closed at 3.0 s (the age), not before 2.5 s: the test fails. Without the grace time of the connection age: a connection that sent half of the HTTP/2 preface was still open after 6 s. The first version of the first-byte deadline used tokio's `readable()`, which can be ready with no byte: the test passed only because the age closed the connection; the planted run showed it (`peek` now). An OTLP import without the check: 102 spans imported, the test fails.
+
+**Measured, then fixed in the second round (below): the decode.** One OTLP/protobuf body of 16 MiB with 8,388,592 empty spans (2 bytes each on the wire): the server's peak memory footprint was 2,267,285,520 bytes (17,760,736 idle), and then it answered `413 TOO_MANY_SPANS` (`results/anu84-hardening/decode-empty-spans.json`, `decode-empty-spans.sh`; macOS `/usr/bin/time -l`, the footprint, not RSS). D261 counts after the decode. Up to 16 requests decode at a time (D263), so the worst case is 16 times that. A count of the messages in the body before it is decoded bounds it: built in the second round (D269).
+
+**Limits.** One machine (an M-series Mac, 24 GiB, macOS 26.5), made-up requests, no load test: no many connections at once, no time measured. The deadlines are tested with 1 and 2 s; the defaults (30 s, 60 s, 10 min, 1024) are chosen, not measured. DNS rebinding and the decode: see the second round. S3 was not run. The memory of mapped spans per counted byte (D261) is not measured.
+
+### F78, second round: the review of 65537bf (seven items), each seen to fail, then fixed
+
+A review by another model (Codex) of `b6f1e59..65537bf` said "do not merge" with seven items. Each fix came after a test that failed on the code before it (`crates/server/tests/hardening.rs`), or a probe of the binary before it; where two deadlines could close the same connection, each fix was planted out and its test failed.
+
+| item | seen before the fix | now (D) |
+|---|---|---|
+| 5. OTLP body timeout | a body that stopped got `408 BODY_TIMEOUT`, which the OTLP spec drops | `503` with `Retry-After: 1` and `Connection: close`; the JSON API keeps `408` (D264 note) |
+| 1. gRPC cross-site | a gRPC frame as `text/plain` with `Origin: https://evil.example`: `grpc-status: 0`, a span written | HTTP `415` for any content type but `application/grpc`; `PERMISSION_DENIED CROSS_SITE`; no span written (D265) |
+| 3. DNS rebinding | no keys, `Host: rebind.example`, same-origin headers: `200 {"written":1}` (binary probe) | `403 HOST_NOT_ALLOWED` on every route, gRPC by `:authority`; `localhost`, `127.0.0.2`, `[::1]` and `--allowed-host` names pass; keys: no check (D266) |
+| 6. echoes | `it is 987654321012345`, `cursor is from the list of <email>`, `start_time 987654321012345 is not a time` (report and stderr), and tonic's quote of `grpc-encoding` | none of them; an unknown shape of message is `refused (a reason that is not shown)` with its hash (D267) |
+| 7. oversized gRPC | 65,537 bytes over a 65,536 limit: `OUT_OF_RANGE` (sent again for ever) | `RESOURCE_EXHAUSTED TOO_LARGE`, on the wire and after gzip (D268) |
+| 2. decode memory | one span with 200,000 empty attributes (400 KB) under an 8 MiB budget: decoded, `200`; the same as a JSON import line: imported | `413 DECODE_TOO_LARGE` before the decode (HTTP protobuf and JSON, gRPC, scores, import); 200,000 empty spans: `413 TOO_MANY_SPANS` before the decode (D269) |
+| 4. forced gRPC age | an export whose message came 2.5 s into the call, age 1 s: `UNKNOWN` "transport error", nothing written | the export ends and is written; the next export on the channel is taken (D270) |
+
+**Planted.** A forced close at the age in `serve::grpc`: the export test fails with `UNKNOWN`. No first-request deadline: a gRPC connection that sent nothing was still open after 6 s. The counter's walk equals a count made from the decoded request by the same rule (unit test), and two decodes that do not fit the budget together run one after the other (unit test).
+
+**Measured: the decode budget** (`results/anu84-hardening/decode-budget.json`, `decode-budget.py`, commit c98ade0; macOS footprint peak, 24 GiB Mac; server defaults). Idle 17.7 MB. One 16 MiB body of 8,388,592 empty spans: `413`, peak 35 MB (2.27 GB before D269). 16 of them at once: all `413`, peak 297 MB (their 16 bodies are read before they are counted). One request with one span and 3,500,000 empty attributes (7 MB; it fits the 512 MiB budget): `200`, peak 256 MB. 16 of those at once: all `200` in 1.4 s, peak 3.75 GB, which is not decodes at once:
+
+**Measured, then capped in the third round (below): the macOS allocator keeps a freed long list** (`allocator-retention.json`, `allocator-retention.py`, commit 625b4ec; and the ignored test `the_allocator_keeps_a_freed_long_list`). After a decode of one very long list of small messages, the system allocator keeps the freed block (`MALLOC_LARGE (empty)` in `vmmap`, dirty) and does not use it for the next one. 30 requests of one span with 1,000,000 empty attributes, one after the other: 16.8 MB, then 635 MB, 1.2 GB, 1.8 GB after 10, 20, 30, nearly all of it such blocks (no plateau in 30). 16 requests of 3,500,000, one after the other: 3.4 GB (2.0 GB of such blocks), about what 16 at once gave. A plain decode with prost on one thread, ten times, with no server: 65 MB to 680 MB (the ignored test). Ordinary batches do not grow so: 8,192 spans with 10 attributes (2.5 MB), 30 times: 356 MB, 625 MB, 548 MB, with 31 to 40 MB of such blocks. So a client can grow the memory of a server on macOS by sending, again and again, requests with very long lists that fit the budget. Not measured on Linux (glibc gives large blocks back with `munmap`; not checked). Fixes not built: another allocator (a new dependency; a decision), or a cap on the length of one list in the count of D269.
+
+**Limits** (with the review's "Later" list).
+- Admission and the decode budget cover OTLP exports and scores. Deletes, purges and queries take no place, and a query's JSON body is not counted before it is read: a query of many empty objects in an `or` costs memory by its count (read right, or no keys). No query work budget (the first audit's item 6).
+- The body timeout of a write counts from when the write has its place, not from its headers (README "Slow clients" says so); gRPC's deadline counts from the start, the wait included.
+- The cross-site rule: `Sec-Fetch-Site` decides when it is there; a script that sends `same-origin` and another `Origin` passes (only a program can send that; a browser page cannot). As documented.
+- The budget counts the decoder's memory by an estimate (protobuf exact by the schema, JSON at the largest struct per object), not the mapped spans (D261 bounds those by bytes of protobuf), and not the bodies read before the count (16 at most, each at most `--max-body-bytes`). No process-memory ceiling is claimed: see the allocator above.
+- The host check is off on a non-loopback address with no `--allowed-host` and no keys.
+- One machine, made-up requests, no load test. S3 was run against MinIO (9 tests), not real S3.
+
+### F78, third round: a cap on the length of one list (D271)
+
+Anurag's decision (2026-12-03): no other allocator; cap every list of a request before the decode, `--max-list-items` (default 10,000). Tests that failed first (`tests/hardening.rs`): `a_list_over_the_cap_is_refused_before_its_decode` (before: the request with 3,500,000 empty attributes got `200`; now it and the 1,000,000 one are `413 LIST_TOO_LONG` on HTTP and `RESOURCE_EXHAUSTED` on gRPC, as are lists of 10,001 of nine shapes, attributes of a span, the resource, the scope, an event; events; links; values of an array, a kvlist and a nested array, in protobuf, JSON and gRPC; lists of 10,000 and 20,000 spans in one scope are taken) and `the_list_cap_holds_for_imports_and_the_json_api` (before: an import line with 10,001 attributes was imported; now skipped, and the JSON API refuses an `or` of 10,001 filters, 10,001 `traceIds`, a `words` text of 10,001 words, also with escapes between them, and 10,001 scores; 10,000 `traceIds` are taken).
+
+**Measured after** (`results/anu84-hardening/list-cap-retention.json`, `list-cap-retention.py`, commit 1b79367; the method of the second round; server defaults; direction only). Idle 16.9 MB.
+
+| requests, one after another | answers | footprint after | freed large blocks kept | before the cap (second round) |
+|---|---|---|---|---|
+| one span, 3,500,000 empty attributes (7 MB), 16 times | `413` x 16 | 24.2 MB | 13.1 MB | 3.4 GB after 16 |
+| one span, 1,000,000 empty attributes (2 MB), 30 times | `413` x 30 | 18.5 MB (after 10, 20 and 30) | 6.5 MB | 1.8 GB after 30 |
+| 300 spans of 10,000 empty attributes (6 MB; every list at the cap, within the budget), 30 times | `200` x 30 | 245, 253, 258 MB after 10, 20, 30 | 17.2 MB, flat | not measured |
+| 8,192 spans with 10 attributes (2.5 MB), 30 times | `200` x 30 | 309, 604, 599 MB | 10 to 46 MB | 356, 625, 548 MB |
+
+The lists that the allocator kept are refused before the decode, and the worst shape the cap still takes (lists of 10,000 up to the decode budget) does not grow the kept blocks. Most of the footprint of the accepted requests is the store's own write memory (its writer heap and queue).
+
+**Limits.** One Mac; not measured on Linux. The cap holds per list: a request of many lists of 10,000 is bounded by the decode budget (D269), not by this cap. The spans of a scope (up to `--max-spans-per-request`, 100,000) are a list the cap does not count: whether the allocator keeps such a list after many requests at that size is not measured (OPEN). Lines of the `magpie` and `langsmith` import formats are not counted (an attribute of a Magpie span is free JSON). A `words` text counts a part at each escape, so a text with escapes that are not spaces counts more parts than the engine makes (refused earlier, never later). Queries still take no place and have no work budget (the second round's limits).
+
+### F78, fourth round: the review of a0419e0 (Opus), three items, each seen to fail, then fixed
+
+An independent review (Claude Opus, fresh context) of `65537bf..a0419e0` said "merge after small fixes" with three items before release. Each fix came after a test that failed on the code before it; two were also checked with the old rule planted back.
+
+| item | seen before the fix | now (D) |
+|---|---|---|
+| 3. host check in Docker and Kubernetes | as the image runs (`--allowed-host localhost`): `Host: 10.1.2.3:4318` got `403`, also with a valid key, and gRPC `PERMISSION_DENIED` | any IP address passes (a rebound page always sends its own name); no check with keys; a service name needs `--allowed-host` (README compose and Kubernetes examples, not run here) (D274; test `an_ip_address_passes_the_host_check_and_keys_turn_it_off`) |
+| 2a. a field of one message twice (protobuf) | `array_value` 350 times with 10,000 values each: `200`, one decoded list of 3,500,000 (test `a_field_of_one_message_that_comes_twice_is_refused`) | `400` before the decode, HTTP and gRPC; two different fields of a oneof stay taken (D273) |
+| 2b. any `"spans"` key skipped the cap (JSON) | an array of 10,001 under `"spans"` in an attribute: `200`; in a score: not counted (planted back: the test fails with `200`) | only `resourceSpans[].scopeSpans[].spans` of an OTLP body is skipped; scores and queries skip nothing (D273) |
+| 1. the JSON count | the real decode of an `AnyValue` with an unknown key and 100 lists of 10,000 zeros took 52.4 MB where the count said 4.0 MB (`tests/budget_alloc.rs`, a counting allocator, on the old count) | every value and key counted, again per `AnyValue` around it; the real decode of seven bodies is never above the count (D272) |
+
+**The count against the real decode** (`tests/budget_alloc.rs`, release build, the readers of the server; bytes allocated at the peak):
+
+| body | body bytes | counted | decode peak |
+|---|---|---|---|
+| ordinary OTLP/JSON, 2,000 spans | 540,129 | 11,074,992 | 1,201,871 |
+| an unknown key in an `AnyValue`, 100 lists of 10,000 zeros | 2,000,378 | 132,018,633 | 52,433,180 |
+| the same under 1, 10, 30 nested `arrayValue`s | 2,000,406 to 2,001,218 | 196,027,011; 772,117,533; 2,052,416,133 | 84,437,318; 372,481,927; 1,012,627,087 |
+| the same with the key `value` written with an escape | 2,000,383 | 132,018,648 | 52,433,188 |
+| 100 entity refs of 10,000 empty id keys | 3,006,065 | 70,128,295 | 39,334,404 |
+| a score with 100 lists of 10,000 zeros | 2,000,255 | 68,009,751 | 52,434,313 |
+
+An ordinary OTLP/JSON body is now counted at about 20 times its bytes: with the default budget of 512 MiB, an ordinary JSON body of up to about 25 MB fits (bodies are at most 16 MiB), and fewer large JSON bodies decode at once than before. [Corrected in the fifth round: that held for the one ordinary body above (20.5 times). Four more ordinary shapes counted 8.0 to 40.7 times, and a dense batch of 15 MiB got `413`.]
+
+**On the server** (`results/anu84-hardening/review3-probes.json`, `review3-probes.py`, commit abd7ef2; peak footprint of a fresh server per case; idle 17.8 MB). The reviewer's 2 MB OTLP/JSON body with 30 nested `arrayValue`s: `413 DECODE_TOO_LARGE`, peak 20.3 MB (the reviewer's measure on a0419e0: `200`, 1.04 GB). Its 16 MB score body of zeros: `413 DECODE_TOO_LARGE`, peak 34.4 MB (reviewer: `400` after the decode, 298 MB). The protobuf body with `array_value` 350 times, 16 times: `400` each, peak 25.4 MB, 24.2 MB kept after the 16 (reviewer: `200`, 1.7 GB kept). One list of 10,001: `413 LIST_TOO_LONG`. The reviewer's numbers were not run again here; its probes are not in this repo.
+
+**A flaky test seen.** `a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on` failed once with "the server ended" while it started the binary, and passed the next four times (two runs alone, two in larger runs). Its stderr went nowhere; now the tests that start the binary print it. The likely cause (not proven): macOS gives ports in order to every process, so a port that a test picked and released can be taken by another process on this machine before the server binds it.
+
+**Limits** (the review's "Later" list, for Linear ANU-81, and what stays):
+- At SIGTERM, a gRPC connection whose first request has not arrived is dropped, not closed gracefully (`serve.rs`; also at the age when `--header-timeout` is longer than `--grpc-max-connection-age`). A client whose HEADERS come only with its first data byte gets a reset; grpc-js and grpc-go send again, a client that reports UNKNOWN does not. A small window.
+- Any request marks a gRPC connection as served, also a refused one (no key, a wrong host): a client with no key can hold a connection place until `--grpc-max-connection-age` (10 min); 1,024 such connections fill the port. Fix: mark it only when the door admits a request, or an idle deadline.
+- HTTP/2 receive buffers are not in the budget: hyper's windows are 1 MiB per connection and per stream, so 1,024 connections can buffer about 1 GiB of unread data (not measured).
+- `budget::protobuf` refuses wire types 3 and 4 (groups), which prost skips in unknown fields: a valid but unusual body gets `400`. No OTLP encoder sends groups.
+- Scores are still read into a `serde_json::Value` before a `Score`: their count (64 bytes a value, 1 KiB a score) bounds it, a typed reader would make it smaller.
+- `AnyValue` is still read through serde's `flatten`: the copies are counted, not removed; a reader with our own visitor would remove them. Until then an ordinary JSON body counts at about 20 times its bytes. [Fifth round: 8.0 to 40.7 times then; 6.0 to 20.4 times now.]
+- The README's compose and Kubernetes files were not run here (no Docker or Kubernetes on this machine); the host rule they need is tested on the binary.
+- One Mac; not measured on Linux; the bodies are made up; no load test.
+
+### F78, fifth round: the re-check of 0cd08d6 (Opus), three items, each seen to fail, then fixed (D275)
+
+An independent re-check (Claude Opus, fresh context) of `a0419e0..0cd08d6` said "merge after small fixes": the fourth round's items 2 and 3 hold, and its JSON count (item 1) had two holes and an over-count. Each fix came after a test that failed on 0cd08d6's code (`tests/hardening.rs`, run with the old `src/` and the new tests).
+
+| item | seen before the fix (0cd08d6) | now (D275, 8951c41) |
+|---|---|---|
+| 1. the array form of a struct | serde reads a struct also from a JSON array of its fields, and the count followed objects only. An attribute `["k", v]` whose `v` is 30 nested `arrayValue`s written `[[..]]` (2 MB): counted 68 MB, decoded 1.01 GB, the server answered `200` at a peak of 1.04 GB. 16 MiB of spans written `[]`: `413 TOO_MANY_SPANS` only after the decode, peak 1.51 GB | an array directly in an array is a `400` before the decode (`an array directly in an array`), on HTTP and on an `import` line: peaks 20.3 and 35.1 MB (tests `the_array_form_of_a_struct_is_refused_before_its_decode`, `budget_alloc.rs`) |
+| 2. the spans of a JSON body | the JSON span count was always 0: 16 bodies of 800,000 `{}` spans (2.4 MB each) were each decoded, then refused; peak 3.40 GB, 3.2 GB kept after them (1.0 GB of it freed large blocks the allocator keeps) | the items of `resourceSpans[].scopeSpans[].spans` are counted before the decode: `413 TOO_MANY_SPANS` at once, peak 18.9 MB, 17.9 MB kept. Test `json_spans_are_counted_before_the_decode`: 100,001 spans and a bad field gave `400` from the decode before, `413` now |
+| 3. the over-count | each object priced as a span (528 bytes): ordinary batches counted at 8.0 to 40.7 times their bytes, where the decode takes 1.1 to 2.6 times. The re-check's batch of 15 MiB (8,872 spans, 40 small int attributes each) was counted at 658,617,912 bytes (the message of the test below on that code): `413 DECODE_TOO_LARGE`, which an exporter drops | option A (Anurag): each object costs the struct it becomes. The same batch: `200`, peak 139 MB (test `an_ordinary_json_batch_near_the_body_limit_is_taken`) |
+
+**The count against the real decode** (`results/anu84-hardening/json-count-factors.txt`: `tests/budget_alloc.rs`, release build, a counting allocator; x = times the body):
+
+| body (made up) | body bytes | counted before (x) | counted now (x) | decode peak (x) |
+|---|---|---|---|---|
+| ordinary, 2,000 small spans | 540,129 | 11,074,992 (20.5) | 7,360,944 (13.6) | 1,201,871 (2.2) |
+| HTTP server spans, 10 attributes, 4 MiB | 4,195,417 | 97,530,862 (23.2) | 54,799,070 (13.1) | 8,184,334 (2.0) |
+| DB spans, 3 attributes and 5 events, 4 MiB | 4,195,143 | 113,730,318 (27.1) | 63,263,038 (15.1) | 8,811,628 (2.1) |
+| GenAI spans, prompts of 1.7 KB, 4 MiB | 4,195,641 | 33,704,942 (8.0) | 25,089,246 (6.0) | 4,819,274 (1.1) |
+| 40 small int attributes a span, 4 MiB | 4,195,149 | 170,651,966 (40.7) | 85,559,342 (20.4) | 10,703,818 (2.6) |
+| the same, 15 MiB | 15,730,189 | 639,896,896 (40.7) | 320,821,952 (20.4) | 40,405,105 (2.6) |
+
+The bodies of the fourth round (nested `AnyValue`s with lists of zeros, now in objects: OTLP/JSON refuses lists of lists) and both score bodies are still never above the count. **Correction of the fourth round** ("about 20 times", "up to about 25 MB"): that held for its one ordinary body only. Now an ordinary OTLP/JSON batch counts 6.0 to 20.4 times its bytes in the shapes measured, so with the default budget of 512 MiB one body of each of them fits up to the body limit of 16 MiB (20.4 x 16 MiB = 342 MB). Memory stays capped by the budget: a body whose count is over it is `413 DECODE_TOO_LARGE`.
+
+**Scores and queries** use the array form too (a request struct as an array), and their count (`budget::json`) follows every array in either form: a score body `[[score]]` counts 68,008,639 against a decode of 52,433,803 (`budget_alloc.rs`), and `[{"or": [10,001 filters]}]`, `[[10,001 trace ids]]` and `[[10,001 scores]]` get `413 LIST_TOO_LONG` (test `the_list_cap_holds_for_imports_and_the_json_api`). These held on 0cd08d6 too: no fix was needed.
+
+**On the server** (`results/anu84-hardening/recheck-probes-0cd08d6.json` and `recheck-probes.json`, `recheck-probes.py`, run back to back on the binaries of 0cd08d6 and 8951c41; peak footprint of a fresh server per case; idle 17.6 to 17.8 MB):
+
+| body | bytes | 0cd08d6 | 8951c41 |
+|---|---|---|---|
+| attribute `["k", v]`, 30 nested `[[..]]` | 2,000,934 | `200` (its span refused: no start time), peak 1,040 MB | `400`, 20.3 MB |
+| 5,592,000 spans `[]` | 16,776,048 | `413 TOO_MANY_SPANS` after the decode, 1,512 MB | `400`, 35.1 MB |
+| 800,000 spans `{}`, 16 times | 2,400,048 | `413` x16, 3,398 MB; kept 3.2 GB | `413` x16, 18.9 MB; kept 17.9 MB |
+| dense batch, 8,872 spans of 40 int attributes | 15,730,185 | `413 DECODE_TOO_LARGE`, 34.0 MB | `200`, 139.0 MB |
+
+**Limits:**
+- A JSON body that serde would read (a struct in the array form) is now a `400`. The OTLP/JSON spec writes every message as an object, and no encoder we know writes the array form; a hand-made body gets the `400`.
+- The count is still loose: 6 to 20 times the body against a decode of 1.1 to 2.6. It keeps 64 bytes for every value and key, also outside an `AnyValue`, where serde allocates nothing for a key of a struct. A tighter count needs a measure of each reader path (for ANU-81).
+- Denser shapes than the ones measured (more, smaller attributes) count more; not measured. One Mac; not measured on Linux; the bodies are made up; no load test. [Sixth round: arrays in attributes measured; a list of one item was below the count, fixed.]
+
+### F78, sixth round: the re-check of dfc6731 (Opus): a list of one item, seen to fail, then fixed (D276)
+
+A fresh re-check (Claude Opus, fresh context) of `0cd08d6..dfc6731` said "merge after small fixes". The fifth round's three fixes hold on the real binary: an OTel JS JSON exporter that sent array attributes (29 `arrayValue`s, no `[[`) had 6 of 6 spans stored, and 16 bodies of 800,000 spans were refused at about 18 MB. It found one body shape whose decode was above its count: a list of one item. A Rust `Vec` that holds one item has room for 4 (`RawVec` starts at 4 for items of 1 to 1,024 bytes; serde_json and prost give no size hint), and the count gave 2. The protobuf count has the same rule, and failed here with the same body. Each fix came after the test failed (`tests/budget_alloc.rs`, which now also measures each body as protobuf, and four bodies with lists of one).
+
+| body (made up, within every default cap) | count before | count now (D276) | decode peak |
+|---|---|---|---|
+| JSON: 10 resources x 10,000 scopes x 1 span `{}`, 1,500,189 bytes | 107,505,211 (decode 1.18 times it) | 160,307,979 (0.79) | 126,573,184 |
+| JSON: 10,000 resources x 1 scope x 1 span, 320,019 bytes | 15,190,771 (1.14) | 23,030,979 (0.75) | 17,383,936 |
+| JSON: 10 x 10,000 scopes x 1 span of 1 link, 2,700,189 bytes | 150,405,211 (1.12) | 224,007,979 (0.75) | 168,173,184 |
+| protobuf: 10 resources x 10,000 scopes x 1 span, 400,040 bytes | 78,802,144 (1.61) | 131,604,912 (0.96) | 126,573,184 |
+| protobuf: one span with one attribute, 44 bytes | 1,188 (1.92) | 2,308 (0.99) | 2,280 |
+
+The fix: the first item of a list counts twice more, in both counts (4 times the struct; the others still twice). **What it costs** ordinary batches (`results/anu84-hardening/json-count-factors-d276.txt`; before: `json-count-factors.txt` and the "before" lines of the new file):
+
+| batch | JSON count, times the body | protobuf count, times the body | protobuf decode, times the body |
+|---|---|---|---|
+| ordinary, 2,000 small spans | 13.6 -> 14.1 | 7.8 -> 8.9 | 5.2 |
+| HTTP server spans, 10 attributes | 13.1 -> 13.2 | 4.8 -> 5.1 | 4.0 |
+| DB spans, 3 attributes and 5 events | 15.1 -> 15.8 | 8.2 -> 10.5 | 6.8 |
+| GenAI spans, prompts of 1.7 KB | 6.0 -> 6.0 | 1.5 -> 1.5 | 1.3 |
+| 40 small int attributes a span, 15 MiB | 20.4 -> 20.5 | 11.9 -> 12.2 | 9.6 |
+
+JSON +0.3% to +4.9%, protobuf +2.1% to +27.8%. The dense JSON batch of 15 MiB still fits the default budget (321,907,872 bytes). The JSON decode is at most 0.79 of its count in every body measured. The protobuf count has little room: its decode is 0.96 to 0.99 of the count in its worst shapes (lists of one, a tiny request, nested values).
+
+**Arrays in attributes** (the re-check's later item 2, measured in the same test): each item of an `arrayValue` is in two `AnyValue`s and counts 3 times.
+
+| JSON batch (made up) | body bytes | counted (times the body) | decode peak | with the default budget |
+|---|---|---|---|---|
+| 10 arrays of 5 ints a span, 15 MiB | 15,730,733 | 526,249,930 (33.5) | 30,561,632 | fits |
+| the same, 16 MiB | 16,769,821 | 561,011,796 (33.5) | 32,294,517 | `413 DECODE_TOO_LARGE` |
+| 1 array of 100 ints a span, 15 MiB | 15,730,863 | 603,706,193 (38.4) | 28,296,747 | `413`: refused above about 13 MiB |
+| 10 arrays of 3 strings a span, 16 MiB | 16,770,901 | 451,786,266 (26.9) | 29,267,377 | fits |
+
+**Limits** (for Linear ANU-81):
+- Spans dense with arrays of small ints are refused near the body limit, as above (the re-check measured 39.0 times, refused above about 13.1 MiB, with its own span shape). The fix is the fourth round's limit: read `AnyValue` with our own visitor, with no `flatten`.
+- `import` checks the items and the bytes of an OTLP line before its decode, not its spans (`import.rs`). An import has no span cap (`spans: u64::MAX`), and its decode is held by the byte cap (a quarter of `--memory-mb`), so nothing more is refused today; if an import gets a span cap, check `cost.spans` there before the decode.
+- The test counts the sizes the program asks for. The allocator rounds small blocks up to 16 bytes, and a `realloc` can hold the old and the new block for a moment: the re-check modelled both for JSON (at most 0.78 of the count outside lists of one). Not modelled for protobuf, whose count has less room (above).
+- One Mac; not measured on Linux; the bodies are made up; no load test.
+
+## F79. Pieces, build step 3, gate 3d: a trace that was not in the cache learns its table again, and a second import rewrites no hour
+
+**Status: BUILT, TESTED and COUNTED. Times: direction only** (other builders shared this machine all day: no time is in the files kept here; the seconds below are read from logs). Date: 2026-12-03. Base: `main` at `36b4888`. Branch `t3/gate-3d`. Design: `docs/DESIGN-PIECES.md` "Gate 3d", revision 2 (after the re-check of 3c). Decisions D246 to D249, D280, D281. One machine (macOS, Apple silicon).
+
+**In plain words.** After gate 3c a text that did not change keeps its piece numbers, but only while the writer knows the trace from memory. After a restart, or when a trace had left the writer's memory, or on a second import, the trace did not share: every update of a span that others point to rewrote its hour whole, without pointers. A second import of `small` rewrote 88% of the trace hours. Now the writer reads such a trace from the store at its first write of a commit and learns its table again. A second import of `small` now rewrites no hour, keeps the texts, and its export is the export with pieces off.
+
+**The paper design first (revision 2, the re-check of 3c, items 1 and 2).** (1) The load never makes an hour PLAIN: `Hour::Plain` means "rebuilt or dirty", and `Tables::lose` proves a loss there with no look, so a long whole text next to an owner and its pointers must not make its hour PLAIN (D280; the re-check's sequence is `a_mixed_hour_after_a_reopen`). (2) The load has four phases and publishes only in the last: admission from columns with a projection of the memory, the identities from the stored own values one document at a time, the recipes walked from their runs (never kept as a list), publish (D281). The memory estimate of revision 1 (38 bytes an entry) is replaced from the measured layout: 165 to 335 bytes an entry, 10 to 21 MiB for a trace at the table limit (D249, an estimate; the cache's weight is not a byte bound: gate 6).
+
+**What was built.**
+
+| Part | Where | What it does |
+|---|---|---|
+| The load | `crates/core/src/load.rs` | A: one look of the trace in each segment of the last commit's searcher, the facts from columns with their piece parts from `p_*`, the counts, refusal over the limits (the weighted cache, the table limit, 4 Mi recipe numbers, 32 MiB projected). B: the stored documents with own pieces, one at a time: an entry for each own value (`hasher.piece` with the hour of the document), GLUED from the gap bits, the hash of each own-only text; refusal over 64 MiB of own text or on a doubt. C: the recipes from their runs: POINTED for a number of another document (none for the document's own, D159), the hash of each text with a recipe (`PieceHasher::text_of`). A refused load leaves nothing |
+| The call | `store.rs` `Writer::load`, at the first write of a commit to a trace with no table (not new, not reset, not stale, option on, `next_piece > 0`, not in a replay) | the facts into the cache (with `Facts::summary`, as the commit does for a trace not in the cache), the tables into the pending trace, the projection into `uncommitted_bytes` |
+| The table from the index | `plan.rs` `Tables::hour`, `learn`, `id`, `point`, `learn_text` | every hour with a live document gets a table, never PLAIN; `by_id` to the lowest live own number |
+| Counts and a hook | `testing::PIECE_NAMES` 24 to 30; `testing::LOAD_LIMITS` | traces loaded, refused over a limit, refused on a doubt, documents read, bytes hashed, recipe numbers, pieces learned |
+| Tools | `magpie-bench hours`, `reimport` (seconds and segments of each pass), `PIECES=1 bench/import/run.sh` | the trace hours that end whole; the second import through the server with its exports against the pieces-off direct load |
+
+**The tests, and how each failed before.** "Before" is planted bug 0 of 3d (no load: the code of `main`). Every test has a control store with pieces off and checks I1 to I3 on what the index says (`tests/pointers.rs`).
+
+| Test | Before (bug 0) | Now |
+|---|---|---|
+| 13 new tests in `tests/pointers.rs`: `row_1_after_a_reopen_with_a_load`, `a_reopen_then_the_parent_pattern_keeps` (in hour 3), `a_second_import_rebuilds_no_hour`, `a_mixed_hour_after_a_reopen` (the re-check's sequence: an unchanged owner kept, a changed pointed owner one rebuild, an hour move one rebuild), `an_owner_after_its_pointer_in_the_index`, `a_pointer_to_the_span_itself_loads_without_pointed`, `texts_of_pointers_only_load`, `a_large_recipe_is_refused`, `a_refused_load_leaves_nothing` (a refusal after entries were made, then a write, then a reopen), `a_trace_over_the_table_limit_is_not_loaded`, `many_traces_under_a_small_weighted_cache`, `a_trace_that_left_the_cache_loads_again`, `a_loaded_gap_is_no_glued_pair` | FAILED: all 12 that were there when bug 0 was planted (14 tests of `pointers.rs` with two older ones whose rule changes, and `model_cut`); `a_loaded_gap_is_no_glued_pair` came later, for bug 3 | pass |
+| Five tests of 3b-2 and 3c whose rule gate 3d changes on purpose: `a_chat_reads_back_and_holds_the_invariants` (after a reopen the old trace loads: no whole text), `uncached_plain_trace_shares_again_only_when_it_fits` (renamed: a trace that fits the weighted cache again shares again), `row_2_after_a_reopen` and `a_trace_that_does_not_share_keeps_no_text` (the path of a trace that does not share, now through a refused load: `refusing`), `pieces.rs` `next_piece_survives_a_reopen` (an old trace after a reopen takes numbers) | their old assertions fail with the load, as intended | pass, with the rule of 3d |
+| `tests/model.rs` `model_cut`: floors of loads (traces loaded at least 70, refused over a limit at least 90, documents read at least 140); the floors that loads take cases from at half of a run alone (row 2 hard 7, row 2 proved 17, whole because the trace does not share 225) | FAILED (no load) | pass: in a run alone 144 traces loaded, 185 refused (the small trace caches of the seeds), 283 documents read; one reopen in four of a cut seed writes whole texts with pieces off, so mixed hours are loaded too |
+| `cut::tests` (the hash of a text from an iterator is the hash from a slice) | (new function) | pass |
+
+**Planted bugs** (`results/planted-bugs-anu72-step3.jsonl`, step "3d": `results/anu72-step3/plant-3d.py`, in a scratch copy; runs `pointers`, `model` (`model_cut`), `unit`). 12 bugs: the design's list, the error of revision 1, and 0. **All 12 caught**; bugs 3 and 4 were NOT caught in the first round and got a test each, then were caught in a second round: 3 (GLUED set for every own pair: no test had a loaded owner with a gap between its own runs; `a_loaded_gap_is_no_glued_pair`), 4 (an identity made with hour 0: every load test wrote in hour 0; `a_reopen_then_the_parent_pattern_keeps` moved to hour 3).
+
+| n | Bug | Caught by |
+|---|---|---|
+| 0 | no load (the code before gate 3d) | 14 tests of `pointers.rs`, `model_cut` |
+| 1 | POINTED not set from the recipes of other documents | `a_mixed_hour_after_a_reopen`, `an_owner_moves_to_another_hour`, `row_1_after_a_reopen_with_a_load`, `model_cut` |
+| 2 | POINTED set for a pointer inside one document | `a_pointer_to_the_span_itself_loads_without_pointed` |
+| 3 | GLUED set for every own pair (gaps ignored) | `a_loaded_gap_is_no_glued_pair` (second round) |
+| 4 | the identity of a loaded piece with another hour than its document's | `a_reopen_then_the_parent_pattern_keeps` (second round) |
+| 5 | a deleted document is loaded | `an_owner_after_its_pointer_in_the_index`, `model_cut` |
+| 6 | a refused load leaves what it made (published before phase D) | `a_refused_load_leaves_nothing` |
+| 7 | the table limit not checked | `a_trace_over_the_table_limit_is_not_loaded` |
+| 8 | the facts loaded with no piece part | 9 tests of `pointers.rs`, `model_cut` |
+| 9 | the hash of a text with a recipe not made | `a_second_import_rebuilds_no_hour` |
+| 10 | the end bytes left out of the hash of a loaded text | 4 tests of `pointers.rs` |
+| 11 | an hour with a whole text made PLAIN by the load (the error of revision 1) | `a_mixed_hour_after_a_reopen`, `a_refused_load_leaves_nothing`, `uncached_plain_trace_shares_again_only_when_it_fits`, `model_cut` |
+
+The planted bugs of 3b-2, of D170 and of 3c again on this code (the sharing rule of `Writer::apply` changed; `plant-3b2-at-3c.py`, `plant-d170.py`, `plant-3c.py`, each in a scratch copy): **3b-2: 24 of 24 caught; D170: 8 of 8; 3c: 12 of 13** (bug 7 has no path of its own, as in F75, D244). The code put back passed after the campaigns of 3b-2, D170 and 3d; the put-back run of the 3c campaign was stopped by a kill of this work (SIGTERM, not a failure), and the full suites below ran on the same source. Steps "3d", "3d, round 2", "3b-2 again at gate 3d", "D170 faster plan, again at gate 3d", "3c again at gate 3d" in `results/planted-bugs-anu72-step3.jsonl`.
+
+**The counts (pieces on), before (`main` at `36b4888`: gate 3c, no load) and after.** `small`: 809,982 spans, 873,324,343 bytes of input and output text, 90,524 trace hours. Files: `results/anu72-step3/counts-3d/` (`counts-3d.sh`; counts and bytes only).
+
+| Run | | trace hours rebuilt (end PLAIN) | documents written by rebuilds | text written again whole | texts kept | traces loaded / refused | load work |
+|---|---|---:|---:|---:|---:|---:|---|
+| second import of `small` (`magpie-bench reimport`, pass 2: every span upserted again in time order after a reopen) | before | 79,507 (87.8%) | 735,634 (0.908 per upsert) | 814.6 MB (93.3%) + 103,629 texts whole (66.5 MB) | 0 | — | — |
+| | after | **0** | **0** | **0** | 828,029 (750.9 MB) | 90,000 / 0 | 623,065 documents read, 592.9 MB of own text hashed, 444,859 recipe numbers, 1,068,581 pieces learned |
+| the live scenario of `small` with a reopen after half of the upserts | before | 23 | 166 | 0.16 MB + 1,320 texts whole (1.9 MB) | 329,003 | — | — |
+| | after | **0** | **0** | **0** | 329,457 | 182 / 0 | 759 documents read, 0.69 MB hashed |
+| `bench/import/run.sh small` with `PIECES=1` (`magpie-server import --pieces` of the shuffled export, then the same file a second time into the same store; `magpie-bench hours`) | after | trace hours that end whole: 0 of 90,524 after the import and 0 after the second import (90,503 hold a piece; 21 have no long text) | | | | | |
+| | before | trace hours that end whole: 0 after the import (a new store: every trace shares), and 90,503 of 90,524 (99.98%) after the second import: no hour holds a piece any more | | | | | |
+
+**Stop rule of gate 3d: the count rule passed; the timing rule is OPEN (busy machine, direction only).** The trace hours that end whole on a second import: 0% (rule: 5%; before 87.8%; `counts-3d/`). The time rule (the second import at most 1.5 times as long) was not measured: the machine was busy with other builders, the seconds seen in the logs of these runs are direction only, and no result file keeps them (`counts-3d.sh` drops every time field). It closes with a run on a quiet machine. (Corrected after the review of this section: it said "not hit" for both rules.)
+
+**Exports and answers.** After both imports through the server the export of the store with pieces is the export of the direct load with pieces off (`run.sh` compares sorted lines by sha256: equal after the first import and after the second); its 8 checks are right.
+
+**Store bytes after a second import vary with the merges at the close.** The first run of the after-code ended pass 2 with 9 segments and 1,359,799,725 bytes; a second run of the same code ended with 2 segments, 0 dead documents and 510,753,682 bytes (`reimport-small-after-run2.json`); the before-code ended twice with 6 segments, 48,136 dead documents and 567.9 MB. **An inference, not measured:** the extra bytes of the first run were most likely dead documents that merges had not removed when the store closed. The file of the first run has no count of dead documents (`reimport` recorded segments and dead documents from the second run on), so this is not proved. The live span count was right in all runs; one run is no measure of bytes here.
+
+**What differs from the design.** (1) The tests are in `tests/pointers.rs` (D164). (2) The read cost is counted (documents read, bytes hashed, recipe numbers, pieces learned) but not timed. (3) The refusals are not remembered: a refused trace tries again at the next commit's first write (phase A reads columns only). (4) `magpie-bench hours` reads every stored span (`testing::pieces_of`): a measurement tool, not a part of the store.
+
+**Suites (code `add7b00`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`).** `cargo check --workspace --all-targets`: rc 0. `cargo test --release -p magpiedb --no-fail-fast`: rc 0, 29 test binaries, 359 passed, 0 failed, 23 ignored. The same with `--features pieces-default`: rc 0, 359 passed, 0 failed, 23 ignored. `cargo test --release -p magpie-server --no-fail-fast`: rc 0, 16 binaries, 76 passed, 0 failed. The same with `--features magpiedb/pieces-default`: rc 0, 76 passed, 0 failed. (An earlier server run on the same source failed once in `a_very_deep_otlp_body_is_an_error_and_the_server_goes_on` at the start of its server while the machine was loaded; it passed 3 of 3 alone and in every later run. The cause is not proved; it is not in the code of this gate.)
+
+**Limits.** One machine, busy: every time here is direction only. The second import and the restart are of `small` only (synthetic text, written in random time order, F28). The memory of a load: see "After the review" below (counted and tested with a counting allocator on synthetic shapes; real data OPEN). The cache's weight is not a byte bound (an entry counts an eighth of a span, a third to a sixth of its estimated bytes): gate 6. The P3 of the re-check of 3c (the hook `testing::PIECE_HASH` is reachable in a release build) is not changed here: it goes to the list of later hardening (ANU-81).
+
+**After the review (Codex, at `fec5933`: merge after fixes; two major, one minor).** Each fix with a test that failed first (commit `8f73e8a`, on the code of `fec5933` with phase D made a function and no change of behaviour), then the fix (`2c30935`):
+
+| Item | The test that failed first, and how | The fix | Now |
+|---|---|---|---|
+| M1: phase A made every fact, document and recipe list before it checked a limit | `store::tests::a_refused_load_stops_at_its_limit`, with a counting allocator of the unit tests (`load::counting`: the bytes each thread holds, and its peak). A trace of 20,000 spans under a cache of 8 spans: **held 22,833,417 bytes at its peak** before its refusal; a chat of 400 spans under 10 recipe numbers: **375,561 bytes** (limit of the test: 64 KiB) | The first pass of phase A keeps nothing but a count for each hour and refuses at the first span that takes a count over its limit; the second pass makes the facts; phase C reads the recipes again from the columns (no list of runs) | refused after 9 documents at 17,542 bytes, and after 1 document at 17,426 bytes; `Work::visited` (documents a first pass looks at) checked |
+| M2: a fixed 450 bytes a span, and the same low number charged | `store::tests::a_load_holds_no_more_than_it_charges` (255, 257, 3,000, 16 and 15 spans in 1 to 5 hours, 0 to 20 tags of 32 bytes): 255 spans with 20 tags **held 587,145 bytes and charged 322,696** | D249 revision 3: every string and tag counted before it is made (`FactColumns::fact_bytes`; `fact` makes them with no room to spare and must match, byte for byte); the lists with exact room; the tables made with room for their entries (`Tables::reserve`, `load::table_bytes`); the running summary checked before each span (`Running::add_bound`) and the copy of its summary counted (`summary_bound`); the list of facts goes into the cache as it is (`Facts::of_loaded`); the charge is what the facts and tables hold by capacity | every case holds no more than it charges (255 spans: 512,843 held, 514,919 charged; 3,000 spans: 11,247,237 and 11,999,589) and charges no more than it counted; under half its charge every case is refused and holds at most the limit and one read of a stored document at its peak (one read: 13 KB, and 1.8 MB when it unpacks a block of 1 MiB that is not in the reader's cache) |
+| m1: the timing stop rule called passed | — (a claim) | "count rule passed; timing rule OPEN" here, in D249 and in the design; the explanation by dead documents marked as an inference | — |
+| D248's own-text limit had no test | `own_text_over_its_limit_is_refused` (a guard that was there: it passes on `fec5933`; bug 19 below is its proof) | — | refused at the first document over 100 bytes (the hook), row 2 decides |
+
+`model_cut` after the fix: 143 traces loaded, 185 refused over a limit, 0 refused on a doubt (the facts were always what the first pass counted), 284 documents read. Layout guard: `plan::tests::the_layout_of_a_table` (the sizes D249 quotes; `table_bytes` of a table that `reserve` makes).
+
+Planted bugs after the review (`plant-3d-review.py`, a scratch copy, one at a time; runs `pointers`, `model_cut`, `unit` and `load`, the two allocator tests): **20 bugs, all caught; 19 in the first round, bug 18 in a second.** Bugs 0 to 11 are the bugs of gate 3d again on the load of two passes: 12 of 12. Bugs 12 to 19 are the rules of the review: the limits checked only after the facts are made (M1), the recipe numbers not counted by the first pass (M1), the tags left out of the count of a fact (M2), the tables left out of the charge, the running summary not checked before each span, the copy of the summary left out of the count, the list of facts that grows as they come, the own-text limit not checked. Bug 18 (the list that grows) was NOT caught in the first round: the room of the summary's count hid the extra room of the list from the checks of the test. A check that the list the cache takes has room for exactly its facts (`2861c3b`) catches it. The code put back passed after each round. Steps "3d after its review" and "3d after its review, round 2" in `results/planted-bugs-anu72-step3.jsonl`. The bugs of 3b-2, D170 and 3c were not planted again: the sharing rule of `Writer::apply` did not change.
+
+Suites after the review (code `664775c`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo check --workspace --all-targets` rc 0; `cargo test --release -p magpiedb --no-fail-fast` rc 0, 29 test binaries, 363 passed, 0 failed, 23 ignored (the 359 of `add7b00` and the 4 new tests); the same with `--features pieces-default` rc 0, 363 passed, 0 failed; `cargo test --release -p magpie-server --no-fail-fast` rc 0, 16 binaries, 76 passed, 0 failed; the same with `--features magpiedb/pieces-default` rc 0, 76 passed, 0 failed.
+
+**Still OPEN after the review.** The memory is tested on synthetic shapes on this Mac with macOS's allocator, not on a real data set. What the reader takes of its own (a block unpacked, its context, the column handles) is outside the count, and the blocks unpacked are not counted. The timing stop rule needs a quiet machine. The refusal after entries were made is tested in phase B only; no kill in each phase was run (the ordering argument of the review: nothing durable is written before the commit). The model runs cited here have no span read back by a rebuild during a replay: they are no proof of that case. The cache's byte budget is gate 6.
+
+**After the re-review (Codex Astra, at `fafd112`: merge after fixes; M1 and m1 fixed, M2 mostly; one major, one rare).** The major, with a test that failed first (commit `db1d9d3`), then the fix (`1edf782`):
+
+| Item | The test that failed first, and how | The fix | Now |
+|---|---|---|---|
+| Copies of one span on a pick of the summary (a `write` retried, D140): publication resolves the tie with whole copies of the span (`Tie`, its tags and strings), and a big trace clones them again into `last`; the count did not bound them | `store::tests::copies_on_a_pick_stay_inside_the_count`: spans with 128 tags of 32 bytes, an input and an output, written twice; 253 and 254 spans more; publication measured alone (it reads nothing, so no allowance for the reader). The root twice, the small path: **held 129,342 bytes and publication 26,390 more, over a count of 145,545**; the big path: **129,739 and 43,935 more, over 145,942** (charged 152,288). And a control with no copies, **refused under a limit equal to its own count** (145,547): the count was not the most its checks asked for | `Running::tied`: a load with copies on any of the five picks is refused before its summary is made (the trace does not share in that commit; the commit makes its summary as for any trace that is not in the cache). `Loaded::peak` is the most that any check asked for; `Loaded::publish` is the count of the step of publication, and the tests compare publication with it | the copies (on the root, and on a child's input and output picks) are refused; the controls load under no limit and under a limit at exactly their count (198,343 bytes on the big path), and publication stays inside it (held 129,741, publication 16,630 more) |
+| The count of publication (found by the test above once it compared publication with the count of that step, `Loaded::publish`, and not with the most of all checks) | `copies_on_a_pick_stay_inside_the_count`, a big trace with NO copies: **held 129,741 bytes and publication 16,630 more, over a count of 145,944** for publication (a probe of each step: the summary held 3 KB more for a moment than it keeps) | `Summary::facts` is a `BTreeSet`: std collects the keys into a list, sorts it with a scratch of up to as many, then fills nodes. `Running::summary_bound` counted one list; it now counts both lists and at most 70 bytes a key and 2 KiB of nodes (`81bf1ca`) | the same load: 146,371 bytes against a count of 160,118 |
+| A span id of unusual length on a span that holds all five picks: each pick clones it, more than `Running::add_bound` allows (twice the fact) | — (a rare input: no real client sends such ids) | — | a known limit, on the list of later hardening (ANU-81) |
+
+`model_cut` after the fix: 115 traces loaded (143 before), 233 refused over a limit or for copies on a pick (185 before; a refusal is tried again at the next commit), 0 on a doubt, 204 documents read. The model writes copies of spans (D140), so 28 of its loaded traces now take the path of a trace that does not share; the floors hold. The count 25 has a new name for this ("..., or copies of one span on a pick of the summary"); the result files of before keep the old name.
+
+Planted bugs after the re-review (`plant-3d-review.py`, bugs 20 to 22 new, 16 and 17 on the code they now edit; a scratch copy; one at a time): **round 1: 2 of 5 caught** (16, 22). Bugs 17 (the summary's copy left out of the count), 20 (copies on a pick not refused) and 21 (the check of copies looks at the root only) were NOT caught: the test compared publication with `Loaded::peak`, the most of all checks, and a check of the second pass asks for more room than publication uses. With the test comparing publication with its own count (`Loaded::publish`), it failed on a load with no copies (the `BTreeSet` of `Summary::facts`, row above), and after that fix (`81bf1ca`) **round 2: 5 of 5 caught**. The code put back passed after each round. Steps "3d after its re-review" and "3d after its re-review, round 2" in `results/planted-bugs-anu72-step3.jsonl`.
+
+Suites after the re-review (code `30d71c4`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo check --workspace --all-targets` rc 0; `cargo test --release -p magpiedb --no-fail-fast` rc 0, 29 test binaries, 364 passed, 0 failed, 23 ignored (one new test: `copies_on_a_pick_stay_inside_the_count`); the same with `--features pieces-default` rc 0, 364 passed, 0 failed; `cargo test --release -p magpie-server --no-fail-fast` rc 0, 16 binaries, 76 passed, 0 failed; the same with `--features magpiedb/pieces-default` rc 0, 76 passed, 0 failed.
+
+**Known limit (rare, ANU-81).** `Running::add_bound` bounds the picks a span may take by twice its fact. A span id of unusual length (the library takes any length; OpenTelemetry ids are 16 hex characters) on a span that holds the root, user, session, input and output picks is cloned into five of them: the check before that span can count less than it holds. The checks after it then refuse the load, but only after the copies are made. Not fixed here: the inputs that reach it are not sent by a real client.

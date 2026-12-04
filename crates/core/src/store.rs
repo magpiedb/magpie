@@ -272,6 +272,23 @@ impl Facts {
         f
     }
 
+    /// The facts of a load (gate 3d): its list is the slots (no copy), its running summary is the one of a big
+    /// trace, and the summary of the last commit (`last`) comes from it.
+    fn of_loaded(slots: Vec<Option<SpanFact>>, sum: Running, big_from: usize) -> Facts {
+        let len = slots.len();
+        let mut f = Facts { slots, len, ..Default::default() };
+        testing::work(2, len);
+        if len >= big_from.max(1) {
+            let hasher = RandomState::new();
+            f.big = Some(Box::new(Big { places: places_of(&f.slots, &hasher), sum, hasher }));
+            f.summary();
+        } else {
+            let sm = sum.summary(|id| f.copies(id));
+            f.last = sm.map(|s| Last { started_at: s.started_at, session: s.session, texts: [s.input, s.output] });
+        }
+        f
+    }
+
     fn push(&mut self, x: SpanFact, big_from: usize) {
         if let Some(b) = &mut self.big {
             let Big { places, hasher, sum } = &mut **b;
@@ -406,12 +423,12 @@ impl Facts {
         }
     }
 
-    /// Bytes it holds, by capacity (for `testing::CACHE_HELD`).
+    /// Bytes it holds, an upper bound by capacity (`testing::CACHE_HELD`; the charge of a load, D249). Not its tables.
     fn bytes(&self) -> usize {
-        let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + b.places.capacity() * (size_of::<usize>() + 1) + b.sum.heap_bytes());
+        let big = self.big.as_ref().map_or(0, |b| size_of::<Big>() + crate::load::table_bytes(b.places.capacity(), size_of::<usize>()) + b.sum.heap_bytes());
         let of = |s: &Source| s.span_id.capacity() + s.text.as_ref().map_or(0, String::capacity) + s.tie.as_ref().map_or(0, |t| size_of::<crate::trace::Tie>() + t.fact.heap_bytes());
-        let texts = self.last.iter().flat_map(|l| l.texts.iter().flatten()).map(of).sum::<usize>();
-        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + texts
+        let last = self.last.as_ref().map_or(0, |l| l.session.as_ref().map_or(0, String::capacity) + l.texts.iter().flatten().map(of).sum::<usize>());
+        self.slots.capacity() * size_of::<Option<SpanFact>>() + self.iter().map(SpanFact::heap_bytes).sum::<usize>() + big + last
     }
 }
 
@@ -425,6 +442,18 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
     }
     places
 }
+
+/// Phase D of a load (gate 3d, D281): its facts as the cache holds them, with the summary of the last commit
+/// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
+/// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
+fn publish(l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
+    let facts = Facts::of_loaded(l.slots, l.sum, big_from);
+    let bytes = facts.bytes() + l.tables.bytes();
+    debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
+    (facts, l.tables, bytes)
+}
+
+const _: () = assert!(size_of::<Big>() <= crate::load::BIG_BYTES, "the box of a big trace is counted as BIG_BYTES by a load");
 
 /// The facts of the spans in the index, for recently written traces. Always equal to what the last commit holds.
 #[derive(Default)]
@@ -1170,8 +1199,8 @@ pub mod testing {
     /// The pointer writer (ANU-72 change 3b-2; docs/DESIGN-PIECES.md 3.4, 3.5, 3.7, 4.3): what it did in this
     /// process, one number per name of `PIECE_NAMES`. Counts, not times. `piece_counts` gives the same numbers for one
     /// store.
-    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 24] = [const { std::sync::atomic::AtomicU64::new(0) }; 24];
-    pub const PIECE_NAMES: [&str; 24] = [
+    pub static PIECES_DONE: [std::sync::atomic::AtomicU64; 31] = [const { std::sync::atomic::AtomicU64::new(0) }; 31];
+    pub const PIECE_NAMES: [&str; 31] = [
         "texts cut and planned with the table of their trace and hour",
         "texts with a pointer",
         "new pieces",
@@ -1196,8 +1225,15 @@ pub mod testing {
         "bytes of the texts kept",
         "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)",
         "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id",
+        "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)",
+        "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary",
+        "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read",
+        "stored documents read by loads",
+        "bytes of own text hashed by loads",
+        "recipe numbers visited by loads",
+        "own pieces learned by loads",
     ];
-    pub fn piece_counts(store: &super::Store) -> [u64; 24] {
+    pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn rebuild_counts(store: &super::Store) -> [u64; 11] {
@@ -1264,6 +1300,10 @@ pub mod testing {
         /// The tables of a store that this thread opens stop learning at this many entries for a trace
         /// (docs/DESIGN-PIECES.md 3.4; 0: `plan::TABLE_LIMIT`, 65,536).
         pub static TABLE_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// The limits of a load (gate 3d, `load::Limits`) of a store that this thread opens: [recipe numbers,
+        /// projected bytes, own text bytes, refuse as a doubt after this many stored documents]; 0: the default
+        /// (`load::LOAD_RECIPE`, `LOAD_BYTES`, `LOAD_TEXT`; never).
+        pub static LOAD_LIMITS: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
         /// The counter of piece numbers of a store that this thread opens starts at least here (a test of numbers
         /// above `u32::MAX`, and of the numbers running out at 2^56: `plan::MAX_PIECE`).
         pub static NEXT_PIECE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1466,8 +1506,13 @@ struct Writer {
     batch_words: crate::plan::BatchWords,
     /// `testing::TABLE_LIMIT`, else `plan::TABLE_LIMIT`.
     table_limit: usize,
+    /// The hasher of the pieces of the store (the one of `prepare_spans`): a load (gate 3d) makes the identities of
+    /// committed pieces again with it.
+    hasher: Option<Arc<crate::cut::PieceHasher>>,
+    /// The limits of a load (gate 3d, D248).
+    load_limits: crate::load::Limits,
     /// `testing::piece_counts`.
-    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
 
 /// Are two spans the same, every field, and the three costs bit for bit (`==` takes 0.0 and -0.0 as equal)?
@@ -1585,11 +1630,19 @@ impl Writer {
                     let on = self.pieces && self.next_piece < MAX_PIECE;
                     // 3.4: the first write of a commit to a trace decides if it shares: it is new (no span in the
                     // index), or it was deleted in this commit, or its facts in the cache have its tables.
-                    {
+                    let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
                             p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit)) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
+                            // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
+                            // marked by `repair`, loads from the last commit: then it shares. Not in a replay.
+                            p.tables.is_none() && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying
+                        } else {
+                            false
                         }
+                    };
+                    if load {
+                        self.load(&trace_id);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -1757,7 +1810,7 @@ impl Writer {
                         // 3.5, steps 4 to 8, for each cut text: planned with the table of the trace and hour, or
                         // whole (a trace that does not share, a PLAIN hour, the option off).
                         let mut plans: [Option<Planned>; 2] = [None, None];
-                        let mut counts = [0u64; 24];
+                        let mut counts = [0u64; 31];
                         // 3.6: every kept text first says where its bytes are (`adopt`: this span), before any text
                         // is finished or planned: a pointer from one text of the span into the other then sets no
                         // POINTED (D159). Then the kept texts are finished first: their bytes are in `batch_texts`
@@ -2028,6 +2081,33 @@ impl Writer {
                 *x ^= *x << 17;
                 *x % 3 == 0
             }
+        }
+    }
+
+    /// Gate 3d (D246 to D249, D280, D281; `load.rs`): loads a trace with no table from the last commit, at the first
+    /// write of a commit to it. Published (phase D): its facts with their piece parts known go into the cache (they
+    /// take the place of a cached entry with no tables) and its tables into the pending trace, and the projected
+    /// bytes are charged to `uncommitted_bytes`. Refused (a limit, a doubt, an error of a read): nothing changes,
+    /// and the trace does not share in this commit (whole texts, row 2).
+    fn load(&mut self, trace_id: &str) {
+        let Some(hasher) = self.hasher.clone() else { return };
+        let mut work = crate::load::Work::default();
+        let got = crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work);
+        for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
+            self.count_piece(i, n);
+        }
+        match got {
+            Ok(Ok(l)) => {
+                self.count_piece(24, 1);
+                let p = self.pending.get_mut(trace_id).expect("numbered before the load");
+                let (facts, tables, bytes) = publish(l, self.big_from);
+                p.tables = Some(tables);
+                let num = p.num;
+                self.cache.put(trace_id.to_string(), facts, num);
+                self.uncommitted_bytes += bytes;
+            }
+            Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
+            Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
         }
     }
 
@@ -3439,7 +3519,7 @@ pub struct Store {
     /// `testing::owner_counts`: the resolver of owners of the reads of the store, of its writer and of its scan.
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
-    planned: Arc<[std::sync::atomic::AtomicU64; 24]>,
+    planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3690,7 +3770,7 @@ impl Store {
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
-        let planned: Arc<[std::sync::atomic::AtomicU64; 24]> = Arc::default();
+        let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
@@ -3796,6 +3876,22 @@ impl Store {
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
+                },
+                hasher: hasher.clone(),
+                load_limits: {
+                    let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
+                    let or = |v: u64, d: u64| if v == 0 { d } else { v };
+                    crate::load::Limits {
+                        cache: opts.trace_cache_spans,
+                        table: match testing::TABLE_LIMIT.get() {
+                            0 => TABLE_LIMIT,
+                            n => n,
+                        },
+                        recipe: or(recipe, crate::load::LOAD_RECIPE),
+                        bytes: or(bytes, crate::load::LOAD_BYTES),
+                        text: or(text, crate::load::LOAD_TEXT),
+                        fail_after,
+                    }
                 },
                 planned: planned.clone(),
             };
@@ -4410,6 +4506,190 @@ mod tests {
     fn the_block_cache_is_bounded_in_bytes() {
         // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
         assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
+    }
+
+    fn words(tag: &str, n: usize) -> String {
+        (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Gate 3d (the review of F79): a store with these spans committed (pieces on), open again read-only.
+    fn load_store(tag: &str, spans: Vec<Span>) -> Result<(Store, std::path::PathBuf)> {
+        let dir = std::env::temp_dir().join(format!("magpie-store-test-load-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::Os, ..Default::default() })?;
+        for batch in spans.chunks(1_000) {
+            st.write(batch.to_vec())?;
+        }
+        st.commit()?;
+        st.close()?;
+        Ok((Store::open(&dir, Options { read_only: true, ..Default::default() })?, dir))
+    }
+
+    fn open_limits() -> crate::load::Limits {
+        crate::load::Limits { cache: usize::MAX, table: TABLE_LIMIT, recipe: u64::MAX, bytes: u64::MAX, text: u64::MAX, fail_after: 0 }
+    }
+
+    /// Gate 3d, the review of F79 (M1): a load refused over a limit stops there. It holds no memory in the measure
+    /// of the trace: not the facts of 20,000 spans under a cache of 8 spans, not the recipes of a chat of 400 spans
+    /// under 10 recipe numbers. Measured with the counting allocator of the unit tests (`load::counting`, this
+    /// thread only).
+    #[test]
+    fn a_refused_load_stops_at_its_limit() -> Result<()> {
+        use crate::load::{counting, load, Limits, Refused};
+        let shared = words("shared", 1_500);
+        let mut spans: Vec<Span> = (0..20_000).map(|i| span("big", &format!("s{i:05}"), i)).collect();
+        spans.extend((0..400).map(|i| Span { input: format!("{shared} {}", words(&format!("m{i}"), 12)), ..span("chat", &format!("c{i:03}"), i) }));
+        let (st, dir) = load_store("refused", spans)?;
+        let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+        for (trace, lim) in [("big", Limits { cache: 8, ..open_limits() }), ("chat", Limits { recipe: 10, ..open_limits() })] {
+            let warm = load(&s, &st.fields, &hasher, trace, &open_limits(), &mut Default::default())?; // the reader's blocks
+            assert!(warm.is_ok(), "{trace}: loads with no limit");
+            drop(warm);
+            let (from, mut work) = (counting::mark(), crate::load::Work::default());
+            let got = load(&s, &st.fields, &hasher, trace, &lim, &mut work)?;
+            let (_, peak) = counting::since(from);
+            assert!(matches!(got, Err(Refused::Limit)), "{trace}: refused over its limit");
+            drop(got);
+            assert!(peak <= 64 << 10, "{trace}: a load refused over its limit held {peak} bytes at its peak");
+            // The cache of 8 spans: the 9th span is over it. The chat: its second span points to more than 10 numbers.
+            assert!(work.visited <= 9 && work.docs == 0, "{trace}: the refused load looked at {} documents and read {}", work.visited, work.docs);
+            eprintln!("{trace}: refused after {} documents, {peak} bytes at its peak", work.visited);
+        }
+        drop(st);
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Gate 3d, the review of F79 (M2, D249): a published load holds no more than it charges to `uncommitted_bytes`,
+    /// and no more than its admission counted; under a limit of half that it is refused. At its peak it holds at most
+    /// what it counted (or the limit) and what the reader takes of its own: the most that one read of a stored
+    /// document of the trace takes (measured here: a block of 1 MiB that is not in the reader's cache of 4 is
+    /// unpacked before the oldest goes), and 256 KiB for the column handles and the one document of phase B.
+    /// Spans with 20 tags of 32 bytes in several hours; a small and a big trace (`BIG_TRACE_SPANS`), and counts at
+    /// the edges where a table grows. Counting allocator of the unit tests (`load::counting`, this thread only).
+    #[test]
+    fn a_load_holds_no_more_than_it_charges() -> Result<()> {
+        use crate::load::{counting, Limits, Refused};
+        const HANDLES: isize = 256 << 10;
+        let shared = words("shared", 400);
+        for (n, hours, tags) in [(255usize, 3i64, 20usize), (257, 3, 20), (3_000, 5, 20), (16, 1, 0), (15, 2, 7)] {
+            let spans = (0..n)
+                .map(|i| Span {
+                    tags: (0..tags).map(|j| format!("{i:05}-{j:02}-{}", "x".repeat(23))).collect(),
+                    input: format!("{shared} {}", words(&format!("m{i}"), 40)),
+                    ..span("t", &format!("s{i:05}"), (i as i64 % hours) * HOUR_MS + i as i64)
+                })
+                .collect();
+            let (st, dir) = load_store(&format!("charge-{n}"), spans)?;
+            let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+            let load = |lim: &Limits| crate::load::load(&s, &st.fields, &hasher, "t", lim, &mut Default::default());
+            drop(load(&open_limits())?); // the reader's blocks
+            // The most one read of a stored document of the trace takes, each document once.
+            let all = s.search(&TermQuery::new(Term::from_field_text(st.fields.trace_id, "t"), IndexRecordOption::Basic), &DocSetCollector)?;
+            let from = counting::mark();
+            for a in &all {
+                drop(s.doc::<TantivyDocument>(*a)?);
+            }
+            let (_, read) = counting::since(from);
+            drop(all);
+            let reader = read + HANDLES;
+            let from = counting::mark();
+            let Ok(l) = load(&open_limits())? else { panic!("{n} spans: loads with no limit") };
+            let (counted, count) = (l.peak, l.publish);
+            let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
+            let (held, peak) = counting::since(from);
+            assert!(held <= charge as isize, "{n} spans in {hours} hours, {tags} tags: the load holds {held} bytes and charges {charge}");
+            assert!(charge <= count && peak <= counted as isize + reader, "{n} spans: admission counted {counted} bytes, the load charges {charge} and held {peak} at its peak (a read: {read})");
+            // The first pass counts the list of facts with room for exactly them: a list that grew would hold up to
+            // twice that, and both blocks for a moment (planted bug 18 after the review: the slack of the summary's
+            // count hid it from the checks above).
+            assert_eq!((facts.len, facts.slots.capacity()), (n, n), "{n} spans: the list of facts the cache takes has room for exactly them");
+            eprintln!("{n} spans in {hours} hours, {tags} tags: held {held}, charged {charge}, peak {peak}, counted {counted}, a read {read}");
+            drop((facts, tables));
+            let limit = charge as u64 / 2;
+            let from = counting::mark();
+            let got = load(&Limits { bytes: limit, ..open_limits() })?;
+            let (_, peak) = counting::since(from);
+            assert!(matches!(got, Err(Refused::Limit)), "{n} spans: admitted under {limit} bytes, half of what it charges");
+            drop(got);
+            assert!(peak <= limit as isize + reader, "{n} spans: refused under {limit} bytes, held {peak} at its peak (a read: {read})");
+            drop(st);
+            fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
+    }
+
+    /// Gate 3d, the re-review of F79 (M2): copies of one span on a pick of the summary (a `write` retried: one span
+    /// id and one start twice, D140). The summary that publication makes then holds whole copies of the span (`Tie`,
+    /// with its tags and strings), and the facts of a big trace clone them again into `last`. A load is refused before
+    /// it makes that summary, or its publication holds no more than the load counted, with NO allowance for the
+    /// reader (publication reads nothing; the store is small, its blocks stay in the reader's cache). Spans with 128
+    /// tags of 32 bytes, an input and an output, written twice: the root (the picks of the root, the user, the session
+    /// and the input), or a child that ended (the picks of the input and the output, not the root); with 253 and 254
+    /// spans more (the small and the big path). And two such spans that are not copies (they load), under no limit
+    /// and under a byte limit at exactly what the load counts.
+    #[test]
+    fn copies_on_a_pick_stay_inside_the_count() -> Result<()> {
+        use crate::load::{counting, Limits, Refused};
+        for (more, twice) in [(253usize, "root"), (254, "root"), (253, "child"), (254, "child"), (253, ""), (254, "")] {
+            let copies = !twice.is_empty();
+            let heavy = |id: &str, parent: Option<&str>| Span {
+                tags: (0..128).map(|j| format!("heavy-{j:03}-{}", "y".repeat(22))).collect(),
+                input: "the question of the user".into(),
+                output: "the answer of the model".into(),
+                user_id: Some("user-1".into()),
+                session_id: Some("session-1".into()),
+                parent_span_id: parent.map(str::to_string),
+                ended_at: parent.map(|_| 1_000),
+                ..span("t", id, 0)
+            };
+            let dir = std::env::temp_dir().join(format!("magpie-store-test-load-copies-{more}-{twice}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::Os, ..Default::default() })?;
+            if twice == "child" {
+                st.write(vec![span("t", "root", 0)])?;
+                st.write(vec![heavy("c", Some("root"))])?;
+                st.write(vec![heavy("c", Some("root"))])?; // a retry of the same span
+            } else {
+                st.write(vec![heavy("root", None)])?;
+                st.write(vec![heavy(if copies { "root" } else { "root-b" }, None)])?; // a retry of the same span, or another root
+            }
+            st.write((0..more).map(|i| Span { parent_span_id: Some("root".into()), ..span("t", &format!("s{i:03}"), 1 + i as i64) }).collect::<Vec<_>>())?;
+            st.commit()?;
+            st.close()?;
+            let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
+            let (s, hasher) = (st.searcher(), crate::cut::PieceHasher::default());
+            let load = |lim: &Limits| crate::load::load(&s, &st.fields, &hasher, "t", lim, &mut Default::default());
+            drop(load(&open_limits())?); // the reader's blocks
+            // 1. With no limit: refused (copies only), or its publication inside its count.
+            let mut counted = None;
+            for limit in [u64::MAX, 0] {
+                // 2. Then under a byte limit at exactly what the load counted: it loads again (its count is the
+                // most that any of its checks asked for).
+                let limit = if limit == 0 { match counted { Some(c) => c, None => break } } else { limit };
+                let from = counting::mark();
+                let got = load(&Limits { bytes: limit, ..open_limits() })?;
+                let (held, _) = counting::since(from);
+                match got {
+                    Err(Refused::Limit) => assert!(copies, "{more} spans more: two spans that are not copies are refused under {limit} bytes"),
+                    Err(r) => panic!("{more} spans more, copies of {twice:?}: {r:?}"),
+                    Ok(l) => {
+                        let (peak, count) = (l.peak, l.publish);
+                        let at = counting::mark();
+                        let (facts, tables, charge) = publish(l, BIG_TRACE_SPANS);
+                        let (_, published) = counting::since(at);
+                        eprintln!("{more} spans more, copies of {twice:?}, limit {limit}: the load held {held}, its publication {published} more at its peak, counted {count} for publication ({peak} at most), charged {charge}");
+                        assert!(held + published <= count as isize, "{more} spans more, copies of {twice:?}: the load held {held} bytes and its publication {published} more at its peak; it counted {count} for publication");
+                        assert!(charge <= count, "{more} spans more, copies of {twice:?}: charged {charge}, counted {count} for publication");
+                        drop((facts, tables));
+                        counted = Some(peak as u64);
+                    }
+                }
+            }
+            drop(st);
+            fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
     }
 
     /// `CACHE_LAYOUT=facts cargo test --release -p magpiedb --lib cache_memory -- --ignored --nocapture`

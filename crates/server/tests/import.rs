@@ -319,7 +319,7 @@ fn bad_lines_are_skipped_counted_and_named() {
         (7, "not a JSON object"),
         (10, "not UTF-8"),
         (11, "a LangSmith run"),
-        (13, "unknown field `colour`"),
+        (13, "not a span: an unknown field, expected one of `traceId`"), // the field is not named (D262)
         (14, "attributes is nested deeper than 64 levels"),
         (9, "name must not be empty"), // found in pass 2, when the store refuses it
     ];
@@ -476,7 +476,8 @@ async fn an_otlp_file_gives_the_spans_of_live_ingest() {
     let file = open_priced(&work.join("file"));
     let report = run(&file, &work, Format::Otlp, lines.join("\n")).unwrap();
     assert_eq!((report.lines, report.spans, report.skipped_lines, report.refused), (4, 13, 0, 3), "{report:?}");
-    assert!(report.first_problems.iter().all(|p| p.reason.contains("bad ids") && p.reason.contains("traceId")), "{report:?}");
+    // A refused span is named by its number in the request, not by its name "bad ids" (D262).
+    assert!(report.first_problems.iter().all(|p| p.reason.starts_with("span 4: traceId must be 16 bytes") && !p.reason.contains("bad ids")), "{report:?}");
     assert_eq!(report.first_problems.iter().map(|p| p.line).collect::<Vec<_>>(), [1, 3, 4]);
     file.commit().unwrap();
 

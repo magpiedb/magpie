@@ -256,10 +256,16 @@ impl PieceHasher {
     /// A cut text: its pieces in order, then its end bytes (3.6: a text that did not change keeps its part of
     /// the document). The hour is in each piece.
     pub fn text(&self, pieces: &[PieceId], end: &[u8]) -> u128 {
+        self.text_of(pieces.len(), pieces.iter().copied(), end)
+    }
+
+    /// `text` with the pieces as an iterator of `n` identities (gate 3d: the identities of a recipe, walked from its
+    /// runs, never kept as a list). The iterator is walked once for each of the two hashes. The same value as `text`.
+    pub fn text_of(&self, n: usize, pieces: impl Iterator<Item = PieceId> + Clone, end: &[u8]) -> u128 {
         use std::hash::Hasher;
         self.wide(|h| {
-            h.write_u64(pieces.len() as u64);
-            for p in pieces {
+            h.write_u64(n as u64);
+            for p in pieces.clone() {
                 h.write_u128(p.hash);
                 h.write_u32(p.len);
             }
@@ -311,6 +317,11 @@ mod tests {
         assert_ne!(hooked.piece(7, b"other"), hooked.piece(7, b"wards"), "the hook leaves the other pieces alone");
         assert_ne!(hooked.text(&[p], b""), hooked.text(&[longer], b""), "the length is in the hash of a text");
         assert!(PieceHasher::default().hook.is_none(), "the hook is off again");
+        // Gate 3d: the hash of a text from an iterator of identities is the hash from a slice.
+        let h = PieceHasher::default();
+        let ids = [h.piece(1, b"one"), h.piece(1, b"two"), h.piece(1, b"one")];
+        assert_eq!(h.text_of(3, ids.iter().copied(), b" end"), h.text(&ids, b" end"));
+        assert_ne!(h.text_of(2, ids[..2].iter().copied(), b" end"), h.text(&ids, b" end"));
     }
 
     /// (position, word) of a text, as the plain analyzer gives them.

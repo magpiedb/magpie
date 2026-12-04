@@ -145,3 +145,70 @@ def error_note(e, code='QUERY_ERROR'):
     h = hashlib.sha256(msg.encode('utf-8', 'surrogatepass')).hexdigest()[:16]
     print(f'{code} sha256={h}: {msg}', file=sys.stderr, flush=True)
     return f"error {code}: message sha256={h}, {len(msg.encode('utf-8', 'surrogatepass'))} bytes (the text is on stderr only)"
+
+
+def check_settings(want, got, what):
+    """As checkSettings in bench/fair.mjs: the query process reads the cache settings back before the first timed query;
+    a value that is not the one asked for raises (the harness exits 1 before any time). Returns the values read."""
+    bad = [(k, v) for k, v in want.items() if got.get(k) is None or str(got[k]) != str(v)]
+    if bad:
+        raise ValueError(f"{what}: cache setting not as required: {', '.join(f'{k}={got.get(k)} (want {v})' for k, v in bad)}")
+    return {k: got[k] for k in want}
+
+
+def peak_rss_bytes():
+    """getrusage ru_maxrss of this process (bytes on macOS, KiB on Linux): the engine runs in it. Counts mapped file
+    pages too, so it is not the engine's own heap (docs/agents/lessons.md)."""
+    import resource
+    m = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return m if sys.platform == 'darwin' else m * 1024
+
+
+def _disk_cli(*args):
+    """bench/fair-disk.mjs: ONE implementation of the disk inventory for the JS, Rust and Python harnesses."""
+    out = subprocess.run(['node', os.path.join(ROOT, 'bench', 'fair-disk.mjs'), *args], check=True, capture_output=True, text=True)
+    return json.loads(out.stdout)
+
+
+def disk_snapshot(engine, phase, published, roots):
+    """A snapshot of the store's folder(s): W, A, and L = published ({bytes, exact, method} or {bytes: None, reason})."""
+    return _disk_cli('snapshot', engine, phase, json.dumps(published), *roots)
+
+
+def disk_fields(snapshots, legacy_bytes, legacy_note):
+    """The result fields of the disk contract (diskFields in bench/fair-disk.mjs)."""
+    return _disk_cli('fields', json.dumps({'snapshots': snapshots, 'legacy': {'bytes': legacy_bytes, 'note': legacy_note}}))
+
+
+def named_files(paths):
+    """L of an engine whose manifest names files: the sum of their lengths, each (dev, inode) once. A named file that
+    is missing raises (never 0)."""
+    seen, total = set(), 0
+    for p in paths:
+        s = os.stat(p)
+        if (s.st_dev, s.st_ino) in seen:
+            continue
+        seen.add((s.st_dev, s.st_ino))
+        total += s.st_size
+    return {'bytes': total, 'files': len(seen)}
+
+
+def runtime_fields(ingest_peak_rss, packages):
+    return {'runtime': {'python': sys.version.split()[0], 'host': f'{sys.platform} {os.uname().machine}', 'packages': packages,
+                        'memory': {'ingest_peak_rss_bytes': ingest_peak_rss, 'query_peak_rss_bytes': peak_rss_bytes(),
+                                   'method': 'getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)'}}}
+
+
+def mergetree_published(table_dirs):
+    """L of a ClickHouse-family table (bench/chdb; reviews B7, RB4, TB2): the plan names its table folders, and `rest`
+    (bench/fair-disk.mjs activeParts) reads the ACTIVE parts from the part folders of the STOPPED store, in the same
+    walk as W and A. A part list read from the running engine is not used: a merge can publish a part after it and keep
+    the old ones on disk."""
+    return {'mergetree': list(table_dirs),
+            'method': 'st_size of every regular file under the active part folders of the table (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once'}
+
+
+def run_fields():
+    """The run this result belongs to (bench/run-fair.sh, review B4): the manifest accepts a result file only with its
+    own run id and config hash."""
+    return {'fair_run': {'run_id': os.environ.get('FAIR_RUN_ID'), 'config_sha256': os.environ.get('FAIR_CONFIG_SHA256')}}

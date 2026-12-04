@@ -1,0 +1,51 @@
+{
+ "commit": "c98ade0",
+ "date": "2026-12-03T08:30:59Z",
+ "machine": "arm64, 24 GiB",
+ "server": "defaults: --max-body-bytes 16 MiB, --ingest-memory-mb 512, 16 writes at a time",
+ "idle": {
+  "copies": 0,
+  "answers": {},
+  "peak_footprint_bytes": 17744352,
+  "seconds_all_answered": 0.0
+ },
+ "empty_spans": {
+  "body_bytes": 16777194,
+  "spans": 8388592,
+  "one": {
+   "copies": 1,
+   "answers": {
+    "413": 1
+   },
+   "peak_footprint_bytes": 35095008,
+   "seconds_all_answered": 0.1
+  },
+  "sixteen_at_once": {
+   "copies": 16,
+   "answers": {
+    "413": 16
+   },
+   "peak_footprint_bytes": 296616632,
+   "seconds_all_answered": 0.2
+  }
+ },
+ "one_span_3500000_empty_attributes": {
+  "body_bytes": 7000055,
+  "one": {
+   "copies": 1,
+   "answers": {
+    "200": 1
+   },
+   "peak_footprint_bytes": 256033440,
+   "seconds_all_answered": 0.1
+  },
+  "sixteen_at_once": {
+   "copies": 16,
+   "answers": {
+    "200": 16
+   },
+   "peak_footprint_bytes": 3748302424,
+   "seconds_all_answered": 1.5
+  }
+ }
+}

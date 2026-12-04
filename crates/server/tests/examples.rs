@@ -73,7 +73,11 @@ async fn query_examples() {
         };
         if let Some(want) = ex["error"].as_str() {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {r}");
-            assert!(r["error"].as_str().unwrap().contains(want), "{name}: {r} does not contain {want:?}");
+            let got = r["error"].as_str().unwrap();
+            // The server never quotes the request (D262): where the message of the library names a value of the
+            // request, the server gives the same message without it, and the hash and length of what it cut out.
+            let ok = got.contains(want) || (got.contains("(detail sha256=") && served(want).iter().all(|part| got.contains(part.as_str())));
+            assert!(ok, "{name}: {r} does not contain {want:?} (or its parts {:?})", served(want));
             continue;
         }
         // getSession, getSpan: null (no such session, no such span) is a 404 over HTTP
@@ -95,4 +99,34 @@ async fn query_examples() {
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The parts of a message of the library that the server keeps (`src/redact.rs`, D267): serde's kinds in the
+/// server's words, and of a message of the engine the words before the first value of the request in it (a quote, a
+/// brace, `got`, a digit after `of `) or, for the ones the server words again, its own words.
+fn served(want: &str) -> Vec<String> {
+    let mut w = want.to_string();
+    for (from, to) in [("unknown field `", "an unknown field"), ("unknown variant `", "an unknown name")] {
+        while let Some(i) = w.find(from) {
+            let end = w[i + from.len()..].find('`').map_or(w.len(), |j| i + from.len() + j + 1);
+            w.replace_range(i..end, to);
+        }
+    }
+    if let Some(rest) = w.strip_prefix("invalid type: ") {
+        w = format!("a value of the wrong type, expected {}", rest.rsplit_once(", expected ").map_or("", |x| x.1));
+    }
+    if w.starts_with("invalid value: ") {
+        w = "a value that is not allowed".into();
+    }
+    let reworded = [
+        ("invalid query: sort by ", "invalid query: sort by a value that the query does not ask for"),
+        ("invalid query: text \"", "invalid query: text has no searchable words"),
+        ("cursor is from the list of ", "the cursor is of another list"),
+    ];
+    if let Some((_, server)) = reworded.iter().find(|(part, _)| w.contains(part)) {
+        return vec![server.to_string()];
+    }
+    let cut = [", got", " got ", "\"", "{", " (this one has"].iter().filter_map(|c| w.find(c)).min().unwrap_or(w.len());
+    w.truncate(cut);
+    vec![w]
 }

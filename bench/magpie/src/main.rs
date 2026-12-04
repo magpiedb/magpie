@@ -5,6 +5,7 @@
 //       MAGPIE_BENCH_REOPEN_AT=<n>: after n upserts the store commits, closes and opens again: a restart in the middle)
 //   magpie-bench reimport <data_dir> <store_dir> <variant>   (every span upserted in time order, a reopen, then again:
 //       the counts of the writer of a second import, docs/DESIGN-PIECES.md 4.3)
+//   magpie-bench hours <store_dir>   (the trace hours of a store: with a piece, ending whole; one JSON line)
 //   magpie-bench extra  <data_dir> <store_dir> <variant>   (after query: loads extra.ndjson, SPEC "Extra data")
 //   magpie-bench query-extra <data_dir> <store_dir> <variant> <profile> <result.json>   (Q12..Q23, added to the result of query)
 // variants: lz4 | zstd (Options default) | zstd-cluster (cluster_by_trace) | zstd-t4 (4 indexing threads)
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::Command;
 use std::time::Instant;
 
 use magpiedb::{
@@ -188,6 +190,56 @@ fn peak_rss_bytes() -> u64 {
     if cfg!(target_os = "macos") { m } else { m * 1024 } // macOS: bytes, Linux: KiB
 }
 
+/// L of the disk contract (bench/fair-disk.mjs measures them at rest, each inode once; a missing one gives null): the
+/// segment files that the two `meta.json` of the store name (`CommitPoint::files`: the list an uploader copies), as
+/// absolute paths. Not in L (they are in W, as metadata or wal): store.json, both meta.json, .managed.json, the locks,
+/// wal/ and spool/.
+fn named_files(dir: &Path) -> magpiedb::Result<Vec<std::path::PathBuf>> {
+    let cp = magpiedb::CommitPoint {
+        wal_seq: 0,
+        spans_meta: fs::read(dir.join("meta.json"))?,
+        traces_meta: fs::read(dir.join("traces").join("meta.json"))?,
+    };
+    Ok(cp.files()?.into_iter().map(|f| dir.join(f)).collect())
+}
+
+/// The rest plan of the disk contract (bench/fair-disk.mjs `rest`, review RB5): the store is measured at rest, by
+/// another process once this one has exited; L = the files both meta.json name, measured in that same walk.
+fn rest_plan(dir: &Path) -> magpiedb::Result<Value> {
+    Ok(json!({
+        "engine": "magpie", "roots": [dir],
+        "published": { "named_files": named_files(dir)?, "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once" },
+    }))
+}
+
+/// A load makes its store and never deletes a folder (review RB1): a folder that exists is refused. bench/magpie/run.sh
+/// gives a path in its own fresh run root.
+fn fresh_dir(dir: &Path) -> magpiedb::Result<()> {
+    if dir.exists() {
+        return Err(magpiedb::Error::from(std::io::Error::new(std::io::ErrorKind::AlreadyExists,
+            format!("{} exists: refused (a load never deletes a folder; run it through bench/magpie/run.sh, which makes a fresh run root)", dir.display()))));
+    }
+    Ok(())
+}
+
+/// One implementation of the disk walk for every harness: node bench/fair-disk.mjs (snapshot | fields), JSON out.
+fn disk_cli(args: &[&str]) -> Value {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fair-disk.mjs");
+    let out = Command::new("node").arg(&script).args(args).output().expect("node bench/fair-disk.mjs");
+    assert!(out.status.success(), "bench/fair-disk.mjs {:?} failed: {}", args.first(), String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The durability fields of the fair re-run (bench/fair.mjs fairFields) for the tier the load ran with.
+fn durability_fields(d: &str) -> (&'static str, String) {
+    let commit = "A Store::commit puts every segment file on stable storage before meta.json names it (fsync per file, F_FULLFSYNC of the folder, meta.json written with F_FULLFSYNC and renamed: crates/core/src/dir.rs).";
+    match d {
+        "os" => ("OS-buffered", format!("MAGPIE_DURABILITY=os (Durability::Os): each write is in the write log in the OS's memory when write returns: it survives a crash of the process, not of the machine. {commit}")),
+        "disk" => ("disk-synced", format!("MAGPIE_DURABILITY=disk (Durability::Disk): each write is in the write log on disk (F_FULLFSYNC on macOS) before write returns. {commit}")),
+        _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by Store::commit, one per 64 MiB of input and a final one, as bench/tantivy. {commit} A write between two commits is in memory only.")),
+    }
+}
+
 /// What the writer of the store did in this process (ANU-72 change 3b-2, docs/DESIGN-PIECES.md 4.3): the counts of the
 /// pointer writer, of the rebuilds and of the resolver of owners, by name. Counts, not times. (Test hooks of the crate:
 /// `magpiedb::testing` is public and hidden from the docs; they count and change nothing.)
@@ -206,7 +258,7 @@ fn writer_counts(store: &Store) -> Value {
 /// and the bytes after each pass, in `<store>.reimport.json`. The calls of `magpie-server import` (`upsert` in time
 /// order, D53), not its batches or its memory limit. Counts, not times.
 fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
-    let _ = fs::remove_dir_all(dir);
+    fresh_dir(dir)?;
     let mut spans: Vec<Span> = Vec::new();
     for line in BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?).lines() {
         spans.push(to_span(serde_json::from_str::<In>(&line?).expect("bad span line")));
@@ -215,6 +267,7 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let text_bytes: u64 = spans.iter().map(|s| (s.input.len() + s.output.len()) as u64).sum();
     let mut passes = Vec::new();
     for _ in 0..2 {
+        let t0 = Instant::now();
         let store = Store::open(dir, opts(variant, false))?;
         for chunk in spans.chunks(BATCH) {
             store.upsert(chunk.to_vec())?;
@@ -222,9 +275,16 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         store.commit()?;
         let counts = writer_counts(&store);
         store.close()?;
+        // Direction only (other work shares the machine): the open, every upsert, the commit, the close.
+        let seconds = t0.elapsed().as_secs_f64();
         let ro = Store::open(dir, opts(variant, true))?;
         assert_eq!(ro.span_count(), spans.len() as u64, "stored span count != the spans of the data set");
-        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count()}));
+        let segs = ro.segments()?;
+        let of = |index: &str| {
+            let s: Vec<&magpiedb::SegmentInfo> = segs.iter().filter(|s| s.index == index).collect();
+            json!({"segments": s.len(), "docs": s.iter().map(|s| s.docs as u64).sum::<u64>(), "deleted_docs": s.iter().map(|s| s.deleted_docs as u64).sum::<u64>()})
+        };
+        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds, "segment_files": {"spans": of("spans"), "traces": of("traces")}}));
     }
     let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "passes": passes});
     println!("reimport {stats}");
@@ -232,11 +292,34 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     Ok(())
 }
 
+/// The trace hours of a store and how their texts are held (gate 3d, F79; docs/DESIGN-PIECES.md 4.3): an hour "ends
+/// whole" when a live span of it has a text of 256 bytes or more written whole (one value, no piece) and no span of it
+/// has a piece. From the index (`testing::pieces_of`: every stored span is read). Counts only; prints one JSON line.
+fn hours(dir: &Path) -> magpiedb::Result<()> {
+    let st = Store::open(dir, Options { read_only: true, ..Options::default() })?;
+    let mut by: BTreeMap<(String, i64), (bool, bool)> = BTreeMap::new(); // (has a piece, has a long whole text)
+    for p in magpiedb::testing::pieces_of(&st)? {
+        let e = by.entry((p.trace_id.clone(), p.started_at.div_euclid(3_600_000))).or_default();
+        for t in &p.texts {
+            let piece = !t.own.is_empty() || t.has_recipe;
+            e.0 |= piece;
+            e.1 |= !piece && t.values.len() == 1 && t.values[0] + t.end.len() >= 256;
+        }
+    }
+    let n = by.len();
+    let with_pieces = by.values().filter(|v| v.0).count();
+    let whole = by.values().filter(|v| v.1 && !v.0).count();
+    let mixed = by.values().filter(|v| v.1 && v.0).count();
+    println!("{}", json!({"trace_hours": n, "with_a_piece": with_pieces, "whole": whole, "whole_share": whole as f64 / n.max(1) as f64, "a_piece_and_a_long_whole_text": mixed}));
+    Ok(())
+}
+
 fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
-    let _ = fs::remove_dir_all(dir);
+    fresh_dir(dir)?;
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
     let o = opts(variant, false);
     let heap = o.writer_heap_bytes;
+    let durability = match o.durability { magpiedb::Durability::Os => "os", magpiedb::Durability::Disk => "disk", _ => "none" };
     let t0 = Instant::now();
     let store = Store::open(dir, o)?;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
@@ -265,11 +348,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let one = merge_to_one(dir, variant)?; // not in `ingest_seconds`: its own time
     let ro = Store::open(dir, opts(variant, true))?;
     assert_eq!(ro.span_count(), spans, "stored span count != ingested");
+    let rest = rest_plan(dir)?; // measured at rest by `rest` once this process has exited (the writer is closed already)
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
-        "writer_counts": counts, "one_segment": one,
+        "writer_counts": counts, "one_segment": one, "durability": durability, "rest": rest, "load_pid": std::process::id(),
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -284,7 +368,7 @@ const SCORE_MIN: f64 = 0.5; // the any_score check: min filter
 /// The M1.5 scenario. `window` traces open at once, spans interleaved round-robin; each span upserted as a
 /// "start" version and, 2 spans later in its own trace (so many upserts later overall), as the "end" version.
 fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64) -> magpiedb::Result<()> {
-    let _ = fs::remove_dir_all(dir);
+    fresh_dir(dir)?;
     let raw_bytes = fs::metadata(data.join("spans.ndjson"))?.len();
     let o = opts(variant, false);
     let heap = o.writer_heap_bytes;
@@ -428,6 +512,9 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
+    let mut stats = stats;
+    stats["rest"] = rest_plan(dir)?; // measured at rest by `rest` once this process has exited
+    stats["load_pid"] = json!(std::process::id());
     let mut brief = stats.clone();
     brief.as_object_mut().unwrap().remove("scores");
     println!("live {brief}");
@@ -611,6 +698,10 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let t_open = Instant::now();
     let store = Store::open(dir, opts(variant, true))?;
     let open_ms = ms(t_open);
+    // The disk at rest (bench/fair-disk.mjs `rest`, run by run.sh between the load process and this one).
+    let dir_s = dir.to_str().unwrap();
+    let snap_load = ing["snap"].clone();
+    assert!(snap_load.is_object(), "no at-rest snapshot in {}: run through bench/magpie/run.sh", dir.with_extension("ingest.json").display());
     let is_live = ing["live"] == true;
     let mut checks: Vec<(String, bool, String)> = Vec::new(); // live-only extra checks
     if is_live {
@@ -728,6 +819,13 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     // So is a load with `Options::pieces` (ANU-72).
     let label = if ing["pieces"] == true { format!("{label}+pieces") } else { label };
     set_status(&mut q);
+    let snap_queries = disk_cli(&["snapshot", "magpie", "after-queries", r#"{"bytes":null,"reason":"not measured after the queries"}"#, dir_s]);
+    let disk = disk_cli(&["fields", &json!({
+        "snapshots": [snap_load, snap_queries],
+        "legacy": { "bytes": ing["disk_bytes"], "note": "Store::disk_bytes() after the load: lengths of the files directly in the store folder and in traces/, plus the write log's bytes (not spool/)" },
+    }).to_string()]);
+    let dur = ing["durability"].as_str().map(str::to_string).unwrap_or_else(|| std::env::var("MAGPIE_DURABILITY").unwrap_or_default());
+    let (tier, tier_note) = durability_fields(&dur);
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
         "settings": format!(
@@ -751,8 +849,15 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             "commit_every": ing["commit_every"], "commits": ing["commits"], "commit_ms": ing["commit_ms"],
             "checks": checks.iter().map(|(n, ok, note)| json!({"name": n, "ok": ok, "note": note})).collect::<Vec<_>>(),
         }) } else { Value::Null },
-        "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"], "one_segment": ing["one_segment"],
+        "raw_bytes": ing["raw_bytes"], "segments": ing["segments"], "one_segment": ing["one_segment"],
         "spans": ing["spans"], "peak_rss_bytes": ing["peak_rss_bytes"], "open_ms": open_ms, "runs_per_query": self::runs(), "queries": q,
+        // bench/fair.mjs fairFields: the same keys and meanings as every rival harness
+        "durability": tier, "durability_note": tier_note,
+        "caches_off": "nothing to turn off: magpiedb has no answer or intermediate-result cache (a read-only store computes every query). Data caches stay on: the doc store block cache and the OS page cache of the mmap files. The saved sums of the traces index are written at load time: an index, counted in the store's sizes.",
+        "caches_checked": "nothing to read back: no answer cache exists in magpiedb",
+        "runtime": { "host": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            "memory": { "ingest_peak_rss_bytes": ing["peak_rss_bytes"], "query_peak_rss_bytes": peak_rss_bytes(),
+                "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)" } },
         // null: no mask policy. Else the rules of the policy and how many matches each replaced in the load.
         "mask": ing["mask"],
         // true: the stores were opened with `Options::pieces` (PIECES=1): a repeated piece of a long text is kept once.
@@ -760,7 +865,13 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         "writer_counts": ing["writer_counts"],
         // The test switch of ANU-72 build step 2 (CUT=1) is gone: always false, kept for the readers of old files.
         "cut_texts": false,
+        // the run this result belongs to (bench/fair-manifest.mjs checks it: review B4)
+        "fair_run": { "run_id": std::env::var("FAIR_RUN_ID").ok(), "config_sha256": std::env::var("FAIR_CONFIG_SHA256").ok() },
     });
+    let mut result = result;
+    for (k, v) in disk.as_object().unwrap() {
+        result[k] = v.clone();
+    }
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
@@ -1079,6 +1190,7 @@ fn main() -> magpiedb::Result<()> {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("hours") => hours(Path::new(&a[2])),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         Some("extra") => extra(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("pieces") => Ok(pieces::main(&a[2..])),
@@ -1093,5 +1205,125 @@ fn main() -> magpiedb::Result<()> {
         }
         Some("query-extra") => query_extra(Path::new(&a[2]), Path::new(&a[3]), &a[4], Path::new(&a[6])),
         _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
+    }
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+
+    /// The test's own folder (review FB1): made at once with a random name (tempfile: mkdir that fails when the name
+    /// exists), and only that folder is removed, when it drops, also after a panic. A folder that exists is never
+    /// reused or deleted.
+    fn own_dir(case: &str) -> tempfile::TempDir {
+        tempfile::Builder::new().prefix(&format!("magpie-bench-{case}-")).tempdir().unwrap()
+    }
+
+    fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() { out.extend(files_under(&p)) } else { out.push(p) }
+        }
+        out
+    }
+
+    /// L of the disk contract: exactly the segment files the two meta.json name (bench/fair-disk.mjs measures them at
+    /// rest, each inode once, a missing one gives null). Not the write log, not store.json, not meta.json.
+    #[test]
+    fn named_files_are_the_segment_files_only() {
+        let own = own_dir("named");
+        let dir = own.path().join("store");
+        let store = Store::open(&dir, Options { durability: magpiedb::Durability::Os, ..Options::default() }).unwrap();
+        store.write((0..20).map(|i| Span::new("t1", format!("s{i}"), "tool_call", 1_700_000_000_000 + i)).collect::<Vec<_>>()).unwrap();
+        store.commit().unwrap();
+        store.write(vec![Span::new("t2", "s0", "tool_call", 1_700_000_000_100)]).unwrap(); // in the log, in no commit
+        store.close().unwrap();
+
+        let named = named_files(&dir).unwrap();
+        assert!(!named.is_empty());
+        for f in &named {
+            let s = f.strip_prefix(&dir).unwrap().to_string_lossy().to_string();
+            assert!(f.is_file(), "{s} is named but not there");
+            assert!(!s.starts_with("wal") && !s.starts_with("spool") && !s.ends_with("meta.json") && !s.ends_with("store.json"), "{s} is not a segment file");
+        }
+        let bytes: u64 = named.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+        let all: u64 = files_under(&dir).iter().map(|p| fs::metadata(p).unwrap().len()).sum();
+        assert!(fs::read_dir(dir.join("wal")).unwrap().next().is_some(), "the test needs a write log on disk");
+        assert!(bytes < all, "L ({bytes}) must leave out the write log and the metadata of the folder ({all})");
+        let plan = rest_plan(&dir).unwrap();
+        assert_eq!(plan["published"]["named_files"].as_array().unwrap().len(), named.len());
+    }
+
+    /// A tiny data set: one trace of three spans, the 14 fields of bench/SPEC.md.
+    fn tiny_data(base: &Path) -> std::path::PathBuf {
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let lines: Vec<String> = (0..3).map(|i| json!({
+            "traceId": "t1", "userId": "u1", "spanId": format!("s{i}"), "parentSpanId": if i == 0 { Value::Null } else { json!("s0") },
+            "name": "n", "spanType": if i == 0 { "agent_run" } else { "tool_call" }, "model": Value::Null,
+            "startedAt": 1_700_000_000_000i64 + i, "endedAt": 1_700_000_000_100i64 + i, "inputTokens": 1, "outputTokens": 1,
+            "error": Value::Null, "input": "hello world", "output": "bye" }).to_string()).collect();
+        fs::write(data.join("spans.ndjson"), lines.join("\n") + "\n").unwrap();
+        data
+    }
+
+    /// Review RB5: the load measures nothing itself. It leaves a rest plan (the named files, its pid) in its state file,
+    /// and bench/fair-disk.mjs `rest` measures the store only after this process has exited.
+    #[test]
+    fn the_load_leaves_a_rest_plan_and_measures_nothing_itself() {
+        let own = own_dir("rest");
+        let base = own.path();
+        let data = tiny_data(base);
+        let dir = base.join("store");
+        ingest(&data, &dir, "zstd9-b1048576").unwrap();
+        let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json")).unwrap()).unwrap();
+        assert!(ing.get("disk_snapshot").is_none() && ing.get("snap").is_none(), "the load measured its own store while it held it");
+        assert_eq!(ing["load_pid"], json!(std::process::id()), "the rest plan names the load process, so `rest` can wait for its exit");
+        let named = ing["rest"]["published"]["named_files"].as_array().expect("a rest plan with the named files");
+        assert!(!named.is_empty() && named.iter().all(|f| Path::new(f.as_str().unwrap()).is_file()));
+    }
+
+    /// Review RB1: a load never deletes a folder it did not make. A folder that exists (a store of another run, a kept
+    /// one, anything) is refused before any change; its files stay.
+    #[test]
+    fn a_load_never_deletes_a_folder_it_did_not_make() {
+        let own = own_dir("fresh");
+        let base = own.path();
+        let (dir, no_data) = (base.join("store"), base.join("no-data"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sentinel"), "not yours").unwrap();
+        for (what, r) in [
+            ("ingest", ingest(&no_data, &dir, "zstd9-b1048576")),
+            ("live", live(&no_data, &dir, "zstd9-b1048576", 200, 2000)),
+            ("reimport", reimport(&no_data, &dir, "zstd9-b1048576")),
+        ] {
+            assert!(r.is_err(), "{what} must refuse a folder that exists");
+            assert!(dir.join("sentinel").is_file(), "{what} deleted a folder it did not make");
+        }
+    }
+
+    /// Review FB1: a test never deletes a folder it did not make. Folders at the names an earlier test run could have
+    /// left (the old `magpie-bench-<case>-<pid>`, here with this process's pid) are made by this control, with a marker;
+    /// the three tests run, and every marker is still there after their own cleanup. The control removes only what it made.
+    #[test]
+    fn the_tests_never_delete_a_folder_they_did_not_make() {
+        struct Planted(Vec<std::path::PathBuf>);
+        impl Drop for Planted {
+            fn drop(&mut self) { for p in &self.0 { let _ = fs::remove_dir_all(p); } }
+        }
+        let mut planted = Planted(Vec::new());
+        for case in ["named", "rest", "fresh"] {
+            let p = std::env::temp_dir().join(format!("magpie-bench-{case}-{}", std::process::id()));
+            fs::create_dir(&p).expect("the control makes its own folder; a folder of that name exists already: remove it by hand");
+            planted.0.push(p.clone());
+            fs::write(p.join("FOREIGN"), "left by an earlier run").unwrap();
+        }
+        named_files_are_the_segment_files_only();
+        the_load_leaves_a_rest_plan_and_measures_nothing_itself();
+        a_load_never_deletes_a_folder_it_did_not_make();
+        for p in &planted.0 {
+            assert!(p.join("FOREIGN").is_file(), "a test deleted {}, a folder it did not make", p.display());
+        }
     }
 }
