@@ -45,11 +45,20 @@ The likely failures are inferences of the design from older evidence, not verdic
 
 ## 3. Harness evidence (this change)
 
-The harness was proved with dry runs (untimed, tiny inputs, a busy machine) and tests. A dry run proves that every command runs and the report renders; it proves no time.
+The harness was proved with dry runs (untimed, tiny inputs, a busy machine) and tests. A dry run proves that every command runs and the report renders; it proves no time. Commands, each heavy one inside `~/magpie-work-notes/slot.sh`:
 
-- `python3 -I bench/gate6/test_run.py`: path safety, the refusal of a busy machine (fake and real processes), step supervision (exit codes, caps, left processes, clean environment), the plan (every stage, alternating order, one switch, paths), the verdicts, the frozen rules and the manifest schema.
-- `cargo test --release -p magpie-bench`, `cargo test --release -p magpie-scale`, `cargo test --release -p magpie-stress` (if any), `cargo check --workspace --all-targets`.
-- A dry run of every row: `bench/gate6/dry-run.sh` (section 4 of `bench/gate6/README.md`).
+- `python3 -I bench/gate6/test_run.py`: 30 tests: path safety (only owned folders inside the work folder, never a symlink out, never the work folder), the refusal of a busy machine (fake process lists, a real process named `cargo`, `stage_start` exit 4), step supervision (exit codes, the safety cap, a process left behind, the caller's environment does not leak, the slot wrapper outside the clock), the plan (every stage A-J, alternating order, one switch between off and on, paths, a data set with no truth), the verdicts, the frozen rules and the manifest schema, the kept result files.
+- `python3 -I bench/gate6/planted.py`: 12 planted bugs of `run.py` (no token check, a path out of the work folder, a busy process not seen, battery accepted, load not checked, an exit code lost, the environment leaks, no alternation, the median decides, a left process accepted, the on side without the option, a changed manifest accepted): each makes `test_run.py` fail.
+- `cargo test --release -p magpie-stress -p magpie-scale -p magpie-bench -p magpie-server --bins -- --test-threads=2`: exit 0 (`magpie-bench`: 15 passed; the other three binaries have no unit tests).
+- `~/magpie-work-notes/slot.sh bench/gate6/dry-run.sh <bin>`: prepare, verify, sentinel, measure, report on copies of `dev` under the seven names, 2 rounds.
+
+What the dry runs found and fixed (each seen failing first):
+
+1. `g6-readers` looked its answers up in the oracle with the state in front of the key (`fresh_open/word-0/count` against `word-0/count`): every reader-state call failed with NOT_IN_ORACLE (first full dry run, pair J-small-r1). Fixed: the oracle key is the call's; the state goes in front after.
+2. The group cleanup deleted the trial folders with their result files: 101 of 101 pairs completed, yet most rules said NOT RUN. Fixed: each side's result files are kept in `results/<pair>/<side>/` before its stores go.
+3. `real-swe-smith-full-history` has no `truth.json` on disk (found while preparing the window): it now runs on parity with its off store only, and the report says so (acceptance G6-D13).
+
+Dry observations, not results (a busy machine, `dev` copies): on main, with no fast search yet, the 20,000-span scale run with pieces took 610 s with 8 indexing threads against 3.9 s off; its load was 1.39 s against 1.51 s, so the time is in the tool's text queries (the scan search). The candidate of the window must carry the merged fast search (acceptance section 6).
 
 ## 4. What a window report must show
 
