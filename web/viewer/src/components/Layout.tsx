@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MotionConfig } from 'motion/react';
+import { domAnimation, LazyMotion, MotionConfig } from 'motion/react';
 import { api, askKey, closeKeyDialog, forgetKey, hasKey, setKey, useKeyState, validKey } from '../lib/api';
 import { bytes, compact } from '../lib/format';
 import { setTheme, shown, useTheme, type Theme } from '../lib/theme';
@@ -13,13 +13,17 @@ import { Logo } from './ui';
 
 export function Layout() {
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="flex min-h-dvh flex-col bg-ground text-ink">
-        <TopBar />
-        <Outlet />
-        <KeyDialog />
-      </div>
-    </MotionConfig>
+    // LazyMotion with `m` components: only the animation features of Motion (domAnimation), not the whole library
+    // (52 kB less script, F85); `strict` refuses a `motion.*` component that would bring it all back.
+    <LazyMotion features={domAnimation} strict>
+      <MotionConfig reducedMotion="user">
+        <div className="flex min-h-dvh flex-col bg-ground text-ink">
+          <TopBar />
+          <Outlet />
+          <KeyDialog />
+        </div>
+      </MotionConfig>
+    </LazyMotion>
   );
 }
 

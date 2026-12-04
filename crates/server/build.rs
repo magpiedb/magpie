@@ -1,6 +1,7 @@
 //! Puts the built web viewer into the binary (D-ui-2): every file of `viewer/` (made by `pnpm --dir web/viewer
 //! build` and committed, so a build of the server needs no Node) becomes a row of `FILES` in `ui.rs`.
 //! `viewer/index.html` is served at `/`, every other file at its own path (`viewer/ui/x.js` at `/ui/x.js`).
+//! `x.js.br` and `x.js.gz` are not files of their own: they are the Brotli and gzip copies of `x.js` (D-ui-8).
 
 use std::path::{Path, PathBuf};
 
@@ -11,8 +12,19 @@ fn main() {
     walk(&dir, &dir, &mut files);
     files.sort();
     assert!(files.iter().any(|(rel, _)| rel == "index.html"), "{}: no index.html. Build the viewer: pnpm --dir web/viewer build", dir.display());
-    let mut out = String::from("/// Path, content type, body: the built viewer (`crates/server/viewer/`, made by build.rs).\npub const FILES: &[(&str, &str, &[u8])] = &[\n");
-    for (rel, abs) in files {
+    let copy = |rel: &str, ext: &str| files.iter().find(|(r, _)| r == &format!("{rel}.{ext}")).map(|(_, p)| format!("Some(include_bytes!({:?}))", p.display().to_string()));
+    for (rel, _) in &files {
+        for ext in ["br", "gz"] {
+            if let Some(base) = rel.strip_suffix(&format!(".{ext}")) {
+                assert!(files.iter().any(|(r, _)| r == base), "viewer/{rel}: a compressed copy of no file");
+            }
+        }
+    }
+    let mut out = String::from("/// The built viewer (`crates/server/viewer/`, made by build.rs).\npub const FILES: &[File] = &[\n");
+    for (rel, abs) in &files {
+        if rel.ends_with(".br") || rel.ends_with(".gz") {
+            continue;
+        }
         let path = if rel == "index.html" { "/".to_string() } else { format!("/{rel}") };
         let mime = match rel.rsplit('.').next().unwrap_or("") {
             "html" => "text/html; charset=utf-8",
@@ -23,7 +35,8 @@ fn main() {
             "txt" => "text/plain; charset=utf-8",
             _ => panic!("viewer/{rel}: no content type for this kind of file (build.rs)"),
         };
-        out += &format!("    ({path:?}, {mime:?}, include_bytes!({:?})),\n", abs.display().to_string());
+        let (br, gzip) = (copy(rel, "br").unwrap_or("None".into()), copy(rel, "gz").unwrap_or("None".into()));
+        out += &format!("    File {{ path: {path:?}, mime: {mime:?}, body: include_bytes!({:?}), br: {br}, gzip: {gzip} }},\n", abs.display().to_string());
     }
     out += "];\n";
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("viewer_files.rs"), out).unwrap();

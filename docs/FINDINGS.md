@@ -5537,3 +5537,27 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 Command: `pnpm --dir web/viewer build`, then `ls -l crates/server/viewer/ui/a` and the `gzip` above; v1: `git show 40d2831:crates/server/ui/<file> | wc -c`.
 
 **Limits.** The size of the server binary before and after was not measured. No load time, no time to the first page, and no browser other than Chromium (Playwright 1.65, headless) were measured. A server behind a slow link sends 544 KB of script on the first visit: OPEN, precompressed files with `Content-Encoding` (gzip gives 31% of the bytes here).
+
+## F85. Viewer: compressed answers and a smaller first script (D-ui-8)
+
+**Status: MEASURED (bytes only). No time is claimed.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Bytes are the file lengths of `crates/server/viewer/` after `pnpm --dir web/viewer build`; the `.br` (Brotli 11) and `.gz` (gzip 9) copies are made by that build with Node's zlib and are what the server sends (`tests/ui.rs` `the_answer_is_compressed_as_the_request_allows`; `e2e/viewer.mjs` decodes each copy from the real server).
+
+**In plain words.** The first visit of the trace list now fetches about 269 KB instead of 707 KB: the server sends the files compressed, and the first script is 82 KB smaller (Motion's smaller part, and the pages of a trace and of sessions load later, when first opened).
+
+| File | Before (F84) | Now | Brotli | gzip |
+|---|---:|---:|---:|---:|
+| First script (React DOM, TanStack Router and Query, Motion, the trace list) | 544,109 | 462,186 | 129,970 | 148,631 |
+| Trace page (loads when a trace is first opened) | in the first script | 15,502 | 5,151 | 5,632 |
+| Span detail (with the trace page or sessions) | in the first script | 12,258 | 4,243 | 4,711 |
+| Sessions pages | in the first script | 7,269 | 2,261 | 2,501 |
+| Style | 29,122 | 29,767 | 5,553 | 6,403 |
+| Page (`index.html`) | 563 | 563 | 223 | 345 |
+| The 3 Latin font files (no copies: woff2 is compressed) | 133,532 | 133,532 | | |
+| **First visit of the trace list: page, script, style, 3 Latin fonts** | **707,326** | | **269,278** | **288,911** |
+| All files in the binary, copies included | 1,115,076 (27 files) | 1,395,242 (50 files) | | |
+
+How the script got smaller, measured with one chunk per package (a throwaway build): React DOM 210,032, Motion (`framer-motion`) 143,075, TanStack Router 70,524, the app 69,341, TanStack Query 34,856 + 11,151 (bytes, no compression). `LazyMotion` with `domAnimation` instead of the whole `motion` component: 544.6 kB to 492.6 kB (the tab line, the only layout animation, now slides in CSS: the same look); the trace and session pages split off: 492.6 kB to 462.2 kB. React DOM, the router and Query stay.
+
+The "first visit" line is a sum of file lengths, not a transfer measured in a browser; which font files a page loads depends on its text (a page with letters outside Latin loads more). Chromium and Firefox took Brotli from the e2e server on `http://127.0.0.1`, WebKit took gzip (`e2e/viewer.mjs` logs it).
+
+**Limits.** No time measured. The binary is 280,166 bytes bigger for the copies; the binary size itself was not measured.

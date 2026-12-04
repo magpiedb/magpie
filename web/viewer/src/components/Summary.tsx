@@ -2,7 +2,7 @@
 // tokens, cost, and the bars of traces per time bucket with their failed part. Every number is from
 // `POST /v1/traces/stats` (crates/server/src/stats.rs).
 
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { axisLabel, bucketWords, compact, dash, dateTime, duration, int, nanos, percent } from '../lib/format';
 import type { TraceStats } from '../lib/types';
 
@@ -62,11 +62,11 @@ export function Bars({ stats, endsNow }: { stats: TraceStats; endsNow: boolean }
           const red = x.failed ? Math.min(h, Math.max(2, (x.failed / x.count) * h)) : 0;
           const left = i * (bw + GAP);
           return (
-            <motion.g key={x.at} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25, delay: Math.min(i, 60) * 0.006 }}>
+            <m.g key={x.at} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25, delay: Math.min(i, 60) * 0.006 }}>
               <title>{`${dateTime(x.at)}: ${int(x.count)} traces, ${int(x.failed)} failed`}</title>
               <rect x={left} y={H - h} width={bw} height={h} rx={1} className={x.count ? 'fill-bar' : 'fill-line'} />
               {red ? <rect x={left} y={H - h} width={bw} height={red} className="fill-fail" /> : null}
-            </motion.g>
+            </m.g>
           );
         })}
       </svg>

@@ -4,7 +4,7 @@
 
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { api } from '../lib/api';
 import { dash, dateTime, int, nanos, started, took } from '../lib/format';
 import { firstMatch } from '../lib/highlight';
@@ -77,7 +77,7 @@ export function TraceRow({ t, re, scale, search, index = 0 }: { t: TraceRef; re:
   const ms = t.endedAt != null ? t.endedAt - t.startedAt : null;
   const fill = ms == null ? 0 : Math.min(1, ms / Math.max(1, scale));
   return (
-    <motion.div
+    <m.div
       role="row"
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
@@ -122,6 +122,6 @@ export function TraceRow({ t, re, scale, search, index = 0 }: { t: TraceRef; re:
           </span>
         </span>
       </Link>
-    </motion.div>
+    </m.div>
   );
 }

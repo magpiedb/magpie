@@ -5,12 +5,16 @@
 //   #/sessions            sessions (?user=..&range=..)
 //   #/session/<id>        one session
 
-import { createHashHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router';
 import { Layout } from './components/Layout';
 import { FIELDS, RANGE_LABELS, type ListSearch, type Range } from './lib/search';
-import { SessionPage, SessionsPage, type SessionsSearch } from './pages/SessionsPage';
-import { TracePage } from './pages/TracePage';
+import type { SessionsSearch } from './pages/SessionsPage';
 import { TracesPage } from './pages/TracesPage';
+
+// The trace list is in the first script; a trace and the sessions load their own script when first opened (F85).
+const TracePage = lazyRouteComponent(() => import('./pages/TracePage'), 'TracePage');
+const SessionsPage = lazyRouteComponent(() => import('./pages/SessionsPage'), 'SessionsPage');
+const SessionPage = lazyRouteComponent(() => import('./pages/SessionsPage'), 'SessionPage');
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : undefined);
 const range = (v: unknown): Range | undefined => (typeof v === 'string' && v in RANGE_LABELS ? (v as Range) : undefined);

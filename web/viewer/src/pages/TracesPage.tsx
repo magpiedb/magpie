@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { api } from '../lib/api';
 import { int } from '../lib/format';
 import { matcherOf } from '../lib/highlight';
@@ -204,7 +204,7 @@ function LiveSwitch({ live, onChange, disabled }: { live: boolean; onChange: (on
       data-testid="live"
     >
       <span className="relative flex h-2 w-2">
-        {on ? <motion.span className="absolute inset-0 rounded-full bg-ink" animate={{ scale: [1, 2.2], opacity: [0.35, 0] }} transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }} /> : null}
+        {on ? <m.span className="absolute inset-0 rounded-full bg-ink" animate={{ scale: [1, 2.2], opacity: [0.35, 0] }} transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }} /> : null}
         <span className={`relative h-2 w-2 rounded-full ${on ? 'bg-ink' : 'border border-muted'}`} />
       </span>
       {on ? 'Live · checks for new traces every 5 s' : 'Live is off'}
@@ -312,7 +312,7 @@ function Popover({ open, onClose, children, label }: { open: boolean; onClose: (
   return (
     <AnimatePresence>
       {open ? (
-        <motion.div
+        <m.div
           ref={box}
           role="dialog"
           aria-label={label}
@@ -323,7 +323,7 @@ function Popover({ open, onClose, children, label }: { open: boolean; onClose: (
           className="absolute top-[38px] left-0 z-20 min-w-[240px] rounded-xl border border-line-2 bg-ground p-2 shadow-[0_8px_30px_rgb(0_0_0/0.12)]"
         >
           {children}
-        </motion.div>
+        </m.div>
       ) : null}
     </AnimatePresence>
   );

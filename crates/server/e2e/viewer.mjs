@@ -1,14 +1,17 @@
 // End-to-end test of the web viewer (D-ui-1 to D-ui-6): the real magpie-server with the demo data of
 // scripts/demo.sh (the made-up `dev` data set imported, then live agent runs sent with scripts/send-trace.sh), driven
 // in Chromium (Playwright), in light and in dark. Every number it checks on the page is checked against the API.
-// Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the right one.
+// Then a second server with --auth keys: the page asks for a key, refuses a wrong one, takes the right one. And
+// every compressed copy of the built files (D-ui-8) is fetched with br and with gzip and must decode to the file.
 //
 //   cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && node viewer.mjs)
 //   node viewer.mjs --shots <dir>     also writes the screenshots (list and trace, light and dark, 2x) to <dir>
 // MAGPIE_SERVER=<binary>, MAGPIE_DATA=<folder with dev/spans.ndjson> override the defaults.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,6 +98,40 @@ async function hostileRun(base) {
   check(r.ok, `hostile run: ${r.status} ${await r.text()}`);
 }
 
+/** One GET with an Accept-Encoding of our choice (fetch would choose it): the status, the headers, the body bytes. */
+function rawGet(base, path, accept) {
+  return new Promise((resolve, reject) => {
+    const req = request(base + path, { headers: accept ? { 'accept-encoding': accept } : {} }, (res) => {
+      const parts = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/** Every file of the build that has a .br and a .gz copy: as it is, with br, with gzip; both decode to the file. */
+async function codingChecks(base) {
+  const root = join(repo, 'crates/server/viewer');
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+  const all = walk(root);
+  const withCopies = all.filter((f) => all.includes(`${f}.br`) && all.includes(`${f}.gz`));
+  check(withCopies.length >= 5, `only ${withCopies.length} files with compressed copies`);
+  for (const f of withCopies) {
+    const rel = f.slice(root.length + 1);
+    const path = rel === 'index.html' ? '/' : `/${rel}`;
+    const file = readFileSync(f);
+    const plain = await rawGet(base, path, null);
+    check(plain.status === 200 && !plain.headers['content-encoding'] && plain.body.equals(file), `${path}: as it is`);
+    check(plain.headers.vary === 'accept-encoding', `${path}: vary ${plain.headers.vary}`);
+    const br = await rawGet(base, path, 'br');
+    check(br.headers['content-encoding'] === 'br' && brotliDecompressSync(br.body).equals(file) && br.body.length < file.length, `${path}: br`);
+    const gz = await rawGet(base, path, 'gzip');
+    check(gz.headers['content-encoding'] === 'gzip' && gunzipSync(gz.body).equals(file) && gz.body.length < file.length, `${path}: gzip`);
+  }
+}
+
 async function waitFor(what, fn, ms = 20_000) {
   const end = Date.now() + ms;
   for (;;) {
@@ -132,7 +169,11 @@ const text = async (page, testid) => (await page.getByTestId(testid).first().tex
 
 async function demoChecks(base, scheme) {
   const page = await newPage(scheme);
+  // The browser gets the script compressed (D-ui-8): every engine takes gzip at least.
+  const script = page.waitForResponse((r) => /\/ui\/a\/index-[^/]+\.js$/.test(r.url()));
   const res = await page.goto(base + '/');
+  const coding = (await (await script).allHeaders())['content-encoding'];
+  check(coding === 'br' || coding === 'gzip', `the script came with content-encoding ${coding}`);
   const csp = res.headers()['content-security-policy'];
   check(csp.includes("default-src 'self'") && csp.includes("require-trusted-types-for 'script'") && !csp.includes('unsafe'), `CSP: ${csp}`);
 
@@ -274,6 +315,8 @@ try {
   await hostileRun(base);
   await waitFor('the runs in the store', async () => (await api(base, '/v1/traces/find', { limit: 0 })).count === 156);
   if (shots) mkdirSync(shots, { recursive: true });
+  say('the compressed copies');
+  await codingChecks(base);
   browser = await chromium.launch();
   for (const scheme of ['light', 'dark']) {
     say(`checks in ${scheme}`);

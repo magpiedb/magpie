@@ -2,10 +2,9 @@
 // cost; Copy JSON and Open in new tab; the tabs Messages, Raw and Attributes (and Events and Scores when it has
 // them); and a search inside the span with next and previous. Every value is text.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { motion } from 'motion/react';
 import { api, enc } from '../lib/api';
 import { dash, dateTime, dollars, duration, int, took, words } from '../lib/format';
 import { matcherOf, ranges, type Range } from '../lib/highlight';
@@ -115,6 +114,9 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
   const [current, setCurrent] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const body = useRef<HTMLDivElement>(null);
+  // The line under the selected tab slides to it in CSS (a layout animation of Motion would need its largest part).
+  const tabBox = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<{ left: number; width: number } | null>(null);
   useEffect(() => setFind(findText(q)), [q]);
   useEffect(() => {
     setOpen(new Set());
@@ -151,6 +153,19 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
     }
     requestAnimationFrame(() => body.current?.querySelector(`mark[data-hit="${cur}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   }, [cur, blocks, hits, firsts, open]);
+
+  useLayoutEffect(() => {
+    const box = tabBox.current;
+    if (!box) return;
+    const measure = () => {
+      const b = box.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (b) setLine((l) => (l && l.left === b.offsetLeft && l.width === b.offsetWidth ? l : { left: b.offsetLeft, width: b.offsetWidth }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  });
 
   if (span.isError) return <Problem error={span.error} />;
   if (!s) return <Loading />;
@@ -203,7 +218,7 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pt-[22px]">
-        <div className="flex items-end gap-6" role="tablist">
+        <div ref={tabBox} className="relative flex items-end gap-6" role="tablist">
           {tabs.map(([id, label, n]) => (
             <button
               key={id}
@@ -219,9 +234,9 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
             >
               {label}
               {n !== null ? <span className="font-mono text-[12px] leading-4 font-normal text-muted">{n}</span> : null}
-              {tab === id ? <motion.span layoutId="tab-line" className="absolute right-0 bottom-[-1px] left-0 h-0.5 bg-ink" /> : null}
             </button>
           ))}
+          {line ? <span aria-hidden="true" className="absolute bottom-[-1px] h-0.5 bg-ink transition-[left,width] duration-200 ease-out motion-reduce:transition-none" style={{ left: line.left, width: line.width }} /> : null}
         </div>
         {tab !== 'scores' ? (
           <div className="mb-2 flex h-[34px] w-[300px] shrink-0 items-center gap-2.5 rounded-lg border border-edge pr-1.5 pl-3">

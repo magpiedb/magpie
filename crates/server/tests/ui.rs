@@ -53,7 +53,7 @@ async fn every_file_has_its_type_and_the_security_headers() {
     let app = Server::new(store.clone(), 1 << 20).with_ui().http();
     assert!(ui::CSP.contains("default-src 'self'") && ui::CSP.contains("frame-ancestors 'none'") && ui::CSP.contains("object-src 'none'"));
     assert!(!ui::CSP.contains("unsafe"), "no unsafe-inline, no unsafe-eval");
-    for &(path, mime, body) in ui::FILES {
+    for &ui::File { path, mime, body, .. } in ui::FILES {
         for method in ["GET", "HEAD"] {
             let (status, h, got) = get(&app, method, path, None).await;
             assert_eq!(status, StatusCode::OK, "{method} {path}");
@@ -70,12 +70,12 @@ async fn every_file_has_its_type_and_the_security_headers() {
     // A hashed file may be kept by the browser; the page and the unhashed files are checked every time.
     assert_eq!(ui::cache_control("/"), "no-cache");
     assert_eq!(ui::cache_control("/ui/icon.svg"), "no-cache");
-    assert!(ui::FILES.iter().filter(|f| f.0.starts_with(ui::HASHED)).all(|f| ui::cache_control(f.0).contains("immutable")));
-    assert!(ui::FILES.iter().any(|f| f.0.starts_with(ui::HASHED) && f.0.ends_with(".js")), "the script is a hashed file");
+    assert!(ui::FILES.iter().filter(|f| f.path.starts_with(ui::HASHED)).all(|f| ui::cache_control(f.path).contains("immutable")));
+    assert!(ui::FILES.iter().any(|f| f.path.starts_with(ui::HASHED) && f.path.ends_with(".js")), "the script is a hashed file");
     // The page loads only files that the server has, all from its own origin, and has no inline script or style.
-    let page = std::str::from_utf8(ui::FILES.iter().find(|f| f.0 == "/").unwrap().2).unwrap();
+    let page = std::str::from_utf8(ui::FILES.iter().find(|f| f.path == "/").unwrap().body).unwrap();
     for part in page.split(['"', '\'']).filter(|p| p.starts_with('/') || p.contains("://")) {
-        assert!(ui::FILES.iter().any(|f| f.0 == part), "index.html names {part}, which is not served");
+        assert!(ui::FILES.iter().any(|f| f.path == part), "index.html names {part}, which is not served");
     }
     let lower = page.to_ascii_lowercase();
     assert_eq!(lower.matches("<script").count(), lower.matches("<script type=\"module\" crossorigin src=\"/ui/a/").count(), "only scripts of the server, no inline one: {page}");
@@ -85,7 +85,10 @@ async fn every_file_has_its_type_and_the_security_headers() {
     // Every file of the build is served, and only files of the build.
     let mut built = Vec::new();
     files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("viewer"), &mut built);
-    assert_eq!(built.len(), ui::FILES.len());
+    let copies = |ext: &str| built.iter().filter(|p| p.extension().is_some_and(|e| e == ext)).count();
+    assert_eq!(built.len() - copies("br") - copies("gz"), ui::FILES.len());
+    assert_eq!(copies("br"), ui::FILES.iter().filter(|f| f.br.is_some()).count());
+    assert_eq!(copies("gz"), ui::FILES.iter().filter(|f| f.gzip.is_some()).count());
     for (path, status) in [("/ui/nope.js", StatusCode::NOT_FOUND), ("/ui/", StatusCode::NOT_FOUND), ("/ui/a/", StatusCode::NOT_FOUND), ("/index.html", StatusCode::NOT_FOUND), ("/trace/t1", StatusCode::NOT_FOUND)] {
         assert_eq!(get(&app, "GET", path, None).await.0, status, "{path}");
     }
@@ -111,7 +114,7 @@ async fn every_ui_answer_has_the_security_headers() {
     let mut cases = vec![("GET", "/ui/missing.js", StatusCode::NOT_FOUND), ("HEAD", "/ui/missing.js", StatusCode::NOT_FOUND),
         ("GET", "/ui", StatusCode::NOT_FOUND), ("GET", "/ui/", StatusCode::NOT_FOUND), ("GET", "/ui/a/missing.js", StatusCode::NOT_FOUND),
         ("GET", "/src/main.tsx", StatusCode::NOT_FOUND), ("GET", "/index.html", StatusCode::NOT_FOUND), ("GET", "/favicon.ico", StatusCode::NOT_FOUND)];
-    for &(path, _, _) in ui::FILES {
+    for &ui::File { path, .. } in ui::FILES {
         for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
             cases.push((method, path, StatusCode::METHOD_NOT_ALLOWED));
         }
@@ -140,7 +143,7 @@ async fn without_the_viewer_there_is_no_page() {
     let dir = temp("off");
     let store = store(&dir);
     let app = Server::new(store.clone(), 1 << 20).http();
-    for &(path, _, _) in ui::FILES {
+    for &ui::File { path, .. } in ui::FILES {
         assert_eq!(get(&app, "GET", path, None).await.0, StatusCode::NOT_FOUND, "{path}");
     }
     assert_eq!(get(&app, "GET", "/healthz", None).await.0, StatusCode::OK);
@@ -158,7 +161,7 @@ async fn the_files_are_public_and_the_api_still_needs_a_key() {
     std::fs::write(dir.join("keys.jsonl"), line).unwrap();
     let keys = Arc::new(Keys::open(dir.join("keys.jsonl"), true).unwrap());
     let app = Server::new(store.clone(), 1 << 20).with_keys(keys).with_ui().http();
-    for &(path, _, _) in ui::FILES {
+    for &ui::File { path, .. } in ui::FILES {
         assert_eq!(get(&app, "GET", path, None).await.0, StatusCode::OK, "{path}");
     }
     for (method, path) in [("GET", "/v1/storage"), ("POST", "/v1/traces/find"), ("POST", "/v1/traces/stats"), ("GET", "/v1/traces/t1/spans"), ("GET", "/v1/traces/t1/spans/s1")] {
@@ -256,8 +259,8 @@ fn the_binary_serves_the_viewer_unless_no_ui() {
     let (code, head, body) = http_get(on.1, "/").unwrap();
     assert_eq!(code, 200);
     assert!(head.contains("content-security-policy: default-src 'self'") && head.contains("x-content-type-options: nosniff"), "{head}");
-    let script = ui::FILES.iter().find(|f| f.0.starts_with(ui::HASHED) && f.0.ends_with(".js")).unwrap().0;
-    assert!(body.contains(script), "{body}");
+    // The script that the page names (the others are pages that load when first opened).
+    let script = ui::FILES.iter().find(|f| f.path.starts_with(ui::HASHED) && f.path.ends_with(".js") && body.contains(f.path)).expect("the page names a script").path;
     let (code, head, _) = http_get(on.1, script).unwrap();
     assert_eq!(code, 200);
     assert!(head.contains("content-type: text/javascript") && head.contains("immutable") && head.contains("require-trusted-types-for 'script'"), "{head}");
@@ -265,7 +268,7 @@ fn the_binary_serves_the_viewer_unless_no_ui() {
 
     let (off, line) = start(&dir.join("store"), &["--no-ui"]);
     assert!(line.contains("No viewer (--no-ui)"), "{line}");
-    for &(path, _, _) in ui::FILES {
+    for &ui::File { path, .. } in ui::FILES {
         assert_eq!(http_get(off.1, path).unwrap().0, 404, "{path}");
     }
     assert_eq!(http_get(off.1, "/v1/storage").unwrap().0, 200, "the API is still there");
@@ -332,4 +335,110 @@ fn the_built_viewer_is_the_build_of_its_sources() {
     let stamp = std::fs::read_to_string(server.join("viewer.stamp")).expect("crates/server/viewer.stamp: build the viewer with pnpm --dir web/viewer build");
     let now = format!("sources {}\nbuild {}\n", tree_hash(&server.join("../../web/viewer"), true), tree_hash(&server.join("viewer"), false));
     assert_eq!(stamp, now, "the built viewer (crates/server/viewer/) is not the build of web/viewer/: run pnpm --dir web/viewer build, and commit both");
+}
+
+// ---- compressed answers (D-ui-8) ----
+
+async fn get_with(app: &Router, method: &str, path: &str, accept: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().method(method).uri(path);
+    if let Some(a) = accept {
+        req = req.header("accept-encoding", a);
+    }
+    let resp = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    (status, headers, axum::body::to_bytes(resp.into_body(), 1 << 24).await.unwrap().to_vec())
+}
+
+fn gunzip(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(b).read_to_end(&mut out).unwrap();
+    out
+}
+
+/// Every text file has a Brotli and a gzip copy that is smaller, and the gzip copy is the file. (The build decoded
+/// the Brotli copy; `e2e/viewer.mjs` fetches each file with `br` and compares it with the plain file.)
+#[test]
+fn the_text_files_have_smaller_compressed_copies() {
+    for f in ui::FILES {
+        let text = ["text/", "image/svg"].iter().any(|m| f.mime.starts_with(m));
+        assert_eq!((f.br.is_some(), f.gzip.is_some()), (text, text), "{}", f.path);
+        if let (Some(br), Some(gz)) = (f.br, f.gzip) {
+            assert!(br.len() < f.body.len() && gz.len() < f.body.len(), "{}", f.path);
+            assert_eq!(gunzip(gz), f.body, "{}", f.path);
+        }
+    }
+    let script = ui::FILES.iter().filter(|f| f.path.ends_with(".js")).max_by_key(|f| f.body.len()).unwrap();
+    assert!(script.br.unwrap().len() * 3 < script.body.len(), "Brotli makes the script at least 3 times smaller");
+}
+
+/// The coding of an answer follows the request's Accept-Encoding: Brotli or gzip when taken (the higher q; Brotli on
+/// a tie), else the file as it is; `Vary: Accept-Encoding` on every answer of a file that has copies; never a copy
+/// of a font.
+#[tokio::test]
+async fn the_answer_is_compressed_as_the_request_allows() {
+    let dir = temp("coding");
+    let store = store(&dir);
+    let app = Server::new(store.clone(), 1 << 20).with_ui().http();
+    let script = ui::FILES.iter().filter(|f| f.path.ends_with(".js")).max_by_key(|f| f.body.len()).unwrap();
+    let (br, gz) = (script.br.unwrap(), script.gzip.unwrap());
+    let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+        ("GET", None, None),
+        ("GET", Some(""), None),
+        ("GET", Some("identity"), None),
+        ("GET", Some("deflate"), None),
+        ("GET", Some("gzip"), Some("gzip")),
+        ("GET", Some("x-gzip"), Some("gzip")),
+        ("GET", Some("br"), Some("br")),
+        ("GET", Some("BR"), Some("br")),
+        ("GET", Some("gzip, deflate, br, zstd"), Some("br")),
+        ("GET", Some("*"), Some("br")),
+        ("GET", Some("br;q=0, gzip"), Some("gzip")),
+        ("GET", Some("gzip;q=0.5, br;q=0.1"), Some("gzip")),
+        ("GET", Some("gzip;q=0.5, br;q=0.5"), Some("br")),
+        ("GET", Some("br;q=0, gzip;q=0"), None),
+        ("GET", Some("*;q=0, gzip"), Some("gzip")),
+        ("GET", Some("br;q=nonsense, gzip;q=0.2"), Some("gzip")),
+        ("HEAD", Some("br"), Some("br")),
+    ];
+    for &(method, accept, want) in cases {
+        let (status, h, body) = get_with(&app, method, script.path, accept).await;
+        assert_eq!(status, StatusCode::OK, "{accept:?}");
+        let header = |n: &str| h.get(n).map(|v| v.to_str().unwrap().to_owned());
+        assert_eq!(header("content-encoding").as_deref(), want, "{method} {accept:?}");
+        assert_eq!(header("vary").as_deref(), Some("accept-encoding"), "{method} {accept:?}");
+        assert_eq!(header("content-type").as_deref(), Some(script.mime));
+        assert_eq!(header("content-security-policy").as_deref(), Some(ui::CSP), "the headers stay");
+        assert!(header("cache-control").unwrap().contains("immutable"));
+        let sent = match want {
+            Some("br") => br,
+            Some("gzip") => gz,
+            _ => script.body,
+        };
+        assert_eq!(header("content-length"), Some(sent.len().to_string()), "{method} {accept:?}");
+        if method == "GET" {
+            assert_eq!(body, sent, "{accept:?}");
+            if want == Some("gzip") {
+                assert_eq!(gunzip(&body), script.body);
+            }
+        } else {
+            assert!(body.is_empty());
+        }
+    }
+    // Two Accept-Encoding headers count together.
+    let req = Request::builder().uri(script.path).header("accept-encoding", "gzip;q=0.3").header("accept-encoding", "br;q=0.9").body(Body::empty()).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.headers().get("content-encoding").unwrap(), "br");
+    // The page itself too; a font never (no copy, no Vary).
+    let (_, h, body) = get_with(&app, "GET", "/", Some("gzip")).await;
+    assert_eq!((h.get("content-encoding").unwrap(), h.get("vary").unwrap()), (&"gzip".parse::<axum::http::HeaderValue>().unwrap(), &"accept-encoding".parse::<axum::http::HeaderValue>().unwrap()));
+    assert_eq!(gunzip(&body), ui::FILES.iter().find(|f| f.path == "/").unwrap().body);
+    let font = ui::FILES.iter().find(|f| f.path.ends_with(".woff2")).unwrap();
+    let (status, h, body) = get_with(&app, "GET", font.path, Some("br, gzip")).await;
+    assert_eq!((status, h.get("content-encoding"), h.get("vary"), body.as_slice()), (StatusCode::OK, None, None, font.body));
+    // An error of the router is not compressed either.
+    let (status, h, _) = get_with(&app, "GET", "/ui/a/missing.js", Some("br")).await;
+    assert_eq!((status, h.get("content-encoding")), (StatusCode::NOT_FOUND, None));
+    drop(app);
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
 }
