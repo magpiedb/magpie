@@ -352,7 +352,16 @@ impl Far {
 
     /// The value `idx` (of those that are not empty) of text `which`; with `all`, every value of the text from the
     /// start (the empty ones give nothing).
+    /// A stream that failed is thrown away: the next read starts a new one.
     fn read(&mut self, which: usize, idx: usize, all: bool, sink: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<bool> {
+        let out = self.read_on(which, idx, all, sink);
+        if out.is_err() {
+            self.stream = None;
+        }
+        out
+    }
+
+    fn read_on(&mut self, which: usize, idx: usize, all: bool, sink: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<bool> {
         if !all && idx >= self.counts[which] {
             return Ok(false);
         }
@@ -475,6 +484,11 @@ pub(crate) struct Resolver<'a> {
     far: Option<((u32, DocId), Far)>,
 }
 
+/// An error of a reservation that had no room (`no_room`).
+pub(crate) fn is_no_room(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == std::io::ErrorKind::OutOfMemory)
+}
+
 impl<'a> Resolver<'a> {
     pub(crate) fn new(fs: Fields, searcher: &'a Searcher, ws: &Arc<Workspace>) -> Resolver<'a> {
         Resolver { fs, ids: Ids::new(&fs), searcher, ws: ws.clone(), segs: Vec::new(), pool: Vec::new(), tick: 0, of: None, owners: Owners::Walk(None), far: None }
@@ -483,6 +497,36 @@ impl<'a> Resolver<'a> {
     /// The place of a segment among the segments of the searcher.
     pub(crate) fn ord(&self, id: tantivy::index::SegmentId) -> Result<u32> {
         self.searcher.segment_readers().iter().position(|s| s.segment_id() == id).map(|i| i as u32).ok_or_else(|| damaged("a segment of the query is not in its searcher".into()))
+    }
+
+    /// Lets the block of the pool that was used longest ago go (never one that a text in work holds). False: no
+    /// block can go. The pool is what gives room: every other reservation of the scan that is refused asks here
+    /// first (`with_room`, and the matches of a segment in scan_stream.rs).
+    pub(crate) fn drop_one(&mut self) -> bool {
+        match (0..self.pool.len()).filter(|i| !self.pool[*i].pinned).min_by_key(|i| self.pool[*i].used) {
+            Some(oldest) => {
+                self.pool.remove(oldest);
+                self.ws.count(ct::BLOCKS_DROPPED, 1);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Runs `call` again while it fails for room and a block of the pool can go. `call` must leave nothing behind
+    /// when it fails for room: a reservation is refused before its buffer is made, and a stream asks for its
+    /// buffers and its window before it gives a byte.
+    fn with_room<T>(&mut self, mut call: impl FnMut(&mut Self) -> Result<T>) -> Result<T> {
+        loop {
+            match call(self) {
+                Err(e) if is_no_room(&e) && self.drop_one() => continue,
+                out => return out,
+            }
+        }
+    }
+
+    fn lease(&mut self, bytes: usize, what: &str) -> Result<Lease> {
+        self.with_room(|r| r.ws.lease(bytes).ok_or_else(|| no_room(what, bytes, &r.ws)))
     }
 
     fn seg(&mut self, ord: u32) -> Result<usize> {
@@ -495,7 +539,7 @@ impl<'a> Resolver<'a> {
             let oldest = (0..self.segs.len()).min_by_key(|i| self.segs[*i].used).expect("not empty");
             self.segs.swap_remove(oldest);
         }
-        let lease = self.ws.lease(SEGMENT_BYTES).ok_or_else(|| no_room("the columns of a segment", SEGMENT_BYTES, &self.ws))?;
+        let lease = self.lease(SEGMENT_BYTES, "the columns of a segment")?;
         let reader = &self.searcher.segment_readers()[ord as usize];
         let ff = reader.fast_fields();
         let col = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
@@ -507,11 +551,16 @@ impl<'a> Resolver<'a> {
         Ok(self.segs.len() - 1)
     }
 
-    /// The block of a document in the pool: its place there. None: the block has no room, also with every other
-    /// block gone (but a pinned one).
+    /// The place in the pool of the block that starts at `start` in the store of segment `ord`.
+    fn find(&self, ord: u32, start: usize) -> Option<usize> {
+        self.pool.iter().position(|h| h.seg == ord && h.start == start)
+    }
+
+    /// The block of a document in the pool: its place there (until a block is dropped: `find`). None: the block has
+    /// no room, also with every other block gone (but those in work).
     fn held(&mut self, ord: u32, block: &Block, size: usize) -> Result<Option<usize>> {
         self.tick += 1;
-        if let Some(i) = self.pool.iter().position(|h| h.seg == ord && h.start == block.bytes.start) {
+        if let Some(i) = self.find(ord, block.bytes.start) {
             self.pool[i].used = self.tick;
             self.ws.count(ct::BLOCK_HITS, 1);
             return Ok(Some(i));
@@ -523,12 +572,8 @@ impl<'a> Resolver<'a> {
                     break l;
                 }
             }
-            match (0..self.pool.len()).filter(|i| !self.pool[*i].pinned).min_by_key(|i| self.pool[*i].used) {
-                Some(oldest) => {
-                    self.pool.swap_remove(oldest);
-                    self.ws.count(ct::BLOCKS_DROPPED, 1);
-                }
-                None => return Ok(None),
+            if !self.drop_one() {
+                return Ok(None);
             }
         };
         self.ws.count(ct::BLOCKS_UNPACKED, 1);
@@ -548,11 +593,11 @@ impl<'a> Resolver<'a> {
             Some(i) => {
                 self.pool[i].pinned = true;
                 let bytes = self.pool[i].reader.get_document_bytes(doc)?;
-                Ok(Doc::Near(Near::new(bytes, &self.ids, &self.ws)?))
+                Ok(Doc::Near(self.with_room(|r| Near::new(bytes.clone(), &r.ids, &r.ws))?))
             }
             None => {
                 self.ws.count(ct::FAR_DOCS, 1);
-                Ok(Doc::Far(Far::new(blocks, block, doc, &self.ids, &self.ws)?))
+                Ok(Doc::Far(self.with_room(|r| Far::new(blocks.clone(), block.clone(), doc, &r.ids, &r.ws))?))
             }
         }
     }
@@ -568,21 +613,26 @@ impl<'a> Resolver<'a> {
             let block = blocks.seek(run.doc)?.ok_or_else(|| damaged(format!("its document store has no document {}", run.doc)))?;
             let size = blocks.decoded_len(&block)?;
             if let Some(i) = self.held(run.seg, &block, size)? {
+                if !self.pool[i].docs.iter().any(|d| d.0 == run.doc) {
+                    // The list of the values of this owner. Its block stays while the list is made (a block that
+                    // goes for the room of the list moves the others: the place is looked up again).
+                    self.ws.count(ct::OWNER_DOCS, 1);
+                    let bytes = self.pool[i].reader.get_document_bytes(run.doc)?;
+                    let was = std::mem::replace(&mut self.pool[i].pinned, true);
+                    let near = self.with_room(|r| Near::new(bytes.clone(), &r.ids, &r.ws));
+                    let i = self.find(run.seg, block.bytes.start).expect("a pinned block stays in the pool");
+                    self.pool[i].pinned = was;
+                    let (near, tick, held) = (near?, self.tick, &mut self.pool[i]);
+                    if held.docs.len() >= MOST_DOCS {
+                        let oldest = (0..held.docs.len()).min_by_key(|i| held.docs[*i].1).expect("not empty");
+                        held.docs.swap_remove(oldest);
+                    }
+                    held.docs.push((run.doc, tick, near));
+                }
+                let i = self.find(run.seg, block.bytes.start).expect("the block is in the pool");
                 self.tick += 1;
                 let (tick, held) = (self.tick, &mut self.pool[i]);
-                let at = match held.docs.iter().position(|d| d.0 == run.doc) {
-                    Some(at) => at,
-                    None => {
-                        if held.docs.len() >= MOST_DOCS {
-                            let oldest = (0..held.docs.len()).min_by_key(|i| held.docs[*i].1).expect("not empty");
-                            held.docs.swap_remove(oldest);
-                        }
-                        self.ws.count(ct::OWNER_DOCS, 1);
-                        let bytes = held.reader.get_document_bytes(run.doc)?;
-                        held.docs.push((run.doc, tick, Near::new(bytes, &self.ids, &self.ws)?));
-                        held.docs.len() - 1
-                    }
-                };
+                let at = held.docs.iter().position(|d| d.0 == run.doc).expect("listed above");
                 held.docs[at].1 = tick;
                 let near = &mut held.docs[at].2;
                 for place in from..from + n {
@@ -593,19 +643,23 @@ impl<'a> Resolver<'a> {
                 return Ok(());
             }
             self.ws.count(ct::FAR_DOCS, 1);
-            self.far = Some(((run.seg, run.doc), Far::new(blocks, block, run.doc, &self.ids, &self.ws)?));
+            let far = self.with_room(|r| Far::new(blocks.clone(), block.clone(), run.doc, &r.ids, &r.ws))?;
+            self.far = Some(((run.seg, run.doc), far));
         }
-        let far = &mut self.far.as_mut().expect("made above").1;
         for place in from..from + n {
-            if !far.read(which, place, false, sink)? {
-                return Err(gone(place, far.counts[which]));
+            let mut far = self.far.take().expect("made above");
+            let got = self.with_room(|_| far.1.read(which, place, false, &mut *sink));
+            let has = far.1.counts[which];
+            self.far = Some(far);
+            if !got? {
+                return Err(gone(place, has));
             }
         }
         Ok(())
     }
 
     /// Every own run of the live spans of a trace that start in an hour, in the order of the segments and their
-    /// documents (owners.rs `Texts::map`).
+    /// documents (owners.rs `Texts::map`). False: `each` said stop.
     fn runs(&self, trace: &[u8], hour: i64, mut each: impl FnMut(Run) -> bool) -> Result<bool> {
         let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
         let mut visits = 0;
@@ -621,6 +675,7 @@ impl<'a> Resolver<'a> {
             let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             let mut doc = list.doc();
             while doc != TERMINATED {
+                // A dead document is no owner (owners.rs).
                 if !seg.is_deleted(doc) && time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour) {
                     visits += 1;
                     for (which, column) in p.iter().enumerate() {
@@ -649,12 +704,24 @@ impl<'a> Resolver<'a> {
             // Another trace or hour: the old map goes first, then the new one is made, in steps.
             self.of = None;
             self.owners = Owners::Walk(None);
-            let lease = self.ws.lease(trace.len()).ok_or_else(|| no_room("the id of a trace", trace.len(), &self.ws))?;
+            let lease = self.lease(trace.len(), "the id of a trace")?;
             self.of = Some((trace.to_vec(), hour, lease));
-            let mut map = Grown::new(&self.ws);
-            let whole = self.runs(trace, hour, |run| map.push(run))?;
-            self.ws.count(if whole { ct::MAPS } else { ct::MAPS_REFUSED }, 1);
-            if whole {
+            // With no room for a step: once more with every block of the pool gone (but those in work). Still no
+            // room: no map, and a walk of the columns for each owner.
+            let mut made = None;
+            for again in [false, true] {
+                if again && !self.drop_one() {
+                    break;
+                }
+                while again && self.drop_one() {}
+                let mut map = Grown::new(&self.ws);
+                if self.runs(trace, hour, |run| map.push(run))? {
+                    made = Some(map);
+                    break;
+                }
+            }
+            self.ws.count(if made.is_some() { ct::MAPS } else { ct::MAPS_REFUSED }, 1);
+            if let Some(mut map) = made {
                 map.list.sort_unstable_by_key(|r| r.first);
                 self.owners = Owners::Map(map);
             }
@@ -696,7 +763,7 @@ impl<'a> Resolver<'a> {
         let mut own = self.open(ord, doc)?;
         let Some(cols) = cols.filter(|c| c.pointed(doc, which)) else {
             // No pointer: the values of the document, then the end bytes (`Fields::text`).
-            own.all(which, sink)?;
+            self.with_room(|_| own.all(which, &mut *sink))?;
             return own.end(which, sink);
         };
         let span = || format!("document {doc} of segment {ord}");
@@ -706,8 +773,10 @@ impl<'a> Resolver<'a> {
             let mut base = 0u32;
             for v in cols.p[w].values_for_doc(doc) {
                 let r = cut::run_of(v);
-                if !mine.push((r.start, r.end - r.start, w as u8, base)) {
-                    return Err(no_room("the own runs of a document", 0, &self.ws));
+                while !mine.push((r.start, r.end - r.start, w as u8, base)) {
+                    if !self.drop_one() {
+                        return Err(no_room("the own runs of a document", 0, &self.ws));
+                    }
                 }
                 base += (r.end - r.start) as u32;
             }
@@ -730,7 +799,8 @@ impl<'a> Resolver<'a> {
             while n < run.end {
                 self.ws.count(ct::PIECES, 1);
                 if let Some(&(first, _, w, base)) = mine.list.iter().find(|m| m.0 <= n && n < m.0 + m.1) {
-                    if !own.value(w as usize, (u64::from(base) + (n - first)) as usize, sink)? {
+                    let place = (u64::from(base) + (n - first)) as usize;
+                    if !self.with_room(|_| own.value(w as usize, place, &mut *sink))? {
                         return Err(damaged(format!("{} has no value for its own piece {n}", span())));
                     }
                     n += 1;

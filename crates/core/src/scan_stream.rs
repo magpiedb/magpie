@@ -404,77 +404,79 @@ impl Words {
         let text = std::str::from_utf8(&buf[..whole]).expect("checked above");
         let b = text.as_bytes();
         keep.clear();
-        // `cut`: the words of `text[..cut]` are whole, and the tokenizer is in its start state there.
-        let (cut, next_stub) = if end {
-            (text.len(), false)
-        } else {
-            let plain = b.iter().rposition(|c| *c < 0x80 && !c.is_ascii_alphanumeric() && *c != b'\\').map(|i| i + 1);
-            match plain {
-                Some(p) if b.len() - p <= NEAR => {
-                    keep.extend_from_slice(&b[p..]);
-                    (p, false)
-                }
-                _ => {
-                    ws.count(ct::SLOW_CUTS, 1);
-                    // The words after the last plain sign: where the last one starts (a word and its form without
-                    // a JSON escape are one position) and where it ends.
-                    let from = plain.unwrap_or(0);
-                    let rest = &text[from..];
-                    let mut last: Option<(usize, usize)> = None;
-                    let mut position = usize::MAX;
-                    let mut stream = bare.token_stream(rest);
-                    while stream.advance() {
-                        let t = stream.token();
-                        last = Some((if t.position == position { last.map_or(t.offset_from, |l| l.0) } else { t.offset_from }, t.offset_to));
-                        position = t.position;
-                    }
-                    let slashes = |upto: usize| b[..upto].iter().rev().take_while(|c| **c == b'\\').count();
-                    let waiting = |keep: &mut Vec<u8>, n: usize| keep.extend_from_slice(&b"\\\\"[..if n == 0 { 0 } else { 2 - n % 2 }]);
-                    let stripped = rest.trim_end_matches(ZWSP).len();
-                    match last {
-                        Some((start, to)) if to == stripped => {
-                            let start = from + start;
-                            if (*stub && start == 0) || from + to - start >= LONG {
-                                ws.count(ct::LONG_WORDS, usize::from(!(*stub && start == 0)));
-                                keep.push(STUB);
-                                // A zero width space ends the word: it stays, or the next letters would go on with it.
-                                if stripped < rest.len() {
-                                    keep.extend_from_slice(ZWSP.as_bytes());
-                                }
-                                (start, true)
-                            } else {
-                                let n = slashes(start);
-                                waiting(keep, n);
-                                keep.extend_from_slice(&b[start..from + to]);
-                                if stripped < rest.len() {
-                                    keep.extend_from_slice(ZWSP.as_bytes());
-                                }
-                                (start - n, false)
-                            }
-                        }
-                        _ => {
-                            let n = slashes(b.len());
-                            waiting(keep, n);
-                            (b.len() - n, false)
-                        }
-                    }
-                }
+        // The words of `part` at the positions under `under` go out, at `base` on. `skip`: `part` starts with the
+        // letter that stands for a long word, and the word it starts has its position and nothing else. Returns the
+        // positions of `part`.
+        let mut out = |part: &str, under: usize, skip: bool, base: u64| -> u64 {
+            if part.is_empty() {
+                return 0;
             }
-        };
-        if cut > 0 {
-            let mut stream = field.token_stream(&text[..cut]);
+            let mut stream = field.token_stream(part);
             let mut last = None;
             while stream.advance() {
                 let t = stream.token();
                 last = Some(t.position);
-                // The end mark of the field's analyzer is no word; it says where a long last word stands. And the
-                // word that the stub starts is a long word: it has its position and nothing else.
-                if t.text == crate::tokenizer::END_MARK || (*stub && t.position == 0) {
+                // The end mark of the field's analyzer is no word; it says where a long last word stands.
+                if t.position >= under || t.text == crate::tokenizer::END_MARK || (skip && t.position == 0) {
                     continue;
                 }
-                word(*base + t.position as u64, &t.text);
+                word(base + t.position as u64, &t.text);
             }
-            *base += last.map_or(0, |p| p as u64 + 1);
+            last.map_or(0, |p| p as u64 + 1)
+        };
+        let mut next_stub = false;
+        // The last plain sign: the words before it are whole, and the tokenizer is in its start state after it.
+        let plain = b.iter().rposition(|c| *c < 0x80 && !c.is_ascii_alphanumeric() && *c != b'\\').map(|i| i + 1);
+        match plain {
+            _ if end => *base += out(text, usize::MAX, *stub, *base),
+            Some(p) if b.len() - p <= NEAR => {
+                keep.extend_from_slice(&b[p..]);
+                *base += out(&text[..p], usize::MAX, *stub, *base);
+            }
+            _ => {
+                ws.count(ct::SLOW_CUTS, 1);
+                let from = plain.unwrap_or(0);
+                *base += out(&text[..from], usize::MAX, *stub, *base);
+                // The words after the last plain sign, made once with the bare tokenizer to see the last one: where
+                // it starts (a word and its form without a JSON escape are one position), where it ends, its position.
+                let (rest, stub) = (&text[from..], *stub && from == 0);
+                let mut last: Option<(usize, usize, usize)> = None;
+                let mut stream = bare.token_stream(rest);
+                while stream.advance() {
+                    let t = stream.token();
+                    last = Some((last.filter(|l| l.2 == t.position).map_or(t.offset_from, |l| l.0), t.offset_to, t.position));
+                }
+                let slashes = |upto: usize| b[..upto].iter().rev().take_while(|c| **c == b'\\').count();
+                let waiting = |keep: &mut Vec<u8>, n: usize| keep.extend_from_slice(&b"\\\\"[..if n == 0 { 0 } else { 2 - n % 2 }]);
+                let stripped = rest.trim_end_matches(ZWSP).len();
+                match last {
+                    Some((start, to, position)) if to == stripped => {
+                        // The last word touches the end (but for zero width spaces): it can go on. It waits; the
+                        // words before it are whole, and they are made from ALL of `rest`: a pair of a pair script
+                        // has a character of the next pair.
+                        if (stub && start == 0) || to - start >= LONG {
+                            ws.count(ct::LONG_WORDS, usize::from(!(stub && start == 0)));
+                            keep.push(STUB);
+                            next_stub = true;
+                        } else {
+                            waiting(keep, slashes(from + start));
+                            keep.extend_from_slice(&b[from + start..from + to]);
+                        }
+                        // A zero width space ends a word: one stays, or the next letters would go on with it.
+                        if stripped < rest.len() {
+                            keep.extend_from_slice(ZWSP.as_bytes());
+                        }
+                        out(rest, position, stub, *base);
+                        *base += position as u64;
+                    }
+                    _ => {
+                        // Every word is whole; only a run of backslashes at the very end reaches the next word.
+                        let n = slashes(b.len());
+                        waiting(keep, n);
+                        *base += out(&rest[..rest.len() - n], usize::MAX, stub, *base);
+                    }
+                }
+            }
         }
         // What waits: `keep`, then the bytes of a character that is not whole yet.
         let tail = buf.len() - whole;
@@ -694,7 +696,8 @@ impl Found {
         Found { ws: ws.clone(), list: Vec::new(), bits: None, max_doc, lease: Lease::result(ws) }
     }
 
-    fn push(&mut self, doc: DocId) -> Result<()> {
+    /// `room`: lets a block of the scan in work go (false: none can go). A step that has no room asks it first.
+    fn push(&mut self, doc: DocId, room: &mut dyn FnMut() -> bool) -> Result<()> {
         if let Some(bits) = &mut self.bits {
             bits.insert(doc);
             return Ok(());
@@ -704,8 +707,10 @@ impl Found {
             let new = (self.list.capacity() * 2).max(64);
             let as_bits = (self.max_doc as usize).div_ceil(64) * 8;
             if new * 4 >= as_bits {
-                if !self.lease.grow(as_bits) {
-                    return Err(no_room("the matches of a segment", as_bits, &self.ws));
+                while !self.lease.grow(as_bits) {
+                    if !room() {
+                        return Err(no_room("the matches of a segment", as_bits, &self.ws));
+                    }
                 }
                 self.ws.count(ct::RESULTS_AS_BITS, 1);
                 let mut bits = BitSet::with_max_value(self.max_doc);
@@ -717,8 +722,10 @@ impl Found {
                 self.lease.shrink(old);
                 return Ok(());
             }
-            if !self.lease.grow(new * 4) {
-                return Err(no_room("the matches of a segment", new * 4, &self.ws));
+            while !self.lease.grow(new * 4) {
+                if !room() {
+                    return Err(no_room("the matches of a segment", new * 4, &self.ws));
+                }
             }
             let mut next = Vec::with_capacity(new);
             next.extend_from_slice(&self.list);
@@ -903,8 +910,9 @@ impl Part {
     }
 
     /// Reads the text of every candidate from `first` on, in the order of the documents, and says for each if it
-    /// matches. One run of texts at a time under the scan lock of the store.
-    fn candidates(&self, seg: &SegmentReader, cands: &Cands, first: DocId, each: &mut dyn FnMut(DocId, bool) -> tantivy::Result<()>) -> tantivy::Result<()> {
+    /// matches (`each`: the document, if it matches, and a way to ask this scan for room). One run of texts at a
+    /// time under the scan lock of the store.
+    fn candidates(&self, seg: &SegmentReader, cands: &Cands, first: DocId, each: &mut dyn FnMut(DocId, bool, &mut dyn FnMut() -> bool) -> tantivy::Result<()>) -> tantivy::Result<()> {
         let Some(searcher) = &self.searcher else {
             return Err(tantivy::TantivyError::InternalError("the scan search of a text with a pointer needs the searcher of its query (a text condition in a delete of the index writer)".into()));
         };
@@ -921,7 +929,8 @@ impl Part {
             let mut read = 0u64;
             loop {
                 let (hit, bytes) = self.text(&mut scanner, ord, doc).map_err(error)?;
-                each(doc, hit)?;
+                // What `each` keeps (the matches of a scorer) can ask a block of this scan to go, for room.
+                each(doc, hit, &mut || scanner.texts.drop_one())?;
                 read += bytes;
                 next = cands.next(doc + 1);
                 match next {
@@ -967,7 +976,7 @@ impl Part {
     /// for the spans that are no candidates, and each candidate that matches.
     pub(crate) fn stream(&self, seg: &SegmentReader, cands: &Cands, first: DocId, mut today: Box<dyn Scorer>, emit: &mut dyn FnMut(DocId) -> tantivy::Result<()>) -> tantivy::Result<()> {
         let mut t = today.doc();
-        self.candidates(seg, cands, first, &mut |c, hit| {
+        self.candidates(seg, cands, first, &mut |c, hit, _| {
             while t < c {
                 emit(t)?;
                 t = today.advance();
@@ -991,8 +1000,8 @@ impl Part {
     /// is walked, so the scan runs here, and the scorer keeps the candidates that matched (`Found`).
     pub(crate) fn scorer(&self, seg: &SegmentReader, cands: Cands, first: DocId, today: Box<dyn Scorer>, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
         let mut found = Found::new(&self.ws, seg.max_doc());
-        self.candidates(seg, &cands, first, &mut |c, hit| match hit {
-            true => found.push(c).map_err(error),
+        self.candidates(seg, &cands, first, &mut |c, hit, room| match hit {
+            true => found.push(c, room).map_err(error),
             false => Ok(()),
         })?;
         Ok(Box::new(Merged::new(today, cands, found, boost)))

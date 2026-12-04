@@ -49,14 +49,14 @@ BUGS = [
         (SCAN, "            if self.buf.len() >= self.fill || self.buf.len() == self.buf.capacity() {\n                self.round(false, word)?;\n            }",
          "            if !self.buf.is_empty() && std::str::from_utf8(&self.buf).is_ok() {\n                self.round(true, word)?;\n            }")]),
     (5, "a stitch across a seam missed: the positions start again at each window (a phrase over the end of a window is not found)", ["words", "matcher", "hand"], [
-        (SCAN, "            *base += last.map_or(0, |p| p as u64 + 1);", "            *base = last.map_or(*base, |p| p as u64 + 1);")]),
+        (SCAN, "                *base += out(&text[..p], usize::MAX, *stub, *base);", "                *base = out(&text[..p], usize::MAX, *stub, *base);")]),
     (6, "the lease not charged: a block of the document store is unpacked whole with only the bytes of its reader reserved", ["budget"], [
         (OWNER, "        let need = size.saturating_add(READER_BYTES);", "        let need = READER_BYTES + size.min(1);")]),
     (7, "the lease not charged: the zstd stream takes its window from the allocator with no reservation", ["unit"], [
         (STORE, "    if !mem.ws.take(total) {\n        mem.refused.store(true, Relaxed);\n        return std::ptr::null_mut();\n    }", "    let _ = &mem.refused;"),
         (STORE, "        mem.ws.give(total);\n        mem.held.fetch_sub(total, Relaxed);", "        mem.held.fetch_sub(total, Relaxed);")]),
     (8, "the lease not charged: the matches that a scorer keeps are not reserved", ["turns"], [
-        (SCAN, "            if !self.lease.grow(new * 4) {\n                return Err(no_room(\"the matches of a segment\", new * 4, &self.ws));\n            }", "")]),
+        (SCAN, "            while !self.lease.grow(new * 4) {\n                if !room() {\n                    return Err(no_room(\"the matches of a segment\", new * 4, &self.ws));\n                }\n            }", "            let _ = &room;")]),
     (9, "the end bytes of a text are left out", STORES + ["budget"], [
         (OWNER, "        own.end(which, sink)\n    }\n}", "        let _ = &own;\n        Ok(())\n    }\n}")]),
     (10, "today's answer is taken for a candidate too (a span whose own text matches is given two times)", STORES, [
@@ -66,11 +66,11 @@ BUGS = [
     (12, "the scorer of a segment skips a found document at a seek to it", STORES, [
         (SCAN, "                self.at += self.list[self.at..].partition_point(|d| *d < target);", "                self.at += self.list[self.at..].partition_point(|d| *d <= target);")]),
     (13, "a long word in work loses its position: nothing stands for it when its bytes are thrown away", ["words"], [
-        (SCAN, "                                keep.push(STUB);\n", "")]),
+        (SCAN, "                            keep.push(STUB);\n                            next_stub = true;\n", "")]),
     (14, "a run of backslashes that waits is kept as one backslash (an even run becomes an odd one: the next word looks escaped)", ["words"], [
         (SCAN, "keep.extend_from_slice(&b\"\\\\\\\\\"[..if n == 0 { 0 } else { 2 - n % 2 }]);", "keep.extend_from_slice(&b\"\\\\\\\\\"[..if n == 0 { 0 } else { 1 }]);")]),
     (15, "the cut is after the last word also when the word touches the end of the window (a word that goes on is cut in two)", ["words", "hand"], [
-        (SCAN, "                        Some((start, to)) if to == stripped => {", "                        Some((start, to)) if to == stripped && to == usize::MAX => {")]),
+        (SCAN, "                    Some((start, to, position)) if to == stripped => {", "                    Some((start, to, position)) if to == stripped && to == usize::MAX => {")]),
     (16, "a requirement that two words of one position meet counts two times", ["matcher"], [
         (SCAN, "            if !std::mem::replace(&mut self.marks[i as usize], true) {\n                self.hits.push(i);\n            }", "            self.hits.push(i);")]),
     (17, "`prefix` lets letters come before its first word (prefix(\"fund\") finds \"refund\")", ["matcher", "hand"], [
@@ -91,6 +91,10 @@ BUGS = [
     (24, "the text of a span is read to its first match only (the sum of the texts read is not the reference's)", STORES, [
         (SCAN, "            match matcher.found {\n                true => Ok(()),\n                false =>", "            match matcher.found {\n                true => Err(Error::ReadOnly),\n                false =>"),
         (SCAN, "        })?;\n        if !matcher.found {\n            words.finish", "        })\n        .or_else(|e| if matcher.found { Ok(()) } else { Err(e) })?;\n        if !matcher.found {\n            words.finish")]),
+    (25, "a stitch across a seam missed: the words before the last word of a window are made from the bytes before it alone (a pair of Thai or Korean loses the character it shares with the last pair). The first build had this bug", ["words", "matcher"], [
+        (SCAN, "                        out(rest, position, stub, *base);", "                        out(&rest[..start], usize::MAX, stub, *base);")]),
+    (26, "a reservation that is refused does not ask the pool for room (a pool that is full makes a later reservation fail, in a workspace where a smaller one answers). The first build had this bug", ["pressure"], [
+        (OWNER, "                Err(e) if is_no_room(&e) && self.drop_one() => continue,", "                Err(e) if is_no_room(&e) && self.drop_one() && false => continue,")]),
 ]
 
 

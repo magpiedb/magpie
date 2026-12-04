@@ -570,6 +570,8 @@ struct Tally {
     /// .. and refused with a batch for each text too.
     text_refusals: u64,
     texts_read: u64,
+    /// The runs where the texts read by the two scans were compared.
+    compared_reads: u64,
     by_way: BTreeMap<String, u64>,
 }
 
@@ -577,9 +579,24 @@ fn is_word_limit(e: &Error) -> bool {
     matches!(e, Error::InvalidQuery(m) if m.contains("different words in one segment"))
 }
 
-/// One query by one way, with the scans of today and with the streaming scan: the same documents, the same texts
-/// read. A query that both refuse is refused by the same error.
-fn same(store: &Store, today: &dyn Query, streaming: &dyn Query, way: Option<Way>, what: &str, tally: &mut Tally) {
+/// The parts of the text conditions of a filter (each is a scan of the input and one of the output).
+fn text_parts(f: &Filter) -> usize {
+    let own = f.text.as_ref().map_or(0, |t| match t {
+        Text::Words(t) => t.split_whitespace().filter(|p| !stream::whole_words(p).is_empty()).count(),
+        _ => 1,
+    });
+    own + f.and.iter().map(text_parts).sum::<usize>() + f.or.iter().flatten().map(text_parts).sum::<usize>() + f.not.iter().map(|n| text_parts(n)).sum::<usize>()
+}
+
+/// One query by one way, with the scans of today and with the streaming scan: the same documents, and (`reads`) the
+/// same texts read. A query that both refuse is refused by the same error.
+///
+/// `reads` is false for a query with two text parts or more. Tantivy makes the scorers of an AND one after the
+/// other and stops at the first document that none of them can have (`boolean_weight.rs`,
+/// `create_aligned_scorers_for_intersection`); how far a scorer says it can skip depends on its kind, so with
+/// another kind of scorer for the first part the second part is asked for other segments. The answers are the
+/// same; the count of the texts read is not.
+fn same(store: &Store, today: &dyn Query, streaming: &dyn Query, way: Option<Way>, reads: bool, what: &str, tally: &mut Tally) {
     let run = |q: &dyn Query| -> (Result<Vec<(u32, u32)>>, [u64; 3]) {
         let before = testing::scan_read(store);
         let out = match way {
@@ -591,11 +608,19 @@ fn same(store: &Store, today: &dyn Query, streaming: &dyn Query, way: Option<Way
     };
     let (want, read_today) = run(today);
     let (got, read_stream) = run(streaming);
-    *tally.by_way.entry(format!("{way:?}")).or_default() += 1;
+    let name = match way {
+        Some(Way::Danger(_)) => "scorer_danger".to_string(),
+        Some(way) => format!("{way:?}"),
+        None => "count".to_string(),
+    };
+    *tally.by_way.entry(name).or_default() += 1;
     match (want, got) {
         (Ok(want), Ok(got)) => {
             assert!(got == want, "{what}, {way:?}: the streaming scan found {} documents, the scan of today {}; the first that differs: {:?}", got.len(), want.len(), got.iter().zip(&want).find(|(a, b)| a != b));
-            assert_eq!(read_stream, read_today, "{what}, {way:?}: [texts, bytes, the sum of the texts] that the two scans read");
+            if reads {
+                assert_eq!(read_stream, read_today, "{what}, {way:?}: [texts, bytes, the sum of the texts] that the two scans read");
+                tally.compared_reads += 1;
+            }
             tally.with_spans += u64::from(!want.is_empty() && want[0] != (u32::MAX, 0));
             tally.spans += want.len() as u64;
             tally.texts_read += read_stream[0];
@@ -683,13 +708,14 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
             }));
             match (stream::reference(store, &filter), stream::query(store, &filter, &ws)) {
                 (Ok(today), Ok(streaming)) => {
-                    same(store, &*today, &*streaming, Some(Way::Collect), &what, tally);
-                    same(store, &*today, &*streaming, None, &what, tally);
+                    let one_part = text_parts(&filter) == 1;
+                    same(store, &*today, &*streaming, Some(Way::Collect), one_part, &what, tally);
+                    same(store, &*today, &*streaming, None, one_part, &what, tally);
                     if filter.text.is_some() {
                         let which = rng.below(2);
                         let (today, streaming) = (stream::scan_alone(store, &filter, which, None).unwrap(), stream::scan_alone(store, &filter, which, Some(&ws)).unwrap());
                         let way = [Some(Way::Scorer), Some(Way::Seek), Some(Way::Each), Some(Way::Pruning), Some(Way::Danger(rng.below(40) as u32)), Some(Way::Collect), None][(i + usize::from(every)) % 7];
-                        same(store, &*today, &*streaming, way, &format!("{what}, the scan of text {which} alone"), tally);
+                        same(store, &*today, &*streaming, way, true, &format!("{what}, the scan of text {which} alone"), tally);
                     }
                 }
                 (Err(a), Err(b)) => {
@@ -710,8 +736,8 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
 
 fn print(name: &str, tally: &Tally, counts: &[u64; NAMES.len()]) {
     println!(
-        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused for one text; {} texts read by each scan; by way {:?}",
-        tally.queries, tally.with_spans, tally.spans, tally.refused_alike, tally.batch_refusals, tally.text_refusals, tally.texts_read, tally.by_way
+        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused for one text; {} texts read by the streaming scan, the texts read compared in {} runs; by way {:?}",
+        tally.queries, tally.with_spans, tally.spans, tally.refused_alike, tally.batch_refusals, tally.text_refusals, tally.texts_read, tally.compared_reads, tally.by_way
     );
     for (name, n) in NAMES.iter().zip(counts) {
         println!("    {n:>12}  {name}");
@@ -730,7 +756,7 @@ fn the_streaming_scan_is_the_scan_of_today_on_written_stores() {
     }
     print("written stores", &tally, &counts);
     // The floors: a generator that can make a shape is no proof that it does.
-    assert!(tally.queries > 1_500 && tally.with_spans > 500 && tally.texts_read > 10_000, "{} runs, {} with spans, {} texts", tally.queries, tally.with_spans, tally.texts_read);
+    assert!(tally.queries > 1_500 && tally.with_spans > 500 && tally.texts_read > 10_000 && tally.compared_reads > 1_000, "{} runs, {} with spans, {} texts, the texts read compared in {}", tally.queries, tally.with_spans, tally.texts_read, tally.compared_reads);
     assert!(counts[3] > 20_000, "{} pointer pieces were read", counts[3]);
     assert!(tally.by_way.values().all(|n| *n > 60), "{:?}", tally.by_way);
 }
@@ -746,7 +772,7 @@ fn the_streaming_scan_is_the_scan_of_today_on_stores_by_hand() {
         check(&case, seed, &mut tally, &mut counts);
     }
     print("stores by hand", &tally, &counts);
-    assert!(tally.queries > 2_500 && tally.with_spans > 800 && tally.texts_read > 10_000, "{} runs, {} with spans, {} texts", tally.queries, tally.with_spans, tally.texts_read);
+    assert!(tally.queries > 2_500 && tally.with_spans > 800 && tally.texts_read > 10_000 && tally.compared_reads > 1_500, "{} runs, {} with spans, {} texts, the texts read compared in {}", tally.queries, tally.with_spans, tally.texts_read, tally.compared_reads);
     assert!(counts[3] > 5_000 && counts[18] > 0 && counts[19] > 0, "{} pointer pieces, {} long words, {} rounds with no plain sign near the end", counts[3], counts[18], counts[19]);
     assert!(tally.by_way.values().all(|n| *n > 100), "{:?}", tally.by_way);
 }
@@ -1164,33 +1190,38 @@ fn scans_at_once_take_turns() {
     testing::scan_search(store, was);
 }
 
-/// A store whose pointers lost their owner (the owner was written again with no pieces): both scans refuse, and say
-/// that the store is damaged. Never a shorter text.
+/// A text that points to a piece that no live span of its trace and hour owns (laid out by hand: the pointer names a
+/// number that was never given): both scans refuse, and say that the store is damaged. Never a shorter text.
 #[test]
 fn a_lost_owner_is_an_error_of_both_scans() {
     let _one = alone();
     let dir = Dir::new("lost");
     let store = open(&dir, false, 1 << 20);
     let owned = fill(900, |k| format!("own{k}x "));
-    let (owner, l0) = hand_span("t", "owner".into(), 0, 1, &[(None, &owned)]);
-    let (pointer, l1) = hand_span("t", "pointer".into(), 1, 10, &[(Some(1), &owned), (None, "and a piece of its own ")]);
-    testing::BY_HAND.with_borrow_mut(|m| {
-        m.entry(("t".into(), "owner".into())).or_default().push_back([Some(l0), None]);
-        m.entry(("t".into(), "pointer".into())).or_default().push_back([Some(l1), None]);
-    });
-    store.write([owner.clone(), pointer]).unwrap();
-    store.commit().unwrap();
+    let spans = [
+        hand_span("t", "owner".into(), 0, 1, &[(None, &owned)]),
+        hand_span("t", "pointer".into(), 1, 10, &[(Some(1), &owned), (None, "and a piece of its own ")]),
+        hand_span("t", "lost".into(), 2, 20, &[(Some(999), &owned), (None, "and a piece of its own ")]),
+    ];
     let f = Filter { text: Some(Text::phrase("own3x own4x")), ..Default::default() };
     let ws = Workspace::new(BUDGET);
-    assert_eq!(stream::count(&store, &*stream::query(&store, &f, &ws).unwrap(), 1).unwrap(), 2);
-    // The owner again, whole: the piece 1 has no owner any more.
-    store.upsert([owner]).unwrap();
-    store.commit().unwrap();
-    let today = stream::count(&store, &*stream::reference(&store, &f).unwrap(), 1).unwrap_err().to_string();
-    let streaming = stream::count(&store, &*stream::query(&store, &f, &ws).unwrap(), 1).unwrap_err().to_string();
-    assert!(today.contains("the store is damaged") && today.contains("has no live owner"), "{today}");
-    assert!(streaming.contains("the store is damaged") && streaming.contains("has no live owner"), "{streaming}");
-    assert_eq!(ws.used(), 0, "an error leaves nothing reserved");
+    for (i, (span, layout)) in spans.into_iter().enumerate() {
+        testing::BY_HAND.with_borrow_mut(|m| m.entry((span.trace_id.clone(), span.span_id.clone())).or_default().push_back([Some(layout), None]));
+        store.write([span]).unwrap();
+        store.commit().unwrap();
+        let today = stream::reference(&store, &f).and_then(|q| stream::count(&store, &*q, 1));
+        let streaming = stream::query(&store, &f, &ws).and_then(|q| stream::count(&store, &*q, 1));
+        if i < 2 {
+            // The owner by its own text, the pointer by the scan.
+            assert_eq!((today.unwrap(), streaming.unwrap()), (i as u64 + 1, i as u64 + 1));
+            continue;
+        }
+        let (today, streaming) = (today.unwrap_err().to_string(), streaming.unwrap_err().to_string());
+        assert!(today.contains("the store is damaged") && today.contains("has no live owner"), "{today}");
+        assert!(streaming.contains("the store is damaged") && streaming.contains("has no live owner"), "{streaming}");
+        assert_eq!(ws.used(), 0, "an error leaves nothing reserved");
+    }
+    testing::BY_HAND.with_borrow_mut(|m| m.clear());
 }
 
 /// THE REAL STORES (ignored: it needs stores that a load with `Options::pieces` made). For each store of
