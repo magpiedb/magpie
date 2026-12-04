@@ -36,12 +36,13 @@ fn assert_reserved_first(what: &str) {
 #[test]
 fn full_growth_is_charged_before_it_is_made() {
     let _one = one();
-    let _p = pm::enter(Phase::Test);
+    // Made outside the phase: the account and the scaffolding of the test are not what the account pays for.
     let acc = Account::new("growth", Phase::Test, 64 << 20);
+    let mut caps = Vec::with_capacity(64); // the record of the capacities (never grows)
+    let texts: Vec<String> = (0..50_000).map(|i| format!("w{i} ")).collect();
+    let _p = pm::enter(Phase::Test);
     mark();
     let mut v: BVec<u64> = BVec::new(&acc);
-    let mut caps = Vec::new(); // not in the account: the record of the capacities (made before, never grows)
-    caps.reserve_exact(64);
     let mut last = 0;
     for i in 0..200_000u64 {
         v.room(1, Why::Test).unwrap();
@@ -58,10 +59,9 @@ fn full_growth_is_charged_before_it_is_made() {
     assert!((0..200_000u64).all(|i| v[i as usize] == i), "the items moved with the growth");
 
     let mut s = BString::new(&acc);
-    for i in 0..50_000 {
-        let w = format!("w{i} ");
+    for w in &texts {
         s.room(w.len(), Why::Test).unwrap();
-        s.push_str(&w);
+        s.push_str(w);
     }
     let mut m: BMap<u64, [u64; 4]> = BMap::new(&acc);
     // Inserts and removes: the tombstones use up hashbrown's growth left, and `room` makes the map again first.
@@ -82,16 +82,18 @@ fn full_growth_is_charged_before_it_is_made() {
     assert_reserved_first("growth of BVec, BString, BMap, BTable");
     assert_eq!(acc.late(), 0, "no buffer came out larger than its charge");
     drop((v, s, m, t));
+    assert_reserved_first("the frees of BVec, BString, BMap, BTable");
     assert_eq!(acc.reserved(), 0, "every charge went back with its buffer");
+    drop(_p);
     eprintln!("growth: high water {} bytes, granted {}, recorder {:?}", acc.high(), acc.granted(), seen());
 }
 
 #[test]
 fn a_refused_growth_changes_nothing() {
     let _one = one();
-    let _p = pm::enter(Phase::Test);
     // Room for the first buffer and a little more: twice is refused, exactly what is needed is not.
     let acc = Account::new("tight", Phase::Test, 4096);
+    let _p = pm::enter(Phase::Test);
     let mut v: BVec<u64> = BVec::new(&acc);
     v.room(100, Why::Test).unwrap(); // 4 grows to 100 (twice 0 is 4): one block of 800 bytes
     for i in 0..100 {
@@ -137,12 +139,18 @@ fn a_refused_growth_changes_nothing() {
 #[test]
 fn the_final_holder_gives_the_bytes_back() {
     let _one = one();
-    let _p = pm::enter(Phase::Test);
+    // Only the buffers under test are made in the phase (`tagged`); the account, the channels and the threads are not.
+    let tagged = |f: &mut dyn FnMut()| {
+        let _p = pm::enter(Phase::Test);
+        f()
+    };
     let acc = Account::new("holder", Phase::Test, 1 << 20);
     mark();
     // Made here, moved to another thread, dropped there: charged until that drop, and the block freed first.
     let lease = acc.lease(pm::vec_bytes::<u8>(100_000), Why::Test).unwrap();
-    let b = Budgeted::new(vec![7u8; 100_000], lease);
+    let mut made = None;
+    tagged(&mut || made = Some(vec![7u8; 100_000]));
+    let b = Budgeted::new(made.take().unwrap(), lease);
     let (tx, rx) = std::sync::mpsc::channel::<Budgeted<Vec<u8>>>();
     let (said, heard) = std::sync::mpsc::channel::<usize>();
     let acc2 = acc.clone();
@@ -158,7 +166,9 @@ fn the_final_holder_gives_the_bytes_back() {
     assert_eq!(t.join().unwrap(), 0, "given back by the last holder");
     // Shared by three threads: charged once, given back when the last one drops it.
     let lease = acc.lease(pm::vec_bytes::<u64>(10_000), Why::Test).unwrap();
-    let shared = Arc::new(Budgeted::new(vec![1u64; 10_000], lease));
+    let mut made = None;
+    tagged(&mut || made = Some(vec![1u64; 10_000]));
+    let shared = Arc::new(Budgeted::new(made.take().unwrap(), lease));
     let hs: Vec<_> = (0..3)
         .map(|k| {
             let s = shared.clone();
@@ -175,6 +185,7 @@ fn the_final_holder_gives_the_bytes_back() {
     }
     assert_eq!(acc.reserved(), 0);
     // Clear keeps the charge, free gives it back.
+    let _p = pm::enter(Phase::Test);
     let mut v: BVec<u32> = BVec::with_room(&acc, 1_000, Why::Test).unwrap();
     let held = acc.reserved();
     v.clear();

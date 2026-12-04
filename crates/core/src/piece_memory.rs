@@ -879,11 +879,11 @@ mod tests {
 
     #[test]
     fn a_refusal_above_leaves_nothing_below() {
-        let w = Account::new("w", Phase::Test, 100);
+        let w = Account::new("w", Phase::Test, 95);
         let words = w.sub("words", 60);
         let a = words.lease(50, Why::Test).unwrap();
         let b = w.lease(40, Why::Test).unwrap();
-        // 20 more fit the sublimit (70 > 60: no) ... 10 fit the sublimit but not W (100 + 10 > 100).
+        // 20 more do not fit the sublimit (70 > 60); 10 fit it (60) but not W (100 > 95).
         assert_eq!(words.lease(20, Why::Test).unwrap_err().account, "words");
         assert_eq!(words.lease(10, Why::Test).unwrap_err().account, "w");
         assert_eq!((words.reserved(), w.reserved()), (50, 90), "a refusal keeps no part of the bytes at any level");
