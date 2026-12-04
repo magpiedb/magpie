@@ -5624,3 +5624,27 @@ Not covered (D-322e, for the list of ANU-81): an error of a query that is not an
 
 What each net can see, said plainly. The model case catches the six bugs of the first run (1 to 5, 9). It cannot see bug 6 (it has no word limit), bugs 7 and 8 (no copy of the model has a refused record in its tail: the first run commits past it) and bug 10 (no read fails there). The crash test was run for bug 1 only; it cannot see a missing commit past the record (bug 2), because at the open the same segment refuses the record again. The test `a_stop_before_the_commit_past_a_refused_delete` was added after this run.
 
+### 6. Suites
+
+On the code of `01be6ef` (a clean tree), one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`, on a busy machine (the load was 15 to 85; from 16:04 on each run went through the shared slot wrapper). The laptop lost power at 14:33 and the first runs were lost with `/tmp`: these are the runs after it.
+
+| suite | command | result |
+|---|---|---|
+| core | `cargo test --release -p magpiedb --no-fail-fast` | exit 0; 378 passed, 0 failed, 25 ignored (`main`: 365; 12 new in `tests/refused_delete.rs`, 1 new model case) |
+| core, pieces | the same with `--features pieces-default` | exit 0; 378 passed, 0 failed, 25 ignored |
+| server | `cargo test --release -p magpie-server --no-fail-fast` | exit 0; 114 passed, 0 failed, 14 ignored (`main`: 113; 1 new) |
+| server, pieces | the same with `--features magpiedb/pieces-default` | exit 0; 114 passed, 0 failed, 14 ignored |
+| crash test, disk | `cargo run --release -p magpie-stress -- crash --durability disk --n 20 --pieces --tag d322-pieces-disk` | exit 0; 20 kills, 262 acknowledged writes, 0 lost; 9 deletes refused by the word limit, 4 wide traces; 3 kills with a delete in flight, 1 between the two commits (`results/stress-crash-d322-pieces-disk.json`) |
+| crash test, os | the same with `--durability os`, `--tag d322-pieces-os` | exit 0; 20 kills, 412 acknowledged writes, 0 lost; 15 deletes refused by the word limit, 5 wide traces; 9 kills with a delete in flight, 6 between the two commits (`results/stress-crash-d322-pieces-os.json`) |
+| bench, a check of answers | `bench/magpie/run.sh dev zstd9-b1048576` (`RESULTS` in a temporary folder: its times are not results) | exit 0; 22 of 22 checks ok |
+
+Not run: the Node and the Python suites (no public call and no JSON shape changed; their READMEs got one sentence).
+
+### 7. Limits and open points
+
+- No kill of the two crash runs came while a refused delete was in flight (`kills_with_one_in_flight`: 0 and 0). That moment is covered by the tests that hold the writer there and by the child that is ended there, not by the crash test.
+- ONE failure of `model_refused_deletes` on the unchanged code, not explained: the first base run of the planted-bug runner. Its output was not kept (the runner keeps the output of a failed base run since then). The unchanged code then passed the case 18 times in a row (10 in a loop, 2 base runs of the runner, 6 in the suites before and after the power loss). The machine was very busy at that time. The counts of the case differ a little from run to run (the stores with a commit timer), so its floors are low on purpose.
+- The check at the call runs the joins of a delete by filter two times. Not measured (no quiet machine). The safety does not need the check (D-322d).
+- An error of a query that is not an `InvalidQuery` still fails the writer (D-322e). The fast search of gates 4c and 5 adds Tantivy `InternalError`s (`fast.rs`, `narrow.rs` of `t3/gate-5`): a delete by filter that meets one at its turn fails the writer, and if the error comes again at every replay the store does not open. For the list of ANU-81.
+- At the merge of `t3/gate-5`: `tests/limit.rs` there holds the ignored copy of the reproduction (it can go), and the comment of its test `a_delete_by_filter_gives_the_error_of_the_limit` ("the writer of both stores fails") is no longer true; the test still passes.
+- One machine (macOS, APFS). Synthetic text only: no result file holds text of a real data set.
