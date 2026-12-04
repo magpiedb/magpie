@@ -1,4 +1,4 @@
-//! Packed index files (stage 2 of the disk plan; D-s2-1 to D-s2-9 in docs/PLAN.md, F-stage2 in docs/FINDINGS.md).
+//! Packed index files (stage 2 of the disk plan; D-s2-1 to D-s2-9 in docs/PLAN.md, F87 in docs/FINDINGS.md).
 //!
 //! Tantivy's postings (`.idx`) and positions (`.pos`) files of both indexes are kept on disk in blocks of 16 KiB of
 //! the bytes that Tantivy wrote (the "logical" bytes of the file). Each block is packed on its own with zstd level 1,
@@ -49,7 +49,7 @@
 //! the read gives back the bytes it checked (a change of the file under a running reader is an error, not data; a
 //! zstd block is checked when it is unpacked, and the cache holds those checked bytes). The budget counts the blocks
 //! the cache holds, not all memory: a slice that Tantivy still holds keeps its block in memory after the cache let
-//! it go (as a slice of an mmap keeps its pages), and more (F-stage2, "Limits").
+//! it go (as a slice of an mmap keeps its pages), and more (F87, "Limits").
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};

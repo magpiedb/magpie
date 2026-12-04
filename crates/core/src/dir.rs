@@ -280,7 +280,7 @@ mod tests {
     /// Blocks past the end of an open file, made on purpose (macOS `F_PREALLOCATE`, from the end of the file on): the
     /// state that APFS leaves after small writes, but every time. How much APFS leaves by itself varies from run to
     /// run (a probe of three files that grow together by writes of 1,000 bytes: 4 KiB to 0.96 MB per file; whole
-    /// loads: F-stage2), so a test cannot wait for it.
+    /// loads: F87), so a test cannot wait for it.
     #[cfg(target_os = "macos")]
     fn hold_blocks_past_the_end(path: &Path, bytes: i64) {
         use std::os::fd::AsRawFd;

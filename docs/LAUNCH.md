@@ -17,7 +17,7 @@ Anurag asked if this is a game without an end. So the list below is FROZEN on 20
 | 3 | Gate 5: `contains` and `prefix` with pieces | step 1 reviewed (DO NOT MERGE: one refusal case); step 2 in progress | builder, then a review |
 | 4 | D322: a refused delete by filter must not stop a store from opening | being fixed | builder (Fable), then a review |
 | 5 | Gate 6: memory budgets, timed pieces on vs off, then the default of `pieces` | design running (Codex) | design, then builders |
-| 6 | Disk stage 2 (compressed `.idx`/`.pos`) and the allocation fix (F83) | built on branch `t3/compress-postings-blocks`, every suite green (F-stage2): files 9.0% / 8.4% smaller, allocated disk 15% / 12% less, every checked answer the same; the query speed is not measured yet (quiet window) | a review, then the main session |
+| 6 | Disk stage 2 (compressed `.idx`/`.pos`) and the allocation fix (F83) | DONE (merged 2026-12-05): packed `.idx`/`.pos` blocks + the allocation fix, store number 14 (F87): live store `small` 463,699,265 bytes (Quickwit 472,542,441: 1.9% smaller), `real-wildchat` 525,237,580 (Quickwit 491,523,679: 6.9% bigger); every checked answer the same; query speed NOT measured yet (quiet window, D-s2-8) | a review, then the main session |
 | 7 | Stored documents at a higher zstd level | being measured | builder, then a review |
 | 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | DONE (merged 2026-12-04): viewer v2 in the server, v1 deleted; the landing page repo shows the real viewer | builder, then a review |
 | 9 | Stale and dead code deleted | round 1 merged (`67bb968`); round 2 (engine, bindings, bench programs) after items 1 to 3 merge | audit (Codex), then a builder |
