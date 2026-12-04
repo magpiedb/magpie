@@ -1377,6 +1377,7 @@ dependencies = [
  "tantivy",
  "tantivy-fst",
  "thiserror",
+ "zstd",
 ]
 
 [[package]]

@@ -103,7 +103,7 @@ fn reads() -> Result<()> {
     let dir = std::env::var("READS_STORE").expect("READS_STORE=<store folder>");
     let out = std::env::var("READS_OUT").expect("READS_OUT=<file>");
     let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
-    let index = tantivy::Index::open_in_dir(&dir).unwrap();
+    let index = magpiedb::internals::open_index(&dir).unwrap();
     let schema = index.schema();
     let field = |n: &str| schema.get_field(n).unwrap();
     let (r_piece, trace_id, span_id) = (field("r_piece"), field("trace_id"), field("span_id"));

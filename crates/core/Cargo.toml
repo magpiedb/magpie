@@ -46,6 +46,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror = "2"
 crc32fast = "1"
+# The packed postings and positions files (packed.rs, D-s2-1). Already in the tree, with the same features (tantivy
+# uses it for its doc store): no new crate and no new feature.
+zstd = { version = "0.14", default-features = false }
 base64 = "0.23"
 libc = "0.2"
 # Masking of private data at write time (mask.rs). Already in the tree (tantivy uses it).

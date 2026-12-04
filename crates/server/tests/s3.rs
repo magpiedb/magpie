@@ -1282,9 +1282,9 @@ fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
     let changed = changes(&before, &tree(&d));
     ensure!(changed.is_empty(), "(a2) prepare changed the folder: {changed:?}");
     ensure!(b2.manifests().map_err(s)?.is_empty(), "(a2) prepare made a manifest");
-    // (a3) The release fixture of a later build (testdata/stores/v13-newer, D255), on a prefix with no store.
+    // (a3) The release fixture of a later build (testdata/stores/v14-newer, D255), on a prefix with no store.
     let d = env.dir("door-a3");
-    ensure!(Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v13-newer")).arg(&d).status().is_ok_and(|x| x.success()), "cp failed");
+    ensure!(Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v14-newer")).arg(&d).status().is_ok_and(|x| x.success()), "cp failed");
     let before = tree(&d);
     let b3 = env.bucket("door-a3")?;
     let e = magpie_s3::prepare(&b3, &d, magpie_s3::WriterOptions::default()).err().ok_or("(a3) prepare took the newer fixture")?.to_string();

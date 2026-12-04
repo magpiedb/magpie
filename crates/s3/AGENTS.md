@@ -21,6 +21,10 @@ crates/s3/          magpie-s3: the library `magpie_s3` (writer with uploads, lea
 - `Reader::open` asks the door before it makes its cache dir; `Reader::update` before `show`: a refused manifest is never shown, the reader keeps its manifest, and `json()` has `refused`.
 - `magpie_s3::testing` (not an API): `STEPS` notes the steps of a restore, `BEFORE_CLAIM` runs once before the claim of `prepare` (a second round). `Bucket::put_manifest` is public for the tests (a manifest of a later build).
 
+## Packed index files (schema 14, D-s2-5)
+
+- The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
+
 ## MinIO and tests
 
 - MinIO takes a folder in its data dir as a bucket: `mkdir <data>/<bucket>` before start, no request needed.
