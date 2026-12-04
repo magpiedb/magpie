@@ -37,6 +37,8 @@ const sandbox = () => {
   fs.writeFileSync(path.join(foreign, 'sentinel'), 'not this test\'s tree'); // outside the tree: must survive its cleanup
   fs.cpSync(BENCH, path.join(tree, 'bench'), { recursive: true, filter: s => !/\/(\.data|target|\.venv|node_modules)$/.test(s) });
   fs.symlinkSync(path.join(BENCH, '..', 'node_modules'), path.join(tree, 'node_modules'));
+  // The pinned lane's package.json (bench/fair-manifest.mjs plannedVersions reads its LanceDB pin at `begin`).
+  fs.copyFileSync(path.join(BENCH, '..', 'package.json'), path.join(tree, 'package.json'));
   fs.mkdirSync(path.join(tree, 'data'));
   const g = spawnSync(process.execPath, [path.join(tree, 'bench', 'gen.mjs'), 'dev', path.join(tree, 'data', 'dev')], { encoding: 'utf8' });
   if (g.status !== 0) throw new Error(`sandbox: node bench/gen.mjs dev failed (it reads /usr/share/dict/words; on Debian or Ubuntu: apt-get install wamerican): ${g.stderr}`);
@@ -621,8 +623,9 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 {
   const saved = process.env.POSTGRES_IMAGE;
   process.env.POSTGRES_IMAGE = 'postgres:17';
-  expect(manifest.plannedVersions('pinned').images.postgres === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
-  expect(manifest.plannedVersions('latest').images.postgres === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
+  // The pins carry a digest since 2026-12-04 (PIN below): compare the tag part.
+  expect(manifest.plannedVersions('pinned').images.postgres?.split('@')[0] === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
+  expect(manifest.plannedVersions('latest').images.postgres?.split('@')[0] === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
   if (saved === undefined) delete process.env.POSTGRES_IMAGE; else process.env.POSTGRES_IMAGE = saved;
 }
 
@@ -904,8 +907,13 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 else exec /usr/sbin/sysctl "$@"; fi`,
       memory_pressure: 'echo "System-wide memory free percentage: 72%"',
       pmset: 'echo "Now drawing from \'AC Power\'"',
-      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', wrap: '"$@"', ...extra,
+      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', ...extra,
+      // a wrapper whose own shell puts another `node` first on PATH (as ~/.zshenv did under slot.sh)
+      wrap: `PATH="${stubs}/shadow:$PATH"; export PATH; "$@"`,
     };
+    fs.mkdirSync(path.join(stubs, 'shadow'));
+    fs.writeFileSync(path.join(stubs, 'shadow', 'node'), `#!/bin/sh\necho "$*" >> "${stubs}/shadow-node.calls"\nexec "${process.execPath}" "$@"\n`);
+    fs.chmodSync(path.join(stubs, 'shadow', 'node'), 0o755);
     for (const [n, body] of Object.entries(all)) { fs.writeFileSync(path.join(stubs, n), `#!/bin/sh\necho "$*" >> "${stubs}/${n}.calls"\n${body}\n`); fs.chmodSync(path.join(stubs, n), 0o755); }
     const r = spawnSync('sh', [path.join(sb.bench, 'run-fair.sh'), 'dev', part], { encoding: 'utf8', timeout: 180_000,
       env: { ...process.env, PATH: `${stubs}:${process.env.PATH}`, RESULTS: res, ONLY: only, FAIR_QUIET_POLL: '0.2', FAIR_QUIET_MAX_WAIT: '60', FAIR_HEAVY_WRAP: '',
@@ -916,15 +924,17 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
     const dockerCalls = calls('docker');
     const wrapped = calls('wrap');
+    const shadowNode = calls('shadow-node');
     sb.done('QG');
     fs.rmSync(stubs, { recursive: true, force: true });
     fs.rmSync(res, { recursive: true, force: true });
-    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, wrapped, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, wrapped, shadowNode, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
   };
   const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
-  expect(/fair-step\.mjs .*--step sqlite:fts5-os/.test(ctl.wrapped) && /^cargo build --release -p magpie-bench$/m.test(ctl.wrapped),
+  expect(/fair-step\.mjs .*--step sqlite:fts5-os/.test(ctl.wrapped) && /(^| )cargo build --release -p magpie-bench$/m.test(ctl.wrapped),
     '[new API] FAIR_HEAVY_WRAP: each build and the step\'s supervisor run under the given command (a heavy-job slot), and the step still runs');
+  expect(ctl.ran && ctl.shadowNode === '', `[red on 055a2be] FAIR_HEAVY_WRAP: a wrapper that changes PATH does not change the step's tools: the runner's node runs it (the other node ran ${ctl.shadowNode.split('\n').filter(Boolean).length} times)`);
   // Readings 1 to 3 busy: the "Load now" line and two checks of the first gate; then quiet.
   const busy = runFair({ loads: [40, 40, 40, 1] });
   expect(busy.waits >= 1 && busy.start > busy.log.lastIndexOf(`waiting before sqlite:fts5-os`) && busy.ran,
