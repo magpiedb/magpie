@@ -6,7 +6,9 @@ policy Direct (no fallback: the model test asks each text query with it, from th
 word: T1 six ways). Rows F1 to F3 are the rules taken out (the code of gate 4 for that path): the new tests must FAIL
 on them (the failing-first record). V6 to V9 must PASS the semantic runs (the model test, tests/narrow.rs,
 tests/anchors.rs). N39 has no code; N44 to N52 are of D302 to D305 (as first numbered, not built). Part 2 (D302): F4,
-F5 (the rules taken out), N60 to N64, N65 and N66 (no code a test can reach), V10 (the answers without the keep).
+F5 (the rules taken out), N60 to N64, N65 and N66 (no code a test can reach), V10 (the answers without the keep). The
+review of cef2d4c: F6, F7 (the rules taken out), N63 again (its line changed), N67, N68, N69 and N70 (no code a test
+can reach).
 
 A bug stops at the first run that fails (the runs are in the order of their cost); a variant runs all its runs.
 
@@ -31,9 +33,12 @@ RUNS = {
     # Part 2 (D302).
     "ids": BASE + ["--test", "ids"] + T2,
     "alloc": BASE + ["--test", "alloc_cols"] + T2,
+    # The review of cef2d4c (M1): an owned read.
+    "owned": BASE + ["--test", "ids_owned"] + T2,
 }
 ALL = ["prim", "start", "narrow", "anchors", "fuel", "budget", "model"]
 ALL2 = ["ids", "fuel", "alloc", "start", "budget", "model"]
+ALL3 = ["ids", "owned", "fuel", "alloc", "start", "budget", "model"]
 SEMANTIC = ["narrow", "anchors", "model"]
 NARROW = "crates/core/src/narrow.rs"
 PRIM = "crates/core/src/prim.rs"
@@ -86,10 +91,18 @@ BUGS = [
     ("N60", "one column of trace ids for every segment of a call (the call's pin found by any segment)", ALL2, [(FAST, "    if let Some(c) = lock(&ask.ids).get(&id) {", "    if let Some(c) = lock(&ask.ids).values().next() {")]),
     ("N61", "the kept column not reserved by its estimate", ALL2, [(FAST, "    if !tank.pay(Prim::ColumnOpen, look.work) || !st.grow(&mut lease, look.bytes) {", "    if !tank.pay(Prim::ColumnOpen, look.work) {")]),
     ("N62", "the walk of the dictionary's blocks not paid when the column is made", ALL2, [(FAST, "    if !tank.pay(Prim::Blocks, blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {", "    if false {")]),
-    ("N63", "the buffer a text decompresses into not reserved in a call that uses the kept column", ALL2, [(NARROW, "                    if !fw.grow(m, k.blocks.0 as usize) {", "                    if false {")]),
+    ("N63", "the buffer a text decompresses into not reserved in a call that uses the kept column", ALL2, [(NARROW, "                    if !fw.grow(m, k.blocks.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {", "                    if false {")]),
     ("N64", "TEXT charged with no block (the largest block of the kept column taken as 0)", ALL2, [(FAST, "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))", "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: (0, b.1) }))")]),
     ("N65", "the preflight accepts a dictionary of another sstable version", ALL2, None, "no code a test can reach: every dictionary that Tantivy 0.27 writes is version 3, and a store of another format is refused by the door (D250) before any search"),
     ("N66", "a layout the preflight declines taken as a stop (no open for the call)", ALL2, None, "no code a test can reach: no store that this build writes has a layout the preflight declines (T22 checks every kept column and the column of trace ids of each segment shape)"),
+    # The review of cef2d4c (2026-12-05): M2 (nothing made after a stop; the walk charged by the blocks of the index)
+    # and M1 (an owned read reserved). F6, F7: the new rules taken out (T30 and T33 must FAIL).
+    ("F6", "THE RULE OFF (cef2d4c's charge): the walk of the dictionary charged by its bytes (T30 must fail: the fuel of the code does not pay it)", ["ids"], [(FAST, "    if !tank.pay(Prim::Blocks, blocks_counted(look.dict_blocks)) {", "    if !tank.pay(Prim::Blocks, crate::prim::blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {")]),
+    ("F7", "THE RULE OFF (cef2d4c's code): the copy of an owned read not reserved (T33 must fail)", ["owned"], [(FAST, "    let owned = if st.owned_reads.load(Relaxed) { handle.num_bytes().get_bytes() as usize } else { 0 };", "    let owned = 0usize;")]),
+    ("N67", "the blocks of a record of the index counted without the one its field leaves out (the walk finds more: declined)", ALL3, [(FAST, "                blocks += u64::from(u16::from_le_bytes([r[BLOCK_RECORD - 2], r[BLOCK_RECORD - 1]])) + 1;", "                blocks += u64::from(u16::from_le_bytes([r[BLOCK_RECORD - 2], r[BLOCK_RECORD - 1]]));")]),
+    ("N68", "the copy of an owned read in the lease but not in the estimate", ALL3, [(FAST, "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes + owned, col, blocks: b }))", "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))")]),
+    ("N69", "the column opened for one call on a store whose reads allocate, its copy not reserved", ALL3, None, "no code a test can reach: the column is opened for one call only when the preflight declines its layout, and no store this build writes has such a layout"),
+    ("N70", "the walk of the blocks not stopped at the index's count", ALL3, None, "no store this build writes can show it: the index counts every block (T22 checks it for 1 to 100,000 ids); only a file made by hand has more blocks than its index"),
     ("V10", "MUST PASS: the column of trace ids made again in each call (the answers the same; no floor on the count of columns found)", ["ids", "model"][1:], [(FAST, KEEP, "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);"), (MODEL, "(35, 20), (36, 700)", "(35, 20), (36, 0)")]),
 ]
 

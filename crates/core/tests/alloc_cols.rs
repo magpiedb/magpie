@@ -158,8 +158,11 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
             opens.push((used, res?.1));
         }
         let (used, blocks) = *opens.iter().max().expect("three opens");
+        // The walk is charged by the blocks that the index counts and stopped there (D302, the review of `cef2d4c`,
+        // M2): the index counts every block the walk finds.
+        assert_eq!(probe.index_blocks(), blocks, "segment {seg} trace_id ({terms} ids): the index counts {} blocks, the walk finds {blocks}", probe.index_blocks());
         if std::env::var("T22_PRINT").is_ok() {
-            eprintln!("segment {seg} trace_id: {terms} ids, {blocks} blocks: preflight {pre}, open {used} (three opens: {:?}), estimate {bytes}", opens.iter().map(|x| x.0).collect::<Vec<_>>());
+            eprintln!("segment {seg} trace_id: {terms} ids, {blocks} blocks ({} by the index): preflight {pre}, open {used} (three opens: {:?}), estimate {bytes}", probe.index_blocks(), opens.iter().map(|x| x.0).collect::<Vec<_>>());
         }
         assert!(used <= bytes, "segment {seg} trace_id ({terms} ids): the open allocated {used} bytes, over its estimate {bytes}");
         ids.push((terms, used, bytes, blocks));

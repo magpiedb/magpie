@@ -1112,9 +1112,14 @@ pub mod testing {
             self.look = Some(look);
             Ok(bytes)
         }
-        /// The open and the walk: (the largest block of the dictionary once decompressed, its blocks).
+        /// The open and the walk, stopped at the blocks that the index counts: (the largest block of the dictionary
+        /// once decompressed, its blocks). An error: more blocks than the index counts.
         pub fn open(&self) -> crate::Result<(u64, u64)> {
             Ok(crate::fast::open_ids(self.look.as_ref().expect("look first"))?)
+        }
+        /// The blocks of the dictionary that its index counts (the preflight's; `look` first).
+        pub fn index_blocks(&self) -> u64 {
+            self.look.as_ref().expect("look first").dict_blocks
         }
         /// The terms of the dictionary of the column (opened here, outside both measures).
         pub fn terms(&self) -> crate::Result<usize> {
@@ -4056,6 +4061,8 @@ impl Store {
             crate::door::check_record(&spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, &format!("{what}: {}", crate::door::RECORD))?;
         }
         let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
+        // No path: folders given by the caller (S3, a folder of a test), whose reads may allocate (D302, M1).
+        let owned_reads = path.is_none();
         let mut watches = vec![];
         if path.is_some() {
             for d in &follow.dirs {
@@ -4085,7 +4092,11 @@ impl Store {
             refs: false,
             keep: false,
             read_back: Arc::default(),
-            scan: ScanState::new(),
+            scan: {
+                let scan = ScanState::new();
+                scan.reader.owned_reads.store(owned_reads, std::sync::atomic::Ordering::Relaxed);
+                scan
+            },
             force: Arc::default(),
             rebuilt: Arc::default(),
             owner_counts: crate::owners::counts(),

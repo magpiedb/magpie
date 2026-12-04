@@ -107,10 +107,9 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "fields of a candidate skipped by the bits of the word start (gate 4c, D300)",
     "kept columns of trace ids made (gate 4c, D302)",
     "kept columns of trace ids found (no open, gate 4c, D302)",
-    "of them made after a stop for no fuel (the whole answer answered)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 38;
+pub const FAST_COUNT: usize = 37;
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -144,7 +143,6 @@ pub(crate) const N_WORD_CANDS: usize = 33;
 pub(crate) const N_BITS_SKIP: usize = 34;
 pub(crate) const N_IDS_MADE: usize = 35;
 pub(crate) const N_IDS_HITS: usize = 36;
-pub(crate) const N_IDS_AFTER: usize = 37;
 /// What the direct path of one call may hold (gate 4b, D191), inside `BUDGET` and apart from `SEARCH_BUDGET`.
 /// `testing::direct_budget` sets another number.
 pub(crate) const DIRECT_BUDGET: usize = 4 << 20;
@@ -260,6 +258,10 @@ pub(crate) struct ReaderState {
     /// used up the fuel of a call on a store of many segments (the suites of 2026-12-04, `model_rebuild` seed
     /// 7022). Bookkeeping, not in the budget: pruned with the parts (`prune`), and emptied at `RECIPE_MEMO` entries.
     recipes: Mutex<HashMap<(SegmentId, u8), bool>>,
+    /// The store reads its files through folders whose reads allocate (`Store::open_on`: S3, or a folder of a test;
+    /// a local store maps its files): a kept part that keeps the bytes of a read reserves them (D302, the review of
+    /// `cef2d4c`, M1).
+    pub owned_reads: std::sync::atomic::AtomicBool,
 }
 
 /// The most answers of the check of the recipes that the reader state keeps (2 for each segment).
@@ -520,9 +522,6 @@ pub(crate) struct Ask {
     pos: Mutex<HashMap<SegmentId, Arc<PosPart>>>,
     /// The kept column of trace ids of each segment that the call used (D302).
     ids: Mutex<HashMap<SegmentId, Arc<TraceIds>>>,
-    /// The segments whose direct path stopped for no fuel while it made their column of trace ids: the whole answer
-    /// of the segment makes it after the stop (free work, as `COLS` in D195), for the next call.
-    ids_wanted: Mutex<Vec<SegmentId>>,
 }
 
 impl Ask {
@@ -535,7 +534,7 @@ impl Ask {
         if state.fuel_log.load(Relaxed) {
             *lock(&state.last_fuel) = Some(fuel.clone());
         }
-        Ask { search: Arc::default(), direct: Arc::default(), fuel, out: Default::default(), cols: Mutex::default(), pos: Mutex::default(), ids: Mutex::default(), ids_wanted: Mutex::default() }
+        Ask { search: Arc::default(), direct: Arc::default(), fuel, out: Default::default(), cols: Mutex::default(), pos: Mutex::default(), ids: Mutex::default() }
     }
 }
 
@@ -937,18 +936,16 @@ impl FastWeight {
     }
 
     /// The kept column of trace ids of a segment for the direct path (D302): its look-up, open and the walk of its
-    /// dictionary's blocks paid from `tank` the first time in the reader state. Ok(None): no fuel (the segment is
-    /// then marked: the whole answer makes the column after the stop), no room, or `declined` (a layout the preflight
-    /// does not know: the caller opens the column for its call only, as before D302).
+    /// dictionary's blocks paid from `tank` the first time in the reader state (the walk by the blocks its index
+    /// counts). Ok(None): no fuel or no room (the direct path stops; nothing is made after the stop: D190's bound), or
+    /// `declined` (a layout the preflight does not know: the caller opens the column for its call only).
     pub(crate) fn ids_metered(&self, seg: &SegmentReader, tank: &mut crate::prim::Tank, declined: &mut bool) -> tantivy::Result<Option<Arc<TraceIds>>> {
-        let got = ids_of(&self.part.ask, self.reader(), seg, tank, declined)?;
-        if got.is_none() && tank.failed() {
-            let mut wanted = lock(&self.part.ask.ids_wanted);
-            if !wanted.contains(&seg.segment_id()) {
-                wanted.push(seg.segment_id());
-            }
-        }
-        Ok(got)
+        ids_of(&self.part.ask, self.reader(), seg, tank, declined)
+    }
+
+    /// The store's reads allocate (`ReaderState::owned_reads`): a column opened for a call holds a copy of its bytes.
+    pub(crate) fn owned_reads(&self) -> bool {
+        self.reader().owned_reads.load(Relaxed)
     }
 
     /// The answer of segment X, which has a recipe in the field. None: a part or a cell did not fit, and the scan
@@ -1881,6 +1878,8 @@ pub(crate) struct Look {
     pub(crate) cardinality: u8,
     /// The number of values (`ColumnStats::num_rows` of the values, what `values.num_vals()` gives once open).
     pub(crate) rows: u64,
+    /// A dictionary (the column of trace ids, `look_ids`): the blocks that its index counts; 0 for a numeric column.
+    pub(crate) dict_blocks: u64,
 }
 
 fn vint(b: &[u8], at: &mut usize) -> Option<u64> {
@@ -1938,14 +1937,14 @@ fn optional_cost(fs: &tantivy::directory::FileSlice, at: usize, end: usize) -> s
 pub(crate) fn look_column(ff: &tantivy::fastfield::FastFieldReaders, name: &str) -> tantivy::Result<Option<Look>> {
     use tantivy::columnar::ColumnType;
     let Some(h) = ff.dynamic_column_handles(name)?.into_iter().find(|h| matches!(h.column_type(), ColumnType::U64 | ColumnType::I64)) else {
-        return Ok(Some(Look { handle: None, bytes: READER_BYTES, work: 1, codec: 255, cardinality: 255, rows: 0 }));
+        return Ok(Some(Look { handle: None, bytes: READER_BYTES, work: 1, codec: 255, cardinality: 255, rows: 0, dict_blocks: 0 }));
     };
     // The format version is not public: only format 2 (every store of schema 12, D211) is accepted.
     if !format!("{h:?}").contains("format_version: V2") {
         return Ok(None);
     }
     let got = layout(h.file_slice())?;
-    Ok(got.map(|(bytes, work, codec, card, rows)| Look { handle: Some(h), bytes, work, codec, cardinality: card, rows }))
+    Ok(got.map(|(bytes, work, codec, card, rows)| Look { handle: Some(h), bytes, work, codec, cardinality: card, rows, dict_blocks: 0 }))
 }
 
 /// The layout of the bytes of a numeric column (`open_column_u64`'s: a cardinality byte, its index, its values, the
@@ -1999,6 +1998,10 @@ pub(crate) const ZSTD_DCTX_BYTES: usize = 128 * 1024;
 /// `index/v3.rs`, `load`, `BlockAddrStore::open`; version 2 made an entry for each block). T22 checks it.
 const DICT_BYTES: usize = 1024;
 
+/// A record of the store of block addresses of an sstable index of version 3 (`BlockAddrBlockMetadata`: an offset,
+/// the start of a block, two slopes, two widths, the blocks less one), in bytes.
+const BLOCK_RECORD: usize = 8 + 16 + 4 + 4 + 2 + 2;
+
 /// The preflight of the column `trace_id` of a segment (D302): its handle found once in the columnar's directory; the
 /// u32 at its end, the length of its dictionary (`open_column_bytes`: the dictionary, the column of ordinals, that
 /// length); the 20 bytes of the dictionary's footer (the offset of its index, its terms, its version: version 3
@@ -2026,8 +2029,38 @@ pub(crate) fn look_ids(ff: &tantivy::fastfield::FastFieldReaders) -> tantivy::Re
     if version != 3 || index_offset > (dict - 20) as u64 {
         return Ok(None);
     }
+    // The blocks of the dictionary, from its index (tantivy-sstable 0.27, `index/mod.rs` `serialize`, `index/v3.rs`):
+    // the index lies between the offset in the footer and the footer; its last 8 bytes are the length of its FST
+    // (0: no index, ONE block); after the FST, the store of block addresses: a u64 length, then records of
+    // `BLOCK_RECORD` bytes, the last 2 of each the blocks of that record less one. Read in steps of at most 4 KiB.
+    let (start, end) = (index_offset as usize, dict - 20);
+    if end < start + 8 {
+        return Ok(None);
+    }
+    let fst = u64::from_le_bytes(fs.slice(end - 8..end).read_bytes()?.as_slice().try_into().expect("8 bytes"));
+    let (dict_blocks, read) = if fst == 0 {
+        (1, 8)
+    } else {
+        let store = match start.checked_add(fst as usize) {
+            Some(x) if x + 8 <= end - 8 => x,
+            _ => return Ok(None),
+        };
+        let len = u64::from_le_bytes(fs.slice(store..store + 8).read_bytes()?.as_slice().try_into().expect("8 bytes")) as usize;
+        if len == 0 || len % BLOCK_RECORD != 0 || store + 8 + len > end - 8 {
+            return Ok(None);
+        }
+        let (mut blocks, mut at) = (0u64, store + 8);
+        while at < store + 8 + len {
+            let to = (at + 4096 / BLOCK_RECORD * BLOCK_RECORD).min(store + 8 + len);
+            for r in fs.slice(at..to).read_bytes()?.as_slice().chunks_exact(BLOCK_RECORD) {
+                blocks += u64::from(u16::from_le_bytes([r[BLOCK_RECORD - 2], r[BLOCK_RECORD - 1]])) + 1;
+            }
+            at = to;
+        }
+        (blocks, 16 + len)
+    };
     let Some((bytes, work, codec, card, rows)) = layout(&fs.slice(dict..n - 4))? else { return Ok(None) };
-    Ok(Some(Look { handle: Some(h), bytes: DICT_BYTES + bytes, work: 64 + work, codec, cardinality: card, rows }))
+    Ok(Some(Look { handle: Some(h), bytes: DICT_BYTES + bytes, work: 64 + read as u64 + work, codec, cardinality: card, rows, dict_blocks }))
 }
 
 /// The open of a looked-at column, from its kept handle.
@@ -2124,7 +2157,7 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
             state.count(N_COL_OPENS, 7);
             let ff = seg.fast_fields();
             let names = kept_names();
-            let looks: Vec<Look> = names.iter().map(|_| Look { handle: None, bytes: 0, work: 0, codec: 255, cardinality: 255, rows: 0 }).collect();
+            let looks: Vec<Look> = names.iter().map(|_| Look { handle: None, bytes: 0, work: 0, codec: 255, cardinality: 255, rows: 0, dict_blocks: 0 }).collect();
             Arc::new(open_cols(ff, &looks, &names, None, 0)?)
         }
         None => return Ok(None),
@@ -2133,8 +2166,8 @@ fn cols_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate
     Ok(Some(c))
 }
 
-/// The call's pins of kept columns, positions files and columns of trace ids (D302), and the segments it marks for a
-/// column of trace ids, get room for every segment of its searcher once, before the direct path of a segment runs
+/// The call's pins of kept columns, positions files and columns of trace ids (D302) get room for every segment of
+/// its searcher once, before the direct path of a segment runs
 /// (bookkeeping of the call: a few words for each segment, not in a budget).
 pub(crate) fn pin_room(ask: &Ask, segments: usize) {
     let mut cols = lock(&ask.cols);
@@ -2149,17 +2182,11 @@ pub(crate) fn pin_room(ask: &Ask, segments: usize) {
         pos.reserve(more);
     }
     drop(pos);
-    // D302: the kept columns of trace ids that the call pins, and the segments it marks (at most one each).
+    // D302: the kept columns of trace ids that the call pins.
     let mut ids = lock(&ask.ids);
     if ids.capacity() < segments {
         let more = segments - ids.len();
         ids.reserve(more);
-    }
-    drop(ids);
-    let mut wanted = lock(&ask.ids_wanted);
-    if wanted.capacity() < segments {
-        let more = segments - wanted.len();
-        wanted.reserve(more);
     }
 }
 
@@ -2222,7 +2249,7 @@ impl Measure for TraceIds {
 /// dictionary's blocks is paid by the dictionary's bytes (BLOCKS) and made. Ok(None): no fuel (the tank failed), no
 /// room, or declined (`declined` set). Every stop drops what was made, the lease with it.
 fn make_ids(st: &ReaderState, seg: &SegmentReader, tank: &mut crate::prim::Tank, declined: &mut bool) -> tantivy::Result<Option<TraceIds>> {
-    use crate::prim::{blocks, directory, Prim};
+    use crate::prim::{blocks_counted, directory, Prim};
     let Some(mut lease) = st.reserve(LOOK_BYTES) else { return Ok(None) };
     if !tank.pay(Prim::Directory, directory(f::TRACE_ID.len())) {
         return Ok(None);
@@ -2232,18 +2259,28 @@ fn make_ids(st: &ReaderState, seg: &SegmentReader, tank: &mut crate::prim::Tank,
         *declined = true;
         return Ok(None);
     };
-    if !tank.pay(Prim::ColumnOpen, look.work) || !st.grow(&mut lease, look.bytes) {
+    let handle = look.handle.as_ref().expect("a looked-at column of trace ids has its handle");
+    // A folder whose reads allocate (S3) gives the open a copy of the whole column, which the dictionary and the
+    // ordinals keep as long as the part lives: reserved before the open, in the part's lease (the review of
+    // `cef2d4c`, M1). A mapped file is no copy.
+    let owned = if st.owned_reads.load(Relaxed) { handle.num_bytes().get_bytes() as usize } else { 0 };
+    if !tank.pay(Prim::ColumnOpen, look.work) || !st.grow(&mut lease, look.bytes + owned) {
         return Ok(None);
     }
-    let handle = look.handle.as_ref().expect("a looked-at column of trace ids has its handle");
     let tantivy::columnar::DynamicColumn::Str(col) = handle.open()? else { return Err(internal("the column of trace ids is not a string column")) };
     let dict = col.dictionary();
-    if !tank.pay(Prim::Blocks, blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {
+    // The walk of the headers of its blocks, charged by the blocks that its index counts and stopped there (the
+    // review of `cef2d4c`, M2: by the dictionary's bytes, the walk of one segment of `small` was more than the fuel
+    // of a call). More blocks than the index counts: declined.
+    if !tank.pay(Prim::Blocks, blocks_counted(look.dict_blocks)) {
         return Ok(None);
     }
-    let b = crate::prim::dict_blocks(dict.sstable_slice.read_bytes()?.as_slice());
+    let Some(b) = crate::prim::dict_blocks_upto(dict.sstable_slice.read_bytes()?.as_slice(), look.dict_blocks) else {
+        *declined = true;
+        return Ok(None);
+    };
     st.count(N_IDS_MADE, 1);
-    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))
+    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes + owned, col, blocks: b }))
 }
 
 /// The open of a looked-at column of trace ids from its kept handle, and the walk of its dictionary's blocks, then
@@ -2251,7 +2288,7 @@ fn make_ids(st: &ReaderState, seg: &SegmentReader, tank: &mut crate::prim::Tank,
 pub(crate) fn open_ids(look: &Look) -> tantivy::Result<(u64, u64)> {
     let handle = look.handle.as_ref().ok_or_else(|| internal("no column of trace ids"))?;
     let tantivy::columnar::DynamicColumn::Str(col) = handle.open()? else { return Err(internal("the column of trace ids is not a string column")) };
-    Ok(crate::prim::dict_blocks(col.dictionary().sstable_slice.read_bytes()?.as_slice()))
+    crate::prim::dict_blocks_upto(col.dictionary().sstable_slice.read_bytes()?.as_slice(), look.dict_blocks).ok_or_else(|| internal("more blocks than the index counts"))
 }
 
 /// THE ACQUISITION of the column of trace ids of a segment (D302): the call's pin, else the reader state's part (one
@@ -2272,22 +2309,6 @@ fn ids_of(ask: &Ask, state: &ReaderState, seg: &SegmentReader, tank: &mut crate:
     }
     lock(&ask.ids).insert(id, c.clone());
     Ok(Some(c))
-}
-
-/// After the direct path of `seg` stopped for no fuel while it made the column of trace ids (`ids_metered`), the
-/// whole answer makes it (free work: the reader state's reservation still holds; no room: nothing is made), so that
-/// the next call of the segment finds it. A segment that a call did not mark: nothing.
-pub(crate) fn ids_after_stop(ask: &Ask, state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<()> {
-    let id = seg.segment_id();
-    if !lock(&ask.ids_wanted).contains(&id) {
-        return Ok(());
-    }
-    let mut declined = false;
-    let before = state.counts[N_IDS_MADE].load(Relaxed);
-    if ids_of(ask, state, seg, &mut crate::prim::Tank::free(), &mut declined)?.is_some() && state.counts[N_IDS_MADE].load(Relaxed) > before {
-        state.count(N_IDS_AFTER, 1);
-    }
-    Ok(())
 }
 
 /// The positions files of the two text fields of a segment, kept (D195): an OPTIONAL slice for each field (a segment

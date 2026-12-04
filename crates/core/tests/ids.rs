@@ -8,9 +8,9 @@
 //! - T29 `the_trace_id_column_is_kept`: a warm call pays no look-up, open or walk of the dictionary of `trace_id`
 //!   (before D302 every call paid them: on `small` 6.5 million steps a segment, more than the fuel of a call); the
 //!   ordinals of each segment are read with that segment's own column (two segments, other ids in each).
-//! - T30 `a_stop_at_the_trace_ids_makes_them_after`: with a fuel that pays the warm work of a call but not the open of
-//!   the column, a call stops for no fuel, the whole answer answers, and the column is made after the stop (free
-//!   work, as the kept columns of D195); a later call answers by the direct path with no stop.
+//! - T30 `a_stop_makes_nothing_and_the_fuel_pays_the_making`: D190's bound. The whole answer makes no column; a
+//!   call that stops for no fuel makes nothing after the stop and spent at most its fuel; the fuel of the code pays
+//!   the making of a large dictionary's column (its walk charged by the blocks of its index).
 //! - T31 `the_kept_ids_are_reserved_and_follow_a_merge`: the kept column is reserved by its estimate in the reader
 //!   state; after a merge (new segment ids) the next call makes the column of the new segment and its answers are
 //!   the control's.
@@ -169,43 +169,58 @@ fn the_trace_id_column_is_kept() -> Result<()> {
 
 const IDS_MADE: usize = 35;
 const IDS_HITS: usize = 36;
-const IDS_AFTER: usize = 37;
 
-/// T30. 5,000 other traces in each segment: the walk of the blocks of a dictionary of trace ids is charged far more
-/// than the warm work of a call. The fuel of a call pays its warm work (measured on a warm twin, the column of trace
-/// ids aside) and 4,096 steps more, never that walk. The kept columns of the pieces are made first by the whole
-/// answer (it never reads trace ids). A call stops at the column of the first segment that has none, the whole
-/// answer answers, and the column is made after the stop; the third call is answered by the direct path in both
-/// segments with no stop.
+/// T30 (D190's bound; the review of `cef2d4c`, M2). 20,000 other traces of 66-byte ids in each of two segments: a
+/// large dictionary of trace ids (before the fix its walk was charged by its bytes, more than the fuel of a call).
+/// (1) The whole answer never reads trace ids: a call on the policy Whole makes no column. (2) A fuel that pays the
+/// warm work of a call (measured on a warm twin, the column of trace ids aside) and 512 steps more: the call stops
+/// for no fuel, the whole answer answers, and NOTHING is made after the stop (no unpaid column, no part): the call did the
+/// whole answer and at most its fuel of direct work; a column made before the stop paid its walk in the call. (3) The
+/// fuel of the code pays the making of the columns still missing (the walk of a dictionary charged by the blocks its
+/// index counts): no stop, BLOCKS paid for each. (4) A warm call finds both and pays none of it.
 #[test]
-fn a_stop_at_the_trace_ids_makes_them_after() -> Result<()> {
-    let commits = [commit_spans(0..3, 5_000, "a"), commit_spans(3..6, 5_000, "b")];
-    let (stores, dirs) = two("after", &commits)?;
+fn a_stop_makes_nothing_and_the_fuel_pays_the_making() -> Result<()> {
+    let commits = [commit_spans(0..3, 20_000, "a"), commit_spans(3..6, 20_000, "b")];
+    let (stores, dirs) = two("bound", &commits)?;
     let [warm, control] = &stores;
     let found = user("u", Text::phrase("cw5 cw6"));
     same(warm, control, &found);
     let (_, _, log) = logged(warm, &found);
     let work: u64 = log.iter().filter(|x| !["Directory", "ColumnOpen", "Blocks"].contains(&x.0.as_str())).map(|x| x.1).sum();
-    let tdir = dir("after-twin");
+    let tdir = dir("bound-twin");
     let twin = Store::open(&tdir, Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() })?;
     for c in &commits {
         twin.write(c.clone())?;
         twin.commit()?;
     }
+    // (1) The whole answer (it makes the kept columns of the pieces) makes no column of trace ids.
     testing::narrow(&twin, Narrow::Whole);
-    assert_eq!(twin.count(&found)?, 30);
+    let (got, n, _) = logged(&twin, &found);
+    assert_eq!((got, n[IDS_MADE]), (30, 0), "the whole answer makes no column of trace ids: {n:?}");
     testing::narrow(&twin, Narrow::Adaptive);
-    testing::narrow_fuel(&twin, work + 4_096);
-    // Each call: [stops for no fuel, segments answered by the direct path, columns made, of them after a stop, found].
-    let mut seen: Vec<[u64; 5]> = Vec::new();
-    for call in 1..=3 {
-        let (got, n, _) = logged(&twin, &found);
-        assert_eq!(got, 30, "call {call}: the answer of the control");
-        seen.push([n[NO_FUEL], n[DIRECT], n[IDS_MADE], n[IDS_AFTER], n[IDS_HITS]]);
-    }
-    // Call 1: the first segment stops at its column, which is made after the stop; the second takes the whole answer
-    // with no try. Call 2: the first segment finds its column; the second stops at its own. Call 3: both found.
-    assert_eq!(seen, vec![[1, 0, 1, 1, 0], [1, 1, 1, 1, 1], [0, 2, 0, 0, 2]], "the calls");
+    testing::state_parts(&twin);
+    // (2) A stop for no fuel: the whole answer answers. A column made in the call was PAID in it (a BLOCKS charge
+    // for each, within the fuel), and nothing is made after the stop: the parts kept are the ones paid.
+    let fuel = work + 512;
+    testing::narrow_fuel(&twin, fuel);
+    let (got, n, log) = logged(&twin, &found);
+    assert_eq!(got, 30, "the answer of the control");
+    assert!(n[NO_FUEL] >= 1, "the call stopped for no fuel: {n:?}");
+    let paid = log.iter().filter(|x| x.0 == "Blocks").count() as u64;
+    assert_eq!(n[IDS_MADE], paid, "columns of trace ids made in the call: {}, of them paid: {paid} (one was made after the stop)", n[IDS_MADE]);
+    let kept = testing::state_parts(&twin).iter().filter(|p| p.0 == "trace ids").count() as u64;
+    assert_eq!(kept, paid, "the columns kept are the ones paid");
+    let spent: u64 = log.iter().map(|x| x.1).sum();
+    assert!(spent <= fuel, "the call spent {spent} steps of direct work, over its fuel {fuel}");
+    // (3) The fuel of the code pays the making of every column still missing, with no stop.
+    testing::narrow_fuel(&twin, 0);
+    let (got, n, log) = logged(&twin, &found);
+    assert_eq!((got, n[NO_FUEL], n[DIRECT], n[IDS_MADE] + paid), (30, 0, 2, 2), "the fuel of the code made the missing columns with no stop: {n:?}");
+    assert_eq!(log.iter().filter(|x| x.0 == "Blocks").count() as u64, n[IDS_MADE], "the walk of each was paid");
+    // (4) Warm.
+    let (got, n, log) = logged(&twin, &found);
+    assert_eq!((got, n[IDS_MADE], n[IDS_HITS]), (30, 0, 2), "{n:?}");
+    assert!(["Directory", "ColumnOpen", "Blocks"].iter().all(|p| sum(&log, p) == 0), "a warm call paid the column again");
     assert_eq!(answer(&twin, &found), answer(control, &found));
     twin.close()?;
     std::fs::remove_dir_all(tdir)?;

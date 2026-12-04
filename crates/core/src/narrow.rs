@@ -170,12 +170,10 @@ impl NarrowWeight {
             Outcome::Stopped(stop) => {
                 let (count, what) = match stop {
                     Stop::Fuel => {
+                        // Nothing is made after a stop (D190's bound: the whole answer and at most F steps; the
+                        // review of `cef2d4c`, M2): a part that the direct path could not pay is made by a later
+                        // call that can.
                         self.n.ask.out.store(true, Relaxed);
-                        // D302: a stop while the column of trace ids was made: the whole answer makes it (free work)
-                        // for the next call. Never on Direct, which has no whole answer.
-                        if policy != DIRECT {
-                            crate::fast::ids_after_stop(&self.n.ask, self.reader(), seg)?;
-                        }
                         (crate::fast::N_NO_FUEL, "no fuel")
                     }
                     Stop::Room => (crate::fast::N_NO_ROOM, "no room"),
@@ -576,6 +574,11 @@ impl Ids {
             let Some(handle) = handle else { return Err(tantivy::TantivyError::InternalError("a segment with spans has trace ids".into())) };
             if !m.pay(Prim::ColumnOpen, prim::column_open(handle.num_bytes().get_bytes())) {
                 return Ok(Err(Stop::Fuel));
+            }
+            // A folder whose reads allocate (S3): the open copies the whole column, held for the call (the review of
+            // `cef2d4c`, M1).
+            if fw.owned_reads() && !fw.grow(m, handle.num_bytes().get_bytes() as usize) {
+                return Ok(Err(stop_of(m)));
             }
             let tantivy::columnar::DynamicColumn::Str(col) = handle.open()? else { return Err(tantivy::TantivyError::InternalError("the column of trace ids is not a string column".into())) };
             self.col = Some(col);

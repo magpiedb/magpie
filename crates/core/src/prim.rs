@@ -145,6 +145,13 @@ pub(crate) fn blocks(bytes: u64) -> u64 {
     64 + 24 * bytes.div_ceil(6)
 }
 
+/// The walk of the block headers of a dictionary whose index counts `n` blocks (D302, the review of `cef2d4c`, M2):
+/// at most 23 bytes read for each header (as `blocks`), and one more look at the end. The walk stops at `n`
+/// (`dict_blocks_upto`), so the count bounds it whatever the bytes say.
+pub(crate) fn blocks_counted(n: u64) -> u64 {
+    64 + 24 * (n + 1)
+}
+
 /// TEXT: the text of one ordinal of a dictionary of `blocks` blocks whose largest block is `content` bytes once
 /// decompressed (`dict_blocks`): the block found by a binary search of the index (`BlockAddrStore`: the store
 /// blocks, then at most 128 addresses), decompressed, then decoded up to the ordinal (each header and suffix once).
@@ -157,11 +164,24 @@ pub(crate) fn text(content: u64, blocks: u64) -> u64 {
 /// and its data (tantivy-sstable 0.27 `block_reader.rs` `read_block`); a zstd block's size is the content size of its
 /// frame header, or 1 MiB when the frame does not give it (the room that `read_block` reserves then).
 pub(crate) fn dict_blocks(data: &[u8]) -> (u64, u64) {
+    walk_blocks(data, u64::MAX).expect("no limit")
+}
+
+/// `dict_blocks` that reads at most `cap` headers: None when the data has another block after them (a dictionary
+/// whose index does not count its blocks: the caller declines it; no store of this build has one).
+pub(crate) fn dict_blocks_upto(data: &[u8], cap: u64) -> Option<(u64, u64)> {
+    walk_blocks(data, cap)
+}
+
+fn walk_blocks(data: &[u8], cap: u64) -> Option<(u64, u64)> {
     let (mut at, mut largest, mut blocks) = (0usize, 0u64, 0u64);
     while at + 4 <= data.len() {
         let len = u32::from_le_bytes(data[at..at + 4].try_into().expect("4 bytes")) as usize;
         if len <= 1 || at + 4 + len > data.len() {
             break;
+        }
+        if blocks == cap {
+            return None;
         }
         let body = &data[at + 5..at + 4 + len];
         let size = match data[at + 4] {
@@ -172,7 +192,7 @@ pub(crate) fn dict_blocks(data: &[u8]) -> (u64, u64) {
         blocks += 1;
         at += 4 + len;
     }
-    (largest, blocks)
+    Some((largest, blocks))
 }
 
 /// The content size of a zstd frame from its header (RFC 8878, 3.1.1.1): None when the frame does not give it.
