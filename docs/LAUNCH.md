@@ -21,7 +21,7 @@ Rule 1 holds for the launch too: the landing page, the README and the comparison
 | 11 | The comparison table on the landing page and in the README, from item 10 | not started | main session |
 | 12 | Real Amazon S3 run (ANU-24) | BLOCKED: needs an AWS (or other S3) account; none is available today | main session, when an account exists |
 | 13 | A review "as a user" of what breaks, security included (server, bindings, inputs) | running | Claude Fable (security wording: Codex refuses it) |
-| 14 | Release dry runs: crate `magpiedb`, npm `magpiedb` + platform packages, PyPI `magpiedb`; CI green | running | builder |
+| 14 | Release dry runs: crate `magpiedb`, npm `magpiedb` + platform packages, PyPI `magpiedb`; CI green | local dry runs pass on macOS arm64 (`docs/RELEASE.md`, "What was checked"); the two release workflows have never run on GitHub: run each once (no publish) | builder; then Anurag runs the workflows |
 | 15 | Docs: quick start, the API, OpenTelemetry setup, S3, limits | merged (`docs/guide/`, every example run); update when items 1 to 8 land | builder |
 | 15a | Disk steps T, I, S, C of F82 (the disk win on both data sets) | design running (Codex); builds start as the gates merge | design, then builders |
 | 16 | Publish, repo public, landing page live | waits for "go, publish" from Anurag | Anurag |

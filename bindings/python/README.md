@@ -2,7 +2,11 @@
 
 The Python package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
-Not on PyPI yet. It will be `pip install magpiedb`, and the import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project).
+```sh
+pip install magpiedb
+```
+
+The import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project). There are wheels for macOS arm64 and x64 and for Linux x64 and arm64 (manylinux). On another system pip builds the package from its source package, which needs Rust (stable).
 
 ## Example
 
@@ -36,7 +40,7 @@ uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 
 ## API
 
-Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpie/__init__.pyi`.
+Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpiedb/__init__.pyi`.
 
 | call | returns | benchmark query (bench/SPEC.md) |
 |---|---|---|

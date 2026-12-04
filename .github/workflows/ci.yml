@@ -19,6 +19,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: .github/release-check.sh --self-test
+  # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
+  # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
+  # Nothing is published: `--dry-run` stops before the upload.
+  packages_pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish --dry-run -p magpiedb
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: false
+      - run: uv venv /tmp/tools && uv pip install --python /tmp/tools/bin/python "maturin>=1.9.4,<2" twine && /tmp/tools/bin/maturin sdist --out /tmp/sdist && /tmp/tools/bin/twine check --strict /tmp/sdist/*
+        working-directory: bindings/python
+      - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
+        working-directory: bindings/node
   test:
     runs-on: ${{ matrix.os }}
     strategy:

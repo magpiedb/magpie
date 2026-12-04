@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0 # the version the release was checked with (docs/RELEASE.md); the default is the latest
           working-directory: bindings/python
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
@@ -51,9 +52,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: PyO3/maturin-action@v1
         with:
+          maturin-version: v1.16.0
           working-directory: bindings/python
           command: sdist
           args: --out dist
+      # A user on a platform with no wheel installs the sdist, which builds the package with Rust: prove it builds,
+      # then run the tests on it.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install bindings/python/dist/*.tar.gz && python -m unittest discover -s bindings/python/tests -v
       - uses: actions/upload-artifact@v4
         with:
           name: magpiedb-sdist

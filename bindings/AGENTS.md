@@ -20,3 +20,9 @@ testdata/stores/    the release fixtures (D255): stores of the current format (1
 ## Threads and deep JSON
 
 - A Node call runs on a blocking thread of the tokio runtime of napi-rs (2 MiB of stack); a Python call runs on the thread of the Python caller (`Python::detach` keeps the thread). Every JSON text of a call is read with `magpiedb::internals::read_json` (`parse`, and `items` in the core): a deep text needs no stack of that thread (D130). Before, a debug addon of Node stopped the process on `findTraces` with 127 levels of `not` (F65). `test/deep.test.mjs` and `tests/test_deep.py` run every call with 127 to 200,000 levels: run them on a debug build too (`npm run build:debug`; `maturin develop` without `--release`), then build release again.
+
+## Release (npm, PyPI)
+
+- The npm package `magpiedb` has no binary. Each binary is a package `magpiedb-<platform>` (`node/npm/`, made by `npx napi create-npm-dirs`), named in the optionalDependencies of the main package. `node/scripts/pack.mjs` makes the 5 tarballs from the artifacts of the workflow `node-release`, each in a temporary folder; never `npm publish` in `bindings/node` (its `prepublishOnly` stops it). npm leaves a symlink out of a tarball, so pack.mjs copies `LICENSE` into each. npm 11.21.1 installed a main tarball whose other optional packages were not on the registry (404) with no error (2026-12-04).
+- A new platform: `napi.targets`, `npx napi create-npm-dirs`, and the matrix of both release workflows.
+- Python: the version comes from `Cargo.toml` (`dynamic = ["version"]`). `python/LICENSE` and `crates/core/LICENSE` are symlinks to the root file: maturin and cargo copy the text into the package.
