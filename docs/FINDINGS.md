@@ -5561,3 +5561,29 @@ How the script got smaller, measured with one chunk per package (a throwaway bui
 The "first visit" line is a sum of file lengths, not a transfer measured in a browser; which font files a page loads depends on its text (a page with letters outside Latin loads more). Chromium and Firefox took Brotli from the e2e server on `http://127.0.0.1`, WebKit took gzip (`e2e/viewer.mjs` logs it).
 
 **Limits.** No time measured. The binary is 280,166 bytes bigger for the copies; the binary size itself was not measured.
+
+**The build that ships (added after the re-check of `e934aff`, N6).** The table above is the build of commit `90b27f4`. The review fixes after it changed the build a little; the build of the commit that adds this paragraph (Node 24.11.0, the same command): first script 462,998 (Brotli 130,229, gzip 148,902), trace page 15,502, span detail 12,497, sessions 8,354, style 29,790 (Brotli 5,550, gzip 6,413), page 563 (Brotli 220, gzip 345); first visit of the trace list with the 3 Latin fonts 269,531 with Brotli, 289,192 with gzip; all 50 files 1,398,563.
+
+## F86. Stats windows (D-ui-9): the work, counted, and what is still open
+
+**Status: COUNTED (matches the engine counted, `stats::Work`), NO TIME, NO MEMORY.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Source: the re-check of `e934aff` (`recheck-viewer.md`, Anurag's notes folder, not in this repo) and `crates/server/tests/stats.rs`.
+
+**In plain words.** The summary strip reads the newest matching traces up to its cap. Its windows went back from the server's clock: for a store whose newest trace is old (an import, `scripts/demo.sh --real`), the first window that reached the data was long, and the engine counted every match in it. Now the windows go back from the newest trace of the store.
+
+Counted matches for a cap of 100, a store of 300 matching traces (one a minute) with and without 3,000 more matches a year older, by the time of the clock after the newest trace (the re-check's test, on the store of `tests/stats.rs` `refund_store`):
+
+| Clock after the newest trace | Windows from the clock (`e934aff`) | Windows from the newest trace |
+|---|---:|---:|
+| 0 | 128 / 128 | 128 / 128 |
+| 1 hour | 196 / 196 | 128 / 128 |
+| 1 day | 300 / 300 | 128 / 128 |
+| 30 days | 300 / 300 | 128 / 128 |
+| 400 days | 300 / 300 | 128 / 128 |
+| 912 days | 300 / **3,300** | 128 / 128 |
+
+The right column is the re-check's trial of the fix that this branch now has; `tests/stats.rs` `the_work_does_not_follow_the_clock` checks the 0, 1 hour, 1 day and 912 days rows (the same work with and without the old matches, and under 300) and failed with the windows from the clock.
+
+**Limits and open points (Linear ANU-81).**
+- Exactly `cap` matches: the reading stops when it has `cap` traces and a window is still to read, so it answers `complete: false`, `count: null` although it read every match (523 of 2,123 such cases in the re-check; every number right). With the real cap: a query with exactly 100,000 matches; the viewer then says "For the newest 100,000 of the 100,000 traces". Not fixed.
+- The span bound makes cheap conditions joins: a span condition with a `from` is never answered from the trace summary (`crates/core/src/query.rs` `summary_fact`), so `model:`, `kind:` and the other summary terms become a span join over each window, and `root: {name}` a root join. One stats call with no time range makes 7 (oldest trace 1 hour old) to 26 (a trace at the epoch) calls of `find_traces`, plus 1. Not timed. The proposal: give the bound only to conditions that are joins already.
+- WebKit's own mouse events are not checked anywhere: on macOS 26 Playwright's WebKit takes no real click, and CI (Linux) does not start at present (GitHub billing). The re-check found no covered target with a hit test before each of 19 clicks.

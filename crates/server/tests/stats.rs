@@ -307,3 +307,28 @@ async fn never_more_bars_than_asked() {
     Arc::try_unwrap(store).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The work bound must not follow the server's clock (re-check of e934aff, N1): a store whose newest trace is old
+/// (an import, `scripts/demo.sh --real`) costs the same as a new one. With the windows going back from the clock, the
+/// first window that reached a trace was about as long as the time from the clock to it: 1 day after the newest
+/// trace the engine counted all 300 recent matches for a cap of 100, and 912 days after it all 3,300.
+#[test]
+fn the_work_does_not_follow_the_clock() {
+    let end = T0 + 30 * 24 * 60 * MIN;
+    let day = 24 * 60 * MIN;
+    let q: TraceQuery = serde_json::from_value(json!({"anySpan": [{"text": {"words": "refund"}}]})).unwrap();
+    for later in [912 * day, 0, 60 * MIN, day] {
+        let mut seen = Vec::new();
+        for (name, old) in [("clock-a", 0), ("clock-b", 3000)] {
+            let dir = temp(name);
+            let store = refund_store(&dir, 300, old, end);
+            let (s, work) = stats::compute_counted(&store, &q, 48, end + later, 100).unwrap();
+            assert_eq!((s.scanned, s.complete, s.count, s.from), (100, false, None, Some(end - 100 * MIN)), "clock {later} ms after, {name}");
+            seen.push(work);
+            Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        assert_eq!(seen[0], seen[1], "clock {later} ms after the newest trace: the same work with 3,000 more old matches");
+        assert!(seen[0].counted < 300, "clock {later} ms after the newest trace: counted {:?}, the work must stop near the cap", seen[0]);
+    }
+}

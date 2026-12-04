@@ -1,7 +1,7 @@
 // Sessions (a feature of the viewer before, kept; no Paper artboard, so in the style of the trace list): the
 // sessions newest first, by user and time; one session with its totals, scores and traces.
 
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api, enc } from '../lib/api';
@@ -35,6 +35,13 @@ export function SessionsPage() {
   const [range, setRange] = useState<Range>(search.range ?? 'all');
   const [from, setFrom] = useState(search.from ?? '');
   const [to, setTo] = useState(search.to ?? '');
+  // The controls follow the URL (Back, Forward, a link): N5.
+  useEffect(() => {
+    setUser(search.user ?? '');
+    setRange(search.range ?? 'all');
+    setFrom(search.from ?? '');
+    setTo(search.to ?? '');
+  }, [search.user, search.range, search.from, search.to]);
   const sessions = useInfiniteQuery({
     queryKey: ['sessions', search],
     queryFn: ({ pageParam, signal }) => {

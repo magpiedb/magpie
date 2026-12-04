@@ -5,10 +5,11 @@
 //! traces, at most `MAX_TRACES`.
 //!
 //! The work is bounded before it runs (D-ui-9): the traces are read newest first in time windows that double
-//! (`FIRST_WINDOW`, then 2, 4, 8 ... times it), and in each window every span condition of the query gets the
-//! window's start as its lowest start time. That bound changes no answer (every span of a trace that starts in the
-//! window starts at or after the window's start), and it keeps the engine's joins and counts to the spans and traces
-//! of the windows read. The reading stops at `MAX_TRACES`: a store with more matches does no more work.
+//! (`FIRST_WINDOW`, then 2, 4, 8 ... times it), back from the newest trace of the store, and in each window every span
+//! condition of the query gets the window's start as its lowest start time. That bound changes no answer (every span of
+//! a trace that starts in the window starts at or after the window's start), and it keeps the engine's joins and counts
+//! to the spans and traces of the windows read. The reading stops at `MAX_TRACES`: a store with more matches does no
+//! more work.
 
 use magpiedb::{Error, Filter, Sort, Store, TraceFilter, TraceQuery};
 use serde::{Deserialize, Serialize};
@@ -174,7 +175,11 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
     let mut total = 0u64;
     if let Some(oldest) = oldest {
         let floor = lo.map_or(oldest, |l| l.max(oldest));
-        let anchor = hi.unwrap_or(now);
+        // The windows go back from the newest trace of the store (or from the query's end when that is earlier), not
+        // from the clock: for a store whose newest trace is old (an import), a window from the clock would be long and
+        // hold all its matches (re-check of e934aff, N1: 3,300 counted for a cap of 100 at 912 days).
+        let newest = store.find_traces(&TraceQuery { sort: Sort::Newest, limit: 1, ..Default::default() })?.traces.first().map_or(oldest, |t| t.started_at);
+        let anchor = hi.map_or(newest.saturating_add(1), |h| h.min(newest.saturating_add(1)));
         let (mut upper, mut width) = (hi, FIRST_WINDOW);
         'windows: loop {
             // The window [start, upper): the first one has the query's end (none: also traces after now).

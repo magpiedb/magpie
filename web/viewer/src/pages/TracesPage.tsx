@@ -79,9 +79,11 @@ export function TracesPage() {
   // The strip can read up to 100,000 traces (D-ui-4): live, it is asked again when the count of the list changes,
   // and at most once a minute for the moving time window; not every 5 s. A new search asks after its list came.
   const listCount = old ? undefined : list.data?.pages[0]?.count;
+  const searchKey = JSON.stringify(search);
   const stats = useQuery({
     queryKey: ['stats', search, listCount],
-    queryFn: ({ signal }) => api<TraceStats>('/v1/traces/stats', { query: traceQuery(search, Date.now()), bars: 49 }, signal),
+    // The answer names the search it is of: a new count of the same search is not "a previous search" (N4).
+    queryFn: async ({ signal }) => ({ ...(await api<TraceStats>('/v1/traces/stats', { query: traceQuery(search, Date.now()), bars: 49 }, signal)), of: searchKey }),
     enabled: listCount !== undefined,
     placeholderData: keepPreviousData,
     refetchInterval: refetchInterval ? 60_000 : false,
@@ -118,8 +120,8 @@ export function TracesPage() {
     );
   }
   const st = stats.data;
-  // Numbers of an earlier search (or of an earlier count of this one) are shown dimmed, under a title that says so.
-  const oldStats = old || stats.isPlaceholderData;
+  // Numbers of an earlier search are shown dimmed, under a title that says so; a new count of the same search is not.
+  const oldStats = old || (!!stats.data && stats.data.of !== searchKey);
   const summaryTitle = !st
     ? ''
     : oldStats
@@ -135,7 +137,8 @@ export function TracesPage() {
         ? `For the ${int(st.count)} matching trace${st.count === 1 ? '' : 's'}`
         : `For ${st.count === 1 ? 'the' : `all ${int(st.count)}`} trace${st.count === 1 ? '' : 's'}${rangeWords(search)}`;
   }
-  const emptyStore = count === 0 && !narrows(search);
+  // `count` of an old answer is not the store of the new search (N3).
+  const emptyStore = count === 0 && !narrows(search) && !old;
 
   return (
     <main className="flex flex-col px-8 pt-11 pb-8">
@@ -154,7 +157,7 @@ export function TracesPage() {
         <div className="pt-6">
           <Problem error={stats.error} />
         </div>
-      ) : st && st.scanned > 0 ? (
+      ) : st && st.scanned > 0 && !list.isError ? (
         <div className={oldStats ? 'opacity-40' : undefined} data-stale={oldStats || undefined} aria-busy={oldStats || undefined}>
           <Summary stats={st} title={summaryTitle} endsNow={!!search.range && search.range !== 'all' && search.range !== 'custom'} />
         </div>
