@@ -33,13 +33,13 @@ jobs:
       - run: cargo test --release -p magpiedb -- --test-threads=4
       # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
       - run: cargo test --release -p magpie-server
-      # The web viewer (web/viewer, D-ui-1): its types and its tests (Vitest). `cargo test -p magpie-server` above
-      # already failed if the committed build is not the build of these sources (the stamp, D-ui-2). pnpm installs the
-      # root project of the workspace too (the benchmark's clients).
+      # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
+      # `cargo test -p magpie-server` above already failed if the committed build is not the build of these sources
+      # (the stamp, D-ui-2).
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.0
-      - run: pnpm install --frozen-lockfile --filter magpie-viewer && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
+      - run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
       # bench/gen.mjs takes its words from the system word list, which a plain Linux runner does not have.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y wamerican

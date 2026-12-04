@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "The read-only web viewer of magpie-server. The build goes to crates/server/viewer/ and is put into the binary.",
+  "description": "The read-only web viewer of magpie-server: its own pnpm package with its own lockfile (pnpm --dir web/viewer install). The build goes to crates/server/viewer/ and is put into the binary.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build && node stamp.mjs write",
@@ -33,5 +33,6 @@
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2"
-  }
+  },
+  "packageManager": "pnpm@10.33.0"
 }

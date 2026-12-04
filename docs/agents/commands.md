@@ -37,7 +37,7 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 ## The web viewer (web/viewer, D-ui-1)
 
 ```sh
-pnpm install --filter magpie-viewer                 # once, at the repo root (pnpm 10; it installs the root project's bench clients too)
+pnpm --dir web/viewer install                       # once (pnpm 10): its own package and lockfile (web/viewer/pnpm-lock.yaml); the root package.json is the benchmark's and is not installed
 pnpm --dir web/viewer build                         # THE command after any change in web/viewer/: types, Vite build into crates/server/viewer/, and the stamp crates/server/viewer.stamp. Commit all three; `cargo test -p magpie-server` fails on an old build (tests/ui.rs, D-ui-2)
 pnpm --dir web/viewer test                          # Vitest: text only (the whole app against HTML values), the search syntax, the marks, the tree, the timeline, the formats
 pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)

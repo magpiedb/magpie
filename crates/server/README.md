@@ -758,7 +758,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 ```sh
 cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium && npm test   # the e2e run (run.mjs), then the viewer in Chromium on the demo data (viewer.mjs); needs the openssl command and Node 24
-pnpm install --filter magpie-viewer && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
+pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
 ```
 
 The S3 tests (`tests/s3.rs`) need a MinIO binary. Without one, `cargo test` prints `SKIPPED` for each of them: that is not a pass.
